@@ -24,6 +24,8 @@
     <Project Path="src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
     <Project Path="src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj" />
     <Project Path="src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" />
+    <Project Path="src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
+    <Project Path="src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
@@ -34,5 +36,6 @@
     <Project Path="tests/AwA.Arc.Tests/AwA.Arc.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Track3.Tests/AwA.Arc.Track3.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Productivity.Tests/AwA.Arc.Productivity.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Special.Tests/AwA.Arc.Special.Tests.csproj" />
   </Folder>
 </Solution>
