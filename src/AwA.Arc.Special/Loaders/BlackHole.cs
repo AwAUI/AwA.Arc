@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Numerics;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -11,40 +13,31 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Direction of a <see cref="BlackHole"/> gravitational transition.</summary>
-public enum BlackHoleDirection
-{
-    Swallow,
-    Release,
-}
-
-/// <summary>Selectable list item that can be swallowed by <see cref="BlackHole"/>.</summary>
-public sealed record BlackHoleItem(string Id, string Title, string Subtitle, string Meta);
-
 /// <summary>
-/// Gravitational delete transition inspired by Arc BlackHole: features a point-mass gravitational lensing
-/// spacetime grid (<c>β = θ − θE²/θ</c>), multi-color relativistic accretion disk &amp; photon ring,
-/// obsidian event horizon core with <c>EaseOutBack</c> growth and collapse shockwave, and logarithmic-spiral
-/// (<c>θ = θ0 − k·ln(r / r0)</c>) ingestion and Undo release of selected items.
+/// Gravitational delete transition matching official Arc <c>BlackHole</c> 1:1.
+/// <para>
+/// In wrapper mode (when <see cref="Child"/> or <see cref="Children"/> is provided), wraps any arbitrary AwAUI
+/// list, grid, or card: <see cref="SwallowAsync"/> captures real live snapshots via <see cref="Element.CaptureSnapshot"/>,
+/// pulls the chosen target elements into a black core along a logarithmic spiral (<c>θ = θ0 − k·ln(r / r0)</c>)
+/// while the remaining content bends around it under point-mass gravitational lensing (<c>β = θ − θE²/θ</c>),
+/// then collapses with a soft shockwave; <see cref="ReleaseAsync"/> plays the exact curves backwards to put items back.
+/// Calls queue, and reduced motion fades items over 200 ms instead.
+/// </para>
+/// <para>
+/// When mounted with no <see cref="Child"/>/<see cref="Children"/> (e.g. <c>new BlackHole()</c>), renders the
+/// official Arc interactive Mailbox showcase backed by the same real snapshot + pixel-warp engine.
+/// </para>
 /// </summary>
 public sealed partial class BlackHole : Component
 {
-    private const double ReferenceDurationMs = 1300.0;
-    private const double OpenStartMs = 15.0;
-    private const double OpenLengthMs = 190.0;
-    private const double GrowStartMs = 240.0;
-    private const double GrowEndMs = 1080.0;
-    private const double CollapseStartMs = 1110.0;
-    private const double CollapseLengthMs = 95.0;
-    private const double CollapsePower = 2.5;
-    private const double ShockStartMs = 1140.0;
-    private const double ShockLengthMs = 160.0;
-    private const double FallDelayMs = 110.0;
-    private const double FallLengthMs = 610.0;
-    private const double SpiralPitch = 0.88;
-    private const double BackOvershoot = 1.70158;
-    private const float CoreGrowth = 0.42f;
-    private const float EinsteinRatio = 3.2f;
+    /// <summary>The fade used instead of the effect under reduced motion (official Arc: 200 ms).</summary>
+    internal static readonly TimeSpan ReducedFade = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>How long a release waits at most for restored items to settle in layout.</summary>
+    internal static readonly TimeSpan SettleTimeout = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>Snapshots are taken at the screen's scaling, capped at 2.</summary>
+    internal const double MaxScale = 2.0;
 
     private static readonly IReadOnlyList<BlackHoleItem> DefaultItems =
     [
@@ -55,698 +48,1274 @@ public sealed partial class BlackHole : Component
         new("m5", "Mei Tanaka", "Roadmap review outline", "Yesterday"),
     ];
 
-    private static readonly float[] StarSeeds =
+    private static readonly double[][] DefaultHues =
     [
-        0.07f, 0.14f, 0.18f, 0.78f, 0.25f, 0.29f, 0.34f, 0.86f,
-        0.41f, 0.12f, 0.56f, 0.18f, 0.68f, 0.24f, 0.77f, 0.82f,
-        0.85f, 0.34f, 0.91f, 0.71f, 0.13f, 0.52f, 0.88f, 0.16f,
-        0.62f, 0.89f, 0.29f, 0.64f, 0.74f, 0.49f, 0.46f, 0.84f,
-        0.19f, 0.38f, 0.81f, 0.58f, 0.33f, 0.11f, 0.52f, 0.76f,
+        [262, 28, 150],
+        [160, 340, 10],
+        [130, 310],
+        [285, 70, 300],
+        [48, 215, 230],
     ];
 
-    private readonly Ref<Element> _canvasRef = new();
+    private readonly Ref<Element> _contentRef = new();
+    private readonly Ref<Element> _stageRef = new();
+    private readonly BlackHoleQueue _queue = new();
+    private readonly ConditionalWeakTable<Element, StrongBox<string?>> _savedOpacity = new();
+    private readonly Dictionary<string, BlackHoleCachedSprite> _spriteByKey = new(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<Element, BlackHoleCachedSprite> _spriteByElement = new();
+    private readonly Action<DrawingSurfacePaintContext> _drawStage;
+
+    // Standalone built-in Mailbox state (used only when Child & Children are not supplied)
     private readonly State<HashSet<string>> _selectedIds = new(() => new HashSet<string>(StringComparer.Ordinal) { "m2", "m4" });
     private readonly State<HashSet<string>> _removedIds = new(() => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<bool> _animating = new(false);
-    private readonly State<BlackHoleDirection> _direction = new(BlackHoleDirection.Swallow);
+    private readonly State<HashSet<string>> _releasingIds = new(() => new HashSet<string>(StringComparer.Ordinal));
+    private readonly State<int> _lastRemovedCount = new(0);
+    private readonly Dictionary<string, Ref<Element>> _rowRefs = new(StringComparer.Ordinal);
+    private List<string> _lastBatchIds = new();
+    private bool _standaloneBusy;
 
-    private IDisposable? _timer;
-    private double _ambientPhase;
-    private double _transProgress;
-    private List<string> _batchIds = new();
-    private List<int> _batchIndices = new();
+    // Active pixel-warp stage state (never triggers DOM rebuilds!)
+    private Bitmap? _stageBitmap;
+    private bool _stageActive;
+    private Action? _abort;
+    private bool _isRunning;
 
-    public string Title { get; set; } = "Mailbox";
-    public IReadOnlyList<BlackHoleItem>? Items { get; set; }
+    public BlackHole()
+    {
+        _drawStage = DrawStage;
+    }
+
+    // ------------------------------------------------------------------ Public API (Official Arc + Backwards-Compat)
+
+    /// <summary>Single arbitrary AwAUI child node to wrap with the black hole stage.</summary>
+    public Node? Child { get; set; }
+
+    /// <summary>Multiple arbitrary AwAUI child nodes to wrap with the black hole stage.</summary>
+    public NodeList? Children { get; set; }
+
+    /// <summary>Length of a swallow (default 1.3 s, as measured in official Arc); release runs <see cref="ReleaseSpeed"/> times as long.</summary>
+    public TimeSpan? Duration { get; set; }
+
+    /// <summary>Length of a swallow in milliseconds when <see cref="Duration"/> is not set (default 1300 ms).</summary>
     public int DurationMs { get; set; } = 1300;
-    public float HoleRadius { get; set; } = 26f;
+
+    private TimeSpan EffectiveDuration => Duration ?? TimeSpan.FromMilliseconds(Math.Max(1, DurationMs));
+
+    /// <summary>Length of a release as a fraction of <see cref="Duration"/> (default 0.92: reverse runs slightly faster).</summary>
+    public double ReleaseSpeed { get; set; } = 0.92;
+
+    /// <summary>Resting radius of the black core in DIP (default 5.5; grows +40% to 7.7 while eating). The lens scales with it.</summary>
+    public float HoleRadius { get; set; } = 5.5f;
+
+    /// <summary>How far the shockwave ring travels after the hole collapses, in DIP (default 90).</summary>
+    public double ShockwaveRadius { get; set; } = 90.0;
+
+    /// <summary>Optional per-instance motion level override (e.g. for Reduced Motion demos without changing global theme).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Whether to render frames on a dedicated background worker thread during live playback (default true; synchronous under manual clock).</summary>
+    public bool UseWorkerThread { get; set; } = true;
+
+    /// <summary>Invoked when the component mounts so callers can retain a reference to call <see cref="SwallowAsync"/> and <see cref="ReleaseAsync"/>.</summary>
+    public Action<BlackHole>? OnReady { get; set; }
+
+    /// <summary>True while a transition (or reduced-motion fade) is running or queued.</summary>
+    public bool IsRunning => _isRunning;
+
+    /// <summary>Raised when a queued transition starts.</summary>
+    public event EventHandler<BlackHoleTransitionEventArgs>? TransitionStarted;
+
+    /// <summary>Raised when a transition has finished and the content is back in place.</summary>
+    public event EventHandler<BlackHoleTransitionEventArgs>? TransitionCompleted;
+
+    // Backwards-compatible standalone Mailbox properties
+    public string Title { get; set; } = BlackHoleSamples.Title;
+    public IReadOnlyList<BlackHoleItem>? Items { get; set; }
     public bool AutoPlay { get; set; } = true;
     public Action<IReadOnlyList<BlackHoleItem>>? OnSwallowed { get; set; }
     public Action<IReadOnlyList<BlackHoleItem>>? OnRestored { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // Internal diagnostics / testing hooks
+    internal BlackHoleRenderer? Renderer { get; private set; }
+    internal BlackHoleFrameWorker? Worker { get; private set; }
+    internal double Elapsed { get; private set; }
+    internal int StageFrames { get; private set; }
+    internal int PendingTransitions => _queue.Pending;
+    internal bool StageActive => _stageActive;
+    internal Element? ContentHost => _contentRef.Current;
+    internal DrawingSurfaceElement? StageSurface => _stageRef.Current as DrawingSurfaceElement;
+
+    private bool IsWrapperMode => Child is not null || Children is { Count: > 0 };
+
     protected override void OnMount()
     {
-        if (AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
-        {
-            ScheduleTick();
-        }
+        OnReady?.Invoke(this);
     }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        _abort?.Invoke();
+        DisposeStageBitmap();
     }
 
-    private IReadOnlyList<BlackHoleItem> GetItems() => Items is { Count: > 0 } custom ? custom : DefaultItems;
+    // ------------------------------------------------------------------ Public Transition API
 
-    private void ScheduleTick()
+    /// <summary>
+    /// Pulls <paramref name="targets"/> (elements inside this <see cref="BlackHole"/>) into the hole.
+    /// They stay hidden (<c>opacity: 0</c>) afterwards: remove them from your data when the task completes.
+    /// </summary>
+    public Task SwallowAsync(IReadOnlyList<Element> targets, BlackHoleOptions? options = null)
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(24), OnTick);
+        ArgumentNullException.ThrowIfNull(targets);
+        var list = targets.ToArray();
+        return _queue.Enqueue(() => RunAsync(BlackHoleDirection.Swallow, () => list, options, preHidden: false));
     }
 
-    private void OnTick()
+    /// <summary>
+    /// The reverse of <see cref="SwallowAsync"/>. Call it right after the items are back in the content: they are hidden
+    /// at once, the black hole waits until they stop moving, then they spiral out into place.
+    /// </summary>
+    public Task ReleaseAsync(IReadOnlyList<Element> targets, BlackHoleOptions? options = null)
     {
-        _timer = null;
-        if (!IsMounted) return;
-
-        bool running = _animating.Peek();
-        _ambientPhase += 0.024 * (running ? 2.4 : 1.15);
-        if (running)
+        ArgumentNullException.ThrowIfNull(targets);
+        var list = targets.ToArray();
+        foreach (var target in list)
         {
-            double dur = Math.Max(0.35, DurationMs / 1000.0);
-            double speedFactor = _direction.Peek() == BlackHoleDirection.Release ? 1.0 / 0.92 : 1.0;
-            _transProgress = Math.Min(1.0, _transProgress + (0.024 / dur) * speedFactor);
-            if (_transProgress >= 1.0)
+            HideElement(target);
+        }
+        return _queue.Enqueue(() => RunAsync(BlackHoleDirection.Release, () => list, options, preHidden: true));
+    }
+
+    /// <summary>
+    /// Declarative AwAUI helper for <see cref="ReleaseAsync(IReadOnlyList{Element}, BlackHoleOptions?)"/>:
+    /// waits for newly re-inserted elements to mount and settle in layout, resolves them via
+    /// <paramref name="resolveTargets"/>, and spirals them back out of the black hole.
+    /// </summary>
+    public Task ReleaseAsync(Func<IReadOnlyList<Element>> resolveTargets, BlackHoleOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(resolveTargets);
+        return _queue.Enqueue(() => RunAsync(BlackHoleDirection.Release, resolveTargets, options, preHidden: false));
+    }
+
+    // ------------------------------------------------------------------ Transition Orchestration
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    private async Task RunAsync(
+        BlackHoleDirection direction,
+        Func<IReadOnlyList<Element>> resolveTargets,
+        BlackHoleOptions? options,
+        bool preHidden)
+    {
+        var host = _contentRef.Current;
+        if (host is null || !IsMounted)
+        {
+            return;
+        }
+
+        var level = EffectiveMotionLevel;
+
+        // On declarative Release, wait one frame first if targets have not mounted yet.
+        Element[] resolved = ResolveLiveTargets(host, resolveTargets());
+        if (direction == BlackHoleDirection.Release && resolved.Length == 0 && Root?.Clock is not null)
+        {
+            await DelayTickAsync(16);
+            host = _contentRef.Current;
+            if (host is null || !IsMounted) return;
+            resolved = ResolveLiveTargets(host, resolveTargets());
+        }
+
+        if (resolved.Length == 0)
+        {
+            return;
+        }
+
+        if (direction == BlackHoleDirection.Release && !preHidden)
+        {
+            foreach (var target in resolved)
             {
-                FinishTransition();
-                running = false;
+                HideElement(target);
             }
         }
 
-        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        var args = new BlackHoleTransitionEventArgs(direction, resolved.Length);
+        _isRunning = true;
+        TransitionStarted?.Invoke(this, args);
 
-        bool keepRunning = running || (AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full);
-        if (keepRunning)
+        try
         {
-            ScheduleTick();
+            var duration = options?.Duration ?? EffectiveDuration;
+            if (duration <= TimeSpan.Zero)
+            {
+                duration = TimeSpan.FromMilliseconds(1);
+            }
+
+            if (direction == BlackHoleDirection.Swallow)
+            {
+                if (level == ArcMotionLevel.Full && TryPrepare(direction, resolved, options) is { } run)
+                {
+                    await PlayAsync(run, duration.TotalMilliseconds);
+                }
+                else if (level == ArcMotionLevel.Reduced)
+                {
+                    await FadeAsync(resolved, 1.0, 0.0);
+                }
+
+                foreach (var target in resolved)
+                {
+                    HideElement(target);
+                }
+            }
+            else
+            {
+                if (level != ArcMotionLevel.Off)
+                {
+                    await SettleAsync(host, resolved);
+                }
+
+                // Re-resolve in case layout settled; keep only live descendants
+                host = _contentRef.Current;
+                if (host is not null && IsMounted)
+                {
+                    resolved = ResolveLiveTargets(host, resolved);
+                    if (resolved.Length > 0)
+                    {
+                        if (level == ArcMotionLevel.Full)
+                        {
+                            // If no cached sprites match the current theme, capture them cleanly on 1 tick.
+                            if (!AllHaveCachedSprites(resolved, ArcThemeManager.Peek().Appearance == ArcAppearance.Dark))
+                            {
+                                await CaptureSpritesForReleaseAsync(host, resolved);
+                            }
+
+                            if (TryPrepare(direction, resolved, options) is { } run)
+                            {
+                                await PlayAsync(run, duration.TotalMilliseconds * Math.Max(0.05, ReleaseSpeed));
+                            }
+                        }
+                        else if (level == ArcMotionLevel.Reduced)
+                        {
+                            await FadeAsync(resolved, 0.0, 1.0);
+                        }
+                    }
+                }
+
+                foreach (var target in resolved)
+                {
+                    ShowElement(target);
+                }
+            }
+        }
+        finally
+        {
+            _isRunning = _queue.Pending > 1;
+            TransitionCompleted?.Invoke(this, args);
         }
     }
 
-    private void FinishTransition()
+    private static Element[] ResolveLiveTargets(Element host, IReadOnlyList<Element> candidates)
     {
-        var all = GetItems();
-        var affected = new List<BlackHoleItem>();
-        for (int i = 0; i < all.Count; i++)
+        var live = new List<Element>(candidates.Count);
+        for (int i = 0; i < candidates.Count; i++)
         {
-            if (_batchIds.Contains(all[i].Id)) affected.Add(all[i]);
-        }
-
-        if (_direction.Peek() == BlackHoleDirection.Swallow)
-        {
-            var nextRemoved = new HashSet<string>(_removedIds.Peek(), StringComparer.Ordinal);
-            var nextSelected = new HashSet<string>(_selectedIds.Peek(), StringComparer.Ordinal);
-            for (int i = 0; i < _batchIds.Count; i++)
+            var el = candidates[i];
+            if (el is not null && IsDescendantOf(el, host))
             {
-                nextRemoved.Add(_batchIds[i]);
-                nextSelected.Remove(_batchIds[i]);
+                live.Add(el);
             }
-            _removedIds.Value = nextRemoved;
-            _selectedIds.Value = nextSelected;
-            _animating.Value = false;
-            OnSwallowed?.Invoke(affected);
+        }
+        return live.ToArray();
+    }
+
+    private static bool IsDescendantOf(Element element, Element ancestor)
+    {
+        var cur = element;
+        int guard = 0;
+        while (cur is not null && guard++ < 512)
+        {
+            if (ReferenceEquals(cur, ancestor)) return true;
+            cur = cur.Parent;
+        }
+        return false;
+    }
+
+    private void HideElement(Element target)
+    {
+        if (!_savedOpacity.TryGetValue(target, out _))
+        {
+            _savedOpacity.Add(target, new StrongBox<string?>(target.GetStyleOverride("opacity")));
+        }
+        target.SetStyleOverride("opacity", "0");
+    }
+
+    private void ShowElement(Element target)
+    {
+        if (_savedOpacity.TryGetValue(target, out var saved))
+        {
+            target.SetStyleOverride("opacity", saved.Value);
+            _savedOpacity.Remove(target);
         }
         else
         {
-            var nextRemoved = new HashSet<string>(_removedIds.Peek(), StringComparer.Ordinal);
-            for (int i = 0; i < _batchIds.Count; i++) nextRemoved.Remove(_batchIds[i]);
-            _removedIds.Value = nextRemoved;
-            _animating.Value = false;
-            OnRestored?.Invoke(affected);
+            target.SetStyleOverride("opacity", null);
         }
     }
 
-    private void ToggleSelect(string id)
+    private bool AllHaveCachedSprites(Element[] targets, bool isDarkMode)
     {
-        if (_animating.Peek()) return;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            if (TryGetCachedSprite(targets[i], isDarkMode) is null)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private BlackHoleCachedSprite? TryGetCachedSprite(Element target, bool isDarkMode)
+    {
+        string? key = target.GetAttribute("data-black-hole-key") ?? target.Id;
+        if (!string.IsNullOrEmpty(key)
+            && _spriteByKey.TryGetValue(key, out var keyed)
+            && keyed.IsDarkMode == isDarkMode)
+        {
+            return keyed;
+        }
+        if (_spriteByElement.TryGetValue(target, out var byEl) && byEl.IsDarkMode == isDarkMode)
+        {
+            return byEl;
+        }
+        return null;
+    }
+
+    private void StoreCachedSprite(Element target, BlackHoleCachedSprite sprite)
+    {
+        string? key = target.GetAttribute("data-black-hole-key") ?? target.Id;
+        if (!string.IsNullOrEmpty(key))
+        {
+            _spriteByKey[key] = sprite;
+        }
+        _spriteByElement.AddOrUpdate(target, sprite);
+    }
+
+    private async Task CaptureSpritesForReleaseAsync(Element host, Element[] targets)
+    {
+        if (Root?.Clock is null) return;
+        foreach (var target in targets)
+        {
+            target.SetStyleOverride("opacity", "1");
+        }
+        await DelayTickAsync(16);
+        if (!IsMounted) return;
+
+        var hostRect = host.GetBoundingClientRect();
+        if (hostRect.IsFinite && !hostRect.IsEmpty)
+        {
+            double scale = ResolveCaptureScale();
+            using var snap = host.CaptureSnapshot((float)scale);
+            if (snap is not null)
+            {
+                bool redFirst = snap.Format == PixelFormat.Rgba8888;
+                bool isDark = ArcThemeManager.Peek().Appearance == ArcAppearance.Dark;
+                var temp = new BlackHoleRenderer(snap.Width, snap.Height, scale, redFirst);
+                var full = new uint[snap.Width * snap.Height];
+                BlackHoleRenderer.ReadBitmap(snap, full, snap.Width, snap.Height);
+
+                foreach (var target in targets)
+                {
+                    var tr = target.GetBoundingClientRect();
+                    if (!tr.IsFinite || tr.IsEmpty) continue;
+                    var rel = new Rect(tr.X - hostRect.X, tr.Y - hostRect.Y, tr.Width, tr.Height);
+                    float radius = ExtractCornerRadius(target, rel);
+                    var sprite = temp.ExtractItemFromFull(full, rel, radius, isDark);
+                    StoreCachedSprite(target, sprite);
+                }
+            }
+        }
+
+        foreach (var target in targets)
+        {
+            target.SetStyleOverride("opacity", "0");
+        }
+        await DelayTickAsync(16);
+    }
+
+    // ------------------------------------------------------------------ Prepare & Pixel Separation
+
+    private sealed record Prepared(BlackHoleRenderer Renderer, BlackHoleDirection Direction);
+
+    private double ResolveCaptureScale()
+    {
+        double s = (Root?.Pipeline as RenderPipeline)?.Scale ?? 1.0;
+        return Math.Clamp(s, 1.0, MaxScale);
+    }
+
+    private static float ExtractCornerRadius(Element target, Rect relRect)
+    {
+        var cs = target.ComputedStyle;
+        if (cs is null) return 0f;
+        var tl = cs.BorderTopLeftRadius;
+        if (tl.IsZero) return 0f;
+        return Math.Max(0f, tl.Horizontal.Resolve(relRect.Width));
+    }
+
+    private Prepared? TryPrepare(BlackHoleDirection direction, Element[] targets, BlackHoleOptions? options)
+    {
+        var host = _contentRef.Current;
+        if (host is null || _stageRef.Current is not DrawingSurfaceElement)
+        {
+            return null;
+        }
+
+        var hostRect = host.GetBoundingClientRect();
+        if (!hostRect.IsFinite || hostRect.Width < 1f || hostRect.Height < 1f)
+        {
+            return null;
+        }
+
+        var rects = new List<Rect>(targets.Length);
+        var validTargets = new List<Element>(targets.Length);
+        for (int i = 0; i < targets.Length; i++)
+        {
+            var tr = targets[i].GetBoundingClientRect();
+            if (!tr.IsFinite || tr.Width < 1f || tr.Height < 1f) continue;
+            var rel = new Rect(tr.X - hostRect.X, tr.Y - hostRect.Y, tr.Width, tr.Height);
+            rects.Add(rel);
+            validTargets.Add(targets[i]);
+        }
+
+        if (rects.Count == 0)
+        {
+            return null;
+        }
+
+        double scale = ResolveCaptureScale();
+        using var snapshot = host.CaptureSnapshot((float)scale);
+        if (snapshot is null || snapshot.Width < 1 || snapshot.Height < 1)
+        {
+            return null;
+        }
+
+        bool redFirst = snapshot.Format == PixelFormat.Rgba8888;
+        var tokens = ArcThemeManager.Tokens;
+        bool isDark = tokens.IsDark;
+        var renderer = new BlackHoleRenderer(snapshot.Width, snapshot.Height, scale, redFirst);
+        var full = new uint[snapshot.Width * snapshot.Height];
+        BlackHoleRenderer.ReadBitmap(snapshot, full, snapshot.Width, snapshot.Height);
+
+        if (direction == BlackHoleDirection.Swallow)
+        {
+            Array.Copy(full, renderer.Rest, full.Length);
+            for (int i = 0; i < validTargets.Count; i++)
+            {
+                var target = validTargets[i];
+                var rel = rects[i];
+                float cornerRadius = ExtractCornerRadius(target, rel);
+                var sprite = renderer.ExtractItemFromFull(full, rel, cornerRadius, isDark);
+                StoreCachedSprite(target, sprite);
+                renderer.ClearTargetInRest(full, rel, rects, tokens.Surface);
+            }
+        }
+        else
+        {
+            // During Release, the restored targets are hidden (opacity: 0), so snapshot IS the exact Rest layer!
+            Array.Copy(full, renderer.Rest, full.Length);
+            for (int i = 0; i < validTargets.Count; i++)
+            {
+                var target = validTargets[i];
+                var rel = rects[i];
+                if (TryGetCachedSprite(target, isDark) is { } sprite)
+                {
+                    renderer.BlitCachedSpriteIntoItems(sprite, rel);
+                }
+            }
+        }
+
+        var center = ResolveOrigin(options, hostRect, rects);
+        var look = BlackHoleLook.FromTheme(isDark, HoleRadius, ShockwaveRadius);
+        renderer.BuildMesh(rects, center, look);
+        return new Prepared(renderer, direction);
+    }
+
+    private static Point ResolveOrigin(BlackHoleOptions? options, Rect hostRect, List<Rect> rects)
+    {
+        if (options?.Origin is { } explicitOrigin)
+        {
+            return explicitOrigin;
+        }
+
+        if (options?.OriginElement is { } originEl)
+        {
+            var elRect = originEl.GetBoundingClientRect();
+            if (elRect.IsFinite && !elRect.IsEmpty)
+            {
+                return new Point(elRect.Center.X - hostRect.X, elRect.Center.Y - hostRect.Y);
+            }
+        }
+
+        var union = rects[0];
+        for (int i = 1; i < rects.Count; i++)
+        {
+            union = union.Union(rects[i]);
+        }
+        return union.Center;
+    }
+
+    // ------------------------------------------------------------------ Playback (Zero-DOM-Rebuild)
+
+    private Task PlayAsync(Prepared run, double lengthMs)
+    {
+        var host = _contentRef.Current;
+        var stage = _stageRef.Current as DrawingSurfaceElement;
+        var clock = Root?.Clock;
+        if (host is null || stage is null || clock is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var renderer = run.Renderer;
+        bool swallow = run.Direction == BlackHoleDirection.Swallow;
+        double reference = BlackHoleMath.ReferenceDuration;
+        double swallowLength = swallow ? lengthMs : lengthMs / Math.Max(0.05, ReleaseSpeed);
+        var done = new TaskCompletionSource();
+        IDisposable? timer = null;
+        BlackHoleFrameWorker? worker = null;
+        string? savedHostOpacity = host.GetStyleOverride("opacity");
+        TimeSpan lastTick = clock.Now;
+        double lastStep = 1000.0 / 60.0;
+        bool useWorker = UseWorkerThread && clock is not ManualUIClock;
+
+        Renderer = renderer;
+        Elapsed = 0;
+
+        double TimeAt(double e) => swallow
+            ? Math.Min(reference, e / swallowLength * reference)
+            : BlackHoleMath.SwallowTimeForRelease(e, swallowLength, ReleaseSpeed) / swallowLength * reference;
+
+        void Finish()
+        {
+            if (done.Task.IsCompleted) return;
+            _abort = null;
+            timer?.Dispose();
+            timer = null;
+            worker?.Dispose();
+            Worker = null;
+            EndStage();
+            host.SetStyleOverride("opacity", savedHostOpacity);
+            Renderer = null;
+            done.TrySetResult();
+        }
+
+        // First frame rendered synchronously so the stage never shows an empty bitmap.
+        BeginStage(renderer.Width, renderer.Height, renderer.RedFirst);
+        renderer.Render(TimeAt(0));
+        PresentStage(renderer, renderer.Output);
+        host.SetStyleOverride("opacity", "0");
+        _abort = Finish;
+
+        if (useWorker)
+        {
+            try
+            {
+                worker = new BlackHoleFrameWorker(renderer);
+                Worker = worker;
+                worker.Start(TimeAt(lastStep));
+            }
+            catch (Exception)
+            {
+                worker = null;
+            }
+        }
+
+        void ScheduleNext()
+        {
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+            timer = clock.Schedule(TimeSpan.FromMilliseconds(16), OnTick);
+        }
+
+        void OnTick()
+        {
+            timer = null;
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+
+            var now = clock.Now;
+            double step = (now - lastTick).TotalMilliseconds;
+            if (step <= 0) step = 16.0;
+            lastTick = now;
+            Elapsed += step;
+
+            if (Elapsed >= lengthMs)
+            {
+                Finish();
+                return;
+            }
+
+            if (worker is null)
+            {
+                renderer.Render(TimeAt(Elapsed));
+                PresentStage(renderer, renderer.Output);
+            }
+            else
+            {
+                if (!worker.Wait())
+                {
+                    Finish();
+                    return;
+                }
+                lastStep = step > 0 ? step : lastStep;
+                var frame = renderer.Output;
+                worker.Start(TimeAt(Elapsed + lastStep));
+                PresentStage(renderer, frame);
+            }
+
+            ScheduleNext();
+        }
+
+        ScheduleNext();
+        return done.Task;
+    }
+
+    private Task FadeAsync(Element[] targets, double from, double to)
+    {
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var done = new TaskCompletionSource();
+        double elapsed = 0.0;
+        TimeSpan lastTick = clock.Now;
+        IDisposable? timer = null;
+
+        void Apply(double p)
+        {
+            double k = Math.Clamp(from + (to - from) * p, 0.0, 1.0);
+            string val = k.ToString("0.###", CultureInfo.InvariantCulture);
+            for (int i = 0; i < targets.Length; i++)
+            {
+                targets[i].SetStyleOverride("opacity", val);
+            }
+        }
+
+        void Finish()
+        {
+            if (done.Task.IsCompleted) return;
+            _abort = null;
+            timer?.Dispose();
+            timer = null;
+            Apply(1.0);
+            done.TrySetResult();
+        }
+
+        void ScheduleNext()
+        {
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+            timer = clock.Schedule(TimeSpan.FromMilliseconds(16), OnTick);
+        }
+
+        void OnTick()
+        {
+            timer = null;
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+            var now = clock.Now;
+            double step = (now - lastTick).TotalMilliseconds;
+            if (step <= 0) step = 16.0;
+            lastTick = now;
+            elapsed += step;
+            if (elapsed >= ReducedFade.TotalMilliseconds)
+            {
+                Finish();
+                return;
+            }
+            Apply(elapsed / ReducedFade.TotalMilliseconds);
+            ScheduleNext();
+        }
+
+        Apply(0.0);
+        _abort = Finish;
+        ScheduleNext();
+        return done.Task;
+    }
+
+    private Task SettleAsync(Element host, Element[] targets)
+    {
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var done = new TaskCompletionSource();
+        var last = new Rect[targets.Length];
+        double elapsed = 0.0;
+        int still = 0;
+        int frames = 0;
+        TimeSpan lastTick = clock.Now;
+        IDisposable? timer = null;
+
+        bool MeasureMoved()
+        {
+            var hostRect = host.GetBoundingClientRect();
+            bool moved = false;
+            for (int i = 0; i < targets.Length; i++)
+            {
+                var tr = targets[i].GetBoundingClientRect();
+                var rect = tr.IsFinite ? new Rect(tr.X - hostRect.X, tr.Y - hostRect.Y, tr.Width, tr.Height) : default;
+                var prev = last[i];
+                if (Math.Abs(rect.X - prev.X) > 0.05f || Math.Abs(rect.Y - prev.Y) > 0.05f ||
+                    Math.Abs(rect.Width - prev.Width) > 0.05f || Math.Abs(rect.Height - prev.Height) > 0.05f)
+                {
+                    moved = true;
+                }
+                last[i] = rect;
+            }
+            return moved;
+        }
+
+        void Finish()
+        {
+            if (done.Task.IsCompleted) return;
+            _abort = null;
+            timer?.Dispose();
+            timer = null;
+            done.TrySetResult();
+        }
+
+        void ScheduleNext()
+        {
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+            timer = clock.Schedule(TimeSpan.FromMilliseconds(16), OnTick);
+        }
+
+        void OnTick()
+        {
+            timer = null;
+            if (done.Task.IsCompleted || !IsMounted)
+            {
+                Finish();
+                return;
+            }
+            var now = clock.Now;
+            double step = (now - lastTick).TotalMilliseconds;
+            if (step <= 0) step = 16.0;
+            lastTick = now;
+            elapsed += step;
+            frames++;
+            still = MeasureMoved() ? 0 : still + 1;
+            if ((still >= 2 && frames >= 2) || elapsed >= SettleTimeout.TotalMilliseconds)
+            {
+                Finish();
+                return;
+            }
+            ScheduleNext();
+        }
+
+        MeasureMoved();
+        _abort = Finish;
+        ScheduleNext();
+        return done.Task;
+    }
+
+    private Task DelayTickAsync(double ms)
+    {
+        var clock = Root?.Clock;
+        if (clock is null) return Task.CompletedTask;
+        var tcs = new TaskCompletionSource();
+        clock.Schedule(TimeSpan.FromMilliseconds(ms), () => tcs.TrySetResult());
+        return tcs.Task;
+    }
+
+    // ------------------------------------------------------------------ Stage Surface Painting
+
+    private void BeginStage(int width, int height, bool redFirst)
+    {
+        var fmt = redFirst ? PixelFormat.Rgba8888 : PixelFormat.Bgra8888;
+        if (_stageBitmap is null || _stageBitmap.IsDisposed || _stageBitmap.Width != width || _stageBitmap.Height != height || _stageBitmap.Format != fmt)
+        {
+            DisposeStageBitmap();
+            _stageBitmap = new Bitmap(new PixelSize(width, height), fmt);
+        }
+        _stageActive = true;
+    }
+
+    private void PresentStage(BlackHoleRenderer renderer, uint[] pixels)
+    {
+        if (_stageBitmap is null || _stageBitmap.IsDisposed) return;
+        renderer.CopyOutputToBitmap(_stageBitmap, pixels);
+        StageFrames++;
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void EndStage()
+    {
+        _stageActive = false;
+        DisposeStageBitmap();
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void DisposeStageBitmap()
+    {
+        if (_stageBitmap is not null)
+        {
+            _stageBitmap.Dispose();
+            _stageBitmap = null;
+        }
+    }
+
+    private void DrawStage(DrawingSurfacePaintContext ctx)
+    {
+        if (!_stageActive || _stageBitmap is null || _stageBitmap.IsDisposed)
+        {
+            return;
+        }
+        if (ctx.ContentBox.Width <= 0f || ctx.ContentBox.Height <= 0f)
+        {
+            return;
+        }
+        ctx.DrawingContext.DrawImage(_stageBitmap, ctx.ContentBox, ImageSampling.Linear, 1f);
+    }
+
+    // ------------------------------------------------------------------ Standalone Built-in Mailbox Helpers
+
+    private IReadOnlyList<BlackHoleItem> GetStandaloneItems() => Items is { Count: > 0 } custom ? custom : DefaultItems;
+
+    private Ref<Element> GetRowRef(string id)
+    {
+        if (!_rowRefs.TryGetValue(id, out var r))
+        {
+            r = new Ref<Element>();
+            _rowRefs[id] = r;
+        }
+        return r;
+    }
+
+    private void ToggleStandaloneItem(string id)
+    {
+        if (_standaloneBusy || IsRunning) return;
         var next = new HashSet<string>(_selectedIds.Peek(), StringComparer.Ordinal);
         if (!next.Add(id)) next.Remove(id);
         _selectedIds.Value = next;
-        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
-    private void StartSwallow()
+    private async Task DeleteStandaloneAsync()
     {
-        var sel = _selectedIds.Peek();
-        if (_animating.Peek() || sel.Count == 0) return;
-        var all = GetItems();
-        _batchIds = new List<string>(sel);
-        _batchIndices = new List<int>(sel.Count);
+        if (_standaloneBusy || IsRunning) return;
+        var selected = _selectedIds.Peek();
+        var removed = _removedIds.Peek();
+        var all = GetStandaloneItems();
+        var batch = new List<BlackHoleItem>();
+        var targetEls = new List<Element>();
         for (int i = 0; i < all.Count; i++)
         {
-            if (sel.Contains(all[i].Id)) _batchIndices.Add(i);
+            var item = all[i];
+            if (removed.Contains(item.Id) || !selected.Contains(item.Id)) continue;
+            batch.Add(item);
+            if (_rowRefs.TryGetValue(item.Id, out var r) && r.Current is { } el)
+            {
+                targetEls.Add(el);
+            }
         }
-        _direction.Value = BlackHoleDirection.Swallow;
-        _transProgress = 0.0;
-        _animating.Value = true;
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        if (batch.Count == 0) return;
+
+        _standaloneBusy = true;
+        try
         {
-            FinishTransition();
-            return;
+            if (targetEls.Count > 0)
+            {
+                await SwallowAsync(targetEls);
+            }
+
+            var nextRemoved = new HashSet<string>(_removedIds.Peek(), StringComparer.Ordinal);
+            var nextSelected = new HashSet<string>(_selectedIds.Peek(), StringComparer.Ordinal);
+            _lastBatchIds = new List<string>(batch.Count);
+            for (int i = 0; i < batch.Count; i++)
+            {
+                nextRemoved.Add(batch[i].Id);
+                nextSelected.Remove(batch[i].Id);
+                _lastBatchIds.Add(batch[i].Id);
+            }
+            _removedIds.Value = nextRemoved;
+            _selectedIds.Value = nextSelected;
+            _lastRemovedCount.Value = batch.Count;
+            OnSwallowed?.Invoke(batch);
         }
-        ScheduleTick();
+        finally
+        {
+            _standaloneBusy = false;
+        }
     }
 
-    private void StartRelease()
+    private async Task UndoStandaloneAsync()
     {
-        var rem = _removedIds.Peek();
-        if (_animating.Peek() || rem.Count == 0) return;
-        var all = GetItems();
-        _batchIds = new List<string>(rem);
-        _batchIndices = new List<int>(rem.Count);
-        for (int i = 0; i < all.Count; i++)
+        if (_standaloneBusy || IsRunning) return;
+        var removed = _removedIds.Peek();
+        var batchIds = _lastBatchIds.Count > 0
+            ? _lastBatchIds.Where(removed.Contains).ToList()
+            : removed.ToList();
+        if (batchIds.Count == 0) return;
+
+        var all = GetStandaloneItems();
+        var batchItems = all.Where(it => batchIds.Contains(it.Id)).ToList();
+
+        _standaloneBusy = true;
+        _lastBatchIds = new List<string>();
+        try
         {
-            if (rem.Contains(all[i].Id)) _batchIndices.Add(i);
+            // Restore rows into the DOM hidden (opacity: 0 via _releasingIds) so they never flash before reverse spiral.
+            var nextRemoved = new HashSet<string>(removed, StringComparer.Ordinal);
+            var nextReleasing = new HashSet<string>(batchIds, StringComparer.Ordinal);
+            for (int i = 0; i < batchIds.Count; i++)
+            {
+                nextRemoved.Remove(batchIds[i]);
+            }
+            _releasingIds.Value = nextReleasing;
+            _removedIds.Value = nextRemoved;
+            _lastRemovedCount.Value = nextRemoved.Count;
+
+            await ReleaseAsync(() =>
+            {
+                var els = new List<Element>(batchIds.Count);
+                for (int i = 0; i < batchIds.Count; i++)
+                {
+                    if (_rowRefs.TryGetValue(batchIds[i], out var r) && r.Current is { } el)
+                    {
+                        els.Add(el);
+                    }
+                }
+                return els;
+            });
+
+            _releasingIds.Value = new HashSet<string>(StringComparer.Ordinal);
+            OnRestored?.Invoke(batchItems);
         }
-        _direction.Value = BlackHoleDirection.Release;
-        _transProgress = 0.0;
-        _animating.Value = true;
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        finally
         {
-            FinishTransition();
-            return;
+            _standaloneBusy = false;
         }
-        ScheduleTick();
     }
+
+    // ------------------------------------------------------------------ Build
 
     protected override Node Build()
     {
-        var all = GetItems();
-        var selected = _selectedIds.Value;
-        var removed = _removedIds.Value;
-        bool running = _animating.Value;
-        var dir = _direction.Value;
-        float holeR = Math.Clamp(HoleRadius, 16f, 44f);
-
-        var vortexSurface = new DrawingSurface(ctx =>
-            DrawBlackHoleScene(
-                ctx.DrawingContext,
-                ctx.ContentBox,
-                ArcThemeManager.Tokens,
-                (float)_ambientPhase,
-                holeR,
-                _animating.Peek(),
-                _direction.Peek(),
-                _animating.Peek() ? (float)_transProgress : 0f,
-                _batchIndices,
-                _selectedIds.Peek().Count))
+        if (IsWrapperMode)
         {
-            Ref = _canvasRef,
-            Width = 440f,
-            Height = 236f,
-            Style = "width: 100%; height: 236px;",
+            return BuildWrapper();
+        }
+        return BuildStandaloneMailbox();
+    }
+
+    private Node BuildWrapper()
+    {
+        var contentChildren = new NodeList();
+        if (Child is not null) contentChildren.Add(Child);
+        if (Children is { Count: > 0 })
+        {
+            for (int i = 0; i < Children.Count; i++)
+            {
+                contentChildren.Add(Children[i]);
+            }
+        }
+
+        var stage = BuildStageSurface();
+        var host = new Div
+        {
+            Ref = _contentRef,
+            Class = "relative w-full",
+            Children = contentChildren,
+        };
+        host.Attributes["data-slot"] = "arc-black-hole-content";
+
+        var root = new Div
+        {
+            Children = [host, stage],
+        };
+
+        return ArcSpecialParts.Style(
+            root,
+            "arc-black-hole",
+            "relative block w-full",
+            Class,
+            Rest);
+    }
+
+    private DrawingSurface BuildStageSurface()
+    {
+        var stage = new DrawingSurface(_drawStage)
+        {
+            Ref = _stageRef,
+            Style = "position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20;",
             Class = "block",
         };
-        vortexSurface.Attributes["data-slot"] = "arc-black-hole-stage";
+        stage.Attributes["data-slot"] = "arc-black-hole-stage";
+        stage.Attributes["aria-hidden"] = "true";
+        return stage;
+    }
 
+    private Node BuildStandaloneMailbox()
+    {
+        var all = GetStandaloneItems();
+        var selected = _selectedIds.Value;
+        var removed = _removedIds.Value;
+        var releasing = _releasingIds.Value;
+        int removedCount = _lastRemovedCount.Value > 0 ? _lastRemovedCount.Value : removed.Count;
+
+        int selectedPresentCount = 0;
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (!removed.Contains(all[i].Id) && selected.Contains(all[i].Id))
+            {
+                selectedPresentCount++;
+            }
+        }
+
+        // Header: "Mailbox" + Delete N secondary button
+        var deleteBtn = new UIButton
+        {
+            Disabled = _standaloneBusy || IsRunning || selectedPresentCount == 0,
+            Class = ArcSpecialParts.Cn(
+                "inline-flex items-center gap-2 rounded-control border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-all cursor-pointer",
+                selectedPresentCount > 0 ? "opacity-100" : "opacity-0 pointer-events-none"),
+            Style = "height: 32px;",
+            OnClick = ev => { _ = DeleteStandaloneAsync(); },
+            Children =
+            [
+                ArcSpecialParts.Glyph(ArcIcons.Trash2, "size-4 shrink-0"),
+                new UIText(selectedPresentCount > 0 ? BlackHoleSamples.DeleteLabel(selectedPresentCount) : "Delete"),
+            ],
+        };
+        deleteBtn.Attributes["type"] = "button";
+        deleteBtn.Attributes["data-slot"] = "arc-black-hole-swallow";
+
+        var header = new Div
+        {
+            Class = "flex items-center justify-between border-b border-border-subtle",
+            Style = "height: 60px; padding: 8px 12px 8px 18px;",
+            Children =
+            [
+                new UIText(Title)
+                {
+                    Class = "text-foreground font-medium",
+                    Style = "font-size: 16px; letter-spacing: -0.16px;",
+                },
+                deleteBtn,
+            ],
+        };
+
+        // Rows list wrapped in the real BlackHole stage
         var rows = new NodeList(all.Count);
         for (int i = 0; i < all.Count; i++)
         {
             var item = all[i];
             if (removed.Contains(item.Id)) continue;
             bool isSel = selected.Contains(item.Id);
-            bool inFlight = running && dir == BlackHoleDirection.Swallow && _batchIds.Contains(item.Id);
+            bool isRel = releasing.Contains(item.Id);
             string id = item.Id;
+            var hues = DefaultHues[i % DefaultHues.Length];
+
             var row = new UIButton
             {
+                Ref = GetRowRef(id),
+                Key = id,
                 Class = ArcSpecialParts.Cn(
-                    "flex w-full items-center justify-between gap-3 rounded-control border px-3 py-2 text-left cursor-pointer transition-all",
-                    inFlight
-                        ? "border-accent/40 bg-accent-subtle/40 opacity-25 scale-95"
-                        : isSel
-                            ? "border-accent bg-accent-subtle/60 text-foreground"
-                            : "border-border-subtle bg-surface-raised text-foreground hover:bg-surface-muted/60"),
-                OnClick = _ => ToggleSelect(id),
+                    "flex w-full items-center gap-3 text-left cursor-pointer transition-colors",
+                    isSel ? "bg-surface-muted" : "bg-surface hover:bg-surface-muted"),
+                Style = isRel
+                    ? "padding: 10px 12px; border-radius: 20px; min-height: 60px; opacity: 0;"
+                    : "padding: 10px 12px; border-radius: 20px; min-height: 60px;",
+                OnClick = _ => ToggleStandaloneItem(id),
                 Children =
                 [
+                    // Circular selection checkbox (18x18)
                     new Div
                     {
-                        Class = "flex items-center gap-2.5 min-w-0",
+                        Class = ArcSpecialParts.Cn(
+                            "flex items-center justify-center shrink-0 rounded-full border",
+                            isSel ? "border-foreground bg-foreground text-surface" : "border-border-strong bg-transparent"),
+                        Style = "width: 18px; height: 18px;",
+                        Children = isSel ? [ArcSpecialParts.Glyph(ArcIcons.Check, "size-3")] : [],
+                    },
+                    // Official dual-layer HSL gradient avatar (32x32)
+                    BuildHslAvatar(hues),
+                    // Sender + Subject
+                    new Div
+                    {
+                        Class = "flex flex-col min-w-0 flex-1",
                         Children =
                         [
-                            new Div
+                            new UIText(item.Title)
                             {
-                                Class = ArcSpecialParts.Cn(
-                                    "size-4 rounded border flex items-center justify-center shrink-0",
-                                    isSel ? "border-accent bg-accent text-accent-foreground" : "border-border-strong bg-surface"),
-                                Children = isSel ? [ArcSpecialParts.Glyph(ArcIcons.Check, "size-3")] : [],
+                                Class = "text-foreground font-medium truncate",
+                                Style = "font-size: 14px; line-height: 19.6px;",
                             },
-                            new Div
+                            new UIText(item.Subtitle)
                             {
-                                Class = "flex flex-col min-w-0",
-                                Children =
-                                [
-                                    new UIText(item.Title) { Class = "text-xs font-semibold truncate" },
-                                    new UIText(item.Subtitle) { Class = "text-[11px] text-secondary truncate" },
-                                ],
+                                Class = "text-secondary truncate",
+                                Style = "font-size: 14px; line-height: 19.6px; margin-top: 1px;",
                             },
                         ],
                     },
-                    new Span(item.Meta) { Class = "text-[11px] text-muted shrink-0" },
+                    // Tabular-nums timestamp
+                    new Span(item.Meta)
+                    {
+                        Class = "text-muted shrink-0",
+                        Style = "font-size: 12px; line-height: 16.8px; font-variant-numeric: tabular-nums;",
+                    },
                 ],
             };
             row.Attributes["type"] = "button";
             row.Attributes["data-slot"] = "arc-black-hole-item";
+            row.Attributes["data-black-hole-key"] = id;
             rows.Add(row);
         }
 
-        var deleteBtn = new UIButton
+        double minListHeight = all.Count * 60.2 + 12.0;
+        var listStageHost = new Div
         {
-            Disabled = running || selected.Count == 0,
-            Class = "inline-flex items-center gap-1.5 rounded-pill border border-danger/40 bg-danger-subtle px-3 py-1 text-xs font-semibold text-danger cursor-pointer disabled:opacity-45",
-            OnClick = _ => StartSwallow(),
+            Class = "relative w-full",
+            Style = FormattableString.Invariant($"min-height: {minListHeight:0.#}px;"),
             Children =
             [
-                ArcSpecialParts.Glyph(ArcIcons.Trash2, "size-3.5"),
-                new UIText(selected.Count > 0 ? FormattableString.Invariant($"Swallow {selected.Count}") : "Select items"),
+                new Div
+                {
+                    Ref = _contentRef,
+                    Class = "relative flex flex-col w-full",
+                    Style = FormattableString.Invariant($"padding: 6px; min-height: {minListHeight:0.#}px;"),
+                    Children = rows,
+                },
+                BuildStageSurface(),
             ],
         };
-        deleteBtn.Attributes["type"] = "button";
-        deleteBtn.Attributes["data-slot"] = "arc-black-hole-swallow";
 
+        var card = new Div
+        {
+            Class = "w-full rounded-surface border border-border bg-surface overflow-hidden",
+            Children = [header, listStageHost],
+        };
+
+        // Floating Undo pill under the card
         var undoBtn = new UIButton
         {
-            Disabled = running || removed.Count == 0,
-            Class = "inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-raised px-3 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer disabled:opacity-40",
-            OnClick = _ => StartRelease(),
-            Children =
-            [
-                ArcSpecialParts.Glyph(ArcIcons.RotateCcw, "size-3.5"),
-                new UIText(removed.Count > 0 ? FormattableString.Invariant($"Release ({removed.Count})") : "Release"),
-            ],
+            Disabled = _standaloneBusy || IsRunning || removed.Count == 0,
+            Class = "inline-flex items-center justify-center rounded-pill px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Style = "height: 30px;",
+            OnClick = ev => { _ = UndoStandaloneAsync(); },
+            Children = [new UIText(BlackHoleSamples.Undo)],
         };
         undoBtn.Attributes["type"] = "button";
         undoBtn.Attributes["data-slot"] = "arc-black-hole-release";
+
+        var toastPill = new Div
+        {
+            Class = ArcSpecialParts.Cn(
+                "inline-flex items-center gap-1 rounded-pill border border-border bg-surface shadow-resting transition-opacity",
+                removed.Count > 0 ? "opacity-100" : "opacity-0 pointer-events-none"),
+            Style = "height: 38px; padding: 0 4px 0 14px;",
+            Children =
+            [
+                new UIText(BlackHoleSamples.RemovedLabel(Math.Max(1, removedCount)))
+                {
+                    Class = "text-secondary",
+                    Style = "font-size: 14px;",
+                },
+                undoBtn,
+            ],
+        };
 
         var root = new Div
         {
             Children =
             [
+                card,
                 new Div
                 {
-                    Class = "flex items-center justify-between gap-2",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-2",
-                            Children =
-                            [
-                                new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                                new Span(running
-                                    ? (dir == BlackHoleDirection.Swallow ? "Event horizon open" : "Releasing mass")
-                                    : FormattableString.Invariant($"{all.Count - removed.Count} items"))
-                                {
-                                    Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary",
-                                },
-                            ],
-                        },
-                        new Div { Class = "flex items-center gap-1.5", Children = [deleteBtn, undoBtn] },
-                    ],
+                    Class = "flex items-center justify-center w-full",
+                    Style = "height: 40px;",
+                    Children = [toastPill],
                 },
-                new Div
-                {
-                    Class = "rounded-panel border border-border overflow-hidden shadow-inner",
-                    Children = [vortexSurface],
-                },
-                new Div { Class = "flex flex-col gap-1.5", Children = rows },
             ],
         };
 
         return ArcSpecialParts.Style(
             root,
             "arc-black-hole",
-            "flex flex-col gap-3 rounded-surface border border-border bg-surface p-4 shadow-resting w-full max-w-[480px]",
+            "flex flex-col gap-4 w-full max-w-[480px]",
             Class,
             Rest);
     }
 
-    private static double EaseOutBack(double p)
-    {
-        p = Math.Clamp(p, 0.0, 1.0);
-        double q = p - 1.0;
-        return 1.0 + (BackOvershoot + 1.0) * q * q * q + BackOvershoot * q * q;
-    }
-
-    private static double EaseOutCubic(double p)
-    {
-        p = Math.Clamp(p, 0.0, 1.0);
-        double q = 1.0 - p;
-        return 1.0 - q * q * q;
-    }
-
-    private static void EvaluateHoleState(double tMs, float baseR, out float coreR, out float shockR, out float shockAlpha)
-    {
-        double core;
-        if (tMs <= OpenStartMs) core = baseR * 0.48;
-        else if (tMs < OpenStartMs + OpenLengthMs) core = baseR * (0.48 + 0.52 * EaseOutBack((tMs - OpenStartMs) / OpenLengthMs));
-        else if (tMs < GrowStartMs) core = baseR;
-        else if (tMs < GrowEndMs) core = baseR * (1.0 + CoreGrowth * (tMs - GrowStartMs) / (GrowEndMs - GrowStartMs));
-        else if (tMs < CollapseStartMs) core = baseR * (1.0 + CoreGrowth);
-        else if (tMs < CollapseStartMs + CollapseLengthMs)
-        {
-            double p = (tMs - CollapseStartMs) / CollapseLengthMs;
-            core = baseR * (1.0 + CoreGrowth) * Math.Max(0.18, 1.0 - Math.Pow(p, CollapsePower));
-        }
-        else core = baseR * 0.48;
-
-        coreR = (float)core;
-        shockR = 0f;
-        shockAlpha = 0f;
-        if (tMs > ShockStartMs && tMs < ShockStartMs + ShockLengthMs)
-        {
-            double p = (tMs - ShockStartMs) / ShockLengthMs;
-            shockR = (float)(baseR * 0.8 + 112.0 * EaseOutCubic(p));
-            shockAlpha = (float)(0.85 * (1.0 - p) * (1.0 - p));
-        }
-    }
-
     /// <summary>
-    /// Forward point-mass lens deflection derived from <c>BlackHoleMath.LensSource</c>:
-    /// curves spacetime grid vertices around the Einstein ring of radius <paramref name="einstein"/>.
+    /// Builds the official Arc 32×32 dual-layer HSL gradient avatar (linear base + upper-right radial glow),
+    /// matching <c>BlackHoleMailbox.BuildAvatar</c> 1:1.
     /// </summary>
-    private static Point DeflectByGravity(float x, float y, float cx, float cy, float einstein, float coreR)
+    public static Node BuildHslAvatar(IReadOnlyList<double> hues)
     {
-        float dx = x - cx;
-        float dy = y - cy;
-        float r2 = dx * dx + dy * dy;
-        float minR = MathF.Max(coreR * 0.9f, 8f);
-        if (r2 < 1e-4f) return new Point(cx, cy);
-        float r = MathF.Sqrt(r2);
-        // Point-mass Einstein deflection pushes background rays tangentially outward around the horizon
-        float e2 = einstein * einstein;
-        float shift = (e2 / (r + einstein * 0.65f)) * 0.42f;
-        float newR = MathF.Max(minR, r + shift);
-        float scale = newR / r;
-        return new Point(cx + dx * scale, cy + dy * scale);
+        if (hues.Count == 0) hues = DefaultHues[0];
+        string c0 = HslToCss(hues[0], 0.78, 0.62);
+        string c1 = HslToCss(hues[1 % hues.Count], 0.78, 0.60);
+        string c2 = HslToCss(hues[hues.Count > 2 ? 2 : 0], 0.78, 0.66);
+
+        return new Div
+        {
+            Class = "relative shrink-0 rounded-full overflow-hidden",
+            Style = "width: 32px; height: 32px;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "absolute inset-0 rounded-full",
+                    Style = $"background: linear-gradient(142deg, {c0} 0%, {c1} 100%);",
+                },
+                new Div
+                {
+                    Class = "absolute inset-0 rounded-full",
+                    Style = $"background: radial-gradient(circle at 72% 30%, {c2} 0%, rgba(255,255,255,0) 68%);",
+                },
+            ],
+        };
     }
 
-    private static void DrawBlackHoleScene(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        float phase,
-        float baseR,
-        bool running,
-        BlackHoleDirection dir,
-        float progress,
-        List<int> batchIndices,
-        int selectedCount)
+    private static string HslToCss(double hDeg, double s, double l)
     {
-        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
-
-        float cx = bounds.Center.X;
-        float cy = bounds.Center.Y;
-
-        double swallowTimeMs = running
-            ? (dir == BlackHoleDirection.Swallow ? progress * ReferenceDurationMs : (1.0 - progress) * ReferenceDurationMs)
-            : 460.0;
-
-        float coreR;
-        float shockR;
-        float shockAlpha;
-        if (running)
+        double h = ((hDeg % 360.0) + 360.0) % 360.0 / 360.0;
+        double q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+        double p = 2.0 * l - q;
+        static double Channel(double p, double q, double t)
         {
-            EvaluateHoleState(swallowTimeMs, baseR, out coreR, out shockR, out shockAlpha);
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
+            if (t < 0.5) return q;
+            if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+            return p;
         }
-        else
-        {
-            float breathe = 1f + 0.045f * MathF.Sin(phase * 1.4f);
-            coreR = baseR * 0.92f * breathe;
-            shockR = 0f;
-            shockAlpha = 0f;
-        }
-
-        float einstein = coreR * EinsteinRatio;
-        float intensity = running ? MathF.Sin(Math.Clamp(progress, 0f, 1f) * MathF.PI) : 0.35f;
-
-        dc.Save();
-        dc.ClipRect(bounds);
-
-        // 1. Deep space backdrop with subtle violet-indigo radial depth
-        Color spaceCenter = tokens.IsDark ? new Color(0.055f, 0.058f, 0.105f, 1f) : new Color(0.065f, 0.072f, 0.135f, 1f);
-        Color spaceEdge = new Color(0.018f, 0.020f, 0.036f, 1f);
-        var spaceBg = new RadialGradientBrush(
-            new Point(cx, cy),
-            MathF.Max(bounds.Width, bounds.Height) * 0.72f,
-            [
-                new GradientStop(0f, spaceCenter),
-                new GradientStop(0.55f, new Color(0.032f, 0.036f, 0.068f, 1f)),
-                new GradientStop(1f, spaceEdge),
-            ]);
-        dc.FillRect(bounds, new Paint(spaceBg));
-
-        // 2. Gravitationally lensed spacetime coordinate grid
-        Color gridCol = ArcSpecialParts.LerpColor(new Color(0.42f, 0.56f, 0.96f, 1f), tokens.Accent, 0.35f);
-        float gridAlpha = 0.18f + intensity * 0.14f;
-        const float step = 22f;
-        const int subdiv = 22;
-
-        // Horizontal warped field lines
-        for (float y = bounds.Top + 12f; y < bounds.Bottom; y += step)
-        {
-            var pb = new PathBuilder();
-            for (int s = 0; s <= subdiv; s++)
-            {
-                float x = bounds.Left + (bounds.Width * s) / subdiv;
-                var p = DeflectByGravity(x, y, cx, cy, einstein, coreR);
-                if (s == 0) pb.MoveTo(p);
-                else pb.LineTo(p);
-            }
-            float distNorm = MathF.Abs(y - cy) / (bounds.Height * 0.55f);
-            float lineA = Math.Clamp(gridAlpha * (1.15f - distNorm * 0.65f), 0.04f, 0.34f);
-            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(gridCol, lineA), new Stroke(0.9f));
-        }
-
-        // Vertical warped field lines
-        for (float x = bounds.Left + 14f; x < bounds.Right; x += step)
-        {
-            var pb = new PathBuilder();
-            for (int s = 0; s <= subdiv; s++)
-            {
-                float y = bounds.Top + (bounds.Height * s) / subdiv;
-                var p = DeflectByGravity(x, y, cx, cy, einstein, coreR);
-                if (s == 0) pb.MoveTo(p);
-                else pb.LineTo(p);
-            }
-            float distNorm = MathF.Abs(x - cx) / (bounds.Width * 0.55f);
-            float lineA = Math.Clamp(gridAlpha * (1.15f - distNorm * 0.65f), 0.04f, 0.34f);
-            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(gridCol, lineA), new Stroke(0.9f));
-        }
-
-        // Lensed background stars
-        for (int i = 0; i < StarSeeds.Length; i += 2)
-        {
-            float sx = bounds.Left + StarSeeds[i] * bounds.Width;
-            float sy = bounds.Top + StarSeeds[i + 1] * bounds.Height;
-            var lp = DeflectByGravity(sx, sy, cx, cy, einstein * 1.05f, coreR);
-            float tw = 0.45f + 0.55f * MathF.Sin(phase * 2.1f + i * 1.3f);
-            float sr = (i % 4 == 0) ? 1.5f : 1.0f;
-            ArcSpecialParts.DrawCircle(dc, lp.X, lp.Y, sr, new Color(0.86f, 0.92f, 1f, 0.25f + 0.45f * tw));
-        }
-
-        // 3. Einstein ring & gravitational aura glow (back layer)
-        var outerGlow = new RadialGradientBrush(
-            new Point(cx, cy),
-            einstein * 1.25f,
-            [
-                new GradientStop(0f, new Color(0.0f, 0.0f, 0.0f, 0.85f)),
-                new GradientStop(0.28f, new Color(0.98f, 0.55f, 0.22f, 0.36f + intensity * 0.25f)),
-                new GradientStop(0.52f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.22f + intensity * 0.18f)),
-                new GradientStop(0.78f, new Color(0.32f, 0.45f, 0.98f, 0.08f)),
-                new GradientStop(1f, new Color(0f, 0f, 0f, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, cx, cy, einstein * 1.25f, new Paint(outerGlow, BlendMode.Plus));
-
-        // 4. Relativistic tilted accretion disk (back-half photon arc bent over top of shadow)
-        float diskRx = coreR * 3.15f;
-        float diskRy = coreR * 0.82f;
-        var warmCore = new Color(1.00f, 0.88f, 0.62f, 1f);
-        var amber = new Color(0.99f, 0.54f, 0.18f, 1f);
-        var violet = new Color(0.56f, 0.36f, 0.98f, 1f);
-        var cyan = new Color(0.26f, 0.84f, 0.98f, 1f);
-
-        // Gravitationally lensed upper halo arch (light from behind the black hole bent upward)
-        for (int arch = 0; arch < 3; arch++)
-        {
-            float ar = coreR * (1.28f + arch * 0.24f);
-            float aa = (0.58f - arch * 0.16f) * (0.75f + 0.35f * intensity);
-            var upperArch = ArcSpecialParts.BuildArcPath(cx, cy - coreR * 0.06f, ar, Math.PI * 1.06, Math.PI * 0.88, 36);
-            Color archCol = arch == 0 ? warmCore : arch == 1 ? amber : violet;
-            dc.StrokePath(upperArch, new Paint(ArcSpecialParts.WithAlpha(archCol, aa), BlendMode.Plus), new Stroke(3.2f - arch * 0.7f, StrokeCap.Round));
-
-            // Lower gravitationally lensed counter-image
-            var lowerArch = ArcSpecialParts.BuildArcPath(cx, cy + coreR * 0.08f, ar * 0.92f, Math.PI * 0.12, Math.PI * 0.76, 30);
-            dc.StrokePath(lowerArch, new Paint(ArcSpecialParts.WithAlpha(arch == 0 ? amber : cyan, aa * 0.65f), BlendMode.Plus), new Stroke(2.2f - arch * 0.45f, StrokeCap.Round));
-        }
-
-        // Swirling relativistic accretion disk rings (tilted slightly at -11°)
-        dc.Save();
-        dc.Transform(Matrix3x2.CreateRotation(-0.19f, new Vector2(cx, cy)));
-
-        for (int band = 4; band >= 0; band--)
-        {
-            float frac = band / 4f;
-            float rx = coreR * 1.32f + frac * (diskRx - coreR * 1.32f);
-            float ry = coreR * 0.42f + frac * (diskRy - coreR * 0.42f);
-            var ringRect = new Rect(cx - rx, cy - ry, rx * 2f, ry * 2f);
-            var conic = new ConicGradientBrush(
-                new Point(cx, cy),
-                phase * (1.25f + (1f - frac) * 1.1f) + band * 0.6f,
-                [
-                    new GradientStop(0.00f, ArcSpecialParts.WithAlpha(warmCore, 0.82f - frac * 0.38f)),
-                    new GradientStop(0.22f, ArcSpecialParts.WithAlpha(amber, 0.72f - frac * 0.34f)),
-                    new GradientStop(0.48f, ArcSpecialParts.WithAlpha(violet, 0.48f - frac * 0.22f)),
-                    new GradientStop(0.72f, ArcSpecialParts.WithAlpha(cyan, 0.56f - frac * 0.26f)),
-                    new GradientStop(1.00f, ArcSpecialParts.WithAlpha(warmCore, 0.82f - frac * 0.38f)),
-                ]);
-            dc.StrokePath(
-                VectorPath.FromEllipse(ringRect),
-                new Paint(conic, BlendMode.Plus),
-                new Stroke(4.2f - frac * 2.0f));
-        }
-
-        // Orbiting luminous accretion filaments & sparks
-        const int particleCount = 34;
-        for (int i = 0; i < particleCount; i++)
-        {
-            float seed = i / (float)particleCount;
-            float radialNorm = ((seed * 1.73f + phase * (0.14f + 0.08f * (i % 3))) % 1f);
-            float rScale = 1f - radialNorm;
-            float prx = coreR * 1.18f + rScale * (diskRx * 1.15f - coreR * 1.18f);
-            float pry = coreR * 0.36f + rScale * (diskRy * 1.15f - coreR * 0.36f);
-            float ang = seed * MathF.PI * 2f + phase * (1.35f + radialNorm * 2.6f);
-            float px = cx + MathF.Cos(ang) * prx;
-            float py = cy + MathF.Sin(ang) * pry;
-            // Doppler brightening on approaching left limb
-            float doppler = 0.65f + 0.35f * (-MathF.Cos(ang));
-            Color pc = (i % 4) switch
-            {
-                0 => warmCore,
-                1 => amber,
-                2 => cyan,
-                _ => violet,
-            };
-            float pa = Math.Clamp((0.28f + 0.68f * radialNorm) * doppler, 0.1f, 0.95f);
-            float pr = 1.1f + (1f - radialNorm) * 1.9f;
-            ArcSpecialParts.DrawCircle(dc, px, py, pr, new Paint(ArcSpecialParts.WithAlpha(pc, pa), BlendMode.Plus));
-        }
-
-        dc.Restore();
-
-        // 5. Logarithmic spiral infall of swallowed item strips (BlackHoleMath.Spiral)
-        int activeCards = running && batchIndices.Count > 0 ? batchIndices.Count : Math.Min(3, selectedCount);
-        if (activeCards > 0)
-        {
-            for (int c = 0; c < activeCards; c++)
-            {
-                int itemIdx = (running && c < batchIndices.Count) ? batchIndices[c] : c;
-                double baseTheta = -Math.PI * 0.85 + c * (Math.PI * 2.0 / Math.Max(1, activeCards)) + (running ? 0.0 : phase * 0.32);
-                double r0 = Math.Min(bounds.Width * 0.44, bounds.Height * 0.44);
-                double fallStart = FallDelayMs + c * 95.0;
-
-                double factor;
-                if (running)
-                {
-                    double p = (swallowTimeMs - fallStart) / FallLengthMs;
-                    factor = p <= 0.0 ? 1.0 : p >= 1.0 ? 0.0 : Math.Cos(p * Math.PI * 0.5);
-                }
-                else
-                {
-                    // Gentle preview orbit showing ready-to-swallow cards outside the photon sphere
-                    factor = 0.82 + 0.06 * Math.Sin(phase * 1.6 + c * 2.1);
-                }
-
-                if (factor <= 0.02) continue;
-
-                // Draw stretched spaghettification tail along the logarithmic spiral
-                Color cardAccent = ArcSpecialParts.SeriesColor(tokens, itemIdx);
-                for (int seg = 4; seg >= 0; seg--)
-                {
-                    double fSeg = Math.Clamp(factor + seg * (running ? 0.055 : 0.02), 0.02, 1.0);
-                    double rSeg = r0 * fSeg;
-                    double thSeg = baseTheta - SpiralPitch * Math.Log(fSeg);
-                    float sx = cx + (float)(rSeg * Math.Cos(thSeg));
-                    float sy = cy + (float)(rSeg * Math.Sin(thSeg) * 0.68);
-                    float segAlpha = (float)(factor * (1.0 - seg * 0.18) * (running ? 0.85 : 0.5));
-                    float cw = (float)(34.0 * (0.35 + 0.65 * factor) * (1.0 - seg * 0.12));
-                    float ch = (float)(12.0 * (0.28 + 0.72 * factor) * (1.0 - seg * 0.14));
-
-                    dc.Save();
-                    dc.Transform(Matrix3x2.CreateRotation((float)(thSeg + Math.PI * 0.5), new Vector2(sx, sy)));
-                    var chipRect = new Rect(sx - cw * 0.5f, sy - ch * 0.5f, cw, ch);
-                    if (seg == 0)
-                    {
-                        dc.FillRoundRect(new RoundRect(chipRect, 4f), ArcSpecialParts.WithAlpha(new Color(0.95f, 0.97f, 1f, 1f), segAlpha * 0.92f));
-                        dc.FillRoundRect(new RoundRect(new Rect(chipRect.Left + 3f, chipRect.Top + 3f, MathF.Max(2f, cw * 0.28f), MathF.Max(2f, ch - 6f)), 2f), ArcSpecialParts.WithAlpha(cardAccent, segAlpha));
-                    }
-                    else
-                    {
-                        dc.FillRoundRect(new RoundRect(chipRect, 4f), new Paint(ArcSpecialParts.WithAlpha(cardAccent, segAlpha * 0.42f), BlendMode.Plus));
-                    }
-                    dc.Restore();
-                }
-            }
-        }
-
-        // 6. Dark gravitational halo + Pitch-black Event Horizon Core + Multi-color Photon Ring
-        var darkHalo = new RadialGradientBrush(
-            new Point(cx, cy),
-            coreR * 1.65f,
-            [
-                new GradientStop(0.00f, new Color(0f, 0f, 0f, 1f)),
-                new GradientStop(0.62f, new Color(0f, 0f, 0f, 0.98f)),
-                new GradientStop(0.76f, new Color(0.02f, 0.01f, 0.04f, 0.55f)),
-                new GradientStop(1.00f, new Color(0f, 0f, 0f, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, cx, cy, coreR * 1.65f, new Paint(darkHalo));
-
-        // Event horizon black sphere
-        ArcSpecialParts.DrawCircle(dc, cx, cy, coreR, new Color(0.01f, 0.01f, 0.015f, 1f));
-
-        // Crisp multi-layer photon ring hugging the event horizon
-        var photonBrush = new ConicGradientBrush(
-            new Point(cx, cy),
-            -phase * 1.8f,
-            [
-                new GradientStop(0.00f, new Color(1.00f, 0.96f, 0.85f, 0.95f)),
-                new GradientStop(0.28f, new Color(1.00f, 0.62f, 0.24f, 0.88f)),
-                new GradientStop(0.55f, new Color(0.68f, 0.46f, 1.00f, 0.72f)),
-                new GradientStop(0.78f, new Color(0.35f, 0.88f, 1.00f, 0.85f)),
-                new GradientStop(1.00f, new Color(1.00f, 0.96f, 0.85f, 0.95f)),
-            ]);
-        dc.StrokePath(
-            VectorPath.FromEllipse(new Rect(cx - coreR - 1.2f, cy - coreR - 1.2f, (coreR + 1.2f) * 2f, (coreR + 1.2f) * 2f)),
-            new Paint(photonBrush, BlendMode.Plus),
-            new Stroke(2.4f));
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, coreR + 0.4f, new Color(1f, 0.97f, 0.9f, 0.65f), new Stroke(0.9f));
-
-        // Front foreground flare crossing the lower edge of the black sphere
-        dc.Save();
-        dc.Transform(Matrix3x2.CreateRotation(-0.19f, new Vector2(cx, cy)));
-        var frontArc = ArcSpecialParts.BuildArcPath(cx, cy, coreR * 1.48f, Math.PI * 0.06, Math.PI * 0.88, 32);
-        dc.StrokePath(
-            frontArc,
-            new Paint(new LinearGradientBrush(
-                new Point(cx - coreR * 1.5f, cy),
-                new Point(cx + coreR * 1.5f, cy),
-                [
-                    new GradientStop(0f, new Color(1f, 0.88f, 0.64f, 0.0f)),
-                    new GradientStop(0.3f, new Color(1f, 0.92f, 0.74f, 0.85f)),
-                    new GradientStop(0.65f, new Color(1f, 0.56f, 0.22f, 0.75f)),
-                    new GradientStop(1f, new Color(0.45f, 0.82f, 1f, 0.0f)),
-                ]), BlendMode.Plus),
-            new Stroke(2.8f, StrokeCap.Round));
-        dc.Restore();
-
-        // 7. Post-collapse shockwave ring (EaseOutCubic radius, (1-p)² opacity)
-        if (shockAlpha > 0.01f && shockR > 1f)
-        {
-            var shockGrad = new RadialGradientBrush(
-                new Point(cx, cy),
-                shockR + 8f,
-                [
-                    new GradientStop(Math.Clamp((shockR - 8f) / (shockR + 8f), 0f, 0.95f), new Color(1f, 1f, 1f, 0f)),
-                    new GradientStop(Math.Clamp(shockR / (shockR + 8f), 0.05f, 0.98f), new Color(0.85f, 0.92f, 1f, shockAlpha)),
-                    new GradientStop(1f, new Color(0.45f, 0.72f, 1f, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, cx, cy, shockR + 8f, new Paint(shockGrad, BlendMode.Plus));
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, shockR, new Color(1f, 0.96f, 0.88f, shockAlpha * 0.9f), new Stroke(2.0f));
-        }
-
-        dc.Restore();
+        int r = (int)Math.Round(Channel(p, q, h + 1.0 / 3.0) * 255.0);
+        int g = (int)Math.Round(Channel(p, q, h) * 255.0);
+        int b = (int)Math.Round(Channel(p, q, h - 1.0 / 3.0) * 255.0);
+        return FormattableString.Invariant($"rgb({r},{g},{b})");
     }
 }

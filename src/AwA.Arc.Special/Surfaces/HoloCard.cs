@@ -1,96 +1,720 @@
 using System;
 using System.Globalization;
-using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
 /// <summary>
-/// Holographic collectible card (5:7 aspect): tracks pointer position with spring-damped light
-/// to cast a 118° rainbow prismatic foil, parallax glitter constellation, specular glare,
-/// and 1px luminous edge light with zero DOM rebuilds during pointer motion; click or press Enter/Space to flip.
+/// A holographic collectible 5:7 card (Arc Holo card, design reference) with spring-damped 3D perspective tilt,
+/// pointer-tracked rainbow diffraction foil (ColorDodge), parallax glitter constellation (Overlay),
+/// radial specular glare (Overlay), 1 px luminous edge rim, leaning floating shadow, and smooth 180° double-sided flip.
+/// Click left/right half (spins −180° / +180°) or press Enter/Space to turn it over; zero DOM rebuilds during animation.
 /// </summary>
 public sealed partial class HoloCard : Component
 {
-    private static readonly SpringSpec s_lightSpring = SpringSpec.FromVisual(0.28, 0.0);
+    // Exact physical springs fitted to Arc's measured step responses:
+    // tilt ω 15.2, ζ 1.02; light & hover ω 11.0, ζ 0.91; flip ω 8.8, ζ 0.90.
+    private static readonly SpringSpec s_tiltSpring = SpringSpec.FromPhysical(230.0, 31.0);
+    private static readonly SpringSpec s_lightSpring = SpringSpec.FromPhysical(122.0, 20.0);
+    private static readonly SpringSpec s_flipSpring = SpringSpec.FromPhysical(77.0, 15.8);
+    private const double FadeDurationSeconds = 0.24;
 
-    private static readonly (float X, float Y, float R, float Phase)[] s_glitterDots = BuildGlitterDots();
+    private static readonly SvgDocument s_lumenMarkFront = SvgDocument.Parse(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" " +
+        "fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" +
+        "<path d=\"M12 2.5 A9.5 9.5 0 1 1 11.99 2.5 Z M7.5 15 L12 6.5 L16.5 15 M12 6.5 L12 17.5\"/></svg>");
 
-    private readonly State<bool> _flipped = new(false);
+    private static readonly SvgDocument s_lumenMarkBack = SvgDocument.Parse(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"72\" height=\"72\" viewBox=\"0 0 24 24\" " +
+        "fill=\"none\" stroke=\"#EBEBEB\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" +
+        "<path d=\"M12 2.5 A9.5 9.5 0 1 1 11.99 2.5 Z M7.5 15 L12 6.5 L16.5 15 M12 6.5 L12 17.5\"/></svg>");
+
+    private static readonly SvgDocument s_defaultSunsetArt = SvgDocument.Parse(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"290\" height=\"268\" viewBox=\"0 0 290 268\" preserveAspectRatio=\"xMidYMax slice\">" +
+        "<circle cx=\"202\" cy=\"94\" r=\"42\" fill=\"#FFF1BC\"/>" +
+        "<path fill=\"#8C7DAB\" d=\"M0 170 L60 120 L110 150 L170 95 L230 140 L290 110 L290 268 L0 268 Z\"/>" +
+        "<path fill=\"#464873\" d=\"M0 205 L50 170 L120 200 L190 150 L250 185 L290 165 L290 268 L0 268 Z\"/>" +
+        "<path fill=\"#1F2742\" d=\"M0 240 L80 210 L150 232 L230 200 L290 222 L290 268 L0 268 Z\"/>" +
+        "</svg>");
+
     private readonly Ref<Element> _cardRef = new();
-    private readonly Ref<Element> _foilRef = new();
+    private readonly Ref<Element> _shadowRef = new();
+    private readonly Ref<Element> _frontFaceRef = new();
+    private readonly Ref<Element> _backFaceRef = new();
+    private readonly Ref<Element> _frontSheenRef = new();
+    private readonly Ref<Element> _backSheenRef = new();
+    private readonly Ref<Element> _focusRingRef = new();
 
-    private double _lightX = 0.34;
-    private double _lightY = 0.28;
+    private readonly HoloCardSheenBaker _frontSheen = new();
+    private readonly HoloCardSheenBaker _backSheen = new();
+
+    // Spring-driven continuous motion state (never stored in State<T> to guarantee zero DOM rebuilds).
+    private double _tiltX;
+    private double _tiltY;
+    private double _tiltVx;
+    private double _tiltVy;
+    private double _tiltTargetX;
+    private double _tiltTargetY;
+
+    private double _lightX = 0.5;
+    private double _lightY = 0.5;
     private double _lightVx;
     private double _lightVy;
-    private double _targetX = 0.34;
-    private double _targetY = 0.28;
-    private double _shine = 0.38;
-    private double _shineTarget = 0.38;
-    private double _flipSweep;
+    private double _lightTargetX = 0.5;
+    private double _lightTargetY = 0.5;
+
+    private double _hover;
+    private double _hoverVel;
+    private double _hoverTarget;
+
+    private double _flipAngle;
+    private double _flipVel;
+    private double _flipTarget;
+
+    private double _fade;
+    private double _fadeStart;
+    private double _fadeTarget;
+    private double _fadeElapsed = FadeDurationSeconds;
+
+    private bool _initialized;
+    private bool _uncontrolledFlipped;
+    private bool _isFlipping;
+    private bool _pressed;
+    private long _touchPointerId = -1;
+    private Point _touchStart;
+    private bool _touchMoved;
+    private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
     private IDisposable? _animTimer;
 
-    public string BadgeText { get; set; } = "PATRON";
-    public string FrontTitle { get; set; } = "Mira Okafor";
-    public string FrontSubtitle { get; set; } = "Lumen Society · Night observer";
-    public string SerialNumber { get; set; } = "PASS LX-0417-MO";
-    public string BackTitle { get; set; } = "Clear skies";
-    public string BackDetail { get; set; } = "Telescope bay 4, Fridays at dusk. Priority access to dark-sky sessions and observatory archives.";
+    /// <summary>Custom front face content, stretched over the whole 5:7 card and clipped to its corners.</summary>
+    public Node? Front { get; set; }
+
+    /// <summary>Custom back face content. When <see cref="Front"/> is set and <see cref="Back"/> is null, the card only tilts.</summary>
+    public Node? Back { get; set; }
+
+    /// <summary>Controlled flip state. Setting it smoothly turns the card (+180°) without raising flip callbacks.</summary>
     public bool? IsFlipped { get; set; }
-    public double MaxTilt { get; set; } = 12.0;
+
+    /// <summary>Maximum tilt angle in degrees at the card's edges (0..60; 0 disables tilt). Default 14.</summary>
+    public double MaxTilt { get; set; } = HoloCardMath.DefaultMaxTilt;
+
+    /// <summary>Strength of the foil, glitter, and glare (0..1; 0 leaves the content plain). Default 1.</summary>
     public double Intensity { get; set; } = 1.0;
+
+    /// <summary>Optional explicit card width in px (5:7 aspect ratio). Defaults to 300 px.</summary>
+    public double? Width { get; set; }
+
+    /// <summary>Corner radius in px. Default 22.</summary>
+    public double CornerRadius { get; set; } = HoloCardMath.DefaultCornerRadius;
+
+    /// <summary>Accessible name for the card.</summary>
     public string Label { get; set; } = "Holographic member card";
+
+    /// <summary>Accessible role description when flippable (default <c>"flip card"</c>).</summary>
+    public string RoleDescription { get; set; } = "flip card";
+
+    /// <summary>Optional per-instance reduced motion override.</summary>
+    public bool? ReducedMotion { get; set; }
+
+    /// <summary>Optional per-instance motion level override (<see cref="ArcMotionLevel.Full"/>, <see cref="ArcMotionLevel.Reduced"/>, <see cref="ArcMotionLevel.Off"/>).</summary>
+    public ArcMotionLevel? MotionLevel { get; set; }
+
+    /// <summary>Optional controlled X tilt override in degrees.</summary>
+    public double? TiltX { get; set; }
+
+    /// <summary>Optional controlled Y tilt override in degrees.</summary>
+    public double? TiltY { get; set; }
+
+    /// <summary>When true, disables flipping even when using built-in default faces.</summary>
+    public bool TiltOnly { get; set; }
+
+    /// <summary>Raised when a click, tap, keyboard press, or <see cref="Flip(HoloCardFlipSide)"/> turns the card over.</summary>
     public Action<bool>? OnFlippedChanged { get; set; }
+
+    /// <summary>Raised with full <see cref="HoloCardFlippedEventArgs"/> (including flip direction) on user or programmatic flip.</summary>
+    public Action<HoloCardFlippedEventArgs>? FlippedChanged { get; set; }
+
+    // Default curated card content properties (preserved for backwards compatibility when Front/Back are omitted).
+    public string BadgeText { get; set; } = "Patron";
+    public string FrontTitle { get; set; } = "Mira Okafor";
+    public string FrontSubtitle { get; set; } = "Night observer";
+    public string SerialNumber { get; set; } = "Pass LX-0417-MO";
+    public string BackTitle { get; set; } = "Clear skies";
+    public string BackDetail { get; set; } = "Telescope bay 4, Fridays at dusk";
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Whether the card has a back and can flip (otherwise it only tilts).</summary>
+    public bool CanFlip => !TiltOnly && (Back is not null || Front is null);
+
+    /// <summary>Current effective flipped state (target side once settled).</summary>
+    public bool EffectiveIsFlipped => CanFlip && (IsFlipped ?? _uncontrolledFlipped);
+
+    /// <summary>Current spring-evaluated tilt around X (degrees).</summary>
+    public double CurrentTiltX => TiltX ?? _tiltX;
+
+    /// <summary>Current spring-evaluated tilt around Y (degrees).</summary>
+    public double CurrentTiltY => TiltY ?? _tiltY;
+
+    /// <summary>Current spring-evaluated light X position (0..1).</summary>
+    public double CurrentLightX => _lightX;
+
+    /// <summary>Current spring-evaluated light Y position (0..1).</summary>
+    public double CurrentLightY => _lightY;
+
+    /// <summary>Current spring-evaluated hover progress (0..1).</summary>
+    public double CurrentHover => _hover;
+
+    /// <summary>Current accumulated flip angle in degrees.</summary>
+    public double CurrentFlipAngle => _flipAngle;
+
+    /// <summary>Current flip target angle in degrees.</summary>
+    public double CurrentFlipTarget => _flipTarget;
+
+    /// <summary>Current reduced-motion cross-fade progress (0 = front, 1 = back).</summary>
+    public double CurrentFade => _fade;
+
+    /// <summary>Whether a 3D flip spring is currently in motion.</summary>
+    public bool IsFlipping => _isFlipping;
 
     protected override void OnUnmount()
     {
         _animTimer?.Dispose();
         _animTimer = null;
+        _pressed = false;
+        _touchPointerId = -1;
+        _frontSheen.Dispose();
+        _backSheen.Dispose();
     }
 
-    public void Flip()
+    /// <summary>Turns the card over (+180°) and raises flip callbacks. Does nothing in tilt-only mode.</summary>
+    public void Flip() => Flip(HoloCardFlipSide.Programmatic);
+
+    /// <summary>
+    /// Turns the card over: +180° to the right, or −180° back to the left for <see cref="HoloCardFlipSide.Left"/>.
+    /// Raises <see cref="OnFlippedChanged"/> and <see cref="FlippedChanged"/>. Does nothing in tilt-only mode.
+    /// </summary>
+    public void Flip(HoloCardFlipSide side)
     {
-        bool next = !(IsFlipped ?? _flipped.Peek());
-        _flipped.Value = next;
-        _flipSweep = 1.0;
-        EnsureAnim();
-        OnFlippedChanged?.Invoke(next);
+        if (!CanFlip)
+        {
+            return;
+        }
+
+        _flipTarget = HoloCardMath.NextFlipTarget(_flipTarget, side);
+        bool nextFlipped = HoloCardMath.IsFlippedAt(_flipTarget);
+        _uncontrolledFlipped = nextFlipped;
+        StartFlip(ResolveMotionLevel(subscribe: false));
+        OnFlippedChanged?.Invoke(nextFlipped);
+        FlippedChanged?.Invoke(new HoloCardFlippedEventArgs(nextFlipped, side));
     }
 
-    private void UpdatePointer(PointerEvent e)
+    protected override Node Build()
     {
-        if (_cardRef.Current is not { } el) return;
-        var rect = el.BoundingRect;
-        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
-        if (rect.Width <= 1f || rect.Height <= 1f) return;
+        ArcMotionLevel motion = ResolveMotionLevel(subscribe: true);
+        bool canFlip = CanFlip;
+        double maxTilt = HoloCardMath.CoerceMaxTilt(MaxTilt);
+        double intensity = HoloCardMath.CoerceIntensity(Intensity);
+        float radius = (float)Math.Clamp(double.IsFinite(CornerRadius) ? CornerRadius : HoloCardMath.DefaultCornerRadius, 0.0, 64.0);
+        double resolvedWidth = Width is { } w && double.IsFinite(w) && w > 0.0 ? w : HoloCardMath.DefaultMaxWidth;
+        var cardSize = HoloCardMath.CardSize(resolvedWidth, double.PositiveInfinity, resolvedWidth);
 
-        _targetX = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0.0, 1.0);
-        _targetY = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0.0, 1.0);
-        _shineTarget = 1.0;
+        SyncPropsOnBuild(motion, canFlip, maxTilt);
+
+        bool full = motion == ArcMotionLevel.Full;
+        ComputeFrameState(
+            full,
+            canFlip,
+            maxTilt,
+            out double effTiltX,
+            out double effTiltY,
+            out double effHover,
+            out double effFlip,
+            out double effFade,
+            out double effLightX,
+            out double effLightY);
+
+        string tiltTransform = full ? FormatTiltTransform(effHover, effTiltX, effTiltY) : "none";
+        string shadowCss = FormatShadowCss(effTiltX, effTiltY, effHover);
+        string frontTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip) : "none";
+        string backTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip + 180.0) : "none";
+        float frontOpacity = full ? 1f : (float)Math.Clamp(1.0 - effFade, 0.0, 1.0);
+        float backOpacity = full ? 1f : (float)Math.Clamp(effFade, 0.0, 1.0);
+        bool flipped = canFlip && HoloCardMath.IsFlippedAt(_flipTarget);
+
+        var shadow = new Div
+        {
+            Ref = _shadowRef,
+            Class = "pointer-events-none absolute",
+            Style = string.Create(
+                CultureInfo.InvariantCulture,
+                $"left: {HoloCardMath.ShadowInsetX * 100.0:0.##}%; right: {HoloCardMath.ShadowInsetX * 100.0:0.##}%; top: {HoloCardMath.ShadowInsetY * 100.0:0.##}%; bottom: {HoloCardMath.ShadowInsetY * 100.0:0.##}%; border-radius: {radius:0.##}px; transform-origin: 50% 50%; transform: {tiltTransform}; box-shadow: {shadowCss};"),
+        };
+        shadow.Attributes["data-slot"] = "arc-holo-card-shadow";
+        shadow.Attributes["aria-hidden"] = "true";
+
+        var frontSheenCanvas = new DrawingSurface(ctx => PaintSheen(ctx, isFront: true))
+        {
+            Ref = _frontSheenRef,
+            Width = cardSize.Width,
+            Height = cardSize.Height,
+            Class = "pointer-events-none absolute inset-0 h-full w-full",
+        };
+        frontSheenCanvas.Attributes["aria-hidden"] = "true";
+
+        Node frontContent = Front ?? BuildDefaultFront();
+        var frontFace = new Div
+        {
+            Ref = _frontFaceRef,
+            Class = "pointer-events-none absolute inset-0 overflow-hidden bg-surface-raised",
+            Style = string.Create(
+                CultureInfo.InvariantCulture,
+                $"border-radius: {radius:0.##}px; backface-visibility: hidden; transform-origin: 50% 50%; transform: {frontTransform}; opacity: {frontOpacity:0.###};"),
+            Children = [frontContent, frontSheenCanvas],
+        };
+        frontFace.Attributes["data-slot"] = "arc-holo-card-front";
+
+        var cardChildren = new NodeList(4) { shadow, frontFace };
+
+        if (canFlip)
+        {
+            var backSheenCanvas = new DrawingSurface(ctx => PaintSheen(ctx, isFront: false))
+            {
+                Ref = _backSheenRef,
+                Width = cardSize.Width,
+                Height = cardSize.Height,
+                Class = "pointer-events-none absolute inset-0 h-full w-full",
+            };
+            backSheenCanvas.Attributes["aria-hidden"] = "true";
+
+            Node backContent = Back ?? BuildDefaultBack();
+            var backFace = new Div
+            {
+                Ref = _backFaceRef,
+                Class = "pointer-events-none absolute inset-0 overflow-hidden bg-surface-raised",
+                Style = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"border-radius: {radius:0.##}px; backface-visibility: hidden; transform-origin: 50% 50%; transform: {backTransform}; opacity: {backOpacity:0.###};"),
+                Children = [backContent, backSheenCanvas],
+            };
+            backFace.Attributes["data-slot"] = "arc-holo-card-back";
+            cardChildren.Add(backFace);
+
+            var focusRing = new Div
+            {
+                Ref = _focusRingRef,
+                Class = "pointer-events-none absolute border-2 border-focus-ring opacity-0 group-focus-visible:opacity-100",
+                Style = FormattableString.Invariant(
+                    $"inset: -4px; border-radius: {radius + 4f:0.##}px; transform-origin: 50% 50%; transform: {tiltTransform};"),
+            };
+            focusRing.Attributes["data-slot"] = "arc-holo-card-focus-ring";
+            focusRing.Attributes["aria-hidden"] = "true";
+            cardChildren.Add(focusRing);
+        }
+
+        // Keep refs coherent if intensity/tilt/motion changed during a parent rebuild.
+        _ = intensity;
+        _ = effLightX;
+        _ = effLightY;
+        if (_initialized && _cardRef.Current is not null)
+        {
+            ApplyMotionToElements();
+        }
+
+        var card = new Div
+        {
+            Ref = _cardRef,
+            TabIndex = canFlip ? 0 : null,
+            Class = canFlip
+                ? "group relative select-none cursor-pointer outline-none"
+                : "relative select-none cursor-default outline-none",
+            Style = FormattableString.Invariant($"width: {cardSize.Width:0.##}px; height: {cardSize.Height:0.##}px;"),
+            OnPointerEnter = HandlePointerMove,
+            OnPointerMove = HandlePointerMove,
+            OnPointerLeave = HandlePointerLeave,
+            OnPointerDown = HandlePointerDown,
+            OnPointerUp = HandlePointerUp,
+            OnPointerCancel = HandlePointerCancel,
+            OnKeyDown = HandleKeyDown,
+            Children = cardChildren,
+        };
+        card.Attributes["role"] = canFlip ? "button" : "group";
+        card.Attributes["aria-label"] = Label;
+        if (canFlip)
+        {
+            card.Attributes["aria-roledescription"] = RoleDescription;
+            card.Attributes["aria-pressed"] = flipped ? "true" : "false";
+        }
+        card.Attributes["data-slot"] = "arc-holo-card-face";
+        card.Attributes["data-flipped"] = flipped ? "true" : "false";
+        card.Attributes["data-flipping"] = _isFlipping ? "true" : "false";
+        card.Attributes["data-tilt-only"] = canFlip ? "false" : "true";
+
+        return ArcSpecialParts.Style(
+            new Div { Children = [card] },
+            "arc-holo-card",
+            "inline-flex flex-col items-center justify-center",
+            Class,
+            Rest);
+    }
+
+    private void SyncPropsOnBuild(ArcMotionLevel motion, bool canFlip, double maxTilt)
+    {
+        if (!_initialized)
+        {
+            _initialized = true;
+            _lastMotionLevel = motion;
+            bool startFlipped = canFlip && (IsFlipped ?? false);
+            _uncontrolledFlipped = startFlipped;
+            _flipTarget = startFlipped ? 180.0 : 0.0;
+            _flipAngle = _flipTarget;
+            _flipVel = 0.0;
+            _fade = startFlipped ? 1.0 : 0.0;
+            _fadeStart = _fade;
+            _fadeTarget = _fade;
+            _fadeElapsed = FadeDurationSeconds;
+            return;
+        }
+
+        if (_lastMotionLevel != motion)
+        {
+            _lastMotionLevel = motion;
+            if (motion != ArcMotionLevel.Full)
+            {
+                ResetTiltToRest(jump: true);
+                _flipAngle = _flipTarget;
+                _flipVel = 0.0;
+                _isFlipping = false;
+                double snappedFade = canFlip && HoloCardMath.IsFlippedAt(_flipTarget) ? 1.0 : 0.0;
+                _fade = snappedFade;
+                _fadeStart = snappedFade;
+                _fadeTarget = snappedFade;
+                _fadeElapsed = FadeDurationSeconds;
+            }
+        }
+
+        if (!canFlip)
+        {
+            _uncontrolledFlipped = false;
+            _flipTarget = 0.0;
+            _flipAngle = 0.0;
+            _flipVel = 0.0;
+            _isFlipping = false;
+            _fade = 0.0;
+            _fadeStart = 0.0;
+            _fadeTarget = 0.0;
+            _fadeElapsed = FadeDurationSeconds;
+            return;
+        }
+
+        if (IsFlipped.HasValue && HoloCardMath.IsFlippedAt(_flipTarget) != IsFlipped.Value)
+        {
+            _flipTarget = HoloCardMath.NextFlipTarget(_flipTarget, HoloCardFlipSide.Programmatic);
+            _uncontrolledFlipped = IsFlipped.Value;
+            StartFlip(motion);
+        }
+
+        if (_hoverTarget > 0.0)
+        {
+            (_tiltTargetX, _tiltTargetY) = HoloCardMath.Tilt(_lightTargetX, _lightTargetY, maxTilt);
+        }
+    }
+
+    private void PaintSheen(DrawingSurfacePaintContext ctx, bool isFront)
+    {
+        ArcMotionLevel motion = ResolveMotionLevel(subscribe: false);
+        bool full = motion == ArcMotionLevel.Full;
+        bool canFlip = CanFlip;
+        double maxTilt = HoloCardMath.CoerceMaxTilt(MaxTilt);
+        double intensity = HoloCardMath.CoerceIntensity(Intensity);
+        float radius = (float)Math.Clamp(double.IsFinite(CornerRadius) ? CornerRadius : HoloCardMath.DefaultCornerRadius, 0.0, 64.0);
+
+        ComputeFrameState(
+            full,
+            canFlip,
+            maxTilt,
+            out _,
+            out _,
+            out double effHover,
+            out double effFlip,
+            out _,
+            out double effLightX,
+            out double effLightY);
+
+        double shine = HoloCardMath.Shine(effHover, effFlip);
+        var baker = isFront ? _frontSheen : _backSheen;
+        baker.Paint(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            ctx.Scale,
+            effLightX,
+            effLightY,
+            shine,
+            effFlip,
+            intensity,
+            showsGlitter: isFront && full,
+            cornerRadius: radius);
+    }
+
+    // ---- Input handling ----
+
+    private void HandlePointerMove(PointerEvent e)
+    {
+        if (_touchPointerId >= 0 && e.PointerId == _touchPointerId)
+        {
+            if (Distance(e.Position, _touchStart) > HoloCardMath.TapSlop)
+            {
+                _touchMoved = true;
+            }
+            Follow(e.Position, hover: false);
+            return;
+        }
+
+        if (e.PointerType == PointerType.Touch)
+        {
+            return;
+        }
+
+        if (TryGetCardRect(out var rect) && Contains(rect, e.Position))
+        {
+            Follow(e.Position, hover: true);
+        }
+        else
+        {
+            ResetTiltToRest(jump: false);
+        }
+    }
+
+    private void HandlePointerLeave(PointerEvent e)
+    {
+        if (_touchPointerId < 0)
+        {
+            ResetTiltToRest(jump: false);
+        }
+    }
+
+    private void HandlePointerDown(PointerEvent e)
+    {
+        if (!TryGetCardRect(out var rect) || !Contains(rect, e.Position))
+        {
+            return;
+        }
+
+        if (e.PointerType == PointerType.Touch)
+        {
+            _touchPointerId = e.PointerId;
+            _touchStart = e.Position;
+            _touchMoved = false;
+            _cardRef.Current?.SetPointerCapture(e.PointerId);
+            Follow(e.Position, hover: false);
+        }
+        else if (e.Button == PointerButtons.Left || (e.Buttons & PointerButtons.Left) != 0)
+        {
+            _pressed = true;
+        }
+        else
+        {
+            return;
+        }
+
+        if (CanFlip)
+        {
+            _cardRef.Current?.Focus();
+        }
+    }
+
+    private void HandlePointerUp(PointerEvent e)
+    {
+        if (_touchPointerId >= 0 && e.PointerId == _touchPointerId)
+        {
+            bool tapped = !_touchMoved;
+            _touchPointerId = -1;
+            _cardRef.Current?.ReleasePointerCapture(e.PointerId);
+            ResetTiltToRest(jump: false);
+            if (tapped && TryGetCardRect(out var touchRect) && Contains(touchRect, e.Position))
+            {
+                FlipFrom(e.Position, touchRect);
+            }
+            return;
+        }
+
+        if (!_pressed)
+        {
+            return;
+        }
+
+        _pressed = false;
+        if (e.Button == PointerButtons.Left && TryGetCardRect(out var rect) && Contains(rect, e.Position))
+        {
+            FlipFrom(e.Position, rect);
+        }
+    }
+
+    private void HandlePointerCancel(PointerEvent e)
+    {
+        if (_touchPointerId >= 0 && e.PointerId == _touchPointerId)
+        {
+            _touchPointerId = -1;
+            _cardRef.Current?.ReleasePointerCapture(e.PointerId);
+            ResetTiltToRest(jump: false);
+        }
+        _pressed = false;
+    }
+
+    private void HandleKeyDown(KeyEvent e)
+    {
+        if (e.DefaultPrevented || !CanFlip || e.Modifiers != KeyModifiers.None)
+        {
+            return;
+        }
+
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) ||
+            string.Equals(e.Key, " ", StringComparison.Ordinal) ||
+            e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.Space)
+        {
+            e.PreventDefault();
+            Flip(HoloCardFlipSide.Keyboard);
+        }
+    }
+
+    private void FlipFrom(Point position, Rect rect)
+    {
+        if (!CanFlip)
+        {
+            return;
+        }
+
+        HoloCardFlipSide side = position.X < rect.Left + rect.Width * 0.5f
+            ? HoloCardFlipSide.Left
+            : HoloCardFlipSide.Right;
+        Flip(side);
+    }
+
+    private void Follow(Point position, bool hover)
+    {
+        if (ResolveMotionLevel(subscribe: false) != ArcMotionLevel.Full)
+        {
+            return;
+        }
+
+        if (!TryGetCardRect(out var rect))
+        {
+            return;
+        }
+
+        var (px, py) = HoloCardMath.Normalize(position.X - rect.Left, position.Y - rect.Top, rect.Width, rect.Height);
+        double maxTilt = HoloCardMath.CoerceMaxTilt(MaxTilt);
+        (_tiltTargetX, _tiltTargetY) = HoloCardMath.Tilt(px, py, maxTilt);
+        _lightTargetX = px;
+        _lightTargetY = py;
+        if (hover)
+        {
+            _hoverTarget = 1.0;
+        }
         EnsureAnim();
+    }
+
+    private void ResetTiltToRest(bool jump)
+    {
+        _tiltTargetX = 0.0;
+        _tiltTargetY = 0.0;
+        _lightTargetX = 0.5;
+        _lightTargetY = 0.5;
+        _hoverTarget = 0.0;
+
+        if (jump)
+        {
+            _tiltX = 0.0;
+            _tiltY = 0.0;
+            _tiltVx = 0.0;
+            _tiltVy = 0.0;
+            _lightX = 0.5;
+            _lightY = 0.5;
+            _lightVx = 0.0;
+            _lightVy = 0.0;
+            _hover = 0.0;
+            _hoverVel = 0.0;
+            ApplyMotionToElements();
+            return;
+        }
+
+        EnsureAnim();
+    }
+
+    private void StartFlip(ArcMotionLevel motion)
+    {
+        bool flipped = HoloCardMath.IsFlippedAt(_flipTarget);
+        if (motion == ArcMotionLevel.Full)
+        {
+            _fade = flipped ? 1.0 : 0.0;
+            _fadeStart = _fade;
+            _fadeTarget = _fade;
+            _fadeElapsed = FadeDurationSeconds;
+            _isFlipping = true;
+            EnsureAnim();
+        }
+        else if (motion == ArcMotionLevel.Reduced)
+        {
+            // Reduced motion: no 3D spin; smooth 240 ms cross-fade between faces.
+            _flipAngle = _flipTarget;
+            _flipVel = 0.0;
+            _isFlipping = false;
+            _fadeStart = _fade;
+            _fadeTarget = flipped ? 1.0 : 0.0;
+            _fadeElapsed = 0.0;
+            EnsureAnim();
+        }
+        else
+        {
+            // Off motion: snap immediately.
+            _flipAngle = _flipTarget;
+            _flipVel = 0.0;
+            _isFlipping = false;
+            _fade = flipped ? 1.0 : 0.0;
+            _fadeStart = _fade;
+            _fadeTarget = _fade;
+            _fadeElapsed = FadeDurationSeconds;
+            ApplyMotionToElements();
+        }
     }
 
     private void EnsureAnim()
     {
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
+        ArcMotionLevel motion = ResolveMotionLevel(subscribe: false);
+        if (motion == ArcMotionLevel.Off || Root?.Clock is null)
         {
-            _lightX = _targetX;
-            _lightY = _targetY;
-            _lightVx = 0;
-            _lightVy = 0;
-            _shine = _shineTarget;
-            _flipSweep = 0;
-            (_foilRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            _tiltX = _tiltTargetX;
+            _tiltY = _tiltTargetY;
+            _tiltVx = 0.0;
+            _tiltVy = 0.0;
+            _lightX = _lightTargetX;
+            _lightY = _lightTargetY;
+            _lightVx = 0.0;
+            _lightVy = 0.0;
+            _hover = _hoverTarget;
+            _hoverVel = 0.0;
+            _flipAngle = _flipTarget;
+            _flipVel = 0.0;
+            _isFlipping = false;
+            _fade = _fadeTarget;
+            _fadeStart = _fadeTarget;
+            _fadeElapsed = FadeDurationSeconds;
+            ApplyMotionToElements();
             return;
         }
-        if (_animTimer is not null) return;
+
+        ApplyMotionToElements();
+        if (_animTimer is not null)
+        {
+            return;
+        }
         ScheduleTick();
     }
 
@@ -99,401 +723,379 @@ public sealed partial class HoloCard : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             _animTimer = null;
-            if (!IsMounted) return;
+            if (!IsMounted)
+            {
+                return;
+            }
+
             const double dt = 1.0 / 60.0;
-            bool mx = ArcSpecialParts.StepSpring(ref _lightX, ref _lightVx, _targetX, dt, in s_lightSpring);
-            bool my = ArcSpecialParts.StepSpring(ref _lightY, ref _lightVy, _targetY, dt, in s_lightSpring);
-            double ds = _shineTarget - _shine;
-            bool ms = Math.Abs(ds) > 0.005;
-            if (ms) _shine += ds * Math.Min(1.0, dt * 10.0);
-            else _shine = _shineTarget;
+            ArcMotionLevel motion = ResolveMotionLevel(subscribe: false);
+            bool active = false;
 
-            bool mf = _flipSweep > 0.005;
-            if (mf) _flipSweep = Math.Max(0.0, _flipSweep - dt * 2.2);
+            if (motion == ArcMotionLevel.Full)
+            {
+                bool tx = StepSpring(ref _tiltX, ref _tiltVx, _tiltTargetX, dt, in s_tiltSpring, 0.01, 0.05);
+                bool ty = StepSpring(ref _tiltY, ref _tiltVy, _tiltTargetY, dt, in s_tiltSpring, 0.01, 0.05);
+                bool lx = StepSpring(ref _lightX, ref _lightVx, _lightTargetX, dt, in s_lightSpring, 0.001, 0.005);
+                bool ly = StepSpring(ref _lightY, ref _lightVy, _lightTargetY, dt, in s_lightSpring, 0.001, 0.005);
+                bool hv = StepSpring(ref _hover, ref _hoverVel, _hoverTarget, dt, in s_lightSpring, 0.001, 0.005);
+                bool fl = StepSpring(ref _flipAngle, ref _flipVel, _flipTarget, dt, in s_flipSpring, 0.02, 0.08);
+                _isFlipping = fl;
+                active = tx || ty || lx || ly || hv || fl;
+            }
+            else if (motion == ArcMotionLevel.Reduced)
+            {
+                if (_fadeElapsed < FadeDurationSeconds)
+                {
+                    _fadeElapsed = Math.Min(FadeDurationSeconds, _fadeElapsed + dt);
+                    double u = _fadeElapsed / FadeDurationSeconds;
+                    // Standard ease-out curve approximating cubic-bezier(0.2, 0, 0, 1).
+                    double eased = 1.0 - Math.Pow(1.0 - u, 3.0);
+                    _fade = _fadeStart + (_fadeTarget - _fadeStart) * eased;
+                    active = _fadeElapsed < FadeDurationSeconds;
+                    if (!active)
+                    {
+                        _fade = _fadeTarget;
+                    }
+                }
+            }
 
-            (_foilRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-            if (mx || my || ms || mf) ScheduleTick();
+            ApplyMotionToElements();
+            if (active)
+            {
+                ScheduleTick();
+            }
         });
     }
 
-    protected override Node Build()
+    private void ApplyMotionToElements()
     {
-        bool flipped = IsFlipped ?? _flipped.Value;
-        const float cardW = 268f;
-        const float cardH = 376f;
+        ArcMotionLevel motion = ResolveMotionLevel(subscribe: false);
+        bool full = motion == ArcMotionLevel.Full;
+        bool canFlip = CanFlip;
+        double maxTilt = HoloCardMath.CoerceMaxTilt(MaxTilt);
 
-        var foilCanvas = new DrawingSurface(ctx =>
-            PaintHoloCard(
-                ctx.DrawingContext,
-                ctx.ContentBox,
-                IsFlipped ?? _flipped.Peek(),
-                (float)_lightX,
-                (float)_lightY,
-                (float)_shine,
-                (float)_flipSweep,
-                (float)Math.Clamp(Intensity, 0.1, 1.5),
-                ArcThemeManager.Tokens))
+        ComputeFrameState(
+            full,
+            canFlip,
+            maxTilt,
+            out double effTiltX,
+            out double effTiltY,
+            out double effHover,
+            out double effFlip,
+            out double effFade,
+            out _,
+            out _);
+
+        string tiltTransform = full ? FormatTiltTransform(effHover, effTiltX, effTiltY) : "none";
+        string shadowCss = FormatShadowCss(effTiltX, effTiltY, effHover);
+        string frontTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip) : "none";
+        string backTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip + 180.0) : "none";
+        float frontOpacity = full ? 1f : (float)Math.Clamp(1.0 - effFade, 0.0, 1.0);
+        float backOpacity = full ? 1f : (float)Math.Clamp(effFade, 0.0, 1.0);
+        bool flipped = canFlip && HoloCardMath.IsFlippedAt(_flipTarget);
+
+        if (_shadowRef.Current is { } shadowEl)
         {
-            Ref = _foilRef,
-            Width = cardW,
-            Height = cardH,
-            Class = "pointer-events-none absolute inset-0 h-full w-full",
-        };
+            shadowEl.SetStyleOverrides([
+                new("transform", tiltTransform),
+                new("box-shadow", shadowCss),
+            ]);
+        }
 
-        Node faceContent = flipped
-            ? new Div
+        if (_focusRingRef.Current is { } ringEl)
+        {
+            ringEl.SetStyleOverride("transform", tiltTransform);
+        }
+
+        if (_frontFaceRef.Current is { } frontEl)
+        {
+            frontEl.SetStyleOverrides([
+                new("transform", frontTransform),
+                new("opacity", frontOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
+            ]);
+        }
+
+        if (_backFaceRef.Current is { } backEl)
+        {
+            backEl.SetStyleOverrides([
+                new("transform", backTransform),
+                new("opacity", backOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
+            ]);
+        }
+
+        if (_cardRef.Current is { } cardEl)
+        {
+            cardEl.SetAttributeOverride("data-flipped", flipped ? "true" : "false");
+            cardEl.SetAttributeOverride("data-flipping", _isFlipping ? "true" : "false");
+            if (canFlip)
             {
-                Class = "relative z-10 flex h-full flex-col justify-between p-5 text-white",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between",
-                        Children =
-                        [
-                            new UIText("VERIFICATION") { Class = "text-[10px] font-bold tracking-widest text-white/70" },
-                            ArcSpecialParts.Glyph(ArcIcons.Sparkles, "size-4 text-white/90"),
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col items-center gap-2 text-center rounded-panel border border-white/15 bg-black/35 p-4",
-                        Children =
-                        [
-                            new UIText(BackTitle) { Class = "text-lg font-semibold tracking-tight text-white" },
-                            new UIText(BackDetail) { Class = "text-xs leading-relaxed text-white/80" },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex items-center justify-between text-[10px] font-mono text-white/70",
-                        Children =
-                        [
-                            new UIText(SerialNumber),
-                            new UIText("Click to flip"),
-                        ],
-                    },
-                ],
+                cardEl.SetAttributeOverride("aria-pressed", flipped ? "true" : "false");
             }
-            : new Div
-            {
-                Class = "relative z-10 flex h-full flex-col justify-between p-5 text-white",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between",
-                        Children =
-                        [
-                            ArcSpecialParts.Glyph(ArcIcons.Sparkles, "size-5 text-white/95"),
-                            new Span(BadgeText) { Class = "rounded-pill bg-white/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-black" },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col gap-1",
-                        Children =
-                        [
-                            new UIText(FrontTitle) { Class = "text-xl font-bold tracking-tight text-white" },
-                            new UIText(FrontSubtitle) { Class = "text-xs text-white/75" },
-                            new Div
-                            {
-                                Class = "mt-3 grid grid-cols-2 gap-3 border-t border-white/15 pt-2.5",
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex flex-col",
-                                        Children =
-                                        [
-                                            new UIText("Hours logged") { Class = "text-[10px] text-white/60" },
-                                            new UIText("1,184") { Class = "text-xs font-semibold tabular-nums text-white" },
-                                        ],
-                                    },
-                                    new Div
-                                    {
-                                        Class = "flex flex-col",
-                                        Children =
-                                        [
-                                            new UIText("Sky photos") { Class = "text-[10px] text-white/60" },
-                                            new UIText("312") { Class = "text-xs font-semibold tabular-nums text-white" },
-                                        ],
-                                    },
-                                ],
-                            },
-                            new Div
-                            {
-                                Class = "mt-2 flex items-center justify-between text-[10px] font-mono text-white/65",
-                                Children =
-                                [
-                                    new UIText(SerialNumber),
-                                    new UIText("Click to flip"),
-                                ],
-                            },
-                        ],
-                    },
-                ],
-            };
+        }
 
-        var card = new Div
-        {
-            Ref = _cardRef,
-            TabIndex = 0,
-            Class = "relative overflow-hidden rounded-[22px] shadow-floating select-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            Style = FormattableString.Invariant($"width: {cardW:0}px; height: {cardH:0}px;"),
-            OnPointerEnter = UpdatePointer,
-            OnPointerMove = UpdatePointer,
-            OnPointerLeave = _ =>
-            {
-                _targetX = 0.34;
-                _targetY = 0.28;
-                _shineTarget = 0.38;
-                EnsureAnim();
-            },
-            OnClick = _ => Flip(),
-            OnKeyDown = e =>
-            {
-                if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) || string.Equals(e.Key, " ", StringComparison.Ordinal))
-                {
-                    e.PreventDefault();
-                    Flip();
-                }
-            },
-            Children = [foilCanvas, faceContent],
-        };
-        card.Attributes["role"] = "button";
-        card.Attributes["aria-label"] = Label;
-        card.Attributes["aria-pressed"] = flipped ? "true" : "false";
-        card.Attributes["data-slot"] = "arc-holo-card-face";
-
-        return ArcSpecialParts.Style(
-            new Div { Children = [card] },
-            "arc-holo-card",
-            "inline-flex flex-col items-center gap-2",
-            Class,
-            Rest);
+        (_frontSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_backSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
-    private static void PaintHoloCard(
-        DrawingContext dc,
-        Rect rect,
-        bool flipped,
-        float px,
-        float py,
-        float shine,
-        float flipSweep,
-        float intensity,
-        ArcDesignTokens tokens)
+    private void ComputeFrameState(
+        bool full,
+        bool canFlip,
+        double maxTilt,
+        out double effTiltX,
+        out double effTiltY,
+        out double effHover,
+        out double effFlip,
+        out double effFade,
+        out double effLightX,
+        out double effLightY)
     {
-        if (rect.Width <= 1f || rect.Height <= 1f) return;
-        float w = rect.Width;
-        float h = rect.Height;
-        var rr = new RoundRect(rect, 22f);
-
-        dc.Save();
-        dc.ClipRoundRect(rr);
-
-        // 1. Base stock & curated twilight-ridge artwork (matching ArcGallery HoloCard preview)
-        dc.FillRect(rect, new Color(0.052f, 0.055f, 0.068f, 1f));
-
-        if (!flipped)
+        if (!full)
         {
-            float artH = h * 0.63f;
-            float parX = (px - 0.5f) * 10f;
-            float parY = (py - 0.5f) * 8f;
+            effTiltX = 0.0;
+            effTiltY = 0.0;
+            effHover = 0.0;
+            effFlip = 0.0;
+            effFade = canFlip ? Math.Clamp(_fade, 0.0, 1.0) : 0.0;
+            effLightX = 0.5;
+            effLightY = 0.5;
+            return;
+        }
 
-            // Dusk sunset sky gradient
-            var sky = new LinearGradientBrush(
-                new Point(w * 0.5f, 0f),
-                new Point(w * 0.5f, artH),
-                [
-                    new GradientStop(0.00f, new Color(0.97f, 0.90f, 0.80f, 1f)),
-                    new GradientStop(0.58f, new Color(0.94f, 0.66f, 0.57f, 1f)),
-                    new GradientStop(1.00f, new Color(0.35f, 0.25f, 0.42f, 1f)),
-                ]);
-            dc.FillRect(new Rect(0f, 0f, w, artH), new Paint(sky));
+        bool controlledTilt = TiltX.HasValue || TiltY.HasValue;
+        effTiltX = TiltX ?? _tiltX;
+        effTiltY = TiltY ?? _tiltY;
+        effFlip = canFlip ? _flipAngle : 0.0;
+        effFade = canFlip && HoloCardMath.IsFlippedAt(_flipTarget) ? 1.0 : 0.0;
 
-            // Luminous sun / moon disc
-            float sunX = w * 0.67f - parX * 0.4f;
-            float sunY = artH * 0.34f - parY * 0.4f;
-            var sunHalo = new RadialGradientBrush(
-                new Point(sunX, sunY),
-                56f,
-                [
-                    new GradientStop(0f, new Color(1.00f, 0.96f, 0.78f, 0.96f)),
-                    new GradientStop(0.55f, new Color(1.00f, 0.92f, 0.72f, 0.35f)),
-                    new GradientStop(1f, new Color(1.00f, 0.85f, 0.65f, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, sunX, sunY, 56f, new Paint(sunHalo));
-            ArcSpecialParts.DrawCircle(dc, sunX, sunY, 26f, new Color(1.00f, 0.95f, 0.76f, 1f));
-
-            // Three parallax mountain ridges
-            DrawRidge(dc, w, artH, 0.64f, parX * 0.45f, [0.00f, 0.12f, 0.22f, 0.34f, 0.46f, 0.60f, 0.76f, 0.90f, 1.00f],
-                [0.64f, 0.50f, 0.58f, 0.42f, 0.54f, 0.36f, 0.52f, 0.44f, 0.58f], new Color(0.55f, 0.49f, 0.67f, 1f));
-            DrawRidge(dc, w, artH, 0.78f, parX * 0.85f, [0.00f, 0.16f, 0.30f, 0.44f, 0.58f, 0.74f, 0.88f, 1.00f],
-                [0.77f, 0.66f, 0.75f, 0.58f, 0.71f, 0.62f, 0.70f, 0.65f], new Color(0.28f, 0.28f, 0.45f, 1f));
-            DrawRidge(dc, w, artH, 0.90f, parX * 1.25f, [0.00f, 0.22f, 0.42f, 0.62f, 0.80f, 1.00f],
-                [0.89f, 0.79f, 0.87f, 0.76f, 0.85f, 0.80f], new Color(0.12f, 0.15f, 0.26f, 1f));
-
-            // Seamless fade into obsidian card stock
-            var fade = new LinearGradientBrush(
-                new Point(w * 0.5f, artH * 0.52f),
-                new Point(w * 0.5f, artH + 18f),
-                [
-                    new GradientStop(0f, new Color(0.052f, 0.055f, 0.068f, 0f)),
-                    new GradientStop(0.85f, new Color(0.052f, 0.055f, 0.068f, 1f)),
-                    new GradientStop(1f, new Color(0.052f, 0.055f, 0.068f, 1f)),
-                ]);
-            dc.FillRect(new Rect(0f, artH * 0.52f, w, artH * 0.48f + 22f), new Paint(fade));
+        if (controlledTilt)
+        {
+            double range = Math.Max(1.0, maxTilt);
+            effLightX = Math.Clamp(0.5 + effTiltY / (2.0 * range), 0.0, 1.0);
+            effLightY = Math.Clamp(0.5 - effTiltX / (2.0 * range), 0.0, 1.0);
+            effHover = Math.Abs(effTiltX) > 0.01 || Math.Abs(effTiltY) > 0.01 ? 1.0 : _hover;
         }
         else
         {
-            // Back stock subtle concentric celestial compass motif
-            float cx = w * 0.5f;
-            float cy = h * 0.36f;
-            var backGlow = new RadialGradientBrush(
-                new Point(cx, cy),
-                w * 0.6f,
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.16f)),
-                    new GradientStop(1f, new Color(0f, 0f, 0f, 0f)),
-                ]);
-            dc.FillRect(rect, new Paint(backGlow));
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, 62f, new Color(1f, 1f, 1f, 0.10f), new Stroke(1f));
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, 44f, new Color(1f, 1f, 1f, 0.16f), new Stroke(1.2f));
+            effLightX = _lightX;
+            effLightY = _lightY;
+            effHover = _hover;
         }
+    }
 
-        float strength = Math.Clamp((shine + flipSweep * 0.45f) * intensity, 0f, 1.35f);
-        float lx = px * w;
-        float ly = py * h;
-
-        // 2. Repeating 118° Rainbow Holographic Foil (ColorDodge / Screen spectral sweep)
-        if (strength > 0.02f)
+    private ArcMotionLevel ResolveMotionLevel(bool subscribe)
+    {
+        if (MotionLevel.HasValue)
         {
-            float shift = ((px - 0.5f) * 1.45f + (py - 0.5f) * 0.55f + flipSweep * 0.7f) * w;
-            float foilA = Math.Clamp(0.32f * strength, 0f, 0.48f);
-            var foilGrad = new LinearGradientBrush(
-                new Point(shift - w * 0.45f, 0f),
-                new Point(shift + w * 1.15f, h * 0.85f),
-                [
-                    new GradientStop(0.00f, new Color(1.00f, 0.52f, 0.78f, foilA)), // pink
-                    new GradientStop(0.18f, new Color(1.00f, 0.76f, 0.52f, foilA)), // peach
-                    new GradientStop(0.36f, new Color(0.46f, 0.98f, 0.78f, foilA)), // mint
-                    new GradientStop(0.54f, new Color(0.42f, 0.78f, 1.00f, foilA)), // sky
-                    new GradientStop(0.72f, new Color(0.76f, 0.56f, 1.00f, foilA)), // lilac
-                    new GradientStop(0.88f, new Color(1.00f, 0.52f, 0.78f, foilA)), // pink wrap
-                    new GradientStop(1.00f, new Color(1.00f, 0.82f, 0.54f, foilA)), // gold
-                ],
-                SpreadMode.Reflect);
-            dc.FillRect(rect, new Paint(foilGrad, BlendMode.ColorDodge));
-
-            // Secondary harmonic diagonal prismatic shimmer ribbon
-            float ribA = Math.Clamp(0.22f * strength, 0f, 0.34f);
-            var prismBand = new LinearGradientBrush(
-                new Point(lx - w * 0.55f, ly - h * 0.25f),
-                new Point(lx + w * 0.55f, ly + h * 0.25f),
-                [
-                    new GradientStop(0.00f, new Color(0.4f, 0.8f, 1f, 0f)),
-                    new GradientStop(0.35f, new Color(0.55f, 0.95f, 0.85f, ribA)),
-                    new GradientStop(0.50f, new Color(1.00f, 0.96f, 0.90f, ribA * 1.25f)),
-                    new GradientStop(0.65f, new Color(0.95f, 0.55f, 0.88f, ribA)),
-                    new GradientStop(1.00f, new Color(0.6f, 0.5f, 1f, 0f)),
-                ]);
-            dc.FillRect(rect, new Paint(prismBand, BlendMode.Screen));
-
-            // 3. Shimmering parallax glitter constellation (front face)
-            if (!flipped)
-            {
-                float driftX = (0.5f - px) * 18f;
-                float driftY = (0.5f - py) * 18f;
-                for (int i = 0; i < s_glitterDots.Length; i++)
-                {
-                    var d = s_glitterDots[i];
-                    float gx = ((d.X * w + driftX) % w + w) % w;
-                    float gy = ((d.Y * h + driftY) % h + h) % h;
-                    float dx = (gx - lx) / (w * 0.55f);
-                    float dy = (gy - ly) / (h * 0.45f);
-                    float dist = MathF.Sqrt(dx * dx + dy * dy);
-                    if (dist >= 1f) continue;
-                    float mask = (1f - dist) * (1f - dist);
-                    float twinkle = 0.55f + 0.45f * MathF.Sin(d.Phase + (px + py) * 14f);
-                    float ga = Math.Clamp(mask * twinkle * 0.85f * strength, 0f, 0.95f);
-                    Color spark = (i % 3) switch
-                    {
-                        0 => new Color(1f, 1f, 1f, ga),
-                        1 => new Color(0.75f, 0.95f, 1f, ga),
-                        _ => new Color(1f, 0.85f, 0.96f, ga),
-                    };
-                    ArcSpecialParts.DrawCircle(dc, gx, gy, d.R * (0.75f + 0.55f * mask), new Paint(spark, BlendMode.Plus));
-                }
-            }
-
-            // 4. Radial specular glare spot tracking the pointer
-            float glareR = MathF.Max(w, h) * 0.62f;
-            var glare = new RadialGradientBrush(
-                new Point(lx, ly),
-                glareR,
-                [
-                    new GradientStop(0.00f, new Color(1f, 1f, 1f, Math.Clamp(0.36f * strength, 0f, 0.48f))),
-                    new GradientStop(0.32f, new Color(1f, 1f, 1f, Math.Clamp(0.11f * strength, 0f, 0.18f))),
-                    new GradientStop(1.00f, new Color(0f, 0f, 0f, 0f)),
-                ]);
-            dc.FillRect(rect, new Paint(glare, BlendMode.Screen));
+            return MotionLevel.Value;
         }
+        if (ReducedMotion.HasValue)
+        {
+            return ReducedMotion.Value ? ArcMotionLevel.Reduced : ArcMotionLevel.Full;
+        }
+        return subscribe ? ArcThemeManager.MotionLevel : ArcThemeManager.Peek().MotionLevel;
+    }
 
-        dc.Restore();
+    private bool TryGetCardRect(out Rect rect)
+    {
+        if (_cardRef.Current is not { } el)
+        {
+            rect = default;
+            return false;
+        }
+        rect = el.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f)
+        {
+            rect = el.GetBoundingClientRect();
+        }
+        return rect.IsFinite && rect.Width > 1f && rect.Height > 1f;
+    }
 
-        // 5. Crisp 1px specular edge rim light + pointer-tracking edge highlight
-        var innerRR = new RoundRect(rect.Inflate(-0.5f), 21.5f);
-        var baseRim = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
+    private static bool Contains(Rect rect, Point p)
+        => p.X >= rect.Left && p.X <= rect.Right && p.Y >= rect.Top && p.Y <= rect.Bottom;
+
+    private static double Distance(Point a, Point b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static bool StepSpring(ref double value, ref double velocity, double target, double dt, in SpringSpec spec, double epsPos, double epsVel)
+    {
+        double dx = value - target;
+        if (Math.Abs(dx) < epsPos && Math.Abs(velocity) < epsVel)
+        {
+            value = target;
+            velocity = 0.0;
+            return false;
+        }
+        var (nextDx, nextV) = SpringSolver.Evaluate(spec, dx, velocity, dt);
+        value = target + nextDx;
+        velocity = nextV;
+        if (Math.Abs(nextDx) < epsPos && Math.Abs(nextV) < epsVel)
+        {
+            value = target;
+            velocity = 0.0;
+            return false;
+        }
+        return true;
+    }
+
+    private static string FormatTiltTransform(double hover, double rotateX, double rotateY)
+    {
+        double scale = HoloCardMath.Scale(hover);
+        return FormattableString.Invariant(
+            $"perspective({HoloCardMath.Perspective:0}px) scale({scale:0.####}) rotateX({rotateX:0.###}deg) rotateY({rotateY:0.###}deg)");
+    }
+
+    private static string FormatFaceTransform(double hover, double rotateX, double yaw)
+    {
+        double scale = HoloCardMath.Scale(hover);
+        return FormattableString.Invariant(
+            $"perspective({HoloCardMath.Perspective:0}px) scale({scale:0.####}) rotateX({rotateX:0.###}deg) rotateY({yaw:0.###}deg)");
+    }
+
+    private static string FormatShadowCss(double rotateX, double rotateY, double hover)
+    {
+        var (ox, oy) = HoloCardMath.ShadowOffset(rotateX, rotateY);
+        double alpha = Math.Clamp(HoloCardMath.ShadowAlpha(hover), 0.0, 1.0);
+        return FormattableString.Invariant(
+            $"{ox:0.##}px {oy:0.##}px {HoloCardMath.ShadowBlur:0}px {HoloCardMath.ShadowSpread:0}px rgba(0, 0, 0, {alpha:0.###})");
+    }
+
+    // ---- Built-in default curated pass (Lumen Society Patron pass, matching official Preview) ----
+
+    private Node BuildDefaultFront()
+    {
+        return new Div
+        {
+            Class = "relative flex h-full w-full flex-col justify-end",
+            Style = "background: #0D0D0D;",
+            Children =
             [
-                new GradientStop(0f, new Color(1f, 1f, 1f, 0.36f)),
-                new GradientStop(0.5f, new Color(1f, 1f, 1f, 0.14f)),
-                new GradientStop(1f, new Color(1f, 1f, 1f, 0.24f)),
-            ]);
-        dc.StrokeRoundRect(innerRR, new Paint(baseRim), new Stroke(1f));
-
-        if (strength > 0.05f)
-        {
-            var rimGlow = new RadialGradientBrush(
-                new Point(lx, ly),
-                w * 0.65f,
-                [
-                    new GradientStop(0f, new Color(1f, 0.98f, 1f, Math.Clamp(0.72f * strength, 0f, 0.9f))),
-                    new GradientStop(1f, new Color(1f, 1f, 1f, 0f)),
-                ]);
-            dc.StrokeRoundRect(innerRR, new Paint(rimGlow, BlendMode.Plus), new Stroke(1.4f));
-        }
+                // Top 66% art stage: dusk sky gradient + sun + three mountain ridges + seamless stock fade
+                new Div
+                {
+                    Class = "pointer-events-none absolute inset-x-0 top-0 overflow-visible",
+                    Style = "height: 66%; background: linear-gradient(180deg, #F8E5CB 0%, #F1AA92 70%, #F1AA92 100%);",
+                    Children =
+                    [
+                        new AwAUI.UI.Svg(s_defaultSunsetArt)
+                        {
+                            Class = "block h-full w-full",
+                        },
+                        new Div
+                        {
+                            Class = "pointer-events-none absolute inset-x-0 top-0",
+                            Style = "bottom: -24px; background: linear-gradient(180deg, rgba(13, 13, 13, 0) 50.5%, #0D0D0D 91.8%, #0D0D0D 100%);",
+                        },
+                    ],
+                },
+                // Top emblem + Patron pill overlay
+                new Div
+                {
+                    Class = "absolute flex items-center justify-between",
+                    Style = "left: 20px; right: 20px; top: 20px; height: 24px;",
+                    Children =
+                    [
+                        new AwAUI.UI.Svg(s_lumenMarkFront)
+                        {
+                            Class = "block shrink-0",
+                            Style = "width: 24px; height: 24px;",
+                        },
+                        new Span(BadgeText)
+                        {
+                            Class = "inline-flex items-center rounded-full font-medium",
+                            Style = "background: #EBEBEB; color: #0D0D0D; padding: 2px 10px; font-size: 12px; line-height: 16.8px;",
+                        },
+                    ],
+                },
+                // Bottom 34% typography + stats (never clips into bottom edge)
+                new Div
+                {
+                    Class = "relative z-10 flex flex-col shrink-0",
+                    Style = "padding: 0 20px 20px 20px; gap: 2px;",
+                    Children =
+                    [
+                        new UIText(FrontTitle)
+                        {
+                            Class = "font-medium",
+                            Style = "font-size: 26px; line-height: 30px; letter-spacing: -0.28px; color: #F5F5F5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                        },
+                        new UIText(FrontSubtitle)
+                        {
+                            Style = "font-size: 14px; line-height: 19.6px; color: #B7B7B7; margin-bottom: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                        },
+                        new Div
+                        {
+                            Class = "grid grid-cols-2",
+                            Style = "border-top: 1px solid rgba(255, 255, 255, 0.14); padding-top: 12px; gap: 12px;",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "flex flex-col",
+                                    Children =
+                                    [
+                                        new UIText("Hours logged") { Style = "font-size: 12px; line-height: 16.8px; color: #9E9E9E;" },
+                                        new UIText("1184") { Class = "font-medium", Style = "font-size: 14px; line-height: 19.6px; color: #F5F5F5;" },
+                                    ],
+                                },
+                                new Div
+                                {
+                                    Class = "flex flex-col",
+                                    Children =
+                                    [
+                                        new UIText("Sky photos") { Style = "font-size: 12px; line-height: 16.8px; color: #9E9E9E;" },
+                                        new UIText("312") { Class = "font-medium", Style = "font-size: 14px; line-height: 19.6px; color: #F5F5F5;" },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
     }
 
-    private static void DrawRidge(DrawingContext dc, float w, float artH, float baseline, float shiftX, float[] xs, float[] ys, Color fill)
+    private Node BuildDefaultBack()
     {
-        var pb = new PathBuilder();
-        pb.MoveTo(-16f, artH + 8f);
-        for (int i = 0; i < xs.Length; i++)
+        return new Div
         {
-            pb.LineTo(xs[i] * (w + 32f) - 16f + shiftX, ys[i] * artH);
-        }
-        pb.LineTo(w + 16f, artH + 8f);
-        pb.Close();
-        dc.FillPath(pb.ToPath(), fill);
-    }
-
-    private static (float X, float Y, float R, float Phase)[] BuildGlitterDots()
-    {
-        var dots = new (float, float, float, float)[44];
-        uint seed = 0x51C0F421u;
-        for (int i = 0; i < dots.Length; i++)
-        {
-            seed = seed * 1664525u + 1013904223u;
-            float x = (seed & 0xFFFFu) / 65535f;
-            seed = seed * 1664525u + 1013904223u;
-            float y = (seed & 0xFFFFu) / 65535f;
-            float r = (i % 5 == 0) ? 2.1f : (i % 2 == 0) ? 1.4f : 1.0f;
-            dots[i] = (x, y, r, i * 0.73f);
-        }
-        return dots;
+            Class = "relative flex h-full w-full flex-col items-center justify-center",
+            Style = "background: #0D0D0D;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-col items-center text-center",
+                    Style = "padding: 24px; gap: 8px;",
+                    Children =
+                    [
+                        new AwAUI.UI.Svg(s_lumenMarkBack)
+                        {
+                            Class = "block",
+                            Style = "width: 72px; height: 72px; margin-bottom: 16px;",
+                        },
+                        new UIText(BackTitle)
+                        {
+                            Class = "font-medium text-center",
+                            Style = "font-size: 28px; line-height: 30.8px; color: #F5F5F5;",
+                        },
+                        new UIText(BackDetail)
+                        {
+                            Class = "text-center",
+                            Style = "font-size: 14px; line-height: 19.6px; color: #B1B1B1;",
+                        },
+                    ],
+                },
+                new UIText(SerialNumber)
+                {
+                    Class = "absolute inset-x-0 text-center",
+                    Style = "bottom: 20px; font-size: 12px; line-height: 16.8px; color: #929292;",
+                },
+            ],
+        };
     }
 }
