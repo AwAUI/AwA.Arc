@@ -44,11 +44,12 @@ public sealed partial class OrbitMenu : Component
     ];
 
     private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _canvasRef = new();
     private readonly State<bool> _isOpen = new(false);
     private readonly State<int> _targetedIndex = new(-1);
-    private readonly State<double> _openProgress = new(0.0);
     private readonly State<string?> _doneMessage = new((string?)null);
-    private readonly State<Point> _pointerRel = new(new Point(0f, 0f));
+
+    private Point _pointerRel;
 
     private double _progVal;
     private double _progVel;
@@ -82,10 +83,7 @@ public sealed partial class OrbitMenu : Component
         var actions = Actions is { Count: > 0 } custom ? custom : s_defaultActions;
         bool open = _isOpen.Value;
         int targeted = _targetedIndex.Value;
-        double progress = Math.Clamp(_openProgress.Value, 0.0, 1.15);
         string? doneMsg = _doneMessage.Value;
-        Point rel = _pointerRel.Value;
-        var tokens = ArcThemeManager.Tokens;
 
         float radius = Math.Clamp(Radius, 56f, 128f);
         float stageSize = radius * 2f + 92f;
@@ -95,57 +93,63 @@ public sealed partial class OrbitMenu : Component
         var positions = new Point[actions.Count];
         for (int i = 0; i < actions.Count; i++)
         {
-            double swirl = (1.0 - Math.Clamp(progress, 0.0, 1.0)) * 0.45;
-            double a = angles[i] - swirl;
-            float reach = (float)(radius * progress);
-            float pullX = targeted == i && _dragging ? Math.Clamp(rel.X * 0.08f, -6f, 6f) : 0f;
-            float pullY = targeted == i && _dragging ? Math.Clamp(rel.Y * 0.08f, -6f, 6f) : 0f;
             positions[i] = new Point(
-                center.X + (float)Math.Cos(a) * reach + pullX,
-                center.Y + (float)Math.Sin(a) * reach + pullY);
+                center.X + (float)Math.Cos(angles[i]) * radius,
+                center.Y + (float)Math.Sin(angles[i]) * radius);
         }
 
-        var canvas = new PaintSurface((dc, _) => PaintOrbitBackdrop(dc, center, radius, progress, targeted, positions, actions, tokens))
+        var canvas = new DrawingSurface(PaintOrbitBackdropSurface)
         {
+            Ref = _canvasRef,
             Width = stageSize,
             Height = stageSize,
             Class = "block pointer-events-none",
+            Style = FormattableString.Invariant($"width: {stageSize:0.##}px; height: {stageSize:0.##}px;"),
         };
 
         var layerChildren = new NodeList(actions.Count + 3);
         layerChildren.Add(canvas);
 
-        for (int i = 0; i < actions.Count; i++)
+        if (open)
         {
-            int idx = i;
-            var action = actions[i];
-            if (progress <= 0.06) continue;
-            bool isTargeted = targeted == i;
-            bool isDanger = action.Tone == OrbitMenuActionTone.Danger;
-            float btnSize = isTargeted ? 46f : 42f;
-            double opacity = Math.Clamp(progress * 1.35, 0.0, 1.0);
-
-            var actionBtn = new UIButton
+            for (int i = 0; i < actions.Count; i++)
             {
-                Style = FormattableString.Invariant(
-                    $"left: {positions[i].X - btnSize * 0.5f:0.##}px; top: {positions[i].Y - btnSize * 0.5f:0.##}px; width: {btnSize:0.##}px; height: {btnSize:0.##}px; opacity: {opacity:0.##};"),
-                Class = ArcSpecialParts.Cn(
-                    "absolute flex items-center justify-center rounded-pill border shadow-raised transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    isTargeted
-                        ? (isDanger ? "border-danger bg-danger text-accent-foreground" : "border-accent bg-accent text-accent-foreground")
-                        : (isDanger ? "border-border bg-surface-raised text-danger hover:border-danger" : "border-border bg-surface-raised text-foreground hover:border-border-strong")),
-                OnPointerEnter = _ => _targetedIndex.Value = idx,
-                OnPointerLeave = _ =>
+                int idx = i;
+                var action = actions[i];
+                bool isTargeted = targeted == i;
+                bool isDanger = action.Tone == OrbitMenuActionTone.Danger;
+                float btnSize = isTargeted ? 46f : 42f;
+
+                var actionBtn = new UIButton
                 {
-                    if (!_dragging && _targetedIndex.Peek() == idx) _targetedIndex.Value = -1;
-                },
-                OnClick = _ => InvokeAction(action, idx),
-                Children = [ArcSpecialParts.Glyph(action.Glyph ?? ArcIcons.Sparkles, "size-4 pointer-events-none")],
-            };
-            actionBtn.Attributes["type"] = "button";
-            actionBtn.Attributes["aria-label"] = action.Label;
-            actionBtn.Attributes["data-slot"] = "arc-orbit-menu-action";
-            layerChildren.Add(actionBtn);
+                    Style = FormattableString.Invariant(
+                        $"left: {positions[i].X - btnSize * 0.5f:0.##}px; top: {positions[i].Y - btnSize * 0.5f:0.##}px; width: {btnSize:0.##}px; height: {btnSize:0.##}px;"),
+                    Class = ArcSpecialParts.Cn(
+                        "absolute flex items-center justify-center rounded-pill border shadow-raised transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        isTargeted
+                            ? (isDanger ? "border-danger bg-danger text-accent-foreground" : "border-accent bg-accent text-accent-foreground")
+                            : (isDanger ? "border-border bg-surface-raised text-danger hover:border-danger" : "border-border bg-surface-raised text-foreground hover:border-border-strong")),
+                    OnPointerEnter = _ =>
+                    {
+                        _targetedIndex.Value = idx;
+                        InvalidateCanvas();
+                    },
+                    OnPointerLeave = _ =>
+                    {
+                        if (!_dragging && _targetedIndex.Peek() == idx)
+                        {
+                            _targetedIndex.Value = -1;
+                            InvalidateCanvas();
+                        }
+                    },
+                    OnClick = _ => InvokeAction(action, idx),
+                    Children = [ArcSpecialParts.Glyph(action.Glyph ?? ArcIcons.Sparkles, "size-4 pointer-events-none")],
+                };
+                actionBtn.Attributes["type"] = "button";
+                actionBtn.Attributes["aria-label"] = action.Label;
+                actionBtn.Attributes["data-slot"] = "arc-orbit-menu-action";
+                layerChildren.Add(actionBtn);
+            }
         }
 
         const float triggerSize = 50f;
@@ -270,12 +274,13 @@ public sealed partial class OrbitMenu : Component
         if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
         float dx = (e.Position.X - rect.Left) - center.X;
         float dy = (e.Position.Y - rect.Top) - center.Y;
-        _pointerRel.Value = new Point(dx, dy);
+        _pointerRel = new Point(dx, dy);
+        InvalidateCanvas();
 
         double dist = Math.Sqrt(dx * dx + dy * dy);
         if (dist < 28.0)
         {
-            _targetedIndex.Value = -1;
+            if (_targetedIndex.Peek() != -1) _targetedIndex.Value = -1;
             return;
         }
 
@@ -291,7 +296,8 @@ public sealed partial class OrbitMenu : Component
                 best = i;
             }
         }
-        _targetedIndex.Value = bestDiff < 0.72 ? best : -1;
+        int nextTarget = bestDiff < 0.72 ? best : -1;
+        if (_targetedIndex.Peek() != nextTarget) _targetedIndex.Value = nextTarget;
     }
 
     private void InvokeAction(OrbitMenuAction action, int idx)
@@ -318,16 +324,18 @@ public sealed partial class OrbitMenu : Component
         }
     }
 
+    private void InvalidateCanvas() => (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartSpring(double target)
     {
         _progTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _progVal = target;
             _progVel = 0;
-            _openProgress.Value = target;
+            InvalidateCanvas();
             return;
         }
         ScheduleTick();
@@ -338,10 +346,35 @@ public sealed partial class OrbitMenu : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _progVal, ref _progVel, _progTarget, 1.0 / 60.0, ArcMotionPresets.Snappy);
-            _openProgress.Value = _progVal;
+            InvalidateCanvas();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintOrbitBackdropSurface(DrawingSurfacePaintContext ctx)
+    {
+        var actions = Actions is { Count: > 0 } custom ? custom : s_defaultActions;
+        var tokens = ArcThemeManager.Tokens;
+        double progress = Math.Clamp(_progVal, 0.0, 1.15);
+        int targeted = _targetedIndex.Peek();
+        float radius = Math.Clamp(Radius, 56f, 128f);
+        float stageSize = radius * 2f + 92f;
+        var center = new Point(stageSize * 0.5f, stageSize * 0.5f + 10f);
+        var angles = ComputeAngles(actions.Count, DirectionDegrees, SpreadDegrees);
+        var positions = new Point[actions.Count];
+        for (int i = 0; i < actions.Count; i++)
+        {
+            double swirl = (1.0 - Math.Clamp(progress, 0.0, 1.0)) * 0.45;
+            double a = angles[i] - swirl;
+            float reach = (float)(radius * progress);
+            float pullX = targeted == i && _dragging ? Math.Clamp(_pointerRel.X * 0.08f, -6f, 6f) : 0f;
+            float pullY = targeted == i && _dragging ? Math.Clamp(_pointerRel.Y * 0.08f, -6f, 6f) : 0f;
+            positions[i] = new Point(
+                center.X + (float)Math.Cos(a) * reach + pullX,
+                center.Y + (float)Math.Sin(a) * reach + pullY);
+        }
+        PaintOrbitBackdrop(ctx.DrawingContext, center, radius, progress, targeted, positions, actions, tokens);
     }
 
     private static double[] ComputeAngles(int count, double directionDeg, double spreadDeg)

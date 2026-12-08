@@ -16,7 +16,7 @@ namespace AwA.Arc.Special;
 /// </summary>
 public sealed partial class PadlockToggle : Component
 {
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<bool> _locked = new(true);
     private IDisposable? _timer;
     private double _openAmount;
@@ -69,7 +69,7 @@ public sealed partial class PadlockToggle : Component
         bool moving = ArcSpecialParts.StepSpring(ref _openAmount, ref _openVel, targetOpen, 0.025, ArcMotionPresets.Snappy);
         moving |= ArcSpecialParts.StepSpring(ref _jolt, ref _joltVel, 0.0, 0.025, ArcMotionPresets.Responsive);
 
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (moving) ScheduleTick();
     }
 
@@ -88,7 +88,7 @@ public sealed partial class PadlockToggle : Component
         {
             _openAmount = next ? 0.0 : 1.0;
             _jolt = 0.0;
-            _tick.Value = _tick.Peek() + 1;
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
 
@@ -98,8 +98,6 @@ public sealed partial class PadlockToggle : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         bool locked = IsLocked ?? (_initialized ? _locked.Value : DefaultLocked);
         float size = Math.Clamp(Size, 32f, 120f);
 
@@ -119,12 +117,14 @@ public sealed partial class PadlockToggle : Component
             return null;
         }, IsLocked);
 
-        float open = (float)Math.Clamp(_openAmount, -0.15, 1.25);
-        float jolt = (float)_jolt;
-        Color accent = AccentColor ?? tokens.Accent;
-
-        var surface = new PaintSurface((dc, bounds) => DrawPadlock(dc, bounds, tokens, open, jolt, locked, accent))
+        var surface = new DrawingSurface(ctx =>
         {
+            var curTokens = ArcThemeManager.Tokens;
+            bool curLocked = IsLocked ?? (_initialized ? _locked.Peek() : DefaultLocked);
+            DrawPadlock(ctx.DrawingContext, ctx.ContentBox, curTokens, (float)Math.Clamp(_openAmount, -0.15, 1.25), (float)_jolt, curLocked, AccentColor ?? curTokens.Accent);
+        })
+        {
+            Ref = _surfaceRef,
             Width = size,
             Height = size,
             Style = FormattableString.Invariant($"width: {size:0.#}px; height: {size:0.#}px;"),

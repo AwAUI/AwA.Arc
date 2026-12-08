@@ -48,7 +48,8 @@ public sealed partial class ModelTraining : Component
     private static readonly int[] LayerSizes = [3, 4, 4, 3];
     private static readonly float[] TargetDash = [4f, 4f];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _phaseKey = new(0);
     private readonly State<bool> _playing = new(true);
     private IDisposable? _timer;
     private double _storyTime;
@@ -74,7 +75,7 @@ public sealed partial class ModelTraining : Component
         {
             _playing.Value = false;
             _storyTime = 4.5;
-            _tick.Value = _tick.Peek() + 1;
+            EmitPhase();
             return;
         }
         _playing.Value = true;
@@ -103,7 +104,7 @@ public sealed partial class ModelTraining : Component
         if (_storyTime >= 5.0) _storyTime = 0.0;
 
         EmitPhase();
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -115,6 +116,7 @@ public sealed partial class ModelTraining : Component
         if (key != _lastPhaseKey)
         {
             _lastPhaseKey = key;
+            _phaseKey.Value = key;
             OnPhaseChanged?.Invoke(Phases[pIdx], epoch);
         }
     }
@@ -127,7 +129,7 @@ public sealed partial class ModelTraining : Component
         _timer = null;
         _storyTime = Math.Clamp(phaseIdx, 0, 4) + 0.55;
         EmitPhase();
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void TogglePlay()
@@ -145,14 +147,13 @@ public sealed partial class ModelTraining : Component
         _lastPhaseKey = -1;
         _playing.Value = true;
         EmitPhase();
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _phaseKey.Value;
         bool isPlaying = _userControlled ? _playing.Value : (AutoPlay && _playing.Value);
 
         int phaseIdx = Math.Clamp((int)_storyTime, 0, 4);
@@ -213,11 +214,15 @@ public sealed partial class ModelTraining : Component
             phasePills.Children.Add(pill);
         }
 
-        double lossFrom = LossFrom;
-        double lossTo = LossTo;
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawNetworkAndLoss(dc, bounds, tokens, phaseIdx, subT, overall, lossFrom, lossTo))
+        var surface = new DrawingSurface(ctx =>
         {
+            int pi = Math.Clamp((int)_storyTime, 0, 4);
+            float st = (float)Math.Clamp(_storyTime - pi, 0.0, 1.0);
+            double ov = Math.Clamp(_storyTime / 5.0, 0.0, 1.0);
+            DrawNetworkAndLoss(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, pi, st, ov, LossFrom, LossTo);
+        })
+        {
+            Ref = _surfaceRef,
             Width = 520f,
             Height = 200f,
             Style = "width: 100%; height: 200px;",

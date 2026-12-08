@@ -330,6 +330,39 @@ public sealed partial class DotGrid : Component
         float w = MathF.Max(1f, rect.Width);
         float h = MathF.Max(1f, rect.Height);
 
+        // Soft pointer lens ambient aura
+        if (_lensPower > 0.01)
+        {
+            float lx = ox + (float)_lensX;
+            float ly = oy + (float)_lensY;
+            float lr = (float)Math.Max(30.0, Radius * 0.92);
+            var aura = new RadialGradientBrush(
+                new Point(lx, ly),
+                lr,
+                [
+                    new GradientStop(0f, ArcSpecialParts.WithAlpha(activeColor, (float)(0.16 * _lensPower))),
+                    new GradientStop(0.6f, ArcSpecialParts.WithAlpha(activeColor, (float)(0.05 * _lensPower))),
+                    new GradientStop(1f, ArcSpecialParts.WithAlpha(activeColor, 0f)),
+                ]);
+            ArcSpecialParts.DrawCircle(dc, lx, ly, lr, new Paint(aura));
+        }
+
+        // Visible shockwave ripple crest rings
+        for (int r = 0; r < _rippleCount; r++)
+        {
+            var rip = _ripples[r];
+            float front = (float)(rip.Age * 520.0);
+            float fade = MathF.Max(0f, 1f - (float)(rip.Age / 1.35));
+            if (fade <= 0.01f) continue;
+            ArcSpecialParts.StrokeCircle(
+                dc,
+                ox + (float)rip.X,
+                oy + (float)rip.Y,
+                front,
+                ArcSpecialParts.WithAlpha(activeColor, fade * 0.32f),
+                new Stroke(1.8f * fade + 0.5f));
+        }
+
         for (int i = 0; i < _homeX.Length; i++)
         {
             float px = ox + _homeX[i] + (float)_offX[i];
@@ -346,7 +379,11 @@ public sealed partial class DotGrid : Component
 
             Color col = ArcSpecialParts.LerpColor(baseColor, activeColor, g);
             float alpha = Math.Clamp((0.52f + 0.48f * g) * edgeFade, 0.08f, 1f);
-            float r = dotRadius * (1f + 0.65f * g);
+            float r = dotRadius * (1f + 0.85f * g);
+            if (g > 0.22f)
+            {
+                ArcSpecialParts.DrawCircle(dc, px, py, r * 2.1f, ArcSpecialParts.WithAlpha(activeColor, g * 0.22f * edgeFade));
+            }
             ArcSpecialParts.DrawCircle(dc, px, py, r, ArcSpecialParts.WithAlpha(col, alpha));
         }
     }

@@ -28,8 +28,8 @@ public sealed partial class SpoilerDust : Component
     private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
 
     private readonly State<bool> _revealed = new(false);
-    private readonly State<int> _tick = new(0);
     private readonly Ref<Element> _boxRef = new();
+    private readonly Ref<Element> _dustRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -48,13 +48,17 @@ public sealed partial class SpoilerDust : Component
     public SpoilerDustMode Mode { get; set; } = SpoilerDustMode.Card;
     public int ParticleCount { get; set; } = 96;
     public Color? ParticleColor { get; set; }
+    public bool AutoPlay { get; set; } = true;
     public Action<bool>? OnRevealedChanged { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     protected override void OnMount()
     {
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full) EnsureTimer();
+        if (AutoPlay && !(IsRevealed ?? _revealed.Peek()) && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+        {
+            EnsureTimer();
+        }
     }
 
     protected override void OnUnmount()
@@ -68,6 +72,8 @@ public sealed partial class SpoilerDust : Component
         _timer = null;
         _hasLastClock = false;
     }
+
+    private void InvalidateDust() => (_dustRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void EnsureTimer()
     {
@@ -90,10 +96,10 @@ public sealed partial class SpoilerDust : Component
             bool rev = IsRevealed ?? _revealed.Peek();
             double target = rev ? 1.0 : 0.0;
             bool moving = ArcSpecialParts.StepSpring(ref _wave, ref _waveVel, target, dt, ArcMotionPresets.Smooth);
-            _tick.Value = _tick.Peek() + 1;
+            InvalidateDust();
 
-            // Keep animating gently while veiled so particles shimmer, or while wave transitions
-            if (!rev || moving) ScheduleNext();
+            bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+            if (moving || (!rev && AutoPlay && fullMotion)) ScheduleNext();
         }
 
         ScheduleNext();
@@ -122,64 +128,20 @@ public sealed partial class SpoilerDust : Component
         else
         {
             _wave = next ? 1.0 : 0.0;
+            InvalidateDust();
         }
         OnRevealedChanged?.Invoke(next);
     }
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         bool rev = IsRevealed ?? _revealed.Value;
-        _ = _tick.Value;
-        bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
-        double wave = fullMotion ? Math.Clamp(_wave, 0.0, 1.0) : (rev ? 1.0 : 0.0);
-        int count = Math.Clamp(ParticleCount, 24, 180);
-        var baseColor = ParticleColor ?? tokens.Foreground;
-
-        float surfaceW = Mode == SpoilerDustMode.Inline ? 280f : 380f;
         float surfaceH = Mode == SpoilerDustMode.Inline ? 40f : 96f;
 
-        var dustCanvas = new PaintSurface((dc, rect) =>
+        float surfaceW = Mode == SpoilerDustMode.Inline ? 280f : 380f;
+        var dustCanvas = new DrawingSurface(PaintDust)
         {
-            if (wave >= 0.99) return;
-            float veilAlpha = (float)(1.0 - wave);
-            dc.FillRoundRect(
-                new RoundRect(new Rect(0f, 0f, rect.Width, rect.Height), 10f),
-                ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, 0.88f * veilAlpha));
-
-            float ox = _originX * rect.Width;
-            float oy = _originY * rect.Height;
-            float maxDist = MathF.Sqrt(rect.Width * rect.Width + rect.Height * rect.Height);
-
-            for (int i = 0; i < count; i++)
-            {
-                // Deterministic pseudo-random scatter per grain
-                uint h = (uint)(i * 2654435761u + 97u);
-                float bx = ((h & 0xFFFFu) / 65535f) * rect.Width;
-                float by = (((h >> 16) & 0xFFFFu) / 65535f) * rect.Height;
-                float phase = (i % 19) * 0.37f;
-
-                float driftX = MathF.Sin((float)_timeSec * 1.4f + phase) * 3.5f;
-                float driftY = MathF.Cos((float)_timeSec * 1.1f + phase * 1.3f) * 2.5f;
-
-                float dx = bx - ox;
-                float dy = by - oy;
-                float dist = MathF.Sqrt(dx * dx + dy * dy);
-                float normDist = dist / MathF.Max(1f, maxDist);
-                float localWave = Math.Clamp(((float)wave * 1.35f - normDist * 0.55f), 0f, 1f);
-
-                float px = bx + driftX + dx * localWave * 0.45f;
-                float py = by + driftY + dy * localWave * 0.45f - localWave * 10f;
-                float shimmer = 0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)_timeSec * 3.2f + phase * 2f));
-                float alpha = (1f - localWave) * shimmer * 0.78f;
-                if (alpha <= 0.02f) continue;
-
-                float r = (i % 3 == 0 ? 2.1f : 1.35f) * (1f - localWave * 0.4f);
-                var col = (i % 7 == 0) ? tokens.Accent : baseColor;
-                ArcSpecialParts.DrawCircle(dc, px, py, r, ArcSpecialParts.WithAlpha(col, alpha));
-            }
-        })
-        {
+            Ref = _dustRef,
             Width = surfaceW,
             Height = surfaceH,
             Class = "pointer-events-none absolute inset-0 h-full w-full",
@@ -204,11 +166,11 @@ public sealed partial class SpoilerDust : Component
             [
                 new UIText(Text)
                 {
-                    Class = "text-sm leading-relaxed text-foreground",
-                    Style = FormattableString.Invariant($"opacity: {Math.Clamp(wave, 0.08, 1.0):0.##};"),
+                    Class = "text-sm leading-relaxed text-foreground transition-opacity duration-300",
+                    Style = rev ? "opacity: 1;" : "opacity: 0.08;",
                 },
                 dustCanvas,
-                wave < 0.35
+                !rev
                     ? new Span(Hint)
                     {
                         Class = "pointer-events-none absolute bottom-2 right-2.5 rounded-pill bg-surface/85 px-2 py-0.5 text-[10px] font-medium text-secondary shadow-resting",
@@ -253,5 +215,55 @@ public sealed partial class SpoilerDust : Component
             "flex w-full max-w-md flex-col gap-2 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintDust(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        bool rev = IsRevealed ?? _revealed.Peek();
+        bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+        double wave = fullMotion ? Math.Clamp(_wave, 0.0, 1.0) : (rev ? 1.0 : 0.0);
+        if (wave >= 0.99) return;
+
+        int count = Math.Clamp(ParticleCount, 24, 180);
+        var baseColor = ParticleColor ?? tokens.Foreground;
+
+        float veilAlpha = (float)(1.0 - wave);
+        dc.FillRoundRect(
+            new RoundRect(new Rect(0f, 0f, rect.Width, rect.Height), 10f),
+            ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, 0.88f * veilAlpha));
+
+        float ox = _originX * rect.Width;
+        float oy = _originY * rect.Height;
+        float maxDist = MathF.Sqrt(rect.Width * rect.Width + rect.Height * rect.Height);
+
+        for (int i = 0; i < count; i++)
+        {
+            uint h = (uint)(i * 2654435761u + 97u);
+            float bx = ((h & 0xFFFFu) / 65535f) * rect.Width;
+            float by = (((h >> 16) & 0xFFFFu) / 65535f) * rect.Height;
+            float phase = (i % 19) * 0.37f;
+
+            float driftX = MathF.Sin((float)_timeSec * 1.4f + phase) * 3.5f;
+            float driftY = MathF.Cos((float)_timeSec * 1.1f + phase * 1.3f) * 2.5f;
+
+            float dx = bx - ox;
+            float dy = by - oy;
+            float dist = MathF.Sqrt(dx * dx + dy * dy);
+            float normDist = dist / MathF.Max(1f, maxDist);
+            float localWave = Math.Clamp(((float)wave * 1.35f - normDist * 0.55f), 0f, 1f);
+
+            float px = bx + driftX + dx * localWave * 0.45f;
+            float py = by + driftY + dy * localWave * 0.45f - localWave * 10f;
+            float shimmer = 0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)_timeSec * 3.2f + phase * 2f));
+            float alpha = (1f - localWave) * shimmer * 0.78f;
+            if (alpha <= 0.02f) continue;
+
+            float r = (i % 3 == 0 ? 2.1f : 1.35f) * (1f - localWave * 0.4f);
+            var col = (i % 7 == 0) ? tokens.Accent : baseColor;
+            ArcSpecialParts.DrawCircle(dc, px, py, r, ArcSpecialParts.WithAlpha(col, alpha));
+        }
     }
 }

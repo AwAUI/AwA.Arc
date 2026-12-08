@@ -27,7 +27,7 @@ public enum ArmingSwitchStatus
 /// </summary>
 public sealed partial class ArmingSwitch : Component
 {
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<ArmingSwitchStatus> _status = new(ArmingSwitchStatus.Safe);
     private IDisposable? _timer;
     private double _coverAngle;
@@ -124,7 +124,7 @@ public sealed partial class ArmingSwitch : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (moving) ScheduleTick();
     }
 
@@ -191,8 +191,6 @@ public sealed partial class ArmingSwitch : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var status = _status.Value;
 
         string statusLabel = status switch
@@ -213,12 +211,10 @@ public sealed partial class ArmingSwitch : Component
             _ => "border-border bg-surface-muted text-secondary",
         };
 
-        float cover = (float)Math.Clamp(_coverAngle, 0.0, 1.0);
-        float tog = (float)Math.Clamp(_togglePos, 0.0, 1.0);
-        float hold = (float)Math.Clamp(_holdProgress, 0.0, 1.0);
-
-        var surface = new PaintSurface((dc, bounds) => DrawSwitchPlate(dc, bounds, tokens, cover, tog, hold, status))
+        var surface = new DrawingSurface(ctx =>
+            DrawSwitchPlate(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)Math.Clamp(_coverAngle, 0.0, 1.0), (float)Math.Clamp(_togglePos, 0.0, 1.0), (float)Math.Clamp(_holdProgress, 0.0, 1.0), _status.Peek()))
         {
+            Ref = _surfaceRef,
             Width = 300f,
             Height = 132f,
             Style = "width: 100%; height: 132px;",

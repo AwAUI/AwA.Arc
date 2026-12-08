@@ -40,8 +40,8 @@ public sealed partial class PageCurl : Component
 
     private readonly State<int> _spread = new(0);
     private readonly State<bool> _dragging = new(false);
-    private readonly State<int> _tick = new(0);
     private readonly Ref<Element> _bookRef = new();
+    private readonly Ref<Element> _curlRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -71,6 +71,8 @@ public sealed partial class PageCurl : Component
         _hasLastClock = false;
     }
 
+    private void InvalidateCurl() => (_curlRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
@@ -89,7 +91,7 @@ public sealed partial class PageCurl : Component
             if (dt <= 0.0001 || dt > 0.1) dt = FrameDtSec;
 
             bool moving = ArcSpecialParts.StepSpring(ref _curl, ref _curlVel, _curlTarget, dt, ArcMotionPresets.Morph);
-            _tick.Value = _tick.Peek() + 1;
+            InvalidateCurl();
             if (moving) ScheduleNext();
         }
 
@@ -106,7 +108,7 @@ public sealed partial class PageCurl : Component
         else
         {
             _curl = _curlTarget;
-            _tick.Value = _tick.Peek() + 1;
+            InvalidateCurl();
         }
     }
 
@@ -126,80 +128,19 @@ public sealed partial class PageCurl : Component
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         var pages = Pages is { Count: > 0 } ? Pages : s_defaultPages;
         int spreadCount = Math.Max(1, (pages.Count + 1) / 2);
         int curSpread = Math.Clamp(Spread ?? _spread.Value, 0, spreadCount - 1);
         bool dragging = _dragging.Value;
-        _ = _tick.Value;
 
         var leftPage = pages[curSpread * 2];
         var rightPage = curSpread * 2 + 1 < pages.Count ? pages[curSpread * 2 + 1] : null;
         bool canNext = curSpread < spreadCount - 1;
         bool canPrev = curSpread > 0;
 
-        float curlFrac = canNext ? (float)Math.Clamp(_curl, 0.0, 1.0) : 0f;
-
-        var curlOverlay = new PaintSurface((dc, rect) =>
+        var curlOverlay = new DrawingSurface(PaintCurl)
         {
-            // Center gutter shading
-            float midX = rect.Width * 0.5f;
-            var gutterBrush = new LinearGradientBrush(
-                new Point(midX - 18f, 0f),
-                new Point(midX + 18f, 0f),
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0f)),
-                    new GradientStop(0.5f, ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.25f : 0.09f)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0f)),
-                ]);
-            dc.FillRect(new Rect(midX - 18f, 0f, 36f, rect.Height), gutterBrush);
-            dc.DrawLine(new Point(midX, 0f), new Point(midX, rect.Height), tokens.BorderSubtle, s_spineStroke);
-
-            if (curlFrac <= 0.01f) return;
-
-            float maxCurl = MathF.Min(rect.Width * 0.45f, rect.Height * 0.85f);
-            float size = 18f + curlFrac * maxCurl;
-            float x1 = rect.Width;
-            float y1 = rect.Height;
-            float x0 = MathF.Max(midX + 6f, x1 - size);
-            float y0 = MathF.Max(6f, y1 - size);
-
-            // Revealed next-page corner underneath
-            var underPb = new PathBuilder();
-            underPb.MoveTo(x0, y1);
-            underPb.LineTo(x1, y0);
-            underPb.LineTo(x1, y1);
-            underPb.Close();
-            dc.FillPath(underPb.ToPath(), tokens.SurfaceMuted);
-
-            // Soft shadow cast along diagonal crease
-            var shadowPb = new PathBuilder();
-            shadowPb.MoveTo(x0 - 8f, y1);
-            shadowPb.LineTo(x1, y0 - 8f);
-            shadowPb.LineTo(x1, y0);
-            shadowPb.LineTo(x0, y1);
-            shadowPb.Close();
-            dc.FillPath(shadowPb.ToPath(), ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.28f : 0.12f));
-
-            // Curled underside flap with sheen
-            var flapTri = new PathBuilder();
-            flapTri.MoveTo(x0, y1);
-            flapTri.LineTo(x1, y0);
-            flapTri.LineTo(x0 + (x1 - x0) * 0.12f, y0 + (y1 - y0) * 0.12f);
-            flapTri.Close();
-
-            var sheenBrush = new LinearGradientBrush(
-                new Point(x0, y0),
-                new Point(x1, y1),
-                [
-                    new GradientStop(0f, tokens.SurfaceRaised),
-                    new GradientStop(0.55f, ArcSpecialParts.LerpColor(tokens.SurfaceRaised, tokens.Border, 0.35f)),
-                    new GradientStop(1f, tokens.Surface),
-                ]);
-            dc.FillPath(flapTri.ToPath(), sheenBrush);
-            dc.StrokePath(flapTri.ToPath(), tokens.Border, s_spineStroke);
-        })
-        {
+            Ref = _curlRef,
             Width = 520f,
             Height = 260f,
             Class = "pointer-events-none absolute inset-0 h-full w-full",
@@ -313,6 +254,71 @@ public sealed partial class PageCurl : Component
             Rest);
     }
 
+    private void PaintCurl(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        var pages = Pages is { Count: > 0 } ? Pages : s_defaultPages;
+        int spreadCount = Math.Max(1, (pages.Count + 1) / 2);
+        int curSpread = Math.Clamp(Spread ?? _spread.Peek(), 0, spreadCount - 1);
+        bool canNext = curSpread < spreadCount - 1;
+        float curlFrac = canNext ? (float)Math.Clamp(_curl, 0.0, 1.0) : 0f;
+
+        float midX = rect.Width * 0.5f;
+        var gutterBrush = new LinearGradientBrush(
+            new Point(midX - 18f, 0f),
+            new Point(midX + 18f, 0f),
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0f)),
+                new GradientStop(0.5f, ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.25f : 0.09f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0f)),
+            ]);
+        dc.FillRect(new Rect(midX - 18f, 0f, 36f, rect.Height), gutterBrush);
+        dc.DrawLine(new Point(midX, 0f), new Point(midX, rect.Height), tokens.BorderSubtle, s_spineStroke);
+
+        if (curlFrac <= 0.01f) return;
+
+        float maxCurl = MathF.Min(rect.Width * 0.45f, rect.Height * 0.85f);
+        float size = 18f + curlFrac * maxCurl;
+        float x1 = rect.Width;
+        float y1 = rect.Height;
+        float x0 = MathF.Max(midX + 6f, x1 - size);
+        float y0 = MathF.Max(6f, y1 - size);
+
+        var underPb = new PathBuilder();
+        underPb.MoveTo(x0, y1);
+        underPb.LineTo(x1, y0);
+        underPb.LineTo(x1, y1);
+        underPb.Close();
+        dc.FillPath(underPb.ToPath(), tokens.SurfaceMuted);
+
+        var shadowPb = new PathBuilder();
+        shadowPb.MoveTo(x0 - 8f, y1);
+        shadowPb.LineTo(x1, y0 - 8f);
+        shadowPb.LineTo(x1, y0);
+        shadowPb.LineTo(x0, y1);
+        shadowPb.Close();
+        dc.FillPath(shadowPb.ToPath(), ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.28f : 0.12f));
+
+        var flapTri = new PathBuilder();
+        flapTri.MoveTo(x0, y1);
+        flapTri.LineTo(x1, y0);
+        flapTri.LineTo(x0 + (x1 - x0) * 0.12f, y0 + (y1 - y0) * 0.12f);
+        flapTri.Close();
+
+        var sheenBrush = new LinearGradientBrush(
+            new Point(x0, y0),
+            new Point(x1, y1),
+            [
+                new GradientStop(0f, tokens.SurfaceRaised),
+                new GradientStop(0.55f, ArcSpecialParts.LerpColor(tokens.SurfaceRaised, tokens.Border, 0.35f)),
+                new GradientStop(1f, tokens.Surface),
+            ]);
+        dc.FillPath(flapTri.ToPath(), sheenBrush);
+        dc.StrokePath(flapTri.ToPath(), tokens.Border, s_spineStroke);
+    }
+
     private void UpdateDragCurl(PointerEvent e)
     {
         if (_bookRef.Current is not { } el) return;
@@ -322,7 +328,7 @@ public sealed partial class PageCurl : Component
         double relX = Math.Clamp((rect.Right - e.Position.X) / (rect.Width * 0.65), 0.0, 1.0);
         _curl = relX;
         _curlTarget = relX;
-        _tick.Value = _tick.Peek() + 1;
+        InvalidateCurl();
     }
 
     private static Node BuildPageLeaf(PageCurlPage page)

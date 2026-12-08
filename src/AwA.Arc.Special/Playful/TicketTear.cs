@@ -23,8 +23,9 @@ public sealed partial class TicketTear : Component
 
     private readonly State<bool> _torn = new(false);
     private readonly State<bool> _dragging = new(false);
-    private readonly State<int> _tick = new(0);
+    private readonly State<int> _dragStep = new(0);
     private readonly Ref<Element> _stubRef = new();
+    private readonly Ref<Element> _perfRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -58,6 +59,8 @@ public sealed partial class TicketTear : Component
         _hasLastClock = false;
     }
 
+    private void InvalidatePerf() => (_perfRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
@@ -76,7 +79,7 @@ public sealed partial class TicketTear : Component
             if (dt <= 0.0001 || dt > 0.1) dt = FrameDtSec;
 
             bool moving = ArcSpecialParts.StepSpring(ref _tearProgress, ref _tearVel, _tearTarget, dt, ArcMotionPresets.Snappy);
-            _tick.Value = _tick.Peek() + 1;
+            InvalidatePerf();
             if (moving) ScheduleNext();
         }
 
@@ -89,64 +92,49 @@ public sealed partial class TicketTear : Component
         _torn.Value = true;
         _tearTarget = 1.0;
         if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full) EnsureTimer();
-        else _tearProgress = 1.0;
+        else
+        {
+            _tearProgress = 1.0;
+            InvalidatePerf();
+        }
         OnTorn?.Invoke();
     }
 
     public void Reset()
     {
+        StopTimer();
         _torn.Value = false;
         _dragging.Value = false;
         _tearProgress = 0.0;
         _tearTarget = 0.0;
         _tearVel = 0.0;
-        _tick.Value = _tick.Peek() + 1;
+        _dragStep.Value = 0;
+        InvalidatePerf();
     }
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         bool torn = IsTorn ?? _torn.Value;
         bool dragging = _dragging.Value;
-        _ = _tick.Value;
-        double prog = torn ? Math.Max(0.85, _tearProgress) : Math.Clamp(_tearProgress, 0.0, 1.0);
+        _ = _dragStep.Value;
+        double prog = torn ? 1.0 : (dragging ? Math.Clamp(_tearProgress, 0.0, 1.0) : 0.0);
 
         const float perfW = 16f;
         const float ticketH = 144f;
 
-        var perfCanvas = new PaintSurface((dc, rect) =>
+        var perfCanvas = new DrawingSurface(PaintPerforation)
         {
-            float cx = rect.Width * 0.5f;
-            // Top & bottom semicircular ticket notches
-            ArcSpecialParts.DrawCircle(dc, cx, 0f, 7f, tokens.Background);
-            ArcSpecialParts.DrawCircle(dc, cx, rect.Height, 7f, tokens.Background);
-
-            int holes = 11;
-            for (int i = 0; i < holes; i++)
-            {
-                float frac = (i + 0.5f) / holes;
-                float y = 14f + frac * (rect.Height - 28f);
-                bool ripped = frac <= prog;
-                if (ripped)
-                {
-                    dc.DrawLine(new Point(cx - 2f, y - 2.5f), new Point(cx + 2f, y + 2.5f), tokens.BorderStrong, s_ripStroke);
-                }
-                else
-                {
-                    ArcSpecialParts.DrawCircle(dc, cx, y, 2.2f, tokens.BorderStrong);
-                }
-            }
-        })
-        {
+            Ref = _perfRef,
             Width = perfW,
             Height = ticketH,
             Class = "shrink-0",
+            Style = FormattableString.Invariant($"width: {perfW:0}px; height: {ticketH:0}px;"),
         };
 
         double dropY = prog * 36.0;
         double dropX = prog * 18.0;
         double rotDeg = prog * 16.0;
-        double stubOpacity = torn ? Math.Max(0.18, 1.0 - (prog - 0.5) * 1.4) : 1.0;
+        double stubOpacity = torn ? 0.25 : 1.0;
 
         var stub = new Div
         {
@@ -154,6 +142,7 @@ public sealed partial class TicketTear : Component
             TabIndex = 0,
             Class = ArcSpecialParts.Cn(
                 "flex w-36 shrink-0 flex-col justify-between rounded-r-panel border border-l-0 border-border bg-accent p-3.5 text-accent-foreground select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                dragging ? "" : "transition-all duration-300",
                 torn ? "pointer-events-none" : "cursor-grab"),
             Style = FormattableString.Invariant(
                 $"height: {ticketH:0}px; transform: translate({dropX:0.#}px, {dropY:0.#}px) rotate({rotDeg:0.#}deg); opacity: {stubOpacity:0.##};"),
@@ -170,7 +159,9 @@ public sealed partial class TicketTear : Component
                 double dist = Math.Max(0.0, (e.Position.Y - _dragStartY) * 0.8 + (e.Position.X - _dragStartX) * 0.6);
                 _tearProgress = Math.Clamp(dist / 90.0, 0.0, 1.0);
                 _tearTarget = _tearProgress;
-                _tick.Value = _tick.Peek() + 1;
+                InvalidatePerf();
+                int step = (int)Math.Round(_tearProgress * 20.0);
+                if (step != _dragStep.Peek()) _dragStep.Value = step;
                 if (_tearProgress >= 0.72)
                 {
                     _dragging.Value = false;
@@ -295,5 +286,34 @@ public sealed partial class TicketTear : Component
             "flex w-full max-w-lg flex-col gap-3 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintPerforation(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        bool torn = IsTorn ?? _torn.Peek();
+        double prog = torn ? Math.Max(0.85, _tearProgress) : Math.Clamp(_tearProgress, 0.0, 1.0);
+
+        float cx = rect.Width * 0.5f;
+        ArcSpecialParts.DrawCircle(dc, cx, 0f, 7f, tokens.Background);
+        ArcSpecialParts.DrawCircle(dc, cx, rect.Height, 7f, tokens.Background);
+
+        int holes = 11;
+        for (int i = 0; i < holes; i++)
+        {
+            float frac = (i + 0.5f) / holes;
+            float y = 14f + frac * (rect.Height - 28f);
+            bool ripped = frac <= prog;
+            if (ripped)
+            {
+                dc.DrawLine(new Point(cx - 2f, y - 2.5f), new Point(cx + 2f, y + 2.5f), tokens.BorderStrong, s_ripStroke);
+            }
+            else
+            {
+                ArcSpecialParts.DrawCircle(dc, cx, y, 2.2f, tokens.BorderStrong);
+            }
+        }
     }
 }

@@ -37,8 +37,8 @@ public sealed partial class WindowRange : Component
 
     private readonly State<double> _start = new(0.22);
     private readonly State<double> _end = new(0.72);
-    private readonly State<int> _tick = new(0);
     private readonly Ref<Element> _chartRef = new();
+    private readonly Ref<Element> _canvasRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -82,9 +82,12 @@ public sealed partial class WindowRange : Component
         _hasLastClock = false;
     }
 
+    private void InvalidateCanvas() => (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
+        if (!IsLive || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
         _lastClock = clock.Now;
         _hasLastClock = true;
 
@@ -94,14 +97,15 @@ public sealed partial class WindowRange : Component
         {
             _timer = null;
             if (!IsMounted || Root?.Clock is not { } clk) return;
+            if (!IsLive || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
             double dt = _hasLastClock ? (clk.Now - _lastClock).TotalSeconds : FrameDtSec;
             _lastClock = clk.Now;
             _hasLastClock = true;
             if (dt <= 0.0001 || dt > 0.1) dt = FrameDtSec;
 
             _pulsePhase += dt * 3.0;
-            _tick.Value = _tick.Peek() + 1;
-            if (IsLive) ScheduleNext();
+            InvalidateCanvas();
+            ScheduleNext();
         }
 
         ScheduleNext();
@@ -132,25 +136,15 @@ public sealed partial class WindowRange : Component
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         var data = Data is { Count: >= 2 } ? Data : s_defaultData;
         double startNorm = Start.HasValue ? ToNorm(Start.Value) : _start.Value;
         double endNorm = End.HasValue ? ToNorm(End.Value) : _end.Value;
         if (endNorm < startNorm) (startNorm, endNorm) = (endNorm, startNorm);
-        _ = _tick.Value;
 
         double minSpanNorm = Math.Clamp(MinSpan / Math.Max(1e-6, Maximum - Minimum), 0.06, 0.9);
         double startVal = FromNorm(startNorm);
         double endVal = FromNorm(endNorm);
         double spanVal = Math.Max(0.0, endVal - startVal);
-
-        double minD = double.MaxValue, maxD = double.MinValue;
-        for (int i = 0; i < data.Count; i++)
-        {
-            if (data[i] < minD) minD = data[i];
-            if (data[i] > maxD) maxD = data[i];
-        }
-        double rangeD = Math.Max(1.0, maxD - minD);
 
         // Compute average inside window
         int idxA = Math.Clamp((int)Math.Floor(startNorm * (data.Count - 1)), 0, data.Count - 1);
@@ -160,63 +154,13 @@ public sealed partial class WindowRange : Component
         double avgInside = sum / Math.Max(1, idxB - idxA + 1);
 
         float canvasH = MathF.Max(90f, ChartHeight);
-        var canvas = new PaintSurface((dc, rect) =>
+        var canvas = new DrawingSurface(PaintChart)
         {
-            float padT = 14f, padB = 10f;
-            float plotH = MathF.Max(20f, rect.Height - padT - padB);
-            float winL = (float)startNorm * rect.Width;
-            float winR = (float)endNorm * rect.Width;
-
-            var linePb = new PathBuilder();
-            var areaPb = new PathBuilder();
-            areaPb.MoveTo(0f, padT + plotH);
-
-            Point lastPt = default;
-            for (int i = 0; i < data.Count; i++)
-            {
-                float x = rect.Width * (i / (float)(data.Count - 1));
-                float y = padT + plotH * (1f - (float)((data[i] - minD) / rangeD));
-                var pt = new Point(x, y);
-                if (i == 0) linePb.MoveTo(pt);
-                else linePb.LineTo(pt);
-                areaPb.LineTo(pt);
-                lastPt = pt;
-            }
-            areaPb.LineTo(rect.Width, padT + plotH);
-            areaPb.Close();
-
-            var linePath = linePb.ToPath();
-            var areaPath = areaPb.ToPath();
-
-            // Dimmed full chart
-            dc.FillPath(areaPath, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.14f));
-            dc.StrokePath(linePath, ArcSpecialParts.WithAlpha(tokens.TextMuted, 0.55f), s_dimStroke);
-
-            // Active window clipped full-color chart
-            dc.Save();
-            dc.ClipRect(new Rect(winL, 0f, MathF.Max(1f, winR - winL), rect.Height));
-            dc.FillPath(areaPath, ArcSpecialParts.WithAlpha(tokens.Accent, 0.22f));
-            dc.StrokePath(linePath, tokens.Accent, s_lineStroke);
-            dc.Restore();
-
-            // Selection frame + grip handles
-            var frameRect = new Rect(winL, 4f, MathF.Max(8f, winR - winL), rect.Height - 8f);
-            dc.StrokeRoundRect(new RoundRect(frameRect, 8f), tokens.Accent, s_frameStroke);
-            dc.FillRoundRect(new RoundRect(new Rect(winL - 3f, rect.Height * 0.5f - 14f, 6f, 28f), 3f), tokens.Accent);
-            dc.FillRoundRect(new RoundRect(new Rect(winR - 3f, rect.Height * 0.5f - 14f, 6f, 28f), 3f), tokens.Accent);
-
-            // Live pulsing dot on latest point
-            if (IsLive)
-            {
-                float pulse = 0.5f + 0.5f * MathF.Sin((float)_pulsePhase);
-                ArcSpecialParts.DrawCircle(dc, lastPt.X - 4f, lastPt.Y, 4f + pulse * 4f, ArcSpecialParts.WithAlpha(tokens.Success, 0.28f * (1f - pulse * 0.5f)));
-                ArcSpecialParts.DrawCircle(dc, lastPt.X - 4f, lastPt.Y, 3.2f, tokens.Success);
-            }
-        })
-        {
+            Ref = _canvasRef,
             Width = 520f,
             Height = canvasH,
             Class = "w-full",
+            Style = FormattableString.Invariant($"height: {canvasH:0}px;"),
         };
 
         var plotContainer = new Div
@@ -349,5 +293,71 @@ public sealed partial class WindowRange : Component
             "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintChart(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        var data = Data is { Count: >= 2 } ? Data : s_defaultData;
+        double startNorm = Start.HasValue ? ToNorm(Start.Value) : _start.Peek();
+        double endNorm = End.HasValue ? ToNorm(End.Value) : _end.Peek();
+        if (endNorm < startNorm) (startNorm, endNorm) = (endNorm, startNorm);
+
+        double minD = double.MaxValue, maxD = double.MinValue;
+        for (int i = 0; i < data.Count; i++)
+        {
+            if (data[i] < minD) minD = data[i];
+            if (data[i] > maxD) maxD = data[i];
+        }
+        double rangeD = Math.Max(1.0, maxD - minD);
+
+        float padT = 14f, padB = 10f;
+        float plotH = MathF.Max(20f, rect.Height - padT - padB);
+        float winL = (float)startNorm * rect.Width;
+        float winR = (float)endNorm * rect.Width;
+
+        var linePb = new PathBuilder();
+        var areaPb = new PathBuilder();
+        areaPb.MoveTo(0f, padT + plotH);
+
+        Point lastPt = default;
+        for (int i = 0; i < data.Count; i++)
+        {
+            float x = rect.Width * (i / (float)(data.Count - 1));
+            float y = padT + plotH * (1f - (float)((data[i] - minD) / rangeD));
+            var pt = new Point(x, y);
+            if (i == 0) linePb.MoveTo(pt);
+            else linePb.LineTo(pt);
+            areaPb.LineTo(pt);
+            lastPt = pt;
+        }
+        areaPb.LineTo(rect.Width, padT + plotH);
+        areaPb.Close();
+
+        var linePath = linePb.ToPath();
+        var areaPath = areaPb.ToPath();
+
+        dc.FillPath(areaPath, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.14f));
+        dc.StrokePath(linePath, ArcSpecialParts.WithAlpha(tokens.TextMuted, 0.55f), s_dimStroke);
+
+        dc.Save();
+        dc.ClipRect(new Rect(winL, 0f, MathF.Max(1f, winR - winL), rect.Height));
+        dc.FillPath(areaPath, ArcSpecialParts.WithAlpha(tokens.Accent, 0.22f));
+        dc.StrokePath(linePath, tokens.Accent, s_lineStroke);
+        dc.Restore();
+
+        var frameRect = new Rect(winL, 4f, MathF.Max(8f, winR - winL), rect.Height - 8f);
+        dc.StrokeRoundRect(new RoundRect(frameRect, 8f), tokens.Accent, s_frameStroke);
+        dc.FillRoundRect(new RoundRect(new Rect(winL - 3f, rect.Height * 0.5f - 14f, 6f, 28f), 3f), tokens.Accent);
+        dc.FillRoundRect(new RoundRect(new Rect(winR - 3f, rect.Height * 0.5f - 14f, 6f, 28f), 3f), tokens.Accent);
+
+        if (IsLive)
+        {
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)_pulsePhase);
+            ArcSpecialParts.DrawCircle(dc, lastPt.X - 4f, lastPt.Y, 4f + pulse * 4f, ArcSpecialParts.WithAlpha(tokens.Success, 0.28f * (1f - pulse * 0.5f)));
+            ArcSpecialParts.DrawCircle(dc, lastPt.X - 4f, lastPt.Y, 3.2f, tokens.Success);
+        }
     }
 }

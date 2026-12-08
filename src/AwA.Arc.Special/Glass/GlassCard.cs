@@ -9,23 +9,201 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Special;
 
 /// <summary>
-/// Frosted glass surface card framed by a directional 1px specular rim light, a pointer-tracking radial sheen
-/// that brightens the nearest edge, and optional smooth spring-damped perspective tilt.
+/// Shared optical glass renderer matching AtomUI.Arc <c>GlassPane</c> / <c>GlassPaneToken</c>:
+/// translucent neutral tint, top-down optical glaze, pointer-tracked radial specular sheen,
+/// directional 1px specular rim bevel, and localized bright rim glow near the pointer.
+/// </summary>
+internal static class GlassOpticalPainter
+{
+    internal static readonly SpringSpec SheenFollow = SpringSpec.FromVisual(0.35, 0.0);
+
+    internal static void PaintPane(
+        DrawingContext dc,
+        Rect rect,
+        float radius,
+        Point sheenNorm,
+        float sheenAlpha,
+        float sheenIntensity,
+        ArcDesignTokens tokens)
+    {
+        if (rect.Width <= 1f || rect.Height <= 1f) return;
+        bool dark = tokens.IsDark;
+        var rr = new RoundRect(rect, radius);
+        float alpha = Math.Clamp(sheenAlpha * sheenIntensity, 0f, 1f);
+
+        // 1. Translucent glass tint over the backdrop-filter blur
+        var tintGrad = new LinearGradientBrush(
+            rect.TopLeft,
+            rect.BottomRight,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, dark ? 0.50f : 0.48f)),
+                new GradientStop(0.55f, ArcSpecialParts.WithAlpha(tokens.Surface, dark ? 0.42f : 0.38f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, dark ? 0.48f : 0.44f)),
+            ]);
+        dc.FillRoundRect(rr, new Paint(tintGrad));
+
+        dc.Save();
+        dc.ClipRoundRect(rr);
+
+        // 2. Top-down optical glaze (bright specular reflection fading from upper edge)
+        float glazeH = MathF.Min(rect.Height, MathF.Max(26f, rect.Height * 0.58f));
+        Color white = new(1f, 1f, 1f, 1f);
+        var glazeGrad = new LinearGradientBrush(
+            new Point(rect.Center.X, rect.Top),
+            new Point(rect.Center.X, rect.Top + glazeH),
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(white, dark ? 0.14f : 0.42f)),
+                new GradientStop(0.42f, ArcSpecialParts.WithAlpha(white, dark ? 0.04f : 0.14f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(white, 0f)),
+            ]);
+        dc.FillRect(new Rect(rect.Left, rect.Top, rect.Width, glazeH), new Paint(glazeGrad));
+
+        // 3. Subtle chromatic caustics bounce along bottom-right edge
+        var bounceGrad = new LinearGradientBrush(
+            new Point(rect.Left, rect.Bottom - MathF.Min(28f, rect.Height * 0.32f)),
+            new Point(rect.Left, rect.Bottom),
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(white, 0f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(dark ? tokens.Accent : white, dark ? 0.07f : 0.16f)),
+            ]);
+        dc.FillRect(new Rect(rect.Left, rect.Bottom - MathF.Min(28f, rect.Height * 0.32f), rect.Width, MathF.Min(28f, rect.Height * 0.32f)), new Paint(bounceGrad));
+
+        // 4. Smooth pointer-tracking radial specular sheen
+        float sx = rect.Left + Math.Clamp(sheenNorm.X, 0f, 1f) * rect.Width;
+        float sy = rect.Top + Math.Clamp(sheenNorm.Y, 0f, 1f) * rect.Height;
+        float sheenR = MathF.Max(130f, MathF.Max(rect.Width, rect.Height) * 0.56f);
+        float restAlpha = (0.28f + 0.72f * alpha) * Math.Clamp(sheenIntensity, 0f, 1f);
+        if (restAlpha > 0.01f)
+        {
+            float peak = (dark ? 0.18f : 0.44f) * restAlpha;
+            var sheenBrush = new RadialGradientBrush(
+                new Point(sx, sy),
+                sheenR,
+                [
+                    new GradientStop(0.00f, ArcSpecialParts.WithAlpha(white, peak)),
+                    new GradientStop(0.42f, ArcSpecialParts.WithAlpha(white, peak * 0.38f)),
+                    new GradientStop(0.75f, ArcSpecialParts.WithAlpha(tokens.Accent, peak * 0.10f)),
+                    new GradientStop(1.00f, ArcSpecialParts.WithAlpha(white, 0f)),
+                ]);
+            dc.FillCircle(new Point(sx, sy), sheenR, new Paint(sheenBrush, BlendMode.Screen));
+        }
+
+        dc.Restore();
+
+        // 5. Directional 1px specular rim bevel (bright top-left -> crisp mid -> faint shade bottom-right)
+        var innerRR = new RoundRect(rect.Inflate(-0.5f), MathF.Max(0f, radius - 0.5f));
+        Color edgeLight = ArcSpecialParts.WithAlpha(white, dark ? 0.34f : 0.90f);
+        Color edgeMid = ArcSpecialParts.WithAlpha(white, dark ? 0.12f : 0.32f);
+        Color edgeShade = dark
+            ? ArcSpecialParts.WithAlpha(new Color(0f, 0f, 0f, 1f), 0.46f)
+            : ArcSpecialParts.WithAlpha(tokens.Foreground, 0.12f);
+        var rimBrush = new LinearGradientBrush(
+            rect.TopLeft,
+            rect.BottomRight,
+            [
+                new GradientStop(0.00f, edgeLight),
+                new GradientStop(0.44f, edgeMid),
+                new GradientStop(1.00f, edgeShade),
+            ]);
+        dc.StrokeRoundRect(innerRR, new Paint(rimBrush), new Stroke(1f));
+
+        // 6. Localized pointer-tracked edge specular highlight along the 1px rim
+        if (alpha > 0.02f)
+        {
+            float rimGlowR = sheenR * 0.72f;
+            var edgeGlow = new RadialGradientBrush(
+                new Point(sx, sy),
+                rimGlowR,
+                [
+                    new GradientStop(0.0f, ArcSpecialParts.WithAlpha(white, (dark ? 0.65f : 0.95f) * alpha)),
+                    new GradientStop(0.55f, ArcSpecialParts.WithAlpha(white, (dark ? 0.24f : 0.45f) * alpha)),
+                    new GradientStop(1.0f, ArcSpecialParts.WithAlpha(white, 0f)),
+                ]);
+            dc.StrokeRoundRect(innerRR, new Paint(edgeGlow), new Stroke(1.5f));
+        }
+    }
+
+    internal static void PaintLensPill(
+        DrawingContext dc,
+        Rect lensRect,
+        float radius,
+        ArcDesignTokens tokens,
+        bool isDanger = false,
+        float? pointerNormX = null)
+    {
+        if (lensRect.Width <= 1f || lensRect.Height <= 1f) return;
+        bool dark = tokens.IsDark;
+        Color white = new(1f, 1f, 1f, 1f);
+        var rr = new RoundRect(lensRect, radius);
+
+        // Subtle drop glow under lifted glass lens
+        dc.DrawBoxShadow(rr, new BoxShadow(0f, 2f, 8f, 0f, ArcSpecialParts.WithAlpha(new Color(0f, 0f, 0f, 1f), dark ? 0.26f : 0.10f)));
+
+        Color topCol = isDanger
+            ? ArcSpecialParts.WithAlpha(tokens.Danger, dark ? 0.26f : 0.16f)
+            : ArcSpecialParts.WithAlpha(white, dark ? 0.20f : 0.76f);
+        Color botCol = isDanger
+            ? ArcSpecialParts.WithAlpha(tokens.Danger, dark ? 0.14f : 0.08f)
+            : ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, dark ? 0.34f : 0.56f);
+
+        var lensGrad = new LinearGradientBrush(
+            lensRect.TopLeft,
+            lensRect.BottomLeft,
+            [
+                new GradientStop(0f, topCol),
+                new GradientStop(1f, botCol),
+            ]);
+        dc.FillRoundRect(rr, new Paint(lensGrad));
+
+        if (pointerNormX is { } px)
+        {
+            dc.Save();
+            dc.ClipRoundRect(rr);
+            float gx = lensRect.Left + Math.Clamp(px, 0f, 1f) * lensRect.Width;
+            var glow = new RadialGradientBrush(
+                new Point(gx, lensRect.Center.Y),
+                lensRect.Width * 0.5f,
+                [
+                    new GradientStop(0f, ArcSpecialParts.WithAlpha(isDanger ? tokens.Danger : white, dark ? 0.22f : 0.52f)),
+                    new GradientStop(1f, ArcSpecialParts.WithAlpha(white, 0f)),
+                ]);
+            dc.FillRect(lensRect, new Paint(glow));
+            dc.Restore();
+        }
+
+        // Crisp top-bright specular rim around the lens
+        var rimGrad = new LinearGradientBrush(
+            lensRect.TopLeft,
+            lensRect.BottomLeft,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(white, dark ? 0.44f : 0.96f)),
+                new GradientStop(0.55f, ArcSpecialParts.WithAlpha(white, dark ? 0.14f : 0.45f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, dark ? 0.16f : 0.08f)),
+            ]);
+        dc.StrokeRoundRect(new RoundRect(lensRect.Inflate(-0.5f), MathF.Max(0f, radius - 0.5f)), new Paint(rimGrad), new Stroke(1f));
+    }
+}
+
+/// <summary>
+/// Frosted glass surface card framed by a directional 1px specular rim light, a spring-smoothed
+/// pointer-tracking radial sheen that brightens the nearest edge, and backdrop blur refraction.
+/// Zero DOM rebuilds during pointer tracking and spring settling.
 /// </summary>
 public sealed partial class GlassCard : Component
 {
     private readonly Ref<Element> _cardRef = new();
-    private readonly State<Point> _sheenPos = new(new Point(0.25f, 0.2f));
+    private readonly Ref<Element> _paneRef = new();
     private readonly State<bool> _pointerOver = new(false);
-    private readonly State<double> _tiltX = new(0.0);
-    private readonly State<double> _tiltY = new(0.0);
 
-    private double _txVal;
-    private double _txVel;
-    private double _txTarget;
-    private double _tyVal;
-    private double _tyVel;
-    private double _tyTarget;
+    private double _sheenX = 0.28;
+    private double _sheenY = 0.22;
+    private double _sheenVx;
+    private double _sheenVy;
+    private double _sheenTargetX = 0.28;
+    private double _sheenTargetY = 0.22;
+    private double _sheenAlpha;
+    private double _sheenAlphaTarget;
+    private bool _isOver;
     private IDisposable? _animTimer;
 
     public Node? Child { get; set; }
@@ -49,16 +227,27 @@ public sealed partial class GlassCard : Component
     protected override Node Build()
     {
         bool over = _pointerOver.Value;
-        Point sheen = over ? _sheenPos.Value : new Point(0.5f + Math.Clamp(Tilt.X, -1f, 1f) * 0.45f, 0.5f + Math.Clamp(Tilt.Y, -1f, 1f) * 0.45f);
-        double tx = _tiltX.Value;
-        double ty = _tiltY.Value;
-        double sheenStrength = Math.Clamp(SheenIntensity, 0.0, 1.0);
         float w = MathF.Max(180f, Width);
         float h = MathF.Max(110f, Height);
-        var tokens = ArcThemeManager.Tokens;
 
-        var glassSurface = new PaintSurface((dc, rect) => PaintGlassPane(dc, rect, sheen, over, (float)sheenStrength, tokens))
+        var glassSurface = new DrawingSurface(ctx =>
         {
+            var tokens = ArcThemeManager.Tokens;
+            float radius = (float)Math.Clamp(tokens.RadiusPanel, 12.0, 28.0);
+            Point sheen = _isOver || _sheenAlpha > 0.01
+                ? new Point((float)_sheenX, (float)_sheenY)
+                : new Point(0.5f + Math.Clamp(Tilt.X, -1f, 1f) * 0.45f, 0.5f + Math.Clamp(Tilt.Y, -1f, 1f) * 0.45f);
+            GlassOpticalPainter.PaintPane(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                radius,
+                sheen,
+                (float)_sheenAlpha,
+                (float)Math.Clamp(SheenIntensity, 0.0, 1.0),
+                tokens);
+        })
+        {
+            Ref = _paneRef,
             Width = w,
             Height = h,
             Class = "absolute inset-0 block pointer-events-none",
@@ -73,25 +262,24 @@ public sealed partial class GlassCard : Component
         };
         contentHost.Attributes["data-slot"] = "arc-glass-card-content";
 
-        double maxTilt = Math.Clamp(MaxTilt, 0.0, 20.0);
-        string transformCss = maxTilt > 0.01 && (Math.Abs(tx) > 0.02 || Math.Abs(ty) > 0.02)
-            ? FormattableString.Invariant($"transform: perspective(900px) rotateX({ty:0.##}deg) rotateY({tx:0.##}deg);")
-            : "";
-
         var root = new Div
         {
             Ref = _cardRef,
-            Style = FormattableString.Invariant($"width: {w:0.##}px; height: {h:0.##}px; {transformCss}"),
+            Style = FormattableString.Invariant($"width: {w:0.##}px; height: {h:0.##}px;"),
             OnPointerEnter = e =>
             {
-                _pointerOver.Value = true;
-                UpdatePointer(e);
+                _isOver = true;
+                _sheenAlphaTarget = 1.0;
+                if (!_pointerOver.Peek()) _pointerOver.Value = true;
+                UpdatePointer(e, jumpPosition: _sheenAlpha <= 0.01);
             },
-            OnPointerMove = UpdatePointer,
+            OnPointerMove = e => UpdatePointer(e, jumpPosition: false),
             OnPointerLeave = _ =>
             {
-                _pointerOver.Value = false;
-                StartTiltSpring(0.0, 0.0);
+                _isOver = false;
+                _sheenAlphaTarget = 0.0;
+                if (_pointerOver.Peek()) _pointerOver.Value = false;
+                EnsureAnim();
             },
             Children = [glassSurface, contentHost],
         };
@@ -141,49 +329,47 @@ public sealed partial class GlassCard : Component
                     Children =
                     [
                         new Div { Class = "rounded-pill border border-border/60 bg-surface/50 px-2.5 py-0.5", Children = [new UIText("1px Specular Rim")] },
-                        new Div { Class = "rounded-pill border border-border/60 bg-surface/50 px-2.5 py-0.5", Children = [new UIText("Spring Tilt")] },
+                        new Div { Class = "rounded-pill border border-border/60 bg-surface/50 px-2.5 py-0.5", Children = [new UIText("Backdrop Blur")] },
                     ],
                 },
             ],
         };
     }
 
-    private void UpdatePointer(PointerEvent e)
+    private void UpdatePointer(PointerEvent e, bool jumpPosition)
     {
         if (_cardRef.Current is not { } el) return;
         var rect = el.BoundingRect;
         if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
         if (rect.Width <= 0f || rect.Height <= 0f) return;
 
-        float nx = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0f, 1f);
-        float ny = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0f, 1f);
-        _sheenPos.Value = new Point(nx, ny);
-
-        double maxTilt = Math.Clamp(MaxTilt, 0.0, 20.0);
-        if (maxTilt > 0.01)
+        double nx = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0.0, 1.0);
+        double ny = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0.0, 1.0);
+        _sheenTargetX = nx;
+        _sheenTargetY = ny;
+        if (jumpPosition || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
-            double targetX = (nx - 0.5) * 2.0 * maxTilt;
-            double targetY = (0.5 - ny) * 2.0 * maxTilt;
-            StartTiltSpring(targetX, targetY);
+            _sheenX = nx;
+            _sheenY = ny;
+            _sheenVx = 0;
+            _sheenVy = 0;
         }
+        EnsureAnim();
     }
 
-    private void StartTiltSpring(double tx, double ty)
+    private void EnsureAnim()
     {
-        _txTarget = tx;
-        _tyTarget = ty;
-        _animTimer?.Dispose();
-        _animTimer = null;
-        if (Root?.Clock is null)
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
         {
-            _txVal = tx;
-            _tyVal = ty;
-            _txVel = 0;
-            _tyVel = 0;
-            _tiltX.Value = tx;
-            _tiltY.Value = ty;
+            _sheenX = _sheenTargetX;
+            _sheenY = _sheenTargetY;
+            _sheenVx = 0;
+            _sheenVy = 0;
+            _sheenAlpha = _sheenAlphaTarget;
+            (_paneRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
+        if (_animTimer is not null) return;
         ScheduleTick();
     }
 
@@ -191,60 +377,18 @@ public sealed partial class GlassCard : Component
     {
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
-            bool mx = ArcSpecialParts.StepSpring(ref _txVal, ref _txVel, _txTarget, 1.0 / 60.0, ArcMotionPresets.Smooth);
-            bool my = ArcSpecialParts.StepSpring(ref _tyVal, ref _tyVel, _tyTarget, 1.0 / 60.0, ArcMotionPresets.Smooth);
-            _tiltX.Value = _txVal;
-            _tiltY.Value = _tyVal;
-            if (mx || my) ScheduleTick();
-            else _animTimer = null;
+            _animTimer = null;
+            if (!IsMounted) return;
+            const double dt = 1.0 / 60.0;
+            bool mx = ArcSpecialParts.StepSpring(ref _sheenX, ref _sheenVx, _sheenTargetX, dt, in GlassOpticalPainter.SheenFollow);
+            bool my = ArcSpecialParts.StepSpring(ref _sheenY, ref _sheenVy, _sheenTargetY, dt, in GlassOpticalPainter.SheenFollow);
+            double da = _sheenAlphaTarget - _sheenAlpha;
+            bool ma = Math.Abs(da) > 0.005;
+            if (ma) _sheenAlpha += da * Math.Min(1.0, dt * (_sheenAlphaTarget > _sheenAlpha ? 14.0 : 9.0));
+            else _sheenAlpha = _sheenAlphaTarget;
+
+            (_paneRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (mx || my || ma) ScheduleTick();
         });
-    }
-
-    private static void PaintGlassPane(DrawingContext dc, Rect rect, Point sheenNorm, bool pointerOver, float intensity, ArcDesignTokens tokens)
-    {
-        if (rect.Width <= 0 || rect.Height <= 0) return;
-        float radius = (float)Math.Clamp(tokens.RadiusPanel, 12.0, 28.0);
-        var rr = new RoundRect(rect, radius);
-
-        // Ambient chromatic refraction backdrop hint
-        var tint = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, tokens.IsDark ? 0.55f : 0.72f)),
-                new GradientStop(0.55f, ArcSpecialParts.WithAlpha(tokens.Accent, tokens.IsDark ? 0.08f : 0.05f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, tokens.IsDark ? 0.42f : 0.62f)),
-            ]);
-        dc.FillRoundRect(rr, new Paint(tint));
-
-        // Pointer-tracking specular sheen
-        if (intensity > 0.01f)
-        {
-            float sx = sheenNorm.X * rect.Width;
-            float sy = sheenNorm.Y * rect.Height;
-            float bloomR = MathF.Max(rect.Width, rect.Height) * 0.62f;
-            float boost = (pointerOver ? 0.28f : 0.14f) * intensity;
-            Color light = tokens.IsDark ? new Color(1f, 1f, 1f, 1f) : new Color(1f, 1f, 1f, 1f);
-            var sheenBrush = new RadialGradientBrush(
-                new Point(sx, sy),
-                bloomR,
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(light, boost)),
-                    new GradientStop(0.5f, ArcSpecialParts.WithAlpha(tokens.Accent, boost * 0.25f)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(light, 0f)),
-                ]);
-            dc.FillRoundRect(rr, new Paint(sheenBrush));
-        }
-
-        // Directional 1px rim bevel light (bright top-left -> soft bottom-right)
-        var rimBrush = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.42f : 0.85f)),
-                new GradientStop(0.45f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.32f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.12f : 0.14f)),
-            ]);
-        dc.StrokeRoundRect(new RoundRect(rect.Inflate(-0.5f), radius), new Paint(rimBrush), new Stroke(1.2f));
     }
 }

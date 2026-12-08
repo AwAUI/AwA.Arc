@@ -42,7 +42,7 @@ public sealed partial class ActivityRings : Component
         new("Stand", 10, 12, "hr"),
     ];
 
-    private readonly State<int> _frame = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int> _boostVersion = new(0);
 
     private double[] _animProgress = [];
@@ -89,7 +89,6 @@ public sealed partial class ActivityRings : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
         _ = _boostVersion.Value;
         var baseRings = Rings is { Count: > 0 } custom ? custom : s_defaultRings;
         var tokens = ArcThemeManager.Tokens;
@@ -126,8 +125,9 @@ public sealed partial class ActivityRings : Component
         float thickness = Math.Clamp(RingThickness, 6f, 28f);
         float gap = Math.Clamp(RingGap, 2f, 14f);
 
-        var surface = new PaintSurface((dc, rect) => PaintRings(dc, rect, resolved, thickness, gap, tokens))
+        var surface = new DrawingSurface(ctx => PaintRings(ctx.DrawingContext, ctx.ContentBox, resolved, thickness, gap, ArcThemeManager.Tokens))
         {
+            Ref = _surfaceRef,
             Width = size,
             Height = size,
             AriaLabel = Label,
@@ -285,7 +285,7 @@ public sealed partial class ActivityRings : Component
             }
         }
 
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (moving) EnsureTimer(resolved);
     }
 

@@ -26,7 +26,7 @@ public enum SlideToConfirmState
 /// </summary>
 public sealed partial class SlideToConfirm : Component
 {
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<SlideToConfirmState> _state = new(SlideToConfirmState.Idle);
     private readonly Ref<Element> _trackRef = new();
     private IDisposable? _timer;
@@ -123,7 +123,7 @@ public sealed partial class SlideToConfirm : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (active || _isDragging) ScheduleTick();
     }
 
@@ -147,7 +147,7 @@ public sealed partial class SlideToConfirm : Component
         _targetProgress = _progress;
         _progressVel = 0.0;
         SetState(SlideToConfirmState.Dragging);
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -156,7 +156,7 @@ public sealed partial class SlideToConfirm : Component
         if (!_isDragging || e.PointerId != _activePointerId) return;
         _progress = PointerFraction(e);
         _targetProgress = _progress;
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void OnPointerEndTrack(PointerEvent e, bool commit)
@@ -195,12 +195,8 @@ public sealed partial class SlideToConfirm : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var state = _state.Value;
         float progress = (float)Math.Clamp(_progress, 0.0, 1.0);
-        float shimmer = (float)_shimmerPhase;
-        Color accent = AccentColor ?? tokens.Accent;
 
         string labelText = state switch
         {
@@ -210,8 +206,13 @@ public sealed partial class SlideToConfirm : Component
             _ => Label,
         };
 
-        var surface = new PaintSurface((dc, bounds) => DrawTrack(dc, bounds, tokens, accent, progress, shimmer, state))
+        var surface = new DrawingSurface(ctx =>
         {
+            var curTokens = ArcThemeManager.Tokens;
+            DrawTrack(ctx.DrawingContext, ctx.ContentBox, curTokens, AccentColor ?? curTokens.Accent, (float)Math.Clamp(_progress, 0.0, 1.0), (float)_shimmerPhase, _state.Peek());
+        })
+        {
+            Ref = _surfaceRef,
             Width = 300f,
             Height = 56f,
             Style = "width: 100%; height: 56px;",

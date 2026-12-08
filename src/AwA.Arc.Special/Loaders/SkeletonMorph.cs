@@ -16,7 +16,11 @@ namespace AwA.Arc.Special;
 /// </summary>
 public sealed partial class SkeletonMorph : Component
 {
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _customRef = new();
+    private readonly Ref<Element> _row0Ref = new();
+    private readonly Ref<Element> _row1Ref = new();
+    private readonly Ref<Element> _row2Ref = new();
+    private readonly State<int> _resolveTick = new(0);
     private readonly State<bool> _internalLoading = new(true);
     private IDisposable? _timer;
     private double _shimmerPhase;
@@ -71,20 +75,30 @@ public sealed partial class SkeletonMorph : Component
             _shimmerPhase = (_shimmerPhase + 0.033 * 0.9) % 1.0;
             _resolveProgress = 0.0;
             keepGoing = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+            InvalidateSkeletons();
         }
         else if (_resolveProgress < 1.0)
         {
             double dur = Math.Max(0.28, (StaggerMs * 4 + 260) / 1000.0);
             _resolveProgress = Math.Min(1.0, _resolveProgress + 0.033 / dur);
             keepGoing = _resolveProgress < 1.0;
+            _resolveTick.Value = _resolveTick.Peek() + 1;
+            InvalidateSkeletons();
             if (!keepGoing)
             {
                 OnResolved?.Invoke();
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
         if (keepGoing) ScheduleTick();
+    }
+
+    private void InvalidateSkeletons()
+    {
+        (_customRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_row0Ref.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_row1Ref.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_row2Ref.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void ToggleLoading()
@@ -107,13 +121,12 @@ public sealed partial class SkeletonMorph : Component
             _resolveProgress = 0.0;
             ScheduleTick();
         }
-        _tick.Value = _tick.Peek() + 1;
+        InvalidateSkeletons();
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _resolveTick.Value;
         bool loading = IsLoading ?? (_initialized ? _internalLoading.Value : DefaultLoading);
 
         UseEffect(() =>
@@ -141,7 +154,6 @@ public sealed partial class SkeletonMorph : Component
         }, loading);
 
         double progress = loading ? 0.0 : _resolveProgress;
-        float shimmer = (float)_shimmerPhase;
 
         Node body;
         if (Content is not null)
@@ -158,8 +170,9 @@ public sealed partial class SkeletonMorph : Component
                         Children = [Content],
                     },
                     loading
-                        ? new PaintSurface((dc, bounds) => DrawSkeletonBlocks(dc, bounds, tokens, shimmer))
+                        ? new DrawingSurface(ctx => DrawSkeletonBlocks(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)_shimmerPhase))
                         {
+                            Ref = _customRef,
                             Width = 320f,
                             Height = 120f,
                             Style = "width: 100%; height: 120px;",
@@ -176,7 +189,7 @@ public sealed partial class SkeletonMorph : Component
                 Class = "flex flex-col gap-3",
                 Children =
                 [
-                    BuildMorphRow(0, progress, loading, shimmer, tokens,
+                    BuildMorphRow(0, progress, loading, _row0Ref,
                         new Div
                         {
                             Class = "flex items-center gap-3",
@@ -198,12 +211,12 @@ public sealed partial class SkeletonMorph : Component
                                 },
                             ],
                         }, 44f),
-                    BuildMorphRow(1, progress, loading, shimmer, tokens,
+                    BuildMorphRow(1, progress, loading, _row1Ref,
                         new UIText("P99 latency dropped 28% after switching prefix cache warming to rolling epochs.")
                         {
                             Class = "text-xs leading-relaxed text-secondary",
                         }, 36f),
-                    BuildMorphRow(2, progress, loading, shimmer, tokens,
+                    BuildMorphRow(2, progress, loading, _row2Ref,
                         new Div
                         {
                             Class = "grid grid-cols-3 gap-2",
@@ -261,12 +274,11 @@ public sealed partial class SkeletonMorph : Component
             Rest);
     }
 
-    private static Div BuildMorphRow(
+    private Div BuildMorphRow(
         int blockIdx,
         double progress,
         bool loading,
-        float shimmer,
-        ArcDesignTokens tokens,
+        Ref<Element> surfaceRef,
         Node realContent,
         float skelHeight)
     {
@@ -275,8 +287,9 @@ public sealed partial class SkeletonMorph : Component
         double skelOpacity = 1.0 - local;
 
         var overlay = skelOpacity > 0.02
-            ? new PaintSurface((dc, bounds) => DrawSingleSkeleton(dc, bounds, tokens, shimmer, (float)skelOpacity, blockIdx == 0))
+            ? new DrawingSurface(ctx => DrawSingleSkeleton(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)_shimmerPhase, (float)skelOpacity, blockIdx == 0))
             {
+                Ref = surfaceRef,
                 Width = 320f,
                 Height = skelHeight,
                 Style = FormattableString.Invariant($"width: 100%; height: {skelHeight:0}px;"),

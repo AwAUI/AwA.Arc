@@ -27,7 +27,8 @@ public sealed partial class ChargeSession : Component
 {
     private static readonly double[] LimitPresets = [60, 80, 90, 100];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _ringRef = new();
+    private readonly State<int> _displayPct = new(28);
     private readonly State<double> _limit = new(80);
     private readonly State<bool> _paused = new(false);
     private IDisposable? _timer;
@@ -53,6 +54,7 @@ public sealed partial class ChargeSession : Component
     protected override void OnMount()
     {
         _charge = Math.Clamp(StartCharge, 0.0, 100.0);
+        _displayPct.Value = (int)Math.Round(_charge);
         _limit.Value = Math.Clamp(Limit, 20.0, 100.0);
         if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
@@ -110,8 +112,13 @@ public sealed partial class ChargeSession : Component
             OnStateChanged?.Invoke(nextState);
         }
 
-        _tick.Value = _tick.Peek() + 1;
-        if (!paused && _charge < lim) ScheduleTick();
+        int roundedPct = (int)Math.Round(_charge);
+        if (roundedPct != _displayPct.Peek())
+        {
+            _displayPct.Value = roundedPct;
+        }
+        (_ringRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (!paused && _charge < lim && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full) ScheduleTick();
     }
 
     private void SetLimit(double nextLim)
@@ -133,14 +140,14 @@ public sealed partial class ChargeSession : Component
     {
         _charge = Math.Clamp(StartCharge, 0.0, 100.0);
         _paused.Value = false;
-        _tick.Value = _tick.Peek() + 1;
+        _displayPct.Value = (int)Math.Round(_charge);
+        (_ringRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _displayPct.Value;
         double lim = _limit.Value;
         bool paused = _paused.Value;
         double charge = Math.Clamp(_charge, 0.0, 100.0);
@@ -166,10 +173,16 @@ public sealed partial class ChargeSession : Component
             _ => "border-accent/40 bg-accent-subtle text-accent",
         };
 
-        float flow = (float)_flowPhase;
-        var ringSurface = new PaintSurface((dc, bounds) =>
-            DrawEnergyRing(dc, bounds, tokens, (float)(charge / 100.0), (float)(lim / 100.0), flow, state))
+        var ringSurface = new DrawingSurface(ctx =>
         {
+            double curLim = _limit.Peek();
+            bool curPaused = _paused.Peek();
+            double curCharge = Math.Clamp(_charge, 0.0, 100.0);
+            var curState = ComputeState(curCharge, curPaused, curLim);
+            DrawEnergyRing(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)(curCharge / 100.0), (float)(curLim / 100.0), (float)_flowPhase, curState);
+        })
+        {
+            Ref = _ringRef,
             Width = 172f,
             Height = 172f,
             Style = "width: 172px; height: 172px;",

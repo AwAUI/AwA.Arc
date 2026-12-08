@@ -19,109 +19,149 @@ public static partial class ComponentDemoRegistry
         {
             ["special-audio-video"] =
             [
-                new("NowPlaying", "Animated album bar & live audio visualizer pill.", static () => new NowPlaying()),
-                new("VoiceOrb", "Reactive voice waveform sphere with listening/thinking states.", static () => new VoiceOrb()),
-                new("VoiceRecorder", "Interactive audio capture pill with elapsed timer and level meter.", static () => new VoiceRecorder()),
+                new("NowPlaying", "Animated album bar & live audio visualizer pill.", static () => BuildAmbientStage(new NowPlaying(), "Click play or expand the pill to scrub the live waveform.", minHeightPx: 280)),
+                new("VoiceOrb", "Reactive 5-harmonic fluid marble voice sphere with Listening/Thinking/Speaking states.", static () => BuildStudioStage(new VoiceOrb { Size = 224f, ShowControls = true, ShowTranscript = true }, "Click the orb or mode chips to cycle Idle · Listening · Thinking · Speaking.", minHeightPx: 380)),
+                new("VoiceRecorder", "Interactive audio capture pill with live waveform, review playback, and send.", static () => BuildAmbientStage(new VoiceRecorder(), "Press Record to capture a voice note, stop to review, or send to the thread.", minHeightPx: 320)),
             ],
             ["special-cursor"] =
             [
-                new("CursorTrailDraw", "Freehand fading ink trail canvas following pointer gestures.", static () => new CursorTrailDraw()),
-                new("DotGrid", "Interactive matrix of dots repelled and illuminated by the pointer.", static () => new DotGrid()),
-                new("GestureOnboarding", "Animated pointer/touch gesture cue for first-run walkthroughs.", static () => new GestureOnboarding()),
-                new("GravityWell", "Orbital particle canvas drawn toward pointer gravity wells.", static () => new GravityWell()),
-                new("ImageTrail", "Kinetic stack of preview frames trailing behind cursor movement.", static () => new ImageTrail()),
-                new("InkFluid", "Organic fluid ink ripple surface reacting to pointer strokes.", static () => new InkFluid()),
+                new("CursorTrailDraw", "Freehand fading ink & laser trail canvas following pointer gestures.", static () => BuildPlaygroundStage(new CursorTrailDraw(), "Draw freehand strokes or switch to Laser for fading light trails.", minHeightPx: 340)),
+                new("DotGrid", "Spring-animated dot matrix with radial lens glow and click shockwave ripples.", static () => BuildPlaygroundStage(new DotGrid(), "Glide the pointer over the grid to warp dots; click anywhere to emit a ripple crest.", minHeightPx: 340)),
+                new("GestureOnboarding", "Animated pointer/touch gesture cue for first-run walkthroughs.", static () => BuildPlaygroundStage(new GestureOnboarding(), "Practice each gesture card or step through the walkthrough.", minHeightPx: 320)),
+                new("GravityWell", "Orbital particle canvas with gravitational lensing pull and click shockwaves.", static () => BuildPlaygroundStage(new GravityWell(), "Sweep the pointer to bend tiles and orbiting particles; click Pulse to trigger a shockwave.", minHeightPx: 360)),
+                new("ImageTrail", "Kinetic stack of preview frames trailing behind cursor movement.", static () => BuildPlaygroundStage(new ImageTrail(), "Move quickly across the stage or click Burst to fan out trailing cards.", minHeightPx: 340)),
+                new("InkFluid", "Multi-layer watercolor & ink diffusion surface reacting to pointer strokes.", static () => BuildPlaygroundStage(new InkFluid(), "Drag across the stage to paint swirling multi-layer ink plumes.", minHeightPx: 340)),
             ],
             ["special-data"] =
             [
-                new("ActivityRings", "Concentric fitness-style multi-ring completion gauges.", static () => new ActivityRings()),
-                new("BookingPill", "Compact interactive reservation pill with slot confirmation.", static () => new BookingPill()),
-                new("DateReel", "Tactile horizontal scrolling date picker reel.", static () => new DateReel()),
-                new("TimeDial", "Rotary circular time dial with radial hand selection.", static () => new TimeDial()),
+                new("ActivityRings", "Concentric fitness-style multi-ring completion gauges.", static () => BuildAmbientStage(new ActivityRings(), "Live spring-animated concentric rings with goal telemetry.", minHeightPx: 260)),
+                new("BookingPill", "Compact interactive reservation pill with slot confirmation.", static () => BuildAmbientStage(new BookingPill(), "Click Place, Dates, or Guests to expand inline booking panels.", minHeightPx: 260)),
+                new("DateReel", "Tactile horizontal scrolling date picker reel.", static () => BuildAmbientStage(new DateReel(), "Use scroll, click, or arrow keys to spin the date reels.", minHeightPx: 240)),
+                new("TimeDial", "Rotary circular time dial with radial hand selection.", static () => BuildAmbientStage(new TimeDial(), "Rotate the hand or tap +/- and AM/PM to dial an exact time.", minHeightPx: 260)),
             ],
             ["special-docks-tabs"] =
             [
-                new("ActionMorph", "Morphing toolbar pill expanding from icon into contextual actions.", static () => new ActionMorph()),
-                new("GooeyMenu", "Liquid-fused floating action menu fanning sub-items.", static () => new GooeyMenu()),
-                new("LiquidTabBar", "Fluid spring-interpolated tab bar with gliding indicator.", static () => new LiquidTabBar()),
-                new("MagnifyDock", "macOS-inspired proximity-magnified icon dock.", static () => new MagnifyDock()),
-                new("MorphNav", "Navigation capsule morphing cleanly between active routes.", static () => new MorphNav()),
-                new("OrbitMenu", "Radial orbital command wheel with spring-deployed actions.", static () => new OrbitMenu()),
-                new("ShareSheet", "Expandable share targets bar with quick copy confirmation.", static () => new ShareSheet()),
-                new("ToolDock", "Floating studio tool palette with active tool indicator.", static () => new ToolDock()),
+                new("ActionMorph", "Morphing toolbar pill expanding from icon into contextual actions.", static () => BuildAmbientStage(new ActionMorph(), "Click + to morph into quick actions, then pick an item for the inline composer.", minHeightPx: 300)),
+                new("GooeyMenu", "Liquid-fused floating action menu fanning sub-items.", static () => BuildAmbientStage(new GooeyMenu(), "Toggle the center trigger to bud liquid metaball action bubbles.", minHeightPx: 240)),
+                new("LiquidTabBar", "Fluid spring-interpolated tab bar with gliding indicator.", static () => BuildAmbientStage(new LiquidTabBar(), "Click or drag-scrub across tabs to stretch the velocity-reactive liquid pill.", minHeightPx: 220)),
+                new("MagnifyDock", "macOS-inspired cosine-bell proximity-magnified icon dock with 3-hop launch bounce.", static () => BuildDockStage(new MagnifyDock())),
+                new("MorphNav", "Navigation capsule morphing cleanly between active routes.", static () => BuildAmbientStage(new MorphNav(), "Open Product, Resources, or Search to watch the single capsule morph smoothly.", minHeightPx: 340)),
+                new("OrbitMenu", "Radial orbital command wheel with spring-deployed actions.", static () => BuildAmbientStage(new OrbitMenu(), "Tap or press-drag outward to aim and release an orbital action.", minHeightPx: 300)),
+                new("ShareSheet", "Expandable share targets bar with quick copy confirmation.", static () => BuildAmbientStage(new ShareSheet(), "Open Share to copy link, adjust access level, and send to collaborators.", minHeightPx: 320)),
+                new("ToolDock", "Floating studio tool palette with active tool indicator.", static () => BuildAmbientStage(new ToolDock(), "Select tools, expand Draw sub-tools, or reorder the active slot.", minHeightPx: 260)),
             ],
             ["special-galleries"] =
             [
-                new("CoverFlow", "3D perspective album/card cover-flow carousel.", static () => new CoverFlow()),
-                new("FolderStack", "Interactive layered folder preview fanning cards on hover/click.", static () => new FolderStack()),
-                new("InfiniteMoodboard", "Pannable spatial moodboard canvas of curated visual tiles.", static () => new InfiniteMoodboard()),
-                new("LightboxGallery", "Thumbnail grid opening into a focused lightbox preview.", static () => new LightboxGallery()),
-                new("PhotoGrid", "Responsive masonry/bento photographic gallery layout.", static () => new PhotoGrid()),
-                new("ProductGallery", "Multi-angle product showcase with thumbnail strip and zoom.", static () => new ProductGallery()),
+                new("CoverFlow", "Projective 3D perspective album carousel with mirrored floor reflections.", static () => BuildStudioStage(new CoverFlow { ShowsReflection = true, CoverWidth = 172f }, "Click side covers, use arrows, or press Left/Right keys to glide through the reflection stage.", minHeightPx: 410)),
+                new("FolderStack", "Interactive layered folder preview fanning cards on hover/click.", static () => BuildAmbientStage(new FolderStack(), "Click the folder pocket to fan out layered document previews.", minHeightPx: 300)),
+                new("InfiniteMoodboard", "Pannable spatial moodboard canvas of curated visual tiles.", static () => BuildPlaygroundStage(new InfiniteMoodboard(), "Drag to pan with momentum coasting, zoom via HUD, or click any card to inspect.", minHeightPx: 380)),
+                new("LightboxGallery", "Thumbnail grid opening into a focused lightbox preview.", static () => BuildAmbientStage(new LightboxGallery(), "Click any thumbnail to open the interactive lightbox viewer.", minHeightPx: 320)),
+                new("PhotoGrid", "Responsive masonry/bento photographic gallery layout.", static () => BuildAmbientStage(new PhotoGrid(), "Responsive multi-tile editorial photography bento.", minHeightPx: 320)),
+                new("ProductGallery", "Multi-angle product showcase with thumbnail strip and zoom.", static () => BuildAmbientStage(new ProductGallery(), "Switch angles along the thumbnail rail to inspect product views.", minHeightPx: 320)),
             ],
             ["special-glass"] =
             [
-                new("GlassCard", "Refractive frosted-glass surface card with specular rim highlight.", static () => new GlassCard()),
-                new("GlassMenu", "Translucent floating glass menu with crisp active rows.", static () => new GlassMenu()),
-                new("GlassSegmented", "Glassmorphic segmented switcher with frosted sliding thumb.", static () => new GlassSegmented()),
-                new("GlassTabBar", "Floating frosted-glass navigation tab bar.", static () => new GlassTabBar()),
+                new("GlassCard", "Refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.", static () => BuildGlassBackdropStage(
+                    new GlassCard
+                    {
+                        Eyebrow = "Tidewater · Cove 04",
+                        Title = "Evening Swim",
+                        Subtitle = "18°C sea glass water · low tide at 19:40 · calm visibility 6 m.",
+                        Width = 360f,
+                        Height = 208f,
+                    },
+                    "Move the pointer across the frosted pane to tilt the specular rim highlight over the Tidewater backdrop.")),
+                new("GlassMenu", "Translucent floating glass menu with crisp active rows and optical refraction.", static () => BuildGlassBackdropStage(
+                    new GlassMenu(),
+                    "Hover and select commands to inspect frosted glass backdrop blur and directional edge gloss.")),
+                new("GlassSegmented", "Glassmorphic segmented switcher with frosted refractive sliding thumb.", static () => BuildGlassBackdropStage(
+                    new GlassSegmented(),
+                    "Switch segments to watch the refractive glass lens spring-glide across options.")),
+                new("GlassTabBar", "Floating frosted-glass navigation tab bar with spring-sliding glass lens.", static () => BuildGlassBackdropStage(
+                    new GlassTabBar(),
+                    "Select tabs to glide the optical glass capsule over colorful ambient orbs.")),
             ],
             ["special-illustrations"] =
             [
-                new("AgentLoop", "Animated observe-think-act-reflect autonomous agent loop diagram.", static () => new AgentLoop()),
-                new("BranchGraph", "Interactive branching execution/commit graph illustration.", static () => new BranchGraph()),
-                new("DnsResolution", "Animated recursive DNS resolver packet flow diagram.", static () => new DnsResolution()),
-                new("MixtureOfExperts", "Token routing visualization across sparse MoE expert layers.", static () => new MixtureOfExperts()),
-                new("ModelTraining", "Live loss curve & gradient descent step training diagram.", static () => new ModelTraining()),
-                new("PromptCache", "Prefix KV-cache hit/miss latency savings visualizer.", static () => new PromptCache()),
-                new("ReasoningTree", "Tree-of-thought branching candidate exploration diagram.", static () => new ReasoningTree()),
-                new("SpeculativeDecoding", "Draft vs. verifier token acceptance speculative decoding diagram.", static () => new SpeculativeDecoding()),
+                new("AgentLoop", "Animated observe-think-act-reflect autonomous agent loop with comet glow trail.", static () => BuildIllustrationStage(new AgentLoop(), "Live 4-stage autonomous agent orbital cycle with glowing telemetry pulses.")),
+                new("BranchGraph", "Interactive branching execution/commit graph illustration.", static () => BuildIllustrationStage(new BranchGraph(), "Switch between Merge, Rebase, and Squash to compare commit history topology.")),
+                new("DnsResolution", "Animated recursive DNS resolver packet flow diagram.", static () => BuildIllustrationStage(new DnsResolution(), "Follow packet hops across Stub, Recursive, Root, TLD, and Authoritative resolvers.")),
+                new("MixtureOfExperts", "Sparse MoE token router with glowing probability ribbons and photon trails.", static () => BuildIllustrationStage(new MixtureOfExperts(), "Toggle Top-1 / Top-2 routing to inspect sparse expert activation and utilization bars.")),
+                new("ModelTraining", "Live loss curve & gradient descent step training diagram.", static () => BuildIllustrationStage(new ModelTraining(), "Observe forward pass, loss reduction, and backpropagation step convergence.")),
+                new("PromptCache", "Prefix KV-cache hit/miss latency savings visualizer.", static () => BuildIllustrationStage(new PromptCache(), "Invalidate or warm the KV prefix cache to compare time-to-first-token latency.")),
+                new("ReasoningTree", "Tree-of-thought branching candidate exploration diagram.", static () => BuildIllustrationStage(new ReasoningTree(), "Explore scored reasoning branches and pruned dead ends in real time.")),
+                new("SpeculativeDecoding", "Draft vs. verifier parallel verification laser beam speculative decoding diagram.", static () => BuildIllustrationStage(new SpeculativeDecoding(), "Compare parallel draft verification against single-token autoregressive decoding.")),
             ],
             ["special-loaders"] =
             [
-                new("ArmingSwitch", "Guarded two-step safety arming switch for critical actions.", static () => new ArmingSwitch()),
-                new("BlackHole", "Gravitational vortex particle ingestion loader.", static () => new BlackHole()),
-                new("CelebrateButton", "Confetti-bursting milestone confirmation button.", static () => new CelebrateButton()),
-                new("ChargeSession", "EV/battery charging progress session readout with pulse.", static () => new ChargeSession()),
-                new("DotMatrixLoader", "Animated LED dot-matrix progress pattern loader.", static () => new DotMatrixLoader()),
-                new("FeedbackMorph", "Button morphing seamlessly into thumbs/rating feedback pill.", static () => new FeedbackMorph()),
-                new("MorphLoader", "Geometric shape-shifting spring loading indicator.", static () => new MorphLoader()),
-                new("PadlockToggle", "Animated shackle padlock lock/unlock security toggle.", static () => new PadlockToggle()),
-                new("SkeletonMorph", "Shimmer skeleton smoothly crossfading into loaded content.", static () => new SkeletonMorph()),
-                new("SlideToConfirm", "Swipe-across rail trigger preventing accidental confirmation.", static () => new SlideToConfirm()),
-                new("StretchRefresh", "Elastic pull-down stretch-to-refresh spring indicator.", static () => new StretchRefresh()),
+                new("BlackHole", "Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.", static () => BuildStudioStage(
+                    new BlackHole
+                    {
+                        Title = "Workspace Archive",
+                        Items =
+                        [
+                            new("m1", "Release 2.4 changelog", "Engineering · 4m ago", "Signed off for production rollout"),
+                            new("m2", "Q4 optical glass audit", "Design · 18m ago", "Specular rim contrast verified on dark & light"),
+                            new("m3", "Legacy CSS token cleanup", "Platform · 1h ago", "42 deprecated rules ready to archive"),
+                            new("m4", "Draft sprint retrospective", "Product · 3h ago", "Action items synced to Linear"),
+                            new("m5", "Unused feature flags", "Infra · Yesterday", "Safe to swallow after 14-day soak"),
+                        ],
+                    },
+                    "Select items below and click Swallow to watch Einstein lensing & logarithmic spiral ingestion — then Release to restore.",
+                    minHeightPx: 500)),
+                new("ArmingSwitch", "Guarded two-step safety arming switch for critical actions.", static () => BuildAmbientStage(new ArmingSwitch(), "Flip the guard latch before engaging the armed action.", minHeightPx: 240)),
+                new("CelebrateButton", "Confetti-bursting milestone confirmation button.", static () => BuildAmbientStage(new CelebrateButton(), "Click to launch particle confetti and confirm completion.", minHeightPx: 240)),
+                new("ChargeSession", "EV/battery charging progress session readout with pulse.", static () => BuildAmbientStage(new ChargeSession(), "Adjust the charge ceiling (80% / 90% / 100%) to watch live current pacing.", minHeightPx: 280)),
+                new("DotMatrixLoader", "Animated LED dot-matrix progress pattern loader.", static () => BuildAmbientStage(new DotMatrixLoader(), "Switch matrix patterns to inspect crisp zero-alloc LED wave sweeps.", minHeightPx: 240)),
+                new("FeedbackMorph", "Button morphing seamlessly into thumbs/rating feedback pill.", static () => BuildAmbientStage(new FeedbackMorph(), "Open Feedback, select a mood face, and submit to see the confirmation morph.", minHeightPx: 260)),
+                new("MorphLoader", "Geometric shape-shifting spring loading indicator.", static () => BuildAmbientStage(new MorphLoader(), "Smooth multi-shape morphing loader with spring timing.", minHeightPx: 240)),
+                new("PadlockToggle", "Animated shackle padlock lock/unlock security toggle.", static () => BuildAmbientStage(new PadlockToggle(), "Toggle the padlock to animate the metallic shackle spring.", minHeightPx: 240)),
+                new("SkeletonMorph", "Shimmer skeleton smoothly crossfading into loaded content.", static () => BuildAmbientStage(new SkeletonMorph(), "Toggle Loading/Loaded to inspect the shimmer wave and smooth content reveal.", minHeightPx: 260)),
+                new("SlideToConfirm", "Swipe-across rail trigger preventing accidental confirmation.", static () => BuildAmbientStage(new SlideToConfirm(), "Drag the handle all the way across the rail to confirm.", minHeightPx: 220)),
+                new("StretchRefresh", "Elastic pull-down stretch-to-refresh spring indicator.", static () => BuildAmbientStage(new StretchRefresh(), "Pull downward to stretch the elastic droplet and trigger refresh.", minHeightPx: 280)),
             ],
             ["special-playful"] =
             [
-                new("OrbitLogos", "Concentric rotating brand emblem rings.", static () => new OrbitLogos()),
-                new("PageCurl", "Interactive corner-peeling page curl preview card.", static () => new PageCurl()),
-                new("PrizeWheel", "Spinnable segmented reward wheel with pointer deceleration.", static () => new PrizeWheel()),
-                new("SpoilerDust", "Particle-masked spoiler reveal clearing on click.", static () => new SpoilerDust()),
-                new("StickerPeel", "Peelable glossy vinyl sticker with curl shadow.", static () => new StickerPeel()),
-                new("TicketTear", "Perforated event ticket that tears cleanly along its seam.", static () => new TicketTear()),
+                new("OrbitLogos", "Concentric rotating brand emblem rings with interactive detail card.", static () => BuildAmbientStage(new OrbitLogos(), "Hover the rings to pause orbit; click any orbiting emblem or filter by category.", minHeightPx: 340)),
+                new("PageCurl", "Interactive corner-peeling page curl preview card.", static () => BuildAmbientStage(new PageCurl(), "Drag the bottom-right corner to peel the sheet or use Previous/Next.", minHeightPx: 340)),
+                new("PrizeWheel", "Spinnable segmented reward wheel with pointer deceleration.", static () => BuildAmbientStage(new PrizeWheel(), "Press Spin to launch the weighted wheel with peg-deflected flapper physics.", minHeightPx: 340)),
+                new("SpoilerDust", "Particle-masked spoiler reveal clearing on click.", static () => BuildAmbientStage(new SpoilerDust(), "Click anywhere on the shimmering dust veil to scatter grains outward.", minHeightPx: 240)),
+                new("StickerPeel", "Peelable glossy vinyl sticker with curl shadow.", static () => BuildAmbientStage(new StickerPeel(), "Drag or hover to peel the glossy vinyl corner.", minHeightPx: 260)),
+                new("TicketTear", "Perforated event ticket that tears cleanly along its seam.", static () => BuildAmbientStage(new TicketTear(), "Drag the accent stub along the perforation or click Tear stub.", minHeightPx: 260)),
             ],
             ["special-surfaces"] =
             [
-                new("CardToArticle", "Summary card expanding smoothly into a full editorial article.", static () => new CardToArticle()),
-                new("ControlCenter", "Compact quick-settings tile grid inspired by OS control centers.", static () => new ControlCenter()),
-                new("HoloCard", "Pointer-tilting holographic foil collector card.", static () => new HoloCard()),
-                new("LinkUnfurl", "Rich URL preview unfurl card with metadata and favicon.", static () => new LinkUnfurl()),
-                new("SheetStack", "Layered depth-scaled stacked modal sheets.", static () => new SheetStack()),
-                new("WalletStack", "Interactive vertical stack of layered pass/payment cards.", static () => new WalletStack()),
+                new("HoloCard", "Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.", static () => BuildStudioStage(
+                    new HoloCard
+                    {
+                        BadgeText = "PATRON · 2026",
+                        FrontTitle = "Mira Okafor",
+                        FrontSubtitle = "Lumen Society · Night observer",
+                        SerialNumber = "PASS LX-0417-MO",
+                        BackTitle = "Clear skies",
+                        BackDetail = "Telescope bay 4, Fridays at dusk. Priority access to dark-sky sessions and observatory archives.",
+                    },
+                    "Glide the pointer across the 5:7 foil pass for 118° rainbow prism refraction & parallax glitter · click to flip.",
+                    minHeightPx: 460)),
+                new("CardToArticle", "Summary card expanding smoothly into a full editorial article.", static () => BuildAmbientStage(new CardToArticle(), "Click the card to expand into the full reading layout.", minHeightPx: 320)),
+                new("ControlCenter", "Compact quick-settings tile grid inspired by OS control centers.", static () => BuildAmbientStage(new ControlCenter(), "Toggle connectivity, focus, and display sliders.", minHeightPx: 320)),
+                new("LinkUnfurl", "Rich URL preview unfurl card with metadata and favicon.", static () => BuildAmbientStage(new LinkUnfurl(), "Hover or click to inspect structured rich link metadata.", minHeightPx: 260)),
+                new("SheetStack", "Layered depth-scaled stacked modal sheets.", static () => BuildAmbientStage(new SheetStack(), "Push or dismiss depth-scaled stacked sheets.", minHeightPx: 300)),
+                new("WalletStack", "Interactive vertical stack of layered pass/payment cards.", static () => BuildAmbientStage(new WalletStack(), "Select any layered pass in the stack to bring it forward.", minHeightPx: 320)),
             ],
             ["special-type"] =
             [
-                new("CodeMagicMove", "Keynote-style Magic Move token diff animator for code slides.", static () => new CodeMagicMove()),
-                new("KeycapKeyboard", "Interactive 3D mechanical keycap row highlighting pressed keys.", static () => new KeycapKeyboard()),
-                new("SandText", "Particle-dispersing kinetic sand typography canvas.", static () => new SandText()),
-                new("TypewriterTerminal", "Scripted streaming typewriter CLI playback block.", static () => new TypewriterTerminal()),
+                new("CodeMagicMove", "Keynote-style Magic Move token diff animator for code slides.", static () => BuildAmbientStage(new CodeMagicMove(), "Step through code revisions to watch tokens smoothly morph.", minHeightPx: 300)),
+                new("KeycapKeyboard", "Interactive 3D mechanical keycap row highlighting pressed keys.", static () => BuildAmbientStage(new KeycapKeyboard(), "Press keys on screen or your keyboard for tactile travel feedback.", minHeightPx: 260)),
+                new("SandText", "Particle-dispersing kinetic sand typography canvas.", static () => BuildAmbientStage(new SandText(), "Sweep the pointer across the letters to brush grains, or click Dissolve.", minHeightPx: 260)),
+                new("TypewriterTerminal", "Scripted streaming typewriter CLI playback block.", static () => BuildAmbientStage(new TypewriterTerminal(), "Replay scripted terminal streaming with cursor cadence.", minHeightPx: 280)),
             ],
             ["special-controls"] =
             [
-                new("UndoToast", "Actionable countdown undo toast bar with progress sweep.", static () => new UndoToast()),
-                new("TocProgress", "Scroll-linked reading progress table-of-contents pill.", static () => new TocProgress()),
-                new("ConfirmPopover", "Compact anchored destructive confirmation popover.", static () => new ConfirmPopover()),
-                new("WindowRange", "Sliding time-window range selector with handles.", static () => new WindowRange()),
+                new("UndoToast", "Actionable countdown undo toast bar with vector ring sweep.", static () => BuildAmbientStage(new UndoToast(), "Hover to pause the countdown ring, click Undo, or trigger a fresh toast.", minHeightPx: 220)),
+                new("TocProgress", "Scroll-linked reading progress table-of-contents rail.", static () => BuildAmbientStage(new TocProgress(), "Jump between headings to glide the spring-driven progress spine.", minHeightPx: 280)),
+                new("ConfirmPopover", "Compact anchored destructive confirmation popover.", static () => BuildAmbientStage(new ConfirmPopover(), "Trigger the anchored confirmation step before committing.", minHeightPx: 240)),
+                new("WindowRange", "Sliding time-window range selector with live area chart.", static () => BuildAmbientStage(new WindowRange(), "Drag either edge to resize the window or drag inside to pan.", minHeightPx: 280)),
             ],
         };
 
@@ -231,6 +271,169 @@ public static partial class ComponentDemoRegistry
                     IsHero: true),
             ],
             apiProps);
+    }
+
+    private static Node BuildGlassBackdropStage(Node content, string hint)
+    {
+        return new Div
+        {
+            Class = "relative flex w-full flex-col items-center justify-center gap-5 overflow-hidden rounded-[16px] p-8",
+            Style = "min-height: 360px; background: linear-gradient(135deg, #162244 0%, #174c6e 38%, #3c296b 72%, #85355a 100%);",
+            Children =
+            [
+                new Div
+                {
+                    Class = "pointer-events-none absolute rounded-full",
+                    Style = "left: -36px; top: -44px; width: 220px; height: 220px; background: radial-gradient(circle, rgba(56,189,248,0.68) 0%, rgba(56,189,248,0) 70%);",
+                },
+                new Div
+                {
+                    Class = "pointer-events-none absolute rounded-full",
+                    Style = "right: -28px; top: 18px; width: 240px; height: 240px; background: radial-gradient(circle, rgba(251,146,60,0.62) 0%, rgba(251,146,60,0) 70%);",
+                },
+                new Div
+                {
+                    Class = "pointer-events-none absolute rounded-full",
+                    Style = "left: 34%; bottom: -68px; width: 260px; height: 260px; background: radial-gradient(circle, rgba(167,139,250,0.58) 0%, rgba(167,139,250,0) 72%);",
+                },
+                new Div
+                {
+                    Class = "pointer-events-none absolute inset-x-6 top-5 flex items-baseline justify-between select-none",
+                    Style = "opacity: 0.24; color: #ffffff;",
+                    Children =
+                    [
+                        new UIText("TIDEWATER") { Class = "text-3xl font-bold tracking-[0.28em]" },
+                        new UIText("OPTICAL · 09") { Class = "font-mono text-xs tracking-[0.2em]" },
+                    ],
+                },
+                new Div
+                {
+                    Class = "relative z-10 flex w-full items-center justify-center py-4",
+                    Children = [content],
+                },
+                new UIText(hint)
+                {
+                    Class = "relative z-10 rounded-full px-3 py-1 text-[11px] text-center",
+                    Style = "background: rgba(15, 23, 42, 0.36); color: rgba(255, 255, 255, 0.86); border: 1px solid rgba(255,255,255,0.16);",
+                },
+            ],
+        };
+    }
+
+    private static Node BuildStudioStage(Node content, string hint, int minHeightPx)
+    {
+        return new Div
+        {
+            Class = "relative flex w-full flex-col items-center justify-center gap-4 overflow-hidden rounded-[16px] border border-border-subtle p-6",
+            Style = FormattableString.Invariant($"min-height: {minHeightPx}px; background: radial-gradient(circle at 50% 24%, rgba(99, 102, 241, 0.14) 0%, rgba(15, 23, 42, 0.04) 55%, transparent 100%);"),
+            Children =
+            [
+                new Div
+                {
+                    Class = "relative z-10 flex w-full items-center justify-center",
+                    Children = [content],
+                },
+                new UIText(hint)
+                {
+                    Class = "text-center text-[11px] text-muted",
+                },
+            ],
+        };
+    }
+
+    private static Node BuildDockStage(Node content)
+    {
+        return new Div
+        {
+            Class = "relative flex w-full flex-col items-center justify-end gap-5 overflow-hidden rounded-[16px] p-6 pt-16",
+            Style = "min-height: 256px; background: linear-gradient(160deg, rgba(30,41,59,0.92) 0%, rgba(49,46,129,0.88) 52%, rgba(15,118,110,0.84) 100%);",
+            Children =
+            [
+                new Div
+                {
+                    Class = "pointer-events-none absolute rounded-full",
+                    Style = "left: 18%; top: -40px; width: 220px; height: 220px; background: radial-gradient(circle, rgba(96,165,250,0.34) 0%, rgba(96,165,250,0) 70%);",
+                },
+                new Div
+                {
+                    Class = "pointer-events-none absolute rounded-full",
+                    Style = "right: 14%; top: 10px; width: 190px; height: 190px; background: radial-gradient(circle, rgba(244,114,182,0.28) 0%, rgba(244,114,182,0) 70%);",
+                },
+                new Div
+                {
+                    Class = "relative z-10 flex w-full items-end justify-center",
+                    Children = [content],
+                },
+                new UIText("Glide pointer across icons for smooth cosine-bell magnification · click any app to launch-bounce.")
+                {
+                    Class = "relative z-10 rounded-full px-3 py-1 text-[11px] text-center",
+                    Style = "background: rgba(15, 23, 42, 0.36); color: rgba(255, 255, 255, 0.84); border: 1px solid rgba(255,255,255,0.14);",
+                },
+            ],
+        };
+    }
+
+    private static Node BuildPlaygroundStage(Node content, string hint, int minHeightPx)
+    {
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center justify-center gap-3 p-2",
+            Style = FormattableString.Invariant($"min-height: {minHeightPx}px;"),
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex w-full items-center justify-center",
+                    Children = [content],
+                },
+                new UIText(hint)
+                {
+                    Class = "text-center text-[11px] text-muted",
+                },
+            ],
+        };
+    }
+
+    private static Node BuildIllustrationStage(Node content, string hint)
+    {
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center justify-center gap-3 p-3",
+            Style = "min-height: 340px;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex w-full items-center justify-center",
+                    Children = [content],
+                },
+                new UIText(hint)
+                {
+                    Class = "text-center text-[11px] text-muted",
+                },
+            ],
+        };
+    }
+
+    private static Node BuildAmbientStage(Node content, string hint, int minHeightPx)
+    {
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center justify-center gap-3 p-2",
+            Style = FormattableString.Invariant($"min-height: {minHeightPx}px;"),
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex w-full items-center justify-center",
+                    Children = [content],
+                },
+                new UIText(hint)
+                {
+                    Class = "text-center text-[11px] text-muted",
+                },
+            ],
+        };
     }
 }
 

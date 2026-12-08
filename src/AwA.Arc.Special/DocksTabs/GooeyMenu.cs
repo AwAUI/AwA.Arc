@@ -54,8 +54,8 @@ public sealed partial class GooeyMenu : Component
 
     private readonly State<bool> _isOpen = new(false);
     private readonly State<int> _hoveredIndex = new(-1);
-    private readonly State<double> _openProgress = new(0.0);
     private readonly State<string?> _lastInvoked = new((string?)null);
+    private readonly Ref<Element> _liquidRef = new();
 
     private double _progVal;
     private double _progVel;
@@ -85,110 +85,93 @@ public sealed partial class GooeyMenu : Component
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         bool open = _isOpen.Value;
         int hovered = _hoveredIndex.Value;
-        double progress = Math.Clamp(_openProgress.Value, 0.0, 1.15);
         string? lastInvoked = _lastInvoked.Value;
-        var tokens = ArcThemeManager.Tokens;
 
-        float tSize = Math.Clamp(TriggerSize, 40f, 72f);
-        float bSize = tSize * 0.82f;
-        float gap = Math.Clamp(Gap, 8f, 28f);
-        float step = (tSize + bSize) * 0.5f + gap;
-        float span = tSize + items.Count * (bSize + gap) + 28f;
-        bool horizontal = Direction is GooeyMenuDirection.Left or GooeyMenuDirection.Right;
-        float stageW = horizontal ? span : MathF.Max(tSize + 150f, 210f);
-        float stageH = horizontal ? tSize + 52f : span;
+        var (tSize, bSize, _, step, horizontal, stageW, stageH, triggerCenter) = ComputeStageMetrics(items.Count);
 
-        Point triggerCenter = Direction switch
+        var liquidCanvas = new DrawingSurface(PaintLiquidSurface)
         {
-            GooeyMenuDirection.Right => new Point(16f + tSize * 0.5f, stageH * 0.5f + 10f),
-            GooeyMenuDirection.Left => new Point(stageW - 16f - tSize * 0.5f, stageH * 0.5f + 10f),
-            GooeyMenuDirection.Down => new Point(LabelSide == GooeyMenuLabelSide.Start ? stageW - 16f - tSize * 0.5f : 16f + tSize * 0.5f, 16f + tSize * 0.5f),
-            _ => new Point(LabelSide == GooeyMenuLabelSide.Start ? stageW - 16f - tSize * 0.5f : 16f + tSize * 0.5f, stageH - 16f - tSize * 0.5f),
-        };
-
-        var centers = new Point[items.Count];
-        var radii = new float[items.Count];
-        for (int i = 0; i < items.Count; i++)
-        {
-            double stagger = Math.Clamp((progress - i * 0.06) / (1.0 - i * 0.04), 0.0, 1.18);
-            float dist = (float)((i + 1) * step * stagger);
-            centers[i] = Direction switch
-            {
-                GooeyMenuDirection.Right => new Point(triggerCenter.X + dist, triggerCenter.Y),
-                GooeyMenuDirection.Left => new Point(triggerCenter.X - dist, triggerCenter.Y),
-                GooeyMenuDirection.Down => new Point(triggerCenter.X, triggerCenter.Y + dist),
-                _ => new Point(triggerCenter.X, triggerCenter.Y - dist),
-            };
-            float swell = hovered == i && open ? 1.1f : 1f;
-            radii[i] = (bSize * 0.5f) * (float)Math.Clamp(stagger * 1.15, 0.25, 1.0) * swell;
-        }
-
-        Color liquidFill = tokens.Foreground;
-        Color dangerFill = tokens.Danger;
-        var liquidCanvas = new PaintSurface((dc, _) => PaintLiquid(dc, triggerCenter, tSize * 0.5f, centers, radii, items, liquidFill, dangerFill, gap, progress))
-        {
+            Ref = _liquidRef,
             Width = stageW,
             Height = stageH,
             Class = "block pointer-events-none",
+            Style = FormattableString.Invariant($"width: {stageW:0.##}px; height: {stageH:0.##}px;"),
         };
         liquidCanvas.Attributes["data-slot"] = "arc-gooey-menu-surface";
 
         var layerChildren = new NodeList(items.Count + 4);
         layerChildren.Add(liquidCanvas);
 
-        for (int i = 0; i < items.Count; i++)
+        if (open)
         {
-            int idx = i;
-            var item = items[i];
-            float r = radii[i];
-            double vis = Math.Clamp((progress - i * 0.08) * 1.6, 0.0, 1.0);
-            if (vis <= 0.05) continue;
-
-            string posStyle = FormattableString.Invariant(
-                $"left: {centers[i].X - r:0.##}px; top: {centers[i].Y - r:0.##}px; width: {r * 2f:0.##}px; height: {r * 2f:0.##}px; opacity: {vis:0.##};");
-
-            var bubbleBtn = new UIButton
+            for (int i = 0; i < items.Count; i++)
             {
-                Style = posStyle,
-                Disabled = !item.IsEnabled,
-                Class = ArcSpecialParts.Cn(
-                    "absolute flex items-center justify-center rounded-pill text-background cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    !item.IsEnabled ? "opacity-45 cursor-not-allowed" : null),
-                OnPointerEnter = _ => _hoveredIndex.Value = idx,
-                OnPointerLeave = _ =>
+                int idx = i;
+                var item = items[i];
+                float dist = (i + 1) * step;
+                Point center = Direction switch
                 {
-                    if (_hoveredIndex.Peek() == idx) _hoveredIndex.Value = -1;
-                },
-                OnClick = _ => InvokeItem(item, idx),
-                Children = [ArcSpecialParts.Glyph(item.Glyph ?? ArcIcons.Sparkles, "size-4 pointer-events-none")],
-            };
-            bubbleBtn.Attributes["type"] = "button";
-            bubbleBtn.Attributes["aria-label"] = item.Label;
-            bubbleBtn.Attributes["data-slot"] = "arc-gooey-menu-item";
-            layerChildren.Add(bubbleBtn);
-
-            if ((hovered == i || (!horizontal && progress > 0.75)) && vis > 0.6)
-            {
-                float lx = horizontal
-                    ? Math.Clamp(centers[i].X - 48f, 4f, stageW - 104f)
-                    : (LabelSide == GooeyMenuLabelSide.Start ? centers[i].X - r - 118f : centers[i].X + r + 10f);
-                float ly = horizontal ? MathF.Max(2f, centers[i].Y - r - 28f) : centers[i].Y - 12f;
-
-                var labelChildren = new NodeList(2);
-                labelChildren.Add(new UIText(item.Label) { Class = "text-[11px] font-medium text-foreground whitespace-nowrap" });
-                if (!string.IsNullOrEmpty(item.Shortcut))
-                {
-                    labelChildren.Add(new UIText(item.Shortcut) { Class = "text-[10px] text-muted font-mono" });
-                }
-
-                var pill = new Div
-                {
-                    Style = FormattableString.Invariant($"left: {lx:0.##}px; top: {ly:0.##}px;"),
-                    Class = "absolute inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-raised px-2.5 py-0.5 shadow-resting pointer-events-none",
-                    Children = labelChildren,
+                    GooeyMenuDirection.Right => new Point(triggerCenter.X + dist, triggerCenter.Y),
+                    GooeyMenuDirection.Left => new Point(triggerCenter.X - dist, triggerCenter.Y),
+                    GooeyMenuDirection.Down => new Point(triggerCenter.X, triggerCenter.Y + dist),
+                    _ => new Point(triggerCenter.X, triggerCenter.Y - dist),
                 };
-                pill.Attributes["data-slot"] = "arc-gooey-menu-label";
-                layerChildren.Add(pill);
+                float r = (bSize * 0.5f) * (hovered == i ? 1.1f : 1f);
+
+                string posStyle = FormattableString.Invariant(
+                    $"left: {center.X - r:0.##}px; top: {center.Y - r:0.##}px; width: {r * 2f:0.##}px; height: {r * 2f:0.##}px;");
+
+                var bubbleBtn = new UIButton
+                {
+                    Style = posStyle,
+                    Disabled = !item.IsEnabled,
+                    Class = ArcSpecialParts.Cn(
+                        "absolute flex items-center justify-center rounded-pill text-background cursor-pointer outline-none transition-transform focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        !item.IsEnabled ? "opacity-45 cursor-not-allowed" : null),
+                    OnPointerEnter = _ =>
+                    {
+                        _hoveredIndex.Value = idx;
+                        InvalidateLiquid();
+                    },
+                    OnPointerLeave = _ =>
+                    {
+                        if (_hoveredIndex.Peek() == idx)
+                        {
+                            _hoveredIndex.Value = -1;
+                            InvalidateLiquid();
+                        }
+                    },
+                    OnClick = _ => InvokeItem(item, idx),
+                    Children = [ArcSpecialParts.Glyph(item.Glyph ?? ArcIcons.Sparkles, "size-4 pointer-events-none")],
+                };
+                bubbleBtn.Attributes["type"] = "button";
+                bubbleBtn.Attributes["aria-label"] = item.Label;
+                bubbleBtn.Attributes["data-slot"] = "arc-gooey-menu-item";
+                layerChildren.Add(bubbleBtn);
+
+                if (hovered == i || !horizontal)
+                {
+                    float lx = horizontal
+                        ? Math.Clamp(center.X - 48f, 4f, stageW - 104f)
+                        : (LabelSide == GooeyMenuLabelSide.Start ? center.X - r - 118f : center.X + r + 10f);
+                    float ly = horizontal ? MathF.Max(2f, center.Y - r - 28f) : center.Y - 12f;
+
+                    var labelChildren = new NodeList(2);
+                    labelChildren.Add(new UIText(item.Label) { Class = "text-[11px] font-medium text-foreground whitespace-nowrap" });
+                    if (!string.IsNullOrEmpty(item.Shortcut))
+                    {
+                        labelChildren.Add(new UIText(item.Shortcut) { Class = "text-[10px] text-muted font-mono" });
+                    }
+
+                    var pill = new Div
+                    {
+                        Style = FormattableString.Invariant($"left: {lx:0.##}px; top: {ly:0.##}px;"),
+                        Class = "absolute inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-raised px-2.5 py-0.5 shadow-resting pointer-events-none",
+                        Children = labelChildren,
+                    };
+                    pill.Attributes["data-slot"] = "arc-gooey-menu-label";
+                    layerChildren.Add(pill);
+                }
             }
         }
 
@@ -281,16 +264,39 @@ public sealed partial class GooeyMenu : Component
         }
     }
 
+    private void InvalidateLiquid() => (_liquidRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private (float TSize, float BSize, float GapVal, float Step, bool Horizontal, float StageW, float StageH, Point TriggerCenter) ComputeStageMetrics(int count)
+    {
+        float tSize = Math.Clamp(TriggerSize, 40f, 72f);
+        float bSize = tSize * 0.82f;
+        float gap = Math.Clamp(Gap, 8f, 28f);
+        float step = (tSize + bSize) * 0.5f + gap;
+        float span = tSize + count * (bSize + gap) + 28f;
+        bool horizontal = Direction is GooeyMenuDirection.Left or GooeyMenuDirection.Right;
+        float stageW = horizontal ? span : MathF.Max(tSize + 150f, 210f);
+        float stageH = horizontal ? tSize + 52f : span;
+
+        Point triggerCenter = Direction switch
+        {
+            GooeyMenuDirection.Right => new Point(16f + tSize * 0.5f, stageH * 0.5f + 10f),
+            GooeyMenuDirection.Left => new Point(stageW - 16f - tSize * 0.5f, stageH * 0.5f + 10f),
+            GooeyMenuDirection.Down => new Point(LabelSide == GooeyMenuLabelSide.Start ? stageW - 16f - tSize * 0.5f : 16f + tSize * 0.5f, 16f + tSize * 0.5f),
+            _ => new Point(LabelSide == GooeyMenuLabelSide.Start ? stageW - 16f - tSize * 0.5f : 16f + tSize * 0.5f, stageH - 16f - tSize * 0.5f),
+        };
+        return (tSize, bSize, gap, step, horizontal, stageW, stageH, triggerCenter);
+    }
+
     private void StartSpring(double target)
     {
         _progTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _progVal = target;
             _progVel = 0;
-            _openProgress.Value = target;
+            InvalidateLiquid();
             return;
         }
         ScheduleTick();
@@ -301,10 +307,39 @@ public sealed partial class GooeyMenu : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _progVal, ref _progVel, _progTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _openProgress.Value = _progVal;
+            InvalidateLiquid();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintLiquidSurface(DrawingSurfacePaintContext ctx)
+    {
+        var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
+        var tokens = ArcThemeManager.Tokens;
+        bool open = _isOpen.Peek();
+        int hovered = _hoveredIndex.Peek();
+        double progress = Math.Clamp(_progVal, 0.0, 1.15);
+
+        var (tSize, bSize, gap, step, _, _, _, triggerCenter) = ComputeStageMetrics(items.Count);
+        var centers = new Point[items.Count];
+        var radii = new float[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            double stagger = Math.Clamp((progress - i * 0.06) / (1.0 - i * 0.04), 0.0, 1.18);
+            float dist = (float)((i + 1) * step * stagger);
+            centers[i] = Direction switch
+            {
+                GooeyMenuDirection.Right => new Point(triggerCenter.X + dist, triggerCenter.Y),
+                GooeyMenuDirection.Left => new Point(triggerCenter.X - dist, triggerCenter.Y),
+                GooeyMenuDirection.Down => new Point(triggerCenter.X, triggerCenter.Y + dist),
+                _ => new Point(triggerCenter.X, triggerCenter.Y - dist),
+            };
+            float swell = hovered == i && open ? 1.1f : 1f;
+            radii[i] = (bSize * 0.5f) * (float)Math.Clamp(stagger * 1.15, 0.25, 1.0) * swell;
+        }
+
+        PaintLiquid(ctx.DrawingContext, triggerCenter, tSize * 0.5f, centers, radii, items, tokens.Foreground, tokens.Danger, gap, progress);
     }
 
     private static void PaintLiquid(

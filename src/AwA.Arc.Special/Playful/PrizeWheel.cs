@@ -45,7 +45,7 @@ public sealed partial class PrizeWheel : Component
     private readonly State<bool> _spinning = new(false);
     private readonly State<int> _resultIndex = new(-1);
     private readonly State<bool> _copied = new(false);
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _wheelRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -148,6 +148,8 @@ public sealed partial class PrizeWheel : Component
         EnsureTimer();
     }
 
+    private void InvalidateWheel() => (_wheelRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
@@ -167,7 +169,6 @@ public sealed partial class PrizeWheel : Component
 
             _elapsedSec += dt;
             double u = Math.Clamp(_elapsedSec / _durationSec, 0.0, 1.0);
-            // Quintic ease-out for long tactile settle
             double eased = 1.0 - Math.Pow(1.0 - u, 4.2);
             _angleRad = _startAngleRad + (_targetAngleRad - _startAngleRad) * eased;
 
@@ -180,7 +181,7 @@ public sealed partial class PrizeWheel : Component
             }
             _flapperKick *= Math.Exp(-14.0 * dt);
 
-            _tick.Value = _tick.Peek() + 1;
+            InvalidateWheel();
 
             if (u >= 1.0)
             {
@@ -192,6 +193,7 @@ public sealed partial class PrizeWheel : Component
                     _resultIndex.Value = _pendingWinner;
                     OnSpinCompleted?.Invoke(_pendingWinner, segs[_pendingWinner]);
                 }
+                InvalidateWheel();
                 return;
             }
             ScheduleNext();
@@ -207,67 +209,20 @@ public sealed partial class PrizeWheel : Component
         bool spinning = _spinning.Value;
         int resIdx = _resultIndex.Value;
         bool copied = _copied.Value;
-        _ = _tick.Value;
 
-        var spans = ComputeSliceSpans(segs, SizesByWeight);
         double totalWeight = 0.0;
         for (int i = 0; i < segs.Count; i++) totalWeight += Math.Max(0.1, segs[i].Weight);
 
         const float wheelSize = 248f;
         const float cx = wheelSize * 0.5f;
         const float cy = wheelSize * 0.5f + 6f;
-        const float radius = 104f;
 
-        var wheelCanvas = new PaintSurface((dc, _) =>
+        var wheelCanvas = new DrawingSurface(PaintWheel)
         {
-            // Outer rim halo
-            ArcSpecialParts.DrawCircle(dc, cx, cy, radius + 6f, tokens.SurfaceMuted);
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, radius + 6f, tokens.Border, s_rimStroke);
-
-            for (int i = 0; i < segs.Count; i++)
-            {
-                double a0 = _angleRad + spans[i].Start;
-                double sweep = spans[i].Sweep;
-                var col = ArcSpecialParts.SeriesColor(tokens, i, segs[i].Color);
-                bool isWon = !spinning && i == resIdx;
-                var sliceCol = isWon ? col : ArcSpecialParts.WithAlpha(col, tokens.IsDark ? 0.82f : 0.88f);
-
-                var pb = new PathBuilder();
-                pb.MoveTo(cx, cy);
-                int steps = Math.Max(6, (int)Math.Ceiling(sweep / (Math.PI * 2.0) * 48));
-                for (int s = 0; s <= steps; s++)
-                {
-                    double a = a0 + sweep * (s / (double)steps);
-                    pb.LineTo(cx + (float)Math.Cos(a) * radius, cy + (float)Math.Sin(a) * radius);
-                }
-                pb.Close();
-                dc.FillPath(pb.ToPath(), sliceCol);
-                dc.StrokePath(pb.ToPath(), tokens.Surface, s_dividerStroke);
-
-                // Rim peg at slice boundary
-                float px = cx + (float)Math.Cos(a0) * (radius - 4f);
-                float py = cy + (float)Math.Sin(a0) * (radius - 4f);
-                ArcSpecialParts.DrawCircle(dc, px, py, 3f, tokens.SurfaceRaised);
-                ArcSpecialParts.StrokeCircle(dc, px, py, 3f, tokens.BorderStrong, s_dividerStroke);
-            }
-
-            // Inner hub disc
-            ArcSpecialParts.DrawCircle(dc, cx, cy, 26f, tokens.SurfaceRaised);
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, 26f, tokens.BorderStrong, s_rimStroke);
-
-            // Top flexible pointer flapper
-            float bend = (float)(_flapperKick * 8.0);
-            var ptr = new PathBuilder();
-            ptr.MoveTo(cx - 8f, 4f);
-            ptr.LineTo(cx + 8f, 4f);
-            ptr.LineTo(cx - bend, 28f);
-            ptr.Close();
-            dc.FillPath(ptr.ToPath(), tokens.Foreground);
-            dc.StrokePath(ptr.ToPath(), tokens.Surface, s_flapperStroke);
-        })
-        {
+            Ref = _wheelRef,
             Width = wheelSize,
             Height = wheelSize + 12f,
+            Style = FormattableString.Invariant($"width: {wheelSize:0}px; height: {wheelSize + 12f:0}px;"),
         };
 
         var hubBtn = new UIButton
@@ -395,6 +350,62 @@ public sealed partial class PrizeWheel : Component
             "flex w-full flex-wrap items-center gap-6 rounded-surface border border-border bg-surface p-5 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintWheel(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.Tokens;
+        var segs = Segments is { Count: > 0 } ? Segments : s_defaultSegments;
+        bool spinning = _spinning.Peek();
+        int resIdx = _resultIndex.Peek();
+        var spans = ComputeSliceSpans(segs, SizesByWeight);
+
+        const float wheelSize = 248f;
+        const float cx = wheelSize * 0.5f;
+        const float cy = wheelSize * 0.5f + 6f;
+        const float radius = 104f;
+
+        ArcSpecialParts.DrawCircle(dc, cx, cy, radius + 6f, tokens.SurfaceMuted);
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, radius + 6f, tokens.Border, s_rimStroke);
+
+        for (int i = 0; i < segs.Count; i++)
+        {
+            double a0 = _angleRad + spans[i].Start;
+            double sweep = spans[i].Sweep;
+            var col = ArcSpecialParts.SeriesColor(tokens, i, segs[i].Color);
+            bool isWon = !spinning && i == resIdx;
+            var sliceCol = isWon ? col : ArcSpecialParts.WithAlpha(col, tokens.IsDark ? 0.82f : 0.88f);
+
+            var pb = new PathBuilder();
+            pb.MoveTo(cx, cy);
+            int steps = Math.Max(6, (int)Math.Ceiling(sweep / (Math.PI * 2.0) * 48));
+            for (int s = 0; s <= steps; s++)
+            {
+                double a = a0 + sweep * (s / (double)steps);
+                pb.LineTo(cx + (float)Math.Cos(a) * radius, cy + (float)Math.Sin(a) * radius);
+            }
+            pb.Close();
+            dc.FillPath(pb.ToPath(), sliceCol);
+            dc.StrokePath(pb.ToPath(), tokens.Surface, s_dividerStroke);
+
+            float px = cx + (float)Math.Cos(a0) * (radius - 4f);
+            float py = cy + (float)Math.Sin(a0) * (radius - 4f);
+            ArcSpecialParts.DrawCircle(dc, px, py, 3f, tokens.SurfaceRaised);
+            ArcSpecialParts.StrokeCircle(dc, px, py, 3f, tokens.BorderStrong, s_dividerStroke);
+        }
+
+        ArcSpecialParts.DrawCircle(dc, cx, cy, 26f, tokens.SurfaceRaised);
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, 26f, tokens.BorderStrong, s_rimStroke);
+
+        float bend = (float)(_flapperKick * 8.0);
+        var ptr = new PathBuilder();
+        ptr.MoveTo(cx - 8f, 4f);
+        ptr.LineTo(cx + 8f, 4f);
+        ptr.LineTo(cx - bend, 28f);
+        ptr.Close();
+        dc.FillPath(ptr.ToPath(), tokens.Foreground);
+        dc.StrokePath(ptr.ToPath(), tokens.Surface, s_flapperStroke);
     }
 
     private static (double Start, double Sweep)[] ComputeSliceSpans(IReadOnlyList<PrizeWheelSegment> segs, bool byWeight)

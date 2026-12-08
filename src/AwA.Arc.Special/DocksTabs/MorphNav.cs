@@ -114,7 +114,8 @@ public sealed partial class MorphNav : Component
     private readonly State<string?> _current = new((string?)null);
     private readonly State<bool> _searchOpen = new(false);
     private readonly State<string> _query = new("");
-    private readonly State<double> _panelOpen = new(0.0);
+    private readonly Ref<Element> _artRef = new();
+    private Color? _activeStoryAccent;
 
     private double _panelVal;
     private double _panelVel;
@@ -149,8 +150,6 @@ public sealed partial class MorphNav : Component
         string? activeCurrent = Current ?? _current.Value ?? (items.Count > 0 ? items[0].Value : null);
         bool searchOpen = _searchOpen.Value;
         string query = _query.Value;
-        double progress = Math.Clamp(_panelOpen.Value, 0.0, 1.0);
-        var tokens = ArcThemeManager.Tokens;
 
         MorphNavItem? openItem = null;
         if (!searchOpen && !string.IsNullOrEmpty(openVal))
@@ -176,7 +175,7 @@ public sealed partial class MorphNav : Component
         }
         else if (openItem is not null)
         {
-            shellChildren.Add(BuildPanel(openItem, tokens, progress));
+            shellChildren.Add(BuildPanel(openItem));
         }
 
         var surface = new Div
@@ -301,7 +300,7 @@ public sealed partial class MorphNav : Component
         };
     }
 
-    private Node BuildPanel(MorphNavItem item, ArcDesignTokens tokens, double progress)
+    private Node BuildPanel(MorphNavItem item)
     {
         var linkGrid = new Div
         {
@@ -340,12 +339,14 @@ public sealed partial class MorphNav : Component
 
         if (item.Feature is { } story)
         {
-            Color accent = story.AccentColor ?? tokens.Accent;
-            var art = new PaintSurface((dc, rect) => PaintStoryArt(dc, rect, accent, tokens, progress))
+            _activeStoryAccent = story.AccentColor;
+            var art = new DrawingSurface(PaintStoryArtSurface)
             {
+                Ref = _artRef,
                 Width = 188f,
                 Height = 84f,
                 Class = "block w-full rounded-control overflow-hidden",
+                Style = "height: 84px;",
             };
             var card = new UIButton
             {
@@ -496,16 +497,18 @@ public sealed partial class MorphNav : Component
         }
     }
 
+    private void InvalidateArt() => (_artRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartPanelSpring(double target)
     {
         _panelTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _panelVal = target;
             _panelVel = 0;
-            _panelOpen.Value = target;
+            InvalidateArt();
             return;
         }
         ScheduleTick();
@@ -516,10 +519,16 @@ public sealed partial class MorphNav : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _panelVal, ref _panelVel, _panelTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _panelOpen.Value = _panelVal;
+            InvalidateArt();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintStoryArtSurface(DrawingSurfacePaintContext ctx)
+    {
+        var tokens = ArcThemeManager.Tokens;
+        PaintStoryArt(ctx.DrawingContext, ctx.ContentBox, _activeStoryAccent ?? tokens.Accent, tokens, Math.Clamp(_panelVal, 0.0, 1.0));
     }
 
     private static void PaintStoryArt(DrawingContext dc, Rect rect, Color accent, ArcDesignTokens tokens, double progress)

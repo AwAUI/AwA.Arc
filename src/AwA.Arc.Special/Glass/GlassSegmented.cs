@@ -22,7 +22,7 @@ public sealed class GlassSegment
 
 /// <summary>
 /// Frosted glass segmented control: a brighter specular glass lens glides and stretches on a spring
-/// between options, swells on press, and supports pointer-drag scrubbing and keyboard navigation.
+/// between options, swells on press, and renders with zero DOM rebuilds during spring &amp; hover updates.
 /// </summary>
 public sealed partial class GlassSegmented : Component
 {
@@ -35,14 +35,19 @@ public sealed partial class GlassSegmented : Component
     ];
 
     private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int> _selectedIndex = new(1);
-    private readonly State<double> _lensPos = new(1.0);
-    private readonly State<double> _lensStretch = new(0.0);
-    private readonly State<bool> _pressed = new(false);
 
     private double _posVal = 1.0;
     private double _posVel;
     private double _posTarget = 1.0;
+    private double _stretch;
+    private bool _pressed;
+    private double _sheenX = 0.5;
+    private double _sheenY = 0.3;
+    private double _sheenAlpha;
+    private double _sheenAlphaTarget;
+    private int _segCount = 4;
     private bool _dragging;
     private long _dragPointerId = -1;
     private IDisposable? _animTimer;
@@ -63,19 +68,23 @@ public sealed partial class GlassSegmented : Component
     protected override Node Build()
     {
         var segments = Segments is { Count: > 0 } custom ? custom : s_defaultSegments;
+        _segCount = segments.Count;
         int selected = Math.Clamp(SelectedIndex ?? _selectedIndex.Value, 0, segments.Count - 1);
-        double lensPos = Math.Clamp(_lensPos.Value, 0.0, Math.Max(0, segments.Count - 1));
-        double stretch = _lensStretch.Value;
-        bool pressed = _pressed.Value;
-        var tokens = ArcThemeManager.Tokens;
+        if (SelectedIndex.HasValue && Math.Abs(_posTarget - selected) > 0.01 && !_dragging)
+        {
+            _posTarget = selected;
+            _posVal = selected;
+        }
 
         const float segW = 86f;
         const float trackPad = 4f;
         const float trackH = 42f;
         float trackW = segments.Count * segW + trackPad * 2f;
 
-        var surface = new PaintSurface((dc, rect) => PaintGlassTrackAndLens(dc, rect, segments.Count, lensPos, stretch, pressed, trackPad, tokens))
+        var surface = new DrawingSurface(ctx =>
+            PaintGlassTrackAndLens(ctx.DrawingContext, ctx.ContentBox, _segCount, _posVal, _stretch, _pressed, trackPad, new Point((float)_sheenX, (float)_sheenY), (float)_sheenAlpha, ArcThemeManager.Tokens))
         {
+            Ref = _surfaceRef,
             Width = trackW,
             Height = trackH,
             Class = "absolute inset-0 block pointer-events-none",
@@ -118,10 +127,12 @@ public sealed partial class GlassSegmented : Component
             Role = Role.Group,
             TabIndex = 0,
             Style = FormattableString.Invariant($"width: {trackW:0.##}px; height: {trackH:0.##}px; padding: {trackPad:0.##}px;"),
+            OnPointerEnter = e => { _sheenAlphaTarget = 1.0; UpdateSheen(e); EnsureAnim(); },
             OnPointerDown = e => BeginDrag(e, segments),
-            OnPointerMove = e => MoveDrag(e, segments),
+            OnPointerMove = e => { UpdateSheen(e); MoveDrag(e, segments); },
             OnPointerUp = e => EndDrag(e, segments),
             OnPointerCancel = e => EndDrag(e, segments),
+            OnPointerLeave = _ => { _sheenAlphaTarget = 0.0; EnsureAnim(); },
             OnKeyDown = e => HandleKeyDown(e, selected, segments),
             Children = [surface, row],
         };
@@ -131,7 +142,7 @@ public sealed partial class GlassSegmented : Component
         return ArcSpecialParts.Style(
             track,
             "arc-glass-segmented",
-            "arc-special-glass relative inline-flex items-center rounded-pill shadow-raised select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            "arc-special-glass relative inline-flex items-center overflow-hidden rounded-pill shadow-raised select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Class,
             Rest);
     }
@@ -140,15 +151,27 @@ public sealed partial class GlassSegmented : Component
     {
         if (idx < 0 || idx >= segments.Count || !segments[idx].IsEnabled) return;
         _selectedIndex.Value = idx;
-        StartSpring(idx);
+        _posTarget = idx;
+        EnsureAnim();
         OnSelect?.Invoke(idx, segments[idx]);
+    }
+
+    private void UpdateSheen(PointerEvent e)
+    {
+        if (_trackRef.Current is not { } el) return;
+        var rect = el.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+        if (rect.Width <= 0f || rect.Height <= 0f) return;
+        _sheenX = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0.0, 1.0);
+        _sheenY = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0.0, 1.0);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void BeginDrag(PointerEvent e, IReadOnlyList<GlassSegment> segments)
     {
         _dragging = true;
         _dragPointerId = e.PointerId;
-        _pressed.Value = true;
+        _pressed = true;
         UpdateDragPos(e, segments.Count);
     }
 
@@ -163,7 +186,7 @@ public sealed partial class GlassSegmented : Component
         if (!_dragging || e.PointerId != _dragPointerId) return;
         _dragging = false;
         _dragPointerId = -1;
-        _pressed.Value = false;
+        _pressed = false;
         int nearest = Math.Clamp((int)Math.Round(_posVal), 0, segments.Count - 1);
         if (segments[nearest].IsEnabled)
         {
@@ -171,7 +194,8 @@ public sealed partial class GlassSegmented : Component
         }
         else
         {
-            StartSpring(Math.Clamp(_selectedIndex.Peek(), 0, segments.Count - 1));
+            _posTarget = Math.Clamp(_selectedIndex.Peek(), 0, segments.Count - 1);
+            EnsureAnim();
         }
     }
 
@@ -185,8 +209,8 @@ public sealed partial class GlassSegmented : Component
         double continuous = Math.Clamp(norm * count - 0.5, 0.0, Math.Max(0, count - 1));
         _posVel = (continuous - _posVal) * 20.0;
         _posVal = continuous;
-        _lensPos.Value = continuous;
-        _lensStretch.Value = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.24);
+        _stretch = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.24);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandleKeyDown(KeyEvent e, int selected, IReadOnlyList<GlassSegment> segments)
@@ -231,19 +255,18 @@ public sealed partial class GlassSegmented : Component
         }
     }
 
-    private void StartSpring(double target)
+    private void EnsureAnim()
     {
-        _posTarget = target;
-        _animTimer?.Dispose();
-        _animTimer = null;
-        if (Root?.Clock is null)
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
         {
-            _posVal = target;
+            _posVal = _posTarget;
             _posVel = 0;
-            _lensPos.Value = target;
-            _lensStretch.Value = 0;
+            _stretch = 0;
+            _sheenAlpha = _sheenAlphaTarget;
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
+        if (_animTimer is not null) return;
         ScheduleTick();
     }
 
@@ -251,11 +274,19 @@ public sealed partial class GlassSegmented : Component
     {
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
-            bool moving = ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _lensPos.Value = _posVal;
-            _lensStretch.Value = moving ? Math.Clamp(Math.Abs(_posVel) * 0.026, 0.0, 0.26) : 0.0;
-            if (moving) ScheduleTick();
-            else _animTimer = null;
+            _animTimer = null;
+            if (!IsMounted) return;
+            const double dt = 1.0 / 60.0;
+            bool moving = !_dragging && ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, dt, ArcMotionPresets.Morph);
+            _stretch = moving ? Math.Clamp(Math.Abs(_posVel) * 0.026, 0.0, 0.26) : 0.0;
+
+            double da = _sheenAlphaTarget - _sheenAlpha;
+            bool fading = Math.Abs(da) > 0.005;
+            if (fading) _sheenAlpha += da * Math.Min(1.0, dt * 11.0);
+            else _sheenAlpha = _sheenAlphaTarget;
+
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (moving || fading) ScheduleTick();
         });
     }
 
@@ -267,42 +298,24 @@ public sealed partial class GlassSegmented : Component
         double stretch,
         bool pressed,
         float pad,
+        Point sheenNorm,
+        float sheenAlpha,
         ArcDesignTokens tokens)
     {
         if (count <= 0 || rect.Width <= pad * 2f) return;
         float trackR = rect.Height * 0.5f;
 
-        // Translucent frosted track fill + specular rim
-        var trackBg = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomLeft,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, tokens.IsDark ? 0.55f : 0.65f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Surface, tokens.IsDark ? 0.45f : 0.55f)),
-            ]);
-        dc.FillRoundRect(new RoundRect(rect, trackR), new Paint(trackBg));
+        GlassOpticalPainter.PaintPane(dc, rect, trackR, sheenNorm, sheenAlpha, 0.78f, tokens);
 
         float slotW = (rect.Width - pad * 2f) / count;
         float lensH = rect.Height - pad * 2f + (pressed ? 2f : 0f);
         float lensW = slotW * (1f + (float)stretch) + (pressed ? 4f : 0f);
-        float cx = pad + ((float)lensPos + 0.5f) * slotW;
+        float cx = pad + ((float)Math.Clamp(lensPos, 0.0, Math.Max(0, count - 1)) + 0.5f) * slotW;
         float lx = Math.Clamp(cx - lensW * 0.5f, pad, rect.Width - pad - lensW);
         float ly = (rect.Height - lensH) * 0.5f;
         var lensRect = new Rect(lx, ly, lensW, lensH);
         float lensR = lensH * 0.5f;
 
-        // Brighter glass lens with top specular reflection
-        var lensBg = new LinearGradientBrush(
-            lensRect.TopLeft,
-            lensRect.BottomLeft,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.22f : 0.92f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, tokens.IsDark ? 0.72f : 0.78f)),
-            ]);
-        dc.FillRoundRect(new RoundRect(lensRect, lensR), new Paint(lensBg));
-        dc.StrokeRoundRect(
-            new RoundRect(lensRect.Inflate(-0.5f), lensR),
-            ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.34f : 0.9f),
-            new Stroke(1f));
+        GlassOpticalPainter.PaintLensPill(dc, lensRect, lensR, tokens);
     }
 }

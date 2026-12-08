@@ -21,7 +21,8 @@ public sealed record MixtureOfExpertsRoute(int TokenIndex, int ExpertIndex, doub
 
 /// <summary>
 /// Interactive Mixture-of-Experts routing illustration: tokens flow through a gating router to their Top-K
-/// specialist experts with animated Bezier paths, capacity load bars, active parameter readouts, and click inspection.
+/// specialist experts with glowing Bezier probability ribbons, particle streams, capacity load bars,
+/// and zero DOM rebuilds during token-flight frames via <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/>.
 /// </summary>
 public sealed partial class MixtureOfExperts : Component
 {
@@ -56,12 +57,12 @@ public sealed partial class MixtureOfExperts : Component
         new(".", [3, 5, 60, 6, 18, 4, 7, 3]),
     ];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int> _tokenIndex = new(0);
     private readonly State<int> _topK = new(2);
     private readonly State<bool> _playing = new(true);
     private IDisposable? _timer;
-    private double _pulseT;
+    private double _pulseT = 0.45;
     private bool _userToggled;
 
     public string Title { get; set; } = "Mixture of experts";
@@ -94,16 +95,16 @@ public sealed partial class MixtureOfExperts : Component
 
     private void ScheduleTick()
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
+        if (_timer is not null || Root?.Clock is null) return;
+        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(28), OnTick);
     }
 
     private void OnTick()
     {
         _timer = null;
-        if (!IsMounted || !_playing.Peek()) return;
+        if (!IsMounted || !_playing.Peek() || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
 
-        _pulseT += 0.033 * 1.15;
+        _pulseT += 0.028 * 1.15;
         if (_pulseT >= 1.0)
         {
             _pulseT = 0.0;
@@ -119,7 +120,7 @@ public sealed partial class MixtureOfExperts : Component
             OnTokenRouted?.Invoke(next, forToken);
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -164,7 +165,7 @@ public sealed partial class MixtureOfExperts : Component
         _timer = null;
         _tokenIndex.Value = idx;
         _pulseT = 0.65;
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void TogglePlay()
@@ -173,12 +174,15 @@ public sealed partial class MixtureOfExperts : Component
         bool next = !_playing.Peek();
         _playing.Value = next;
         if (next) ScheduleTick();
+        else
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var experts = GetExperts();
         var toks = GetTokens();
         int k = _topK.Value;
@@ -235,7 +239,6 @@ public sealed partial class MixtureOfExperts : Component
             ],
         };
 
-        // Token strip
         var tokenStrip = new Div { Class = "flex flex-wrap items-center gap-1" };
         for (int i = 0; i < toks.Count; i++)
         {
@@ -256,13 +259,13 @@ public sealed partial class MixtureOfExperts : Component
             tokenStrip.Children.Add(chip);
         }
 
-        float pulse = (float)_pulseT;
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawRouting(dc, bounds, tokens, experts.Count, activeRoutes, loads, cap, pulse))
+        var surface = new DrawingSurface(ctx =>
+            DrawRouting(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, experts.Count, activeRoutes, loads, cap, (float)_pulseT))
         {
-            Width = 520f,
-            Height = 164f,
-            Style = "width: 100%; height: 164px;",
+            Ref = _surfaceRef,
+            Width = 540f,
+            Height = 180f,
+            Style = "width: 100%; height: 180px;",
             Class = "block",
         };
 
@@ -369,56 +372,93 @@ public sealed partial class MixtureOfExperts : Component
     {
         float w = bounds.Width;
         float h = bounds.Height;
-        Point router = new(w * 0.5f, 24f);
-        float bottomY = h - 22f;
+        Point router = new(w * 0.5f, 28f);
+        float bottomY = h - 24f;
 
-        // Draw faint curves to all experts
+        // Ambient glow behind router
+        var hubAura = new RadialGradientBrush(
+            router,
+            78f,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Accent, tokens.IsDark ? 0.22f : 0.14f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Accent, 0f)),
+            ]);
+        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 78f, new Paint(hubAura));
+
+        // Inactive expert channels & capacity load bars
         for (int i = 0; i < expertCount; i++)
         {
             float ex = (i + 0.5f) * (w / Math.Max(1, expertCount));
             var pb = new PathBuilder();
             pb.MoveTo(router);
             pb.CubicTo(new Point(router.X, h * 0.48f), new Point(ex, h * 0.52f), new Point(ex, bottomY));
-            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.35f), new Stroke(1.2f));
+            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.34f), new Stroke(1.2f));
 
-            // Mini capacity bar at bottom
+            // Expert docking socket
+            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 4.2f, tokens.SurfaceRaised);
+            ArcSpecialParts.StrokeCircle(dc, ex, bottomY, 4.2f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.7f), new Stroke(1.2f));
+
+            // Mini capacity meter at bottom
             float fillRatio = Math.Clamp(loads[i] / (float)Math.Max(1, cap), 0f, 1f);
-            float bw = MathF.Min(28f, (w / Math.Max(1, expertCount)) * 0.52f);
-            var barBg = new Rect(ex - bw * 0.5f, bottomY + 8f, bw, 5f);
-            dc.FillRoundRect(new RoundRect(barBg, 2.5f), tokens.ControlTrack);
+            float bw = MathF.Min(32f, (w / Math.Max(1, expertCount)) * 0.58f);
+            var barBg = new Rect(ex - bw * 0.5f, bottomY + 10f, bw, 5.5f);
+            dc.FillRoundRect(new RoundRect(barBg, 2.75f), tokens.ControlTrack);
             if (fillRatio > 0.01f)
             {
-                var barFill = new Rect(ex - bw * 0.5f, bottomY + 8f, bw * fillRatio, 5f);
-                dc.FillRoundRect(new RoundRect(barFill, 2.5f), fillRatio >= 1f ? tokens.Warning : tokens.Series1);
+                var barFill = new Rect(ex - bw * 0.5f, bottomY + 10f, bw * fillRatio, 5.5f);
+                dc.FillRoundRect(new RoundRect(barFill, 2.75f), fillRatio >= 1f ? tokens.Warning : tokens.Series1);
             }
         }
 
-        // Active Top-K routed curves + animated token beads
+        // Active Top-K routed Bezier ribbons + multi-bead luminous photon streams
         for (int r = 0; r < activeRoutes.Count; r++)
         {
             var rt = activeRoutes[r];
             float ex = (rt.ExpertIndex + 0.5f) * (w / Math.Max(1, expertCount));
             Color c = rt.Dropped ? tokens.Warning : (rt.Rank == 0 ? tokens.Accent : tokens.Series2);
-            var pb = new PathBuilder();
-            pb.MoveTo(router);
             Point c1 = new(router.X, h * 0.48f);
             Point c2 = new(ex, h * 0.52f);
             Point end = new(ex, bottomY);
-            pb.CubicTo(c1, c2, end);
-            dc.StrokePath(pb.ToPath(), c, new Stroke((float)(2.0 + rt.Weight * 2.8), StrokeCap.Round));
 
-            float t = Math.Clamp(pulse, 0f, 1f);
-            float u = 1f - t;
-            float bx = u * u * u * router.X + 3f * u * u * t * c1.X + 3f * u * t * t * c2.X + t * t * t * end.X;
-            float by = u * u * u * router.Y + 3f * u * u * t * c1.Y + 3f * u * t * t * c2.Y + t * t * t * end.Y;
-            ArcSpecialParts.DrawCircle(dc, bx, by, 7f, ArcSpecialParts.WithAlpha(c, 0.25f));
-            ArcSpecialParts.DrawCircle(dc, bx, by, 3.8f, c);
+            var pb = new PathBuilder();
+            pb.MoveTo(router);
+            pb.CubicTo(c1, c2, end);
+            var path = pb.ToPath();
+
+            // Outer soft glow ribbon + crisp core stroke
+            float coreW = (float)(2.2 + rt.Weight * 3.4);
+            dc.StrokePath(path, ArcSpecialParts.WithAlpha(c, 0.22f), new Stroke(coreW + 5f, StrokeCap.Round));
+            dc.StrokePath(path, c, new Stroke(coreW, StrokeCap.Round));
+
+            // Lit expert docking port
+            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 9f, ArcSpecialParts.WithAlpha(c, 0.24f));
+            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 4.8f, c);
+
+            // Multi-bead token trail along cubic Bezier
+            for (int trail = 2; trail >= 0; trail--)
+            {
+                float t = Math.Clamp(pulse - trail * 0.075f, 0f, 1f);
+                float u = 1f - t;
+                float bx = u * u * u * router.X + 3f * u * u * t * c1.X + 3f * u * t * t * c2.X + t * t * t * end.X;
+                float by = u * u * u * router.Y + 3f * u * u * t * c1.Y + 3f * u * t * t * c2.Y + t * t * t * end.Y;
+                float fade = 1f - trail * 0.30f;
+                if (trail == 0)
+                {
+                    ArcSpecialParts.DrawCircle(dc, bx, by, 9.5f, ArcSpecialParts.WithAlpha(c, 0.32f));
+                    ArcSpecialParts.DrawCircle(dc, bx, by, 4.5f, c);
+                    ArcSpecialParts.DrawCircle(dc, bx, by, 2.0f, new Color(1f, 1f, 1f, 0.95f));
+                }
+                else
+                {
+                    ArcSpecialParts.DrawCircle(dc, bx, by, 3.2f * fade, ArcSpecialParts.WithAlpha(c, 0.65f * fade));
+                }
+            }
         }
 
         // Gating router hub
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 18f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.14f));
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 12f, tokens.SurfaceRaised);
-        ArcSpecialParts.StrokeCircle(dc, router.X, router.Y, 12f, tokens.Accent, new Stroke(2.2f));
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 4f, tokens.Accent);
+        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 21f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.16f));
+        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 13.5f, tokens.SurfaceRaised);
+        ArcSpecialParts.StrokeCircle(dc, router.X, router.Y, 13.5f, tokens.Accent, new Stroke(2.4f));
+        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 4.6f, tokens.Accent);
     }
 }

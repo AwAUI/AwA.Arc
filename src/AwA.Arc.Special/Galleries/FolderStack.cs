@@ -39,7 +39,7 @@ public sealed partial class FolderStack : Component
     private readonly State<bool> _isOpen = new(false);
     private readonly State<int> _hoveredCard = new(-1);
     private readonly State<int> _selectedCard = new(-1);
-    private readonly State<double> _fanProgress = new(0.0);
+    private readonly Ref<Element> _surfaceRef = new();
 
     private double _fanVal;
     private double _fanVel;
@@ -68,43 +68,53 @@ public sealed partial class FolderStack : Component
         bool open = _isOpen.Value;
         int hovered = _hoveredCard.Value;
         int selected = _selectedCard.Value;
-        double fan = Math.Clamp(_fanProgress.Value, 0.0, 1.12);
         var tokens = ArcThemeManager.Tokens;
 
         const float stageW = 300f;
         const float stageH = 216f;
 
-        var surface = new PaintSurface((dc, rect) => PaintFolderAndCards(dc, rect, items, visibleCount, fan, hovered, selected, tokens))
+        var surface = new DrawingSurface(PaintFolderSurface)
         {
+            Ref = _surfaceRef,
             Width = stageW,
             Height = stageH,
             Class = "block pointer-events-none",
+            Style = FormattableString.Invariant($"width: {stageW:0.##}px; height: {stageH:0.##}px;"),
         };
 
         var stageChildren = new NodeList(visibleCount + 2);
         stageChildren.Add(surface);
 
         // Interactive card hit buttons when fanned open
-        if (fan > 0.35)
+        if (open)
         {
             for (int i = 0; i < visibleCount; i++)
             {
                 int idx = i;
                 var item = items[i];
-                var (cx, cy, _) = ComputeCardPose(i, visibleCount, fan, hovered == i);
+                var (cx, cy, _) = ComputeCardPose(i, visibleCount, 1.0, hovered == i);
                 var hit = new UIButton
                 {
                     Style = FormattableString.Invariant($"left: {cx - 38f:0.##}px; top: {cy - 44f:0.##}px; width: 76px; height: 88px;"),
                     Disabled = !item.IsEnabled,
                     Class = "absolute rounded-xl bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    OnPointerEnter = _ => _hoveredCard.Value = idx,
+                    OnPointerEnter = _ =>
+                    {
+                        _hoveredCard.Value = idx;
+                        InvalidateSurface();
+                    },
                     OnPointerLeave = _ =>
                     {
-                        if (_hoveredCard.Peek() == idx) _hoveredCard.Value = -1;
+                        if (_hoveredCard.Peek() == idx)
+                        {
+                            _hoveredCard.Value = -1;
+                            InvalidateSurface();
+                        }
                     },
                     OnClick = _ =>
                     {
                         _selectedCard.Value = idx;
+                        InvalidateSurface();
                         OnItemInvoked?.Invoke(item, idx);
                     },
                 };
@@ -227,16 +237,18 @@ public sealed partial class FolderStack : Component
         OnOpenChange?.Invoke(open);
     }
 
+    private void InvalidateSurface() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartSpring(double target)
     {
         _fanTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _fanVal = target;
             _fanVel = 0;
-            _fanProgress.Value = target;
+            InvalidateSurface();
             return;
         }
         ScheduleTick();
@@ -247,10 +259,25 @@ public sealed partial class FolderStack : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _fanVal, ref _fanVel, _fanTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _fanProgress.Value = _fanVal;
+            InvalidateSurface();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintFolderSurface(DrawingSurfacePaintContext ctx)
+    {
+        var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
+        int visibleCount = Math.Clamp(MaxVisible, 1, Math.Min(5, items.Count));
+        PaintFolderAndCards(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            items,
+            visibleCount,
+            Math.Clamp(_fanVal, 0.0, 1.12),
+            _hoveredCard.Peek(),
+            _selectedCard.Peek(),
+            ArcThemeManager.Tokens);
     }
 
     private static (float Cx, float Cy, float AngleRad) ComputeCardPose(int idx, int count, double fan, bool hovered)

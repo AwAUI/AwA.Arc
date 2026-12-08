@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -21,7 +22,8 @@ public sealed class CoverFlowItem
 
 /// <summary>
 /// Perspective cover carousel: the centered cover faces forward while neighbouring covers angle toward it
-/// with subtle floor reflections, pointer drag + flick coasting, spring snapping, and keyboard navigation.
+/// with true projective foreshortening, studio floor reflections, pointer drag + flick coasting,
+/// spring snapping, and zero DOM rebuilds during spring and drag frames.
 /// </summary>
 public sealed partial class CoverFlow : Component
 {
@@ -37,12 +39,12 @@ public sealed partial class CoverFlow : Component
     ];
 
     private readonly Ref<Element> _stageRef = new();
-    private readonly State<int> _selectedIndex = new(2);
-    private readonly State<double> _position = new(2.0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _selectedIndex = new(3);
 
-    private double _posVal = 2.0;
+    private double _posVal = 3.0;
     private double _posVel;
-    private double _posTarget = 2.0;
+    private double _posTarget = 3.0;
     private bool _dragging;
     private long _dragPointerId = -1;
     private float _dragStartX;
@@ -52,7 +54,7 @@ public sealed partial class CoverFlow : Component
 
     public IReadOnlyList<CoverFlowItem>? Items { get; set; }
     public int? SelectedIndex { get; set; }
-    public float CoverWidth { get; set; } = 152f;
+    public float CoverWidth { get; set; } = 168f;
     public bool ShowsReflection { get; set; } = true;
     public string Label { get; set; } = "Cover flow gallery";
     public Action<int, CoverFlowItem>? OnSelectionChanged { get; set; }
@@ -70,15 +72,20 @@ public sealed partial class CoverFlow : Component
     {
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         int selected = Math.Clamp(SelectedIndex ?? _selectedIndex.Value, 0, items.Count - 1);
-        double pos = Math.Clamp(_position.Value, -0.35, items.Count - 0.65);
-        var tokens = ArcThemeManager.Tokens;
-
-        const float stageW = 560f;
-        const float stageH = 264f;
-        float coverW = Math.Clamp(CoverWidth, 110f, 190f);
-
-        var surface = new PaintSurface((dc, rect) => PaintCovers(dc, rect, items, pos, coverW, ShowsReflection, tokens))
+        if (SelectedIndex.HasValue && Math.Abs(_posTarget - selected) > 0.01 && !_dragging)
         {
+            _posTarget = selected;
+            _posVal = selected;
+        }
+
+        const float stageW = 620f;
+        const float stageH = 296f;
+        float coverW = Math.Clamp(CoverWidth, 120f, 200f);
+
+        var surface = new DrawingSurface(ctx =>
+            PaintCovers(ctx.DrawingContext, ctx.ContentBox, items, Math.Clamp(_posVal, -0.35, items.Count - 0.65), coverW, ShowsReflection, ArcThemeManager.Tokens))
+        {
+            Ref = _surfaceRef,
             Width = stageW,
             Height = stageH,
             Class = "block w-full",
@@ -89,7 +96,7 @@ public sealed partial class CoverFlow : Component
             Ref = _stageRef,
             TabIndex = 0,
             Style = FormattableString.Invariant($"width: {stageW:0.##}px; height: {stageH:0.##}px;"),
-            Class = "relative overflow-hidden rounded-panel border border-border bg-surface-muted/40 cursor-grab select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "relative overflow-hidden rounded-panel border border-border bg-surface-muted/45 cursor-grab select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnPointerDown = e => HandlePointerDown(e),
             OnPointerMove = e => HandlePointerMove(e, items.Count),
             OnPointerUp = e => HandlePointerUp(e, items),
@@ -116,6 +123,23 @@ public sealed partial class CoverFlow : Component
         };
         caption.Attributes["data-slot"] = "arc-cover-flow-caption";
 
+        var dots = new NodeList(items.Count);
+        for (int i = 0; i < items.Count; i++)
+        {
+            int idx = i;
+            bool active = i == selected;
+            var dot = new UIButton
+            {
+                Class = ArcSpecialParts.Cn(
+                    "h-1.5 rounded-pill transition-all cursor-pointer border-0",
+                    active ? "w-5 bg-foreground" : "w-1.5 bg-border-strong hover:bg-secondary"),
+                OnClick = _ => SelectIndex(idx, items),
+            };
+            dot.Attributes["type"] = "button";
+            dot.Attributes["aria-label"] = items[i].Title;
+            dots.Add(dot);
+        }
+
         var footer = new Div
         {
             Class = "flex w-full items-center justify-between gap-3 px-1",
@@ -123,7 +147,16 @@ public sealed partial class CoverFlow : Component
         };
 
         return ArcSpecialParts.Style(
-            new Div { Class = "inline-flex flex-col items-center gap-3", Children = [stage, footer] },
+            new Div
+            {
+                Class = "inline-flex flex-col items-center gap-3",
+                Children =
+                [
+                    stage,
+                    footer,
+                    new Div { Class = "flex items-center justify-center gap-1.5", Children = dots },
+                ],
+            },
             "arc-cover-flow",
             "inline-flex flex-col rounded-panel border border-border bg-surface p-4 shadow-resting",
             Class,
@@ -177,7 +210,7 @@ public sealed partial class CoverFlow : Component
         double next = Math.Clamp(_dragStartPos - dx / 135.0, -0.35, count - 0.65);
         _posVel = (next - _posVal) * 24.0;
         _posVal = next;
-        _position.Value = next;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandlePointerUp(PointerEvent e, IReadOnlyList<CoverFlowItem> items)
@@ -240,11 +273,11 @@ public sealed partial class CoverFlow : Component
         _posTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
         {
             _posVal = target;
             _posVel = 0;
-            _position.Value = target;
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
         ScheduleTick();
@@ -254,11 +287,23 @@ public sealed partial class CoverFlow : Component
     {
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
+            _animTimer = null;
+            if (!IsMounted) return;
             bool moving = ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, 1.0 / 60.0, ArcMotionPresets.Smooth);
-            _position.Value = _posVal;
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             if (moving) ScheduleTick();
-            else _animTimer = null;
         });
+    }
+
+    private static VectorPath BuildPerspectiveQuad(float leftX, float rightX, float cy, float leftHalfH, float rightHalfH)
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(leftX, cy - leftHalfH);
+        pb.LineTo(rightX, cy - rightHalfH);
+        pb.LineTo(rightX, cy + rightHalfH);
+        pb.LineTo(leftX, cy + leftHalfH);
+        pb.Close();
+        return pb.ToPath();
     }
 
     private static void PaintCovers(
@@ -272,79 +317,227 @@ public sealed partial class CoverFlow : Component
     {
         if (rect.Width <= 0 || rect.Height <= 0 || items.Count == 0) return;
 
-        // Subtle studio floor gradient
+        bool dark = tokens.IsDark;
+        float cx = rect.Width * 0.5f;
+        float cy = rect.Height * 0.43f;
+        float horizonY = cy + coverW * 0.52f;
+
+        // Subtle studio radial spotlight & horizon floor
+        var spot = new RadialGradientBrush(
+            new Point(cx, cy - 20f),
+            rect.Width * 0.52f,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Accent, dark ? 0.14f : 0.08f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Accent, 0f)),
+            ]);
+        dc.FillRect(rect, new Paint(spot));
+
         var floorBrush = new LinearGradientBrush(
-            new Point(0f, rect.Height * 0.62f),
+            new Point(0f, horizonY - 12f),
             new Point(0f, rect.Height),
             [
                 new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.14f : 0.06f)),
+                new GradientStop(0.22f, ArcSpecialParts.WithAlpha(tokens.Foreground, dark ? 0.18f : 0.06f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Foreground, dark ? 0.34f : 0.12f)),
             ]);
-        dc.FillRect(new Rect(0f, rect.Height * 0.62f, rect.Width, rect.Height * 0.38f), new Paint(floorBrush));
+        dc.FillRect(new Rect(0f, horizonY - 12f, rect.Width, rect.Height - (horizonY - 12f)), new Paint(floorBrush));
 
-        // Build draw order back-to-front by distance from center
+        // Back-to-front draw order by distance from center
         var indices = new int[items.Count];
         for (int i = 0; i < items.Count; i++) indices[i] = i;
         Array.Sort(indices, (a, b) => Math.Abs(b - pos).CompareTo(Math.Abs(a - pos)));
 
-        float cx = rect.Width * 0.5f;
-        float cy = rect.Height * 0.46f;
+        const float perspective = 680f;
 
         for (int k = 0; k < indices.Length; k++)
         {
             int idx = indices[k];
             double delta = idx - pos;
             double absD = Math.Abs(delta);
-            if (absD > 3.6) continue;
+            if (absD > 3.8) continue;
 
-            float scale = (float)Math.Clamp(1.0 - absD * 0.14, 0.56, 1.0);
-            float squashX = (float)Math.Clamp(1.0 - Math.Min(absD, 1.0) * 0.32, 0.62, 1.0);
-            float w = coverW * scale * squashX;
-            float h = coverW * scale;
-            float offsetX = (float)(Math.Sign(delta) * (Math.Min(absD, 1.0) * coverW * 0.68 + Math.Max(0.0, absD - 1.0) * coverW * 0.36));
-            float cardX = cx + offsetX - w * 0.5f;
-            float cardY = cy - h * 0.5f;
-            float alpha = (float)Math.Clamp(1.0 - absD * 0.22, 0.28, 1.0);
+            // Match CoverFlowProjection.Pose: centerGap=0.78, sideSpacing=0.34*coverW, tilt=52deg, sideScale=0.76
+            double near = Math.Min(1.0, absD);
+            double xDist = absD <= 1.0
+                ? absD * 0.78 * coverW
+                : 0.78 * coverW + (absD - 1.0) * (coverW * 0.34);
+            float offsetX = (float)(Math.Sign(delta) * xDist);
+            float scale = (float)(1.0 - (1.0 - 0.76) * near - Math.Max(0.0, absD - 1.0) * 0.045);
+            scale = Math.Clamp(scale, 0.56f, 1.0f);
+
+            // Yaw around vertical centerline so side covers turn cleanly toward the viewer
+            double yawRad = Math.Sign(delta) * near * (52.0 * Math.PI / 180.0);
+            float cosY = (float)Math.Cos(yawRad);
+            float sinY = (float)Math.Sin(yawRad);
+            float halfW = coverW * 0.5f * scale;
+            float halfH = coverW * 0.5f * scale;
+
+            // Project left and right edges through pinhole perspective camera at distance d
+            float zL = halfW * sinY;
+            float zR = -halfW * sinY;
+            float projL = perspective / (perspective - zL);
+            float projR = perspective / (perspective - zR);
+            float leftX = cx + offsetX - halfW * cosY * projL;
+            float rightX = cx + offsetX + halfW * cosY * projR;
+            float leftHalfH = halfH * projL;
+            float rightHalfH = halfH * projR;
+
+            float alpha = (float)Math.Clamp(1.0 - Math.Max(0.0, absD - 0.4) * 0.18, 0.35, 1.0);
+            float shade = (float)Math.Clamp(near * 0.34, 0.0, 0.42);
 
             Color c1 = ArcSpecialParts.SeriesColor(tokens, idx, items[idx].AccentColor);
             Color c2 = ArcSpecialParts.SeriesColor(tokens, idx + 2);
-            var cardRect = new Rect(cardX, cardY, w, h);
+            Color c3 = ArcSpecialParts.SeriesColor(tokens, idx + 4);
 
+            // 1. Perspective-matched floor reflection
             if (showsReflection)
             {
-                var reflRect = new Rect(cardX, cardRect.Bottom + 6f, w, h * 0.34f);
-                var reflBrush = new LinearGradientBrush(
-                    new Point(reflRect.Left, reflRect.Top),
-                    new Point(reflRect.Left, reflRect.Bottom),
+                float gap = 5f;
+                float reflH = MathF.Min(leftHalfH, rightHalfH) * 0.58f;
+                var reflPb = new PathBuilder();
+                reflPb.MoveTo(leftX, cy + leftHalfH + gap);
+                reflPb.LineTo(rightX, cy + rightHalfH + gap);
+                reflPb.LineTo(rightX, cy + rightHalfH + gap + reflH);
+                reflPb.LineTo(leftX, cy + leftHalfH + gap + reflH);
+                reflPb.Close();
+                float maxBot = cy + MathF.Max(leftHalfH, rightHalfH) + gap;
+                var reflGrad = new LinearGradientBrush(
+                    new Point(cx + offsetX, cy + MathF.Min(leftHalfH, rightHalfH) + gap),
+                    new Point(cx + offsetX, maxBot + reflH),
                     [
-                        new GradientStop(0f, ArcSpecialParts.WithAlpha(c1, 0.22f * alpha)),
+                        new GradientStop(0f, ArcSpecialParts.WithAlpha(c2, (dark ? 0.34f : 0.24f) * alpha)),
+                        new GradientStop(0.55f, ArcSpecialParts.WithAlpha(c1, (dark ? 0.12f : 0.08f) * alpha)),
                         new GradientStop(1f, ArcSpecialParts.WithAlpha(c1, 0f)),
                     ]);
-                dc.FillRoundRect(new RoundRect(reflRect, 8f), new Paint(reflBrush));
+                dc.FillPath(reflPb.ToPath(), new Paint(reflGrad));
             }
 
-            // Cover shadow & sleeve
-            dc.FillRoundRect(new RoundRect(cardRect.Offset(0f, 6f), 12f), ArcSpecialParts.WithAlpha(tokens.Foreground, 0.14f * alpha));
+            // 2. Grounded contact shadow beneath the cover
+            var shadowQuad = BuildPerspectiveQuad(leftX - 2f, rightX + 2f, cy + 10f, leftHalfH * 0.98f, rightHalfH * 0.98f);
+            dc.FillPath(shadowQuad, ArcSpecialParts.WithAlpha(new Color(0f, 0f, 0f, 1f), (dark ? 0.42f : 0.18f) * alpha));
+
+            // 3. Cover sleeve body (rounded rect for front cover, crisp perspective quad for angled covers)
+            bool isFlat = absD < 0.04;
+            VectorPath? quadPath = isFlat ? null : BuildPerspectiveQuad(leftX, rightX, cy, leftHalfH, rightHalfH);
+            var flatRect = new Rect(leftX, cy - halfH, rightX - leftX, halfH * 2f);
+            var flatRR = new RoundRect(flatRect, 12f);
+
             var sleeveBrush = new LinearGradientBrush(
-                cardRect.TopLeft,
-                cardRect.BottomRight,
+                new Point(leftX, cy - leftHalfH),
+                new Point(rightX, cy + rightHalfH),
                 [
                     new GradientStop(0f, ArcSpecialParts.WithAlpha(c1, alpha)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(c2, alpha)),
+                    new GradientStop(0.55f, ArcSpecialParts.WithAlpha(c2, alpha)),
+                    new GradientStop(1f, ArcSpecialParts.WithAlpha(c3, alpha)),
                 ]);
-            dc.FillRoundRect(new RoundRect(cardRect, 12f), new Paint(sleeveBrush));
 
-            // Geometric album motif
             dc.Save();
-            dc.ClipRoundRect(new RoundRect(cardRect, 12f));
-            ArcSpecialParts.DrawCircle(dc, cardRect.X + w * 0.36f, cardRect.Y + h * 0.38f, h * 0.28f, ArcSpecialParts.WithAlpha(tokens.Background, 0.22f * alpha));
-            ArcSpecialParts.StrokeCircle(dc, cardRect.X + w * 0.64f, cardRect.Y + h * 0.62f, h * 0.22f, ArcSpecialParts.WithAlpha(tokens.Background, 0.42f * alpha), new Stroke(1.5f));
-            dc.FillRect(new Rect(cardRect.X + w * 0.12f, cardRect.Bottom - 20f, w * 0.56f, 4f), ArcSpecialParts.WithAlpha(tokens.Background, 0.5f * alpha));
-            dc.FillRect(new Rect(cardRect.X + w * 0.12f, cardRect.Bottom - 12f, w * 0.34f, 3f), ArcSpecialParts.WithAlpha(tokens.Background, 0.32f * alpha));
+            if (isFlat)
+            {
+                dc.FillRoundRect(flatRR, new Paint(sleeveBrush));
+                dc.ClipRoundRect(flatRR);
+            }
+            else
+            {
+                dc.FillPath(quadPath!, new Paint(sleeveBrush));
+                dc.ClipPath(quadPath!);
+            }
+
+            // Curated geometric album artwork mapped into cover space
+            float cardW = MathF.Max(12f, rightX - leftX);
+            float cardH = (leftHalfH + rightHalfH);
+            float midX = (leftX + rightX) * 0.5f;
+            PaintCoverMotif(dc, idx, midX, cy, cardW, cardH, alpha, c1, c2, tokens);
+
+            // Perspective lighting: angled covers darken gently toward their far edge
+            if (shade > 0.01f)
+            {
+                Point brightPt = delta > 0 ? new Point(leftX, cy) : new Point(rightX, cy);
+                Point darkPt = delta > 0 ? new Point(rightX, cy) : new Point(leftX, cy);
+                var angleShade = new LinearGradientBrush(
+                    brightPt,
+                    darkPt,
+                    [
+                        new GradientStop(0f, new Color(1f, 1f, 1f, 0.08f * alpha)),
+                        new GradientStop(0.45f, new Color(0f, 0f, 0f, shade * 0.45f)),
+                        new GradientStop(1f, new Color(0f, 0f, 0f, shade * 1.15f)),
+                    ]);
+                dc.FillRect(new Rect(leftX - 4f, cy - MathF.Max(leftHalfH, rightHalfH) - 4f, cardW + 8f, MathF.Max(leftHalfH, rightHalfH) * 2f + 8f), new Paint(angleShade));
+            }
+
+            // Diagonal glass sleeve gloss sheen
+            var sheen = new LinearGradientBrush(
+                new Point(leftX, cy - leftHalfH),
+                new Point(rightX, cy + rightHalfH * 0.3f),
+                [
+                    new GradientStop(0f, new Color(1f, 1f, 1f, (isFlat ? 0.28f : 0.16f) * alpha)),
+                    new GradientStop(0.48f, new Color(1f, 1f, 1f, 0.03f * alpha)),
+                    new GradientStop(1f, new Color(1f, 1f, 1f, 0f)),
+                ]);
+            dc.FillRect(new Rect(leftX - 4f, cy - MathF.Max(leftHalfH, rightHalfH) - 4f, cardW + 8f, MathF.Max(leftHalfH, rightHalfH) * 2f + 8f), new Paint(sheen));
+
             dc.Restore();
 
-            Color rim = absD < 0.25 ? ArcSpecialParts.WithAlpha(tokens.Background, 0.7f) : ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.55f * alpha);
-            dc.StrokeRoundRect(new RoundRect(cardRect.Inflate(-0.5f), 12f), rim, new Stroke(absD < 0.25 ? 1.5f : 1f));
+            // Specular edge bevel rim
+            Color rim = absD < 0.25
+                ? new Color(1f, 1f, 1f, dark ? 0.58f : 0.85f)
+                : new Color(1f, 1f, 1f, (dark ? 0.24f : 0.45f) * alpha);
+            if (isFlat)
+            {
+                dc.StrokeRoundRect(new RoundRect(flatRect.Inflate(-0.5f), 12f), rim, new Stroke(1.4f));
+            }
+            else
+            {
+                dc.StrokePath(quadPath!, rim, new Stroke(1.1f));
+            }
         }
+    }
+
+    private static void PaintCoverMotif(DrawingContext dc, int idx, float mx, float my, float w, float h, float alpha, Color c1, Color c2, ArcDesignTokens tokens)
+    {
+        Color light = new(1f, 1f, 1f, 0.26f * alpha);
+        Color crisp = new(1f, 1f, 1f, 0.58f * alpha);
+        float r = MathF.Min(w, h) * 0.34f;
+
+        switch (idx % 5)
+        {
+            case 0: // Concentric vinyl pulse
+                ArcSpecialParts.DrawCircle(dc, mx, my - h * 0.04f, r * 1.12f, new Color(0f, 0f, 0f, 0.22f * alpha));
+                ArcSpecialParts.StrokeCircle(dc, mx, my - h * 0.04f, r * 0.92f, crisp, new Stroke(1.4f));
+                ArcSpecialParts.StrokeCircle(dc, mx, my - h * 0.04f, r * 0.62f, light, new Stroke(1.1f));
+                ArcSpecialParts.DrawCircle(dc, mx, my - h * 0.04f, r * 0.24f, crisp);
+                break;
+            case 1: // Overlapping modernist arches
+                ArcSpecialParts.DrawCircle(dc, mx - w * 0.14f, my - h * 0.08f, r * 0.85f, light);
+                ArcSpecialParts.StrokeCircle(dc, mx + w * 0.14f, my + h * 0.06f, r * 0.78f, crisp, new Stroke(1.8f));
+                break;
+            case 2: // Sunset horizon bands
+                ArcSpecialParts.DrawCircle(dc, mx, my - h * 0.10f, r * 0.72f, crisp);
+                for (int b = 0; b < 4; b++)
+                {
+                    float by = my + h * (0.04f + b * 0.07f);
+                    dc.FillRect(new Rect(mx - w * 0.36f, by, w * 0.72f, 2.5f), new Color(1f, 1f, 1f, (0.55f - b * 0.11f) * alpha));
+                }
+                break;
+            case 3: // Bauhaus diamond & dot
+                var pb = new PathBuilder();
+                pb.MoveTo(mx, my - r);
+                pb.LineTo(mx + r * 0.95f, my);
+                pb.LineTo(mx, my + r);
+                pb.LineTo(mx - r * 0.95f, my);
+                pb.Close();
+                dc.FillPath(pb.ToPath(), light);
+                dc.StrokePath(pb.ToPath(), crisp, new Stroke(1.4f));
+                ArcSpecialParts.DrawCircle(dc, mx, my, r * 0.22f, crisp);
+                break;
+            default: // Dual lunar eclipse
+                ArcSpecialParts.DrawCircle(dc, mx - w * 0.06f, my - h * 0.04f, r * 0.84f, crisp);
+                ArcSpecialParts.DrawCircle(dc, mx + w * 0.08f, my - h * 0.06f, r * 0.74f, ArcSpecialParts.WithAlpha(c2, 0.88f * alpha));
+                break;
+        }
+
+        // Minimal sleeve typography bar indicators near bottom
+        dc.FillRect(new Rect(mx - w * 0.34f, my + h * 0.34f, w * 0.46f, 3.2f), new Color(1f, 1f, 1f, 0.65f * alpha));
+        dc.FillRect(new Rect(mx - w * 0.34f, my + h * 0.40f, w * 0.28f, 2.2f), new Color(1f, 1f, 1f, 0.38f * alpha));
     }
 }

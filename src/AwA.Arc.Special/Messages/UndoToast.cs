@@ -33,14 +33,15 @@ public sealed partial class UndoToast : Component
 
     private readonly State<bool> _open = new(true);
     private readonly State<bool> _paused = new(false);
-    private readonly State<double> _remainingSec = new(5.0);
+    private readonly State<int> _displaySec = new(5);
     private readonly State<string?> _statusNote = new((string?)null);
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _ringRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
     private bool _initialized;
+    private double _remainingSec = 5.0;
 
     public string Message { get; set; } = "Conversation archived";
     public string UndoText { get; set; } = "Undo";
@@ -69,9 +70,12 @@ public sealed partial class UndoToast : Component
         _hasLastClock = false;
     }
 
+    private void InvalidateRing() => (_ringRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
+        if (_paused.Peek() || !(IsOpen ?? _open.Peek())) return;
         _lastClock = clock.Now;
         _hasLastClock = true;
 
@@ -87,20 +91,21 @@ public sealed partial class UndoToast : Component
             if (dt <= 0.0001 || dt > 0.25) dt = FrameDtSec;
 
             bool isOpen = IsOpen ?? _open.Peek();
-            if (!isOpen) return;
+            if (!isOpen || _paused.Peek()) return;
 
-            if (!_paused.Peek())
+            double next = _remainingSec - dt;
+            if (next <= 0.0)
             {
-                double next = _remainingSec.Peek() - dt;
-                if (next <= 0.0)
-                {
-                    _remainingSec.Value = 0.0;
-                    CloseInternal(UndoToastCloseReason.Timeout, "Committed after countdown");
-                    return;
-                }
-                _remainingSec.Value = next;
-                _tick.Value = _tick.Peek() + 1;
+                _remainingSec = 0.0;
+                _displaySec.Value = 0;
+                InvalidateRing();
+                CloseInternal(UndoToastCloseReason.Timeout, "Committed after countdown");
+                return;
             }
+            _remainingSec = next;
+            int secs = Math.Max(0, (int)Math.Ceiling(next));
+            if (secs != _displaySec.Peek()) _displaySec.Value = secs;
+            InvalidateRing();
             ScheduleNext();
         }
 
@@ -110,11 +115,13 @@ public sealed partial class UndoToast : Component
     public void Show()
     {
         _initialized = true;
-        _remainingSec.Value = TotalSec;
+        _remainingSec = TotalSec;
+        _displaySec.Value = Math.Max(0, (int)Math.Ceiling(_remainingSec));
         _statusNote.Value = null;
         _open.Value = true;
         _paused.Value = false;
         if (AutoStart) EnsureTimer();
+        InvalidateRing();
     }
 
     public void Undo()
@@ -141,16 +148,17 @@ public sealed partial class UndoToast : Component
         var tokens = ArcThemeManager.Tokens;
         bool open = IsOpen ?? _open.Value;
         bool paused = _paused.Value;
-        double rem = _remainingSec.Value;
+        int secs = _displaySec.Value;
         string? note = _statusNote.Value;
-        _ = _tick.Value;
 
         UseEffect(() =>
         {
             if (!_initialized)
             {
                 _initialized = true;
-                _remainingSec.Value = TotalSec;
+                _remainingSec = TotalSec;
+                int initialSecs = Math.Max(0, (int)Math.Ceiling(_remainingSec));
+                if (_displaySec.Peek() != initialSecs) _displaySec.Value = initialSecs;
                 if ((IsOpen ?? _open.Peek()) && AutoStart) EnsureTimer();
             }
             return null;
@@ -158,20 +166,21 @@ public sealed partial class UndoToast : Component
 
         UseEffect(() =>
         {
-            if (open && AutoStart)
+            if (open && AutoStart && !paused)
             {
-                if (_remainingSec.Peek() <= 0.05) _remainingSec.Value = TotalSec;
+                if (_remainingSec <= 0.05)
+                {
+                    _remainingSec = TotalSec;
+                    _displaySec.Value = Math.Max(0, (int)Math.Ceiling(_remainingSec));
+                }
                 EnsureTimer();
             }
-            else if (!open)
+            else
             {
                 StopTimer();
             }
             return null;
-        }, open);
-
-        float frac = (float)Math.Clamp(rem / TotalSec, 0.0, 1.0);
-        int secs = Math.Max(0, (int)Math.Ceiling(rem));
+        }, open, paused);
 
         if (!open)
         {
@@ -203,24 +212,13 @@ public sealed partial class UndoToast : Component
                 Rest);
         }
 
-        var ringCanvas = new PaintSurface((dc, rect) =>
+        var ringCanvas = new DrawingSurface(PaintRing)
         {
-            float cx = rect.Width * 0.5f;
-            float cy = rect.Height * 0.5f;
-            float r = MathF.Min(cx, cy) - 2.5f;
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.BorderStrong, s_ringBgStroke);
-            if (frac > 0.005f)
-            {
-                double start = -Math.PI * 0.5;
-                double sweep = Math.PI * 2.0 * frac;
-                var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, start, sweep, 36);
-                dc.StrokePath(arc, paused ? tokens.Warning : tokens.Accent, s_ringFgStroke);
-            }
-        })
-        {
+            Ref = _ringRef,
             Width = 24f,
             Height = 24f,
             Class = "shrink-0",
+            Style = "width: 24px; height: 24px;",
         };
 
         var undoBtn = new UIButton
@@ -282,8 +280,18 @@ public sealed partial class UndoToast : Component
         var root = new Div
         {
             TabIndex = 0,
-            OnPointerEnter = _ => _paused.Value = true,
-            OnPointerLeave = _ => _paused.Value = false,
+            OnPointerEnter = _ =>
+            {
+                _paused.Value = true;
+                StopTimer();
+                InvalidateRing();
+            },
+            OnPointerLeave = _ =>
+            {
+                _paused.Value = false;
+                if (AutoStart && (IsOpen ?? _open.Peek())) EnsureTimer();
+                InvalidateRing();
+            },
             OnKeyDown = e =>
             {
                 if (IsShortcutEnabled && e.HasPrimaryModifier && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase))
@@ -308,5 +316,26 @@ public sealed partial class UndoToast : Component
             "inline-flex items-center gap-3 rounded-pill border border-border bg-surface-raised px-3.5 py-2 text-foreground shadow-floating outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Class,
             Rest);
+    }
+
+    private void PaintRing(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        float cx = rect.Width * 0.5f;
+        float cy = rect.Height * 0.5f;
+        float r = MathF.Min(cx, cy) - 2.5f;
+        float frac = (float)Math.Clamp(_remainingSec / TotalSec, 0.0, 1.0);
+        bool paused = _paused.Peek();
+
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.BorderStrong, s_ringBgStroke);
+        if (frac > 0.005f)
+        {
+            double start = -Math.PI * 0.5;
+            double sweep = Math.PI * 2.0 * frac;
+            var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, start, sweep, 36);
+            dc.StrokePath(arc, paused ? tokens.Warning : tokens.Accent, s_ringFgStroke);
+        }
     }
 }

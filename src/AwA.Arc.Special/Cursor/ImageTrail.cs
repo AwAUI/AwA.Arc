@@ -42,7 +42,6 @@ public sealed partial class ImageTrail : Component
     }
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _frame = new(0);
 
     private TrailSlot[] _slots = new TrailSlot[12];
     private int _nextSlot;
@@ -97,8 +96,6 @@ public sealed partial class ImageTrail : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
-        var tokens = ArcThemeManager.Tokens;
         var cards = Cards is { Count: > 0 } custom ? custom : s_defaultCards;
         float w = MathF.Max(180f, Width);
         float h = MathF.Max(140f, Height);
@@ -115,7 +112,7 @@ public sealed partial class ImageTrail : Component
             SeedPreviewCards(w, h, cards.Count);
         }
 
-        var surface = new PaintSurface((dc, rect) => PaintTrail(dc, rect, cards, tokens))
+        var surface = new DrawingSurface(ctx => PaintTrail(ctx.DrawingContext, ctx.ContentBox, Cards is { Count: > 0 } c ? c : s_defaultCards, ArcThemeManager.Tokens))
         {
             Ref = _surfaceRef,
             Width = w,
@@ -257,7 +254,7 @@ public sealed partial class ImageTrail : Component
         };
         _nextSlot = (_nextSlot + 1) % _slots.Length;
         _nextCard = (_nextCard + 1) % Math.Max(1, cardCount);
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void EnsureTimer()
@@ -269,6 +266,7 @@ public sealed partial class ImageTrail : Component
     private void Step()
     {
         _timer = null;
+        if (!IsMounted) return;
         double dt = s_frameInterval.TotalSeconds;
         double totalLife = Math.Max(0.4, Lifetime.TotalSeconds) + 0.42;
         bool anyLive = false;
@@ -287,7 +285,7 @@ public sealed partial class ImageTrail : Component
             }
         }
 
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (anyLive) EnsureTimer();
     }
 
