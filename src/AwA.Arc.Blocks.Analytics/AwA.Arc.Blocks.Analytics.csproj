@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
+  <PropertyGroup>
+    <Description>Analytics, Finance, LineCharts, and Showpieces blocks for AwA.Arc.Blocks.</Description>
+    <RootNamespace>AwA.Arc.Blocks</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Svg/AwAUI.Svg.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-blocks-analytics.css" ClassName="ArcBlocksAnalyticsTailwind" />
+  </ItemGroup>
+  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
+</Project>

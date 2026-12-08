@@ -19,6 +19,14 @@
     <Project Path="src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
     <Project Path="src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
     <Project Path="src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.Ai/AwA.Arc.Blocks.Ai.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.Analytics/AwA.Arc.Blocks.Analytics.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.Marketing/AwA.Arc.Blocks.Marketing.csproj" />
+    <Project Path="src/AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
+    <Project Path="src/AwA.Arc.Blocks/AwA.Arc.Blocks.csproj" />
+    <Project Path="src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
@@ -28,5 +36,6 @@
     <Project Path="tests/AwA.Arc.Core.Tests/AwA.Arc.Core.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Tests/AwA.Arc.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Track3.Tests/AwA.Arc.Track3.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.BlocksAndMobile.Tests/AwA.Arc.BlocksAndMobile.Tests.csproj" />
   </Folder>
 </Solution>

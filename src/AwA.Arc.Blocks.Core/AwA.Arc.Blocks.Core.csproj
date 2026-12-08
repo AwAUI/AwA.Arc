@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
+  <PropertyGroup>
+    <Description>Shared catalog, primitives, formatting, and screen shell for AwA.Arc.Blocks packages.</Description>
+    <RootNamespace>AwA.Arc.Blocks</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Svg/AwAUI.Svg.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-blocks.css" ClassName="ArcBlocksCoreTailwind" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Ai" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Analytics" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.App" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Marketing" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Screens" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks" />
+    <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
+  </ItemGroup>
+  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
+</Project>

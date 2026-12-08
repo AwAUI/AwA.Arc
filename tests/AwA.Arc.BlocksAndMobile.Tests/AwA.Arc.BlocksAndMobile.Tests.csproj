@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Ai/AwA.Arc.Blocks.Ai.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Analytics/AwA.Arc.Blocks.Analytics.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Marketing/AwA.Arc.Blocks.Marketing.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks/AwA.Arc.Blocks.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Render/AwAUI.Render.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
