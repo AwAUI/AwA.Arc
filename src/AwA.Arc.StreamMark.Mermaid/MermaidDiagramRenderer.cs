@@ -13,6 +13,24 @@ namespace StreamMark.Mermaid;
 /// </summary>
 public sealed class MermaidDiagramRenderer : IDiagramRenderer
 {
+    private const int CacheCapacity = 32;
+
+    private readonly record struct CacheKey(
+        string Code,
+        MermaidTheme Theme,
+        bool IsDark,
+        Color Foreground,
+        Color Background,
+        Color Accent,
+        string? FontFamily,
+        double FontSize);
+
+    private sealed record CachedDiagram(CacheKey Key, SvgDocument Document, Size Size, string Svg, string? Warning);
+
+    private readonly object _cacheGate = new();
+    private readonly Dictionary<CacheKey, LinkedListNode<CachedDiagram>> _cacheMap = new();
+    private readonly LinkedList<CachedDiagram> _cacheLru = new();
+
     public MermaidTheme Theme { get; init; } = MermaidTheme.MermaidJs;
 
     public Func<RenderOptions, DiagramRenderContext, RenderOptions>? ConfigureOptions { get; init; }
@@ -37,6 +55,24 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
     public DiagramResult? Render(string code, DiagramRenderContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        CacheKey cacheKey = default;
+        var canCache = ConfigureOptions is null;
+        if (canCache)
+        {
+            cacheKey = new CacheKey(code, Theme, context.IsDark, context.Foreground, context.Background, context.Accent, context.FontFamily, context.FontSize);
+            lock (_cacheGate)
+            {
+                if (_cacheMap.TryGetValue(cacheKey, out var node))
+                {
+                    _cacheLru.Remove(node);
+                    _cacheLru.AddFirst(node);
+                    var hit = node.Value;
+                    return new SvgDiagramResult(hit.Document, hit.Size, hit.Svg, hit.Warning);
+                }
+            }
+        }
+
         string svg;
         var violations = new List<string>();
         try
@@ -73,6 +109,22 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
             }
 
             var warning = violations.Count > 0 ? "Sanitized: " + string.Join("; ", violations) : null;
+            if (canCache)
+            {
+                lock (_cacheGate)
+                {
+                    if (!_cacheMap.ContainsKey(cacheKey))
+                    {
+                        var node = _cacheLru.AddFirst(new CachedDiagram(cacheKey, doc, size, resolved, warning));
+                        _cacheMap[cacheKey] = node;
+                        while (_cacheMap.Count > CacheCapacity && _cacheLru.Last is { } last)
+                        {
+                            _cacheLru.RemoveLast();
+                            _cacheMap.Remove(last.Value.Key);
+                        }
+                    }
+                }
+            }
             return new SvgDiagramResult(doc, size, resolved, warning);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

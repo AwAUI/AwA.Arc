@@ -192,7 +192,27 @@ public class Markdown : Component
     public Task CopySelectionAsync(bool asMarkdown = false) =>
         _view is { } view ? view.SelectionController.CopyAsync(asMarkdown) : Task.CompletedTask;
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is Markdown o
+        && string.Equals(Text, o.Text, StringComparison.Ordinal)
+        && ReferenceEquals(Stream, o.Stream)
+        && ReferenceEquals(Services, o.Services)
+        && ReferenceEquals(StyleOverride, o.StyleOverride)
+        && string.Equals(ImageBaseUri, o.ImageBaseUri, StringComparison.Ordinal)
+        && ImageMaxSize == o.ImageMaxSize
+        && FontSize.Equals(o.FontSize)
+        && ReferenceEquals(FontFamily, o.FontFamily)
+        && ReferenceEquals(MonospaceFontFamily, o.MonospaceFontFamily)
+        && LineHeight.Equals(o.LineHeight)
+        && Leading.Equals(o.Leading)
+        && BlockSpacing.Equals(o.BlockSpacing)
+        && OpensLinks == o.OpensLinks
+        && IsTaskInteractionEnabled == o.IsTaskInteractionEnabled
+        && RevealFadeDuration == o.RevealFadeDuration
+        && RevealFadeInReducedMotion == o.RevealFadeInReducedMotion
+        && IsPaced == o.IsPaced
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(InlineStyle, o.InlineStyle, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {

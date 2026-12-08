@@ -33,7 +33,26 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         WrappingOptions.WordWrapBreakAfterCharacters);
     private static readonly IReadOnlyList<string> s_defaultMonoFonts =
         ["JetBrains Mono", "SF Mono", "Menlo", "Cascadia Code", "Consolas", "monospace"];
+    private static readonly Lazy<Dictionary<string, BuiltInLanguage>> s_builtInLangIndex = new(BuildBuiltInLanguageIndex);
+    private static readonly string[] s_markupEmbeddedLanguages = ["css", "javascript", "typescript", "json", "html"];
     private static int s_nextEditorId;
+
+    private static Dictionary<string, BuiltInLanguage> BuildBuiltInLanguageIndex()
+    {
+        var map = new Dictionary<string, BuiltInLanguage>(BuiltInLanguages.All.Count * 2, StringComparer.OrdinalIgnoreCase);
+        foreach (var lang in BuiltInLanguages.All)
+        {
+            map.TryAdd(lang.Id, lang);
+            if (lang.Registration.Aliases is { } aliases)
+            {
+                foreach (var alias in aliases)
+                {
+                    if (!string.IsNullOrEmpty(alias)) map.TryAdd(alias, lang);
+                }
+            }
+        }
+        return map;
+    }
 
     private readonly int _editorId = Interlocked.Increment(ref s_nextEditorId);
     private readonly State<int> _overlayVersion = new(0);
@@ -84,8 +103,11 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private readonly IContextKey<bool> _editorHasSelectionKey;
     private readonly IContextKey<bool> _editorHasMultipleSelectionsKey;
 
+    private readonly HashSet<string> _registeredBuiltInLanguages = new(StringComparer.OrdinalIgnoreCase);
     private CommandService? _commandService;
     private bool _syncingText;
+    private bool _textDirty;
+    private string _text = string.Empty;
     private bool _attached;
     private bool _contributionsInitialized;
     private bool _textFocused;
@@ -106,10 +128,6 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     public CodeEditor()
     {
         LanguageServices = new LanguageServices();
-        foreach (var lang in BuiltInLanguages.All)
-        {
-            lang.RegisterPermanent(LanguageServices);
-        }
 
         UpdateTokenTheme(ArcThemeManager.Peek().Appearance == ArcAppearance.Dark);
 
@@ -153,7 +171,23 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
 
     // ---- Public Props (100% parity with TKCode.Arc.CodeEditor) ----
 
-    public string Text { get; set; } = string.Empty;
+    public string Text
+    {
+        get
+        {
+            if (_textDirty && !Model.IsDisposed())
+            {
+                _text = Model.GetValue();
+                _textDirty = false;
+            }
+            return _text;
+        }
+        set
+        {
+            _text = value ?? string.Empty;
+            _textDirty = false;
+        }
+    }
     public string LanguageId { get; set; } = LanguageIds.PlaintextLanguageId;
     public bool IsReadOnly { get; set; }
     public int TabSize { get; set; } = 4;
@@ -272,7 +306,8 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         _syncingText = true;
         try
         {
-            Text = value;
+            _text = value;
+            _textDirty = false;
             _lastPropText = value;
             Model.SetValue(value);
         }
@@ -494,19 +529,23 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
                 break;
             case OutgoingModelContentChangedEvent content:
                 _onDidChangeModelContent.Fire(content.Event);
+                _surface.InvalidateLineCache();
                 _surface.UpdateMaxLineWidth();
                 _surface.InvalidateLayers(CodeEditorLayers.All);
                 break;
             case OutgoingModelDecorationsChangedEvent dec:
                 _onDidChangeModelDecorations.Fire(dec.Event);
+                _surface.InvalidateLineCache();
                 _surface.InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Text | CodeEditorLayers.Decorations | CodeEditorLayers.Gutter | CodeEditorLayers.OverviewRuler);
                 break;
             case OutgoingModelOptionsChangedEvent opts:
                 _onDidChangeModelOptions.Fire(opts.Event);
+                _surface.InvalidateLineCache();
                 _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Background | CodeEditorLayers.Cursors);
                 break;
             case OutgoingModelTokensChangedEvent tokens:
                 _onDidChangeModelTokens.Fire(tokens.Event);
+                _surface.InvalidateLineCache();
                 _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
                 break;
             case OutgoingViewZonesChangedEvent:
@@ -530,19 +569,28 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     {
         if (!_syncingText)
         {
-            var value = Model.GetValue();
-            _syncingText = true;
-            try
+            if (OnTextChanged is not null || TextChanged is not null)
             {
-                Text = value;
-                _lastPropText = value;
+                var value = Model.GetValue();
+                _syncingText = true;
+                try
+                {
+                    _text = value;
+                    _textDirty = false;
+                    _lastPropText = value;
+                }
+                finally
+                {
+                    _syncingText = false;
+                }
+                OnTextChanged?.Invoke(value);
+                TextChanged?.Invoke(this, EventArgs.Empty);
             }
-            finally
+            else
             {
-                _syncingText = false;
+                // Avoid O(N) piece-tree flattening on every keystroke when no listener observes Text
+                _textDirty = true;
             }
-            OnTextChanged?.Invoke(value);
-            TextChanged?.Invoke(this, EventArgs.Empty);
         }
         UpdateUndoRedoState();
     }
@@ -567,16 +615,29 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private void RaiseCursorEvents(CursorStateChangedEvent e)
     {
         if (e.Selections.Count == 0) return;
-        var reason = CodeEditorCursorPositionChangedEventArgs.Convert(e.Reason);
-        var secondaryPositions = e.Selections.Skip(1).Select(static s => s.Position).ToList();
-        var posArgs = new CodeEditorCursorPositionChangedEventArgs(e.Selections[0].Position, secondaryPositions, e.Source, reason);
-        OnCursorPositionChanged?.Invoke(posArgs);
-        CursorPositionChanged?.Invoke(this, posArgs);
+        var hasPos = OnCursorPositionChanged is not null || CursorPositionChanged is not null;
+        var hasSel = OnCursorSelectionChanged is not null || CursorSelectionChanged is not null;
+        if (!hasPos && !hasSel) return;
 
-        var secondarySelections = e.Selections.Skip(1).ToList();
-        var selArgs = new CodeEditorCursorSelectionChangedEventArgs(e.Selections[0], secondarySelections, e.OldSelections, e.Source, reason);
-        OnCursorSelectionChanged?.Invoke(selArgs);
-        CursorSelectionChanged?.Invoke(this, selArgs);
+        var reason = CodeEditorCursorPositionChangedEventArgs.Convert(e.Reason);
+        if (hasPos)
+        {
+            IReadOnlyList<TextPosition> secondaryPositions = e.Selections.Count <= 1
+                ? Array.Empty<TextPosition>()
+                : e.Selections.Skip(1).Select(static s => s.Position).ToList();
+            var posArgs = new CodeEditorCursorPositionChangedEventArgs(e.Selections[0].Position, secondaryPositions, e.Source, reason);
+            OnCursorPositionChanged?.Invoke(posArgs);
+            CursorPositionChanged?.Invoke(this, posArgs);
+        }
+        if (hasSel)
+        {
+            IReadOnlyList<TextSelection> secondarySelections = e.Selections.Count <= 1
+                ? Array.Empty<TextSelection>()
+                : e.Selections.Skip(1).ToList();
+            var selArgs = new CodeEditorCursorSelectionChangedEventArgs(e.Selections[0], secondarySelections, e.OldSelections, e.Source, reason);
+            OnCursorSelectionChanged?.Invoke(selArgs);
+            CursorSelectionChanged?.Invoke(this, selArgs);
+        }
     }
 
     private void UpdateTokenTheme(bool isDark)
@@ -584,9 +645,36 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         LanguageServices.ThemeService.SetTheme(isDark ? "vs-dark" : "vs");
     }
 
+    private void EnsureBuiltInLanguageRegistered(string idOrAlias)
+    {
+        if (string.IsNullOrEmpty(idOrAlias) || idOrAlias.Equals(LanguageIds.PlaintextLanguageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        if (s_builtInLangIndex.Value.TryGetValue(idOrAlias, out var lang))
+        {
+            if (_registeredBuiltInLanguages.Add(lang.Id))
+            {
+                lang.RegisterPermanent(LanguageServices);
+                // Markup languages can embed CSS/JS/TS/JSON/HTML sub-tokenizers
+                if (lang.Id is "html" or "markdown" or "php" or "handlebars" or "razor" or "pug" or "twig" or "liquid" or "xml" or "mdx")
+                {
+                    foreach (var embedded in s_markupEmbeddedLanguages)
+                    {
+                        if (_registeredBuiltInLanguages.Add(embedded) && s_builtInLangIndex.Value.TryGetValue(embedded, out var embLang))
+                        {
+                            embLang.RegisterPermanent(LanguageServices);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private string ResolveLanguageId(string? idOrName)
     {
         if (string.IsNullOrEmpty(idOrName)) return LanguageIds.PlaintextLanguageId;
+        EnsureBuiltInLanguageRegistered(idOrName);
         var langs = LanguageServices.LanguageService;
         return langs.IsRegisteredLanguageId(idOrName)
             ? idOrName
@@ -690,12 +778,38 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
 
     // ---- Component Lifecycle & Rendering ----
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is CodeEditor o
+        && string.Equals(_lastPropText, o._text, StringComparison.Ordinal)
+        && string.Equals(LanguageId, o.LanguageId, StringComparison.Ordinal)
+        && IsReadOnly == o.IsReadOnly
+        && TabSize == o.TabSize
+        && InsertSpaces == o.InsertSpaces
+        && WordWrap == o.WordWrap
+        && ShowLineNumbers == o.ShowLineNumbers
+        && ShowMinimap == o.ShowMinimap
+        && ShowIndentGuides == o.ShowIndentGuides
+        && SmoothScrolling == o.SmoothScrolling
+        && StickyScroll == o.StickyScroll
+        && StickyScrollMaxLineCount == o.StickyScrollMaxLineCount
+        && ColorDecorators == o.ColorDecorators
+        && FormatOnType == o.FormatOnType
+        && FormatOnPaste == o.FormatOnPaste
+        && LinkedEditing == o.LinkedEditing
+        && SemanticHighlighting == o.SemanticHighlighting
+        && FontSize.Equals(o.FontSize)
+        && ReferenceEquals(FontFamily, o.FontFamily)
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(InlineStyle, o.InlineStyle, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {
         var o = (CodeEditor)other;
-        Text = o.Text;
+        if (!string.Equals(_lastPropText, o._text, StringComparison.Ordinal))
+        {
+            _text = o._text;
+            _textDirty = false;
+        }
         LanguageId = o.LanguageId;
         IsReadOnly = o.IsReadOnly;
         TabSize = Math.Max(1, o.TabSize);
@@ -734,12 +848,12 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
             Model.SetLanguage(lang);
         }
 
-        if (initial || (Text != _lastPropText && !_syncingText))
+        if (initial || (!_textDirty && _text != _lastPropText && !_syncingText))
         {
             _syncingText = true;
             try
             {
-                _lastPropText = Text ?? string.Empty;
+                _lastPropText = _text ?? string.Empty;
                 Model.SetValue(_lastPropText);
             }
             finally

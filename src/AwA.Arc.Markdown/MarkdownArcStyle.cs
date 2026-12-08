@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using AwAUI;
 using StreamMark.AwAUI.Rendering;
 
@@ -6,6 +8,8 @@ namespace AwA.Arc;
 /// <summary>
 /// Resolves a <see cref="MarkdownStyle"/> from <see cref="ArcDesignTokens"/> so Markdown typography, colors,
 /// borders, code surfaces, and radii follow Arc's active light/dark appearance, accent, and density reactively.
+/// Results are cached per <see cref="ArcDesignTokens"/> instance so repeated <c>Build()</c> passes return the
+/// exact same <see cref="MarkdownStyle"/> reference and preserve <c>StreamMark</c> block layout caches.
 /// </summary>
 public static class MarkdownArcStyle
 {
@@ -13,6 +17,16 @@ public static class MarkdownArcStyle
         ["Inter", "-apple-system", "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", "sans-serif"];
     private static readonly IReadOnlyList<string> s_defaultMono =
         ["JetBrains Mono", "SF Mono", "Menlo", "Cascadia Code", "Consolas", "monospace"];
+
+    private static readonly ConditionalWeakTable<ArcDesignTokens, ConcurrentDictionary<StyleKey, MarkdownStyle>> s_cache = new();
+
+    private readonly record struct StyleKey(
+        double FontSize,
+        double ResolvedLineHeight,
+        double BlockSpacing,
+        Color Foreground,
+        IReadOnlyList<string> FontFamilies,
+        IReadOnlyList<string> MonospaceFontFamilies);
 
     public static MarkdownStyle FromTokens(
         ArcDesignTokens tokens,
@@ -27,9 +41,18 @@ public static class MarkdownArcStyle
         ArgumentNullException.ThrowIfNull(tokens);
         var resolvedLineHeight = double.IsNaN(lineHeight) ? Math.Round(fontSize * leading) : lineHeight;
         var fg = foregroundOverride ?? tokens.Foreground;
-        var radius = (float)Math.Clamp(tokens.RadiusControl * 0.5, 0, 12);
+        var sans = fontFamilies ?? s_defaultSans;
+        var mono = monospaceFontFamilies ?? s_defaultMono;
 
-        return new MarkdownStyle
+        var table = s_cache.GetOrCreateValue(tokens);
+        var key = new StyleKey(fontSize, resolvedLineHeight, blockSpacing, fg, sans, mono);
+        if (table.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var radius = (float)Math.Clamp(tokens.RadiusControl * 0.5, 0, 12);
+        var created = new MarkdownStyle
         {
             IsDark = tokens.IsDark,
             ForegroundColor = fg,
@@ -48,12 +71,18 @@ public static class MarkdownArcStyle
             TableBorderColor = tokens.Border,
             TableHeaderBackgroundColor = tokens.SurfaceMuted,
             HoverBackgroundColor = tokens.SurfaceMuted,
-            FontFamilies = fontFamilies ?? s_defaultSans,
-            MonospaceFontFamilies = monospaceFontFamilies ?? s_defaultMono,
+            FontFamilies = sans,
+            MonospaceFontFamilies = mono,
             FontSize = fontSize,
             LineHeight = resolvedLineHeight,
             BlockSpacing = blockSpacing,
             CornerRadius = radius,
         };
+
+        if (table.Count < 32)
+        {
+            table.TryAdd(key, created);
+        }
+        return created;
     }
 }

@@ -92,19 +92,44 @@ internal sealed record CodeEditorDecorationStyle
 internal sealed class CodeEditorDecorationStyles
 {
     private readonly Dictionary<string, List<(object Token, CodeEditorDecorationStyle Style, CodeEditorDecorationStyle[] Single)>> _styles = new(StringComparer.Ordinal);
+    private int _batchDepth;
+    private bool _batchDirty;
 
     public CodeEditorDecorationStyles()
     {
-        Register(DecorationClassNames.EditorErrorDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Error });
-        Register(DecorationClassNames.EditorWarningDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Warning });
-        Register(DecorationClassNames.EditorInfoDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Info });
-        Register(DecorationClassNames.EditorHintDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Dotted, UnderlineBrush = CodeEditorThemeColor.Hint });
-        Register(DecorationClassNames.EditorUnnecessaryDecoration, new CodeEditorDecorationStyle());
-        Register(DecorationClassNames.EditorUnnecessaryInlineDecoration, new CodeEditorDecorationStyle { Opacity = 0.67 });
-        Register(DecorationClassNames.EditorDeprecatedInlineDecoration, new CodeEditorDecorationStyle { FontStyle = TokenFontStyle.Strikethrough });
+        using (Batch())
+        {
+            Register(DecorationClassNames.EditorErrorDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Error });
+            Register(DecorationClassNames.EditorWarningDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Warning });
+            Register(DecorationClassNames.EditorInfoDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Squiggly, UnderlineBrush = CodeEditorThemeColor.Info });
+            Register(DecorationClassNames.EditorHintDecoration, new CodeEditorDecorationStyle { Underline = DecorationUnderlineKind.Dotted, UnderlineBrush = CodeEditorThemeColor.Hint });
+            Register(DecorationClassNames.EditorUnnecessaryDecoration, new CodeEditorDecorationStyle());
+            Register(DecorationClassNames.EditorUnnecessaryInlineDecoration, new CodeEditorDecorationStyle { Opacity = 0.67 });
+            Register(DecorationClassNames.EditorDeprecatedInlineDecoration, new CodeEditorDecorationStyle { FontStyle = TokenFontStyle.Strikethrough });
+        }
     }
 
     public event Action? Changed;
+
+    /// <summary>Coalesces all <see cref="Changed"/> notifications raised until the returned handle is disposed.</summary>
+    public IDisposable Batch()
+    {
+        _batchDepth++;
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            if (_batchDepth > 0 && --_batchDepth == 0 && _batchDirty)
+            {
+                _batchDirty = false;
+                Changed?.Invoke();
+            }
+        });
+    }
+
+    private void NotifyChanged()
+    {
+        if (_batchDepth > 0) _batchDirty = true;
+        else Changed?.Invoke();
+    }
 
     public IDisposable Register(string className, CodeEditorDecorationStyle style)
     {
@@ -116,14 +141,14 @@ internal sealed class CodeEditorDecorationStyles
         }
 
         list.Add((token, style, [style]));
-        Changed?.Invoke();
+        NotifyChanged();
         return RegistrationDisposable.ToDisposable(() =>
         {
             if (_styles.TryGetValue(className, out var current))
             {
                 current.RemoveAll(entry => ReferenceEquals(entry.Token, token));
                 if (current.Count == 0) _styles.Remove(className);
-                Changed?.Invoke();
+                NotifyChanged();
             }
         });
     }

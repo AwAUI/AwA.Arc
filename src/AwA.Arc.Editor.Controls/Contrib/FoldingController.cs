@@ -53,6 +53,8 @@ internal sealed class FoldingController : ICodeEditorContribution
     private readonly IDisposable _afterStyle;
     private readonly Dictionary<int, FoldRange> _byStartLine = [];
     private string[] _decorationIds = [];
+    private IDisposable? _debounceTimer;
+    private bool _rangesDirty;
 
     private FoldingController(CodeEditor editor)
     {
@@ -82,8 +84,19 @@ internal sealed class FoldingController : ICodeEditorContribution
     public int RangeCount => _byStartLine.Count;
     public int CollapsedCount => _byStartLine.Values.Count(static r => r.IsCollapsed);
 
+    private void EnsureUpToDate()
+    {
+        if (_rangesDirty)
+        {
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
+            RecomputeRanges();
+        }
+    }
+
     public void ToggleLine(int modelLine)
     {
+        EnsureUpToDate();
         if (!_byStartLine.TryGetValue(modelLine, out var range)) return;
         range.IsCollapsed = !range.IsCollapsed;
         ApplyCollapsedAreas();
@@ -91,6 +104,7 @@ internal sealed class FoldingController : ICodeEditorContribution
 
     public void FoldAtCursor()
     {
+        EnsureUpToDate();
         if (_editor.GetPosition() is not { } pos) return;
         var match = _byStartLine.Values
             .Where(r => !r.IsCollapsed && pos.LineNumber >= r.StartLine && pos.LineNumber <= r.EndLine)
@@ -103,6 +117,7 @@ internal sealed class FoldingController : ICodeEditorContribution
 
     public void UnfoldAtCursor()
     {
+        EnsureUpToDate();
         if (_editor.GetPosition() is not { } pos) return;
         var match = _byStartLine.Values
             .Where(r => r.IsCollapsed && pos.LineNumber >= r.StartLine && pos.LineNumber <= r.EndLine)
@@ -115,14 +130,31 @@ internal sealed class FoldingController : ICodeEditorContribution
 
     public void SetAllCollapsed(bool collapsed)
     {
+        EnsureUpToDate();
         foreach (var r in _byStartLine.Values) r.IsCollapsed = collapsed;
         ApplyCollapsedAreas();
     }
 
-    private void OnContentChanged(ModelContentChangedEvent _) => RecomputeRanges();
+    private void OnContentChanged(ModelContentChangedEvent _)
+    {
+        _rangesDirty = true;
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(200), RecomputeRanges);
+        }
+        else
+        {
+            RecomputeRanges();
+        }
+    }
 
     private void RecomputeRanges()
     {
+        _debounceTimer = null;
+        _rangesDirty = false;
+        if (_editor.Model.IsDisposed()) return;
         var prevCollapsed = _byStartLine.Values.Where(r => r.IsCollapsed).Select(r => r.StartLine).ToHashSet();
         _byStartLine.Clear();
 
@@ -184,6 +216,11 @@ internal sealed class FoldingController : ICodeEditorContribution
                     AfterContentClassName = FoldedAfterClass,
                 }));
         }
+        if (hidden.Count == 0 && _decorationIds.Length == 0)
+        {
+            _column.Invalidate();
+            return;
+        }
         vm.SetHiddenAreas(hidden, Id);
         _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, decs)];
         _column.Invalidate();
@@ -231,6 +268,8 @@ internal sealed class FoldingController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
         _editor.DidChangeModelContent -= OnContentChanged;
         if (!_editor.Model.IsDisposed() && _decorationIds.Length > 0)
         {

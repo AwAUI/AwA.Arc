@@ -8,6 +8,7 @@ using AwAUI.UI;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.AwAUI.Plugins;
+using StreamMark.AwAUI.Rendering;
 using StreamMark.Core.Parsing;
 using UIButton = AwAUI.UI.Button;
 using UIComponent = AwAUI.UI.Component;
@@ -30,6 +31,8 @@ public class ChatThread : UIComponent
     private readonly ScrollController _scrollController = new();
     private readonly ObservableCollection<ChatMessage> _internalMessages = [];
     private readonly Dictionary<string, MarkdownStream> _activeStreams = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ChatParticipant> _participantMap = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<ChatParticipant>> _readByMap = new(StringComparer.Ordinal);
     private readonly HashSet<ChatMessage> _watchedMessages = [];
 
     private INotifyCollectionChanged? _subscribedCollection;
@@ -373,6 +376,11 @@ public class ChatThread : UIComponent
         var lastOwnIndex = FindLastOwnIndex(messages);
 
         var rowNodes = new NodeList(messages.Count + 4);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.Now, tz).DateTime);
+        var ownBubbleStyle = MarkdownArcStyle.FromTokens(
+            tokens, fontSize: 13.5, lineHeight: 19.6, blockSpacing: 8, foregroundOverride: tokens.AccentForeground);
+        var otherBubbleStyle = MarkdownArcStyle.FromTokens(
+            tokens, fontSize: 13.5, lineHeight: 19.6, blockSpacing: 8, foregroundOverride: tokens.Foreground);
         DateOnly? prevDay = null;
         ChatMessage? prevMsg = null;
 
@@ -384,7 +392,7 @@ public class ChatThread : UIComponent
 
             if (prevDay != day)
             {
-                rowNodes.Add(BuildDaySeparator(day, tz, culture, labels));
+                rowNodes.Add(BuildDaySeparator(day, today, culture, labels));
                 prevDay = day;
                 prevMsg = null;
             }
@@ -414,7 +422,7 @@ public class ChatThread : UIComponent
                 labels,
                 readers,
                 openPicker == msg.Id,
-                tokens));
+                isOwn ? ownBubbleStyle : otherBubbleStyle));
 
             prevMsg = msg;
         }
@@ -500,9 +508,8 @@ public class ChatThread : UIComponent
         return root;
     }
 
-    private Node BuildDaySeparator(DateOnly day, TimeZoneInfo tz, CultureInfo culture, ChatThreadLabels labels)
+    private Node BuildDaySeparator(DateOnly day, DateOnly today, CultureInfo culture, ChatThreadLabels labels)
     {
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.Now, tz).DateTime);
         string text;
         if (day == today) text = labels.Today;
         else if (day == today.AddDays(-1)) text = labels.Yesterday;
@@ -533,7 +540,7 @@ public class ChatThread : UIComponent
         ChatThreadLabels labels,
         List<ChatParticipant>? readers,
         bool pickerOpen,
-        ArcDesignTokens tokens)
+        MarkdownStyle bubbleStyle)
     {
         var stackChildren = new NodeList(5);
         var authorName = author?.Name ?? (string.IsNullOrEmpty(msg.AuthorId) ? labels.UnknownAuthor : msg.AuthorId);
@@ -553,13 +560,6 @@ public class ChatThread : UIComponent
         {
             if (format == ChatMessageFormat.Markdown)
             {
-                var bubbleStyle = MarkdownArcStyle.FromTokens(
-                    tokens,
-                    fontSize: 13.5,
-                    lineHeight: 19.6,
-                    blockSpacing: 8,
-                    foregroundOverride: isOwn ? tokens.AccentForeground : tokens.Foreground);
-
                 _activeStreams.TryGetValue(msg.Id, out var activeStream);
                 bubbleChildren.Add(new Markdown
                 {
@@ -767,30 +767,30 @@ public class ChatThread : UIComponent
 
     private Dictionary<string, ChatParticipant> BuildParticipantMap()
     {
-        var map = new Dictionary<string, ChatParticipant>(StringComparer.Ordinal);
-        if (Participants is null) return map;
+        _participantMap.Clear();
+        if (Participants is null) return _participantMap;
         foreach (var p in Participants)
         {
-            if (!string.IsNullOrEmpty(p.Id)) map[p.Id] = p;
+            if (!string.IsNullOrEmpty(p.Id)) _participantMap[p.Id] = p;
         }
-        return map;
+        return _participantMap;
     }
 
     private Dictionary<string, List<ChatParticipant>> BuildReadByMap(Dictionary<string, ChatParticipant> participants)
     {
-        var map = new Dictionary<string, List<ChatParticipant>>(StringComparer.Ordinal);
-        if (ReadBy is null) return map;
+        _readByMap.Clear();
+        if (ReadBy is null) return _readByMap;
         foreach (var (participantId, messageId) in ReadBy)
         {
             if (string.Equals(participantId, CurrentUserId, StringComparison.Ordinal)) continue;
-            if (!map.TryGetValue(messageId, out var list))
+            if (!_readByMap.TryGetValue(messageId, out var list))
             {
                 list = [];
-                map[messageId] = list;
+                _readByMap[messageId] = list;
             }
             list.Add(participants.TryGetValue(participantId, out var p) ? p : new ChatParticipant(participantId, participantId));
         }
-        return map;
+        return _readByMap;
     }
 
     private List<string> ResolveTypingNames(Dictionary<string, ChatParticipant> participants)

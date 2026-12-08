@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
@@ -25,6 +26,7 @@ internal sealed class CodeLensController : ICodeEditorContribution
     private readonly List<string> _zoneIds = [];
     private readonly List<(int LineNumber, List<CodeLens> Lenses)> _lines = [];
     private CancellationTokenSource? _cts;
+    private IDisposable? _debounceTimer;
 
     private CodeLensController(CodeEditor editor)
     {
@@ -81,15 +83,15 @@ internal sealed class CodeLensController : ICodeEditorContribution
         RunOnUi(() =>
         {
             if (ct.IsCancellationRequested || _editor.Model.IsDisposed()) return;
-            ClearZones();
             _lines.Clear();
             _lines.AddRange(grouped);
 
+            var newZones = new List<CodeEditorViewZone>(_lines.Count);
             foreach (var (lineNum, lenses) in _lines)
             {
                 var label = string.Join("  |  ", lenses.Select(static l => l.Command?.Title ?? string.Empty).Where(static s => s.Length > 0));
                 var afterLine = Math.Max(0, lineNum - 1);
-                var zoneId = _editor.Surface.AddViewZone(new CodeEditorViewZone
+                newZones.Add(new CodeEditorViewZone
                 {
                     AfterLineNumber = afterLine,
                     HeightInPx = 20,
@@ -99,12 +101,26 @@ internal sealed class CodeLensController : ICodeEditorContribution
                         _editor.Surface.DrawMonoLabel(dc, label, rect.X + 4, rect.Y + 2, palette.Muted);
                     },
                 });
-                if (!string.IsNullOrEmpty(zoneId)) _zoneIds.Add(zoneId);
             }
+            var added = _editor.Surface.ReplaceViewZones(_zoneIds, newZones);
+            _zoneIds.Clear();
+            _zoneIds.AddRange(added);
         });
     }
 
-    private void OnContentChanged(ModelContentChangedEvent e) { _ = RefreshAsync(); }
+    private void OnContentChanged(ModelContentChangedEvent e)
+    {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+        }
+        else
+        {
+            _ = RefreshAsync();
+        }
+    }
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
@@ -125,7 +141,8 @@ internal sealed class CodeLensController : ICodeEditorContribution
 
     private void ClearZones()
     {
-        foreach (var id in _zoneIds) _editor.Surface.RemoveViewZone(id);
+        if (_zoneIds.Count == 0) return;
+        _editor.Surface.ReplaceViewZones(_zoneIds, []);
         _zoneIds.Clear();
     }
 
@@ -138,6 +155,8 @@ internal sealed class CodeLensController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
         _editor.DidChangeModelContent -= OnContentChanged;
         _editor.MouseDown -= OnMouseDown;
         _cts?.Cancel();
@@ -160,6 +179,7 @@ internal sealed class InlayHintsController : ICodeEditorContribution
     private readonly List<IDisposable> _styleRegs = [];
     private string[] _decorationIds = [];
     private CancellationTokenSource? _cts;
+    private IDisposable? _inlayDebounce;
     private int _hintCount;
 
     private InlayHintsController(CodeEditor editor)
@@ -204,33 +224,48 @@ internal sealed class InlayHintsController : ICodeEditorContribution
         RunOnUi(() =>
         {
             if (ct.IsCancellationRequested || model.IsDisposed()) return;
-            Clear();
-            _hintCount = hints.Count;
-            if (hints.Count == 0) return;
-
-            var decs = new List<ModelDeltaDecoration>(hints.Count);
-            for (var i = 0; i < hints.Count; i++)
+            using (_editor.DecorationStyles.Batch())
             {
-                var h = hints[i];
-                var text = h.Label ?? string.Concat(h.LabelParts?.Select(static p => p.Label) ?? []);
-                if (string.IsNullOrEmpty(text)) continue;
-                var cls = $"arc-inlay-{i}";
-                _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
+                Clear();
+                _hintCount = hints.Count;
+                if (hints.Count == 0) return;
+
+                var decs = new List<ModelDeltaDecoration>(hints.Count);
+                for (var i = 0; i < hints.Count; i++)
                 {
-                    ContentText = text,
-                    ContentMarginEm = h.PaddingLeft ? 0.35 : 0.15,
-                    Background = CodeEditorThemeColor.InlayHintBackground,
-                    Foreground = CodeEditorThemeColor.InlayHintForeground,
-                }));
-                decs.Add(new ModelDeltaDecoration(
-                    new TextRange(h.Position.LineNumber, h.Position.Column, h.Position.LineNumber, h.Position.Column),
-                    new ModelDecorationOptions("inlay-hint") { AfterContentClassName = cls }));
+                    var h = hints[i];
+                    var text = h.Label ?? string.Concat(h.LabelParts?.Select(static p => p.Label) ?? []);
+                    if (string.IsNullOrEmpty(text)) continue;
+                    var cls = $"arc-inlay-{i}";
+                    _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
+                    {
+                        ContentText = text,
+                        ContentMarginEm = h.PaddingLeft ? 0.35 : 0.15,
+                        Background = CodeEditorThemeColor.InlayHintBackground,
+                        Foreground = CodeEditorThemeColor.InlayHintForeground,
+                    }));
+                    decs.Add(new ModelDeltaDecoration(
+                        new TextRange(h.Position.LineNumber, h.Position.Column, h.Position.LineNumber, h.Position.Column),
+                        new ModelDecorationOptions("inlay-hint") { AfterContentClassName = cls }));
+                }
+                _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
             }
-            _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
         });
     }
 
-    private void OnChanged(ModelContentChangedEvent e) { _ = RefreshAsync(); }
+    private void OnChanged(ModelContentChangedEvent e)
+    {
+        _inlayDebounce?.Dispose();
+        _inlayDebounce = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _inlayDebounce = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+        }
+        else
+        {
+            _ = RefreshAsync();
+        }
+    }
 
     private void Clear()
     {
@@ -253,10 +288,12 @@ internal sealed class InlayHintsController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _inlayDebounce?.Dispose();
+        _inlayDebounce = null;
         _editor.DidChangeModelContent -= OnChanged;
         _cts?.Cancel();
         _cts?.Dispose();
-        Clear();
+        using (_editor.DecorationStyles.Batch()) Clear();
     }
 }
 
@@ -455,6 +492,7 @@ internal sealed class SemanticTokensController : ICodeEditorContribution
     private readonly List<IDisposable> _styleRegs = [];
     private string[] _decorationIds = [];
     private CancellationTokenSource? _cts;
+    private IDisposable? _semDebounceTimer;
 
     private SemanticTokensController(CodeEditor editor)
     {
@@ -549,7 +587,19 @@ internal sealed class SemanticTokensController : ICodeEditorContribution
         });
     }
 
-    private void OnChanged(ModelContentChangedEvent e) { _ = RefreshAsync(); }
+    private void OnChanged(ModelContentChangedEvent e)
+    {
+        _semDebounceTimer?.Dispose();
+        _semDebounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _semDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+        }
+        else
+        {
+            _ = RefreshAsync();
+        }
+    }
 
     private void ClearDecorations()
     {
@@ -569,12 +619,17 @@ internal sealed class SemanticTokensController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _semDebounceTimer?.Dispose();
+        _semDebounceTimer = null;
         _editor.DidChangeModelContent -= OnChanged;
         _cts?.Cancel();
         _cts?.Dispose();
         ClearDecorations();
-        foreach (var r in _styleRegs) r.Dispose();
-        _styleRegs.Clear();
+        using (_editor.DecorationStyles.Batch())
+        {
+            foreach (var r in _styleRegs) r.Dispose();
+            _styleRegs.Clear();
+        }
     }
 }
 
@@ -600,6 +655,7 @@ internal sealed class ColorPickerController : ICodeEditorContribution
     private readonly List<ColorInformation> _colors = [];
     private string[] _decorationIds = [];
     private ColorInformation? _activeColor;
+    private IDisposable? _colorDebounceTimer;
     private string _hexDraft = "#3b82f6";
 
     private ColorPickerController(CodeEditor editor)
@@ -640,29 +696,32 @@ internal sealed class ColorPickerController : ICodeEditorContribution
         RunOnUi(() =>
         {
             if (model.IsDisposed()) return;
-            Clear();
-            _colors.AddRange(found);
-            if (_colors.Count == 0) return;
-
-            var decs = new List<ModelDeltaDecoration>(_colors.Count);
-            for (var i = 0; i < _colors.Count; i++)
+            using (_editor.DecorationStyles.Batch())
             {
-                var c = _colors[i].Color;
-                var swatch = Color.FromRgba(
-                    (byte)Math.Clamp((int)Math.Round(c.Red * 255), 0, 255),
-                    (byte)Math.Clamp((int)Math.Round(c.Green * 255), 0, 255),
-                    (byte)Math.Clamp((int)Math.Round(c.Blue * 255), 0, 255),
-                    (byte)Math.Clamp((int)Math.Round(c.Alpha * 255), 0, 255));
-                var cls = $"arc-color-{i}";
-                _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
+                Clear();
+                _colors.AddRange(found);
+                if (_colors.Count == 0) return;
+
+                var decs = new List<ModelDeltaDecoration>(_colors.Count);
+                for (var i = 0; i < _colors.Count; i++)
                 {
-                    InlineBoxSize = 0.72,
-                    Background = DecorationBrush.From(swatch),
-                    Border = CodeEditorThemeColor.ColorDecoratorBorder,
-                }));
-                decs.Add(new ModelDeltaDecoration(_colors[i].Range, new ModelDecorationOptions("color-swatch") { InlineClassName = cls }));
+                    var c = _colors[i].Color;
+                    var swatch = Color.FromRgba(
+                        (byte)Math.Clamp((int)Math.Round(c.Red * 255), 0, 255),
+                        (byte)Math.Clamp((int)Math.Round(c.Green * 255), 0, 255),
+                        (byte)Math.Clamp((int)Math.Round(c.Blue * 255), 0, 255),
+                        (byte)Math.Clamp((int)Math.Round(c.Alpha * 255), 0, 255));
+                    var cls = $"arc-color-{i}";
+                    _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
+                    {
+                        InlineBoxSize = 0.72,
+                        Background = DecorationBrush.From(swatch),
+                        Border = CodeEditorThemeColor.ColorDecoratorBorder,
+                    }));
+                    decs.Add(new ModelDeltaDecoration(_colors[i].Range, new ModelDecorationOptions("color-swatch") { InlineClassName = cls }));
+                }
+                _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
             }
-            _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
         });
     }
 
@@ -689,7 +748,19 @@ internal sealed class ColorPickerController : ICodeEditorContribution
         _editor.SetOverlay(Id, null);
     }
 
-    private void OnChanged(ModelContentChangedEvent e) { _ = RefreshAsync(); }
+    private void OnChanged(ModelContentChangedEvent e)
+    {
+        _colorDebounceTimer?.Dispose();
+        _colorDebounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _colorDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+        }
+        else
+        {
+            _ = RefreshAsync();
+        }
+    }
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
@@ -796,10 +867,12 @@ internal sealed class ColorPickerController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _colorDebounceTimer?.Dispose();
+        _colorDebounceTimer = null;
         _editor.DidChangeModelContent -= OnChanged;
         _editor.MouseDown -= OnMouseDown;
         ClosePicker();
-        Clear();
+        using (_editor.DecorationStyles.Batch()) Clear();
     }
 }
 
@@ -1041,9 +1114,13 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
     public static EditorContributionDescription Description { get; } =
         new(Id, static e => new UnicodeHighlighterController(e), EditorContributionInstantiation.AfterFirstRender);
 
+    private static readonly SearchValues<char> s_suspiciousChars = SearchValues.Create(
+        "\u200B\u200C\u200D\uFEFF\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069");
+
     private readonly CodeEditor _editor;
     private readonly IDisposable _styleReg;
     private string[] _decorationIds = [];
+    private IDisposable? _unicodeDebounce;
 
     private UnicodeHighlighterController(CodeEditor editor)
     {
@@ -1059,38 +1136,48 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
 
     public int HighlightCount => _decorationIds.Length;
 
-    private void OnChanged(ModelContentChangedEvent _) => Scan();
+    private void OnChanged(ModelContentChangedEvent _)
+    {
+        _unicodeDebounce?.Dispose();
+        _unicodeDebounce = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _unicodeDebounce = clock.Schedule(TimeSpan.FromMilliseconds(250), Scan);
+        }
+        else
+        {
+            Scan();
+        }
+    }
 
     private void Scan()
     {
+        _unicodeDebounce = null;
         var model = _editor.Model;
         if (model.IsDisposed()) return;
         var decs = new List<ModelDeltaDecoration>();
+        var opts = new ModelDecorationOptions("unicode") { InlineClassName = HighlightClass };
         var lines = Math.Min(model.GetLineCount(), 4000);
         for (var ln = 1; ln <= lines; ln++)
         {
             var text = model.GetLineContent(ln);
-            for (var i = 0; i < text.Length; i++)
+            var span = text.AsSpan();
+            var idx = span.IndexOfAny(s_suspiciousChars);
+            while (idx >= 0)
             {
-                var ch = text[i];
-                if (IsSuspiciousUnicode(ch))
-                {
-                    decs.Add(new ModelDeltaDecoration(
-                        new TextRange(ln, i + 1, ln, i + 2),
-                        new ModelDecorationOptions("unicode") { InlineClassName = HighlightClass }));
-                }
+                decs.Add(new ModelDeltaDecoration(new TextRange(ln, idx + 1, ln, idx + 2), opts));
+                var next = span[(idx + 1)..].IndexOfAny(s_suspiciousChars);
+                idx = next >= 0 ? idx + 1 + next : -1;
             }
         }
+        if (decs.Count == 0 && _decorationIds.Length == 0) return;
         _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
     }
 
-    private static bool IsSuspiciousUnicode(char c) =>
-        c is '\u200B' or '\u200C' or '\u200D' or '\uFEFF'
-            or (>= '\u202A' and <= '\u202E')
-            or (>= '\u2066' and <= '\u2069');
-
     public void Dispose()
     {
+        _unicodeDebounce?.Dispose();
+        _unicodeDebounce = null;
         _editor.DidChangeModelContent -= OnChanged;
         if (_decorationIds.Length > 0 && !_editor.Model.IsDisposed())
         {

@@ -13,8 +13,10 @@ namespace StreamMark.Mermaid;
 /// </summary>
 public sealed class SvgDiagramResult : DiagramResult
 {
-    private static readonly Lazy<SvgTextRenderer> s_textRenderer = new(() =>
-        new TextEngineSvgTextRenderer(new DefaultTextEngine(SystemFonts.CreateCollection())));
+    private static readonly Lazy<SvgRenderOptions> s_renderOptions = new(() => new SvgRenderOptions
+    {
+        TextRenderer = new TextEngineSvgTextRenderer(new DefaultTextEngine(SystemFonts.CreateCollection())),
+    });
 
     private readonly SvgDocument _document;
     private readonly Size _size;
@@ -37,9 +39,6 @@ public sealed class SvgDiagramResult : DiagramResult
     public override void Draw(DrawingContext context, Rect destination)
     {
         if (destination.Width <= 0 || destination.Height <= 0) return;
-        _document.Draw(context, destination, new SvgRenderOptions
-        {
-            TextRenderer = s_textRenderer.Value,
-        });
+        _document.Draw(context, destination, s_renderOptions.Value);
     }
 }

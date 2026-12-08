@@ -99,6 +99,20 @@ internal sealed class CodeEditorSurface : IDisposable
     private readonly Dictionary<string, CodeEditorViewZone> _viewZones = new(StringComparer.Ordinal);
     private readonly List<CodeEditorGhostText> _ghostTexts = [];
     private readonly List<string> _currentChords = [];
+    private readonly Dictionary<int, CodeEditorShapedLine> _viewLineCache = new(64);
+    private readonly Dictionary<int, GlyphRun> _lineNumberGlyphCache = new(128);
+    private readonly List<Marker> _cachedMarkers = [];
+    private readonly List<(int Indent, int End)> _minimapBarCache = [];
+    private int _minimapCacheVersion = -1;
+    private int _minimapCacheLineCount = -1;
+    private int _minimapCacheMaxCols = -1;
+    private bool _markersCacheDirty = true;
+    private Point _lastHoverLocal = new(float.NaN, float.NaN);
+
+    [ThreadStatic]
+    private static ushort[]? t_asciiGlyphBuf;
+    [ThreadStatic]
+    private static Point[]? t_asciiPosBuf;
 
     private UIRoot? _root;
     private Element? _viewportEl;
@@ -148,10 +162,31 @@ internal sealed class CodeEditorSurface : IDisposable
     {
         _editor = editor;
         _palette = CodeEditorPalette.FromTokens(ArcThemeManager.PeekTokens());
-        _metrics = new CodeEditorTextMetrics(editor.EffectiveFontFamilies, editor.FontSize);
+        _metrics = CodeEditorTextMetrics.GetOrCreate(editor.EffectiveFontFamilies, editor.FontSize);
         _textCache = new CodeEditorTextCache(_metrics);
         _textInputClient = new CodeEditorTextInputClient(this);
+        editor.MarkerService.MarkerChanged += OnMarkersChanged;
         RebuildTokenPalette();
+    }
+
+    private void OnMarkersChanged(IReadOnlyList<Uri> resources)
+    {
+        if (_editor.Model.IsDisposed()) return;
+        var myUri = _editor.Model.Uri;
+        for (var i = 0; i < resources.Count; i++)
+        {
+            if (resources[i] == myUri)
+            {
+                _markersCacheDirty = true;
+                InvalidateLayers(CodeEditorLayers.OverviewRuler);
+                return;
+            }
+        }
+    }
+
+    internal void InvalidateLineCache()
+    {
+        _viewLineCache.Clear();
     }
 
     public CodeEditor Editor => _editor;
@@ -213,6 +248,40 @@ internal sealed class CodeEditorSurface : IDisposable
         ViewZonesVisualChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Atomically removes <paramref name="removeIds"/> and inserts <paramref name="addZones"/> in a single
+    /// <c>ViewModel.ChangeWhitespace</c> transaction and single repaint invalidation.
+    /// </summary>
+    public List<string> ReplaceViewZones(IReadOnlyList<string> removeIds, IReadOnlyList<CodeEditorViewZone> addZones)
+    {
+        var added = new List<string>(addZones.Count);
+        if (_editor.ViewModel is not { } vm) return added;
+        if (removeIds.Count == 0 && addZones.Count == 0) return added;
+
+        vm.ChangeWhitespace(accessor =>
+        {
+            for (var i = 0; i < removeIds.Count; i++)
+            {
+                var id = removeIds[i];
+                if (!string.IsNullOrEmpty(id) && _viewZones.Remove(id))
+                {
+                    accessor.RemoveWhitespace(id);
+                }
+            }
+            for (var i = 0; i < addZones.Count; i++)
+            {
+                var zone = addZones[i];
+                var id = accessor.InsertWhitespace(zone.AfterLineNumber, zone.AfterColumn, zone.HeightInPx, 0);
+                zone.Id = id;
+                _viewZones[id] = zone;
+                added.Add(id);
+            }
+        });
+        InvalidateLayers(CodeEditorLayers.All);
+        ViewZonesVisualChanged?.Invoke();
+        return added;
+    }
+
     public void Attach(UIRoot? root, Element? viewportEl)
     {
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
@@ -269,13 +338,18 @@ internal sealed class CodeEditorSurface : IDisposable
     {
         var families = _editor.EffectiveFontFamilies;
         var size = _editor.FontSize;
-        if (Math.Abs(_metrics.FontSize - size) < 0.01 && _metrics.FontFamilies.SequenceEqual(families))
+        var targetEngine = _root?.TextEngine;
+        if (Math.Abs(_metrics.FontSize - size) < 0.01
+            && _metrics.FontFamilies.SequenceEqual(families)
+            && (targetEngine is null || ReferenceEquals(_metrics.Engine, targetEngine)))
         {
             return;
         }
-        _metrics = new CodeEditorTextMetrics(families, size, 1.35, _root?.TextEngine);
+        _metrics = CodeEditorTextMetrics.GetOrCreate(families, size, 1.35, targetEngine);
         _textCache.Dispose();
         _textCache = new CodeEditorTextCache(_metrics);
+        _viewLineCache.Clear();
+        _lineNumberGlyphCache.Clear();
         RebuildTokenPalette();
         UpdateConfiguration();
         InvalidateLayers(CodeEditorLayers.All);
@@ -313,6 +387,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
         _tokenPalette = [.. list];
         _textCache.SetPalette(_tokenPalette);
+        _viewLineCache.Clear();
     }
 
     public void InvalidateKeybindings() => _keybindingResolver = null;
@@ -483,10 +558,17 @@ internal sealed class CodeEditorSurface : IDisposable
 
     internal CodeEditorShapedLine GetShapedLine(int viewLineNumber, EditorTextRange visibleRange)
     {
+        if (_viewLineCache.TryGetValue(viewLineNumber, out var cached))
+        {
+            return cached;
+        }
         var vm = _editor.ViewModel!;
         var data = vm.GetViewportViewLineRenderingData(visibleRange, viewLineNumber);
         var colors = ComputeLineColors(viewLineNumber, data);
-        return _textCache.GetLine(data.Content, data.TabSize, colors);
+        var shaped = _textCache.GetLine(data.Content, data.TabSize, colors);
+        if (_viewLineCache.Count > 256) _viewLineCache.Clear();
+        _viewLineCache[viewLineNumber] = shaped;
+        return shaped;
     }
 
     private CodeEditorLineColors? ComputeLineColors(int viewLineNumber, ViewLineRenderingData data)
@@ -932,13 +1014,14 @@ internal sealed class CodeEditorSurface : IDisposable
             var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
             var hasCursor = modelPos.LineNumber == primaryModelLine;
 
-            // Line number
+            // Line number (cached GlyphRun fast path — zero allocations per frame)
             if (_editor.ShowLineNumbers && isFirst)
             {
-                var numStr = modelPos.LineNumber.ToString(CultureInfo.InvariantCulture);
-                var numW = numStr.Length * _metrics.CharWidth;
+                var lineNum = modelPos.LineNumber;
+                var digits = lineNum < 10 ? 1 : lineNum < 100 ? 2 : lineNum < 1000 ? 3 : lineNum < 10000 ? 4 : lineNum < 100000 ? 5 : 6;
+                var numW = digits * _metrics.CharWidth;
                 var numColor = hasCursor ? _palette.ActiveLineNumber : _palette.LineNumber;
-                DrawSimpleMonoText(dc, numStr, lineNumRight - numW, y, numColor);
+                DrawLineNumber(dc, lineNum, lineNumRight - numW, y, numColor);
             }
 
             // Custom gutter columns (glyph margin, lines decorations, folding chevrons, diff bars)
@@ -988,24 +1071,50 @@ internal sealed class CodeEditorSurface : IDisposable
         var sliderH = MathF.Max(18f, (float)((vp.EndLineNumber - vp.StartLineNumber + 1) * pxPerLine));
         dc.FillRect(new Rect(left + 1f, sliderTop, (float)_minimapWidth - 1f, sliderH), _palette.MinimapSlider);
 
-        // Sampled miniature code bars per line
+        // Sampled miniature code bars per line (cached per model version + line count to avoid GetLineContent allocs during scroll)
         var maxCols = Math.Max(10, (int)((_minimapWidth - 8) / 1.1));
+        var ver = _editor.Model.GetVersionId();
+        if (_minimapCacheVersion != ver || _minimapCacheLineCount != lineCount || _minimapCacheMaxCols != maxCols)
+        {
+            _minimapBarCache.Clear();
+            if (_minimapBarCache.Capacity < lineCount) _minimapBarCache.Capacity = Math.Min(lineCount, 20000);
+            var scanMax = Math.Min(lineCount, 20000);
+            for (var ln = 1; ln <= scanMax; ln++)
+            {
+                var text = vm.GetLineContent(ln);
+                var indent = 0;
+                while (indent < text.Length && (text[indent] == ' ' || text[indent] == '\t')) indent++;
+                var endCol = indent >= text.Length ? 0 : Math.Min(text.Length, maxCols);
+                _minimapBarCache.Add((indent, endCol));
+            }
+            _minimapCacheVersion = ver;
+            _minimapCacheLineCount = lineCount;
+            _minimapCacheMaxCols = maxCols;
+        }
+
+        var barColor = CodeEditorPalette.WithAlpha(_palette.Foreground, 0.28f);
         for (var line = startLine; line <= endLine; line++)
         {
-            var text = vm.GetLineContent(line);
-            if (text.Length == 0) continue;
+            int indent, endCol;
+            if (line - 1 < _minimapBarCache.Count)
+            {
+                (indent, endCol) = _minimapBarCache[line - 1];
+            }
+            else
+            {
+                var text = vm.GetLineContent(line);
+                indent = 0;
+                while (indent < text.Length && (text[indent] == ' ' || text[indent] == '\t')) indent++;
+                endCol = indent >= text.Length ? 0 : Math.Min(text.Length, maxCols);
+            }
+            if (endCol <= indent) continue;
+
             var y = (float)((line - startLine) * pxPerLine);
             var barH = MathF.Max(1f, (float)(pxPerLine * 0.65));
-
-            var indent = 0;
-            while (indent < text.Length && (text[indent] == ' ' || text[indent] == '\t')) indent++;
-            if (indent >= text.Length) continue;
-
-            var end = Math.Min(text.Length, maxCols);
             var bx = left + 4f + indent * 1.1f;
-            var bw = MathF.Max(2f, (end - indent) * 1.1f);
+            var bw = MathF.Max(2f, (endCol - indent) * 1.1f);
             if (bx + bw > left + (float)_minimapWidth - 2f) bw = MathF.Max(2f, left + (float)_minimapWidth - 2f - bx);
-            dc.FillRect(new Rect(bx, y, bw, barH), CodeEditorPalette.WithAlpha(_palette.Foreground, 0.28f));
+            dc.FillRect(new Rect(bx, y, bw, barH), barColor);
         }
     }
 
@@ -1020,9 +1129,16 @@ internal sealed class CodeEditorSurface : IDisposable
         if (_editor.ViewModel is not { } vm) return;
         var lineCount = Math.Max(1, vm.GetLineCount());
 
-        // Markers (Errors / Warnings / Info)
-        foreach (var marker in _editor.MarkerService.Read(new MarkerReadOptions { Resource = _editor.Model.Uri }))
+        // Cached markers for current model (refreshed only on MarkerService.MarkerChanged)
+        if (_markersCacheDirty)
         {
+            _markersCacheDirty = false;
+            _cachedMarkers.Clear();
+            _cachedMarkers.AddRange(_editor.MarkerService.Read(new MarkerReadOptions { Resource = _editor.Model.Uri }));
+        }
+        for (var i = 0; i < _cachedMarkers.Count; i++)
+        {
+            var marker = _cachedMarkers[i];
             var y = (float)((marker.StartLineNumber - 1) / (double)lineCount * size.Height);
             var color = marker.Severity switch
             {
@@ -1072,36 +1188,78 @@ internal sealed class CodeEditorSurface : IDisposable
         }
     }
 
+    private void DrawLineNumber(DrawingContext dc, int lineNumber, double x, double y, Color color)
+    {
+        if (_metrics.SupportsFastPath)
+        {
+            if (!_lineNumberGlyphCache.TryGetValue(lineNumber, out var run))
+            {
+                var face = _metrics.Face!;
+                var table = _metrics.AsciiGlyphs!;
+                var charW = (float)_metrics.CharWidth;
+                Span<char> chars = stackalloc char[12];
+                lineNumber.TryFormat(chars, out var len, provider: CultureInfo.InvariantCulture);
+                var glyphs = new ushort[len];
+                var positions = new Point[len];
+                for (var i = 0; i < len; i++)
+                {
+                    glyphs[i] = table[chars[i]];
+                    positions[i] = new Point(i * charW, 0);
+                }
+                run = new GlyphRun(face, (float)_metrics.FontSize, glyphs, positions);
+                if (_lineNumberGlyphCache.Count < 2048) _lineNumberGlyphCache[lineNumber] = run;
+            }
+            dc.DrawGlyphRun(run, new Point((float)x, (float)(y + _metrics.Baseline)), color);
+            return;
+        }
+        DrawSimpleMonoText(dc, lineNumber.ToString(CultureInfo.InvariantCulture), x, y, color);
+    }
+
     internal void DrawMonoLabel(DrawingContext dc, string text, double x, double y, Color color, bool italic = false) =>
         DrawSimpleMonoText(dc, text, x, y, color, italic);
 
     private void DrawSimpleMonoText(DrawingContext dc, string text, double x, double y, Color color, bool italic = false)
     {
         if (string.IsNullOrEmpty(text)) return;
-        if (!italic && _metrics.SupportsFastPath && text.All(static c => c is >= ' ' and <= '~'))
+        if (!italic && _metrics.SupportsFastPath)
         {
-            var face = _metrics.Face!;
-            var table = _metrics.AsciiGlyphs!;
-            var charW = (float)_metrics.CharWidth;
-            var glyphs = new ushort[text.Length];
-            var positions = new Point[text.Length];
-            var count = 0;
+            var allAscii = true;
             for (var i = 0; i < text.Length; i++)
             {
-                var ch = text[i];
-                if (ch == ' ') continue;
-                var g = table[ch];
-                if (g == 0) continue;
-                glyphs[count] = g;
-                positions[count] = new Point(i * charW, 0);
-                count++;
+                var c = text[i];
+                if (c < ' ' || c > '~') { allAscii = false; break; }
             }
-            if (count > 0)
+            if (allAscii)
             {
-                dc.DrawGlyphRun(new GlyphRun(face, (float)_metrics.FontSize, glyphs.AsSpan(0, count), positions.AsSpan(0, count)),
-                    new Point((float)x, (float)(y + _metrics.Baseline)), color);
+                var face = _metrics.Face!;
+                var table = _metrics.AsciiGlyphs!;
+                var charW = (float)_metrics.CharWidth;
+                var glyphs = t_asciiGlyphBuf;
+                var positions = t_asciiPosBuf;
+                if (glyphs is null || glyphs.Length < text.Length)
+                {
+                    var cap = Math.Max(64, text.Length);
+                    glyphs = t_asciiGlyphBuf = new ushort[cap];
+                    positions = t_asciiPosBuf = new Point[cap];
+                }
+                var count = 0;
+                for (var i = 0; i < text.Length; i++)
+                {
+                    var ch = text[i];
+                    if (ch == ' ') continue;
+                    var g = table[ch];
+                    if (g == 0) continue;
+                    glyphs[count] = g;
+                    positions![count] = new Point(i * charW, 0);
+                    count++;
+                }
+                if (count > 0)
+                {
+                    dc.DrawGlyphRun(new GlyphRun(face, (float)_metrics.FontSize, glyphs.AsSpan(0, count), positions!.AsSpan(0, count)),
+                        new Point((float)x, (float)(y + _metrics.Baseline)), color);
+                }
+                return;
             }
-            return;
         }
 
         var lineHeight = AwAUI.Text.LineHeight.Pixels((float)_metrics.LineHeight);
@@ -1238,6 +1396,14 @@ internal sealed class CodeEditorSurface : IDisposable
             return;
         }
 
+        if (!_draggingGutter && !_draggingColumn && !_draggingSelection
+            && MathF.Abs(local.X - _lastHoverLocal.X) < 1.5f
+            && MathF.Abs(local.Y - _lastHoverLocal.Y) < 1.5f)
+        {
+            return;
+        }
+        _lastHoverLocal = local;
+
         var target = HitTest(local);
         var mouseEvt = new CodeEditorMouseEvent(e, target);
         _editor.RaiseMouseDown(mouseEvt);
@@ -1368,6 +1534,14 @@ internal sealed class CodeEditorSurface : IDisposable
             ScrollFromMinimapY(local.Y);
             return;
         }
+
+        if (!_draggingGutter && !_draggingColumn && !_draggingSelection
+            && MathF.Abs(local.X - _lastHoverLocal.X) < 1.5f
+            && MathF.Abs(local.Y - _lastHoverLocal.Y) < 1.5f)
+        {
+            return;
+        }
+        _lastHoverLocal = local;
 
         var target = HitTest(local);
         _editor.RaiseMouseMove(new CodeEditorMouseEvent(e, target));
@@ -1571,7 +1745,11 @@ internal sealed class CodeEditorSurface : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _editor.MarkerService.MarkerChanged -= OnMarkersChanged;
         Detach();
+        _viewLineCache.Clear();
+        _lineNumberGlyphCache.Clear();
+        _minimapBarCache.Clear();
         _textCache.Dispose();
     }
 }

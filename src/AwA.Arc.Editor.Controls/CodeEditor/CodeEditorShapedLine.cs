@@ -116,6 +116,11 @@ internal sealed class CodeEditorShapedLine : IDisposable
         }
     }
 
+    [ThreadStatic]
+    private static List<ushort>? t_glyphScratch;
+    [ThreadStatic]
+    private static List<Point>? t_posScratch;
+
     private List<(int ColorId, GlyphRun Run)> GetGlyphRuns(Piece piece, Color defaultForeground)
     {
         if (piece.GlyphRuns is not null) return piece.GlyphRuns;
@@ -128,8 +133,10 @@ internal sealed class CodeEditorShapedLine : IDisposable
 
         var start = piece.Start;
         var end = piece.Start + piece.Length;
-        var glyphs = new List<ushort>(piece.Length);
-        var positions = new List<Point>(piece.Length);
+        var glyphs = t_glyphScratch ??= new List<ushort>(128);
+        var positions = t_posScratch ??= new List<Point>(128);
+        glyphs.Clear();
+        positions.Clear();
 
         var currentColor = -1;
         void Flush()
@@ -140,12 +147,38 @@ internal sealed class CodeEditorShapedLine : IDisposable
             positions.Clear();
         }
 
+        // O(L) single-pointer sweep over both _offsetToIndex (tabs) and _colors (tokens)
+        var tokenIdx = 0;
+        var tokenCount = _colors?.Count ?? 0;
+        var tokenEnd = tokenCount > 0 ? _colors!.GetEndOffset(0) : int.MaxValue;
+        var tokenColor = tokenCount > 0 ? _colors!.GetForeground(0) : 1;
+        var map = _offsetToIndex;
+        var offsetCursor = map is null ? start : ToOffset(start);
+
         for (var i = start; i < end; i++)
         {
             var ch = Text[i];
+            if (map is not null)
+            {
+                while (offsetCursor + 1 < map.Length && map[offsetCursor + 1] <= i)
+                {
+                    offsetCursor++;
+                }
+            }
+            else
+            {
+                offsetCursor = i;
+            }
+
             if (ch == ' ') continue;
-            var offset = ToOffset(i);
-            var colorId = _colors?.GetForegroundAt(offset) ?? 1;
+
+            while (tokenIdx + 1 < tokenCount && offsetCursor >= tokenEnd)
+            {
+                tokenIdx++;
+                tokenEnd = _colors!.GetEndOffset(tokenIdx);
+                tokenColor = _colors.GetForeground(tokenIdx);
+            }
+            var colorId = tokenColor;
             if (colorId != currentColor)
             {
                 Flush();

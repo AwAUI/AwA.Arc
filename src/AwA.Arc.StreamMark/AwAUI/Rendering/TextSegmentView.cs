@@ -44,6 +44,7 @@ public sealed class TextSegmentView : ISelectableSegment
     private readonly Dictionary<string, ImageSlot> _imageSlots = new(StringComparer.Ordinal);
     private readonly List<LineFragment> _fragScratch = [];
     private readonly List<Rect> _rectScratch = [];
+    private readonly List<int> _boundaryScratch = [];
     private readonly List<(long FromEnd, int Length, TimeSpan Time)> _fadeBatches = [];
     private IDisposable? _fadeTimer;
     private StreamingState? _subscribedStreaming;
@@ -428,7 +429,6 @@ public sealed class TextSegmentView : ISelectableSegment
             OverflowWrap = _wrap ? OverflowWrap.BreakWord : OverflowWrap.Normal,
         };
 
-        var builder = new ParagraphBuilder(pStyle, engine);
         _inlineBoxes.Clear();
         _placeholders.Clear();
 
@@ -436,26 +436,52 @@ public sealed class TextSegmentView : ISelectableSegment
         var len = text.Length;
         if (len == 0)
         {
-            _layout = builder.Build();
+            _layout = new ParagraphBuilder(pStyle, engine).Build();
             return;
         }
 
-        // 收集所有边界点（样式 span 与占位对象）
-        var boundaries = new SortedSet<int> { 0, len };
-        foreach (var s in _content.Spans) { boundaries.Add(Math.Clamp(s.Start, 0, len)); boundaries.Add(Math.Clamp(s.End, 0, len)); }
-        foreach (var o in _content.Objects)
+        // Fast path: plain text with no spans or inline objects skips boundary sorting & ParagraphBuilder
+        if (_content.Spans.Length == 0 && _content.Objects.Length == 0)
         {
+            _layout = engine.CreateLayout(text, pStyle, maxWidth);
+            return;
+        }
+
+        var builder = new ParagraphBuilder(pStyle, engine);
+
+        // 收集并排序去重所有边界点（复用 _boundaryScratch，零 SortedSet / ToArray 分配）
+        var points = _boundaryScratch;
+        points.Clear();
+        points.Add(0);
+        points.Add(len);
+        for (var i = 0; i < _content.Spans.Length; i++)
+        {
+            var s = _content.Spans[i];
+            points.Add(Math.Clamp(s.Start, 0, len));
+            points.Add(Math.Clamp(s.End, 0, len));
+        }
+        for (var i = 0; i < _content.Objects.Length; i++)
+        {
+            var o = _content.Objects[i];
             if (o.Offset >= 0 && o.Offset < len)
             {
-                boundaries.Add(o.Offset);
-                boundaries.Add(o.Offset + 1);
+                points.Add(o.Offset);
+                points.Add(o.Offset + 1);
+            }
+        }
+        points.Sort();
+        var uniqueCount = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (uniqueCount == 0 || points[i] != points[uniqueCount - 1])
+            {
+                points[uniqueCount++] = points[i];
             }
         }
 
         var isStandaloneImage = _content.Objects.Length == 1 && len == 1 && _content.Objects[0].Kind == InlineObjectKind.Image;
-        var points = boundaries.ToArray();
 
-        for (var p = 0; p < points.Length - 1; p++)
+        for (var p = 0; p < uniqueCount - 1; p++)
         {
             var start = points[p];
             var end = points[p + 1];

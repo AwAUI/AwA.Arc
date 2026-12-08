@@ -105,7 +105,18 @@ public class MarkdownView : Component, ISelectionHost
     private MarkdownStyle EffectiveStyle =>
         Style ?? (TryUse<MarkdownStyle>(out var ctx) ? ctx : MarkdownStyle.DefaultLight);
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is MarkdownView o
+        && string.Equals(Markdown, o.Markdown, StringComparison.Ordinal)
+        && ReferenceEquals(Document, o.Document)
+        && ReferenceEquals(Stream, o.Stream)
+        && ReferenceEquals(Services, o.Services)
+        && ReferenceEquals(Style, o.Style)
+        && string.Equals(ImageBaseUri, o.ImageBaseUri, StringComparison.Ordinal)
+        && ImageMaxSize == o.ImageMaxSize
+        && IsTaskInteractionEnabled == o.IsTaskInteractionEnabled
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(InlineStyle, o.InlineStyle, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {

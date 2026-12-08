@@ -129,7 +129,18 @@ public sealed class DiffEditor : Component
 
     // ---- Component Lifecycle ----
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is DiffEditor o
+        && string.Equals(_lastOrig, o.OriginalText ?? string.Empty, StringComparison.Ordinal)
+        && string.Equals(_lastMod, o.ModifiedText ?? string.Empty, StringComparison.Ordinal)
+        && string.Equals(_lastLang, o.LanguageId ?? LanguageIds.PlaintextLanguageId, StringComparison.Ordinal)
+        && _lastSideBySide == o.RenderSideBySide
+        && _lastHideUnchanged == o.HideUnchangedRegions
+        && _lastIgnoreTrimWs == o.IgnoreTrimWhitespace
+        && _lastReadOnly == o.IsReadOnly
+        && FontSize.Equals(o.FontSize)
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(InlineStyle, o.InlineStyle, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {
@@ -348,28 +359,31 @@ public sealed class DiffEditor : Component
 
     private void RegisterDiffStyles(CodeEditor editor)
     {
-        _styleRegs.Add(editor.DecorationStyles.Register(InsertedLineClass, new CodeEditorDecorationStyle
+        using (editor.DecorationStyles.Batch())
         {
-            Background = CodeEditorThemeColor.DiffInsertedLine,
-        }));
-        _styleRegs.Add(editor.DecorationStyles.Register(RemovedLineClass, new CodeEditorDecorationStyle
-        {
-            Background = CodeEditorThemeColor.DiffRemovedLine,
-        }));
-        _styleRegs.Add(editor.DecorationStyles.Register(InsertedCharClass, new CodeEditorDecorationStyle
-        {
-            Background = CodeEditorThemeColor.DiffInsertedText,
-            InlineCornerRadius = 2,
-        }));
-        _styleRegs.Add(editor.DecorationStyles.Register(RemovedCharClass, new CodeEditorDecorationStyle
-        {
-            Background = CodeEditorThemeColor.DiffRemovedText,
-            InlineCornerRadius = 2,
-        }));
-        _styleRegs.Add(editor.DecorationStyles.Register(MovedBlockClass, new CodeEditorDecorationStyle
-        {
-            Border = CodeEditorThemeColor.Info,
-        }));
+            _styleRegs.Add(editor.DecorationStyles.Register(InsertedLineClass, new CodeEditorDecorationStyle
+            {
+                Background = CodeEditorThemeColor.DiffInsertedLine,
+            }));
+            _styleRegs.Add(editor.DecorationStyles.Register(RemovedLineClass, new CodeEditorDecorationStyle
+            {
+                Background = CodeEditorThemeColor.DiffRemovedLine,
+            }));
+            _styleRegs.Add(editor.DecorationStyles.Register(InsertedCharClass, new CodeEditorDecorationStyle
+            {
+                Background = CodeEditorThemeColor.DiffInsertedText,
+                InlineCornerRadius = 2,
+            }));
+            _styleRegs.Add(editor.DecorationStyles.Register(RemovedCharClass, new CodeEditorDecorationStyle
+            {
+                Background = CodeEditorThemeColor.DiffRemovedText,
+                InlineCornerRadius = 2,
+            }));
+            _styleRegs.Add(editor.DecorationStyles.Register(MovedBlockClass, new CodeEditorDecorationStyle
+            {
+                Border = CodeEditorThemeColor.Info,
+            }));
+        }
     }
 
     private void OnModifiedEdited(string value)
@@ -521,10 +535,8 @@ public sealed class DiffEditor : Component
 
     private void ApplyZonesAndAlignment(CodeEditor orig, CodeEditor mod, DocumentDiff diff)
     {
-        foreach (var id in _origZoneIds) orig.Surface.RemoveViewZone(id);
-        foreach (var id in _modZoneIds) mod.Surface.RemoveViewZone(id);
-        _origZoneIds.Clear();
-        _modZoneIds.Clear();
+        var newOrigZones = new List<CodeEditorViewZone>();
+        var newModZones = new List<CodeEditorViewZone>();
 
         var lineH = mod.Surface.LineHeight;
         if (RenderSideBySide)
@@ -542,25 +554,23 @@ public sealed class DiffEditor : Component
                 {
                     var pad = a.ModifiedHeightInPx - a.OriginalHeightInPx;
                     var afterLine = Math.Clamp(a.OriginalRange.EndLineNumberExclusive - 1, 0, orig.Model.GetLineCount());
-                    var zid = orig.Surface.AddViewZone(new CodeEditorViewZone
+                    newOrigZones.Add(new CodeEditorViewZone
                     {
                         AfterLineNumber = afterLine,
                         HeightInPx = pad,
                         Draw = static (dc, rect, pal) => DrawHatchedEmptyZone(dc, rect, pal),
                     });
-                    if (!string.IsNullOrEmpty(zid)) _origZoneIds.Add(zid);
                 }
                 else if (a.ModifiedHeightInPx < a.OriginalHeightInPx)
                 {
                     var pad = a.OriginalHeightInPx - a.ModifiedHeightInPx;
                     var afterLine = Math.Clamp(a.ModifiedRange.EndLineNumberExclusive - 1, 0, mod.Model.GetLineCount());
-                    var zid = mod.Surface.AddViewZone(new CodeEditorViewZone
+                    newModZones.Add(new CodeEditorViewZone
                     {
                         AfterLineNumber = afterLine,
                         HeightInPx = pad,
                         Draw = static (dc, rect, pal) => DrawHatchedEmptyZone(dc, rect, pal),
                     });
-                    if (!string.IsNullOrEmpty(zid)) _modZoneIds.Add(zid);
                 }
             }
         }
@@ -579,7 +589,7 @@ public sealed class DiffEditor : Component
                 if (deletedLines.Count == 0) continue;
 
                 var afterLine = Math.Clamp(c.Modified.StartLineNumber - 1, 0, mod.Model.GetLineCount());
-                var zid = mod.Surface.AddViewZone(new CodeEditorViewZone
+                newModZones.Add(new CodeEditorViewZone
                 {
                     AfterLineNumber = afterLine,
                     HeightInPx = deletedLines.Count * lineH,
@@ -593,9 +603,17 @@ public sealed class DiffEditor : Component
                         }
                     },
                 });
-                if (!string.IsNullOrEmpty(zid)) _modZoneIds.Add(zid);
             }
         }
+
+        // Single atomic ChangeWhitespace transaction per editor instead of 2N individual add/remove calls
+        var addedOrig = orig.Surface.ReplaceViewZones(_origZoneIds, newOrigZones);
+        _origZoneIds.Clear();
+        _origZoneIds.AddRange(addedOrig);
+
+        var addedMod = mod.Surface.ReplaceViewZones(_modZoneIds, newModZones);
+        _modZoneIds.Clear();
+        _modZoneIds.AddRange(addedMod);
     }
 
     private void RebuildUnchangedRegions(CodeEditor orig, CodeEditor mod, DocumentDiff diff)
@@ -812,13 +830,14 @@ public sealed class DiffEditor : Component
     private static void DrawHatchedEmptyZone(DrawingContext dc, Rect rect, CodeEditorPalette pal)
     {
         dc.FillRect(rect, CodeEditorPalette.WithAlpha(pal.GutterBackground, 0.65f));
-        var stripeColor = CodeEditorPalette.WithAlpha(pal.GutterBorder, 0.55f);
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+        // Single batched VectorPath for all diagonal stripes instead of N PathBuilder/StrokePath calls
+        var pb = new PathBuilder();
         for (var x = rect.X - rect.Height; x < rect.Right; x += 10f)
         {
-            var pb = new PathBuilder();
             pb.MoveTo(new Point(x, rect.Bottom));
             pb.LineTo(new Point(x + rect.Height, rect.Y));
-            dc.StrokePath(pb.ToPath(), stripeColor, new Stroke(1f));
         }
+        dc.StrokePath(pb.ToPath(), CodeEditorPalette.WithAlpha(pal.GutterBorder, 0.55f), new Stroke(1f));
     }
 }

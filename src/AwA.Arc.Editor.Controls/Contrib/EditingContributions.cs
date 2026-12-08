@@ -60,6 +60,10 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
     {
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var pair = FindBracketPair(_editor.Model, pos);
+        if (pair == _lastPair && (pair is null ? _decorationIds.Length == 0 : _decorationIds.Length == 2))
+        {
+            return;
+        }
         _lastPair = pair;
         if (pair is null)
         {
@@ -155,6 +159,10 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
     private readonly CodeEditor _editor;
     private readonly IDisposable _styleReg;
     private string[] _decorationIds = [];
+    private IDisposable? _debounceTimer;
+    private string? _lastNeedle;
+    private bool _lastWholeWord;
+    private int _lastVersion = -1;
 
     private WordHighlighterController(CodeEditor editor)
     {
@@ -168,6 +176,21 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
 
     private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent _)
     {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(120), RefreshNow);
+        }
+        else
+        {
+            RefreshNow();
+        }
+    }
+
+    private void RefreshNow()
+    {
+        _debounceTimer = null;
         if (_editor.Model.IsDisposed() || _editor.GetSelection() is not { } sel) return;
         string? needle = null;
         bool wholeWord = false;
@@ -184,9 +207,19 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
 
         if (string.IsNullOrEmpty(needle))
         {
+            _lastNeedle = null;
             Clear();
             return;
         }
+
+        var ver = _editor.Model.GetVersionId();
+        if (ver == _lastVersion && wholeWord == _lastWholeWord && string.Equals(needle, _lastNeedle, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastVersion = ver;
+        _lastWholeWord = wholeWord;
+        _lastNeedle = needle;
 
         var sep = wholeWord ? "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?" : null;
         var matches = _editor.Model.FindMatches(needle, false, false, true, sep, false, limitResultCount: 256);
@@ -197,7 +230,9 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
         }
 
         var opts = new ModelDecorationOptions("word-highlight") { ClassName = HighlightClass };
-        _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, matches.Select(m => new ModelDeltaDecoration(m.Range, opts)).ToArray())];
+        var decs = new ModelDeltaDecoration[matches.Count];
+        for (var i = 0; i < matches.Count; i++) decs[i] = new ModelDeltaDecoration(matches[i].Range, opts);
+        _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, decs)];
     }
 
     private void Clear()
@@ -229,6 +264,8 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
         _editor.DidChangeCursorSelection -= OnCursorChanged;
         Clear();
         _styleReg.Dispose();
@@ -333,8 +370,9 @@ internal sealed class CursorUndoRedoController : ICodeEditorContribution
         static (e, _) => e.GetContribution<CursorUndoRedoController>(Id)?.UndoCursor(),
         new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.KeyU));
 
+    private const int MaxHistory = 100;
     private readonly CodeEditor _editor;
-    private readonly Stack<IReadOnlyList<TextSelection>> _undo = new();
+    private readonly LinkedList<IReadOnlyList<TextSelection>> _undo = new();
     private bool _applying;
 
     private CursorUndoRedoController(CodeEditor editor)
@@ -346,14 +384,17 @@ internal sealed class CursorUndoRedoController : ICodeEditorContribution
     private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent e)
     {
         if (_applying || e.OldSelections is null || e.OldSelections.Count == 0) return;
-        _undo.Push(e.OldSelections);
+        _undo.AddLast(e.OldSelections);
+        while (_undo.Count > MaxHistory) _undo.RemoveFirst();
     }
 
     public void UndoCursor()
     {
-        if (_undo.Count == 0) return;
+        if (_undo.Last is not { } last) return;
+        var sels = last.Value;
+        _undo.RemoveLast();
         _applying = true;
-        try { _editor.SetSelections(_undo.Pop(), "cursorUndo"); }
+        try { _editor.SetSelections(sels, "cursorUndo"); }
         finally { _applying = false; }
     }
 
@@ -555,6 +596,8 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     private readonly CodeEditor _editor;
     private readonly List<(int LineNumber, string Text)> _stickyLines = [];
+    private readonly List<(int LineNumber, string Text)> _nextLines = [];
+    private bool _overlayActive;
 
     private StickyScrollController(CodeEditor editor)
     {
@@ -565,22 +608,26 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     public IReadOnlyList<(int LineNumber, string Text)> StickyLines => _stickyLines;
 
-    private void OnScrollChanged(AwA.Arc.Editor.ViewModel.ScrollChangedEvent _) => Recompute();
+    private void OnScrollChanged(AwA.Arc.Editor.ViewModel.ScrollChangedEvent e)
+    {
+        if (e.ScrollTopChanged) Recompute();
+    }
+
     private void OnContentChanged(ModelContentChangedEvent _) => Recompute();
 
     private void Recompute()
     {
-        _stickyLines.Clear();
+        _nextLines.Clear();
         if (!_editor.StickyScroll || _editor.ViewModel is not { } vm)
         {
-            _editor.SetOverlay(Id, null);
+            ApplyNextLines();
             return;
         }
 
         var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
         if (scrollTop < _editor.Surface.LineHeight)
         {
-            _editor.SetOverlay(Id, null);
+            ApplyNextLines();
             return;
         }
 
@@ -595,20 +642,61 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         var topText = model.GetLineContent(topModelLine);
         if (!string.IsNullOrWhiteSpace(topText)) curIndent = IndentOf(topText, tabSize);
 
-        for (var ln = topModelLine - 1; ln >= Math.Max(1, topModelLine - 200) && _stickyLines.Count < maxLines; ln--)
+        for (var ln = topModelLine - 1; ln >= Math.Max(1, topModelLine - 200) && _nextLines.Count < maxLines; ln--)
         {
             var text = model.GetLineContent(ln);
             if (string.IsNullOrWhiteSpace(text)) continue;
             var ind = IndentOf(text, tabSize);
             if (ind < curIndent)
             {
-                _stickyLines.Add((ln, text));
+                _nextLines.Add((ln, text));
                 curIndent = ind;
                 if (ind == 0) break;
             }
         }
-        _stickyLines.Reverse();
-        _editor.SetOverlay(Id, _stickyLines.Count > 0 ? BuildOverlay : null);
+        _nextLines.Reverse();
+        ApplyNextLines();
+    }
+
+    private void ApplyNextLines()
+    {
+        // Only invalidate overlay & trigger CodeEditor.Build() when sticky scope headers actually changed
+        if (_nextLines.Count == _stickyLines.Count)
+        {
+            var same = true;
+            for (var i = 0; i < _nextLines.Count; i++)
+            {
+                if (_nextLines[i].LineNumber != _stickyLines[i].LineNumber
+                    || !string.Equals(_nextLines[i].Text, _stickyLines[i].Text, StringComparison.Ordinal))
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same)
+            {
+                if (_stickyLines.Count == 0 && _overlayActive)
+                {
+                    _overlayActive = false;
+                    _editor.SetOverlay(Id, null);
+                }
+                return;
+            }
+        }
+
+        _stickyLines.Clear();
+        _stickyLines.AddRange(_nextLines);
+        var shouldShow = _stickyLines.Count > 0;
+        if (shouldShow)
+        {
+            _overlayActive = true;
+            _editor.SetOverlay(Id, BuildOverlay);
+        }
+        else if (_overlayActive)
+        {
+            _overlayActive = false;
+            _editor.SetOverlay(Id, null);
+        }
     }
 
     private Node? BuildOverlay()
@@ -674,6 +762,7 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
     private readonly IDisposable _styleReg;
     private string[] _decorationIds = [];
     private readonly List<(TextRange Range, string Url)> _links = [];
+    private IDisposable? _debounceTimer;
 
     private LinkDetector(CodeEditor editor)
     {
@@ -688,7 +777,19 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
         Scan();
     }
 
-    private void OnContentChanged(ModelContentChangedEvent _) => Scan();
+    private void OnContentChanged(ModelContentChangedEvent _)
+    {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (_editor.Root?.Clock is { } clock)
+        {
+            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), Scan);
+        }
+        else
+        {
+            Scan();
+        }
+    }
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
@@ -709,8 +810,10 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
 
     private void Scan()
     {
+        _debounceTimer = null;
         _links.Clear();
         var model = _editor.Model;
+        if (model.IsDisposed()) return;
         var limit = Math.Min(model.GetLineCount(), 2000);
         var decs = new List<ModelDeltaDecoration>();
         var opts = new ModelDecorationOptions("link") { ClassName = LinkClass };
@@ -725,11 +828,14 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
                 decs.Add(new ModelDeltaDecoration(range, opts));
             }
         }
+        if (decs.Count == 0 && _decorationIds.Length == 0) return;
         _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
     }
 
     public void Dispose()
     {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
         _editor.DidChangeModelContent -= OnContentChanged;
         _editor.MouseDown -= OnMouseDown;
         if (!_editor.Model.IsDisposed() && _decorationIds.Length > 0) _editor.Model.DeltaDecorations(_decorationIds, []);

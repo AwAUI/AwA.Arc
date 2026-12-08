@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -8,13 +9,26 @@ namespace AwA.Arc;
 /// <summary>
 /// Resolved monospace font metrics for <see cref="CodeEditorShapedLine"/> and <see cref="CodeEditorSurface"/>:
 /// single-cell half-width advance, line height, baseline offset, and O(1) ASCII glyph ID table for zero-shaping fast path.
+/// Shared across editors with identical <c>(fontFamilies, fontSize, lineHeightRatio)</c> via <see cref="GetOrCreate"/>.
 /// </summary>
 internal sealed class CodeEditorTextMetrics
 {
     private static readonly Lazy<FontCollection> s_fonts = new(SystemFonts.CreateCollection);
     private static readonly Lazy<TextEngine> s_engine = new(() => new DefaultTextEngine(s_fonts.Value));
+    private static readonly ConcurrentDictionary<MetricsKey, CodeEditorTextMetrics> s_shared = new();
+
+    private readonly record struct MetricsKey(string FamiliesJoined, double FontSize, double LineHeightRatio, TextEngine? Engine);
 
     internal static TextEngine DefaultEngine => s_engine.Value;
+
+    public static CodeEditorTextMetrics GetOrCreate(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35, TextEngine? engine = null)
+    {
+        var key = new MetricsKey(string.Join('|', fontFamilies), Math.Max(8, fontSize), lineHeightRatio, engine);
+        if (s_shared.TryGetValue(key, out var cached)) return cached;
+        var created = new CodeEditorTextMetrics(fontFamilies, fontSize, lineHeightRatio, engine);
+        if (s_shared.Count < 32) s_shared.TryAdd(key, created);
+        return created;
+    }
 
     public CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35, TextEngine? engine = null)
     {
@@ -24,7 +38,7 @@ internal sealed class CodeEditorTextMetrics
         LineHeight = Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
 
         var query = new FontQuery(fontFamilies, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal);
-        Face = s_fonts.Value.Match(query);
+        Face = Engine.Fonts.Match(query);
 
         if (Face is not null)
         {

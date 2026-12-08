@@ -279,7 +279,10 @@ internal sealed class CodeTextView : ISelectableSegment
     private string _text = "";
 
     private readonly List<CachedLine> _lines = [];
+    private readonly List<CachedLine> _prevLines = [];
     private readonly List<Rect> _rectScratch = [];
+    private bool _linesDirty = true;
+    private bool _forceRebuildAll = true;
     private float _gutterWidth;
     private float _cachedWrapWidth = float.NaN;
     private float _totalHeight;
@@ -322,10 +325,11 @@ internal sealed class CodeTextView : ISelectableSegment
 
     public bool Set(RenderContext context, SegmentKey key, CodeBlockState state, int lineStart, int maxLines, bool wrap, bool showLineNumbers, int firstLineNumber)
     {
-        var changed = !ReferenceEquals(_context, context) || !ReferenceEquals(_state, state) || Key != key
+        var structureChanged = !ReferenceEquals(_context, context) || !ReferenceEquals(_state, state)
             || _lineStart != lineStart || _maxLines != maxLines || _wrap != wrap
-            || _showLineNumbers != showLineNumbers || _firstLineNumber != firstLineNumber
-            || !ReferenceEquals(_text, state.Code);
+            || _showLineNumbers != showLineNumbers || _firstLineNumber != firstLineNumber;
+        var textChanged = !ReferenceEquals(_text, state.Code);
+        var changed = structureChanged || textChanged || Key != key;
 
         if (_context is not null && !ReferenceEquals(_context.Selection, context.Selection))
         {
@@ -352,10 +356,16 @@ internal sealed class CodeTextView : ISelectableSegment
         _firstLineNumber = firstLineNumber;
         _text = state.Code;
 
-        if (changed)
+        if (structureChanged)
         {
-            _lines.Clear();
+            _forceRebuildAll = true;
+            _linesDirty = true;
             InvalidateMeasure();
+        }
+        else if (textChanged)
+        {
+            _linesDirty = true;
+            _surface?.InvalidateLayout();
         }
         return changed;
     }
@@ -364,7 +374,7 @@ internal sealed class CodeTextView : ISelectableSegment
 
     private void OnHighlightUpdated()
     {
-        _lines.Clear();
+        _linesDirty = true;
         InvalidateVisual();
     }
 
@@ -372,38 +382,66 @@ internal sealed class CodeTextView : ISelectableSegment
 
     public void InvalidateMeasure()
     {
-        _lines.Clear();
+        _forceRebuildAll = true;
+        _linesDirty = true;
         _surface?.InvalidateLayout();
     }
 
     private int VisibleLineCount => _state is null ? 0 : Math.Max(0, Math.Min(_state.LineCount - _lineStart, _maxLines));
 
+    private static int ComputeTokenSignature(ImmutableArray<HighlightToken> tokens)
+    {
+        if (tokens.IsDefaultOrEmpty) return 0;
+        var h = new HashCode();
+        h.Add(tokens.Length);
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var t = tokens[i];
+            h.Add(t.Start);
+            h.Add(t.Length);
+            h.Add(t.Foreground);
+            h.Add(t.Style);
+        }
+        return h.ToHashCode();
+    }
+
     private void EnsureLines(TextEngine engine, float availableWidth)
     {
         if (_context is null || _state is null) return;
         var wrapW = _wrap && float.IsFinite(availableWidth) ? MathF.Max(80f, availableWidth) : float.PositiveInfinity;
-        if (_lines.Count > 0 && ((float.IsPositiveInfinity(_cachedWrapWidth) && float.IsPositiveInfinity(wrapW)) || MathF.Abs(_cachedWrapWidth - wrapW) < 0.5f))
+        var widthSame = (float.IsPositiveInfinity(_cachedWrapWidth) && float.IsPositiveInfinity(wrapW))
+            || MathF.Abs(_cachedWrapWidth - wrapW) < 0.5f;
+        if (!_linesDirty && _lines.Count > 0 && widthSame)
         {
             return;
         }
+        var widthChanged = !widthSame;
         _cachedWrapWidth = wrapW;
-        _lines.Clear();
 
         var style = _context.Style;
         var fontSize = (float)style.CodeFontSize;
         var lineHeight = (float)style.CodeLineHeight;
         var count = VisibleLineCount;
 
+        var newGutterW = 0f;
         if (_showLineNumbers && count > 0)
         {
             var lastNum = _firstLineNumber + _lineStart + count - 1;
             var digits = lastNum.ToString(CultureInfo.InvariantCulture).Length;
-            _gutterWidth = MathF.Max(28f, digits * fontSize * 0.65f + 16f);
+            newGutterW = MathF.Max(28f, digits * fontSize * 0.65f + 16f);
         }
-        else
+        var gutterChanged = MathF.Abs(newGutterW - _gutterWidth) > 0.5f;
+        _gutterWidth = newGutterW;
+
+        var canReuse = !_forceRebuildAll && !widthChanged && !gutterChanged && _lines.Count > 0;
+        _prevLines.Clear();
+        if (canReuse)
         {
-            _gutterWidth = 0f;
+            _prevLines.AddRange(_lines);
         }
+        _lines.Clear();
+        _forceRebuildAll = false;
+        _linesDirty = false;
 
         var codeMaxW = float.IsFinite(wrapW) ? MathF.Max(40f, wrapW - _gutterWidth) : float.PositiveInfinity;
         var baseStyle = new TextStyle
@@ -421,6 +459,19 @@ internal sealed class CodeTextView : ISelectableSegment
             OverflowWrap = _wrap ? OverflowWrap.BreakWord : OverflowWrap.Normal,
             TabSize = 4,
         };
+        ParagraphStyle? numStyle = _showLineNumbers
+            ? new ParagraphStyle
+            {
+                TextAlign = global::AwAUI.Text.TextAlign.Right,
+                TextStyle = new TextStyle
+                {
+                    FontFamilies = style.MonospaceFontFamilies,
+                    FontSize = fontSize * 0.9f,
+                    Color = style.SecondaryForegroundColor.WithAlpha(0.75f),
+                    LineHeight = LineHeight.Pixels(lineHeight),
+                },
+            }
+            : null;
 
         var y = 0f;
         var maxW = 0f;
@@ -430,6 +481,22 @@ internal sealed class CodeTextView : ISelectableSegment
             var lineText = _state.LineText(lineIdx);
             var docOffset = _state.LineStarts[lineIdx];
             var tokens = _state.TokensFor(lineIdx, lineText);
+            var tokSig = ComputeTokenSignature(tokens);
+
+            // Incremental reuse: unchanged prefix lines during streaming skip ParagraphBuilder & shaping completely
+            if (canReuse && i < _prevLines.Count)
+            {
+                var prev = _prevLines[i];
+                if (prev.LineIndex == lineIdx && prev.TokenSig == tokSig && string.Equals(prev.LineText, lineText, StringComparison.Ordinal))
+                {
+                    var reused = prev with { DocOffset = docOffset, Top = y };
+                    _lines.Add(reused);
+                    maxW = MathF.Max(maxW, MathF.Ceiling(reused.Layout.Width));
+                    y += reused.Height;
+                    continue;
+                }
+            }
+
             TextLayout layout;
             if (tokens.IsDefaultOrEmpty || lineText.Length == 0)
             {
@@ -470,11 +537,15 @@ internal sealed class CodeTextView : ISelectableSegment
                 layout = pb.Build();
                 layout.Layout(codeMaxW);
             }
+            var numLayout = numStyle is not null
+                ? engine.CreateLayout((_firstLineNumber + lineIdx).ToString(CultureInfo.InvariantCulture), numStyle, MathF.Max(16f, _gutterWidth - 12f))
+                : null;
             var h = MathF.Max(lineHeight, MathF.Ceiling(layout.Height));
             maxW = MathF.Max(maxW, MathF.Ceiling(layout.Width));
-            _lines.Add(new CachedLine(lineIdx, docOffset, lineText.Length, y, h, layout));
+            _lines.Add(new CachedLine(lineIdx, docOffset, lineText.Length, lineText, tokSig, y, h, layout, numLayout));
             y += h;
         }
+        _prevLines.Clear();
         _totalHeight = MathF.Max(lineHeight, y);
         _totalWidth = _gutterWidth + maxW;
     }
@@ -498,31 +569,14 @@ internal sealed class CodeTextView : ISelectableSegment
         var selRange = _context.Selection.GetSegmentRange(Key, _state.Code.Length);
         var hasHighlights = _context.Selection.HasHighlights;
 
-        ParagraphStyle? numStyle = null;
-        if (_showLineNumbers)
-        {
-            numStyle = new ParagraphStyle
-            {
-                TextAlign = global::AwAUI.Text.TextAlign.Right,
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = style.MonospaceFontFamilies,
-                    FontSize = (float)style.CodeFontSize * 0.9f,
-                    Color = style.SecondaryForegroundColor.WithAlpha(0.75f),
-                    LineHeight = LineHeight.Pixels((float)style.CodeLineHeight),
-                },
-            };
-        }
-
         for (var i = 0; i < _lines.Count; i++)
         {
             var line = _lines[i];
             var lineY = box.Y + line.Top;
 
-            if (_showLineNumbers && numStyle is not null)
+            if (_showLineNumbers && line.LineNumberLayout is not null)
             {
-                var numLayout = ctx.TextEngine.CreateLayout((_firstLineNumber + line.LineIndex).ToString(CultureInfo.InvariantCulture), numStyle, _gutterWidth - 12f);
-                numLayout.Paint(dc, new Point(box.X, lineY));
+                line.LineNumberLayout.Paint(dc, new Point(box.X, lineY));
             }
 
             if (hasHighlights && line.Length > 0)
@@ -590,7 +644,7 @@ internal sealed class CodeTextView : ISelectableSegment
         return new Rect(_gutterWidth + caret.X, target.Top + caret.Y, MathF.Max(1f, caret.Width), MathF.Max(target.Height, caret.Height));
     }
 
-    private readonly record struct CachedLine(int LineIndex, int DocOffset, int Length, float Top, float Height, TextLayout Layout);
+    private readonly record struct CachedLine(int LineIndex, int DocOffset, int Length, string LineText, int TokenSig, float Top, float Height, TextLayout Layout, TextLayout? LineNumberLayout);
 }
 
 internal sealed class CodeTextViewHost : Component
