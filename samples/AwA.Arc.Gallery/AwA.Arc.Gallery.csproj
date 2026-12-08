@@ -22,6 +22,27 @@
     <ProjectReference Include="../../src/AwA.Arc.Themes.Pixel/AwA.Arc.Themes.Pixel.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.GradientMesh/AwA.Arc.GradientMesh.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Ai/AwA.Arc.Blocks.Ai.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Analytics/AwA.Arc.Blocks.Analytics.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Marketing/AwA.Arc.Blocks.Marketing.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks/AwA.Arc.Blocks.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Dock/AwA.Arc.Dock.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Ribbon/AwA.Arc.Ribbon.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" PrivateAssets="compile" />
+    <ProjectReference Include="../../src/AwA.Arc.A2UI/AwA.Arc.A2UI.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Audio/AwA.Arc.Audio.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Video/AwA.Arc.Video.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Graphics3D/AwA.Arc.Graphics3D.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />

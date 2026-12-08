@@ -12,11 +12,14 @@ namespace AwA.Arc.Gallery.Catalog;
 public static partial class ComponentDemoRegistry
 {
     // Per-batch WeakReference caches: only the batch owning the requested page is built on demand,
-    // and inactive batches can be reclaimed by GC instead of pinning all 104 specs (~2.5-4.5 MB) forever.
+    // and inactive batches can be reclaimed by GC instead of pinning all specs forever.
     private static readonly object s_gate = new();
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchPro;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchEditors;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack3;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchApplications;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchSpecial;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchBlocksAndMobile;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchA;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchB;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchC;
@@ -45,11 +48,41 @@ public static partial class ComponentDemoRegistry
     static partial void RegisterTrack1(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterTrack2(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterTrack3(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterApplications(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterSpecial(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterBlocksAndMobile(Dictionary<string, ComponentPageSpec> map);
 
     public static ComponentPageSpec Get(GalleryEntry entry)
     {
         lock (s_gate)
         {
+            // Fast path: Applications & Media/3D batch (11 packages)
+            if (entry.CategoryCode is "Applications" or "MediaAnd3D")
+            {
+                if (GetOrBuildBatch(ref s_batchApplications, RegisterApplications).TryGetValue(entry.Slug, out var appSpec))
+                {
+                    return appSpec;
+                }
+            }
+
+            // Fast path: Special & Special AI batch (121 components across 17 pages)
+            if (entry.CategoryCode is "Special" or "SpecialAi")
+            {
+                if (GetOrBuildBatch(ref s_batchSpecial, RegisterSpecial).TryGetValue(entry.Slug, out var spSpec))
+                {
+                    return spSpec;
+                }
+            }
+
+            // Fast path: Blocks & Screens + Mobile batch (153 blocks/screens + 36 mobile controls)
+            if (entry.CategoryCode is "BlocksAndScreens" or "Mobile")
+            {
+                if (GetOrBuildBatch(ref s_batchBlocksAndMobile, RegisterBlocksAndMobile).TryGetValue(entry.Slug, out var bmSpec))
+                {
+                    return bmSpec;
+                }
+            }
+
             // Fast path: check Track 3 charts & standalone packages batch
             if (entry.Slug is "activity-heatmap" or "brush-chart" or "ridgeline" or "slope-chart" or "streamgraph"
                 or "treemap" or "waffle-chart" or "beeswarm" or "chord-diagram" or "wind-rose-chart"
@@ -86,14 +119,9 @@ public static partial class ComponentDemoRegistry
             if (s_batchPro is not null && s_batchPro.TryGetTarget(out var p) && p.TryGetValue(entry.Slug, out var sp)) return sp;
             if (s_batchTrack1 is not null && s_batchTrack1.TryGetTarget(out var t1) && t1.TryGetValue(entry.Slug, out var st1)) return st1;
             if (s_batchTrack2 is not null && s_batchTrack2.TryGetTarget(out var t2) && t2.TryGetValue(entry.Slug, out var st2)) return st2;
-
-            if (entry.CategoryCode == "Track1Inputs")
-            {
-                if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var track1Spec))
-                {
-                    return track1Spec;
-                }
-            }
+            if (s_batchApplications is not null && s_batchApplications.TryGetTarget(out var ap) && ap.TryGetValue(entry.Slug, out var sap)) return sap;
+            if (s_batchSpecial is not null && s_batchSpecial.TryGetTarget(out var spp) && spp.TryGetValue(entry.Slug, out var sspp)) return sspp;
+            if (s_batchBlocksAndMobile is not null && s_batchBlocksAndMobile.TryGetTarget(out var bm) && bm.TryGetValue(entry.Slug, out var sbm)) return sbm;
 
             // Hint batch order by category so visiting a late category (e.g. Tables/Charts) doesn't JIT BatchA+B unnecessarily
             bool preferC = entry.CategoryCode is "Tables" or "Charts" or "Overlays" or "Messages" or "Progress" or "Media" or "Avatars" or "TextEffects" or "Forms";

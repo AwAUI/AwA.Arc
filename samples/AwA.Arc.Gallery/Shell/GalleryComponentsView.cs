@@ -16,7 +16,7 @@ namespace AwA.Arc.Gallery.Shell;
 /// </summary>
 public sealed partial class GalleryComponentsView : Component
 {
-    private static readonly string[] s_tabs = ["All", "Core", "Inputs", "Overlays", "Data & Media"];
+    private static readonly string[] s_tabs = ["All", "Core", "Inputs", "Overlays", "Data & Media", "Applications", "Special", "Blocks & Mobile"];
 
     private readonly State<string> _tab = new("All");
     private readonly State<string> _query = new("");
