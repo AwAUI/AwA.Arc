@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Editor</AssemblyName>
+    <RootNamespace>AwA.Arc.Editor</RootNamespace>
+    <PackageId>AwA.Arc.Editor</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Pure .NET Monaco-architecture code editor engine: piece tree text buffer, text model with edits/undo/decorations, multi-cursor, view model, tokenization, language features, contribs, and diff. Zero UI dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc.Monarch\AwA.Arc.Monarch.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Editor.Lsp" />
+    <InternalsVisibleTo Include="AwA.Arc.Editor.Controls" />
+    <InternalsVisibleTo Include="AwA.Arc.Highlighting" />
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

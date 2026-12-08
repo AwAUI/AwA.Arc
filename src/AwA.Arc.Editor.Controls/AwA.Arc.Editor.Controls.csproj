@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Editor.Controls</AssemblyName>
+    <RootNamespace>AwA.Arc</RootNamespace>
+    <PackageId>AwA.Arc.Editor.Controls</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Full Monaco-parity CodeEditor and DiffEditor controls for AwAUI: 5-layer self-drawn surface, ASCII GlyphRun fast path, IME, multi-cursor, folding, minimap, sticky scroll, find/replace, snippets, language feature overlays, and LSP integration.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc\AwA.Arc.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Editor\AwA.Arc.Editor.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Editor.Lsp\AwA.Arc.Editor.Lsp.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Markdown\AwA.Arc.Markdown.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

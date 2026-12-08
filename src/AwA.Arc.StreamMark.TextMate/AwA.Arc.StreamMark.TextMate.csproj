@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.StreamMark.TextMate</AssemblyName>
+    <RootNamespace>StreamMark.Highlighting.TextMate</RootNamespace>
+    <PackageId>AwA.Arc.StreamMark.TextMate</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>TextMate-based incremental syntax highlighting for AwA.Arc.StreamMark code blocks (TextMateSharp and its grammars).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TextMateSharp" />
+    <PackageReference Include="TextMateSharp.Grammars" />
+    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

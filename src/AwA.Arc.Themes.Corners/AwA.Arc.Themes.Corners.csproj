@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Global corner style presets (Default, Square, Half, custom scale) for AwA.Arc.</Description>
+    <RootNamespace>AwA.Arc.Themes.Corners</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+  </ItemGroup>
+</Project>

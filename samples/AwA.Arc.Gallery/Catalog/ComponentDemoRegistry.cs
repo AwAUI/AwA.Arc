@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using AwAUI.UI;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc.Gallery.Catalog;
+
+/// <summary>
+/// Registry mapping every <see cref="GalleryEntry.Slug"/> to its live preview demos, copyable C# snippets,
+/// and API reference table. Populated across partial files in <c>Demos/</c>.
+/// </summary>
+public static partial class ComponentDemoRegistry
+{
+    // Per-batch WeakReference caches: only the batch owning the requested page is built on demand,
+    // and inactive batches can be reclaimed by GC instead of pinning all 104 specs (~2.5-4.5 MB) forever.
+    private static readonly object s_gate = new();
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchPro;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchEditors;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchA;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchB;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchC;
+
+    private static Dictionary<string, ComponentPageSpec> GetOrBuildBatch(
+        ref WeakReference<Dictionary<string, ComponentPageSpec>>? slot,
+        Action<Dictionary<string, ComponentPageSpec>> register)
+    {
+        if (slot is not null && slot.TryGetTarget(out var cached))
+        {
+            return cached;
+        }
+        var map = new Dictionary<string, ComponentPageSpec>(StringComparer.OrdinalIgnoreCase);
+        register(map);
+        slot = new WeakReference<Dictionary<string, ComponentPageSpec>>(map);
+        return map;
+    }
+
+    static partial void RegisterBatchA(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterBatchB(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterBatchC(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterPro(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterMarkdownAndEditor(Dictionary<string, ComponentPageSpec> map);
+
+    public static ComponentPageSpec Get(GalleryEntry entry)
+    {
+        lock (s_gate)
+        {
+            // Fast path: check Pro batch directly for Pro entries (only 13 specs)
+            if (entry.IsPro)
+            {
+                if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var proSpec))
+                {
+                    return proSpec;
+                }
+            }
+
+            // Fast path: check optional Markdown/Chat/Monaco batch for matching slugs
+            if (entry.Slug is "markdown" or "chat-thread" or "code-editor" or "diff-editor")
+            {
+                if (GetOrBuildBatch(ref s_batchEditors, RegisterMarkdownAndEditor).TryGetValue(entry.Slug, out var edSpec))
+                {
+                    return edSpec;
+                }
+            }
+
+            // Probe any already-alive batches first before building a new one
+            if (s_batchA is not null && s_batchA.TryGetTarget(out var a) && a.TryGetValue(entry.Slug, out var sa)) return sa;
+            if (s_batchB is not null && s_batchB.TryGetTarget(out var b) && b.TryGetValue(entry.Slug, out var sb)) return sb;
+            if (s_batchC is not null && s_batchC.TryGetTarget(out var c) && c.TryGetValue(entry.Slug, out var sc)) return sc;
+            if (s_batchPro is not null && s_batchPro.TryGetTarget(out var p) && p.TryGetValue(entry.Slug, out var sp)) return sp;
+
+            // Hint batch order by category so visiting a late category (e.g. Tables/Charts) doesn't JIT BatchA+B unnecessarily
+            bool preferC = entry.CategoryCode is "Tables" or "Charts" or "Overlays" or "Messages" or "Progress" or "Media" or "Avatars" or "TextEffects" or "Forms";
+            bool preferB = entry.CategoryCode is "Inputs" or "TextFields" or "SpecialInputs" or "Sliders" or "Selects" or "Pickers" or "Editors" or "Menus";
+
+            if (preferC)
+            {
+                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out s)) return s;
+            }
+            else if (preferB)
+            {
+                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out s)) return s;
+            }
+            else
+            {
+                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out s)) return s;
+            }
+
+            if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var fallbackPro))
+            {
+                return fallbackPro;
+            }
+        }
+
+        return new ComponentPageSpec(
+            [
+                new ComponentDemoSection(
+                    "Preview",
+                    entry.Summary,
+                    _ => new UIText($"Preview for {entry.Title}") { Class = "text-sm text-secondary" },
+                    $"// {entry.ClassName} example\nnew {entry.ClassName}();",
+                    IsHero: true),
+            ],
+            []);
+    }
+}

@@ -1,0 +1,224 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using AwAUI.Controls.Primitives;
+using AwAUI.Css.Values;
+using AwAUI.Svg;
+using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc;
+
+/// <summary>Option descriptor for <see cref="SegmentedControl"/>.</summary>
+public sealed record SegmentedOption(
+    string Value,
+    string Label,
+    SvgDocument? Icon = null,
+    bool IsEnabled = true);
+
+/// <summary>
+/// Pill track segmented control with an elevated active segment surface.
+/// </summary>
+public sealed partial class SegmentedControl : Component
+{
+    private const string SegmentBaseClass =
+        "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[14px] font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
+        "focus-visible:ring-2 focus-visible:ring-focus-ring " +
+        "disabled:pointer-events-none disabled:opacity-45 " +
+        "data-[state=active]:text-foreground " +
+        "data-[state=inactive]:bg-transparent data-[state=inactive]:text-muted data-[state=inactive]:hover:text-foreground";
+
+    private const string SegmentFallbackActiveClass =
+        "data-[state=active]:bg-surface data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-resting";
+
+    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
+    private readonly Ref<Element> _trackRef = new();
+    private Dictionary<string, Ref<Element>>? _itemRefs;
+    private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+
+    public IReadOnlyList<SegmentedOption>? Options { get; set; }
+    public string? Value { get; set; }
+    public string DefaultValue { get; set; } = "";
+    public Action<string>? ValueChanged { get; set; }
+    public Action<string>? OnValueChange { get; set; }
+    public ControlSize Size { get; set; } = ControlSize.Medium;
+    public bool FullWidth { get; set; }
+    public bool Disabled { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override void OnUnmount()
+    {
+        _itemRefs?.Clear();
+        _itemRefs = null;
+    }
+
+    private Ref<Element> GetItemRef(string key)
+    {
+        _itemRefs ??= new Dictionary<string, Ref<Element>>(StringComparer.Ordinal);
+        if (!_itemRefs.TryGetValue(key, out var itemRef))
+        {
+            itemRef = new Ref<Element>();
+            _itemRefs[key] = itemRef;
+        }
+        return itemRef;
+    }
+
+    protected override Node Build()
+    {
+        string fallbackDefault = DefaultValue.Length > 0
+            ? DefaultValue
+            : (Options is { Count: > 0 } ? Options[0].Value : "");
+
+        string selectedValue = _value.Sync(Value, fallbackDefault, ValueChanged + OnValueChange);
+        var thumb = _thumb.Value;
+
+        string segmentSizeClass = Size switch
+        {
+            ControlSize.Small => "min-h-[30px] px-2.5 text-xs",
+            ControlSize.Large => "min-h-[42px] px-4 text-sm",
+            _ => "min-h-[var(--arc-control-sm)] px-3 text-sm",
+        };
+
+        string glyphSizeClass = Size switch
+        {
+            ControlSize.Small => "size-3.5 shrink-0 pointer-events-none",
+            ControlSize.Large => "size-[18px] shrink-0 pointer-events-none",
+            _ => "size-4 shrink-0 pointer-events-none",
+        };
+
+        string? activeKey = null;
+        var optionsHash = new HashCode();
+        var items = new NodeList();
+        if (Options is not null)
+        {
+            optionsHash.Add(Options.Count);
+            for (int i = 0; i < Options.Count; i++)
+            {
+                SegmentedOption option = Options[i];
+                optionsHash.Add(option.Value, StringComparer.Ordinal);
+                optionsHash.Add(option.Label, StringComparer.Ordinal);
+                optionsHash.Add(option.Icon is not null);
+                string itemKey = option.Value.Length > 0 ? option.Value : i.ToString(CultureInfo.InvariantCulture);
+                bool active = option.Value.Length > 0 && string.Equals(option.Value, selectedValue, StringComparison.Ordinal);
+                if (active)
+                {
+                    activeKey = itemKey;
+                }
+                bool disabled = Disabled || !option.IsEnabled;
+
+                var children = new NodeList();
+                if (option.Icon is not null)
+                {
+                    children.Add(ArcParts.Glyph(option.Icon, glyphSizeClass));
+                }
+                if (!string.IsNullOrEmpty(option.Label))
+                {
+                    children.Add(new UIText(option.Label));
+                }
+
+                var segment = new UIButton
+                {
+                    Key = itemKey,
+                    Ref = GetItemRef(itemKey),
+                    Role = Role.Radio,
+                    Disabled = disabled,
+                    Class = ArcParts.Cn(
+                        SegmentBaseClass,
+                        thumb.Ready ? null : SegmentFallbackActiveClass,
+                        segmentSizeClass,
+                        FullWidth ? "flex-1" : null),
+                    OnClick = e =>
+                    {
+                        if (!e.DefaultPrevented && !disabled)
+                        {
+                            _value.Set(option.Value);
+                        }
+                    },
+                    Children = children,
+                };
+                segment.Attributes["type"] = "button";
+                segment.Attributes["data-slot"] = "arc-segmented-item";
+                segment.Attributes["data-state"] = active ? "active" : "inactive";
+                segment.Attributes["aria-checked"] = active ? "true" : "false";
+                segment.Attributes["data-disabled"] = disabled ? "" : null;
+                items.Add(segment);
+            }
+        }
+
+        if (thumb.Ready && activeKey is not null)
+        {
+            var slidingThumb = new Span
+            {
+                Key = "__arc-segmented-thumb",
+                Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
+                Style = string.Concat(
+                    "transform: translateX(",
+                    thumb.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    "px); width: ",
+                    thumb.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    "px;"),
+            };
+            slidingThumb.Attributes["aria-hidden"] = "true";
+            slidingThumb.Attributes["data-slot"] = "arc-segmented-thumb";
+            items.Add(slidingThumb);
+        }
+
+        int optionsSignature = optionsHash.ToHashCode();
+
+        UseEffect(() =>
+        {
+            void Measure()
+            {
+                if (!IsMounted) return;
+                if (_trackRef.Current is not { IsAttached: true } trackEl) return;
+                if (activeKey is null || _itemRefs is null || !_itemRefs.TryGetValue(activeKey, out var activeRef) || activeRef.Current is not { IsAttached: true } itemEl)
+                {
+                    if (_thumb.Peek().Ready) _thumb.Value = (0f, 0f, false);
+                    return;
+                }
+
+                var trackRect = trackEl.BoundingRect;
+                var itemRect = itemEl.BoundingRect;
+                if (!trackRect.IsFinite || !itemRect.IsFinite || itemRect.Width <= 0f) return;
+
+                float borderLeft = trackEl.ComputedStyle is { } cs
+                    && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
+                    ? cs.BorderLeftWidth
+                    : 0f;
+                float left = itemRect.Left - trackRect.Left - borderLeft;
+                float width = itemRect.Width;
+                var prev = _thumb.Peek();
+                if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
+                {
+                    _thumb.Value = (left, width, true);
+                }
+            }
+
+            if (Root is { } root)
+            {
+                Action<UIRoot> onLayout = _ => Measure();
+                root.LayoutCompleted += onLayout;
+                root.RequestAfterLayout(Measure);
+                Measure();
+                return () => root.LayoutCompleted -= onLayout;
+            }
+
+            Measure();
+            return null;
+        }, activeKey, selectedValue, optionsSignature, Size, FullWidth);
+
+        var track = ArcParts.Style(
+            new Div { Ref = _trackRef, Children = items },
+            "arc-segmented-control",
+            ArcParts.Cn(
+                "relative isolate inline-flex items-center gap-0.5 rounded-control border border-border bg-surface-muted p-[3px]",
+                FullWidth ? "w-full" : "w-fit"),
+            Class,
+            Rest);
+        track.Attributes["role"] = "radiogroup";
+        track.Attributes["data-orientation"] = "horizontal";
+        return track;
+    }
+}

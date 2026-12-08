@@ -1,0 +1,49 @@
+using System;
+using AwAUI.UI;
+
+namespace AwA.Arc;
+
+/// <summary>Arc password input with reveal/hide visibility toggle.</summary>
+public sealed partial class PasswordField : Component
+{
+    private readonly State<bool> _revealed = new(false);
+
+    public string? Value { get; set; }
+    public Action<string>? ValueChanged { get; set; }
+    public string? Placeholder { get; set; }
+    public ControlSize Size { get; set; } = ControlSize.Medium;
+    public bool Invalid { get; set; }
+    public bool Disabled { get; set; }
+    public string? Id { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        bool revealed = _revealed.Value;
+
+        var toggle = ArcParts.IconButton(
+            revealed ? ArcIcons.EyeOff : ArcIcons.Eye,
+            revealed ? "Hide password" : "Show password",
+            _ => _revealed.Value = !_revealed.Peek(),
+            "size-7 -mr-1",
+            Disabled);
+        toggle.Attributes["data-slot"] = "arc-password-toggle";
+        toggle.Attributes["aria-pressed"] = revealed ? "true" : "false";
+
+        return new Input
+        {
+            Id = Id,
+            Value = Value,
+            ValueChanged = ValueChanged,
+            Placeholder = Placeholder,
+            InputType = revealed ? "text" : "password",
+            Size = Size,
+            Invalid = Invalid,
+            Disabled = Disabled,
+            Trailing = toggle,
+            Class = Class,
+            Rest = Rest,
+        };
+    }
+}

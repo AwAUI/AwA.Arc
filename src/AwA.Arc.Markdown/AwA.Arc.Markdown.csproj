@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Markdown</AssemblyName>
+    <RootNamespace>AwA.Arc</RootNamespace>
+    <PackageId>AwA.Arc.Markdown</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>High-level Arc-themed Markdown control backed by AwA.Arc.StreamMark with reactive theme tokens and Arc syntax highlighting.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc\AwA.Arc.csproj" />
+    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Chat" />
+    <InternalsVisibleTo Include="AwA.Arc.Editor.Controls" />
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

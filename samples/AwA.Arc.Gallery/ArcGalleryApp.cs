@@ -1,0 +1,63 @@
+using AwA.Arc.AdvancedCharts;
+using AwA.Arc.Gallery.Shell;
+using AwA.Arc.Pro;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+
+namespace AwA.Arc.Gallery;
+
+/// <summary>
+/// Cross-platform entry point for the AwA.Arc component gallery (modeled 1:1 on ArcGallery).
+/// </summary>
+public sealed class ArcGalleryApp : Application
+{
+    public ArcGalleryApp(string? initialPage = null, bool dark = false)
+    {
+        InitialPage = initialPage;
+        Dark = dark;
+    }
+
+    public ArcGalleryApp() : this(null, false)
+    {
+    }
+
+    public string? InitialPage { get; }
+    public bool Dark { get; }
+
+    public override void Initialize()
+    {
+        ArcControls.Register();
+        ArcHighlighting.Enable();
+        ArcProControls.Register();
+        ArcAdvancedChartsControls.Register();
+        ArcTheme.Register();
+        GalleryTailwind.Register();
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        var shell = new GalleryShell
+        {
+            InitialPage = InitialPage,
+            InitialDark = Dark,
+        };
+
+        switch (Lifetime)
+        {
+            case DesktopApplicationLifetime desktop:
+                desktop.MainWindow = new Window(new WindowOptions
+                {
+                    Title = "AwA.Arc — Component Gallery",
+                    Size = new Size(1380, 880),
+                })
+                {
+                    Content = shell,
+                };
+                break;
+            case SingleViewApplicationLifetime singleView:
+                singleView.MainView = shell;
+                break;
+        }
+    }
+}

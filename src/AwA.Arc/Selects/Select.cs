@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using AwAUI.Controls.Primitives;
+using AwAUI.Svg;
+using AwAUI.Tailwind;
+using AwAUI.UI;
+using PopoverPrimitive = AwAUI.Controls.Primitives.Popover;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc;
+
+/// <summary>An option item displayed inside <see cref="Select"/> and <see cref="Combobox"/>.</summary>
+public sealed record SelectOption(
+    string Value,
+    string Label,
+    string? Description = null,
+    SvgDocument? Icon = null,
+    bool IsEnabled = true);
+
+/// <summary>Arc dropdown select control backed by <see cref="PopoverPrimitive"/> with keyboard and click selection.</summary>
+public sealed partial class Select : Component
+{
+    private const string ContentClass =
+        "z-50 min-w-[max(12rem,var(--aw-popper-anchor-width,0px))] max-w-[var(--aw-popper-available-width,100vw)] " +
+        "overflow-hidden rounded-[20px] border border-border bg-surface-raised p-[5px] text-foreground shadow-floating outline-none " +
+        "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
+        "data-[state=closed]:pointer-events-none";
+
+    private static readonly Cva<FieldVariant, ControlSize> TriggerVariants = new(
+        "inline-flex w-full min-w-0 items-center justify-between gap-2 rounded-control text-left " +
+        "transition-[border-color,background-color,box-shadow] outline-none select-none cursor-pointer " +
+        "focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50",
+        new Dictionary<FieldVariant, string>
+        {
+            [FieldVariant.Outline] = "border border-border bg-surface hover:border-border-strong hover:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted",
+            [FieldVariant.Ghost] = "border border-transparent bg-transparent hover:bg-surface-muted data-[state=open]:bg-surface-muted",
+        },
+        new Dictionary<ControlSize, string>
+        {
+            [ControlSize.Small] = "h-[var(--arc-control-sm)] px-3 text-[13px]",
+            [ControlSize.Medium] = "h-[var(--arc-control-md)] px-3 text-sm",
+            [ControlSize.Large] = "h-[var(--arc-control-lg)] px-4 text-[15px]",
+        });
+
+    private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
+    private readonly State<bool> _open = new(false);
+    private readonly State<int> _activeIndex = new(-1);
+    private readonly Ref<Element> _listRef = new();
+
+    public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
+    public string? Value { get; set; }
+    public string DefaultValue { get; set; } = "";
+    public Action<string>? ValueChanged { get; set; }
+    public string? Placeholder { get; set; } = "Select an option...";
+    public ControlSize Size { get; set; } = ControlSize.Medium;
+    public FieldVariant Variant { get; set; } = FieldVariant.Outline;
+    public bool Disabled { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        var options = Options ?? Array.Empty<SelectOption>();
+        string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
+        bool open = !Disabled && _open.Value;
+        int activeIndex = _activeIndex.Value;
+
+        SelectOption? selected = FindSelected(options, current);
+
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
+
+        var valueRow = new Div { Class = "flex min-w-0 flex-1 items-center gap-2 text-left" };
+        if (selected is not null)
+        {
+            if (selected.Icon is not null)
+            {
+                valueRow.Children.Add(ArcParts.Glyph(selected.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
+            }
+            valueRow.Children.Add(new UIText(selected.Label) { Class = "truncate text-foreground" });
+        }
+        else
+        {
+            valueRow.Children.Add(new UIText(Placeholder ?? "") { Class = "truncate text-muted" });
+        }
+
+        var chevron = ArcParts.Glyph(
+            ArcIcons.ChevronDown,
+            ArcParts.Cn("size-4 shrink-0 text-muted arc-chevron pointer-events-none", open ? "rotate-180 text-foreground" : null));
+
+        var trigger = ArcParts.Style(
+            new UIButton
+            {
+                Disabled = Disabled,
+                Role = Role.ComboBox,
+                Children = [valueRow, chevron],
+                OnKeyDown = e =>
+                {
+                    if (Disabled) return;
+                    if (!open && (string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal) ||
+                                  string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal)))
+                    {
+                        e.PreventDefault();
+                        OpenDropdown(options, current);
+                    }
+                },
+            },
+            "arc-select-trigger",
+            TriggerVariants.Of(Variant, Size),
+            Class,
+            Rest);
+        trigger.Attributes["type"] = "button";
+        trigger.Attributes["aria-haspopup"] = "listbox";
+        trigger.Attributes["aria-expanded"] = open ? "true" : "false";
+        trigger.Attributes["data-state"] = open ? "open" : "closed";
+
+        var list = new Div
+        {
+            Ref = _listRef,
+            Role = Role.ListBox,
+            TabIndex = -1,
+            Class = "flex max-h-64 flex-col gap-0.5 overflow-y-auto overscroll-contain outline-none",
+            OnKeyDown = e => HandleListKeyDown(e, options),
+        };
+        list.Attributes["data-slot"] = "arc-select-list";
+
+        // Only construct option buttons & closures while the dropdown is open (zero wasted subtree when closed)
+        if (open)
+        {
+            for (int i = 0; i < options.Count; i++)
+            {
+                int index = i;
+                var option = options[i];
+                bool isSelected = string.Equals(option.Value, current, StringComparison.Ordinal);
+                bool isHighlighted = index == activeIndex;
+
+                var textCol = new Div { Class = "flex min-w-0 flex-1 flex-col text-left" };
+                textCol.Children.Add(new UIText(option.Label) { Class = "truncate text-sm font-medium text-foreground" });
+                if (!string.IsNullOrEmpty(option.Description))
+                {
+                    textCol.Children.Add(new UIText(option.Description) { Class = "truncate text-xs text-secondary" });
+                }
+
+                var itemBtn = new UIButton
+                {
+                    Role = Role.Option,
+                    Disabled = !option.IsEnabled,
+                    Class = ArcParts.Cn(
+                        "flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[14px] px-[11px] py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
+                        "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-45",
+                        isHighlighted ? "bg-surface-muted" : null),
+                    OnPointerEnter = _ =>
+                    {
+                        if (option.IsEnabled) _activeIndex.Value = index;
+                    },
+                    OnClick = _ => SelectItem(option),
+                };
+                itemBtn.Attributes["type"] = "button";
+                itemBtn.Attributes["data-slot"] = "arc-select-item";
+                itemBtn.Attributes["aria-selected"] = isSelected ? "true" : "false";
+                if (isHighlighted) itemBtn.Attributes["data-highlighted"] = "true";
+
+                if (option.Icon is not null)
+                {
+                    itemBtn.Children.Add(ArcParts.Glyph(option.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
+                }
+                itemBtn.Children.Add(textCol);
+                if (isSelected)
+                {
+                    itemBtn.Children.Add(ArcParts.Glyph(ArcIcons.Check, "size-4 shrink-0 text-foreground pointer-events-none"));
+                }
+
+                list.Children.Add(itemBtn);
+            }
+        }
+
+        var contentAttrs = new AttributeDictionary
+        {
+            ["data-slot"] = "arc-select-content",
+        };
+
+        return new PopoverPrimitive.Root
+        {
+            Open = open,
+            OnOpenChange = next =>
+            {
+                if (Disabled) return;
+                if (next)
+                {
+                    OpenDropdown(options, current);
+                }
+                else
+                {
+                    _open.Value = false;
+                }
+            },
+            Children =
+            [
+                new PopoverPrimitive.Trigger { AsChild = true, Children = [trigger] },
+                new PopoverPrimitive.Portal
+                {
+                    Children =
+                    [
+                        new PopoverPrimitive.Content
+                        {
+                            Side = Side.Bottom,
+                            SideOffset = 4,
+                            Align = PopperAlign.Start,
+                            Class = ContentClass,
+                            Attributes = contentAttrs,
+                            OnOpenAutoFocus = e =>
+                            {
+                                e.PreventDefault();
+                                _listRef.Current?.Focus();
+                            },
+                            Children = [list],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
+    private void OpenDropdown(IReadOnlyList<SelectOption> options, string current)
+    {
+        int selectedIndex = -1;
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (options[i].IsEnabled && string.Equals(options[i].Value, current, StringComparison.Ordinal))
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+        if (selectedIndex < 0)
+        {
+            selectedIndex = FindFirstEnabled(options);
+        }
+        _activeIndex.Value = selectedIndex;
+        _open.Value = true;
+    }
+
+    private void SelectItem(SelectOption option)
+    {
+        if (!option.IsEnabled) return;
+        _value.Set(option.Value);
+        _open.Value = false;
+    }
+
+    private void HandleListKeyDown(KeyEvent e, IReadOnlyList<SelectOption> options)
+    {
+        if (options.Count == 0) return;
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                e.PreventDefault();
+                _activeIndex.Value = StepEnabled(options, _activeIndex.Peek(), 1);
+                break;
+            case "ArrowUp":
+                e.PreventDefault();
+                _activeIndex.Value = StepEnabled(options, _activeIndex.Peek(), -1);
+                break;
+            case "Home":
+                e.PreventDefault();
+                _activeIndex.Value = FindFirstEnabled(options);
+                break;
+            case "End":
+                e.PreventDefault();
+                _activeIndex.Value = FindLastEnabled(options);
+                break;
+            case "Enter":
+            case " ":
+                e.PreventDefault();
+                int idx = _activeIndex.Peek();
+                if ((uint)idx < (uint)options.Count && options[idx].IsEnabled)
+                {
+                    SelectItem(options[idx]);
+                }
+                break;
+            case "Escape":
+                e.PreventDefault();
+                _open.Value = false;
+                break;
+        }
+    }
+
+    private static SelectOption? FindSelected(IReadOnlyList<SelectOption> options, string value)
+    {
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (string.Equals(options[i].Value, value, StringComparison.Ordinal))
+            {
+                return options[i];
+            }
+        }
+        return null;
+    }
+
+    private static int FindFirstEnabled(IReadOnlyList<SelectOption> options)
+    {
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (options[i].IsEnabled) return i;
+        }
+        return -1;
+    }
+
+    private static int FindLastEnabled(IReadOnlyList<SelectOption> options)
+    {
+        for (int i = options.Count - 1; i >= 0; i--)
+        {
+            if (options[i].IsEnabled) return i;
+        }
+        return -1;
+    }
+
+    private static int StepEnabled(IReadOnlyList<SelectOption> options, int current, int delta)
+    {
+        int count = options.Count;
+        if (count == 0) return -1;
+        int start = current < 0 ? (delta > 0 ? -1 : count) : current;
+        for (int step = 1; step <= count; step++)
+        {
+            int next = (start + delta * step) % count;
+            if (next < 0) next += count;
+            if (options[next].IsEnabled) return next;
+        }
+        return current;
+    }
+}

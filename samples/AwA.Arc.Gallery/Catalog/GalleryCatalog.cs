@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace AwA.Arc.Gallery.Catalog;
+
+/// <summary>
+/// Complete catalog of AwA.Arc's 22 Arc sidebar groups + Forms (67 components) and 3 Docs pages,
+/// mirroring ArcGallery's GalleryCatalog layout and ordering.
+/// </summary>
+public static class GalleryCatalog
+{
+    public static IReadOnlyList<GalleryEntry> Docs { get; } =
+    [
+        new("getting-started", "GettingStarted", "Getting started", "Docs", "Docs",
+            "Install AwA.Arc, register the Tailwind v4 theme sheet, and attach ArcTheme to your UIRoot.",
+            IsDoc: true, IsArc: false),
+        new("design-tokens", "DesignTokens", "Design tokens", "Docs", "Docs",
+            "Semantic OKLCH color ramps, 8 accent presets, elevation shadows, radii, and density scales.",
+            IsDoc: true, IsArc: false),
+        new("motion-and-corners", "MotionAndCorners", "Motion & corners", "Docs", "Docs",
+            "Physical damped-harmonic springs, CSS linear() curves, Full/Reduced/Off levels, and AwA.Arc.Themes.Corners.",
+            Package: "AwA.Arc.Themes.Corners", IsDoc: true, IsArc: false),
+    ];
+
+    public static IReadOnlyList<GalleryCategory> Categories { get; } =
+    [
+        Cat("Buttons", "Buttons", "Core",
+            E("button", "Button", "Button", "Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state."),
+            E("action-button", "ActionButton", "Action button", "Stateful action trigger that transitions smoothly through idle, loading, success and error feedback."),
+            E("action-swap", "ActionSwap", "Action swap", "Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold."),
+            E("confirm-morph", "ConfirmMorph", "Confirm morph", "In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts."),
+            E("button-group", "ButtonGroup", "Button group", "Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight."),
+            E("floating-button-group", "FloatingButtonGroup", "Floating button group", "Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips."),
+            E("expanding-button-group", "ExpandingButtonGroup", "Expanding button group", "Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place."),
+            E("copy-button", "CopyButton", "Copy button", "Copies text to the clipboard and morphs its glyph into a check confirmation."),
+            E("icon-morph", "IconMorph", "Icon morph", "Crossfades and rotates cleanly between two Lucide icons when toggled."),
+            E("split-button", "SplitButton", "Split button", "Pairs a primary action with a secondary chevron menu for alternate commands."),
+            E("theme-switcher", "ThemeSwitcher", "Theme switcher", "Toggles light and dark appearance via ArcThemeManager with an animated sun/moon icon.")),
+
+        Cat("Gestures", "Gestures", "Core",
+            E("hold-to-confirm", "HoldToConfirm", "Hold to confirm", "Press-and-hold destructive trigger with a smooth progress sweep that cancels on early release."),
+            E("reactions", "Reactions", "Reactions", "Pill reaction counters that toggle active accent state and update counts interactively.")),
+
+        Cat("Menus", "Menus", "Overlays",
+            E("dropdown-menu", "DropdownMenu", "Dropdown menu", "Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions."),
+            E("context-menu", "ContextMenu", "Context menu", "Right-click contextual action surface anchored cleanly to the pointer position."),
+            E("user-menu", "UserMenu", "User menu", "Compact avatar trigger with presence dot, account header block and profile actions.")),
+
+        Cat("TextFields", "Text fields", "Inputs",
+            E("input", "Input", "Input", "Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots."),
+            E("textarea", "Textarea", "Textarea", "Multi-line text editor with optional max-length clamping and live character counter."),
+            E("password-field", "PasswordField", "Password field", "Masked credential input with an inline show/hide eye toggle."),
+            E("password-strength", "PasswordStrength", "Password strength", "Four-segment strength meter that scores complexity live with semantic status colors."),
+            E("search-field", "SearchField", "Search field", "Search input with leading magnifying glass, shortcut badge and instant clear button."),
+            E("inline-edit", "InlineEdit", "Inline edit", "Click-to-edit text display that swaps into an inline input and commits on Enter or blur.")),
+
+        Cat("SpecialInputs", "Special inputs", "Inputs",
+            E("number-field", "NumberField", "Number field", "Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping."),
+            E("tag-input", "TagInput", "Tag input", "Multi-value pill token editor with Enter/comma creation and Backspace removal."),
+            E("shortcut-recorder", "ShortcutRecorder", "Shortcut recorder", "Captures keyboard modifier combinations and renders Arc Kbd keycap badges.")),
+
+        Cat("Selects", "Selects", "Inputs",
+            E("select", "Select", "Select", "Popover option picker with outline/ghost trigger chrome, descriptions and check indicators."),
+            E("combobox", "Combobox", "Combobox", "Searchable dropdown picker with live filtering and keyboard selection."),
+            E("chip-group", "ChipGroup", "Chip group", "Single or multi-select Arc pill filter chips with active accent fill.")),
+
+        Cat("Toggles", "Toggles", "Core",
+            E("switch", "Switch", "Switch", "Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch."),
+            E("checkbox", "Checkbox", "Checkbox", "Rounded checkbox supporting checked, unchecked and indeterminate mixed states."),
+            E("radio-group", "RadioGroup", "Radio group", "Mutually exclusive option list with crisp accent indicator dots."),
+            E("radio-cards", "RadioCards", "Radio cards", "Rich selectable option cards with titles, descriptions, badges and active accent rings."),
+            E("segmented-control", "SegmentedControl", "Segmented control", "Compact pill/rounded mode selector with an elevated active thumb."),
+            E("billing-toggle", "BillingToggle", "Billing toggle", "Monthly vs. annual pricing switcher with an inline savings badge."),
+            E("rating", "Rating", "Rating", "Interactive star rating control with hover preview and keyboard arrow stepping.")),
+
+        Cat("Sliders", "Sliders", "Inputs",
+            E("slider", "Slider", "Slider", "Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow."),
+            E("elastic-slider", "ElasticSlider", "Elastic slider", "Signature Arc slider with rubber-band overscroll past ends and snappy spring return.")),
+
+        Cat("Pickers", "Pickers", "Inputs",
+            E("calendar", "Calendar", "Calendar", "Interactive month grid with month navigation, today highlight and accent selection pill."),
+            E("date-picker", "DatePicker", "Date picker", "Formatted date trigger paired with a floating Calendar popover."),
+            E("color-picker", "ColorPicker", "Color picker", "Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout."),
+            Pro("emoji-picker", "EmojiPicker", "Emoji picker", "Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.", "AwA.Arc.Pro")),
+
+        Cat("Editors", "Editors", "Data & Media",
+            Pkg("markdown", "Markdown", "Markdown", "Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.", "AwA.Arc.Markdown"),
+            Pkg("chat-thread", "ChatThread", "Chat thread", "Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.", "AwA.Arc.Chat"),
+            Pkg("code-editor", "CodeEditor", "Code editor", "Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.", "AwA.Arc.Editor.Controls"),
+            Pkg("diff-editor", "DiffEditor", "Diff editor", "Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.", "AwA.Arc.Editor.Controls"),
+            E("file-dropzone", "FileDropzone", "File dropzone", "Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes."),
+            E("signature-pad", "SignaturePad", "Signature pad", "Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear."),
+            Pro("avatar-upload", "AvatarUpload", "Avatar upload", "Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.", "AwA.Arc.Pro")),
+
+        Cat("Navigation", "Navigation", "Core",
+            E("tabs", "Tabs", "Tabs", "Pill and Line tab strips coordinating active triggers and tab panels."),
+            E("breadcrumb", "Breadcrumb", "Breadcrumb", "Hierarchical path trail with chevron separators and current-page emphasis."),
+            E("pagination", "Pagination", "Pagination", "Smart page selector with ellipsis collapsing and prev/next navigation."),
+            Pro("mega-menu-morph", "MegaMenuMorph", "Mega menu morph", "Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.", "AwA.Arc.Pro")),
+
+        Cat("Expand", "Expand", "Core",
+            E("accordion", "Accordion", "Accordion", "Single or multi-open disclosure sections with rotating chevrons and clean dividers."),
+            E("expandable-card", "ExpandableCard", "Expandable card", "Arc surface card whose detail body toggles cleanly on header click."),
+            E("expandable-text", "ExpandableText", "Expandable text", "Long copy preview with inline Show more / Show less expansion."),
+            E("scroll-area", "ScrollArea", "Scroll area", "Bounded overflow scroll viewport for vertical, horizontal or dual-axis content."),
+            E("resizable-panels", "ResizablePanels", "Resizable panels", "Draggable two-pane split layout with keyboard-accessible Arc grip handle.")),
+
+        Cat("Overlays", "Overlays", "Overlays",
+            E("dialog", "Dialog", "Dialog", "Centered modal surface with scrim backdrop, Arc surface radius and spring entrance."),
+            E("drawer", "Drawer", "Drawer", "Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides."),
+            E("bottom-sheet", "BottomSheet", "Bottom sheet", "Bottom-docked modal sheet with a drag handle pill and backdrop dismissal."),
+            E("popover", "Popover", "Popover", "Anchored floating panel with collision flipping and directional popup animation."),
+            E("hover-card", "HoverCard", "Hover card", "Rich preview card triggered on hover/focus with configurable open and close delays."),
+            E("tooltip", "Tooltip", "Tooltip", "High-contrast pill hint displayed on pointer hover or keyboard focus."),
+            Pro("share-access", "ShareAccess", "Share access", "Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.", "AwA.Arc.Pro")),
+
+        Cat("Messages", "Messages", "Overlays",
+            E("alert", "Alert", "Alert", "Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones."),
+            E("toast", "ToastStack", "Toast & stack", "FIFO reactive notification queue with auto-dismiss clock, tones and inline action buttons."),
+            E("announcement-bar", "AnnouncementBar", "Announcement bar", "Top-level release banner with accent pill badge, CTA link and dismiss control.")),
+
+        Cat("Progress", "Progress", "Core",
+            E("progress", "Progress", "Progress", "Determinate and indeterminate linear progress track with semantic tone colors."),
+            E("skeleton", "Skeleton", "Skeleton", "Shimmering loading placeholders in rectangle, circle and multi-line text shapes."),
+            E("stepper", "Stepper", "Stepper", "Horizontal or vertical multi-step workflow indicator with completed, active and error states."),
+            E("countdown", "Countdown", "Countdown", "Live UIClock-driven countdown display with tabular digit tiles and playback controls."),
+            E("usage-meter", "UsageMeter", "Usage meter", "Quota bar that shifts automatically through normal, warning and danger thresholds.")),
+
+        Cat("Avatars", "Avatars", "Core",
+            E("avatar", "Avatar", "Avatar", "Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot."),
+            E("avatar-group", "AvatarGroup", "Avatar group", "Overlapping bordered avatar stack with automatic +N overflow indicator."),
+            E("badge", "Badge", "Badge", "Compact pill label supporting 7 semantic variants and optional live status dots."),
+            Pro("presence-stack", "PresenceStack", "Presence stack", "Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.", "AwA.Arc.Pro")),
+
+        Cat("Cards", "Cards", "Core",
+            E("card", "Card", "Card", "Modular Arc surface container with Header, Title, Description, Content and Footer slots."),
+            E("metric-card", "MetricCard", "Metric card", "KPI showcase tile with display metric, trend delta pill and optional sparkline footer."),
+            E("empty-state", "EmptyState", "Empty state", "Centered zero-data placeholder with muted icon badge, guidance and primary CTA.")),
+
+        Cat("Charts", "Charts", "Data & Media",
+            E("animated-counter", "AnimatedCounter", "Animated counter", "Spring-driven numeric readout powered by MotionValue and ArcFormatting."),
+            E("sparkline", "Sparkline", "Sparkline", "Compact inline vector polyline with translucent area wash and accent end dot."),
+            E("bar-chart", "BarChart", "Bar chart", "Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts."),
+            E("line-chart", "LineChart", "Line chart", "Multi-series polyline and area chart with interactive legend toggles and hover readout."),
+            E("donut-chart", "DonutChart", "Donut chart", "Segmented circular ring chart with centered metric summary and legend."),
+            E("gauge", "Gauge", "Gauge", "220-degree radial arc gauge with smooth track and centered value readout."),
+            Pro("split-bar", "SplitBar", "Split bar", "44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.", "AwA.Arc.Pro")),
+
+        Cat("AdvancedCharts", "Advanced charts", "Data & Media",
+            Pro("sunburst-chart", "SunburstChart", "Sunburst", "Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.", "AwA.Arc.AdvancedCharts", arcSlug: "sunburst"),
+            Pro("sankey-flow", "SankeyFlow", "Sankey flow", "Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.", "AwA.Arc.AdvancedCharts"),
+            Pro("funnel-chart", "FunnelChart", "Funnel chart", "Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.", "AwA.Arc.AdvancedCharts"),
+            Pro("radar-chart", "RadarChart", "Radar chart", "Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.", "AwA.Arc.AdvancedCharts"),
+            Pro("realtime-stream", "RealtimeStream", "Realtime stream", "Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.", "AwA.Arc.AdvancedCharts"),
+            Pro("race-bar-chart", "RaceBarChart", "Race bar chart", "Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.", "AwA.Arc.AdvancedCharts"),
+            Pro("data-grid", "DataGrid", "Data grid", "Interactive Pro data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
+
+        Cat("Tables", "Tables", "Data & Media",
+            E("table", "Table", "Table", "Sortable data table with column alignment, striping, hover highlight and row selection."),
+            E("code-block", "CodeBlock", "Code block", "Monospace code viewer with filename/language header, line numbers and copy confirmation."),
+            E("json-viewer", "JsonViewer", "JSON viewer", "Interactive collapsible JSON tree with syntax-colored primitives and item counts."),
+            E("tree-view", "TreeView", "Tree view", "Hierarchical collapsible tree with rotating chevrons and accent selection highlight.")),
+
+        Cat("Activity", "Activity", "Data & Media",
+            E("timeline", "Timeline", "Timeline", "Vertical chronological feed with tone-colored milestones, rail lines and timestamps."),
+            E("comment-thread", "CommentThread", "Comment thread", "Nested discussion feed with avatars, timestamps and inline reply composer.")),
+
+        Cat("Media", "Media", "Data & Media",
+            E("carousel", "Carousel", "Carousel", "Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators."),
+            E("image-compare", "ImageCompare", "Image compare", "Interactive draggable before/after split comparison frame.")),
+
+        Cat("TextEffects", "Text effects", "Data & Media",
+            E("text-shimmer", "TextShimmer", "Text shimmer", "Subtle animated shimmer treatment for AI status and loading headlines."),
+            E("text-reveal", "TextReveal", "Text reveal", "Staggered word-by-word reveal timed by UIClock and honoring MotionLevel."),
+            E("text-morph", "TextMorph", "Text morph", "Highlights and smoothly transitions changed words using WordDiff.")),
+
+        Cat("Forms", "Forms", "Inputs",
+            E("form", "Form", "Form & item", "Structured form container and FormItem wrapper with labels, required markers and validation errors.", IsArc: false)),
+    ];
+
+    public static IReadOnlyList<GalleryEntry> AllComponents { get; } =
+        Categories.SelectMany(c => c.Entries).ToArray();
+
+    private static readonly Dictionary<string, GalleryEntry> s_bySlugOrClass = BuildIndex();
+
+    private static Dictionary<string, GalleryEntry> BuildIndex()
+    {
+        var map = new Dictionary<string, GalleryEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in Docs)
+        {
+            map[d.Slug] = d;
+            map[d.ClassName] = d;
+        }
+        foreach (var c in AllComponents)
+        {
+            map[c.Slug] = c;
+            map[c.ClassName] = c;
+        }
+        return map;
+    }
+
+    public static int TotalComponentCount { get; } = AllComponents.Count;
+    public static int ImplementedCount { get; } = AllComponents.Count(e => e.Implemented);
+
+    public static GalleryEntry? FindBySlug(string? slug)
+        => string.IsNullOrWhiteSpace(slug) ? null : s_bySlugOrClass.GetValueOrDefault(slug);
+
+    private static GalleryCategory Cat(string code, string title, string atlasGroup, params GalleryEntry[] entries)
+    {
+        var stamped = entries.Select(e => e with { CategoryCode = code, CategoryTitle = title }).ToArray();
+        return new GalleryCategory(code, title, atlasGroup, stamped);
+    }
+
+    private static GalleryEntry E(string slug, string className, string title, string summary, bool IsArc = true)
+        => new(slug, className, title, "", "", summary, "AwA.Arc", IsDoc: false, Implemented: true, IsArc: IsArc, ArcSlug: IsArc ? slug : null, IsPro: false);
+
+    private static GalleryEntry Pkg(string slug, string className, string title, string summary, string package)
+        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: slug, IsPro: false);
+
+    private static GalleryEntry Pro(string slug, string className, string title, string summary, string package, string? arcSlug = null)
+        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: arcSlug ?? slug, IsPro: true);
+}

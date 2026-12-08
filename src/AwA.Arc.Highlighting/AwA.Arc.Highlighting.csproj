@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Highlighting</AssemblyName>
+    <RootNamespace>AwA.Arc</RootNamespace>
+    <PackageId>AwA.Arc.Highlighting</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Optional pure .NET Monarch syntax highlighting for AwA.Arc CodeBlock and AwA.Arc.Markdown fenced code blocks, painted in Arc's 9-role OKLCH syntax palette.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
+    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Markdown" />
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+    <InternalsVisibleTo Include="AwA.Arc.Core.Tests" />
+  </ItemGroup>
+</Project>

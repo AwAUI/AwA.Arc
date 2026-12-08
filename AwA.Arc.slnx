@@ -1,0 +1,28 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <Project Path="src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
+    <Project Path="src/AwA.Arc/AwA.Arc.csproj" />
+    <Project Path="src/AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
+    <Project Path="src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
+    <Project Path="src/AwA.Arc.StreamMark/AwA.Arc.StreamMark.csproj" />
+    <Project Path="src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
+    <Project Path="src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
+    <Project Path="src/AwA.Arc.StreamMark.TextMate/AwA.Arc.StreamMark.TextMate.csproj" />
+    <Project Path="src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
+    <Project Path="src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
+    <Project Path="src/AwA.Arc.Editor/AwA.Arc.Editor.csproj" />
+    <Project Path="src/AwA.Arc.Editor.Lsp/AwA.Arc.Editor.Lsp.csproj" />
+    <Project Path="src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
+    <Project Path="src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
+    <Project Path="src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
+    <Project Path="samples/AwA.Arc.Gallery.Desktop/AwA.Arc.Gallery.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AwA.Arc.Core.Tests/AwA.Arc.Core.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Tests/AwA.Arc.Tests.csproj" />
+  </Folder>
+</Solution>

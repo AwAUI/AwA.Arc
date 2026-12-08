@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.StreamMark.RaTeX</AssemblyName>
+    <RootNamespace>StreamMark.RaTeX</RootNamespace>
+    <PackageId>AwA.Arc.StreamMark.RaTeX</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>LaTeX math for AwA.Arc.StreamMark via the RaTeX native engine and embedded KaTeX OpenType fonts rendered natively on AwAUI.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Fonts/*.ttf" LogicalName="StreamMark.RaTeX.Fonts.%(Filename)%(Extension)" />
+    <None Include="Fonts/*.txt" Pack="true" PackagePath="licenses/" Visible="false" />
+    <Content Include="runtimes\**" CopyToOutputDirectory="PreserveNewest" Link="runtimes\%(RecursiveDir)%(Filename)%(Extension)" Pack="true" PackagePath="runtimes/" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,184 @@
+using System;
+using System.Globalization;
+using AwAUI.Controls.Primitives;
+using AwAUI.Css.Values;
+using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc;
+
+/// <summary>Billing cadence for <see cref="BillingToggle"/>.</summary>
+public enum BillingPeriod
+{
+    Monthly,
+    Annual,
+}
+
+/// <summary>
+/// Monthly/Annual billing cadence pill toggle with an optional savings badge chip.
+/// </summary>
+public sealed partial class BillingToggle : Component
+{
+    private const string OptionBaseClass =
+        "relative z-10 inline-flex min-h-[34px] items-center justify-center gap-2 rounded-pill px-3.5 text-sm font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
+        "focus-visible:ring-2 focus-visible:ring-focus-ring " +
+        "disabled:pointer-events-none disabled:opacity-45 " +
+        "data-[state=active]:text-foreground data-[state=active]:cursor-default " +
+        "data-[state=inactive]:bg-transparent data-[state=inactive]:text-muted data-[state=inactive]:hover:text-secondary";
+
+    private const string OptionFallbackActiveClass =
+        "data-[state=active]:bg-surface data-[state=active]:shadow-thumb";
+
+    private readonly ControllableState<BillingPeriod> _period = new();
+    private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _monthlyRef = new();
+    private readonly Ref<Element> _annualRef = new();
+    private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+
+    public BillingPeriod? Period { get; set; }
+    public BillingPeriod DefaultPeriod { get; set; } = BillingPeriod.Monthly;
+    public Action<BillingPeriod>? PeriodChanged { get; set; }
+    public string MonthlyLabel { get; set; } = "Monthly";
+    public string AnnualLabel { get; set; } = "Annual";
+    public string? SavingsBadge { get; set; } = "Save 20%";
+    public bool Disabled { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        BillingPeriod current = _period.Sync(Period, DefaultPeriod, PeriodChanged);
+        bool isMonthly = current == BillingPeriod.Monthly;
+        bool isAnnual = current == BillingPeriod.Annual;
+        var thumb = _thumb.Value;
+        string optionClass = thumb.Ready
+            ? OptionBaseClass
+            : ArcParts.Cn(OptionBaseClass, OptionFallbackActiveClass);
+
+        var monthlyButton = new UIButton
+        {
+            Ref = _monthlyRef,
+            Role = Role.Radio,
+            Disabled = Disabled,
+            Class = optionClass,
+            OnClick = e =>
+            {
+                if (!e.DefaultPrevented && !Disabled)
+                {
+                    _period.Set(BillingPeriod.Monthly);
+                }
+            },
+            Children = [new UIText(MonthlyLabel)],
+        };
+        monthlyButton.Attributes["type"] = "button";
+        monthlyButton.Attributes["data-slot"] = "arc-billing-option";
+        monthlyButton.Attributes["data-state"] = isMonthly ? "active" : "inactive";
+        monthlyButton.Attributes["aria-checked"] = isMonthly ? "true" : "false";
+
+        var annualChildren = new NodeList { new UIText(AnnualLabel) };
+        if (!string.IsNullOrEmpty(SavingsBadge))
+        {
+            var badge = new Div
+            {
+                Class = ArcParts.Cn(
+                    "rounded-pill px-2 py-0.5 text-[11px] font-medium leading-none transition-colors duration-[240ms]",
+                    isAnnual
+                        ? "bg-success-subtle text-success"
+                        : "bg-foreground/[0.06] text-secondary"),
+                Children = [new UIText(SavingsBadge)],
+            };
+            badge.Attributes["data-slot"] = "arc-billing-savings";
+            annualChildren.Add(badge);
+        }
+
+        var annualButton = new UIButton
+        {
+            Ref = _annualRef,
+            Role = Role.Radio,
+            Disabled = Disabled,
+            Class = optionClass,
+            OnClick = e =>
+            {
+                if (!e.DefaultPrevented && !Disabled)
+                {
+                    _period.Set(BillingPeriod.Annual);
+                }
+            },
+            Children = annualChildren,
+        };
+        annualButton.Attributes["type"] = "button";
+        annualButton.Attributes["data-slot"] = "arc-billing-option";
+        annualButton.Attributes["data-state"] = isAnnual ? "active" : "inactive";
+        annualButton.Attributes["aria-checked"] = isAnnual ? "true" : "false";
+
+        var trackChildren = new NodeList { monthlyButton, annualButton };
+        if (thumb.Ready)
+        {
+            var slidingThumb = new Span
+            {
+                Key = "__arc-billing-thumb",
+                Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-pill border border-border-subtle/80 bg-surface-raised shadow-thumb",
+                Style = string.Concat(
+                    "transform: translateX(",
+                    thumb.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    "px); width: ",
+                    thumb.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    "px;"),
+            };
+            slidingThumb.Attributes["aria-hidden"] = "true";
+            slidingThumb.Attributes["data-slot"] = "arc-billing-thumb";
+            trackChildren.Add(slidingThumb);
+        }
+
+        UseEffect(() =>
+        {
+            void Measure()
+            {
+                if (!IsMounted) return;
+                if (_trackRef.Current is not { IsAttached: true } trackEl) return;
+                var activeRef = isAnnual ? _annualRef : _monthlyRef;
+                if (activeRef.Current is not { IsAttached: true } itemEl) return;
+
+                var trackRect = trackEl.BoundingRect;
+                var itemRect = itemEl.BoundingRect;
+                if (!trackRect.IsFinite || !itemRect.IsFinite || itemRect.Width <= 0f) return;
+
+                float borderLeft = trackEl.ComputedStyle is { } cs
+                    && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
+                    ? cs.BorderLeftWidth
+                    : 0f;
+                float left = itemRect.Left - trackRect.Left - borderLeft;
+                float width = itemRect.Width;
+                var prev = _thumb.Peek();
+                if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
+                {
+                    _thumb.Value = (left, width, true);
+                }
+            }
+
+            if (Root is { } root)
+            {
+                Action<UIRoot> onLayout = _ => Measure();
+                root.LayoutCompleted += onLayout;
+                root.RequestAfterLayout(Measure);
+                Measure();
+                return () => root.LayoutCompleted -= onLayout;
+            }
+
+            Measure();
+            return null;
+        }, current, MonthlyLabel, AnnualLabel, SavingsBadge);
+
+        var root = ArcParts.Style(
+            new Div { Ref = _trackRef, Children = trackChildren },
+            "arc-billing-toggle",
+            "relative isolate inline-flex w-fit items-center gap-0.5 rounded-pill border border-border bg-surface-muted p-[3px]",
+            Class,
+            Rest);
+        root.Attributes["role"] = "radiogroup";
+        root.Attributes["aria-label"] ??= "Billing period";
+        root.Attributes["data-period"] = isAnnual ? "annual" : "monthly";
+        return root;
+    }
+}

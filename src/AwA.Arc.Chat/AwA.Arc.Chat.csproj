@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Chat</AssemblyName>
+    <RootNamespace>AwA.Arc</RootNamespace>
+    <PackageId>AwA.Arc.Chat</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Arc ChatThread and ChatComposer controls with Markdown rendering, streaming replies, reactions, read receipts, and attachments.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc\AwA.Arc.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Markdown\AwA.Arc.Markdown.csproj" />
+    <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

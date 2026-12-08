@@ -1,0 +1,187 @@
+/* AwA.Arc.Pro Tailwind v4 stylesheet referencing Arc semantic design tokens. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-scrim: var(--arc-scrim);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+  --color-accent: var(--arc-accent);
+  --color-accent-strong: var(--arc-accent-strong);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-control-on: var(--arc-control-on);
+  --color-control-on-subtle: var(--arc-control-on-subtle);
+  --color-control-glyph: var(--arc-control-glyph);
+  --color-control-track: var(--arc-control-track);
+  --color-control-track-hover: var(--arc-control-track-hover);
+  --color-control-thumb: var(--arc-control-thumb);
+  --color-control-thumb-on: var(--arc-control-thumb-on);
+  --color-control-fill: var(--arc-control-fill);
+  --color-focus-ring: var(--arc-focus-ring);
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --color-series-1: var(--arc-series-1);
+  --color-series-2: var(--arc-series-2);
+  --color-series-3: var(--arc-series-3);
+  --color-series-4: var(--arc-series-4);
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-surface: var(--arc-radius-surface);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+  --shadow-raised: var(--arc-shadow-raised);
+  --shadow-floating: var(--arc-shadow-floating);
+  --shadow-thumb: var(--arc-shadow-thumb);
+}
+
+@keyframes arc-mega-in-next {
+  0% { opacity: 0; transform: translateX(36px); filter: blur(2px); }
+  100% { opacity: 1; transform: translateX(0); filter: blur(0); }
+}
+
+@keyframes arc-mega-in-prev {
+  0% { opacity: 0; transform: translateX(-36px); filter: blur(2px); }
+  100% { opacity: 1; transform: translateX(0); filter: blur(0); }
+}
+
+@keyframes arc-typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-2.5px); opacity: 1; }
+}
+
+@keyframes arc-presence-pop {
+  0% { opacity: 0; transform: scale(0.4); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes arc-refusal-shake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-4px); }
+  48% { transform: translateX(3.5px); }
+  74% { transform: translateX(-2px); }
+}
+
+@keyframes arc-emoji-preview-settle {
+  0% { opacity: 0.4; transform: scale(0.84); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@layer components {
+  /* MegaMenuMorph shared gliding viewport, trigger pill & caret */
+  .arc-mega-hl {
+    transition: transform 680ms var(--ease-arc-morph),
+                width 680ms var(--ease-arc-morph),
+                opacity 160ms var(--ease-arc-standard);
+  }
+  .arc-mega-vp {
+    transition: width 680ms var(--ease-arc-morph),
+                transform 680ms var(--ease-arc-morph),
+                opacity 160ms var(--ease-arc-standard);
+  }
+  .arc-mega-caret {
+    transition: transform 680ms var(--ease-arc-morph),
+                opacity 160ms var(--ease-arc-standard);
+  }
+  .arc-mega-slide-next {
+    animation: arc-mega-in-next 280ms var(--ease-arc-smooth) both;
+  }
+  .arc-mega-slide-prev {
+    animation: arc-mega-in-prev 280ms var(--ease-arc-smooth) both;
+  }
+
+  /* PresenceStack: keeps tight 68% overlap on hover, lifts inner visual 2px without moving hit-box, glides one name label */
+  .arc-presence-visual {
+    transition: transform 280ms var(--ease-arc-snappy),
+                opacity 180ms var(--ease-arc-standard);
+  }
+  .arc-presence-item:hover > .arc-presence-visual,
+  .arc-presence-item:focus-visible > .arc-presence-visual {
+    transform: translateY(-2px);
+  }
+  .arc-presence-item:hover,
+  .arc-presence-item:focus-visible {
+    z-index: 20 !important;
+  }
+  .arc-presence-join {
+    animation: arc-presence-pop 420ms var(--ease-arc-morph) both;
+  }
+  .arc-presence-label {
+    transition: transform 380ms var(--ease-arc-morph),
+                opacity 150ms var(--ease-arc-standard);
+  }
+  .arc-typing-dot-1 { animation: arc-typing-bounce 1.1s ease-in-out 0ms infinite; }
+  .arc-typing-dot-2 { animation: arc-typing-bounce 1.1s ease-in-out 160ms infinite; }
+  .arc-typing-dot-3 { animation: arc-typing-bounce 1.1s ease-in-out 320ms infinite; }
+
+  /* SplitBar proportional segments + refusal shake */
+  .arc-split-seg {
+    transition: width 717ms var(--ease-arc-smooth),
+                opacity 180ms var(--ease-arc-standard);
+  }
+  .arc-split-shake {
+    animation: arc-refusal-shake 280ms ease-in-out both;
+  }
+
+  /* EmojiPicker gliding category indicator & preview settle */
+  .arc-emoji-tab-pill {
+    transition: transform 460ms var(--ease-arc-morph);
+  }
+  .arc-emoji-preview-glyph {
+    animation: arc-emoji-preview-settle 220ms var(--ease-arc-snappy) both;
+  }
+}
+
+[data-arc-motion=reduced] .arc-mega-hl,
+[data-arc-motion=reduced] .arc-mega-vp,
+[data-arc-motion=reduced] .arc-mega-caret,
+[data-arc-motion=reduced] .arc-presence-visual,
+[data-arc-motion=reduced] .arc-presence-label,
+[data-arc-motion=reduced] .arc-split-seg,
+[data-arc-motion=reduced] .arc-emoji-tab-pill {
+  transition: opacity 120ms var(--ease-arc-standard) !important;
+  transform: none !important;
+}
+
+[data-arc-motion=reduced] .arc-mega-slide-next,
+[data-arc-motion=reduced] .arc-mega-slide-prev,
+[data-arc-motion=reduced] .arc-presence-join,
+[data-arc-motion=reduced] .arc-typing-dot-1,
+[data-arc-motion=reduced] .arc-typing-dot-2,
+[data-arc-motion=reduced] .arc-typing-dot-3,
+[data-arc-motion=reduced] .arc-split-shake,
+[data-arc-motion=reduced] .arc-emoji-preview-glyph,
+[data-arc-motion=off] .arc-mega-slide-next,
+[data-arc-motion=off] .arc-mega-slide-prev,
+[data-arc-motion=off] .arc-presence-join,
+[data-arc-motion=off] .arc-typing-dot-1,
+[data-arc-motion=off] .arc-typing-dot-2,
+[data-arc-motion=off] .arc-typing-dot-3,
+[data-arc-motion=off] .arc-split-shake,
+[data-arc-motion=off] .arc-emoji-preview-glyph {
+  animation: none !important;
+}
+
+[data-arc-motion=off] .arc-mega-hl,
+[data-arc-motion=off] .arc-mega-vp,
+[data-arc-motion=off] .arc-mega-caret,
+[data-arc-motion=off] .arc-presence-visual,
+[data-arc-motion=off] .arc-presence-label,
+[data-arc-motion=off] .arc-split-seg,
+[data-arc-motion=off] .arc-emoji-tab-pill {
+  transition: none !important;
+  transform: none !important;
+}

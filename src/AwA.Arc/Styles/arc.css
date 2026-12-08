@@ -1,0 +1,954 @@
+/* AwA.Arc design system tokens, Tailwind v4 theme mappings, mathematically baked Arc physical spring curves, and exact motion primitives. */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  /* Semantic colors */
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-scrim: var(--arc-scrim);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+
+  /* Accent & control colors */
+  --color-accent: var(--arc-accent);
+  --color-accent-strong: var(--arc-accent-strong);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-control-on: var(--arc-control-on);
+  --color-control-on-subtle: var(--arc-control-on-subtle);
+  --color-control-glyph: var(--arc-control-glyph);
+  --color-control-track: var(--arc-control-track);
+  --color-control-track-hover: var(--arc-control-track-hover);
+  --color-control-thumb: var(--arc-control-thumb);
+  --color-control-thumb-on: var(--arc-control-thumb-on);
+  --color-control-fill: var(--arc-control-fill);
+  --color-focus-ring: var(--arc-focus-ring);
+
+  /* Status & chart series */
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --color-series-1: var(--arc-series-1);
+  --color-series-2: var(--arc-series-2);
+  --color-series-3: var(--arc-series-3);
+  --color-series-4: var(--arc-series-4);
+
+  /* Radii */
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-surface: var(--arc-radius-surface);
+  --radius-pill: var(--arc-radius-pill);
+
+  /* Shadows */
+  --shadow-resting: var(--arc-shadow-resting);
+  --shadow-raised: var(--arc-shadow-raised);
+  --shadow-floating: var(--arc-shadow-floating);
+  --shadow-thumb: var(--arc-shadow-thumb);
+
+  /* Align Tailwind transition-* defaults with Arc DurationFast (160ms) + EaseStandard */
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Arc cubic-bezier easings + mathematically baked physical spring linear() curves (paired with exact settle durations) */
+  --ease-arc-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-arc-exit: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-arc-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-arc-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* Official Arc CSS spring (--duration-spring: 580ms, peak 1.0062) */
+  --ease-arc-spring: linear(0, 0.0258, 0.09, 0.1763, 0.2732, 0.3724, 0.4683, 0.5573, 0.6376, 0.7082, 0.7689, 0.8202, 0.8628, 0.8976, 0.9256, 0.9476, 0.9648, 0.9778, 0.9875, 0.9945, 0.9994, 1.0026, 1.0047, 1.0058, 1.0062, 1.0062, 1.0059, 1.0055, 1.0049, 1.0043, 1.0036, 1.0031, 1.0025, 1.002, 1.0016, 1.0013, 1);
+  /* Smooth (FromVisual 0.40, 0 -> settle 717ms, zeta=1.00, peak 1.0000) */
+  --ease-arc-smooth: linear(0, 0.045, 0.1455, 0.2661, 0.3873, 0.499, 0.5968, 0.6795, 0.7477, 0.8031, 0.8474, 0.8825, 0.9099, 0.9313, 0.9478, 0.9604, 0.9701, 0.9775, 0.9831, 0.9873, 0.9905, 0.9929, 0.9947, 0.9961, 0.9971, 0.9978, 0.9984, 0.9988, 1);
+  /* Snappy (FromVisual 0.26, 0.12 -> settle 467ms, zeta=0.88, peak 1.0030) */
+  --ease-arc-snappy: linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1);
+  /* Morph (FromVisual 0.42, 0.16 -> settle 733ms, zeta=0.84, peak 1.0077) */
+  --ease-arc-morph: linear(0, 0.0444, 0.1477, 0.2768, 0.4102, 0.5352, 0.6453, 0.7377, 0.8124, 0.8709, 0.9151, 0.9476, 0.9707, 0.9863, 0.9965, 1.0027, 1.006, 1.0075, 1.0077, 1.0072, 1.0063, 1.0053, 1.0043, 1.0034, 1.0025, 1.0019, 1.0013, 1.0009, 1);
+  /* Quick (FromVisual 0.25, 0 -> settle 471ms, zeta=1.00) */
+  --ease-arc-quick: linear(0, 0.0492, 0.1573, 0.285, 0.4112, 0.5254, 0.6237, 0.7055, 0.7719, 0.8248, 0.8664, 0.8987, 0.9237, 0.9427, 0.9572, 0.9681, 0.9763, 0.9825, 0.987, 0.9905, 0.993, 0.9948, 0.9962, 0.9972, 0.998, 0.9985, 0.9989, 0.9992, 1);
+  /* Settle (FromVisual 0.33, 0 -> settle 604ms, zeta=1.00) */
+  --ease-arc-settle: linear(0, 0.0468, 0.1505, 0.2742, 0.3976, 0.5104, 0.6085, 0.6908, 0.7583, 0.8127, 0.8558, 0.8897, 0.916, 0.9364, 0.952, 0.9639, 0.9729, 0.9798, 0.9849, 0.9888, 0.9917, 0.9938, 0.9954, 0.9966, 0.9975, 0.9982, 0.9987, 0.999, 1);
+  /* SwitchThumb (FromVisual 0.30, 0 -> settle 554ms, zeta=1.00) */
+  --ease-arc-switch-thumb: linear(0, 0.0475, 0.1526, 0.2776, 0.4018, 0.5151, 0.6133, 0.6955, 0.7626, 0.8165, 0.8592, 0.8926, 0.9185, 0.9384, 0.9537, 0.9653, 0.974, 0.9806, 0.9856, 0.9893, 0.9921, 0.9942, 0.9957, 0.9968, 0.9977, 0.9983, 0.9987, 0.9991, 1);
+  /* PopIcon (FromVisual 0.50, 0.06 -> settle 737ms, zeta=0.94, calm icon reveal) */
+  --ease-arc-pop: linear(0, 0.032, 0.1082, 0.2062, 0.3113, 0.4146, 0.5106, 0.5966, 0.6716, 0.7356, 0.7894, 0.8338, 0.87, 0.8993, 0.9226, 0.9411, 0.9556, 0.9668, 0.9754, 0.982, 0.987, 0.9908, 0.9935, 0.9956, 0.997, 0.9981, 0.9988, 0.9993, 1);
+
+  /* P2 BlurSwap (enter 240ms + enter ease, exit 160ms + standard ease) */
+  --animate-arc-blur-swap: arc-blur-swap 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @keyframes arc-blur-swap {
+    from { opacity: 0; transform: translateY(4px); filter: blur(4px); }
+    to { opacity: 1; transform: translateY(0px); filter: blur(0px); }
+  }
+
+  --animate-arc-blur-exit: arc-blur-exit 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-blur-exit {
+    from { opacity: 1; transform: translateY(0px); filter: blur(0px); }
+    to { opacity: 0; transform: translateY(-3px); filter: blur(2px); }
+  }
+
+  /* P2/P26 Icon & glyph swap (Snappy settle 467ms, blur settles cleanly by 45% so blur never overshoots) */
+  --animate-arc-icon-pop: arc-icon-pop 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-icon-pop {
+    0% { opacity: 0; transform: scale(0.6); filter: blur(2px); }
+    45% { opacity: 1; filter: blur(0px); }
+    100% { opacity: 1; transform: scale(1); filter: blur(0px); }
+  }
+
+  --animate-arc-icon-exit: arc-icon-exit 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-icon-exit {
+    from { opacity: 1; transform: scale(1); filter: blur(0px); }
+    to { opacity: 0; transform: scale(0.6); filter: blur(2px); }
+  }
+
+  /* ActionButton arrow glide (leaves +8px, returns from -6px) */
+  --animate-arc-arrow-in: arc-arrow-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-arrow-in {
+    0% { opacity: 0; transform: translateX(-6px); filter: blur(2px); }
+    45% { opacity: 1; filter: blur(0px); }
+    100% { opacity: 1; transform: translateX(0px); filter: blur(0px); }
+  }
+
+  --animate-arc-arrow-out: arc-arrow-out 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-arrow-out {
+    from { opacity: 1; transform: translateX(0px); filter: blur(0px); }
+    to { opacity: 0; transform: translateX(8px); filter: blur(2px); }
+  }
+
+  /* ThemeSwitcher Sun <-> Moon +/-30deg shared rotation swap */
+  --animate-arc-theme-in-cw: arc-theme-in-cw 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-theme-in-cw {
+    0% { opacity: 0; transform: scale(0.7) rotate(-30deg); filter: blur(2px); }
+    45% { opacity: 1; filter: blur(0px); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); filter: blur(0px); }
+  }
+
+  --animate-arc-theme-in-ccw: arc-theme-in-ccw 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-theme-in-ccw {
+    0% { opacity: 0; transform: scale(0.7) rotate(30deg); filter: blur(2px); }
+    45% { opacity: 1; filter: blur(0px); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); filter: blur(0px); }
+  }
+
+  --animate-arc-theme-out-cw: arc-theme-out-cw 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-theme-out-cw {
+    from { opacity: 1; transform: scale(1) rotate(0deg); filter: blur(0px); }
+    to { opacity: 0; transform: scale(0.7) rotate(30deg); filter: blur(2px); }
+  }
+
+  --animate-arc-theme-out-ccw: arc-theme-out-ccw 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-theme-out-ccw {
+    from { opacity: 1; transform: scale(1) rotate(0deg); filter: blur(0px); }
+    to { opacity: 0; transform: scale(0.7) rotate(-30deg); filter: blur(2px); }
+  }
+
+  /* P26 PopIn & Radio dot pop */
+  --animate-arc-pop-in: arc-pop-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-pop-in {
+    0% { opacity: 0; transform: scale(0.86); filter: blur(2px); }
+    45% { opacity: 1; filter: blur(0px); }
+    100% { opacity: 1; transform: scale(1); filter: blur(0px); }
+  }
+
+  --animate-arc-dot-pop: arc-dot-pop 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-dot-pop {
+    0% { opacity: 0; transform: scale(0.4); }
+    40% { opacity: 1; }
+    100% { opacity: 1; transform: scale(1); }
+  }
+
+  /* Reduced-motion crossfade */
+  --animate-arc-fade-in: arc-fade-in 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-arc-fade-out: arc-fade-out 120ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes arc-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+  /* P20 StaggeredText & P13 LimitShake */
+  --animate-arc-word-reveal: arc-word-reveal 580ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @keyframes arc-word-reveal {
+    from { opacity: 0; transform: translateY(10px); filter: blur(8px); }
+    to { opacity: 1; transform: translateY(0px); filter: blur(0px); }
+  }
+
+  --animate-arc-limit-shake: arc-limit-shake 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  @keyframes arc-limit-shake {
+    0%, 100% { transform: translateX(0px); }
+    20% { transform: translateX(-4px); }
+    45% { transform: translateX(4px); }
+    70% { transform: translateX(-2px); }
+    85% { transform: translateX(1.5px); }
+  }
+
+  /* P11 Modal (Dialog: smooth spring y:8 scale:0.96, NO whole-modal blur; close: 160ms standard y:4 scale:0.98) */
+  --animate-arc-backdrop-in: arc-backdrop-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-arc-backdrop-out: arc-backdrop-out 180ms cubic-bezier(0.7, 0, 0.84, 0) forwards;
+  @keyframes arc-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes arc-backdrop-out { from { opacity: 1; } to { opacity: 0; } }
+
+  --animate-arc-dialog-in: arc-dialog-in 604ms linear(0, 0.0468, 0.1505, 0.2742, 0.3976, 0.5104, 0.6085, 0.6908, 0.7583, 0.8127, 0.8558, 0.8897, 0.916, 0.9364, 0.952, 0.9639, 0.9729, 0.9798, 0.9849, 0.9888, 0.9917, 0.9938, 0.9954, 0.9966, 0.9975, 0.9982, 0.9987, 0.999, 1) both;
+  --animate-arc-dialog-out: arc-dialog-out 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-dialog-in {
+    0% { opacity: 0; transform: scale(0.96) translateY(8px); }
+    35% { opacity: 1; }
+    100% { opacity: 1; transform: scale(1) translateY(0px); }
+  }
+  @keyframes arc-dialog-out {
+    from { opacity: 1; transform: scale(1) translateY(0px); }
+    to { opacity: 0; transform: scale(0.98) translateY(4px); }
+  }
+
+  /* P10 Anchored Overlays:
+     - Menu / Popover / Select: official 580ms CSS spring, scale(0.97), 5px directional offset, NO blur
+     - ContextMenu / HoverCard: real 467ms Snappy, scale(0.96)
+     - Tooltip: crisp 220ms enter, scale(0.97), 3px offset; 120ms close */
+  --animate-arc-menu-in: arc-menu-in 580ms linear(0, 0.0258, 0.09, 0.1763, 0.2732, 0.3724, 0.4683, 0.5573, 0.6376, 0.7082, 0.7689, 0.8202, 0.8628, 0.8976, 0.9256, 0.9476, 0.9648, 0.9778, 0.9875, 0.9945, 0.9994, 1.0026, 1.0047, 1.0058, 1.0062, 1.0062, 1.0059, 1.0055, 1.0049, 1.0043, 1.0036, 1.0031, 1.0025, 1.002, 1.0016, 1.0013, 1) both;
+  --animate-arc-menu-out: arc-menu-out 130ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-menu-in {
+    0% { opacity: 0; transform: translate(var(--arc-popup-x, 0px), var(--arc-popup-y, -5px)) scale(0.97); }
+    32% { opacity: 1; }
+    100% { opacity: 1; transform: translate(0px, 0px) scale(1); }
+  }
+  @keyframes arc-menu-out {
+    from { opacity: 1; transform: translate(0px, 0px) scale(1); }
+    to { opacity: 0; transform: translate(calc(var(--arc-popup-x, 0px) * 0.5), calc(var(--arc-popup-y, -5px) * 0.5)) scale(0.985); }
+  }
+
+  --animate-arc-menu-item-in: arc-menu-item-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @keyframes arc-menu-item-in {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0px); }
+  }
+
+  --animate-arc-popup-in: arc-popup-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  --animate-arc-popup-out: arc-popup-out 130ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-popup-in {
+    0% { opacity: 0; transform: translate(var(--arc-popup-x, 0px), var(--arc-popup-y, -4px)) scale(0.96); }
+    38% { opacity: 1; }
+    100% { opacity: 1; transform: translate(0px, 0px) scale(1); }
+  }
+  @keyframes arc-popup-out {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.98); }
+  }
+
+  --animate-arc-tooltip-in: arc-tooltip-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-arc-tooltip-out: arc-tooltip-out 120ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-tooltip-in {
+    from { opacity: 0; transform: translate(var(--arc-popup-x, 0px), var(--arc-popup-y, 3px)) scale(0.97); }
+    to { opacity: 1; transform: translate(0px, 0px) scale(1); }
+  }
+  @keyframes arc-tooltip-out {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.98); }
+  }
+
+  /* P11 Drawer & BottomSheet slide (Smooth 604ms Settle in, 240ms Standard out) */
+  --animate-arc-drawer-in: arc-drawer-in 604ms linear(0, 0.0468, 0.1505, 0.2742, 0.3976, 0.5104, 0.6085, 0.6908, 0.7583, 0.8127, 0.8558, 0.8897, 0.916, 0.9364, 0.952, 0.9639, 0.9729, 0.9798, 0.9849, 0.9888, 0.9917, 0.9938, 0.9954, 0.9966, 0.9975, 0.9982, 0.9987, 0.999, 1) both;
+  --animate-arc-drawer-out: arc-drawer-out 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-drawer-in { from { transform: translate(var(--arc-drawer-x, 100%), var(--arc-drawer-y, 0px)); } to { transform: translate(0px, 0px); } }
+  @keyframes arc-drawer-out { from { transform: translate(0px, 0px); } to { transform: translate(var(--arc-drawer-x, 100%), var(--arc-drawer-y, 0px)); } }
+
+  /* Tabs directional content slide (+/-8px horizontal) */
+  --animate-arc-tab-next: arc-tab-next 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-arc-tab-prev: arc-tab-prev 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @keyframes arc-tab-next {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: translateX(0px); }
+  }
+  @keyframes arc-tab-prev {
+    from { opacity: 0; transform: translateX(-8px); }
+    to { opacity: 1; transform: translateX(0px); }
+  }
+
+  /* Toast rise entrance */
+  --animate-arc-toast-in: arc-toast-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  @keyframes arc-toast-in {
+    0% { opacity: 0; transform: translateY(12px) scale(0.97); }
+    40% { opacity: 1; }
+    100% { opacity: 1; transform: translateY(0px) scale(1); }
+  }
+
+  --animate-arc-shimmer: arc-shimmer 1.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  @keyframes arc-shimmer {
+    0% { opacity: 0.52; }
+    50% { opacity: 1; }
+    100% { opacity: 0.52; }
+  }
+
+  --animate-arc-skeleton-wave: arc-skeleton-wave 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  @keyframes arc-skeleton-wave {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(200%); }
+  }
+
+  /* Button / Loading spinner entrance & exit (crisp scale+opacity, NO blur wobble on rotating ring) */
+  --animate-arc-spinner-in: arc-spinner-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @keyframes arc-spinner-in {
+    from { opacity: 0; transform: scale(0.76); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  --animate-arc-spinner-out: arc-spinner-out 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  @keyframes arc-spinner-out {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.76); }
+  }
+
+  --animate-arc-spin: arc-spin 0.7s linear infinite;
+  @keyframes arc-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+}
+
+/* Default Light Neutral Arc tokens (mirrors ArcDesignTokens.cs) */
+:root {
+  --arc-background: #ffffff;
+  --arc-surface: #ffffff;
+  --arc-surface-raised: #ffffff;
+  --arc-surface-muted: #f8f8f8;
+  --arc-scrim: #00000052;
+  --arc-foreground: #0b0b0b;
+  --arc-text-secondary: #585858;
+  --arc-text-muted: #7d7d7d;
+  --arc-border: #e9e9e9;
+  --arc-border-subtle: #f3f3f3;
+  --arc-border-strong: #c4c4c4;
+
+  --arc-accent: #353535;
+  --arc-accent-strong: #1f1f1f;
+  --arc-accent-subtle: #3535351a;
+  --arc-accent-foreground: #ffffff;
+  --arc-control-on: #1d1d1d;
+  --arc-control-on-subtle: #1d1d1d1a;
+  --arc-control-glyph: #ffffff;
+  --arc-control-track: #dcdcdc;
+  --arc-control-track-hover: #d1d1d1;
+  --arc-control-thumb: #ffffff;
+  --arc-control-thumb-on: #ffffff;
+  --arc-control-fill: #1d1d1d;
+
+  --arc-success: #007824;
+  --arc-warning: #aa6b00;
+  --arc-danger: #cd1526;
+  --arc-success-subtle: #0078241f;
+  --arc-warning-subtle: #aa6b001f;
+  --arc-danger-subtle: #cd15261f;
+  --arc-series-1: #1f7dcf;
+  --arc-series-2: #7128a5;
+  --arc-series-3: #e58f00;
+  --arc-series-4: #009e84;
+  --arc-focus-ring: #1f1f1fb8;
+  --arc-danger-disabled: #e68287;
+  --arc-ghost-raised-hover: #f2f2f2;
+
+  --arc-radius-control: 18px;
+  --arc-radius-panel: 26px;
+  --arc-radius-surface: 34px;
+  --arc-radius-pill: 9999px;
+
+  --arc-control-sm: 36px;
+  --arc-control-md: 44px;
+  --arc-control-lg: 50px;
+  --arc-btn-px-sm: 12px;
+  --arc-btn-px-md: 16px;
+  --arc-btn-px-lg: 20px;
+  --arc-glyph-sm: 16px;
+  --arc-glyph-md: 20px;
+  --arc-glyph-lg: 24px;
+  --arc-type-xs: 12px;
+  --arc-type-sm: 14px;
+  --arc-type-base: 16px;
+  --arc-type-lg: 18px;
+  --arc-type-xl: 22px;
+
+  --arc-shadow-resting: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  --arc-shadow-raised: 0 6px 18px 0 rgba(0, 0, 0, 0.07), 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+  --arc-shadow-floating: 0 20px 48px 0 rgba(0, 0, 0, 0.11), 0 3px 10px 0 rgba(0, 0, 0, 0.04);
+  --arc-shadow-thumb: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px 0 rgba(0, 0, 0, 0.14), 0 2px 6px 0 rgba(0, 0, 0, 0.06);
+
+  /* Runtime CSS custom properties for Arc physical spring & bezier curves */
+  --ease-arc-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-arc-exit: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-arc-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-arc-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-arc-spring: linear(0, 0.0258, 0.09, 0.1763, 0.2732, 0.3724, 0.4683, 0.5573, 0.6376, 0.7082, 0.7689, 0.8202, 0.8628, 0.8976, 0.9256, 0.9476, 0.9648, 0.9778, 0.9875, 0.9945, 0.9994, 1.0026, 1.0047, 1.0058, 1.0062, 1.0062, 1.0059, 1.0055, 1.0049, 1.0043, 1.0036, 1.0031, 1.0025, 1.002, 1.0016, 1.0013, 1);
+  --ease-arc-smooth: linear(0, 0.045, 0.1455, 0.2661, 0.3873, 0.499, 0.5968, 0.6795, 0.7477, 0.8031, 0.8474, 0.8825, 0.9099, 0.9313, 0.9478, 0.9604, 0.9701, 0.9775, 0.9831, 0.9873, 0.9905, 0.9929, 0.9947, 0.9961, 0.9971, 0.9978, 0.9984, 0.9988, 1);
+  --ease-arc-snappy: linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1);
+  --ease-arc-morph: linear(0, 0.0444, 0.1477, 0.2768, 0.4102, 0.5352, 0.6453, 0.7377, 0.8124, 0.8709, 0.9151, 0.9476, 0.9707, 0.9863, 0.9965, 1.0027, 1.006, 1.0075, 1.0077, 1.0072, 1.0063, 1.0053, 1.0043, 1.0034, 1.0025, 1.0019, 1.0013, 1.0009, 1);
+  --ease-arc-quick: linear(0, 0.0492, 0.1573, 0.285, 0.4112, 0.5254, 0.6237, 0.7055, 0.7719, 0.8248, 0.8664, 0.8987, 0.9237, 0.9427, 0.9572, 0.9681, 0.9763, 0.9825, 0.987, 0.9905, 0.993, 0.9948, 0.9962, 0.9972, 0.998, 0.9985, 0.9989, 0.9992, 1);
+  --ease-arc-settle: linear(0, 0.0468, 0.1505, 0.2742, 0.3976, 0.5104, 0.6085, 0.6908, 0.7583, 0.8127, 0.8558, 0.8897, 0.916, 0.9364, 0.952, 0.9639, 0.9729, 0.9798, 0.9849, 0.9888, 0.9917, 0.9938, 0.9954, 0.9966, 0.9975, 0.9982, 0.9987, 0.999, 1);
+  --ease-arc-switch-thumb: linear(0, 0.0475, 0.1526, 0.2776, 0.4018, 0.5151, 0.6133, 0.6955, 0.7626, 0.8165, 0.8592, 0.8926, 0.9185, 0.9384, 0.9537, 0.9653, 0.974, 0.9806, 0.9856, 0.9893, 0.9921, 0.9942, 0.9957, 0.9968, 0.9977, 0.9983, 0.9987, 0.9991, 1);
+  --ease-arc-pop: linear(0, 0.032, 0.1082, 0.2062, 0.3113, 0.4146, 0.5106, 0.5966, 0.6716, 0.7356, 0.7894, 0.8338, 0.87, 0.8993, 0.9226, 0.9411, 0.9556, 0.9668, 0.9754, 0.982, 0.987, 0.9908, 0.9935, 0.9956, 0.997, 0.9981, 0.9988, 0.9993, 1);
+}
+
+[data-arc-density=compact] {
+  --arc-btn-px-sm: 10px;
+  --arc-btn-px-md: 12px;
+  --arc-btn-px-lg: 16px;
+}
+
+.dark, :root[data-aw-theme=dark], [data-arc-theme=dark] {
+  --arc-background: #141414;
+  --arc-surface: #191919;
+  --arc-surface-raised: #1f1f1f;
+  --arc-surface-muted: #242424;
+  --arc-scrim: #0000008c;
+  --arc-foreground: #f2f2f2;
+  --arc-text-secondary: #b4b4b4;
+  --arc-text-muted: #8c8c8c;
+  --arc-border: #2b2b2b;
+  --arc-border-subtle: #222222;
+  --arc-border-strong: #484848;
+
+  --arc-accent: #bebebe;
+  --arc-accent-strong: #e1e1e1;
+  --arc-accent-subtle: #bebebe21;
+  --arc-accent-foreground: #141414;
+  --arc-control-on: #e8e8e8;
+  --arc-control-on-subtle: #e8e8e81a;
+  --arc-control-glyph: #141414;
+  --arc-control-track: #353535;
+  --arc-control-track-hover: #404040;
+  --arc-control-thumb: #f5f5f5;
+  --arc-control-thumb-on: #141414;
+  --arc-control-fill: #868686;
+
+  --arc-success: #4cd676;
+  --arc-warning: #ffb90f;
+  --arc-danger: #ff817a;
+  --arc-success-subtle: #4cd67629;
+  --arc-warning-subtle: #ffb90f29;
+  --arc-danger-subtle: #ff817a29;
+  --arc-series-1: #55adff;
+  --arc-series-2: #9c37be;
+  --arc-series-3: #e66e00;
+  --arc-series-4: #00a861;
+  --arc-focus-ring: #e1e1e1b8;
+  --arc-danger-disabled: #9b524f;
+  --arc-ghost-raised-hover: #2c2c2c;
+
+  --arc-shadow-resting: 0 1px 2px 0 rgba(0, 0, 0, 0.18);
+  --arc-shadow-raised: 0 8px 22px 0 rgba(0, 0, 0, 0.22);
+  --arc-shadow-floating: 0 22px 55px 0 rgba(0, 0, 0, 0.34);
+  --arc-shadow-thumb: 0 0 0 0.5px rgba(0, 0, 0, 0.30), 0 1px 2px 0 rgba(0, 0, 0, 0.35), 0 2px 6px 0 rgba(0, 0, 0, 0.20);
+}
+
+@layer base {
+  * {
+    border-color: var(--arc-border);
+  }
+  :root {
+    background-color: var(--arc-background);
+    color: var(--arc-foreground);
+  }
+}
+
+@layer components {
+  /* P24 Arc Switch thumb spring (FromVisual 0.30, 0 -> 554ms settle) & press stretch (Snappy 467ms) */
+  button[data-slot=arc-switch] {
+    width: 42px;
+    height: 24px;
+    padding: 3px;
+    border-radius: var(--arc-radius-pill);
+    background-color: var(--arc-control-track);
+    transition: background-color 160ms var(--ease-arc-standard);
+  }
+  [data-arc-density=compact] button[data-slot=arc-switch] {
+    width: 34px;
+    height: 20px;
+    padding: 2px;
+  }
+  button[data-slot=arc-switch]:hover:not([data-state=checked]):not(:disabled) {
+    background-color: var(--arc-control-track-hover);
+  }
+  button[data-slot=arc-switch][data-state=checked] {
+    background-color: var(--arc-control-on);
+  }
+  span[data-slot=arc-switch-thumb] {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--arc-radius-pill);
+    background-color: var(--arc-control-thumb);
+    box-shadow: var(--arc-shadow-thumb);
+    transform: translateX(0px);
+    transition: transform 554ms var(--ease-arc-switch-thumb),
+                width 467ms var(--ease-arc-snappy),
+                background-color 160ms var(--ease-arc-standard);
+  }
+  [data-arc-density=compact] span[data-slot=arc-switch-thumb] {
+    width: 16px;
+    height: 16px;
+  }
+  button[data-slot=arc-switch]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+    width: 23px;
+  }
+  [data-arc-density=compact] button[data-slot=arc-switch]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+    width: 20px;
+  }
+  button[data-slot=arc-switch][data-state=checked] span[data-slot=arc-switch-thumb] {
+    background-color: var(--arc-control-thumb-on);
+    transform: translateX(18px);
+  }
+  [data-arc-density=compact] button[data-slot=arc-switch][data-state=checked] span[data-slot=arc-switch-thumb] {
+    transform: translateX(14px);
+  }
+  button[data-slot=arc-switch][data-state=checked]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+    transform: translateX(13px);
+  }
+  [data-arc-density=compact] button[data-slot=arc-switch][data-state=checked]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+    transform: translateX(10px);
+  }
+
+  /* Ensure rotating spinner icons always pivot around their exact geometric center */
+  .animate-arc-spin {
+    transform-origin: center center;
+  }
+
+  /* P1 Arc Button: class-indexed (.arc-btn) for O(1) AwAUI SelectorIndex lookup */
+  .arc-btn {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                opacity 160ms var(--ease-arc-standard),
+                box-shadow 160ms var(--ease-arc-standard),
+                transform 467ms var(--ease-arc-snappy);
+  }
+  .arc-btn[data-press-spring=css] {
+    transition: background-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                opacity 160ms var(--ease-arc-standard),
+                box-shadow 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  .arc-btn[data-press-scale=true]:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 160ms, 160ms, 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard), var(--ease-arc-standard), var(--ease-arc-standard), var(--ease-arc-standard), var(--ease-arc-standard), var(--ease-arc-standard);
+  }
+  .arc-btn[data-press-scale=true][data-width-tier=narrow]:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .arc-btn[data-press-scale=true][data-width-tier=wide]:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  /* SplitButton whole-pill press + official Arc stepped-tint trigger half (mirrors uiarc.dev/components/split-button) */
+  div[data-slot=arc-split-button] {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: transform 580ms var(--ease-arc-spring), box-shadow 160ms var(--ease-arc-standard);
+  }
+  div[data-slot=arc-split-button][data-primary-pressed=true] {
+    transform: scale(0.97);
+    transition: transform 120ms var(--ease-arc-standard), box-shadow 160ms var(--ease-arc-standard);
+  }
+  div[data-slot=arc-split-button] .arc-btn {
+    border-radius: 0 !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=primary] {
+    background-color: var(--arc-foreground) !important;
+    color: var(--arc-background) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=primary]:hover:not(:disabled) {
+    background-color: color-mix(in oklab, var(--arc-foreground) 88%, var(--arc-background)) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=primary]:active:not(:disabled) {
+    background-color: color-mix(in oklab, var(--arc-foreground) 80%, var(--arc-background)) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=trigger] {
+    background-color: color-mix(in oklab, var(--arc-foreground) 89%, var(--arc-background)) !important;
+    color: var(--arc-background) !important;
+    border-left: 1px solid color-mix(in oklab, var(--arc-foreground) 80%, var(--arc-background)) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=trigger]:hover:not(:disabled) {
+    background-color: color-mix(in oklab, var(--arc-foreground) 83%, var(--arc-background)) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=trigger][data-state=open],
+  div[data-slot=arc-split-button][data-variant=primary] button[data-split-part=trigger]:active:not(:disabled) {
+    background-color: color-mix(in oklab, var(--arc-foreground) 76%, var(--arc-background)) !important;
+    opacity: 1 !important;
+  }
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=primary] {
+    background-color: var(--arc-surface) !important;
+  }
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=primary]:hover:not(:disabled) {
+    background-color: var(--arc-surface-muted) !important;
+  }
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=trigger] {
+    background-color: color-mix(in oklab, var(--arc-surface) 45%, var(--arc-surface-muted)) !important;
+    border-left: 1px solid var(--arc-border) !important;
+  }
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=trigger]:hover:not(:disabled) {
+    background-color: var(--arc-surface-muted) !important;
+  }
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=trigger][data-state=open],
+  div[data-slot=arc-split-button][data-variant=secondary] button[data-split-part=trigger]:active:not(:disabled) {
+    background-color: color-mix(in oklab, var(--arc-surface-muted) 45%, var(--arc-border)) !important;
+  }
+  div[data-slot=arc-split-button][data-variant=danger] button[data-split-part=trigger] {
+    border-left: 1px solid var(--arc-border) !important;
+  }
+
+  /* Shared Arc asymmetric press utilities for chips, close buttons, checkbox, radio ring, pagination arrows */
+  .arc-press-97 {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                box-shadow 160ms var(--ease-arc-standard),
+                opacity 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  .arc-press-97:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 160ms, 160ms, 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
+  .arc-press-96 {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                opacity 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  .arc-press-96:active:not(:disabled) {
+    transform: scale(0.96);
+    transition-duration: 160ms, 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
+  .arc-press-95 {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                color 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  .arc-press-95:active:not(:disabled) {
+    transform: scale(0.95);
+    transition-duration: 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
+  /* Radio ring press dip (0.88x instant in, 580ms CSS spring back) */
+  div[data-slot=arc-radio-indicator] {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: background-color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard),
+                transform 580ms var(--ease-arc-spring);
+  }
+  [data-slot=arc-radio-item]:active:not(:disabled) div[data-slot=arc-radio-indicator] {
+    transform: scale(0.88);
+    transition-duration: 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
+  /* Shared Arc chevron spring rotation (SplitButton, Select, Combobox, Accordion, ExpandableCard) */
+  .arc-chevron {
+    transform-origin: center center;
+    transition: transform 580ms var(--ease-arc-spring), color 160ms var(--ease-arc-standard);
+  }
+
+  /* ThemeSwitcher per-variant dark nudge */
+  span[data-slot=arc-theme-icon-wrap] {
+    transform: none;
+    transform-origin: center center;
+    transition: transform 580ms var(--ease-arc-spring);
+  }
+  [data-theme=dark][data-transition=reveal] span[data-slot=arc-theme-icon-wrap] {
+    transform: scale(1.08);
+  }
+  [data-theme=dark][data-transition=eclipse] span[data-slot=arc-theme-icon-wrap] {
+    transform: translateX(-2px);
+  }
+  [data-theme=dark][data-transition=split] span[data-slot=arc-theme-icon-wrap] {
+    transform: translateX(1px);
+  }
+  [data-theme=dark][data-transition=rise] span[data-slot=arc-theme-icon-wrap] {
+    transform: translateY(-2px);
+  }
+
+  /* Interactive Card P27 -2px hover lift on Snappy spring, active drop-back */
+  div[data-slot=arc-card][data-interactive=true] {
+    transform: translateY(0px);
+    transition: border-color 160ms var(--ease-arc-standard),
+                box-shadow 160ms var(--ease-arc-standard),
+                background-color 160ms var(--ease-arc-standard),
+                transform 467ms var(--ease-arc-snappy);
+  }
+  div[data-slot=arc-card][data-interactive=true]:hover {
+    transform: translateY(-2px);
+  }
+  div[data-slot=arc-card][data-interactive=true]:active {
+    transform: translateY(0px);
+    transition-duration: 160ms, 160ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard);
+  }
+
+  /* ButtonGroup attached unified pill chrome + hairline dividers + inner content press sink */
+  div[data-slot=arc-button-group][data-attached=true] > .arc-btn {
+    transform: none !important;
+    border-radius: 0 !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+  }
+  div[data-slot=arc-button-group][data-attached=true][data-orientation=horizontal] > .arc-btn ~ .arc-btn {
+    border-left: 1px solid var(--arc-border) !important;
+  }
+  div[data-slot=arc-button-group][data-attached=true][data-orientation=vertical] > .arc-btn ~ .arc-btn {
+    border-top: 1px solid var(--arc-border) !important;
+  }
+  div[data-slot=arc-button-group][data-attached=true] > .arc-btn[data-variant=secondary] {
+    background-color: transparent !important;
+  }
+  div[data-slot=arc-button-group][data-attached=true] > .arc-btn[data-variant=secondary]:hover:not(:disabled) {
+    background-color: transparent !important;
+  }
+  div[data-slot=arc-button-group][data-attached=true] .arc-btn > span,
+  div[data-slot=arc-button-group][data-attached=true] .arc-btn > div {
+    transform: scale(1);
+    transition: transform 467ms var(--ease-arc-snappy);
+  }
+  div[data-slot=arc-button-group][data-attached=true] .arc-btn:active:not(:disabled) > span,
+  div[data-slot=arc-button-group][data-attached=true] .arc-btn:active:not(:disabled) > div {
+    transform: scale(0.97);
+    transition: transform 120ms var(--ease-arc-standard);
+  }
+
+  /* P11 Modal backdrop blur (Dialog: 7px, Drawer: 4px — BottomSheet has NO blur per Arc spec) */
+  div[data-slot=arc-dialog-backdrop] {
+    backdrop-filter: blur(7px);
+  }
+  div[data-slot=arc-drawer-backdrop] {
+    backdrop-filter: blur(4px);
+  }
+
+  /* P6 Smooth height disclosure wrapper */
+  .arc-disclosure {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 604ms var(--ease-arc-settle), opacity 240ms var(--ease-arc-standard);
+  }
+  .arc-disclosure[data-state=open] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .arc-disclosure-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  /* P14 Odometer rolling digit column (real Smooth settle 717ms) */
+  .arc-digit-reel {
+    transition: transform 717ms var(--ease-arc-smooth);
+  }
+
+  /* P7 Gliding indicators (SegmentedControl, Tabs, BillingToggle, ButtonGroup) */
+  span[data-slot=arc-segmented-thumb],
+  span[data-slot=arc-tabs-indicator] {
+    transition: transform 733ms var(--ease-arc-morph), width 733ms var(--ease-arc-morph);
+  }
+  span[data-slot=arc-billing-thumb] {
+    transition: transform 604ms var(--ease-arc-settle), width 604ms var(--ease-arc-settle);
+  }
+  span[data-slot=arc-button-group-highlight] {
+    transition: transform 467ms var(--ease-arc-snappy),
+                width 467ms var(--ease-arc-snappy),
+                height 467ms var(--ease-arc-snappy),
+                opacity 160ms var(--ease-arc-standard),
+                background-color 160ms var(--ease-arc-standard);
+  }
+  span[data-slot=arc-floating-highlight] {
+    transform-origin: center center;
+    transition: transform 733ms var(--ease-arc-morph),
+                width 733ms var(--ease-arc-morph),
+                height 733ms var(--ease-arc-morph),
+                opacity 160ms var(--ease-arc-standard),
+                background-color 160ms var(--ease-arc-standard);
+  }
+  span[data-slot=arc-floating-highlight][data-pressing=true] {
+    transition-duration: 120ms, 733ms, 733ms, 160ms, 120ms;
+    transition-timing-function: var(--ease-arc-standard), var(--ease-arc-morph), var(--ease-arc-morph), var(--ease-arc-standard), var(--ease-arc-standard);
+  }
+
+  /* P28 ToastStack collapsed-to-expanded depth glide */
+  .arc-toast-item {
+    transform-origin: center bottom;
+    transition: transform 733ms var(--ease-arc-morph),
+                opacity 240ms var(--ease-arc-standard),
+                background-color 240ms var(--ease-arc-standard),
+                box-shadow 240ms var(--ease-arc-standard);
+  }
+
+  /* Slider & ElasticSlider thumbs (Snappy 467ms scale, no transform transition lag on translate) */
+  div[data-slot=arc-slider-thumb-visual] {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: transform 467ms var(--ease-arc-snappy), box-shadow 160ms var(--ease-arc-standard);
+  }
+  [data-slot=arc-slider-control][data-state=dragging] div[data-slot=arc-slider-thumb-visual] {
+    transform: scale(1.16);
+    transition: transform 120ms var(--ease-arc-standard), box-shadow 160ms var(--ease-arc-standard);
+  }
+  div[data-slot=arc-elastic-slider-thumb-visual] {
+    transform: scale(1);
+    transform-origin: center center;
+    transition: transform 467ms var(--ease-arc-snappy), box-shadow 160ms var(--ease-arc-standard);
+  }
+  [data-slot=arc-elastic-slider-control][data-state=dragging] div[data-slot=arc-elastic-slider-thumb-visual] {
+    transform: scale(1.28);
+    transition: transform 120ms var(--ease-arc-standard), box-shadow 160ms var(--ease-arc-standard);
+  }
+
+  /* P27 AvatarGroup subtle -2px hover lift (no sibling dimming per Arc spec) */
+  div[data-slot=arc-avatar-group] > div[data-slot=arc-avatar-item] {
+    transform: translateY(0px);
+    transition: transform 467ms var(--ease-arc-snappy);
+  }
+  div[data-slot=arc-avatar-group] > div[data-slot=arc-avatar-item]:hover {
+    transform: translateY(-2px);
+    z-index: 10;
+  }
+
+  /* Popper directional entrance offset (tag-indexed to avoid Universal selector bucket) */
+  div[data-aw-popper-content-wrapper]:has(> div[data-state=closed]) {
+    pointer-events: none;
+  }
+  div[data-slot=arc-popover-content],
+  div[data-slot=arc-select-content],
+  div[data-slot=arc-menu-content],
+  div[data-slot=arc-hover-card-content] {
+    &[data-side=bottom] { --arc-popup-y: -5px; --arc-popup-x: 0px; }
+    &[data-side=top] { --arc-popup-y: 5px; --arc-popup-x: 0px; }
+    &[data-side=left] { --arc-popup-x: 5px; --arc-popup-y: 0px; }
+    &[data-side=right] { --arc-popup-x: -5px; --arc-popup-y: 0px; }
+  }
+  div[data-slot=arc-tooltip-content] {
+    &[data-side=bottom] { --arc-popup-y: -3px; --arc-popup-x: 0px; }
+    &[data-side=top] { --arc-popup-y: 3px; --arc-popup-x: 0px; }
+    &[data-side=left] { --arc-popup-x: 3px; --arc-popup-y: 0px; }
+    &[data-side=right] { --arc-popup-x: -3px; --arc-popup-y: 0px; }
+  }
+
+  /* Drawer directional slide */
+  div[data-slot=arc-drawer-content] {
+    &[data-side=right] { --arc-drawer-x: 100%; --arc-drawer-y: 0px; }
+    &[data-side=left] { --arc-drawer-x: -100%; --arc-drawer-y: 0px; }
+    &[data-side=top] { --arc-drawer-x: 0px; --arc-drawer-y: -100%; }
+    &[data-side=bottom] { --arc-drawer-x: 0px; --arc-drawer-y: 100%; }
+  }
+}
+
+/* Motion policy: Reduced (removes spatial scale/slide/blur/rotation, keeps crisp 120ms fades) */
+[data-arc-motion=reduced] .arc-btn,
+[data-arc-motion=reduced] .arc-btn:active,
+[data-arc-motion=reduced] div[data-slot=arc-split-button],
+[data-arc-motion=reduced] div[data-slot=arc-split-button][data-primary-pressed=true],
+[data-arc-motion=reduced] .arc-press-97,
+[data-arc-motion=reduced] .arc-press-97:active,
+[data-arc-motion=reduced] .arc-press-96,
+[data-arc-motion=reduced] .arc-press-96:active,
+[data-arc-motion=reduced] .arc-press-95,
+[data-arc-motion=reduced] .arc-press-95:active,
+[data-arc-motion=reduced] div[data-slot=arc-radio-indicator],
+[data-arc-motion=reduced] div[data-slot=arc-card][data-interactive=true],
+[data-arc-motion=reduced] span[data-slot=arc-theme-icon-wrap],
+[data-arc-motion=reduced] div[data-slot=arc-avatar-group] > div[data-slot=arc-avatar-item] {
+  transform: none !important;
+  transition-duration: 120ms !important;
+  transition-timing-function: var(--ease-arc-standard) !important;
+}
+[data-arc-motion=reduced] span[data-slot=arc-switch-thumb] {
+  transition: none !important;
+}
+[data-arc-motion=reduced] button[data-slot=arc-switch]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+  width: 18px !important;
+}
+[data-arc-motion=reduced][data-arc-density=compact] button[data-slot=arc-switch]:active:not(:disabled) span[data-slot=arc-switch-thumb] {
+  width: 16px !important;
+}
+[data-arc-motion=reduced] .arc-chevron,
+[data-arc-motion=reduced] .arc-digit-reel,
+[data-arc-motion=reduced] .arc-toast-item,
+[data-arc-motion=reduced] span[data-slot=arc-segmented-thumb],
+[data-arc-motion=reduced] span[data-slot=arc-tabs-indicator],
+[data-arc-motion=reduced] span[data-slot=arc-billing-thumb],
+[data-arc-motion=reduced] span[data-slot=arc-button-group-highlight],
+[data-arc-motion=reduced] span[data-slot=arc-floating-highlight] {
+  transition: none !important;
+}
+
+/* Motion policy: Off (everything snaps immediately to end state) */
+[data-arc-motion=off] .arc-btn,
+[data-arc-motion=off] .arc-press-97,
+[data-arc-motion=off] .arc-press-96,
+[data-arc-motion=off] .arc-press-95,
+[data-arc-motion=off] .arc-chevron,
+[data-arc-motion=off] .arc-digit-reel,
+[data-arc-motion=off] .arc-toast-item,
+[data-arc-motion=off] .arc-disclosure,
+[data-arc-motion=off] button[data-slot=arc-switch],
+[data-arc-motion=off] span[data-slot=arc-switch-thumb],
+[data-arc-motion=off] div[data-slot=arc-split-button],
+[data-arc-motion=off] span[data-slot=arc-segmented-thumb],
+[data-arc-motion=off] span[data-slot=arc-tabs-indicator],
+[data-arc-motion=off] span[data-slot=arc-billing-thumb],
+[data-arc-motion=off] span[data-slot=arc-button-group-highlight],
+[data-arc-motion=off] span[data-slot=arc-floating-highlight],
+[data-arc-motion=off] div[data-slot=arc-radio-indicator],
+[data-arc-motion=off] div[data-slot=arc-card],
+[data-arc-motion=off] span[data-slot=arc-theme-icon-wrap],
+[data-arc-motion=off] div[data-slot=arc-slider-thumb-visual],
+[data-arc-motion=off] div[data-slot=arc-elastic-slider-thumb-visual],
+[data-arc-motion=off] div[data-slot=arc-avatar-item] {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-btn:active,
+  div[data-slot=arc-split-button][data-primary-pressed=true],
+  .arc-press-97:active,
+  .arc-press-96:active,
+  .arc-press-95:active {
+    transform: none;
+  }
+  span[data-slot=arc-switch-thumb],
+  span[data-slot=arc-segmented-thumb],
+  span[data-slot=arc-tabs-indicator],
+  span[data-slot=arc-billing-thumb],
+  span[data-slot=arc-button-group-highlight],
+  span[data-slot=arc-floating-highlight],
+  .arc-toast-item,
+  .arc-digit-reel,
+  .arc-chevron {
+    transition: none;
+  }
+}
