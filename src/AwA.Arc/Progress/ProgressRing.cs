@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
@@ -20,146 +19,295 @@ public enum ProgressRingTone
 }
 
 /// <summary>
-/// Circular progress ring rendered on <see cref="PaintSurface"/> with spring-smoothed determinate sweep,
-/// indeterminate spinner mode, semantic tones, and centered numeric or custom content readout.
+/// A circular progress and loading indicator matching official <c>TKCode.Arc</c> 1:1.
+/// In determinate mode (<see cref="Indeterminate"/> / <see cref="IsIndeterminate"/> is false), one smooth
+/// <see cref="ArcSpring.Smooth"/> spring drives both the clockwise rounded arc and the cached tabular center
+/// percentage readout, crossfading to <c>Success</c> with a snappy completion checkmark after a 200 ms delay at 100%.
+/// In indeterminate mode, a smooth variable-sweep comet arc orbits continuously under full motion, breathes in opacity
+/// (<c>ArcBusyPulse</c>) under reduced motion, and rests cleanly when motion is off.
+/// All animation frames execute directly on <see cref="DrawingSurface"/> via
+/// <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero per-frame DOM rebuilds.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue and timer are disposed in Component.OnUnmount.")]
 public sealed partial class ProgressRing : Component
 {
-    private readonly MotionValue _motion = new(0);
-    private readonly State<float> _spinDeg = new(0f);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly ProgressRingRenderer _renderer = new();
+
+    // Backing fields for aliased / optional properties
+    private double _min;
+    private double _max = 100.0;
+    private bool _indeterminate;
+    private ControlSize _sizePreset = ControlSize.Medium;
+    private float? _explicitSize;
+    private float? _explicitStrokeWidth;
+    private bool? _showValue;
+    private Node? _centerContent;
+
+    // Logical state (no State<T> mutations during animation frames)
     private bool _initialized;
-    private IDisposable? _spinTimer;
+    private int _percentage;
+    private bool _isComplete;
+    private bool _effectiveComplete;
+    private double _clampedValue;
+    private ArcMotionLevel _motionLevel = ArcMotionLevel.Full;
+    private ProgressRingMath.RingMetrics _metrics;
+    private bool _showsReadout;
+    private int _paintVersion;
+    private int _buildCount;
+
+    // Cached visual snapshot to bump PaintVersion only when static visual props/tokens change
+    private ArcDesignTokens? _lastTokens;
+    private ProgressRingTone _lastTone;
+    private float _lastDiameter;
+    private float _lastStroke;
+    private bool _lastIndeterminate;
+    private bool _lastShowsReadout;
+    private string? _lastCustomReadout;
+
+    // Zero-allocation animation tracks
+    private ProgressRingMath.SpringTrack _shownPercent;
+    private ProgressRingMath.TweenTrack _doneness;
+    private ProgressRingMath.SpringTrack _checkScaleSpring;
+    private ProgressRingMath.TweenTrack _checkScaleTween;
+    private bool _checkScaleUsesSpring;
+    private ProgressRingMath.TweenTrack _checkFade;
+    private bool _checkBlurEnabled = true;
+    private double _indeterminatePhase;
+    private double _pulsePhase;
+
+    // UIClock animation loop
+    private IDisposable? _loopTimer;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
+    private Action<DrawingSurfacePaintContext>? _drawDelegate;
+    private Action? _tickDelegate;
 
     /// <summary>Current progress value clamped to [<see cref="Min"/>, <see cref="Max"/>].</summary>
     public double Value { get; set; }
 
     /// <summary>Minimum bound (default 0).</summary>
-    public double Min { get; set; }
+    public double Min { get => _min; set => _min = value; }
+
+    /// <summary>Alias for <see cref="Min"/> matching official Arc's <c>Minimum</c> property.</summary>
+    public double Minimum { get => _min; set => _min = value; }
 
     /// <summary>Maximum bound (default 100).</summary>
-    public double Max { get; set; } = 100.0;
+    public double Max { get => _max; set => _max = value; }
 
-    /// <summary>When true, renders a rotating indeterminate arc.</summary>
-    public bool Indeterminate { get; set; }
+    /// <summary>Alias for <see cref="Max"/> matching official Arc's <c>Maximum</c> property.</summary>
+    public double Maximum { get => _max; set => _max = value; }
 
-    /// <summary>Outer ring diameter in logical pixels (default 56).</summary>
-    public float Size { get; set; } = 56f;
+    /// <summary>When true, displays a continuous spinning comet loading ring instead of determinate progress.</summary>
+    public bool Indeterminate { get => _indeterminate; set => _indeterminate = value; }
 
-    /// <summary>Stroke thickness in logical pixels (default 5).</summary>
-    public float StrokeWidth { get; set; } = 5f;
+    /// <summary>Alias for <see cref="Indeterminate"/> matching official Arc's <c>IsIndeterminate</c> property.</summary>
+    public bool IsIndeterminate { get => _indeterminate; set => _indeterminate = value; }
 
-    /// <summary>Semantic accent tone of the progress arc.</summary>
+    /// <summary>
+    /// Preset ring size: <see cref="ControlSize.Small"/> (20 px), <see cref="ControlSize.Medium"/> (40 px, default),
+    /// or <see cref="ControlSize.Large"/> (64 px), scaling automatically for <see cref="ArcDensity.Compact"/>.
+    /// Ignored when an explicit pixel <see cref="Size"/> is set.
+    /// </summary>
+    public ControlSize SizePreset { get => _sizePreset; set => _sizePreset = value; }
+
+    /// <summary>
+    /// Outer ring diameter in logical pixels. When unset, resolves from <see cref="SizePreset"/> and active density
+    /// (20 / 40 / 64 px comfortable; 16 / 32 / 52 px compact).
+    /// </summary>
+    public float Size
+    {
+        get => _explicitSize ?? ProgressRingMath.ResolveMetrics(_sizePreset, ArcThemeManager.Peek().Density, null, null).Diameter;
+        set => _explicitSize = value;
+    }
+
+    /// <summary>
+    /// Stroke thickness of the ring track and indicator arc in logical pixels.
+    /// When unset, resolves from <see cref="SizePreset"/> and active density (2 / 3 / 4 px comfortable).
+    /// </summary>
+    public float StrokeWidth
+    {
+        get => _explicitStrokeWidth ?? ProgressRingMath.ResolveMetrics(_sizePreset, ArcThemeManager.Peek().Density, _explicitSize, null).StrokeWidth;
+        set => _explicitStrokeWidth = value;
+    }
+
+    /// <summary>Alias for <see cref="StrokeWidth"/> matching official Arc's <c>Thickness</c> property.</summary>
+    public double Thickness
+    {
+        get => StrokeWidth;
+        set => _explicitStrokeWidth = (float)value;
+    }
+
+    /// <summary>Semantic accent tone of the progress arc (default <see cref="ProgressRingTone.Accent"/>).</summary>
     public ProgressRingTone Tone { get; set; } = ProgressRingTone.Accent;
 
-    /// <summary>Displays the formatted percentage inside the ring (default true when Size &gt;= 40 and not indeterminate).</summary>
-    public bool? ShowValue { get; set; }
+    /// <summary>
+    /// Displays the counted percentage (and completion check at 100%) centered inside the ring in determinate mode.
+    /// Defaults to true when the resolved diameter is at least 40 px and not indeterminate.
+    /// </summary>
+    public bool? ShowValue { get => _showValue; set => _showValue = value; }
 
-    /// <summary>Optional secondary label shown below the percentage or alongside the ring.</summary>
+    /// <summary>Alias for <see cref="ShowValue"/> matching official Arc's <c>IsValueVisible</c> property.</summary>
+    public bool IsValueVisible
+    {
+        get => _showValue ?? false;
+        set => _showValue = value;
+    }
+
+    /// <summary>
+    /// Controls whether reaching 100% crossfades the ring to <c>Success</c> and reveals the completion checkmark.
+    /// Defaults to true when <see cref="ValueFormatter"/> is null and <see cref="Tone"/> is Accent, Success, or Neutral.
+    /// </summary>
+    public bool? ShowCompleteCheck { get; set; }
+
+    /// <summary>Optional visible label shown below the ring; also serves as the accessible name.</summary>
     public string? Label { get; set; }
 
-    /// <summary>Optional custom formatter for the center readout.</summary>
+    /// <summary>Optional custom formatter for the center readout text.</summary>
     public Func<double, string>? ValueFormatter { get; set; }
 
-    /// <summary>Optional custom node rendered centered inside the ring.</summary>
-    public Node? CenterContent { get; set; }
+    /// <summary>Optional custom node rendered centered inside the ring; takes precedence over the built-in readout.</summary>
+    public Node? CenterContent { get => _centerContent; set => _centerContent = value; }
+
+    /// <summary>Alias for <see cref="CenterContent"/> matching official Arc's <c>Content</c> property.</summary>
+    public Node? Content { get => _centerContent; set => _centerContent = value; }
 
     /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    /// <summary>Whole percentage of the range clamped to 0–100.</summary>
+    public int Percentage => _percentage;
+
+    /// <summary>True when determinate <see cref="Percentage"/> reaches 100.</summary>
+    public bool IsComplete => _isComplete;
+
+    /// <summary>Computes the whole percentage (0–100) for a value in [<paramref name="minimum"/>, <paramref name="maximum"/>].</summary>
+    public static int ComputePercentage(double value, double minimum, double maximum)
+        => ProgressRingMath.ComputePercentage(value, minimum, maximum);
+
+    // Internal inspection hooks for 1:1 fidelity tests
+    internal double ShownPercentage => _shownPercent.Value;
+    internal double Doneness => _doneness.Value;
+    internal double CheckOpacity => _checkFade.Value;
+    internal double CheckScale => _checkScaleUsesSpring ? _checkScaleSpring.Value : _checkScaleTween.Value;
+    internal double IndeterminateAngle => ProgressRingMath.EvaluateIndeterminateAngle(_indeterminatePhase);
+    internal double IndeterminateSweep => ProgressRingMath.EvaluateIndeterminateSweep(_indeterminatePhase, IsSpinning);
+    internal double PulseOpacity => IsPulsing ? ProgressRingMath.EvaluatePulseOpacity(_pulsePhase) : 1.0;
+    internal bool IsSpinning => _indeterminate && _motionLevel == ArcMotionLevel.Full && (_loopTimer is not null || IsMounted);
+    internal bool IsPulsing => _indeterminate && _motionLevel == ArcMotionLevel.Reduced && (_loopTimer is not null || IsMounted);
+    internal bool IsAnimationLoopRunning => _loopTimer is not null;
+    internal int BuildCount => _buildCount;
+
     protected override void OnUnmount()
     {
-        _motion.Dispose();
-        _spinTimer?.Dispose();
-        _spinTimer = null;
+        StopLoop();
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var tokens = ArcThemeManager.Tokens;
         var motionLevel = ArcThemeManager.MotionLevel;
-        float size = MathF.Max(20f, Size);
-        float stroke = Math.Clamp(StrokeWidth, 2f, size * 0.25f);
-        double min = Min;
-        double max = Max > min ? Max : min + 1.0;
-        double clamped = Math.Clamp(Value, min, max);
-        double targetFraction = (clamped - min) / (max - min);
-        bool indeterminate = Indeterminate;
+        _motionLevel = motionLevel;
+
+        var metrics = ProgressRingMath.ResolveMetrics(_sizePreset, tokens.Density, _explicitSize, _explicitStrokeWidth);
+        _metrics = metrics;
+
+        double min = double.IsNaN(_min) ? 0.0 : _min;
+        double max = double.IsNaN(_max) || _max <= min ? min + 100.0 : _max;
+        double clamped = Math.Clamp(double.IsNaN(Value) ? min : Value, min, max);
+        _clampedValue = clamped;
+
+        int percentage = ProgressRingMath.ComputePercentage(clamped, min, max);
+        double exactPercent = ProgressRingMath.ComputeExactPercentage(clamped, min, max);
+        bool indeterminate = _indeterminate;
+        bool isComplete = !indeterminate && percentage >= 100;
+        bool enableCompleteVisual = ShowCompleteCheck
+            ?? (ValueFormatter is null && Tone is ProgressRingTone.Accent or ProgressRingTone.Success or ProgressRingTone.Neutral);
+        bool effectiveComplete = isComplete && enableCompleteVisual;
+
+        bool hasCustomContent = _centerContent is not null;
+        bool showValue = _showValue ?? (metrics.Diameter >= 40f && !indeterminate);
+        bool showsReadout = !indeterminate && showValue && !hasCustomContent;
+        _showsReadout = showsReadout;
+
+        string? customReadout = showsReadout && ValueFormatter is not null
+            ? ValueFormatter(clamped)
+            : null;
+
+        bool animateTransitions = _initialized && IsMounted;
+        SyncAnimationState(
+            percentage,
+            exactPercent,
+            indeterminate,
+            isComplete,
+            effectiveComplete,
+            motionLevel,
+            animateTransitions);
 
         UseEffect(() =>
         {
-            if (!_initialized)
+            if (NeedsTick())
             {
-                _initialized = true;
-                _motion.Jump(targetFraction);
-                return null;
-            }
-            if (motionLevel != ArcMotionLevel.Full || indeterminate)
-            {
-                _motion.Jump(targetFraction);
+                EnsureLoop();
             }
             else
             {
-                _motion.AnimateTo(Root?.Clock, targetFraction, ArcSpring.Smooth);
+                StopLoop();
             }
             return null;
-        }, targetFraction, motionLevel, indeterminate);
+        }, indeterminate, motionLevel, percentage, effectiveComplete);
 
-        UseEffect(() =>
+        // Bump PaintVersion only when tokens or static visual props changed in Build()
+        if (!ReferenceEquals(_lastTokens, tokens)
+            || _lastTone != Tone
+            || !_lastDiameter.Equals(metrics.Diameter)
+            || !_lastStroke.Equals(metrics.StrokeWidth)
+            || _lastIndeterminate != indeterminate
+            || _lastShowsReadout != showsReadout
+            || !string.Equals(_lastCustomReadout, customReadout, StringComparison.Ordinal))
         {
-            _spinTimer?.Dispose();
-            _spinTimer = null;
-            if (!indeterminate || motionLevel == ArcMotionLevel.Off || Root?.Clock is not { } clock)
-            {
-                return null;
-            }
-            ScheduleSpinTick(clock);
-            return () =>
-            {
-                _spinTimer?.Dispose();
-                _spinTimer = null;
-            };
-        }, indeterminate, motionLevel);
+            _lastTokens = tokens;
+            _lastTone = Tone;
+            _lastDiameter = metrics.Diameter;
+            _lastStroke = metrics.StrokeWidth;
+            _lastIndeterminate = indeterminate;
+            _lastShowsReadout = showsReadout;
+            _lastCustomReadout = customReadout;
+            _paintVersion++;
+        }
 
-        double shownFraction = Math.Clamp(_initialized ? _motion.Value : targetFraction, 0.0, 1.0);
-        float spinDeg = indeterminate ? _spinDeg.Value : 0f;
-        Color trackColor = tokens.ControlTrack;
-        Color fillColor = ResolveToneColor(tokens, Tone);
+        _drawDelegate ??= PaintSurface;
+        string boxStyle = string.Format(
+            CultureInfo.InvariantCulture,
+            "width: {0:0.##}px; height: {0:0.##}px;",
+            metrics.Diameter);
 
-        string boxStyle = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {0:0.##}px;", size);
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawRing(dc, bounds, (float)shownFraction, indeterminate, spinDeg, stroke, trackColor, fillColor))
+        var surface = new DrawingSurface(_drawDelegate)
         {
-            Width = size,
-            Height = size,
+            Ref = _surfaceRef,
+            Width = metrics.Diameter,
+            Height = metrics.Diameter,
+            PaintVersion = _paintVersion,
+            ClipToBounds = false,
             Style = boxStyle,
-            Class = "block",
+            Class = "block select-none pointer-events-none",
         };
+        surface.Attributes["data-slot"] = "arc-progress-ring-surface";
 
         var ringChildren = new NodeList(2) { surface };
-        bool showReadout = ShowValue ?? (size >= 40f && !indeterminate);
-
-        if (CenterContent is not null)
+        if (hasCustomContent && _centerContent is not null)
         {
-            ringChildren.Add(new Div
+            var customHost = new Div
             {
                 Class = "pointer-events-none absolute inset-0 flex items-center justify-center",
-                Children = [CenterContent],
-            });
-        }
-        else if (showReadout && !indeterminate)
-        {
-            string formatted = ValueFormatter is not null
-                ? ValueFormatter(clamped)
-                : Math.Round(shownFraction * 100.0).ToString("0", CultureInfo.InvariantCulture) + "%";
-            string textSize = size >= 72f ? "text-sm" : size >= 48f ? "text-xs" : "text-[10px]";
-            ringChildren.Add(new Div
-            {
-                Class = "pointer-events-none absolute inset-0 flex items-center justify-center",
-                Children = [new UIText(formatted) { Class = ArcParts.Cn("font-semibold tabular-nums text-foreground", textSize) }],
-            });
+                Children = [_centerContent],
+            };
+            customHost.Attributes["data-slot"] = "arc-progress-ring-content";
+            ringChildren.Add(customHost);
         }
 
         var ringBox = new Div
@@ -168,17 +316,34 @@ public sealed partial class ProgressRing : Component
             Style = boxStyle,
             Children = ringChildren,
         };
+        ringBox.Attributes["data-slot"] = "arc-progress-ring-host";
 
         var containerChildren = new NodeList(2) { ringBox };
         if (!string.IsNullOrEmpty(Label))
         {
-            containerChildren.Add(new UIText(Label) { Class = "text-xs font-medium text-secondary" });
+            string labelStyle = string.Format(
+                CultureInfo.InvariantCulture,
+                "margin-top: {0:0.##}px; font-size: {1:0.##}px; line-height: {2:0.##}px;",
+                metrics.LabelMarginTop,
+                metrics.LabelFontSize,
+                metrics.LabelLineHeight);
+            var labelNode = new UIText(Label)
+            {
+                Class = "text-center font-normal text-secondary",
+                Style = labelStyle,
+            };
+            labelNode.Attributes["data-slot"] = "arc-progress-ring-label";
+            containerChildren.Add(labelNode);
         }
+
+        string accessibleName = string.IsNullOrEmpty(Label)
+            ? (indeterminate ? "Loading" : "Progress")
+            : Label;
 
         var root = new Div
         {
             Role = Role.ProgressBar,
-            AriaLabel = Label ?? "Progress",
+            AriaLabel = accessibleName,
             Children = containerChildren,
         };
         if (!indeterminate)
@@ -187,33 +352,296 @@ public sealed partial class ProgressRing : Component
             root.Attributes["aria-valuemax"] = max.ToString("R", CultureInfo.InvariantCulture);
             root.Attributes["aria-valuenow"] = clamped.ToString("R", CultureInfo.InvariantCulture);
         }
+        root.Attributes["aria-valuetext"] = indeterminate
+            ? "Loading"
+            : string.Create(CultureInfo.InvariantCulture, $"{percentage}%");
         root.Attributes["data-indeterminate"] = indeterminate ? "true" : "false";
+        root.Attributes["data-complete"] = isComplete ? "true" : "false";
+        root.Attributes["data-size"] = ResolveSizeTokenName(metrics.Diameter);
         root.Attributes["data-tone"] = Tone.ToString().ToLowerInvariant();
 
         return ArcParts.Style(
             root,
             "arc-progress-ring",
-            "inline-flex flex-col items-center gap-1.5",
+            "inline-flex flex-col items-center",
             Class,
             Rest);
     }
 
-    private void ScheduleSpinTick(UIClock clock)
+    private void SyncAnimationState(
+        int percentage,
+        double exactPercent,
+        bool indeterminate,
+        bool isComplete,
+        bool effectiveComplete,
+        ArcMotionLevel motionLevel,
+        bool animate)
     {
-        _spinTimer?.Dispose();
-        _spinTimer = clock.Schedule(TimeSpan.FromMilliseconds(32), () =>
+        if (!_initialized)
         {
-            _spinTimer = null;
-            if (!IsMounted || !Indeterminate || ArcThemeManager.MotionLevel == ArcMotionLevel.Off)
+            _initialized = true;
+            _percentage = percentage;
+            _isComplete = isComplete;
+            _effectiveComplete = effectiveComplete;
+
+            _shownPercent.Jump(exactPercent);
+            _doneness.Jump(effectiveComplete ? 1.0 : 0.0);
+            _checkScaleUsesSpring = false;
+            _checkScaleSpring.Jump(1.0);
+            _checkScaleTween.Jump(1.0);
+            _checkFade.Jump(effectiveComplete ? 1.0 : 0.0);
+            _checkBlurEnabled = motionLevel == ArcMotionLevel.Full;
+            return;
+        }
+
+        bool modeChanged = _lastIndeterminate != indeterminate;
+        bool percentChanged = _percentage != percentage || Math.Abs(_shownPercent.Target - exactPercent) > 1e-4;
+        bool completeChanged = _effectiveComplete != effectiveComplete;
+
+        _percentage = percentage;
+        _isComplete = isComplete;
+        _effectiveComplete = effectiveComplete;
+
+        if (indeterminate)
+        {
+            _shownPercent.Jump(exactPercent);
+            _doneness.Jump(0.0);
+            _checkScaleUsesSpring = false;
+            _checkScaleTween.Jump(1.0);
+            _checkFade.Jump(0.0);
+        }
+        else
+        {
+            if (percentChanged || modeChanged)
             {
-                return;
+                if (animate && !modeChanged && motionLevel == ArcMotionLevel.Full)
+                {
+                    _shownPercent.AnimateTo(exactPercent, ArcMotionPresets.Smooth, delaySeconds: 0.0, restDelta: 0.02, restSpeed: 0.08);
+                }
+                else
+                {
+                    _shownPercent.Jump(exactPercent);
+                }
             }
-            _spinDeg.Update(d => (d + 12f) % 360f);
-            if (Root?.Clock is { } nextClock)
+
+            if (completeChanged || modeChanged)
             {
-                ScheduleSpinTick(nextClock);
+                double target = effectiveComplete ? 1.0 : 0.0;
+                if (!animate || motionLevel == ArcMotionLevel.Off)
+                {
+                    _doneness.Jump(target);
+                    _checkScaleUsesSpring = false;
+                    _checkScaleTween.Jump(1.0);
+                    _checkFade.Jump(target);
+                    _checkBlurEnabled = false;
+                }
+                else if (motionLevel == ArcMotionLevel.Reduced)
+                {
+                    _doneness.Jump(target);
+                    _checkScaleUsesSpring = false;
+                    _checkScaleTween.Jump(1.0);
+                    _checkFade.AnimateTo(target, ProgressRingMath.InstantDurationSeconds, ProgressRingMath.EasingKind.Linear);
+                    _checkBlurEnabled = false;
+                }
+                else if (effectiveComplete)
+                {
+                    _checkBlurEnabled = true;
+                    _doneness.AnimateTo(
+                        1.0,
+                        ProgressRingMath.StandardDurationSeconds,
+                        ProgressRingMath.EasingKind.Standard,
+                        ProgressRingMath.CompleteDelaySeconds);
+                    _checkScaleUsesSpring = true;
+                    _checkScaleSpring.Jump(0.6);
+                    _checkScaleSpring.AnimateTo(
+                        1.0,
+                        ArcMotionPresets.Snappy,
+                        ProgressRingMath.CompleteDelaySeconds,
+                        restDelta: 0.002,
+                        restSpeed: 0.005);
+                    _checkFade.AnimateTo(
+                        1.0,
+                        ProgressRingMath.StandardDurationSeconds,
+                        ProgressRingMath.EasingKind.Enter,
+                        ProgressRingMath.CompleteDelaySeconds);
+                }
+                else
+                {
+                    _checkBlurEnabled = true;
+                    _doneness.AnimateTo(
+                        0.0,
+                        ProgressRingMath.StandardDurationSeconds,
+                        ProgressRingMath.EasingKind.Standard);
+                    double currentScale = CheckScale;
+                    _checkScaleUsesSpring = false;
+                    _checkScaleTween.Jump(currentScale);
+                    _checkScaleTween.AnimateTo(
+                        0.6,
+                        ProgressRingMath.FastDurationSeconds,
+                        ProgressRingMath.EasingKind.Standard);
+                    _checkFade.AnimateTo(
+                        0.0,
+                        ProgressRingMath.FastDurationSeconds,
+                        ProgressRingMath.EasingKind.Standard);
+                }
             }
-        });
+        }
+
+        if (NeedsTick())
+        {
+            EnsureLoop();
+        }
+        else
+        {
+            StopLoop();
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private bool NeedsTick()
+    {
+        if (_indeterminate)
+        {
+            return _motionLevel != ArcMotionLevel.Off;
+        }
+        return _shownPercent.IsRunning
+            || _doneness.IsRunning
+            || (_checkScaleUsesSpring ? _checkScaleSpring.IsRunning : _checkScaleTween.IsRunning)
+            || _checkFade.IsRunning;
+    }
+
+    private void EnsureLoop()
+    {
+        if (_loopTimer is not null || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        _tickDelegate ??= OnMotionTick;
+        _loopTimer = clock.Schedule(s_frameInterval, _tickDelegate);
+    }
+
+    private void StopLoop()
+    {
+        _loopTimer?.Dispose();
+        _loopTimer = null;
+        _hasLastTickTime = false;
+    }
+
+    private void OnMotionTick()
+    {
+        _loopTimer = null;
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        double dt = s_frameInterval.TotalSeconds;
+        if (Root?.Clock is { } clock)
+        {
+            TimeSpan now = clock.Now;
+            if (_hasLastTickTime)
+            {
+                double elapsed = (now - _lastTickTime).TotalSeconds;
+                if (elapsed > 1e-6)
+                {
+                    dt = elapsed;
+                }
+            }
+            _lastTickTime = now;
+            _hasLastTickTime = true;
+        }
+
+        double clampedDt = Math.Clamp(dt, 0.0, ProgressRingMath.MaxFrameDt);
+        bool stillRunning = false;
+
+        if (_indeterminate)
+        {
+            if (_motionLevel == ArcMotionLevel.Full)
+            {
+                _indeterminatePhase += clampedDt;
+                stillRunning = true;
+            }
+            else if (_motionLevel == ArcMotionLevel.Reduced)
+            {
+                _pulsePhase = ProgressRingMath.AdvancePulse(_pulsePhase, clampedDt);
+                stillRunning = true;
+            }
+        }
+        else
+        {
+            if (_shownPercent.Step(clampedDt)) stillRunning = true;
+            if (_doneness.Step(clampedDt)) stillRunning = true;
+            if (_checkScaleUsesSpring)
+            {
+                if (_checkScaleSpring.Step(clampedDt)) stillRunning = true;
+            }
+            else
+            {
+                if (_checkScaleTween.Step(clampedDt)) stillRunning = true;
+            }
+            if (_checkFade.Step(clampedDt)) stillRunning = true;
+        }
+
+        InvalidateSurfacePaint();
+
+        if (stillRunning && Root?.Clock is { } nextClock)
+        {
+            _tickDelegate ??= OnMotionTick;
+            _loopTimer = nextClock.Schedule(s_frameInterval, _tickDelegate);
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        var box = ctx.ContentBox;
+        if (box.Width <= 1f || box.Height <= 1f)
+        {
+            return;
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        Color indicatorColor = ResolveToneColor(tokens, Tone);
+        bool enableCompleteVisual = ShowCompleteCheck
+            ?? (ValueFormatter is null && Tone is ProgressRingTone.Accent or ProgressRingTone.Success or ProgressRingTone.Neutral);
+        Color completeColor = enableCompleteVisual ? tokens.Success : indicatorColor;
+
+        bool spinning = _indeterminate && _motionLevel == ArcMotionLevel.Full;
+        bool pulsing = _indeterminate && _motionLevel == ArcMotionLevel.Reduced;
+
+        string? customText = _showsReadout && ValueFormatter is not null
+            ? ValueFormatter(_clampedValue)
+            : null;
+
+        var paintState = new ProgressRingRenderer.PaintState
+        {
+            StrokeWidth = _metrics.StrokeWidth,
+            ValueFontSize = _metrics.ValueFontSize,
+            CheckSize = _metrics.CheckSize,
+            TrackColor = tokens.ControlTrack,
+            IndicatorColor = indicatorColor,
+            CompleteColor = completeColor,
+            ForegroundColor = tokens.Foreground,
+            IsIndeterminate = _indeterminate,
+            ShownPercent = _shownPercent.Value,
+            Doneness = _doneness.Value,
+            IndeterminateAngleDeg = ProgressRingMath.EvaluateIndeterminateAngle(_indeterminatePhase),
+            IndeterminateSweep = ProgressRingMath.EvaluateIndeterminateSweep(_indeterminatePhase, spinning),
+            PulseOpacity = pulsing ? ProgressRingMath.EvaluatePulseOpacity(_pulsePhase) : 1.0,
+            ShowsReadout = _showsReadout,
+            CustomReadoutText = customText,
+            CheckOpacity = _checkFade.Value,
+            CheckScale = CheckScale,
+            CheckBlurEnabled = _checkBlurEnabled,
+        };
+
+        _renderer.Render(ctx.DrawingContext, ctx.TextEngine, box, in paintState);
+    }
+
+    private void InvalidateSurfacePaint()
+    {
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private static Color ResolveToneColor(ArcDesignTokens t, ProgressRingTone tone) => tone switch
@@ -225,42 +653,17 @@ public sealed partial class ProgressRing : Component
         _ => t.Accent,
     };
 
-    private static void DrawRing(
-        DrawingContext dc,
-        Rect bounds,
-        float fraction,
-        bool indeterminate,
-        float spinDeg,
-        float strokeWidth,
-        Color trackColor,
-        Color fillColor)
+    private string ResolveSizeTokenName(float diameter)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
-        float minSide = MathF.Min(bounds.Width, bounds.Height);
-        float radius = MathF.Max(4f, (minSide - strokeWidth) * 0.5f - 1f);
-        var center = bounds.Center;
-        var stroke = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
-
-        // Full circular track
-        var trackBuilder = new PathBuilder();
-        trackBuilder.AddArc(center, radius, radius, 0f, MathF.PI * 2f - 0.001f);
-        dc.StrokePath(trackBuilder.ToPath(), trackColor, stroke);
-
-        if (indeterminate)
+        if (!_explicitSize.HasValue)
         {
-            float startRad = (-90f + spinDeg) * (MathF.PI / 180f);
-            float sweepRad = 110f * (MathF.PI / 180f);
-            var pb = new PathBuilder();
-            pb.AddArc(center, radius, radius, startRad, sweepRad);
-            dc.StrokePath(pb.ToPath(), fillColor, stroke);
+            return _sizePreset switch
+            {
+                ControlSize.Small => "small",
+                ControlSize.Large => "large",
+                _ => "medium",
+            };
         }
-        else if (fraction > 0.001f)
-        {
-            float startRad = -MathF.PI * 0.5f;
-            float sweepRad = MathF.Min(0.9995f, fraction) * MathF.PI * 2f;
-            var pb = new PathBuilder();
-            pb.AddArc(center, radius, radius, startRad, sweepRad);
-            dc.StrokePath(pb.ToPath(), fillColor, stroke);
-        }
+        return diameter <= 26f ? "small" : diameter >= 56f ? "large" : "medium";
     }
 }
