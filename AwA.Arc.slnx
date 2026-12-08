@@ -24,6 +24,12 @@
     <Project Path="src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
     <Project Path="src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj" />
     <Project Path="src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" />
+    <Project Path="src/AwA.Arc.A2UI/AwA.Arc.A2UI.csproj" />
+    <Project Path="src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj" />
+    <Project Path="src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj" />
+    <Project Path="src/AwA.Arc.Audio/AwA.Arc.Audio.csproj" />
+    <Project Path="src/AwA.Arc.Video/AwA.Arc.Video.csproj" />
+    <Project Path="src/AwA.Arc.Graphics3D/AwA.Arc.Graphics3D.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
@@ -34,5 +40,6 @@
     <Project Path="tests/AwA.Arc.Tests/AwA.Arc.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Track3.Tests/AwA.Arc.Track3.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Productivity.Tests/AwA.Arc.Productivity.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.MediaAndProtocol.Tests/AwA.Arc.MediaAndProtocol.Tests.csproj" />
   </Folder>
 </Solution>
