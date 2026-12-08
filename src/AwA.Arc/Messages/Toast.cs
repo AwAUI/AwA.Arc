@@ -563,3 +563,133 @@ public sealed partial class ToastStack : Component
         _ => null,
     };
 }
+
+/// <summary>
+/// Standalone presentational &amp; interactive Arc toast notification card usable directly in layouts,
+/// inline previews, or custom notification hosts independently of <see cref="ToastStack"/>.
+/// </summary>
+public sealed partial class Toast : Component
+{
+    private static readonly Cva<ToastTone> s_iconTone = new(
+        "size-[18px] shrink-0 mt-0.5 pointer-events-none",
+        new Dictionary<ToastTone, string>
+        {
+            [ToastTone.Default] = "text-secondary",
+            [ToastTone.Info] = "text-accent",
+            [ToastTone.Success] = "text-success",
+            [ToastTone.Warning] = "text-warning",
+            [ToastTone.Danger] = "text-danger",
+            [ToastTone.Loading] = "text-secondary animate-arc-spin",
+        });
+
+    private readonly State<bool> _dismissed = new(false);
+
+    /// <summary>Primary toast heading.</summary>
+    public string? Title { get; set; }
+
+    /// <summary>Optional supporting message.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>Visual tone of the toast (default <see cref="ToastTone.Default"/>).</summary>
+    public ToastTone Tone { get; set; } = ToastTone.Default;
+
+    /// <summary>Optional custom icon overriding the tone's default icon.</summary>
+    public SvgDocument? Icon { get; set; }
+
+    /// <summary>Optional inline action button label.</summary>
+    public string? ActionLabel { get; set; }
+
+    /// <summary>Callback invoked when the inline action button is clicked.</summary>
+    public Action? OnAction { get; set; }
+
+    /// <summary>Shows a close button when true (default true).</summary>
+    public bool Dismissible { get; set; } = true;
+
+    /// <summary>Invoked when the user clicks the dismiss button.</summary>
+    public Action? OnDismiss { get; set; }
+
+    /// <summary>Controlled visibility override.</summary>
+    public bool? Open { get; set; }
+
+    /// <summary>Additional Tailwind classes merged onto the toast card.</summary>
+    public string? Class { get; set; }
+
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        bool visible = Open ?? !_dismissed.Value;
+        if (!visible)
+        {
+            return new Fragment();
+        }
+
+        var bodyChildren = new NodeList(3);
+        if (!string.IsNullOrEmpty(Title))
+        {
+            bodyChildren.Add(new UIText(Title) { Class = "text-sm font-medium leading-snug text-foreground" });
+        }
+        if (!string.IsNullOrEmpty(Description))
+        {
+            bodyChildren.Add(new UIText(Description) { Class = "text-xs leading-relaxed text-secondary" });
+        }
+        if (!string.IsNullOrEmpty(ActionLabel))
+        {
+            var actionBtn = new UIButton(ActionLabel)
+            {
+                Class = "mt-1.5 inline-flex h-7 items-center rounded-pill border border-border bg-surface px-3 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface-muted arc-press-96 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer self-start",
+                OnClick = _ => OnAction?.Invoke(),
+            };
+            actionBtn.Attributes["type"] = "button";
+            actionBtn.Attributes["data-slot"] = "arc-toast-action";
+            bodyChildren.Add(actionBtn);
+        }
+
+        var cardChildren = new NodeList(3);
+        var glyph = Icon ?? ResolveIcon(Tone);
+        if (glyph is not null)
+        {
+            cardChildren.Add(ArcParts.Glyph(glyph, s_iconTone.Of(Tone)));
+        }
+        cardChildren.Add(new Div { Class = "flex min-w-0 flex-1 flex-col gap-0.5", Children = bodyChildren });
+
+        if (Dismissible)
+        {
+            var closeBtn = ArcParts.IconButton(
+                ArcIcons.X,
+                "Dismiss notification",
+                _ =>
+                {
+                    if (Open is null) _dismissed.Value = true;
+                    OnDismiss?.Invoke();
+                },
+                "size-7 rounded-pill arc-press-96 -mr-0.5 -mt-0.5 shrink-0");
+            closeBtn.Attributes["data-slot"] = "arc-toast-dismiss";
+            cardChildren.Add(closeBtn);
+        }
+
+        var card = new Div
+        {
+            Role = Tone is ToastTone.Danger or ToastTone.Warning ? Role.Alert : Role.Status,
+            Children = cardChildren,
+        };
+        card.Attributes["data-tone"] = Tone.ToString().ToLowerInvariant();
+
+        return ArcParts.Style(
+            card,
+            "arc-toast-card",
+            "flex w-full max-w-[380px] items-start gap-3 rounded-panel border border-border bg-surface-raised py-3 pr-3 pl-4 shadow-floating",
+            Class,
+            Rest);
+    }
+
+    private static SvgDocument? ResolveIcon(ToastTone tone) => tone switch
+    {
+        ToastTone.Success => ArcIcons.CircleCheck,
+        ToastTone.Warning => ArcIcons.TriangleAlert,
+        ToastTone.Danger => ArcIcons.CircleAlert,
+        ToastTone.Info => ArcIcons.Info,
+        ToastTone.Loading => ArcIcons.LoaderCircle,
+        _ => null,
+    };
+}
