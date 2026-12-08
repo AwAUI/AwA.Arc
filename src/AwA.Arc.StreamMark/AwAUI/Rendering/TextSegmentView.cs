@@ -768,7 +768,7 @@ public sealed class TextSegmentView : ISelectableSegment
                 Action? open = source.Url is { Length: > 0 } u
                     ? () => _context.OnLinkClicked?.Invoke(new LinkClickedEventArgs(u, source.Title, _context.Services.Links.Evaluate(u, source.Title)))
                     : null;
-                _context.SetOverlay?.Invoke(SourceCardOverlay.Build(anchorClient, source, _context.Style, open, () => _context.SetOverlay?.Invoke(null)));
+                _context.SetOverlay?.Invoke(SourceCard.CreateOverlay(anchorClient, source, _context.Style, open, () => _context.SetOverlay?.Invoke(null)));
             }
         }
     }
@@ -816,14 +816,14 @@ public sealed class TextSegmentView : ISelectableSegment
                     if (!args.Handled && imgDraw.Slot.Pipeline is { } pipeline)
                     {
                         var initial = imgDraw.Slot.AcquireLease();
-                        _context.SetOverlay?.Invoke(new ImageViewerOverlay
+                        _context.SetOverlay?.Invoke(new ImageViewer
                         {
                             Pipeline = pipeline,
                             Url = imgDraw.Slot.Url,
                             Alt = pr.Object.Alt,
                             InitialLease = initial,
                             Style = _context.Style,
-                            Close = () => _context.SetOverlay?.Invoke(null),
+                            OnClose = () => _context.SetOverlay?.Invoke(null),
                         });
                     }
                     e.StopPropagation();

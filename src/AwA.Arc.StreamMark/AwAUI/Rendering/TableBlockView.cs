@@ -128,38 +128,13 @@ public sealed class TableBlockView : BlockView
 
     private void OpenFullscreen()
     {
-        if (Context is null || Block is not TableBlock) return;
-        var style = Context.Style;
-        var bg = MarkdownStyle.ToCss(style.CodeBackgroundColor);
-        var border = MarkdownStyle.ToCss(style.CodeBorderColor);
-        var closeBtn = MarkdownActionButton.Build(MarkdownIcons.Close, "Close", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, () => Context.SetOverlay?.Invoke(null));
-        Context.SetOverlay?.Invoke(new Portal
-        {
-            ZOrder = 850,
-            Children =
-            [
-                new Div
-                {
-                    TabIndex = 0,
-                    Style = "position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:32px;",
-                    OnClick = _ => Context.SetOverlay?.Invoke(null),
-                    OnKeyDown = e => { if (e.Key == "Escape") { e.PreventDefault(); Context.SetOverlay?.Invoke(null); } },
-                    Children =
-                    [
-                        new Div
-                        {
-                            Style = $"max-width:92vw;max-height:86vh;overflow:auto;background:{bg};border:1px solid {border};border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;",
-                            OnClick = e => e.StopPropagation(),
-                            Children =
-                            [
-                                new Div { Style = "display:flex;justify-content:flex-end;", Children = [closeBtn] },
-                                BuildGridNode(style),
-                            ],
-                        },
-                    ],
-                },
-            ],
-        });
+        if (Context is null || Block is not TableBlock table) return;
+        Context.SetOverlay?.Invoke(BlockOverlay.CreateFullscreen(
+            Context,
+            table,
+            static () => new TableBlockView(),
+            onClose: () => Context.SetOverlay?.Invoke(null),
+            title: "Table"));
     }
 
     protected override void OnDetachedFromTree()

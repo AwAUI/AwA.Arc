@@ -21,6 +21,8 @@ internal static class MarkdownIcons
     public static VectorPath ChevronUp { get; } = BuildChevronUp();
     public static VectorPath Split { get; } = BuildSplit();
     public static VectorPath Unified { get; } = BuildUnified();
+    public static VectorPath ZoomIn { get; } = BuildZoomIn();
+    public static VectorPath ZoomOut { get; } = BuildZoomOut();
 
     private static VectorPath BuildCopy()
     {
@@ -124,6 +126,25 @@ internal static class MarkdownIcons
         var pb = new PathBuilder();
         pb.AddRect(new Rect(2.5f, 2.5f, 11f, 11f));
         pb.MoveTo(2.5f, 8f); pb.LineTo(13.5f, 8f);
+        return pb.ToPath();
+    }
+
+    private static VectorPath BuildZoomIn()
+    {
+        var pb = new PathBuilder();
+        pb.AddEllipse(new Rect(2.5f, 2.5f, 8.5f, 8.5f));
+        pb.MoveTo(6.75f, 4.75f); pb.LineTo(6.75f, 8.75f);
+        pb.MoveTo(4.75f, 6.75f); pb.LineTo(8.75f, 6.75f);
+        pb.MoveTo(10f, 10f); pb.LineTo(13.5f, 13.5f);
+        return pb.ToPath();
+    }
+
+    private static VectorPath BuildZoomOut()
+    {
+        var pb = new PathBuilder();
+        pb.AddEllipse(new Rect(2.5f, 2.5f, 8.5f, 8.5f));
+        pb.MoveTo(4.75f, 6.75f); pb.LineTo(8.75f, 6.75f);
+        pb.MoveTo(10f, 10f); pb.LineTo(13.5f, 13.5f);
         return pb.ToPath();
     }
 }

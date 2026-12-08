@@ -6,6 +6,7 @@
     <Description>StreamMark: streaming Markdown rendering for AwAUI, built for AI chat. Includes the zero-dependency incremental core (append-only source buffer, incomplete-markdown repair, segmenter, block model, HTML/CSS subset, Unified Diff, pacing) and self-drawn AwAUI controls (MarkdownView, MarkdownStream, virtualizing TranscriptView, selection, search, navigation, image pipeline, plugins).</Description>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />

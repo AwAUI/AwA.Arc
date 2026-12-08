@@ -4,6 +4,7 @@ using AwAUI.UI;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.AwAUI.Rendering;
 using StreamMark.AwAUI.Selection;
+using StreamMark.AwAUI.Themes;
 
 namespace StreamMark.AwAUI.Transcript;
 
@@ -42,6 +43,7 @@ public class TranscriptView : Component
     public IReadOnlyList<TranscriptEntry>? ItemsSource { get; set; }
     public MarkdownServices? Services { get; set; }
     public MarkdownStyle? Style { get; set; }
+    public StreamMarkTheme? Theme { get; set; }
     public string? ImageBaseUri { get; set; }
     public Size? ImageMaxSize { get; set; }
     public string? Class { get; set; }
@@ -83,7 +85,11 @@ public class TranscriptView : Component
         ImageMaxSize ?? (TryUse<MarkdownImageMaxSize>(out var ctx) ? ctx.Value : null);
 
     private MarkdownStyle EffectiveStyle =>
-        Style ?? (TryUse<MarkdownStyle>(out var ctx) ? ctx : MarkdownStyle.DefaultLight);
+        Style
+        ?? Theme?.ToMarkdownStyle()
+        ?? (TryUse<MarkdownStyle>(out var ctx) ? ctx
+            : TryUse<StreamMarkTheme>(out var themeCtx) ? themeCtx.ToMarkdownStyle()
+            : MarkdownStyle.DefaultLight);
 
     protected override bool PropsEqual(Component other) => false;
 
@@ -93,6 +99,7 @@ public class TranscriptView : Component
         ItemsSource = o.ItemsSource;
         Services = o.Services;
         Style = o.Style;
+        Theme = o.Theme;
         ImageBaseUri = o.ImageBaseUri;
         ImageMaxSize = o.ImageMaxSize;
         MaxContentWidth = o.MaxContentWidth;

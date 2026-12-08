@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
     <ProjectReference Include="../../src/AwA.Arc/AwA.Arc.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
