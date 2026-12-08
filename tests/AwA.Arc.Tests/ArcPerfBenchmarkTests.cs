@@ -170,7 +170,7 @@ public sealed class ArcPerfBenchmarkTests(ITestOutputHelper output)
             });
             var costSort = host.FindAllBySlot("arc-datagrid-sort").Last();
             var checkboxes = host.FindAllBySlot("arc-checkbox");
-            var densityBtn = host.FindAll(e => e.Tag == "button" && (e.TextContent.Contains("Comfortable", StringComparison.Ordinal) || e.TextContent.Contains("Compact", StringComparison.Ordinal))).First();
+            var densityBtn = host.FindAll(e => e.Tag == "button" && (e.TextContent.Contains("Standard", StringComparison.Ordinal) || e.TextContent.Contains("Comfortable", StringComparison.Ordinal) || e.TextContent.Contains("Compact", StringComparison.Ordinal))).First();
 
             dataGridMetric = Measure(() =>
             {
