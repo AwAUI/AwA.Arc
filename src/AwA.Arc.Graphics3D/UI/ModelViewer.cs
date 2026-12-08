@@ -73,6 +73,21 @@ public sealed partial class ModelViewer : Component
         _revision.Value = _revision.Peek() + 1;
     }
 
+    public void SetCameraView(Vector3 position, Vector3? target = null)
+    {
+        var lookTarget = target ?? _orbit.Target;
+        _orbit.Target = lookTarget;
+        _camera.Position = position;
+        _camera.LookAt(lookTarget);
+        _orbit.Update(1f / 60f);
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    public void RequestRender()
+    {
+        _revision.Value = _revision.Peek() + 1;
+    }
+
     public void SetPreset(ModelViewerEnvironmentPreset preset)
     {
         _preset.Value = preset;

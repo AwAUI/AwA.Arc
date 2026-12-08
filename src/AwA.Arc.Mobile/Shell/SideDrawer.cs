@@ -184,7 +184,7 @@ public sealed partial class SideDrawer : Component
             var overlay = new Div
             {
                 Class = MobileParts.Cn(
-                    "fixed inset-0 z-50 flex",
+                    "absolute inset-0 z-50 flex",
                     isRight ? "justify-end" : "justify-start"),
                 Children = [scrim, panel],
                 OnKeyDown = e =>

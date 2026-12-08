@@ -16,13 +16,15 @@ public enum VideoStretchMode
 
 /// <summary>
 /// Video-only presentation surface rendering frames acquired from an <see cref="IVideoPlayer"/>
-/// onto an AwAUI <see cref="PaintSurface"/>, supporting letterbox/cover scaling and timeline synchronization hooks.
+/// onto an AwAUI <see cref="DrawingSurface"/>, supporting letterbox/cover scaling and timeline synchronization hooks.
 /// </summary>
 public sealed partial class VideoSurface : Component
 {
     private readonly State<int> _revision = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private IVideoPlayer? _subscribed;
     private long _lastSequence;
+    private int _paintVersion;
 
     public IVideoPlayer? Player { get; set; }
     public VideoStretchMode Stretch { get; set; } = VideoStretchMode.Contain;
@@ -64,7 +66,14 @@ public sealed partial class VideoSurface : Component
 
     private void OnFrameReady(object? sender, EventArgs e)
     {
-        _revision.Value = _revision.Peek() + 1;
+        if (_surfaceRef.Current is DrawingSurfaceElement surfaceEl)
+        {
+            surfaceEl.InvalidatePaint();
+        }
+        else
+        {
+            _revision.Value = _revision.Peek() + 1;
+        }
     }
 
     protected override Node Build()
@@ -77,9 +86,12 @@ public sealed partial class VideoSurface : Component
         float h = Math.Clamp(Height, 80f, 1440f);
         var bg = Background;
         var stretch = Stretch;
+        _paintVersion++;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
             dc.FillRect(bounds, bg);
             if (player is null) return;
             if (!player.TryAcquireFrame(new VideoFrameRequest(TimeSpan.Zero, _lastSequence), out var lease) || lease is null)
@@ -103,8 +115,10 @@ public sealed partial class VideoSurface : Component
             }
         })
         {
+            Ref = _surfaceRef,
             Width = w,
             Height = h,
+            PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", w, h),
             Class = "block",
         };

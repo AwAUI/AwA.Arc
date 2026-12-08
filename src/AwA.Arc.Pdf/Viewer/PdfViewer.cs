@@ -528,9 +528,10 @@ public sealed partial class PdfViewer : Component
         float sx = pageW / MathF.Max(1f, pageSize.Width);
         float sy = pageH / MathF.Max(1f, pageSize.Height);
 
+        var stageBg = ArcThemeManager.Tokens.SurfaceMuted;
         var canvas = new PaintSurface((dc, bounds) =>
         {
-            dc.FillRect(bounds, new Color(0.93f, 0.94f, 0.96f, 1f));
+            dc.FillRect(bounds, stageBg);
             float px = bounds.Left + MathF.Max(12f, (bounds.Width - pageW) * 0.5f);
             float py = bounds.Top + MathF.Max(12f, (bounds.Height - pageH) * 0.5f);
             var pageRect = new Rect(px, py, pageW, pageH);

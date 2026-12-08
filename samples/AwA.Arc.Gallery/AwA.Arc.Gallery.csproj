@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Pixel/AwA.Arc.Themes.Pixel.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.GradientMesh/AwA.Arc.GradientMesh.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Special/AwA.Arc.Special.csproj" />

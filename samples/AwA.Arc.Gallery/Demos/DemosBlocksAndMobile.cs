@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using AwA.Arc.Blocks;
 using AwA.Arc.Mobile;
@@ -48,7 +49,7 @@ public static partial class ComponentDemoRegistry
                 [
                     new ComponentDemoSection(
                         $"{(isScreen ? "Full-Page Screens" : "Page Blocks")} · {group.Title} ({blocks.Length})",
-                        $"Browse all {blocks.Length} real interactive {(isScreen ? "screens" : "blocks")} in BlockCatalog.{group.Code} ({group.ChineseTitle}) instantiated via BlockRegistry.",
+                        $"Browse all {blocks.Length} real interactive {(isScreen ? "screens" : "blocks")} in BlockCatalog.{group.Code} ({group.ChineseTitle}) with Desktop / Tablet / Compact responsive preview.",
                         _ => new BlockGroupShowcase
                         {
                             Group = capturedGroup,
@@ -67,12 +68,12 @@ public static partial class ComponentDemoRegistry
                 apiProps);
         }
 
-        // 2. Mobile: 6 pages covering all 36 AwA.Arc.Mobile touch controls in a phone preview frame
+        // 2. Mobile: 6 pages covering all 36 AwA.Arc.Mobile touch controls in an authentic 390px iOS phone frame
         map["mobile-shell"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Phone Shell & Navigation (6 controls)",
-                    "Interactive NavigationStack, Page, Navbar, Toolbar, Tabbar and SideDrawer framed inside a 390px mobile preview viewport.",
+                    "Interactive NavigationStack, Page, Navbar, Toolbar, Tabbar and SideDrawer framed inside an authentic 390px mobile device bezel.",
                     _ => new MobileShellGalleryDemo(),
                     """
                     using AwA.Arc.Mobile;
@@ -122,7 +123,7 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Mobile Text Inputs (5 controls)",
-                    "Touch-sized TextField, TextArea, Searchbar, 6-digit PinInput and floating TextEditMenu inside a phone frame.",
+                    "Touch-sized TextField, TextArea, Searchbar, 6-digit PinInput and floating TextEditMenu inside a 390px phone frame.",
                     _ => new MobileTextFieldsGalleryDemo(),
                     """
                     using AwA.Arc.Mobile;
@@ -175,7 +176,7 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Lists, Swipe & Paging (7 controls)",
-                    "ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager inside a phone viewport.",
+                    "ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager inside a 390px phone viewport.",
                     _ => new MobileListsGalleryDemo(),
                     """
                     using AwA.Arc.Mobile;
@@ -206,7 +207,7 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Overlays, Sheets & Notifications (6 controls)",
-                    "Interactive phone preview showcasing BannerNotification, Toast, ActionSheet, Dialog, ModalPage and multi-detent Sheet.",
+                    "Interactive 390px phone preview showcasing BannerNotification, Toast, ActionSheet, Dialog, ModalPage and multi-detent Sheet.",
                     _ => new MobileOverlaysGalleryDemo(),
                     """
                     using AwA.Arc.Mobile;
@@ -242,8 +243,16 @@ public static partial class ComponentDemoRegistry
 
 internal sealed partial class BlockGroupShowcase : Component
 {
+    private static readonly SegmentedOption[] s_viewportOptions =
+    [
+        new("desktop", "Desktop 100%"),
+        new("tablet", "Tablet 768px"),
+        new("compact", "Compact 420px"),
+    ];
+
     private readonly State<int> _activeIndex = new(0);
     private readonly State<bool> _showAll = new(false);
+    private readonly State<string> _viewport = new("desktop");
 
     public BlockGroup Group { get; set; } = new("Analytics", "Analytics", "分析");
     public BlockInfo[] Blocks { get; set; } = [];
@@ -258,6 +267,7 @@ internal sealed partial class BlockGroupShowcase : Component
 
         int idx = Math.Clamp(_activeIndex.Value, 0, Blocks.Length - 1);
         bool showAll = _showAll.Value;
+        string viewport = _viewport.Value;
 
         var selectorPills = new NodeList();
         for (int i = 0; i < Blocks.Length; i++)
@@ -300,41 +310,56 @@ internal sealed partial class BlockGroupShowcase : Component
         {
             for (int i = 0; i < Blocks.Length; i++)
             {
-                previewNodes.Add(BuildBlockFrame(Blocks[i], i));
+                previewNodes.Add(BuildBlockFrame(Blocks[i], i, viewport));
             }
         }
         else
         {
-            previewNodes.Add(BuildBlockFrame(Blocks[idx], idx));
+            previewNodes.Add(BuildBlockFrame(Blocks[idx], idx, viewport));
         }
 
         return new Div
         {
-            Class = "flex w-full flex-col gap-4",
+            Class = "flex w-full flex-col gap-4 min-w-0",
             Children =
             [
+                // Responsive toolbar: block selector pills + Desktop / Tablet / Compact switcher
                 new Div
                 {
-                    Class = "flex flex-wrap items-center gap-1.5",
-                    Children = selectorPills,
+                    Class = "flex flex-wrap items-center justify-between gap-3 rounded-control border border-border-subtle bg-surface px-3.5 py-2.5",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-wrap items-center gap-1.5 min-w-0 flex-1",
+                            Children = selectorPills,
+                        },
+                        new SegmentedControl
+                        {
+                            Size = ControlSize.Small,
+                            Options = s_viewportOptions,
+                            Value = viewport,
+                            ValueChanged = v => _viewport.Value = v,
+                        },
+                    ],
                 },
                 new Div
                 {
-                    Class = "flex w-full flex-col gap-5",
+                    Class = "flex w-full flex-col gap-5 min-w-0",
                     Children = previewNodes,
                 },
             ],
         };
     }
 
-    private Node BuildBlockFrame(BlockInfo info, int index)
+    private Node BuildBlockFrame(BlockInfo info, int index, string viewport)
     {
         var badges = new NodeList
         {
             new UIText(info.Title) { Class = "text-sm font-semibold text-foreground" },
             new Span
             {
-                Class = "rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-secondary",
+                Class = "rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-secondary border border-border-subtle",
                 Children = [new UIText(info.ClassName)],
             },
         };
@@ -342,20 +367,31 @@ internal sealed partial class BlockGroupShowcase : Component
         {
             badges.Add(new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText("Arc port")] });
         }
+        else if (IsScreenGroup)
+        {
+            badges.Add(new Badge { Variant = BadgeVariant.Outline, Children = [new UIText("Screen")] });
+        }
 
-        var navControls = new NodeList();
+        var navControls = new NodeList
+        {
+            new Span
+            {
+                Class = "font-mono text-[11px] text-muted px-1",
+                Children = [new UIText($"{index + 1} / {Blocks.Length}")],
+            },
+        };
         if (!_showAll.Value && Blocks.Length > 1)
         {
             var prev = new UIButton
             {
-                Class = "inline-flex h-7 items-center rounded-md border border-border-subtle bg-surface px-2 text-xs text-secondary hover:text-foreground cursor-pointer outline-none",
+                Class = "inline-flex h-7 items-center rounded-md border border-border-subtle bg-surface px-2.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none",
                 OnClick = _ => _activeIndex.Value = (index - 1 + Blocks.Length) % Blocks.Length,
                 Children = [new UIText("← Prev")],
             };
             prev.Attributes["type"] = "button";
             var next = new UIButton
             {
-                Class = "inline-flex h-7 items-center rounded-md border border-border-subtle bg-surface px-2 text-xs text-secondary hover:text-foreground cursor-pointer outline-none",
+                Class = "inline-flex h-7 items-center rounded-md border border-border-subtle bg-surface px-2.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none",
                 OnClick = _ => _activeIndex.Value = (index + 1) % Blocks.Length,
                 Children = [new UIText("Next →")],
             };
@@ -366,15 +402,51 @@ internal sealed partial class BlockGroupShowcase : Component
 
         Node liveBlock = BlockRegistry.Create(info.ClassName);
 
+        (string frameWidthStyle, string viewportTag) = viewport switch
+        {
+            "tablet" => ("width: 768px; max-width: 100%;", "Tablet · 768px"),
+            "compact" => ("width: 420px; max-width: 100%;", "Compact · 420px"),
+            _ => ("width: 100%;", "Desktop · 100%"),
+        };
+
+        var innerFrameChildren = new NodeList();
+        if (viewport != "desktop")
+        {
+            innerFrameChildren.Add(new Div
+            {
+                Class = "flex items-center justify-between border-b border-border-subtle bg-surface-muted/60 px-3 py-1.5 text-[11px] font-mono text-muted",
+                Children =
+                [
+                    new UIText(viewportTag),
+                    new UIText(info.ClassName),
+                ],
+            });
+        }
+        innerFrameChildren.Add(new Div
+        {
+            Class = IsScreenGroup
+                ? "w-full min-w-0 overflow-x-auto bg-background p-3"
+                : "w-full min-w-0 overflow-x-auto bg-background p-5",
+            Children = [liveBlock],
+        });
+
+        var viewportContainer = new Div
+        {
+            Class = "mx-auto flex flex-col overflow-hidden rounded-[14px] border border-border bg-background shadow-resting transition-all",
+            Style = frameWidthStyle,
+            Children = innerFrameChildren,
+        };
+
         return new Div
         {
-            Key = $"block-frame-{info.ClassName}",
-            Class = "flex w-full flex-col gap-3 rounded-[18px] border border-border-subtle bg-surface p-4 shadow-resting",
+            Key = $"block-frame-{info.ClassName}-{viewport}",
+            Class = "flex w-full min-w-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface shadow-resting",
             Children =
             [
+                // Card header bar
                 new Div
                 {
-                    Class = "flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-3",
+                    Class = "flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-3",
                     Children =
                     [
                         new Div
@@ -389,50 +461,125 @@ internal sealed partial class BlockGroupShowcase : Component
                         new Div { Class = "flex items-center gap-1.5 shrink-0", Children = navControls },
                     ],
                 },
+                // Full-width stage canvas holding the Desktop / Tablet / Compact frame
                 new Div
                 {
-                    Class = IsScreenGroup
-                        ? "w-full overflow-x-auto rounded-[14px] border border-border bg-background p-3"
-                        : "w-full overflow-x-auto rounded-[14px] bg-surface-muted/50 p-4",
-                    Children = [liveBlock],
+                    Class = "w-full min-w-0 overflow-x-auto bg-surface-muted/45 p-4",
+                    Children = [viewportContainer],
                 },
             ],
         };
     }
 }
 
+/// <summary>
+/// Authentic 390px iOS / mobile device preview frame modeled on ArcGallery's <c>PhoneFrame</c>:
+/// rounded hardware bezel, top status bar (9:41 time, Dynamic Island hardware pill with camera dot,
+/// 4-bar cellular signal indicator, 5G label, battery indicator), clipped screen viewport, and bottom Home Indicator.
+/// </summary>
 internal static class MobilePhoneFrame
 {
     public static Node Wrap(string screenTitle, Node screenContent, int heightPx = 640)
     {
-        return new Div
+        // Four ascending cellular signal bars (matching ArcGallery PhoneFrame.BuildIndicators)
+        var signalBars = new Div
         {
-            Class = "mx-auto flex w-[390px] max-w-full flex-col overflow-hidden rounded-[40px] border-[6px] border-foreground/85 bg-background shadow-elevated",
+            Class = "flex items-end gap-[2px]",
             Children =
             [
-                // Status bar + Dynamic Island pill
+                new Div { Class = "w-[3px] h-[4px] rounded-[1px] bg-foreground" },
+                new Div { Class = "w-[3px] h-[6.5px] rounded-[1px] bg-foreground" },
+                new Div { Class = "w-[3px] h-[9px] rounded-[1px] bg-foreground" },
+                new Div { Class = "w-[3px] h-[11.5px] rounded-[1px] bg-foreground" },
+            ],
+        };
+
+        // Battery outline + charge fill + positive cap nub
+        var battery = new Div
+        {
+            Class = "flex items-center gap-[1.5px]",
+            Children =
+            [
                 new Div
                 {
-                    Class = "flex h-11 shrink-0 items-center justify-between bg-surface px-6 text-[11px] font-semibold text-foreground select-none",
+                    Class = "flex h-[11px] w-[22px] items-center rounded-[3px] border border-foreground/65 p-[1.5px]",
+                    Children = [new Div { Class = "h-full w-[14px] rounded-[1.5px] bg-foreground" }],
+                },
+                new Div { Class = "h-[4px] w-[1.5px] rounded-r-[1px] bg-foreground/65" },
+            ],
+        };
+
+        // Dynamic Island hardware pill (always hardware black in both light and dark themes)
+        var dynamicIsland = new Div
+        {
+            Class = "flex h-[24px] w-[108px] items-center justify-end rounded-full bg-black px-2.5",
+            Children =
+            [
+                new Div { Class = "size-2.5 rounded-full border border-white/15 bg-[#1a2438]" },
+            ],
+        };
+
+        var statusBar = new Div
+        {
+            Class = "grid h-[46px] shrink-0 grid-cols-[1fr_auto_1fr] items-center bg-surface px-5 select-none",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex items-center justify-start pl-1",
+                    Children = [new UIText("9:41") { Class = "text-[13px] font-semibold tracking-tight text-foreground" }],
+                },
+                dynamicIsland,
+                new Div
+                {
+                    Class = "flex items-center justify-end gap-1.5 pr-0.5",
                     Children =
                     [
-                        new UIText("9:41"),
-                        new Div { Class = "h-5 w-24 rounded-full bg-foreground/90" },
-                        new UIText(screenTitle) { Class = "text-[10px] font-medium text-muted" },
+                        signalBars,
+                        new UIText("5G") { Class = "text-[10px] font-semibold text-foreground" },
+                        battery,
                     ],
                 },
-                // Interactive screen viewport (relative + overflow-hidden keeps mobile overlays framed inside)
+            ],
+        };
+
+        var screen = new Div
+        {
+            Class = "flex w-[390px] max-w-full flex-col overflow-hidden rounded-[38px] bg-background",
+            Children =
+            [
+                statusBar,
+                // Clipped interactive mobile screen viewport (relative + overflow-hidden keeps overlays inside the phone)
                 new Div
                 {
                     Class = "relative flex flex-col overflow-y-auto overflow-x-hidden bg-background",
-                    Style = $"height: {heightPx}px;",
+                    Style = string.Format(CultureInfo.InvariantCulture, "height: {0}px;", heightPx),
                     Children = [screenContent],
                 },
-                // Home indicator bar
+                // Bottom Home Indicator bar
                 new Div
                 {
-                    Class = "flex h-6 shrink-0 items-center justify-center bg-surface",
-                    Children = [new Div { Class = "h-1 w-28 rounded-full bg-foreground/30" }],
+                    Class = "flex h-[22px] shrink-0 items-center justify-center bg-surface select-none",
+                    Children = [new Div { Class = "h-[5px] w-[134px] rounded-full bg-foreground/75" }],
+                },
+            ],
+        };
+
+        var bezel = new Div
+        {
+            Class = "mx-auto inline-flex flex-col rounded-[46px] border border-border-strong bg-border-strong p-[9px] shadow-floating",
+            Children = [screen],
+        };
+
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center gap-2.5",
+            Children =
+            [
+                bezel,
+                new UIText($"iPhone 15 · 390px · {screenTitle} · Interactive desktop simulation")
+                {
+                    Class = "text-[11px] text-muted text-center",
                 },
             ],
         };
@@ -448,13 +595,87 @@ internal sealed partial class MobileShellGalleryDemo : Component
 
     protected override Node Build()
     {
+        string tab = _activeTab.Value;
+        string tabTitle = tab switch
+        {
+            "inbox" => "Inbox",
+            "settings" => "Settings",
+            _ => "Workspace",
+        };
+
+        Node tabBody = tab switch
+        {
+            "inbox" => new Div
+            {
+                Class = "flex flex-col gap-2.5 p-4",
+                Children =
+                [
+                    new ListGroup
+                    {
+                        Header = "Unread (4)",
+                        Children =
+                        [
+                            new ListItem { Title = "Design Review", Description = "Updated MobilePhoneFrame bezel", ShowChevron = true },
+                            new ListItem { Title = "CI Pipeline", Description = "All 40 packages green", ShowChevron = true },
+                        ],
+                    },
+                    new MobileButton { Label = "Open Thread Detail →", Variant = MobileButtonVariant.Filled, OnClick = _ => PushDetail("Design Review") },
+                ],
+            },
+            "settings" => new Div
+            {
+                Class = "flex flex-col gap-3 p-4",
+                Children =
+                [
+                    new ListGroup
+                    {
+                        Header = "Preferences",
+                        Children =
+                        [
+                            new ListCell { Title = "Haptics", Value = "Enabled", ShowChevron = true },
+                            new ListCell { Title = "Theme", Value = "Arc", ShowChevron = true },
+                        ],
+                    },
+                    new MobileButton { Label = "Open SideDrawer", Variant = MobileButtonVariant.Tinted, OnClick = _ => _drawerOpen.Value = true },
+                ],
+            },
+            _ => new Div
+            {
+                Class = "flex flex-col gap-3 p-4",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "rounded-xl border border-border-subtle bg-surface p-3.5",
+                        Children =
+                        [
+                            new UIText("NavigationStack Active") { Class = "text-sm font-semibold text-foreground" },
+                            new UIText($"Current stack depth: {_depth.Value} · Swipe or tap controls below.") { Class = "mt-1 text-xs text-secondary" },
+                        ],
+                    },
+                    new MobileButton
+                    {
+                        Label = "Push Detail Screen →",
+                        Variant = MobileButtonVariant.Filled,
+                        OnClick = _ => PushDetail("Detail View"),
+                    },
+                    new MobileButton
+                    {
+                        Label = "Open SideDrawer",
+                        Variant = MobileButtonVariant.Tinted,
+                        OnClick = _ => _drawerOpen.Value = true,
+                    },
+                ],
+            },
+        };
+
         var rootPage = new Page
         {
-            Title = "Workspace",
-            Header = new Navbar { Title = "Workspace", LargeTitle = true },
+            Title = tabTitle,
+            Header = new Navbar { Title = tabTitle, LargeTitle = true },
             Footer = new Tabbar
             {
-                ActiveId = _activeTab.Value,
+                ActiveId = tab,
                 ActiveIdChanged = id => _activeTab.Value = id,
                 Items =
                 [
@@ -468,29 +689,10 @@ internal sealed partial class MobileShellGalleryDemo : Component
                 new Toolbar
                 {
                     Leading = new IconButton { Icon = ArcIcons.Menu, AriaLabel = "Menu", OnClick = _ => _drawerOpen.Value = true },
-                    Center = new UIText($"Tab: {_activeTab.Value}") { Class = "text-xs font-medium text-secondary" },
-                    Trailing = new IconButton { Icon = ArcIcons.Plus, AriaLabel = "Push detail", OnClick = _ => PushDetail() },
+                    Center = new UIText($"Tab: {tabTitle}") { Class = "text-xs font-medium text-secondary" },
+                    Trailing = new IconButton { Icon = ArcIcons.Plus, AriaLabel = "Push detail", OnClick = _ => PushDetail("Quick Note") },
                 },
-                new Div
-                {
-                    Class = "flex flex-col gap-3 p-4",
-                    Children =
-                    [
-                        new UIText($"NavigationStack depth: {_depth.Value}") { Class = "text-xs text-muted" },
-                        new MobileButton
-                        {
-                            Label = "Push Detail Page →",
-                            Variant = MobileButtonVariant.Filled,
-                            OnClick = _ => PushDetail(),
-                        },
-                        new MobileButton
-                        {
-                            Label = "Open SideDrawer",
-                            Variant = MobileButtonVariant.Tinted,
-                            OnClick = _ => _drawerOpen.Value = true,
-                        },
-                    ],
-                },
+                tabBody,
             ],
         };
 
@@ -499,39 +701,42 @@ internal sealed partial class MobileShellGalleryDemo : Component
             Root = rootPage,
             OnNavigated = _ => _depth.Value = _stack?.Depth ?? 1,
         };
+        _stack.Root = rootPage;
 
         var drawer = new SideDrawer
         {
             Open = _drawerOpen.Value,
             OpenChanged = v => _drawerOpen.Value = v,
-            Class = "absolute inset-0 z-30 flex",
-            DrawerWidth = 240,
+            DrawerWidth = 248,
+            Header = new UIText("AwA.Arc Mobile") { Class = "text-sm font-semibold text-foreground" },
             DrawerContent = new Div
             {
-                Class = "flex flex-col gap-3 p-4",
+                Class = "flex flex-col gap-2.5",
                 Children =
                 [
-                    new UIText("SideDrawer") { Class = "text-sm font-semibold text-foreground" },
-                    new UIText("Swipe or tap scrim to dismiss.") { Class = "text-xs text-secondary" },
+                    new UIText("Swipe left or tap scrim to dismiss the drawer.") { Class = "text-xs text-secondary" },
+                    new MobileButton { Label = "Workspace", Variant = MobileButtonVariant.Plain, OnClick = _ => { _activeTab.Value = "home"; _drawerOpen.Value = false; } },
+                    new MobileButton { Label = "Inbox (4)", Variant = MobileButtonVariant.Plain, OnClick = _ => { _activeTab.Value = "inbox"; _drawerOpen.Value = false; } },
+                    new MobileButton { Label = "Settings", Variant = MobileButtonVariant.Plain, OnClick = _ => { _activeTab.Value = "settings"; _drawerOpen.Value = false; } },
                     new MobileButton { Label = "Close Drawer", Variant = MobileButtonVariant.Tinted, OnClick = _ => _drawerOpen.Value = false },
                 ],
             },
             Children = [_stack],
         };
 
-        return MobilePhoneFrame.Wrap("Shell", drawer, heightPx: 540);
+        return MobilePhoneFrame.Wrap("Shell", drawer, heightPx: 560);
     }
 
-    private void PushDetail()
+    private void PushDetail(string title)
     {
         if (_stack is null) return;
         int nextNum = _stack.Depth + 1;
         _stack.Push(new Page
         {
-            Title = $"Detail #{nextNum}",
+            Title = $"{title} #{nextNum}",
             Header = new Navbar
             {
-                Title = $"Detail #{nextNum}",
+                Title = $"{title} #{nextNum}",
                 ShowBackButton = true,
                 OnBack = () => _stack.Pop(),
             },
@@ -542,7 +747,8 @@ internal sealed partial class MobileShellGalleryDemo : Component
                     Class = "flex flex-col gap-3 p-4",
                     Children =
                     [
-                        new UIText($"Pushed screen level {nextNum}.") { Class = "text-sm text-secondary" },
+                        new UIText($"Pushed screen level {nextNum} onto MobileNavigationStack.") { Class = "text-sm text-secondary" },
+                        new MobileButton { Label = "Push Another Level →", Variant = MobileButtonVariant.Filled, OnClick = _ => PushDetail("Nested") },
                         new MobileButton { Label = "← Pop Back", Variant = MobileButtonVariant.Tinted, OnClick = _ => _stack.Pop() },
                     ],
                 },
@@ -554,17 +760,33 @@ internal sealed partial class MobileShellGalleryDemo : Component
 internal sealed partial class MobileActionsGalleryDemo : Component
 {
     private readonly State<int> _taps = new(0);
+    private readonly State<string> _lastAction = new("Tap any 44px touch control");
 
     public ToastStore? Toasts { get; set; }
 
     protected override Node Build()
     {
+        void Record(string name)
+        {
+            _taps.Value++;
+            _lastAction.Value = $"Triggered {name} (#{_taps.Value})";
+            Toasts?.Show(new ToastOptions { Title = name, Description = $"Haptic tap #{_taps.Value}", DurationMs = 1400 });
+        }
+
         var content = new Div
         {
             Class = "flex flex-col gap-5 p-5",
             Children =
             [
-                new UIText("44px Touch Targets") { Class = "text-base font-semibold text-foreground" },
+                new Div
+                {
+                    Class = "flex items-center justify-between",
+                    Children =
+                    [
+                        new UIText("44px Touch Targets") { Class = "text-base font-semibold text-foreground" },
+                        new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText($"{_taps.Value} taps")] },
+                    ],
+                },
                 new Div
                 {
                     Class = "flex flex-col gap-2.5",
@@ -574,27 +796,23 @@ internal sealed partial class MobileActionsGalleryDemo : Component
                         {
                             Label = "Filled Primary Action",
                             Variant = MobileButtonVariant.Filled,
-                            OnClick = _ =>
-                            {
-                                _taps.Value++;
-                                Toasts?.Show(new ToastOptions { Title = "Haptic tap", Description = $"Total taps: {_taps.Value}", DurationMs = 1500 });
-                            },
+                            OnClick = _ => Record("Filled Button"),
                         },
                         new MobileButton
                         {
                             Label = "Tinted Secondary Action",
                             Variant = MobileButtonVariant.Tinted,
-                            OnClick = _ => _taps.Value++,
+                            OnClick = _ => Record("Tinted Button"),
                         },
                         new MobileButton
                         {
                             Label = "Plain Action",
                             Variant = MobileButtonVariant.Plain,
-                            OnClick = _ => _taps.Value++,
+                            OnClick = _ => Record("Plain Button"),
                         },
                         new MobileButton
                         {
-                            Label = "Disabled Button",
+                            Label = "Disabled Action",
                             Variant = MobileButtonVariant.Filled,
                             Disabled = true,
                         },
@@ -602,46 +820,54 @@ internal sealed partial class MobileActionsGalleryDemo : Component
                 },
                 new Div
                 {
-                    Class = "flex flex-col gap-2",
+                    Class = "flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-surface p-4",
                     Children =
                     [
-                        new UIText("IconButton Variants") { Class = "text-xs font-medium text-muted" },
+                        new UIText("IconButton Variants (44×44)") { Class = "text-xs font-medium text-muted" },
                         new Div
                         {
-                            Class = "flex items-center gap-3",
+                            Class = "flex items-center justify-around pt-1",
                             Children =
                             [
-                                new IconButton { Icon = ArcIcons.Plus, AriaLabel = "Add", Variant = IconButtonVariant.Filled, OnClick = _ => _taps.Value++ },
-                                new IconButton { Icon = ArcIcons.Heart, AriaLabel = "Like", Variant = IconButtonVariant.Tinted, OnClick = _ => _taps.Value++ },
-                                new IconButton { Icon = ArcIcons.Share2, AriaLabel = "Share", Variant = IconButtonVariant.Plain, OnClick = _ => _taps.Value++ },
+                                new IconButton { Icon = ArcIcons.Plus, AriaLabel = "Add", Variant = IconButtonVariant.Filled, OnClick = _ => Record("IconButton.Filled") },
+                                new IconButton { Icon = ArcIcons.Heart, AriaLabel = "Like", Variant = IconButtonVariant.Tinted, OnClick = _ => Record("IconButton.Tinted") },
+                                new IconButton { Icon = ArcIcons.Share2, AriaLabel = "Share", Variant = IconButtonVariant.Plain, OnClick = _ => Record("IconButton.Plain") },
                             ],
                         },
                     ],
                 },
-                new UIText($"Interactive taps recorded: {_taps.Value}") { Class = "text-xs text-muted" },
+                new UIText(_lastAction.Value) { Class = "text-xs text-muted text-center" },
             ],
         };
 
-        return MobilePhoneFrame.Wrap("Actions", content, heightPx: 460);
+        return MobilePhoneFrame.Wrap("Actions", content, heightPx: 500);
     }
 }
 
 internal sealed partial class MobileTextFieldsGalleryDemo : Component
 {
     private readonly State<bool> _editMenuOpen = new(false);
-    private readonly State<string> _lastAction = new("Tap 'Toggle TextEditMenu' to preview floating edit actions.");
+    private readonly State<string> _lastAction = new("Tap 'Show TextEditMenu' to preview the floating callout inside the screen.");
 
     protected override Node Build()
     {
         var content = new Div
         {
-            Class = "relative flex flex-col gap-4 p-4",
+            Class = "relative flex flex-col gap-4 p-4 pb-6",
             Children =
             [
                 new Searchbar { DefaultValue = "Arc mobile", ShowCancelButton = true },
-                new TextField { Label = "Work Email", DefaultValue = "ada@awaui.com", Clearable = true, HelperText = "Used for workspace alerts" },
-                new MobileTextArea { Label = "Release Notes", DefaultValue = "Touch-first mobile text editing.", MaxLength = 120, ShowCount = true },
-                new PinInput { Length = 6, DefaultValue = "4829" },
+                new TextField { Label = "Work Email", DefaultValue = "ada@awaui.com", Clearable = true, HelperText = "Used for workspace security alerts" },
+                new MobileTextArea { Label = "Release Notes", DefaultValue = "Touch-first mobile text editing with live counter.", MaxLength = 120, ShowCount = true },
+                new Div
+                {
+                    Class = "flex flex-col gap-1.5",
+                    Children =
+                    [
+                        new UIText("Verification Code (6-digit PIN)") { Class = "text-xs font-medium text-secondary" },
+                        new PinInput { Length = 6, DefaultValue = "4829" },
+                    ],
+                },
                 new MobileButton
                 {
                     Label = _editMenuOpen.Value ? "Hide TextEditMenu" : "Show TextEditMenu",
@@ -651,8 +877,9 @@ internal sealed partial class MobileTextFieldsGalleryDemo : Component
                 new TextEditMenu
                 {
                     Open = _editMenuOpen.Value,
-                    X = 24,
-                    Y = 260,
+                    Class = "absolute z-30",
+                    X = 28,
+                    Y = 230,
                     OnAction = a =>
                     {
                         _lastAction.Value = $"TextEditMenu action: {a}";
@@ -663,7 +890,7 @@ internal sealed partial class MobileTextFieldsGalleryDemo : Component
             ],
         };
 
-        return MobilePhoneFrame.Wrap("Inputs", content, heightPx: 560);
+        return MobilePhoneFrame.Wrap("Inputs", content, heightPx: 590);
     }
 }
 
@@ -673,44 +900,76 @@ internal sealed partial class MobileSelectionGalleryDemo : Component
     {
         var content = new Div
         {
-            Class = "flex flex-col gap-4 p-4 pb-8",
+            Class = "flex flex-col gap-5 p-4 pb-8",
             Children =
             [
-                new Segmented
+                new Div
                 {
-                    DefaultValue = "week",
-                    Items = [new SegmentedItem("day", "Day"), new SegmentedItem("week", "Week"), new SegmentedItem("month", "Month")],
-                },
-                new MobileCheckbox { Label = "Accept release checklist", DefaultChecked = true },
-                new MobileSwitch { Label = "Haptic feedback", DefaultChecked = true },
-                new Radio
-                {
-                    DefaultValue = "express",
-                    Options = [new RadioOption("standard", "Standard delivery"), new RadioOption("express", "Express delivery")],
-                },
-                new MobileRadioCards
-                {
-                    DefaultValue = "pro",
-                    Options =
+                    Class = "flex flex-col gap-2.5",
+                    Children =
                     [
-                        new MobileRadioCardOption("starter", "Starter", "$9/mo"),
-                        new MobileRadioCardOption("pro", "Pro", "$29/mo", "Popular"),
+                        new UIText("Segmented & Toggles") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
+                        new Segmented
+                        {
+                            DefaultValue = "week",
+                            Items = [new SegmentedItem("day", "Day"), new SegmentedItem("week", "Week"), new SegmentedItem("month", "Month")],
+                        },
+                        new MobileCheckbox { Label = "Accept release checklist", DefaultChecked = true },
+                        new MobileSwitch { Label = "Haptic feedback", DefaultChecked = true },
                     ],
                 },
-                new TouchSlider { Label = "Brightness", DefaultValue = 65, Min = 0, Max = 100, Step = 5 },
-                new NumberStepper { Label = "Seats", DefaultValue = 3, Min = 1, Max = 12, Step = 1 },
-                new Picker
+                new Div
                 {
-                    Label = "Region",
-                    DefaultValue = "us",
-                    Options = [new PickerOption("us", "United States"), new PickerOption("jp", "Japan"), new PickerOption("de", "Germany")],
+                    Class = "flex flex-col gap-2.5",
+                    Children =
+                    [
+                        new UIText("Radio & Plan Cards") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
+                        new Radio
+                        {
+                            DefaultValue = "express",
+                            Options = [new RadioOption("standard", "Standard delivery"), new RadioOption("express", "Express delivery")],
+                        },
+                        new MobileRadioCards
+                        {
+                            DefaultValue = "pro",
+                            Options =
+                            [
+                                new MobileRadioCardOption("starter", "Starter", "$9/mo"),
+                                new MobileRadioCardOption("pro", "Pro", "$29/mo", "Popular"),
+                            ],
+                        },
+                    ],
                 },
-                new WheelPicker { Items = ["Compact", "Balanced", "Spacious"], DefaultSelectedIndex = 1 },
-                new DateWheelPicker { DefaultValue = new DateOnly(2026, 6, 15) },
+                new Div
+                {
+                    Class = "flex flex-col gap-3",
+                    Children =
+                    [
+                        new UIText("Slider, Stepper & Picker") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
+                        new TouchSlider { Label = "Brightness", DefaultValue = 65, Min = 0, Max = 100, Step = 5 },
+                        new NumberStepper { Label = "Seats", DefaultValue = 3, Min = 1, Max = 12, Step = 1 },
+                        new Picker
+                        {
+                            Label = "Region",
+                            DefaultValue = "us",
+                            Options = [new PickerOption("us", "United States"), new PickerOption("jp", "Japan"), new PickerOption("de", "Germany")],
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "flex flex-col gap-3",
+                    Children =
+                    [
+                        new UIText("Wheel Pickers") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
+                        new WheelPicker { Items = ["Compact", "Balanced", "Spacious"], DefaultSelectedIndex = 1 },
+                        new DateWheelPicker { DefaultValue = new DateOnly(2026, 6, 15) },
+                    ],
+                },
             ],
         };
 
-        return MobilePhoneFrame.Wrap("Selection", content, heightPx: 660);
+        return MobilePhoneFrame.Wrap("Selection", content, heightPx: 650);
     }
 }
 
@@ -729,10 +988,18 @@ internal sealed partial class MobileListsGalleryDemo : Component
             [
                 new Div
                 {
-                    Class = "flex items-center justify-between bg-surface px-4 py-3",
+                    Class = "flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-4 py-3",
                     Children =
                     [
-                        new UIText("Swipeable message row") { Class = "text-sm text-foreground" },
+                        new Div
+                        {
+                            Class = "flex flex-col",
+                            Children =
+                            [
+                                new UIText("Swipeable thread") { Class = "text-sm font-medium text-foreground" },
+                                new UIText("Drag left or right for actions") { Class = "text-xs text-muted" },
+                            ],
+                        },
                         new UIText("← Swipe →") { Class = "text-xs text-muted" },
                     ],
                 },
@@ -742,14 +1009,42 @@ internal sealed partial class MobileListsGalleryDemo : Component
         var ptr = new PullToRefresh
         {
             OnRefresh = () => _refreshes.Value++,
-            Children = [new Div { Class = "p-3 text-xs text-secondary", Children = [new UIText($"PullToRefresh feed (refreshes: {_refreshes.Value})")] }],
+            Children =
+            [
+                new Div
+                {
+                    Class = "rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs text-secondary",
+                    Children = [new UIText($"PullToRefresh feed · refreshes: {_refreshes.Value}")],
+                },
+            ],
         };
+
+        var feedItems = new NodeList();
+        for (int p = 1; p <= _loadedPages.Value; p++)
+        {
+            feedItems.Add(new Div
+            {
+                Class = "flex items-center justify-between border-b border-border-subtle py-1.5 text-xs",
+                Children =
+                [
+                    new UIText($"Batch #{p} · Activity records") { Class = "text-foreground" },
+                    new UIText("Synced") { Class = "text-muted" },
+                ],
+            });
+        }
 
         var inf = new InfiniteScroll
         {
             HasMore = _loadedPages.Value < 4,
             OnLoadMore = () => _loadedPages.Value++,
-            Children = [new Div { Class = "p-3 text-xs text-secondary", Children = [new UIText($"InfiniteScroll loaded pages: {_loadedPages.Value} / 4")] }],
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-col rounded-xl border border-border-subtle bg-surface px-3.5 py-2",
+                    Children = feedItems,
+                },
+            ],
         };
 
         var content = new Div
@@ -784,7 +1079,7 @@ internal sealed partial class MobileListsGalleryDemo : Component
                     Children =
                     [
                         new MobileButton { Label = "Refresh", Variant = MobileButtonVariant.Tinted, OnClick = _ => ptr.TriggerRefresh() },
-                        new MobileButton { Label = "Load more", Variant = MobileButtonVariant.Plain, OnClick = _ => inf.TryLoadMore() },
+                        new MobileButton { Label = _loadedPages.Value < 4 ? "Load more" : "All loaded", Variant = MobileButtonVariant.Plain, Disabled = _loadedPages.Value >= 4, OnClick = _ => inf.TryLoadMore() },
                     ],
                 },
                 inf,
@@ -808,10 +1103,10 @@ internal sealed partial class MobileOverlaysGalleryDemo : Component
     {
         var content = new Div
         {
-            Class = "relative flex h-full w-full flex-col justify-center gap-2.5 p-5",
+            Class = "relative flex h-full w-full flex-col justify-center gap-2.5 px-5 py-16",
             Children =
             [
-                new UIText("Tap any trigger to present the mobile overlay inside this phone frame:")
+                new UIText("Tap any trigger to present the mobile overlay framed inside this 390px device:")
                 {
                     Class = "text-xs text-secondary text-center mb-1",
                 },
@@ -821,11 +1116,11 @@ internal sealed partial class MobileOverlaysGalleryDemo : Component
                 new MobileButton { Label = "Open ModalPage", Variant = MobileButtonVariant.Tinted, OnClick = _ => _modalPageOpen.Value = true },
                 new Div
                 {
-                    Class = "flex gap-2 justify-center",
+                    Class = "flex gap-2 justify-center pt-1",
                     Children =
                     [
-                        new MobileButton { Label = "Toggle Banner", Variant = MobileButtonVariant.Plain, OnClick = _ => _bannerOpen.Value = !_bannerOpen.Value },
-                        new MobileButton { Label = "Toggle Toast", Variant = MobileButtonVariant.Plain, OnClick = _ => _toastOpen.Value = !_toastOpen.Value },
+                        new MobileButton { Label = _bannerOpen.Value ? "Hide Banner" : "Show Banner", Variant = MobileButtonVariant.Plain, OnClick = _ => _bannerOpen.Value = !_bannerOpen.Value },
+                        new MobileButton { Label = _toastOpen.Value ? "Hide Toast" : "Show Toast", Variant = MobileButtonVariant.Plain, OnClick = _ => _toastOpen.Value = !_toastOpen.Value },
                     ],
                 },
 
@@ -844,7 +1139,7 @@ internal sealed partial class MobileOverlaysGalleryDemo : Component
                 {
                     Open = _toastOpen.Value,
                     OpenChanged = v => _toastOpen.Value = v,
-                    Class = "absolute inset-x-0 bottom-0 z-20 p-4 pointer-events-auto",
+                    Class = "absolute inset-x-0 bottom-0 z-20 p-3 pointer-events-auto",
                     Message = "Saved to mobile collection",
                     Tone = MobileToastTone.Success,
                 },
@@ -880,7 +1175,19 @@ internal sealed partial class MobileOverlaysGalleryDemo : Component
                     OpenChanged = v => _modalPageOpen.Value = v,
                     Class = "absolute inset-0 z-30 flex flex-col justify-end",
                     Title = "New Task",
-                    Children = [new Div { Class = "p-4 text-sm text-secondary", Children = [new UIText("Full-height slide-up ModalPage body.")] }],
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-col gap-3 p-4 text-sm text-secondary",
+                            Children =
+                            [
+                                new UIText("Full-height slide-up ModalPage body."),
+                                new TextField { Label = "Task Title", DefaultValue = "Polish mobile showcase" },
+                                new MobileButton { Label = "Save Task", Variant = MobileButtonVariant.Filled, OnClick = _ => _modalPageOpen.Value = false },
+                            ],
+                        },
+                    ],
                 },
                 new Sheet
                 {
@@ -889,11 +1196,23 @@ internal sealed partial class MobileOverlaysGalleryDemo : Component
                     Class = "absolute inset-0 z-30 flex flex-col justify-end",
                     Title = "Filter options",
                     Detents = [0.45, 0.85],
-                    Children = [new Div { Class = "p-4 text-sm text-secondary", Children = [new UIText("Drag grabber or tap scrim to snap detents and dismiss.")] }],
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-col gap-3 p-4 text-sm text-secondary",
+                            Children =
+                            [
+                                new UIText("Drag the grabber or tap the scrim to snap detents and dismiss."),
+                                new MobileSwitch { Label = "Show archived items", DefaultChecked = false },
+                                new MobileButton { Label = "Apply Filters", Variant = MobileButtonVariant.Filled, OnClick = _ => _sheetOpen.Value = false },
+                            ],
+                        },
+                    ],
                 },
             ],
         };
 
-        return MobilePhoneFrame.Wrap("Overlays", content, heightPx: 580);
+        return MobilePhoneFrame.Wrap("Overlays", content, heightPx: 600);
     }
 }

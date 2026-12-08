@@ -20,6 +20,7 @@ public sealed partial class Viewport3D : Component
     private readonly SoftwareRenderer3D _renderer = new();
     private readonly Raycaster _raycaster = new();
     private Bitmap? _framebuffer;
+    private int _paintVersion;
     private bool _dragging;
     private float _downX;
     private float _downY;
@@ -48,22 +49,19 @@ public sealed partial class Viewport3D : Component
 
     public void RequestRender()
     {
-        _revision.Value = _revision.Peek() + 1;
+        RenderFrame();
+        if (_surfaceRef.Current is DrawingSurfaceElement surfaceEl)
+        {
+            surfaceEl.InvalidatePaint();
+        }
+        else
+        {
+            _revision.Value = _revision.Peek() + 1;
+        }
     }
 
-    /// <summary>Casts a ray at viewport-local pixel coordinates and returns the nearest hit, if any.</summary>
-    public RayHit? Pick(float localX, float localY)
+    private void RenderFrame()
     {
-        if (Scene is null || Camera is null) return null;
-        float w = Math.Clamp(Width, 64f, 2048f);
-        float h = Math.Clamp(Height, 64f, 2048f);
-        _raycaster.SetFromCamera(localX, localY, w, h, Camera);
-        return _raycaster.IntersectFirst(Scene, out var hit) ? hit : null;
-    }
-
-    protected override Node Build()
-    {
-        _ = _revision.Value;
         float width = Math.Clamp(Width, 120f, 2048f);
         float height = Math.Clamp(Height, 90f, 1536f);
         float scale = Math.Clamp(RenderScale, 0.25f, 1.0f);
@@ -91,19 +89,40 @@ public sealed partial class Viewport3D : Component
             LastStats = _renderer.Render(Scene, Camera, _framebuffer);
             OnRendered?.Invoke(LastStats);
         }
+    }
 
-        var bmp = _framebuffer;
-        var surface = new PaintSurface((dc, bounds) =>
+    /// <summary>Casts a ray at viewport-local pixel coordinates and returns the nearest hit, if any.</summary>
+    public RayHit? Pick(float localX, float localY)
+    {
+        if (Scene is null || Camera is null) return null;
+        float w = Math.Clamp(Width, 64f, 2048f);
+        float h = Math.Clamp(Height, 64f, 2048f);
+        _raycaster.SetFromCamera(localX, localY, w, h, Camera);
+        return _raycaster.IntersectFirst(Scene, out var hit) ? hit : null;
+    }
+
+    protected override Node Build()
+    {
+        _ = _revision.Value;
+        float width = Math.Clamp(Width, 120f, 2048f);
+        float height = Math.Clamp(Height, 90f, 1536f);
+
+        RenderFrame();
+        _paintVersion++;
+
+        var surface = new DrawingSurface(ctx =>
         {
+            var bmp = _framebuffer;
             if (bmp is { IsDisposed: false })
             {
-                dc.DrawImage(bmp, bounds);
+                ctx.DrawingContext.DrawImage(bmp, ctx.ContentBox);
             }
         })
         {
             Ref = _surfaceRef,
             Width = width,
             Height = height,
+            PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", width, height),
             Class = "block cursor-grab select-none",
             OnPointerDown = OnSurfaceDown,

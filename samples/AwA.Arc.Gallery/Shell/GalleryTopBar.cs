@@ -19,10 +19,16 @@ public sealed partial class GalleryTopBar : Component
     public Action<GalleryRoute>? OnNavigate { get; set; }
     public Action? OnFocusSearch { get; set; }
 
+    protected override void OnMount()
+    {
+        GalleryAppearancePanel.EnsureFontsRegistered(Root);
+    }
+
     protected override Node Build()
     {
         var theme = ArcThemeManager.Current;
         bool isDark = theme.Appearance == ArcAppearance.Dark;
+        bool isPixel = GalleryAppearancePanel.IsPixelActive;
 
         // Left: Brand mark (click returns to Home, matching ArcGallery)
         var brandTile = new Div
@@ -41,8 +47,10 @@ public sealed partial class GalleryTopBar : Component
                 new UIText("AwA.Arc") { Class = "text-[15px] font-semibold tracking-tight text-foreground" },
                 new Span
                 {
-                    Class = "rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted border border-border-subtle",
-                    Children = [new UIText("Gallery")],
+                    Class = isPixel
+                        ? "rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground border border-border"
+                        : "rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted border border-border-subtle",
+                    Children = [new UIText(isPixel ? "Pixel" : "Gallery")],
                 },
             ],
         };
@@ -87,7 +95,7 @@ public sealed partial class GalleryTopBar : Component
                     Align = PopperAlign.End,
                     SideOffset = 8f,
                     Class = "p-0 border-0 bg-transparent shadow-none",
-                    Children = [new GalleryAppearancePanel()],
+                    Children = [new GalleryAppearancePanel { TargetRoot = Root }],
                 },
             ],
         };
@@ -95,7 +103,7 @@ public sealed partial class GalleryTopBar : Component
         var darkToggle = IconAction(
             isDark ? ArcIcons.Sun : ArcIcons.Moon,
             isDark ? "Switch to light mode" : "Switch to dark mode",
-            _ => ArcTheme.Apply(t => t.Dark(!isDark)));
+            _ => GalleryAppearancePanel.SetDark(Root, !isDark));
 
         var rightCluster = new Div
         {
