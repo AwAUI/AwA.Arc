@@ -16,6 +16,8 @@
     <Project Path="src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
     <Project Path="src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
     <Project Path="src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
+    <Project Path="src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
+    <Project Path="src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
@@ -24,5 +26,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/AwA.Arc.Core.Tests/AwA.Arc.Core.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Tests/AwA.Arc.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Special.Tests/AwA.Arc.Special.Tests.csproj" />
   </Folder>
 </Solution>
