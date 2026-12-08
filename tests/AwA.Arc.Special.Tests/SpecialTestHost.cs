@@ -57,6 +57,7 @@ public sealed class SpecialTestHost : IDisposable
         };
         Root.SnapshotProvider = scaleOverride => CaptureSnapshotCore(scaleOverride);
         Root.ElementSnapshotProvider = (element, scaleOverride) => CaptureElementSnapshotCore(element, scaleOverride);
+        Root.SubtreeSnapshotProvider = (element, scaleOverride, clear, exclude) => CaptureSubtreeSnapshotCore(element, scaleOverride, clear, exclude);
         Root.Diagnostic += Diagnostics.Add;
 
         ArcTheme.Attach(Root);
@@ -150,6 +151,30 @@ public sealed class SpecialTestHost : IDisposable
         var translated = dc.Finish();
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
         target.Render(translated, new RenderOptions(clear ?? Color.White));
+        var copy = new Bitmap(px);
+        target.Bitmap.CopyTo(copy);
+        return copy;
+    }
+
+    private Bitmap? CaptureSubtreeSnapshotCore(Element element, float? scaleOverride, Color? clear, IReadOnlySet<Element>? exclude)
+    {
+        if (element is null)
+        {
+            return null;
+        }
+        var list = Pipeline.TryRecordSubtreeDisplayList(element, exclude, out var bounds);
+        if (list is null || list.IsEmpty || bounds.IsEmpty)
+        {
+            return null;
+        }
+        float effectiveScale = scaleOverride is > 0f ? scaleOverride.Value : Pipeline.Scale;
+        var px = PixelSize.FromSize(new Size(bounds.Width, bounds.Height), effectiveScale);
+        if (px.IsEmpty)
+        {
+            return null;
+        }
+        using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
+        target.Render(list, new RenderOptions(clear ?? Color.Transparent));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;
