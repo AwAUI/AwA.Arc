@@ -10,106 +10,113 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>What a voice assistant is currently doing inside <see cref="VoiceOrb"/>.</summary>
-public enum VoiceOrbState
-{
-    Idle,
-    Listening,
-    Thinking,
-    Speaking,
-}
-
-/// <summary>One conversational turn for a <see cref="VoiceOrb"/> demo script.</summary>
-public sealed record VoiceOrbScriptTurn(string User, string Assistant);
-
-/// <summary>Curated demo transcript for <see cref="VoiceOrb"/>.</summary>
-public static class VoiceOrbSamples
-{
-    private static readonly VoiceOrbScriptTurn[] s_weekendTrip =
-    [
-        new("Could you book a table for four near the harbor tonight?",
-            "Booked. A table for four at 7:45, and Priya has the details."),
-        new("What is the weather going to be like there?",
-            "Mild and clear, 18 degrees. A light jacket should do after sunset."),
-        new("Remind me to pick up the tickets before we go.",
-            "Sure. I'll remind you at six to pick up the tickets."),
-    ];
-
-    /// <summary>Three weekend-trip voice exchanges.</summary>
-    public static IReadOnlyList<VoiceOrbScriptTurn> WeekendTrip => s_weekendTrip;
-}
-
 /// <summary>
-/// Glowing multi-harmonic fluid voice assistant sphere inspired by AtomUI.Arc <c>VoiceOrb</c>:
-/// breathes gently at rest, ripples concentrically while listening, sweeps a luminous rim arc
-/// while thinking, and pulses with swirled fluid marble lobes while speaking — rendered via
-/// <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero DOM rebuilds per frame.
+/// Glowing fluid voice assistant sphere matching official Arc <c>VoiceOrb</c> 1:1:
+/// breathes gently at rest (5.027 s), swells with input level and emits dual concentric ripples while listening,
+/// draws in with a 160°/s luminous rim band and centre swirl while thinking, and grows organic 5-harmonic fluid marble
+/// lobes pulsing with output level while speaking. Muted while listening desaturates and quiets the sphere.
+/// <para>
+/// Every state change glides on 10 coupled springs (k=55, c=17, preserving velocity on interruption). The sphere body
+/// is rendered from a reused CPU domain-warped Perlin marble texture clipped to a 96-point closed Catmull-Rom cubic
+/// Bézier outline inside <see cref="DrawingSurface"/> via <see cref="DrawingSurfaceElement.InvalidatePaint"/> with
+/// zero per-frame DOM rebuilds.
+/// </para>
+/// <para>
+/// When <see cref="ShowControls"/> and <see cref="ShowTranscript"/> are both <see langword="false"/>, renders the pure
+/// frameless <c>Size × Size</c> orb (1:1 with <c>TKCode.Arc.VoiceOrb</c>) suitable for composing with
+/// <see cref="VoiceTranscript"/> and <see cref="VoiceControls"/>. By default both are <see langword="true"/> for
+/// standalone studio usage and backwards compatibility.
+/// </para>
 /// </summary>
 public sealed partial class VoiceOrb : Component
 {
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(24);
-    private static readonly SpringSpec s_shapeSpring = SpringSpec.FromPhysical(55, 17);
-    private static readonly int[] s_orders = [2, 3, 4, 5, 7];
-    private static readonly double[] s_wobble = [0.47 / 200, 0.25 / 200, 0, 0.14 / 200, 0];
-    private static readonly double[] s_lobes = [0, 0, 0.56 / 200, 0.13 / 200, 0.39 / 200];
-    private static readonly double[] s_drift = [0.35, -0.5, 0.8, -0.62, 1.1];
+    private const double PulseHold = 1.5;
+    private const double PulseDecay = 0.9;
+    private const double DefaultRingThickness = 2.2;
 
-    private static readonly double[] s_idle = [0.302, 0.0085, 0, 1, 0, 1, 0, 0, 0.04, 1];
-    private static readonly double[] s_listening = [0.31, 0.004, 0.032, 1.65, 0.48, 1.7, 1, 0, 0.14, 1];
-    private static readonly double[] s_thinking = [0.278, 0.003, 0, 2.1, 0, 1.85, 0, 1, 1, 1];
-    private static readonly double[] s_speaking = [0.312, 0.004, 0.026, 2.05, 1.05, 2.35, 0, 0, 0.65, 1];
-    private static readonly double[] s_muted = [0.295, 0.004, 0, 1.2, 0, 0.55, 0, 0, 0.08, 0.32];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly VoiceOrbState[] s_states = [VoiceOrbState.Idle, VoiceOrbState.Listening, VoiceOrbState.Thinking, VoiceOrbState.Speaking];
+    private static readonly VoiceOrbLabels s_defaultLabels = new();
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly State<VoiceOrbState> _state = new(VoiceOrbState.Idle);
     private readonly State<bool> _muted = new(false);
     private readonly State<int> _turnIndex = new(0);
 
-    private readonly double[] _val = [0.302, 0.0085, 0, 1, 0, 1, 0, 0, 0.04, 1];
-    private readonly double[] _vel = new double[10];
-    private readonly double[] _phase = [0.4, 2.1, 4.0, 1.3, 5.2];
-    private double _time;
-    private double _bandAngle = -2.3;
-    private double _ripplePhase;
-    private double _envelope;
+    private readonly VoiceOrbModel _model = new();
+    private readonly VoiceOrbTexture _texture = new();
+    private readonly double[] _radii = new double[VoiceOrbModel.Points];
+    private readonly Action<DrawingSurfacePaintContext> _drawOrb;
+
+    private Bitmap? _textureBitmap;
+    private VectorPath? _outlinePath;
+    private bool _initialized;
+    private bool _paletteDirty = true;
+    private bool _textureDirty = true;
+    private (int Side, double Flow, double Twist, double Band, double BandAngle, double Saturation) _textureInputs = (-1, 0, 0, 0, 0, 0);
+    private (Color? Tint, Color? Tint2, Color Accent, bool Dark, float Size) _paletteKey;
+    private VoiceOrbTexture.Palette _palette;
+    private Color _resolvedTint;
+    private Color _resolvedTint2;
+    private double _pulse;
+    private double _pulseAt = double.NegativeInfinity;
     private IDisposable? _timer;
+
+    /// <summary>Creates a new <see cref="VoiceOrb"/>.</summary>
+    public VoiceOrb()
+    {
+        _drawOrb = PaintOrb;
+    }
+
+    // ------------------------------------------------------------------ Public API
 
     /// <summary>Optional controlled orb state.</summary>
     public VoiceOrbState? State { get; set; }
 
-    /// <summary>Optional explicit microphone input level (0..1).</summary>
+    /// <summary>Optional explicit microphone input level (0..1); null uses <see cref="LevelSource"/> or simulated speech.</summary>
     public double? InputLevel { get; set; }
 
-    /// <summary>Optional explicit assistant speech output level (0..1).</summary>
+    /// <summary>Optional explicit assistant speech output level (0..1); null uses <see cref="PulseOutput"/>, <see cref="LevelSource"/>, or simulated speech.</summary>
     public double? OutputLevel { get; set; }
 
-    /// <summary>Optional controlled mute state.</summary>
+    /// <summary>Optional controlled mute state (applies while listening).</summary>
     public bool? IsMuted { get; set; }
 
-    /// <summary>Diameter of the orb canvas in logical pixels (default 216).</summary>
-    public float Size { get; set; } = 216f;
+    /// <summary>Diameter of the orb canvas in logical pixels (default 208; body is ~60 %, rest is halo and ripples).</summary>
+    public float Size { get; set; } = 208f;
 
     /// <summary>Primary tint color; defaults to the theme accent.</summary>
     public Color? Tint { get; set; }
 
-    /// <summary>Secondary tint color; defaults to <see cref="ArcDesignTokens.Series2"/>.</summary>
+    /// <summary>Secondary tint color for marble veins; defaults to <see cref="DeriveTint2"/> of the primary tint.</summary>
     public Color? Tint2 { get; set; }
+
+    /// <summary>Optional custom audio level source used when explicit levels are not set.</summary>
+    public IVoiceOrbLevelSource? LevelSource { get; set; }
+
+    /// <summary>Optional per-state accessible labels (English defaults when null).</summary>
+    public VoiceOrbLabels? Labels { get; set; }
+
+    /// <summary>Optional per-instance motion level override (e.g. for Reduced Motion demos).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
 
     /// <summary>Whether the ambient fluid animation runs automatically in Full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
 
-    /// <summary>Whether to render the state and mute controls beneath the orb (default true).</summary>
+    /// <summary>Whether to render the state and mute controls beneath the orb (default true for standalone mode; set false for pure orb).</summary>
     public bool ShowControls { get; set; } = true;
 
-    /// <summary>Whether to show the live caption line beneath the orb (default true).</summary>
+    /// <summary>Whether to show the live caption beneath the orb (default true for standalone mode; set false for pure orb).</summary>
     public bool ShowTranscript { get; set; } = true;
 
-    /// <summary>Accessible name for the voice orb.</summary>
-    public string Label { get; set; } = "Voice assistant";
+    /// <summary>Fixed accessible name override; when null or default in pure mode, derives from <see cref="Labels"/>.</summary>
+    public string? Label { get; set; }
 
-    /// <summary>Optional script turns shown in the transcript caption.</summary>
+    /// <summary>Optional script turns shown in the standalone transcript caption.</summary>
     public IReadOnlyList<VoiceOrbScriptTurn>? Script { get; set; }
+
+    /// <summary>Invoked when the component mounts so callers can call <see cref="PulseOutput"/>.</summary>
+    public Action<VoiceOrb>? OnReady { get; set; }
 
     /// <summary>Invoked when the orb state changes interactively.</summary>
     public Action<VoiceOrbState>? OnStateChanged { get; set; }
@@ -122,9 +129,109 @@ public sealed partial class VoiceOrb : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ------------------------------------------------------------------ Internal inspection (tests)
+
+    internal VoiceOrbModel Model => _model;
+
+    internal VoiceOrbTexture Texture => _texture;
+
+    internal bool IsLooping => _timer is not null;
+
+    internal (Color Tint, Color Tint2) ResolvedColors => (_resolvedTint, _resolvedTint2);
+
+    // ------------------------------------------------------------------ Public methods & color math
+
+    /// <summary>
+    /// Pushes one pulse of the assistant's voice (0 to 1, e.g. when a word is spoken). Drives the speaking orb
+    /// with sharp attack and linear decay for 1.5 s when <see cref="OutputLevel"/> is not set.
+    /// </summary>
+    public void PulseOutput(double strength = 0.75)
+    {
+        if (double.IsNaN(strength))
+        {
+            return;
+        }
+        _pulse = Math.Clamp(strength, 0.0, 1.0);
+        _pulseAt = _model.Time;
+    }
+
+    /// <summary>
+    /// Derives the lighter vein tint when <see cref="Tint2"/> is not set: brighter (at least 68 % OKLCH lightness),
+    /// 55 % chroma, warm hues shifted up to +40° toward orange/gold.
+    /// </summary>
+    public static Color DeriveTint2(Color tint)
+    {
+        var (l, c, h) = Oklch.FromColor(tint);
+        double warm = Math.Max(0.0, Math.Cos((h - 50.0) * Math.PI / 180.0));
+        return Oklch.ToColor(Math.Min(0.99, Math.Max(l + 0.2, 0.68)), c * 0.55, h + 40.0 * warm);
+    }
+
+    /// <summary>Resolves the primary and secondary marble tints from overrides and theme accent.</summary>
+    public static (Color Tint, Color Tint2) ResolveColors(Color? tint, Color? tint2, Color accent)
+    {
+        Color main = tint ?? accent;
+        return (main, tint2 ?? DeriveTint2(main));
+    }
+
+    /// <summary>The halo's alpha at normalized radius <paramref name="r"/> (share of size) for the idle orb.</summary>
+    internal static double HaloAlpha(double r)
+    {
+        double rr = Math.Max(r, 0.26);
+        double decay = Math.Exp(-(rr - 0.30) * Math.Log(2.0) / 0.04);
+        double t = Math.Clamp((r - 0.40) / 0.07, 0.0, 1.0);
+        double taper = 1.0 - t * t * (3.0 - 2.0 * t);
+        return Math.Min(1.0, 0.086 * decay * taper);
+    }
+
+    /// <summary>Deterministically advances the orb by <paramref name="dt"/> seconds (frame loop &amp; tests).</summary>
+    internal bool Step(double dt)
+    {
+        var state = State ?? _state.Peek();
+        bool muted = IsMuted ?? _muted.Peek();
+        _model.SetState(state, muted);
+
+        double level = 0.0;
+        bool sharp = false;
+        if (state == VoiceOrbState.Listening && !muted)
+        {
+            double? input = InputLevel;
+            level = input.HasValue && !double.IsNaN(input.Value)
+                ? input.Value
+                : (LevelSource ?? VoiceOrbSimulatedLevels.Default).ReadInput(_model.Time);
+        }
+        else if (state == VoiceOrbState.Speaking)
+        {
+            double? output = OutputLevel;
+            if (output.HasValue && !double.IsNaN(output.Value))
+            {
+                level = output.Value;
+            }
+            else if (_model.Time - _pulseAt < PulseHold)
+            {
+                level = Math.Max(0.0, _pulse - PulseDecay * (_model.Time - _pulseAt));
+                sharp = true;
+            }
+            else
+            {
+                level = (LevelSource ?? VoiceOrbSimulatedLevels.Default).ReadOutput(_model.Time);
+            }
+        }
+
+        _model.Step(dt, level, sharp);
+        UpdateFrame(invalidateSurface: true);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Lifecycle & Build
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    private float ClampedSize => Math.Clamp(float.IsFinite(Size) && Size > 0 ? Size : 208f, 32f, 512f);
+
     protected override void OnMount()
     {
-        if (AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+        OnReady?.Invoke(this);
+        if (AutoPlay && EffectiveMotionLevel == ArcMotionLevel.Full)
         {
             EnsureTimer();
         }
@@ -134,47 +241,83 @@ public sealed partial class VoiceOrb : Component
     {
         _timer?.Dispose();
         _timer = null;
+        DisposeTextureBitmap();
     }
 
     protected override Node Build()
     {
         var currentState = State ?? _state.Value;
         bool muted = IsMuted ?? _muted.Value;
-        var motion = ArcThemeManager.MotionLevel;
+        var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
+        var tokens = ArcThemeManager.Tokens;
+        float size = ClampedSize;
 
-        if (motion == ArcMotionLevel.Full && (AutoPlay || currentState != VoiceOrbState.Idle))
+        SyncPaletteKey(tokens, size);
+
+        if (!_initialized)
+        {
+            _initialized = true;
+            _model.SetState(currentState, muted);
+            _model.Snap();
+            _model.PoseStill();
+            UpdateFrame(invalidateSurface: false);
+        }
+        else
+        {
+            _model.SetState(currentState, muted);
+            if (motion != ArcMotionLevel.Full)
+            {
+                _model.Snap();
+                _model.PoseStill();
+                _timer?.Dispose();
+                _timer = null;
+                UpdateFrame(invalidateSurface: true);
+            }
+            else if (_paletteDirty)
+            {
+                UpdateFrame(invalidateSurface: true);
+            }
+        }
+
+        if (motion == ArcMotionLevel.Full && (AutoPlay || currentState != VoiceOrbState.Idle || _model.IsSettling))
         {
             EnsureTimer();
         }
-        else if (motion != ArcMotionLevel.Full)
-        {
-            var snapTargets = TargetsOf(currentState, muted);
-            Array.Copy(snapTargets, _val, _val.Length);
-            _timer?.Dispose();
-            _timer = null;
-        }
 
-        float size = Math.Clamp(Size, 96f, 360f);
+        string accessibleName = Label ?? (Labels ?? s_defaultLabels).For(currentState, muted);
 
-        var surface = new DrawingSurface(ctx =>
-        {
-            var tokens = ArcThemeManager.Tokens;
-            PaintOrb(ctx.DrawingContext, ctx.ContentBox, Tint ?? tokens.Accent, Tint2 ?? tokens.Series2, tokens.TextMuted, tokens.IsDark);
-        })
+        var surface = new DrawingSurface(_drawOrb)
         {
             Ref = _surfaceRef,
             Width = size,
             Height = size,
             Class = "block pointer-events-none",
-            Style = FormattableString.Invariant($"width:{size:0}px;height:{size:0}px;"),
+            Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;"),
         };
         surface.Attributes["data-slot"] = "arc-voice-orb-canvas";
 
+        // Pure frameless orb mode (1:1 with TKCode.Arc VoiceOrb)
+        if (!ShowControls && !ShowTranscript)
+        {
+            var pure = new Div
+            {
+                Role = Role.Image,
+                AriaLabel = accessibleName,
+                Class = "relative inline-flex items-center justify-center shrink-0 select-none",
+                Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;"),
+                Children = [surface],
+            };
+            pure.Attributes["data-state"] = currentState.ToString().ToLowerInvariant();
+            pure.Attributes["data-muted"] = (muted && currentState == VoiceOrbState.Listening) ? "true" : "false";
+            return ArcSpecialParts.Style(pure, "arc-voice-orb", null, Class, Rest);
+        }
+
+        // Standalone studio mode (backwards-compatible default for new VoiceOrb())
         var orbTrigger = new UIButton
         {
-            AriaLabel = Label,
+            AriaLabel = accessibleName,
             Class = "relative inline-flex items-center justify-center rounded-pill outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer transition-transform active:scale-95",
-            Style = FormattableString.Invariant($"width:{size:0}px;height:{size:0}px;"),
+            Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;"),
             OnClick = _ => CycleState(currentState),
             Children = [surface],
         };
@@ -192,26 +335,35 @@ public sealed partial class VoiceOrb : Component
                 VoiceOrbState.Listening => muted ? "Microphone muted" : turn.User,
                 VoiceOrbState.Thinking => "Thinking through options...",
                 VoiceOrbState.Speaking => turn.Assistant,
-                _ => "Tap the orb to start a voice session.",
+                _ => VoiceOrbSamples.WeekendTrip.Intro,
             };
-            string captionClass = currentState switch
+            VoiceTranscriptSpeaker speaker = currentState switch
             {
-                VoiceOrbState.Speaking => "text-sm font-medium text-foreground text-center max-w-[280px]",
-                VoiceOrbState.Listening => "text-sm text-secondary text-center max-w-[280px]",
-                _ => "text-xs text-muted text-center max-w-[280px]",
+                VoiceOrbState.Speaking => VoiceTranscriptSpeaker.Assistant,
+                VoiceOrbState.Listening => muted ? VoiceTranscriptSpeaker.System : VoiceTranscriptSpeaker.User,
+                _ => VoiceTranscriptSpeaker.System,
             };
-            var transcript = new Div
+            var transcript = new VoiceTranscript
             {
-                Class = "min-h-[40px] flex items-center justify-center px-2",
-                Children = [new UIText(caption) { Class = captionClass }],
+                Text = caption,
+                Turn = _turnIndex.Value * 4 + (int)currentState,
+                Speaker = speaker,
+                IsComplete = true,
+                MotionLevelOverride = MotionLevelOverride,
+                Class = "w-[320px]",
             };
-            transcript.Attributes["data-slot"] = "arc-voice-orb-transcript";
-            children.Add(transcript);
+            var transcriptWrap = new Div
+            {
+                Class = "flex w-full items-center justify-center px-2",
+                Children = [transcript],
+            };
+            transcriptWrap.Attributes["data-slot"] = "arc-voice-orb-transcript";
+            children.Add(transcriptWrap);
         }
 
         if (ShowControls)
         {
-            var stateButtons = new NodeList();
+            var stateButtons = new NodeList(s_states.Length);
             for (int i = 0; i < s_states.Length; i++)
             {
                 var st = s_states[i];
@@ -220,8 +372,8 @@ public sealed partial class VoiceOrb : Component
                 {
                     Key = st.ToString(),
                     Class = ArcSpecialParts.Cn(
-                        "inline-flex h-7 items-center rounded-pill px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
-                        active ? "bg-foreground text-background" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
+                        "inline-flex h-8 items-center rounded-pill px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
+                        active ? "bg-foreground text-background shadow-resting" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
                     OnClick = _ => SelectState(st),
                     Children = [new UIText(StateLabel(st))],
                 };
@@ -234,10 +386,10 @@ public sealed partial class VoiceOrb : Component
             {
                 AriaLabel = muted ? "Unmute microphone" : "Mute microphone",
                 Class = ArcSpecialParts.Cn(
-                    "inline-flex size-7 items-center justify-center rounded-pill border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
+                    "inline-flex size-8 items-center justify-center rounded-pill transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
                     muted
-                        ? "border-danger bg-danger-subtle text-danger"
-                        : "border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
+                        ? "bg-foreground text-surface"
+                        : "bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
                 OnClick = _ =>
                 {
                     bool next = !muted;
@@ -245,14 +397,15 @@ public sealed partial class VoiceOrb : Component
                     EnsureTimer();
                     OnMuteChanged?.Invoke(next);
                 },
-                Children = [ArcSpecialParts.Glyph(ArcIcons.Mic, "size-3.5 pointer-events-none")],
+                Children = [ArcSpecialParts.Glyph(muted ? VoiceControlsIcons.MicOff : ArcIcons.Mic, "size-4 pointer-events-none")],
             };
             muteBtn.Attributes["type"] = "button";
+            muteBtn.Attributes["aria-pressed"] = muted ? "true" : "false";
             muteBtn.Attributes["data-slot"] = "arc-voice-orb-mute";
 
             children.Add(new Div
             {
-                Class = "flex flex-wrap items-center justify-center gap-1.5 rounded-pill border border-border bg-surface p-1 shadow-resting",
+                Class = "flex flex-wrap items-center justify-center gap-1 rounded-pill border border-border bg-surface p-1 shadow-resting",
                 Children = [.. stateButtons, muteBtn],
             });
         }
@@ -260,16 +413,20 @@ public sealed partial class VoiceOrb : Component
         var root = new Div
         {
             Role = Role.Region,
-            AriaLabel = Label,
+            AriaLabel = accessibleName,
             Children = children,
         };
+        root.Attributes["data-state"] = currentState.ToString().ToLowerInvariant();
+        root.Attributes["data-muted"] = (muted && currentState == VoiceOrbState.Listening) ? "true" : "false";
         return ArcSpecialParts.Style(
             root,
             "arc-voice-orb",
-            "inline-flex flex-col items-center gap-3 rounded-surface border border-border bg-surface-raised p-5 text-foreground shadow-raised",
+            "inline-flex flex-col items-center gap-3.5 rounded-surface border border-border bg-surface-raised p-6 text-foreground shadow-raised",
             Class,
             Rest);
     }
+
+    // ------------------------------------------------------------------ Frame loop & CPU marble texture
 
     private void CycleState(VoiceOrbState current)
     {
@@ -290,223 +447,246 @@ public sealed partial class VoiceOrb : Component
     private void SelectState(VoiceOrbState next)
     {
         _state.Value = next;
+        _model.SetState(next, IsMuted ?? _muted.Peek());
         EnsureTimer();
         OnStateChanged?.Invoke(next);
     }
 
     private void EnsureTimer()
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
+        if (_timer is not null || Root?.Clock is null)
+        {
+            return;
+        }
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            return;
+        }
         _timer = Root.Clock.Schedule(s_frameInterval, StepFrame);
     }
 
     private void StepFrame()
     {
         _timer = null;
-        if (!IsMounted || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
-
-        double dt = s_frameInterval.TotalSeconds;
-        _time += dt;
+        if (!IsMounted || EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            return;
+        }
+        Step(s_frameInterval.TotalSeconds);
         var st = State ?? _state.Peek();
-        bool muted = IsMuted ?? _muted.Peek();
-        double[] target = TargetsOf(st, muted);
-
-        bool springsMoving = false;
-        for (int i = 0; i < _val.Length; i++)
+        bool keepRunning = AutoPlay || st != VoiceOrbState.Idle || _model.IsSettling || _model.Envelope > 0.005;
+        if (keepRunning)
         {
-            if (ArcSpecialParts.StepSpring(ref _val[i], ref _vel[i], target[i], dt, in s_shapeSpring))
-            {
-                springsMoving = true;
-            }
+            EnsureTimer();
         }
-
-        double rawLevel = st switch
-        {
-            VoiceOrbState.Listening when !muted => InputLevel ?? SimulatedLevel(_time, 1.0),
-            VoiceOrbState.Speaking => OutputLevel ?? SimulatedLevel(_time, 1.35),
-            _ => 0.0,
-        };
-        double rate = rawLevel > _envelope ? 14.0 : 5.5;
-        _envelope += (rawLevel - _envelope) * Math.Min(1.0, dt * rate);
-
-        for (int i = 0; i < _phase.Length; i++)
-        {
-            _phase[i] += s_drift[i] * dt * (1.0 + _val[8] * 1.45);
-        }
-        _bandAngle += (165.0 * Math.PI / 180.0) * dt;
-        _ripplePhase = (_ripplePhase + dt * (0.48 + _envelope * 0.78)) % 1.0;
-
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-
-        bool keepRunning = AutoPlay || st != VoiceOrbState.Idle || springsMoving || _envelope > 0.01;
-        if (keepRunning) EnsureTimer();
     }
 
-    private void PaintOrb(DrawingContext dc, Rect rect, Color tint1, Color tint2, Color neutral, bool dark)
+    private void SyncPaletteKey(ArcDesignTokens tokens, float size)
     {
+        var key = (Tint, Tint2, tokens.Accent, tokens.IsDark, size);
+        if (key != _paletteKey)
+        {
+            _paletteKey = key;
+            _paletteDirty = true;
+        }
+    }
+
+    private void RebuildPalette(ArcDesignTokens tokens)
+    {
+        _paletteDirty = false;
+        bool dark = tokens.IsDark;
+        var (tint, tint2) = ResolveColors(Tint, Tint2, tokens.Accent);
+        _resolvedTint = tint;
+        _resolvedTint2 = tint2;
+
+        var (l, c, h) = Oklch.FromColor(tint);
+        double warm = Math.Max(0.0, Math.Cos((h - 50.0) * Math.PI / 180.0));
+        Color body = Oklch.ToColor(Math.Max(0.0, l * 0.92), c, h + 18.0 * (1.0 - warm) * Math.Min(1.0, c / 0.05));
+        Color band = Oklch.MixOklab(tint2, Color.White, 0.6);
+        _palette = new VoiceOrbTexture.Palette(
+            body,
+            tint2,
+            band,
+            dark ? Color.White : Oklch.MixOklab(tint2, Color.White, 0.4),
+            dark ? 0.10 : 0.18,
+            dark ? 0.06 : 0.12,
+            dark ? 0.45 : 0.08);
+    }
+
+    private void UpdateFrame(bool invalidateSurface)
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        float size = ClampedSize;
+        SyncPaletteKey(tokens, size);
+
+        _model.Outline(size, _radii);
+        _outlinePath = BuildCatmullRomOutline(_radii);
+
+        bool paletteChanged = _paletteDirty;
+        if (paletteChanged)
+        {
+            RebuildPalette(tokens);
+        }
+
+        int side = VoiceOrbTexture.SideFor(size);
+        _texture.Ensure(side);
+        var inputs = (side, _model.Flow, _model.Twist, _model.BandStrength, _model.BandAngle, _model.SaturationFactor);
+        if (paletteChanged || inputs != _textureInputs)
+        {
+            _textureInputs = inputs;
+            _texture.Render(_model, in _palette);
+            _textureDirty = true;
+        }
+
+        if (invalidateSurface)
+        {
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+    }
+
+    private void UploadTexture()
+    {
+        if (!_textureDirty || _texture.Side == 0)
+        {
+            return;
+        }
+        _textureDirty = false;
+        int side = _texture.Side;
+        if (_textureBitmap is null || _textureBitmap.Width != side || _textureBitmap.Height != side)
+        {
+            DisposeTextureBitmap();
+            _textureBitmap = new Bitmap(new PixelSize(side, side), PixelFormat.Bgra8888);
+        }
+        _texture.CopyToBitmap(_textureBitmap);
+    }
+
+    private void DisposeTextureBitmap()
+    {
+        _textureBitmap?.Dispose();
+        _textureBitmap = null;
+        _textureDirty = true;
+    }
+
+    // ------------------------------------------------------------------ DrawingContext Render (1:1 TKCode.Arc)
+
+    private void PaintOrb(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
         float size = MathF.Min(rect.Width, rect.Height);
-        if (size <= 4f) return;
+        if (size <= 4f)
+        {
+            return;
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        SyncPaletteKey(tokens, size);
+        if (_paletteDirty || _outlinePath is null || _texture.Side == 0)
+        {
+            UpdateFrame(invalidateSurface: false);
+        }
+        UploadTexture();
+
         float cx = rect.Center.X;
         float cy = rect.Center.Y;
-
-        float sat = (float)Math.Clamp(_val[9], 0.1, 1.0);
-        Color c1 = ArcSpecialParts.LerpColor(neutral, tint1, sat);
-        Color c2 = ArcSpecialParts.LerpColor(neutral, tint2, sat);
-        Color cLight = ArcSpecialParts.LerpColor(c1, new Color(1f, 1f, 1f, 1f), 0.56f);
-        Color cDeep = ArcSpecialParts.LerpColor(c2, new Color(0.03f, 0.05f, 0.12f, 1f), 0.52f);
-
-        double breath = Math.Sin(_time * (2.0 * Math.PI / 5.027)) * _val[1];
-        float baseR = (float)((_val[0] + breath + _val[2] * _envelope) * size);
-
-        // 1. Multi-layer atmospheric bloom halo
-        float haloR = size * 0.49f;
-        float haloAlpha = (float)Math.Clamp(0.16 * _val[5] + 0.14 * _envelope, 0.06, 0.48);
-        var haloBrush = new RadialGradientBrush(
-            new Point(cx, cy),
-            haloR,
-            [
-                new GradientStop(0.22f, ArcSpecialParts.WithAlpha(c1, haloAlpha)),
-                new GradientStop(0.58f, ArcSpecialParts.WithAlpha(c2, haloAlpha * 0.55f)),
-                new GradientStop(1.00f, ArcSpecialParts.WithAlpha(c2, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, cx, cy, haloR, new Paint(haloBrush));
-
-        // 2. Concentric listening acoustic wave ripples
-        if (_val[6] > 0.04)
-        {
-            for (int r = 0; r < 3; r++)
-            {
-                double u = (_ripplePhase + r / 3.0) % 1.0;
-                float rr = baseR * 0.96f + (float)(u * (size * 0.47f - baseR * 0.96f));
-                float a = (float)(Math.Sin(u * Math.PI) * 0.52 * _val[6] * (0.45 + 0.65 * _envelope));
-                ArcSpecialParts.StrokeCircle(dc, cx, cy, rr, ArcSpecialParts.WithAlpha(r % 2 == 0 ? c1 : c2, a), new Stroke(1.8f * (1f - (float)u * 0.5f)));
-            }
-        }
-
-        // 3. Organic 5-harmonic silhouette path
-        const int points = 84;
-        var pb = new PathBuilder();
-        for (int i = 0; i <= points; i++)
-        {
-            double theta = i / (double)points * Math.PI * 2.0;
-            double dr = 0.0;
-            for (int h = 0; h < s_orders.Length; h++)
-            {
-                double amp = (s_wobble[h] * _val[3] + s_lobes[h] * _val[4] * (0.55 + 0.95 * _envelope)) * size * 4.1;
-                dr += amp * Math.Sin(s_orders[h] * theta + _phase[h]);
-            }
-            float rad = MathF.Max(10f, baseR + (float)dr);
-            float px = cx + (float)Math.Cos(theta) * rad;
-            float py = cy + (float)Math.Sin(theta) * rad;
-            if (i == 0) pb.MoveTo(px, py);
-            else pb.LineTo(px, py);
-        }
-        pb.Close();
-        var orbPath = pb.ToPath();
-
         dc.Save();
-        dc.ClipPath(orbPath);
+        dc.Translate(cx, cy);
 
-        // 4. Deep sphere base coat with limb shading
-        float fx = cx + MathF.Cos((float)_time * 0.85f) * baseR * 0.24f;
-        float fy = cy + MathF.Sin((float)_time * 1.05f) * baseR * 0.24f;
-        var baseBody = new RadialGradientBrush(
-            new Point(cx, cy),
-            baseR * 1.12f,
-            new Point(fx, fy),
-            baseR * 0.14f,
-            [
-                new GradientStop(0.00f, cLight),
-                new GradientStop(0.45f, c1),
-                new GradientStop(0.84f, c2),
-                new GradientStop(1.00f, cDeep),
-            ]);
-        dc.FillPath(orbPath, new Paint(baseBody));
-
-        // 5. Swirled internal fluid marble ribbons (domain-warped orbiting luminous clouds)
-        float swirlSpeed = (float)(1.0 + _val[8] * 1.6);
-        for (int lobe = 0; lobe < 3; lobe++)
+        // 1. 25-stop exponential atmospheric halo (halves every 0.04*size, fades to 0 by 0.47*size)
+        float haloR = (float)(VoiceOrbModel.HaloExtent * size);
+        double haloScale = Math.Clamp(_model.HaloStrength, 0.0, 3.0) / 3.0;
+        if (haloScale > 0.002)
         {
-            float ang = (float)(_time * (0.72 + lobe * 0.28) * (lobe % 2 == 0 ? 1 : -1) * swirlSpeed + lobe * 2.09);
-            float orbit = baseR * (0.34f + 0.12f * MathF.Sin((float)_time * 1.3f + lobe));
-            float lx = cx + MathF.Cos(ang) * orbit;
-            float ly = cy + MathF.Sin(ang) * orbit;
-            float lr = baseR * (0.62f + 0.14f * (float)_envelope);
-            Color lobeCol = lobe == 0 ? cLight : lobe == 1 ? c1 : c2;
-            var lobeGrad = new RadialGradientBrush(
-                new Point(lx, ly),
-                lr,
-                [
-                    new GradientStop(0.0f, ArcSpecialParts.WithAlpha(lobeCol, lobe == 0 ? 0.65f : 0.52f)),
-                    new GradientStop(0.6f, ArcSpecialParts.WithAlpha(lobeCol, 0.18f)),
-                    new GradientStop(1.0f, ArcSpecialParts.WithAlpha(lobeCol, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, lx, ly, lr, new Paint(lobeGrad, BlendMode.Screen));
+            var stops = new GradientStop[25];
+            for (int i = 0; i <= 24; i++)
+            {
+                double r = 0.23 + i * 0.01;
+                double baseAlpha = Math.Min(1.0, 3.0 * HaloAlpha(r));
+                float offset = (float)Math.Clamp(r / VoiceOrbModel.HaloExtent, 0.0, 1.0);
+                stops[i] = new GradientStop(offset, Oklch.WithAlpha(_resolvedTint, baseAlpha * haloScale));
+            }
+            var haloBrush = new RadialGradientBrush(Point.Zero, haloR, stops);
+            dc.FillEllipse(new Rect(-haloR, -haloR, haloR * 2f, haloR * 2f), new Paint(haloBrush));
         }
 
-        // 6. Luminous Fresnel inner rim glow (3D sphere edge bounce)
-        var fresnel = new RadialGradientBrush(
-            new Point(cx, cy),
-            baseR * 1.04f,
-            [
-                new GradientStop(0.00f, new Color(1f, 1f, 1f, 0f)),
-                new GradientStop(0.74f, new Color(1f, 1f, 1f, 0f)),
-                new GradientStop(0.92f, ArcSpecialParts.WithAlpha(cLight, dark ? 0.52f : 0.64f)),
-                new GradientStop(1.00f, new Color(1f, 1f, 1f, 0.18f)),
-            ]);
-        dc.FillPath(orbPath, new Paint(fresnel, BlendMode.Screen));
-
-        // 7. Upper-left soft optical specular spot
-        var sheen = new RadialGradientBrush(
-            new Point(cx - baseR * 0.34f, cy - baseR * 0.36f),
-            baseR * 0.48f,
-            [
-                new GradientStop(0.0f, new Color(1f, 1f, 1f, dark ? 0.56f : 0.72f)),
-                new GradientStop(0.5f, new Color(1f, 1f, 1f, 0.18f)),
-                new GradientStop(1.0f, new Color(1f, 1f, 1f, 0f)),
-            ]);
-        dc.FillPath(orbPath, new Paint(sheen, BlendMode.Screen));
-
-        // 8. Thinking rotating luminous rim arc (inside + outside glow)
-        if (_val[7] > 0.04)
+        // 2. Dual concentric listening acoustic ripple rings (soft outer stroke + crisp inner stroke)
+        double mean = _model.MeanRadius(size);
+        double strokeScale = size / 200.0;
+        float ringWidth = (float)(DefaultRingThickness * strokeScale);
+        float softWidth = (float)(DefaultRingThickness * 2.8 * strokeScale);
+        for (int ring = 0; ring < 2; ring++)
         {
-            float bw = (float)_val[7];
-            var innerArc = ArcSpecialParts.BuildArcPath(cx, cy, baseR * 0.88f, _bandAngle, Math.PI * 0.72, 36);
-            dc.StrokePath(
-                innerArc,
-                new Paint(new Color(1f, 1f, 1f, 0.88f * bw), BlendMode.Plus),
-                new Stroke(4.5f, StrokeCap.Round));
+            var (offset, alpha) = _model.RippleRing(ring, size);
+            if (alpha <= 0.004)
+            {
+                continue;
+            }
+            float rr = (float)(mean + offset);
+            var ringRect = new Rect(-rr, -rr, rr * 2f, rr * 2f);
+            var ringPath = VectorPath.FromEllipse(ringRect);
+            float pad = softWidth + 2f;
+            dc.PushLayer(new LayerOptions((float)alpha, BlendMode.SrcOver, new Rect(-rr - pad, -rr - pad, (rr + pad) * 2f, (rr + pad) * 2f)));
+            dc.StrokePath(ringPath, Oklch.WithAlpha(_resolvedTint, 0.30), new Stroke(softWidth));
+            dc.StrokePath(ringPath, _resolvedTint, new Stroke(ringWidth));
+            dc.PopLayer();
+        }
+
+        // 3. Domain-warped CPU fluid marble texture clipped to the 96-point Catmull-Rom organic outline
+        if (_textureBitmap is not null && _outlinePath is not null)
+        {
+            float extent = (float)(VoiceOrbTexture.Extent * mean);
+            dc.Save();
+            dc.ClipPath(_outlinePath, antiAlias: true);
+            dc.DrawImage(_textureBitmap, new Rect(-extent, -extent, extent * 2f, extent * 2f), ImageSampling.Linear, 1f);
+            dc.Restore();
+        }
+
+        // 4. Thinking band luminous outer rim spill
+        double band = _model.BandStrength;
+        if (band > 0.01)
+        {
+            double angle = _model.BandAngle;
+            float gx = (float)(Math.Cos(angle) * mean * 0.93);
+            float gy = (float)(Math.Sin(angle) * mean * 0.93);
+            float gr = (float)(mean * 0.42);
+            double glowOpacity = 0.5 * Math.Min(1.0, band);
+            var glowBrush = new RadialGradientBrush(
+                new Point(gx, gy),
+                gr,
+                [
+                    new GradientStop(0.00f, Oklch.WithAlpha(_palette.Band, 0.85 * glowOpacity)),
+                    new GradientStop(0.45f, Oklch.WithAlpha(_palette.Band, 0.35 * glowOpacity)),
+                    new GradientStop(1.00f, Oklch.WithAlpha(_palette.Band, 0.0)),
+                ]);
+            dc.FillEllipse(new Rect(gx - gr, gy - gr, gr * 2f, gr * 2f), new Paint(glowBrush));
         }
 
         dc.Restore();
-
-        // Crisp thinking outer halo arc
-        if (_val[7] > 0.04)
-        {
-            float bw = (float)_val[7];
-            var outerArc = ArcSpecialParts.BuildArcPath(cx, cy, baseR + 4.5f, _bandAngle, Math.PI * 0.68, 36);
-            dc.StrokePath(
-                outerArc,
-                new Paint(ArcSpecialParts.WithAlpha(cLight, 0.72f * bw), BlendMode.Plus),
-                new Stroke(2.6f, StrokeCap.Round));
-        }
     }
 
-    private static double[] TargetsOf(VoiceOrbState state, bool muted) => state switch
+    private static VectorPath BuildCatmullRomOutline(double[] radii)
     {
-        VoiceOrbState.Listening => muted ? s_muted : s_listening,
-        VoiceOrbState.Thinking => s_thinking,
-        VoiceOrbState.Speaking => s_speaking,
-        _ => s_idle,
-    };
-
-    private static double SimulatedLevel(double t, double speed)
-    {
-        double a = 0.5 + 0.5 * Math.Sin(t * 4.2 * speed);
-        double b = 0.5 + 0.5 * Math.Sin(t * 7.9 * speed + 1.3);
-        double gate = Math.Sin(t * 1.4 * speed) > -0.35 ? 1.0 : 0.15;
-        return Math.Clamp((0.25 + 0.55 * a * b) * gate, 0.05, 0.95);
+        int n = radii.Length;
+        Span<Point> points = stackalloc Point[VoiceOrbModel.Points];
+        for (int i = 0; i < n; i++)
+        {
+            double theta = 2.0 * Math.PI * i / n;
+            points[i] = new Point((float)(Math.Cos(theta) * radii[i]), (float)(Math.Sin(theta) * radii[i]));
+        }
+        var pb = new PathBuilder();
+        pb.MoveTo(points[0]);
+        for (int i = 0; i < n; i++)
+        {
+            var p0 = points[(i - 1 + n) % n];
+            var p1 = points[i];
+            var p2 = points[(i + 1) % n];
+            var p3 = points[(i + 2) % n];
+            var c1 = new Point(p1.X + (p2.X - p0.X) / 6f, p1.Y + (p2.Y - p0.Y) / 6f);
+            var c2 = new Point(p2.X - (p3.X - p1.X) / 6f, p2.Y - (p3.Y - p1.Y) / 6f);
+            pb.CubicTo(c1, c2, p2);
+        }
+        pb.Close();
+        return pb.ToPath();
     }
 
     private static string StateLabel(VoiceOrbState state) => state switch
