@@ -1,0 +1,709 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Tailwind;
+using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc.Pdf;
+
+public enum PdfSidebarTab
+{
+    Thumbnails,
+    Outline,
+}
+
+/// <summary>
+/// Full-featured PDF viewer component for AwAUI supporting page rendering, thumbnails sidebar,
+/// outline/TOC navigation, NFKC/whole-word full-document search with highlights, text selection,
+/// internal &amp; safe-scheme external links (<see cref="PdfLinkPolicy"/>), zoom/rotation, and password prompt state.
+/// </summary>
+public sealed partial class PdfViewer : Component
+{
+    private readonly State<int> _revision = new(0);
+    private readonly State<int> _currentPage = new(0);
+    private readonly State<double> _zoom = new(1.0);
+    private readonly State<int> _rotation = new(0);
+    private readonly State<bool> _sidebarOpen = new(true);
+    private readonly State<PdfSidebarTab> _sidebarTab = new(PdfSidebarTab.Thumbnails);
+    private readonly State<bool> _searchOpen = new(false);
+    private readonly State<string> _searchQuery = new(string.Empty);
+    private readonly State<int> _activeMatchIndex = new(-1);
+    private readonly State<string> _passwordInput = new(string.Empty);
+    private readonly Ref<Element> _canvasRef = new();
+
+    private PdfDocument? _lastDocument;
+    private PdfPageImage? _renderedPage;
+    private int _renderedPageIndex = -1;
+    private int _renderedWidth;
+    private int _renderedHeight;
+    private readonly Dictionary<int, PdfPageImage> _thumbnails = new();
+    private IReadOnlyList<PdfOutlineItem> _outline = [];
+    private PdfPageText? _currentPageText;
+    private IReadOnlyList<PdfLink> _currentLinks = [];
+    private IReadOnlyList<PdfSearchMatch> _matches = [];
+    private int _selAnchor = -1;
+    private int _selCaret = -1;
+    private bool _selecting;
+
+    public PdfDocument? Document { get; set; }
+    public PdfSource? Source { get; set; }
+    public PdfErrorKind? ErrorKind { get; set; }
+    public string? ErrorMessage { get; set; }
+    public bool ShowToolbar { get; set; } = true;
+    public bool ShowSidebar { get; set; } = true;
+    public float Width { get; set; } = 920f;
+    public float Height { get; set; } = 640f;
+    public Action<int>? OnPageChanged { get; set; }
+    public Action<Uri>? OnExternalLinkClick { get; set; }
+    public Action<string>? OnPasswordSubmit { get; set; }
+    public Action<string>? OnSelectionChanged { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    public int CurrentPageIndex => _currentPage.Peek();
+    public double CurrentZoom => _zoom.Peek();
+    public int RotationDegrees => _rotation.Peek();
+    public IReadOnlyList<PdfOutlineItem> Outline => _outline;
+    public IReadOnlyList<PdfSearchMatch> SearchMatches => _matches;
+    public int ActiveMatchIndex => _activeMatchIndex.Peek();
+
+    public string SelectedText
+    {
+        get
+        {
+            if (_currentPageText is null || _selAnchor < 0 || _selCaret < 0 || _selAnchor == _selCaret) return string.Empty;
+            int s = Math.Min(_selAnchor, _selCaret);
+            int e = Math.Max(_selAnchor, _selCaret);
+            return _currentPageText.Text[s..Math.Min(e, _currentPageText.Text.Length)];
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        DisposeImages();
+    }
+
+    public void GoToPage(int pageIndex)
+    {
+        if (Document is null || Document.PageCount <= 0) return;
+        int clamped = Math.Clamp(pageIndex, 0, Document.PageCount - 1);
+        if (clamped != _currentPage.Peek())
+        {
+            _selAnchor = _selCaret = -1;
+            _currentPage.Value = clamped;
+            OnPageChanged?.Invoke(clamped);
+            SyncCurrentPageData(Document, clamped);
+        }
+    }
+
+    public void SetZoom(double zoom)
+    {
+        _zoom.Value = Math.Clamp(zoom, 0.25, 4.0);
+    }
+
+    public void RotateClockwise()
+    {
+        _rotation.Value = (_rotation.Peek() + 90) % 360;
+    }
+
+    public void SelectRange(int startChar, int endChar)
+    {
+        if (_currentPageText is null) return;
+        _selAnchor = Math.Clamp(startChar, 0, _currentPageText.Text.Length);
+        _selCaret = Math.Clamp(endChar, 0, _currentPageText.Text.Length);
+        OnSelectionChanged?.Invoke(SelectedText);
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    public async Task<IReadOnlyList<PdfSearchMatch>> SearchAsync(
+        string query,
+        PdfSearchOptions options = default,
+        CancellationToken cancellationToken = default)
+    {
+        _searchQuery.Value = query ?? string.Empty;
+        if (Document is null || string.IsNullOrWhiteSpace(query))
+        {
+            _matches = [];
+            _activeMatchIndex.Value = -1;
+            _revision.Value = _revision.Peek() + 1;
+            return _matches;
+        }
+
+        var cache = new PdfPageTextCache(Document);
+        var searcher = new PdfSearcher(cache, Document.PageCount);
+        _matches = await searcher.SearchAllAsync(query, options, cancellationToken).ConfigureAwait(false);
+        _activeMatchIndex.Value = _matches.Count > 0 ? 0 : -1;
+        if (_matches.Count > 0)
+        {
+            GoToPage(_matches[0].PageIndex);
+        }
+        _revision.Value = _revision.Peek() + 1;
+        return _matches;
+    }
+
+    public void NextMatch()
+    {
+        if (_matches.Count == 0) return;
+        int next = (_activeMatchIndex.Peek() + 1) % _matches.Count;
+        _activeMatchIndex.Value = next;
+        GoToPage(_matches[next].PageIndex);
+    }
+
+    public void PreviousMatch()
+    {
+        if (_matches.Count == 0) return;
+        int prev = (_activeMatchIndex.Peek() - 1 + _matches.Count) % _matches.Count;
+        _activeMatchIndex.Value = prev;
+        GoToPage(_matches[prev].PageIndex);
+    }
+
+    public bool ActivateLink(PdfLink link)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        if (link.Destination is { } dest)
+        {
+            GoToPage(dest.PageIndex);
+            return true;
+        }
+        if (link.Uri is { } uri && PdfLinkPolicy.IsAllowed(uri))
+        {
+            OnExternalLinkClick?.Invoke(uri);
+            return true;
+        }
+        return false;
+    }
+
+    private void SyncDocument(PdfDocument? doc)
+    {
+        if (ReferenceEquals(_lastDocument, doc)) return;
+        DisposeImages();
+        _lastDocument = doc;
+        _outline = [];
+        _currentPageText = null;
+        _currentLinks = [];
+        _matches = [];
+        _selAnchor = _selCaret = -1;
+
+        if (doc is null) return;
+
+        var outlineTask = doc.GetOutlineAsync(CancellationToken.None);
+        if (outlineTask.IsCompletedSuccessfully) _outline = outlineTask.Result;
+        SyncCurrentPageData(doc, Math.Clamp(_currentPage.Peek(), 0, Math.Max(0, doc.PageCount - 1)));
+    }
+
+    private void SyncCurrentPageData(PdfDocument doc, int pageIndex)
+    {
+        if (doc.PageCount <= 0) return;
+        var textTask = doc.GetPageTextAsync(pageIndex, CancellationToken.None);
+        if (textTask.IsCompletedSuccessfully) _currentPageText = textTask.Result;
+        var linksTask = doc.GetLinksAsync(pageIndex, CancellationToken.None);
+        if (linksTask.IsCompletedSuccessfully) _currentLinks = linksTask.Result;
+    }
+
+    private PdfPageImage? EnsurePageBitmap(PdfDocument doc, int pageIndex, int pixelW, int pixelH, int rotation)
+    {
+        if (_renderedPage is not null &&
+            _renderedPageIndex == pageIndex &&
+            _renderedWidth == pixelW &&
+            _renderedHeight == pixelH)
+        {
+            return _renderedPage;
+        }
+
+        _renderedPage?.Dispose();
+        _renderedPage = null;
+        var vt = doc.RenderAsync(new PdfPageRenderRequest(pageIndex, pixelW, pixelH, rotation, false), CancellationToken.None);
+        if (vt.IsCompletedSuccessfully)
+        {
+            _renderedPage = vt.Result;
+            _renderedPageIndex = pageIndex;
+            _renderedWidth = pixelW;
+            _renderedHeight = pixelH;
+        }
+        return _renderedPage;
+    }
+
+    private PdfPageImage? EnsureThumbnail(PdfDocument doc, int pageIndex)
+    {
+        if (_thumbnails.TryGetValue(pageIndex, out var cached)) return cached;
+        var vt = doc.RenderAsync(new PdfPageRenderRequest(pageIndex, 72, 92, 0, true), CancellationToken.None);
+        if (vt.IsCompletedSuccessfully && vt.Result is { } img)
+        {
+            _thumbnails[pageIndex] = img;
+            return img;
+        }
+        return null;
+    }
+
+    private void DisposeImages()
+    {
+        _renderedPage?.Dispose();
+        _renderedPage = null;
+        _renderedPageIndex = -1;
+        foreach (var img in _thumbnails.Values) img.Dispose();
+        _thumbnails.Clear();
+    }
+
+    protected override Node Build()
+    {
+        _ = _revision.Value;
+        var doc = Document;
+        SyncDocument(doc);
+
+        int pageIdx = doc is not null && doc.PageCount > 0 ? Math.Clamp(_currentPage.Value, 0, doc.PageCount - 1) : 0;
+        if (doc is not null && _currentPageText is null) SyncCurrentPageData(doc, pageIdx);
+        double zoom = _zoom.Value;
+        int rotation = _rotation.Value;
+        bool sidebarOpen = ShowSidebar && _sidebarOpen.Value;
+        var sidebarTab = _sidebarTab.Value;
+        bool searchOpen = _searchOpen.Value;
+        float totalW = Math.Clamp(Width, 320f, 2400f);
+        float totalH = Math.Clamp(Height, 240f, 1600f);
+
+        var rows = new NodeList(3);
+
+        if (ShowToolbar)
+        {
+            rows.Add(BuildToolbar(doc, pageIdx, zoom, sidebarOpen, searchOpen));
+        }
+
+        if (searchOpen)
+        {
+            rows.Add(BuildSearchBar());
+        }
+
+        Node body;
+        if (ErrorKind == PdfErrorKind.PasswordRequired)
+        {
+            body = BuildPasswordPrompt();
+        }
+        else if (ErrorKind is { } err)
+        {
+            body = BuildErrorState(err, ErrorMessage);
+        }
+        else if (doc is null)
+        {
+            body = BuildEmptyState();
+        }
+        else
+        {
+            float sideW = sidebarOpen ? 200f : 0f;
+            float stageW = MathF.Max(220f, totalW - sideW);
+            float stageH = MathF.Max(180f, totalH - (ShowToolbar ? 44f : 0f) - (searchOpen ? 40f : 0f));
+
+            var bodyChildren = new NodeList(2);
+            if (sidebarOpen)
+            {
+                bodyChildren.Add(BuildSidebar(doc, pageIdx, sidebarTab, sideW, stageH));
+            }
+            bodyChildren.Add(BuildStage(doc, pageIdx, zoom, rotation, stageW, stageH));
+
+            body = new Div
+            {
+                Class = "flex flex-1 min-h-0 overflow-hidden",
+                Style = string.Format(CultureInfo.InvariantCulture, "height: {0:0.##}px;", stageH),
+                Children = bodyChildren,
+            };
+        }
+
+        rows.Add(body);
+
+        var root = new Div
+        {
+            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px;", totalW),
+            Children = rows,
+        };
+        root.Attributes["data-slot"] = "arc-pdf-viewer";
+        root.Attributes["data-page"] = (pageIdx + 1).ToString(CultureInfo.InvariantCulture);
+        if (doc is not null)
+        {
+            root.Attributes["data-page-count"] = doc.PageCount.ToString(CultureInfo.InvariantCulture);
+        }
+        if (Rest is { Count: > 0 }) root.MergeAttributes(Rest);
+        root.Class = TailwindMerge.Cn("flex flex-col overflow-hidden rounded-panel border border-border bg-surface text-foreground shadow-resting", root.Class.Text, Class);
+        return root;
+    }
+
+    private Node BuildToolbar(PdfDocument? doc, int pageIdx, double zoom, bool sidebarOpen, bool searchOpen)
+    {
+        int count = doc?.PageCount ?? 0;
+        string title = doc?.Info.Title ?? Source?.DisplayName ?? "PDF Viewer";
+        string pageText = count > 0 ? $"{doc?.GetPageLabel(pageIdx) ?? (pageIdx + 1).ToString(CultureInfo.InvariantCulture)} / {count}" : "0 / 0";
+        string zoomText = $"{Math.Round(zoom * 100)}%";
+
+        var bar = new Div
+        {
+            Class = "flex h-11 items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-3 text-xs",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex items-center gap-1.5",
+                    Children =
+                    [
+                        ToolBtn(sidebarOpen ? "Hide Sidebar" : "Sidebar", () => _sidebarOpen.Value = !sidebarOpen),
+                        new Span { Class = "ml-1 font-medium text-foreground truncate max-w-[180px]", Children = [new UIText(title)] },
+                    ],
+                },
+                new Div
+                {
+                    Class = "flex items-center gap-1.5",
+                    Children =
+                    [
+                        ToolBtn("Prev", () => GoToPage(pageIdx - 1), disabled: pageIdx <= 0),
+                        new Span { Class = "px-2 font-mono text-secondary", Children = [new UIText(pageText)] },
+                        ToolBtn("Next", () => GoToPage(pageIdx + 1), disabled: doc is null || pageIdx >= count - 1),
+                    ],
+                },
+                new Div
+                {
+                    Class = "flex items-center gap-1.5",
+                    Children =
+                    [
+                        ToolBtn("−", () => SetZoom(zoom - 0.15)),
+                        new Span { Class = "w-11 text-center font-mono text-secondary", Children = [new UIText(zoomText)] },
+                        ToolBtn("+", () => SetZoom(zoom + 0.15)),
+                        ToolBtn("Rotate", RotateClockwise),
+                        ToolBtn(searchOpen ? "Close Find" : "Find", () => _searchOpen.Value = !searchOpen),
+                    ],
+                },
+            ],
+        };
+        bar.Attributes["data-slot"] = "arc-pdf-toolbar";
+        return bar;
+    }
+
+    private Node BuildSearchBar()
+    {
+        int active = _activeMatchIndex.Value;
+        string status = _matches.Count > 0 ? $"{active + 1} / {_matches.Count}" : "0 matches";
+
+        var bar = new Div
+        {
+            Class = "flex h-10 items-center gap-2 border-b border-border bg-surface px-3 text-xs",
+            Children =
+            [
+                new Input
+                {
+                    Value = _searchQuery.Value,
+                    Placeholder = "Find in document...",
+                    Size = ControlSize.Small,
+                    Class = "max-w-[240px]",
+                    ValueChanged = q => _ = SearchAsync(q),
+                },
+                new Span { Class = "font-mono text-secondary", Children = [new UIText(status)] },
+                ToolBtn("Prev", PreviousMatch, disabled: _matches.Count == 0),
+                ToolBtn("Next", NextMatch, disabled: _matches.Count == 0),
+            ],
+        };
+        bar.Attributes["data-slot"] = "arc-pdf-search-bar";
+        return bar;
+    }
+
+    private Node BuildSidebar(PdfDocument doc, int activePage, PdfSidebarTab tab, float width, float height)
+    {
+        var tabHeader = new Div
+        {
+            Class = "flex border-b border-border p-1.5 gap-1",
+            Children =
+            [
+                ToolBtn("Thumbnails", () => _sidebarTab.Value = PdfSidebarTab.Thumbnails, active: tab == PdfSidebarTab.Thumbnails),
+                ToolBtn("Outline", () => _sidebarTab.Value = PdfSidebarTab.Outline, active: tab == PdfSidebarTab.Outline),
+            ],
+        };
+
+        var items = new NodeList();
+        if (tab == PdfSidebarTab.Thumbnails)
+        {
+            int shown = Math.Min(doc.PageCount, 24);
+            for (int i = 0; i < shown; i++)
+            {
+                int idx = i;
+                bool active = idx == activePage;
+                var thumb = EnsureThumbnail(doc, idx);
+                var preview = new PaintSurface((dc, bounds) =>
+                {
+                    dc.FillRect(bounds, Color.White);
+                    if (thumb is not null) dc.DrawImage(thumb.Bitmap, bounds);
+                })
+                {
+                    Width = 72f,
+                    Height = 92f,
+                    Style = "width: 72px; height: 92px;",
+                };
+
+                var tile = new UIButton
+                {
+                    Class = active
+                        ? "flex flex-col items-center gap-1 rounded-control border-2 border-accent bg-accent-subtle/40 p-1.5 cursor-pointer"
+                        : "flex flex-col items-center gap-1 rounded-control border border-border bg-surface p-1.5 hover:bg-surface-muted cursor-pointer",
+                    OnClick = _ => GoToPage(idx),
+                    Children =
+                    [
+                        preview,
+                        new Span { Class = "text-[11px] text-secondary", Children = [new UIText(doc.GetPageLabel(idx) ?? (idx + 1).ToString(CultureInfo.InvariantCulture))] },
+                    ],
+                };
+                tile.Attributes["type"] = "button";
+                tile.Attributes["data-slot"] = "arc-pdf-thumbnail";
+                items.Add(tile);
+            }
+        }
+        else
+        {
+            AppendOutlineItems(_outline, items, 0);
+        }
+
+        var sidebar = new Div
+        {
+            Class = "flex flex-col border-r border-border bg-surface-muted/30 overflow-y-auto",
+            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", width, height),
+            Children =
+            [
+                tabHeader,
+                new Div { Class = "flex flex-col gap-2 p-2", Children = items },
+            ],
+        };
+        sidebar.Attributes["data-slot"] = "arc-pdf-sidebar";
+        return sidebar;
+    }
+
+    private void AppendOutlineItems(IReadOnlyList<PdfOutlineItem> nodes, NodeList target, int depth)
+    {
+        foreach (var item in nodes)
+        {
+            var dest = item.Destination;
+            var btn = new UIButton
+            {
+                Class = "w-full text-left rounded-control px-2 py-1 text-xs text-foreground hover:bg-surface-muted cursor-pointer truncate",
+                Style = string.Format(CultureInfo.InvariantCulture, "padding-left: {0}px;", 8 + depth * 12),
+                OnClick = _ =>
+                {
+                    if (dest is not null) GoToPage(dest.PageIndex);
+                },
+                Children = [new UIText(item.Title)],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["data-slot"] = "arc-pdf-outline-item";
+            target.Add(btn);
+            if (item.Children.Count > 0)
+            {
+                AppendOutlineItems(item.Children, target, depth + 1);
+            }
+        }
+    }
+
+    private Node BuildStage(PdfDocument doc, int pageIdx, double zoom, int rotation, float stageW, float stageH)
+    {
+        var pageSize = doc.GetPageSize(pageIdx);
+        float baseScale = MathF.Min((stageW - 32f) / MathF.Max(1f, pageSize.Width), (stageH - 32f) / MathF.Max(1f, pageSize.Height));
+        float drawScale = MathF.Max(0.2f, baseScale * (float)zoom);
+        float pageW = MathF.Max(64f, MathF.Round(pageSize.Width * drawScale));
+        float pageH = MathF.Max(64f, MathF.Round(pageSize.Height * drawScale));
+
+        var bmp = EnsurePageBitmap(doc, pageIdx, (int)pageW, (int)pageH, rotation);
+        var pageMatches = new List<PdfSearchMatch>();
+        int activeMatchIdx = _activeMatchIndex.Value;
+        PdfSearchMatch? activeMatch = activeMatchIdx >= 0 && activeMatchIdx < _matches.Count ? _matches[activeMatchIdx] : null;
+        foreach (var m in _matches)
+        {
+            if (m.PageIndex == pageIdx) pageMatches.Add(m);
+        }
+
+        IReadOnlyList<Rect> selRects = [];
+        if (_currentPageText is not null && _selAnchor >= 0 && _selCaret >= 0 && _selAnchor != _selCaret)
+        {
+            int s = Math.Min(_selAnchor, _selCaret);
+            int e = Math.Max(_selAnchor, _selCaret);
+            selRects = _currentPageText.GetRects(s, e - s);
+        }
+
+        var links = _currentLinks;
+        float sx = pageW / MathF.Max(1f, pageSize.Width);
+        float sy = pageH / MathF.Max(1f, pageSize.Height);
+
+        var canvas = new PaintSurface((dc, bounds) =>
+        {
+            dc.FillRect(bounds, new Color(0.93f, 0.94f, 0.96f, 1f));
+            float px = bounds.Left + MathF.Max(12f, (bounds.Width - pageW) * 0.5f);
+            float py = bounds.Top + MathF.Max(12f, (bounds.Height - pageH) * 0.5f);
+            var pageRect = new Rect(px, py, pageW, pageH);
+
+            dc.FillRect(pageRect, Color.White);
+            if (bmp is not null)
+            {
+                dc.DrawImage(bmp.Bitmap, pageRect);
+            }
+            dc.StrokeRect(pageRect, new Color(0.80f, 0.82f, 0.86f, 1f), new Stroke(1f));
+
+            // Search match highlights
+            foreach (var match in pageMatches)
+            {
+                bool isCurrent = ReferenceEquals(match, activeMatch);
+                var highlight = isCurrent ? new Color(0.98f, 0.56f, 0.14f, 0.45f) : new Color(0.98f, 0.82f, 0.22f, 0.35f);
+                foreach (var r in match.Rects)
+                {
+                    dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
+                }
+            }
+
+            // Selection highlights
+            var selColor = new Color(0.23f, 0.51f, 0.96f, 0.32f);
+            foreach (var r in selRects)
+            {
+                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), selColor);
+            }
+
+            // Link affordance boxes
+            var linkStroke = new Color(0.23f, 0.51f, 0.96f, 0.55f);
+            foreach (var link in links)
+            {
+                var lr = new Rect(px + link.Bounds.Left * sx, py + link.Bounds.Top * sy, link.Bounds.Width * sx, link.Bounds.Height * sy);
+                dc.DrawLine(new Point(lr.Left, lr.Bottom), new Point(lr.Right, lr.Bottom), linkStroke, new Stroke(1.2f));
+            }
+        })
+        {
+            Ref = _canvasRef,
+            Width = stageW,
+            Height = stageH,
+            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", stageW, stageH),
+            Class = "block select-none",
+            OnPointerDown = e => HandleCanvasPointerDown(e, stageW, stageH, pageW, pageH, sx, sy),
+            OnPointerMove = e => HandleCanvasPointerMove(e, stageW, stageH, pageW, pageH, sx, sy),
+            OnPointerUp = _ => _selecting = false,
+        };
+
+        var stage = new Div
+        {
+            Class = "relative flex-1 overflow-auto",
+            Children = [canvas],
+        };
+        stage.Attributes["data-slot"] = "arc-pdf-stage";
+        return stage;
+    }
+
+    private Point ToPagePoint(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    {
+        float lx = e.Position.X;
+        float ly = e.Position.Y;
+        if (_canvasRef.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+            lx -= rect.Left;
+            ly -= rect.Top;
+        }
+        float px = MathF.Max(12f, (stageW - pageW) * 0.5f);
+        float py = MathF.Max(12f, (stageH - pageH) * 0.5f);
+        return new Point((lx - px) / sx, (ly - py) / sy);
+    }
+
+    private void HandleCanvasPointerDown(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    {
+        var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
+        foreach (var link in _currentLinks)
+        {
+            if (pt.X >= link.Bounds.Left && pt.X <= link.Bounds.Right && pt.Y >= link.Bounds.Top && pt.Y <= link.Bounds.Bottom)
+            {
+                ActivateLink(link);
+                return;
+            }
+        }
+
+        if (_currentPageText is not null)
+        {
+            int caret = _currentPageText.CaretAt(pt);
+            _selAnchor = _selCaret = caret;
+            _selecting = true;
+            _revision.Value = _revision.Peek() + 1;
+        }
+    }
+
+    private void HandleCanvasPointerMove(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    {
+        if (!_selecting || _currentPageText is null) return;
+        var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
+        _selCaret = _currentPageText.CaretAt(pt);
+        OnSelectionChanged?.Invoke(SelectedText);
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    private Node BuildPasswordPrompt()
+    {
+        var box = new Div
+        {
+            Class = "flex flex-col items-center justify-center gap-3 p-8",
+            Children =
+            [
+                new Span { Class = "text-sm font-semibold", Children = [new UIText("This PDF is password protected")] },
+                new Input
+                {
+                    InputType = "password",
+                    Placeholder = "Enter password",
+                    Value = _passwordInput.Value,
+                    Class = "max-w-[260px]",
+                    ValueChanged = v => _passwordInput.Value = v,
+                },
+                new Button
+                {
+                    Variant = ButtonVariant.Primary,
+                    OnClick = _ => OnPasswordSubmit?.Invoke(_passwordInput.Peek()),
+                    Children = [new UIText("Unlock")],
+                },
+            ],
+        };
+        box.Attributes["data-slot"] = "arc-pdf-password";
+        return box;
+    }
+
+    private static Node BuildErrorState(PdfErrorKind kind, string? message)
+    {
+        var box = new Div
+        {
+            Class = "flex flex-col items-center justify-center gap-2 p-8 text-center",
+            Children =
+            [
+                new Alert
+                {
+                    Tone = AlertTone.Danger,
+                    Title = kind.ToString(),
+                    Description = message ?? new PdfException(kind).Message,
+                },
+            ],
+        };
+        box.Attributes["data-slot"] = "arc-pdf-error";
+        return box;
+    }
+
+    private static Node BuildEmptyState()
+    {
+        var box = new Div
+        {
+            Class = "flex items-center justify-center p-8 text-sm text-muted",
+            Children = [new UIText("No PDF document loaded.")],
+        };
+        box.Attributes["data-slot"] = "arc-pdf-empty";
+        return box;
+    }
+
+    private static UIButton ToolBtn(string label, Action onClick, bool disabled = false, bool active = false)
+    {
+        var btn = new UIButton
+        {
+            Disabled = disabled,
+            Class = active
+                ? "rounded-control border border-accent bg-accent px-2 py-1 text-xs font-medium text-accent-foreground cursor-pointer"
+                : "rounded-control border border-border bg-surface px-2 py-1 text-xs text-foreground hover:bg-surface-muted disabled:opacity-40 cursor-pointer",
+            OnClick = _ => onClick(),
+            Children = [new UIText(label)],
+        };
+        btn.Attributes["type"] = "button";
+        return btn;
+    }
+}

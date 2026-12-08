@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.A2UI/AwA.Arc.A2UI.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Audio/AwA.Arc.Audio.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Video/AwA.Arc.Video.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Graphics3D/AwA.Arc.Graphics3D.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Render/AwAUI.Render.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
