@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout AwA.Arc
+        uses: actions/checkout@v4
+
+      - name: Shallow clone AwAUI to ../AwAUI
+        run: |
+          rm -rf ../AwAUI
+          git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build solution
+        run: dotnet build AwA.Arc.slnx
+
+      - name: Test solution
+        run: dotnet test AwA.Arc.slnx --no-build --verbosity normal

@@ -18,6 +18,12 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/AwAUI/AwA.Arc</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/AwAUI/AwA.Arc</PackageProjectUrl>
+    <PackageTags>awaui;arc;ui;components;csharp;dotnet;aot;tailwind</PackageTags>
+    <Copyright>Copyright (c) 2026 AwA.Arc Contributors</Copyright>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
