@@ -236,22 +236,33 @@ public static partial class ComponentDemoRegistry
 
 internal sealed partial class SpecialGroupShowcase : Component
 {
-    private readonly State<string> _selected = new("__all__");
+    private readonly State<string> _selected = new("");
 
     public string GroupKey { get; set; } = "";
     public SpecialDemoItem[] Items { get; set; } = [];
 
     protected override Node Build()
     {
-        string sel = _selected.Value;
-        var pills = new NodeList
+        if (Items.Length == 0)
         {
-            BuildPill("__all__", $"All ({Items.Length})", sel == "__all__"),
-        };
+            return new UIText("No components in this group.") { Class = "text-sm text-muted" };
+        }
+
+        string sel = _selected.Value;
+        if (string.IsNullOrEmpty(sel) || (sel != "__all__" && !Items.Any(i => string.Equals(i.Name, sel, StringComparison.Ordinal))))
+        {
+            sel = Items[0].Name;
+        }
+
+        var pills = new NodeList();
         for (int i = 0; i < Items.Length; i++)
         {
             var item = Items[i];
             pills.Add(BuildPill(item.Name, item.Name, string.Equals(sel, item.Name, StringComparison.Ordinal)));
+        }
+        if (Items.Length > 1)
+        {
+            pills.Add(BuildPill("__all__", $"Stack all ({Items.Length})", sel == "__all__"));
         }
 
         var cards = new NodeList();
@@ -288,7 +299,7 @@ internal sealed partial class SpecialGroupShowcase : Component
                     },
                     new Div
                     {
-                        Class = "flex min-h-[120px] w-full items-center justify-center overflow-x-auto rounded-[12px] bg-surface-muted/60 p-4",
+                        Class = "flex min-h-[160px] w-full items-center justify-center overflow-x-auto rounded-[12px] bg-surface-muted/60 p-4",
                         Children = [item.Factory()],
                     },
                 ],
@@ -336,7 +347,7 @@ internal sealed partial class SpecialGroupShowcase : Component
         {
             Class = "inline-flex h-6 shrink-0 items-center rounded-md border border-border-subtle bg-surface-muted px-2 text-[11px] font-medium text-secondary hover:text-foreground transition-colors cursor-pointer outline-none",
             OnClick = _ => _selected.Value = focused ? "__all__" : name,
-            Children = [new UIText(focused ? "Show all" : "Focus")],
+            Children = [new UIText(focused ? "Stack all" : "Focus")],
         };
         btn.Attributes["type"] = "button";
         return btn;

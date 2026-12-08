@@ -1,5 +1,8 @@
 /* AwA.Arc.Gallery Tailwind v4 entry sheet referencing Arc CSS custom properties. */
-@import "tailwindcss";
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./gallery-extensions.css";
 
 @custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
 

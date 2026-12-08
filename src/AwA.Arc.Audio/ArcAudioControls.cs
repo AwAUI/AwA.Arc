@@ -10,5 +10,6 @@ public static class ArcAudioControls
         if (s_registered) return;
         s_registered = true;
         ArcControls.Register();
+        ArcAudioTailwind.Register();
     }
 }

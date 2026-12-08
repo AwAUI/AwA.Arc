@@ -11,6 +11,7 @@ using StreamMark.RaTeX;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class MarkdownPluginsAndChatTests
 {
     [Fact]

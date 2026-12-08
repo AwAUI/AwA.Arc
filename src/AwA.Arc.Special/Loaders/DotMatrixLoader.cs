@@ -54,7 +54,7 @@ public sealed partial class DotMatrixLoader : Component
         1, 0, 0, 0, 1,
     ];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _canvasRef = new();
     private IDisposable? _timer;
     private double _phase;
     private double _statusAge;
@@ -111,7 +111,7 @@ public sealed partial class DotMatrixLoader : Component
 
         _phase += 0.033 * 3.4;
         _statusAge += 0.033;
-        _tick.Value = _tick.Peek() + 1;
+        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
         bool keepRunning = st == DotMatrixLoaderStatus.Loading || _statusAge < 0.75;
         if (keepRunning && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
@@ -122,7 +122,6 @@ public sealed partial class DotMatrixLoader : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
         var tokens = ArcThemeManager.Tokens;
         var status = Status;
         var variant = Variant;
@@ -147,12 +146,10 @@ public sealed partial class DotMatrixLoader : Component
             return null;
         }, status, variant);
 
-        double phase = _phase;
-        double age = _statusAge;
-
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawMatrix(dc, bounds, tokens, n, variant, status, progress, phase, age, activeColor))
+        var surface = new DrawingSurface(ctx =>
+            DrawMatrix(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, n, variant, status, progress, _phase, _statusAge, activeColor))
         {
+            Ref = _canvasRef,
             Width = size,
             Height = size,
             Style = FormattableString.Invariant($"width: {size:0.#}px; height: {size:0.#}px;"),

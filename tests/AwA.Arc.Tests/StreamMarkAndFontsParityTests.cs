@@ -20,6 +20,7 @@ using StreamMark.Core.Model;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class StreamMarkAndFontsParityTests
 {
     [Fact]

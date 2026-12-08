@@ -16,6 +16,7 @@ using EditorRange = AwA.Arc.Editor.TextRange;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class PerformanceOptimizationTests
 {
     [Fact]

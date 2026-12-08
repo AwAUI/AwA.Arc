@@ -10,5 +10,6 @@ public static class ArcGraphics3DControls
         if (s_registered) return;
         s_registered = true;
         ArcControls.Register();
+        ArcGraphics3DTailwind.Register();
     }
 }

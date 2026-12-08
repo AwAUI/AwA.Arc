@@ -65,7 +65,9 @@ public readonly record struct IllustrationPalette(
 public partial class Illustration : Component
 {
     private readonly ControllableState<bool> _playing = new();
-    private readonly State<float> _phase = new(0f);
+    private readonly State<int> _captionBucket = new(0);
+    private readonly Ref<Element> _canvasRef = new();
+    private float _livePhase;
     private IDisposable? _timer;
 
     /// <summary>Header title displayed above the illustration canvas.</summary>
@@ -103,7 +105,7 @@ public partial class Illustration : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected float CurrentPhase => _phase.Value;
+    protected float CurrentPhase => _livePhase;
 
     protected override void OnUnmount()
     {
@@ -158,8 +160,6 @@ public partial class Illustration : Component
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
-        var palette = IllustrationPalette.FromTokens(tokens);
         var motion = ArcThemeManager.MotionLevel;
         bool playing = _playing.Sync(IsPlaying, DefaultPlaying, IsPlayingChanged);
         bool animate = playing && motion != ArcMotionLevel.Off;
@@ -177,7 +177,8 @@ public partial class Illustration : Component
             };
         }, animate);
 
-        float phase = _phase.Value;
+        _ = _captionBucket.Value;
+        float phase = _livePhase;
         float w = MathF.Max(260f, CanvasWidth);
         float h = MathF.Max(140f, CanvasHeight);
 
@@ -226,8 +227,9 @@ public partial class Illustration : Component
             ],
         };
 
-        var surface = new PaintSurface((dc, bounds) => PaintScene(dc, bounds, phase, palette))
+        var surface = new DrawingSurface(ctx => PaintScene(ctx.DrawingContext, ctx.ContentBox, _livePhase, IllustrationPalette.FromTokens(ArcThemeManager.Tokens)))
         {
+            Ref = _canvasRef,
             Width = w,
             Height = h,
             Class = "block w-full",
@@ -290,9 +292,15 @@ public partial class Illustration : Component
         {
             _timer = null;
             if (!IsMounted || ArcThemeManager.MotionLevel == ArcMotionLevel.Off) return;
-            float next = (_phase.Peek() + 0.015f) % 1f;
-            _phase.Value = next;
+            float next = (_livePhase + 0.015f) % 1f;
+            _livePhase = next;
             OnTick(next);
+            (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            int nextBucket = (int)(next * 4f);
+            if (nextBucket != _captionBucket.Peek())
+            {
+                _captionBucket.Value = nextBucket;
+            }
             if (Root?.Clock is { } nextClock)
             {
                 ScheduleFrame(nextClock);

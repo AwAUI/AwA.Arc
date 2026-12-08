@@ -1,5 +1,7 @@
 /* AwA.Arc.Blocks.Screens Tailwind v4 stylesheet referencing Arc semantic design tokens. */
-@import "tailwindcss";
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
 
 @custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
 

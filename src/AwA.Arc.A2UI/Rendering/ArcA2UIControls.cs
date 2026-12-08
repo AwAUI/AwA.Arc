@@ -10,5 +10,6 @@ public static class ArcA2UIControls
         if (s_registered) return;
         s_registered = true;
         ArcControls.Register();
+        ArcA2UITailwind.Register();
     }
 }

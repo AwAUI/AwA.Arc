@@ -1,21 +1,4 @@
-using AwA.Arc.A2UI;
-using AwA.Arc.AdvancedCharts;
-using AwA.Arc.Audio;
-using AwA.Arc.Blocks;
-using AwA.Arc.DataGrid;
-using AwA.Arc.Dock;
 using AwA.Arc.Gallery.Shell;
-using AwA.Arc.Graphics3D;
-using AwA.Arc.Mobile;
-using AwA.Arc.Pdf;
-using AwA.Arc.Pro;
-using AwA.Arc.Ribbon;
-using AwA.Arc.RichTextEditor;
-using AwA.Arc.Special;
-using AwA.Arc.Special.Ai;
-using AwA.Arc.Terminal;
-using AwA.Arc.Video;
-using AwA.Arc.Workflow;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -24,6 +7,8 @@ namespace AwA.Arc.Gallery;
 
 /// <summary>
 /// Cross-platform entry point for the AwA.Arc component gallery (modeled 1:1 on ArcGallery).
+/// Extension package stylesheets are registered lazily on demand when a page from that package is opened,
+/// keeping startup instant and avoiding redundant CSS cascade overhead.
 /// </summary>
 public sealed class ArcGalleryApp : Application
 {
@@ -44,23 +29,6 @@ public sealed class ArcGalleryApp : Application
     {
         ArcControls.Register();
         ArcHighlighting.Enable();
-        ArcProControls.Register();
-        ArcAdvancedChartsControls.Register();
-        ArcSpecialControls.Register();
-        ArcSpecialAiControls.Register();
-        ArcBlocksControls.Register();
-        ArcMobileControls.Register();
-        ArcDockControls.Register();
-        ArcRibbonControls.Register();
-        ArcWorkflowControls.Register();
-        ArcRichTextEditorControls.Register();
-        ArcDataGridControls.Register();
-        ArcA2UIControls.Register();
-        ArcTerminalControls.Register();
-        ArcPdfControls.Register();
-        ArcAudioControls.Register();
-        ArcVideoControls.Register();
-        ArcGraphics3DControls.Register();
         ArcTheme.Register();
         GalleryTailwind.Register();
     }

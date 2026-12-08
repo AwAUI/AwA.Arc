@@ -38,7 +38,7 @@ public sealed partial class MorphLoader : Component
         public float X1, Y1, X2, Y2;
     }
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _canvasRef = new();
     private IDisposable? _timer;
     private double _phase;
     private double _morphT;
@@ -94,7 +94,7 @@ public sealed partial class MorphLoader : Component
         double targetMorph = st == MorphLoaderStatus.Loading ? 0.0 : 1.0;
         bool springActive = ArcSpecialParts.StepSpring(ref _morphT, ref _morphVel, targetMorph, 0.025, ArcMotionPresets.Morph);
 
-        _tick.Value = _tick.Peek() + 1;
+        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if ((st == MorphLoaderStatus.Loading || springActive) && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
             ScheduleTick();
@@ -103,7 +103,6 @@ public sealed partial class MorphLoader : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
         var tokens = ArcThemeManager.Tokens;
         var status = Status;
         var variant = Variant;
@@ -130,12 +129,14 @@ public sealed partial class MorphLoader : Component
             MorphLoaderStatus.Error => tokens.Danger,
             _ => baseCol,
         };
-        float morph = (float)Math.Clamp(_morphT, 0.0, 1.0);
-        Color drawCol = ArcSpecialParts.LerpColor(baseCol, targetCol, morph);
-        double phase = _phase;
-
-        var surface = new PaintSurface((dc, bounds) => DrawStrokes(dc, bounds, variant, status, phase, morph, strokeW, drawCol))
+        var surface = new DrawingSurface(ctx =>
         {
+            float m = (float)Math.Clamp(_morphT, 0.0, 1.0);
+            Color dcCol = ArcSpecialParts.LerpColor(baseCol, targetCol, m);
+            DrawStrokes(ctx.DrawingContext, ctx.ContentBox, variant, status, _phase, m, strokeW, dcCol);
+        })
+        {
+            Ref = _canvasRef,
             Width = size,
             Height = size,
             Style = FormattableString.Invariant($"width: {size:0.#}px; height: {size:0.#}px;"),

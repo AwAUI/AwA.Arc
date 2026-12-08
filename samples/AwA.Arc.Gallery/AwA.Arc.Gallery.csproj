@@ -51,6 +51,32 @@
   </ItemGroup>
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/gallery.css" ClassName="GalleryTailwind" />
+    <AwAUITailwindImport Include="Styles/gallery-extensions.css" />
+    <!-- Scan all UI component packages into one unified, canonically ordered Tailwind stylesheet
+         so extension packages never suffer cross-stylesheet shorthand clobbering or 20x cascade overhead. -->
+    <AwAUITailwindSource Include="../../src/AwA.Arc/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Pro/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.AdvancedCharts/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.QrCode/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.GradientMesh/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Chat/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Markdown/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Editor.Controls/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Special/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Special.Ai/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Blocks*/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Mobile/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Dock/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Ribbon/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Workflow/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.RichTextEditor/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.DataGrid/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.A2UI/Rendering/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Terminal/Rendering/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Pdf/Viewer/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Audio/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Video/Controls/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Graphics3D/UI/**/*.cs" />
   </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

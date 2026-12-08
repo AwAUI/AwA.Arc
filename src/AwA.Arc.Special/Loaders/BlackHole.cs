@@ -35,7 +35,7 @@ public sealed partial class BlackHole : Component
         new("m5", "Mei Tanaka", "Roadmap review outline", "Yesterday"),
     ];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _canvasRef = new();
     private readonly State<HashSet<string>> _selectedIds = new(() => new HashSet<string>(StringComparer.Ordinal) { "m2", "m4" });
     private readonly State<HashSet<string>> _removedIds = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<bool> _animating = new(false);
@@ -92,7 +92,7 @@ public sealed partial class BlackHole : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full || _animating.Peek())
         {
             ScheduleTick();
@@ -174,21 +174,16 @@ public sealed partial class BlackHole : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var all = GetItems();
         var selected = _selectedIds.Value;
         var removed = _removedIds.Value;
         bool running = _animating.Value;
         var dir = _direction.Value;
-        float progress = running ? (float)_transProgress : 0f;
-        float phase = (float)_ambientPhase;
         float holeR = Math.Clamp(HoleRadius, 14f, 40f);
-        int swallowingCount = running ? _batchIds.Count : selected.Count;
-
-        var vortexSurface = new PaintSurface((dc, bounds) =>
-            DrawAccretionDisk(dc, bounds, tokens, phase, holeR, running, dir, progress, swallowingCount))
+        var vortexSurface = new DrawingSurface(ctx =>
+            DrawAccretionDisk(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)_ambientPhase, holeR, _animating.Peek(), _direction.Peek(), _animating.Peek() ? (float)_transProgress : 0f, _animating.Peek() ? _batchIds.Count : _selectedIds.Peek().Count))
         {
+            Ref = _canvasRef,
             Width = 360f,
             Height = 128f,
             Style = "width: 100%; height: 128px;",

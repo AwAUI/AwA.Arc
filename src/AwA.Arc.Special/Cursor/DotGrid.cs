@@ -27,7 +27,6 @@ public sealed partial class DotGrid : Component
     }
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _frame = new(0);
 
     private float[] _homeX = [];
     private float[] _homeY = [];
@@ -99,18 +98,12 @@ public sealed partial class DotGrid : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
-        var tokens = ArcThemeManager.Tokens;
         float w = MathF.Max(120f, Width);
         float h = MathF.Max(100f, Height);
         double gap = Math.Clamp(Gap, 10.0, 48.0);
         EnsureLattice(w, h, gap);
 
-        Color baseColor = DotColor ?? tokens.BorderStrong;
-        Color activeColor = ActiveDotColor ?? tokens.Accent;
-        float dotRadius = (float)Math.Clamp(DotSize * 0.5, 0.8, 8.0);
-
-        var surface = new PaintSurface((dc, rect) => PaintDots(dc, rect, baseColor, activeColor, dotRadius))
+        var surface = new DrawingSurface(ctx => PaintDots(ctx.DrawingContext, ctx.ContentBox, DotColor ?? ArcThemeManager.Tokens.BorderStrong, ActiveDotColor ?? ArcThemeManager.Tokens.Accent, (float)Math.Clamp(DotSize * 0.5, 0.8, 8.0)))
         {
             Ref = _surfaceRef,
             Width = w,
@@ -326,7 +319,7 @@ public sealed partial class DotGrid : Component
             _glow[i] = nextG < 0.003f ? 0f : nextG;
         }
 
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (active) EnsureTimer();
     }
 

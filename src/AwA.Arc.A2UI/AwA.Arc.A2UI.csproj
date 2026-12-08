@@ -23,5 +23,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Protocol/Schemas/*.json" LogicalName="AwA.Arc.A2UI.Schemas.%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-a2ui.css" ClassName="ArcA2UITailwind" />
+  </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

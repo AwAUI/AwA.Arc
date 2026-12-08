@@ -39,7 +39,6 @@ public sealed partial class InkFluid : Component
     }
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _frame = new(0);
 
     private InkPlume[] _plumes = new InkPlume[72];
     private int _nextPlume;
@@ -99,8 +98,6 @@ public sealed partial class InkFluid : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
-        var tokens = ArcThemeManager.Tokens;
         float w = MathF.Max(140f, Width);
         float h = MathF.Max(100f, Height);
         int targetCount = Quality switch
@@ -127,10 +124,7 @@ public sealed partial class InkFluid : Component
             EnsureTimer(w, h);
         }
 
-        Color neutral = InkColor ?? tokens.Foreground;
-        Color accent = AccentInkColor ?? tokens.Accent;
-
-        var surface = new PaintSurface((dc, rect) => PaintFluid(dc, rect, neutral, accent))
+        var surface = new DrawingSurface(ctx => PaintFluid(ctx.DrawingContext, ctx.ContentBox, InkColor ?? ArcThemeManager.Tokens.Foreground, AccentInkColor ?? ArcThemeManager.Tokens.Accent))
         {
             Ref = _surfaceRef,
             Width = w,
@@ -307,7 +301,7 @@ public sealed partial class InkFluid : Component
             pl.AccentShare = MathF.Max(0f, pl.AccentShare - 0.24f * dt);
         }
 
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (anyLive) EnsureTimer(w, h);
     }
 

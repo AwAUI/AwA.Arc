@@ -10,5 +10,6 @@ public static class ArcPdfControls
         if (s_registered) return;
         s_registered = true;
         ArcControls.Register();
+        ArcPdfTailwind.Register();
     }
 }
