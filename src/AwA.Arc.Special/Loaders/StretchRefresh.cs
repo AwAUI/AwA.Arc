@@ -68,7 +68,8 @@ public sealed partial class StretchRefresh : Component
         ],
     ];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _wellRef = new();
+    private readonly State<int> _wellHeightKey = new(0);
     private readonly State<StretchRefreshState> _state = new(StretchRefreshState.Idle);
     private readonly State<IReadOnlyList<StretchRefreshActivity>> _feed = new(() => DefaultInitial);
     private readonly State<string> _resultBanner = new("");
@@ -147,7 +148,12 @@ public sealed partial class StretchRefresh : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        int hKey = (int)Math.Round(Math.Clamp(_pullPx, 0.0, 110.0));
+        if (hKey != _wellHeightKey.Peek())
+        {
+            _wellHeightKey.Value = hKey;
+        }
+        (_wellRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (active || _dragging) ScheduleTick();
     }
 
@@ -223,7 +229,9 @@ public sealed partial class StretchRefresh : Component
         _targetPullPx = _pullPx;
         float thresh = MathF.Max(36f, Threshold);
         _state.Value = _pullPx >= thresh ? StretchRefreshState.Armed : (_pullPx > 4.0 ? StretchRefreshState.Pulling : StretchRefreshState.Idle);
-        _tick.Value = _tick.Peek() + 1;
+        int hKey = (int)Math.Round(Math.Clamp(_pullPx, 0.0, 110.0));
+        if (hKey != _wellHeightKey.Peek()) _wellHeightKey.Value = hKey;
+        (_wellRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void OnSheetPointerEnd(PointerEvent e, bool commit)
@@ -246,20 +254,18 @@ public sealed partial class StretchRefresh : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _wellHeightKey.Value;
         var state = _state.Value;
         var items = _feed.Value;
         string banner = _resultBanner.Value;
         float pull = (float)Math.Clamp(_pullPx, 0.0, 110.0);
         float thresh = MathF.Max(36f, Threshold);
-        float ratio = Math.Clamp(pull / thresh, 0f, 1.4f);
-        float spin = (float)_spinPhase;
 
         float wellH = MathF.Max(0f, pull);
         var stretchSurface = wellH > 2f
-            ? new PaintSurface((dc, bounds) => DrawElasticWell(dc, bounds, tokens, ratio, spin, state))
+            ? new DrawingSurface(ctx => DrawElasticWell(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, Math.Clamp((float)_pullPx / MathF.Max(36f, Threshold), 0f, 1.4f), (float)_spinPhase, _state.Peek()))
             {
+                Ref = _wellRef,
                 Width = 360f,
                 Height = wellH,
                 Style = FormattableString.Invariant($"width: 100%; height: {wellH:0.#}px;"),

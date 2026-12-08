@@ -47,8 +47,10 @@ public sealed record AgentLoopIteration(
     string CheckNote);
 
 /// <summary>
-/// Animated explainer of the agent loop: an orbiting head with a luminous trail cycles around Gather context,
-/// Take action, and Verify stations while context tokens accumulate, tool calls resolve, and verification checks run.
+/// Animated explainer of the agent loop: an orbiting head with a luminous comet trail cycles around
+/// Gather context, Take action, and Verify stations while context tokens accumulate, tool calls resolve,
+/// and verification checks run — continuous orbital frames paint via <see cref="DrawingSurface"/> +
+/// <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero DOM rebuilds per frame.
 /// </summary>
 public sealed partial class AgentLoop : Component
 {
@@ -86,8 +88,10 @@ public sealed partial class AgentLoop : Component
     private static readonly double[] SpeedChoices = [0.5, 1.0, 2.0];
     private static readonly string[] StationNames = ["Gather context", "Take action", "Verify"];
     private static readonly float[] StationAngles = [210f * MathF.PI / 180f, 330f * MathF.PI / 180f, 90f * MathF.PI / 180f];
+    private static readonly float[] OrbitDash = [3f, 5f];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _stationKey = new(0);
     private readonly State<bool> _playing = new(true);
     private readonly State<double> _speed = new(1.0);
     private IDisposable? _timer;
@@ -114,7 +118,7 @@ public sealed partial class AgentLoop : Component
             _playing.Value = false;
             var list = GetIterations();
             _storyTime = list.Count * 3.0;
-            _tick.Value = _tick.Peek() + 1;
+            SyncDiscreteState(list, invokeCallback: false);
             return;
         }
         _playing.Value = true;
@@ -132,40 +136,45 @@ public sealed partial class AgentLoop : Component
 
     private void ScheduleTick()
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
+        if (_timer is not null || Root?.Clock is null) return;
+        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(28), OnTick);
     }
 
     private void OnTick()
     {
         _timer = null;
-        if (!IsMounted || !_playing.Peek()) return;
+        if (!IsMounted || !_playing.Peek() || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
 
         var list = GetIterations();
         double total = list.Count * 3.0;
         double spd = Math.Clamp(_speed.Peek(), 0.25, 4.0);
-        _storyTime += 0.033 * spd * 0.72;
+        _storyTime += 0.028 * spd * 0.72;
         if (_storyTime >= total + 1.8)
         {
             _storyTime = 0.0;
         }
 
-        NotifyStationIfChanged(list);
-        _tick.Value = _tick.Peek() + 1;
+        SyncDiscreteState(list, invokeCallback: true);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
-    private void NotifyStationIfChanged(IReadOnlyList<AgentLoopIteration> list)
+    private void SyncDiscreteState(IReadOnlyList<AgentLoopIteration> list, bool invokeCallback)
     {
         double total = list.Count * 3.0;
+        bool isFinished = _storyTime >= total;
         double clamped = Math.Min(_storyTime, Math.Max(0, total - 0.001));
         int iterIdx = Math.Clamp((int)(clamped / 3.0), 0, list.Count - 1);
-        int stIdx = Math.Clamp((int)(clamped - iterIdx * 3.0), 0, 2);
+        int stIdx = isFinished ? 3 : Math.Clamp((int)(clamped - iterIdx * 3.0), 0, 2);
         int key = iterIdx * 10 + stIdx;
         if (key != _lastStationKey)
         {
             _lastStationKey = key;
-            OnStationChanged?.Invoke(iterIdx, (AgentLoopStation)stIdx);
+            _stationKey.Value = key;
+            if (invokeCallback && stIdx < 3)
+            {
+                OnStationChanged?.Invoke(iterIdx, (AgentLoopStation)stIdx);
+            }
         }
     }
 
@@ -197,8 +206,8 @@ public sealed partial class AgentLoop : Component
         double total = list.Count * 3.0;
         double next = Math.Floor(_storyTime + 0.001) + 1.0;
         _storyTime = next > total ? 0.0 : next;
-        NotifyStationIfChanged(list);
-        _tick.Value = _tick.Peek() + 1;
+        SyncDiscreteState(list, invokeCallback: true);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void Restart()
@@ -207,15 +216,14 @@ public sealed partial class AgentLoop : Component
         _storyTime = 0.0;
         _lastStationKey = -1;
         _playing.Value = true;
-        NotifyStationIfChanged(GetIterations());
-        _tick.Value = _tick.Peek() + 1;
+        SyncDiscreteState(GetIterations(), invokeCallback: true);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _stationKey.Value;
         var list = GetIterations();
         bool isPlaying = _userToggledPlay ? _playing.Value : (AutoPlay && _playing.Value);
         double speed = _speed.Value;
@@ -271,13 +279,23 @@ public sealed partial class AgentLoop : Component
             ],
         };
 
-        double orbitProgress = isFinished ? 1.0 : (localT / 3.0);
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawOrbit(dc, bounds, tokens, orbitProgress, stIdx, iterIdx, list.Count, phase, currentIter.Calls.Count))
+        var surface = new DrawingSurface(ctx =>
         {
-            Width = 248f,
-            Height = 208f,
-            Style = "width: 248px; height: 208px;",
+            var curList = GetIterations();
+            double tot = curList.Count * 3.0;
+            bool fin = _storyTime >= tot;
+            int ii = fin ? curList.Count - 1 : Math.Clamp((int)(_storyTime / 3.0), 0, curList.Count - 1);
+            double lt = fin ? 3.0 : (_storyTime - ii * 3.0);
+            int si = fin ? 2 : Math.Clamp((int)lt, 0, 2);
+            var ci = curList[ii];
+            var ph = !fin ? AgentLoopPhase.Running : (ci.CheckPassed ? AgentLoopPhase.Done : AgentLoopPhase.Stopped);
+            DrawOrbit(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, fin ? 1.0 : lt / 3.0, si, ii, curList.Count, ph, ci.Calls.Count, _storyTime);
+        })
+        {
+            Ref = _surfaceRef,
+            Width = 264f,
+            Height = 220f,
+            Style = "width: 264px; height: 220px;",
             Class = "block shrink-0",
         };
 
@@ -440,7 +458,8 @@ public sealed partial class AgentLoop : Component
         int iterIndex,
         int iterCount,
         AgentLoopPhase phase,
-        int callCount)
+        int callCount,
+        double storyTime)
     {
         float cx = bounds.Center.X;
         float cy = bounds.Center.Y;
@@ -452,52 +471,93 @@ public sealed partial class AgentLoop : Component
                 ? tokens.Danger
                 : tokens.Accent;
 
-        // Subtle concentric halo
-        ArcSpecialParts.DrawCircle(dc, cx, cy, r + 14f, ArcSpecialParts.WithAlpha(ringAccent, 0.05f));
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.BorderStrong, new Stroke(2.2f));
+        // Ambient radial backdrop halo
+        var bgAura = new RadialGradientBrush(
+            new Point(cx, cy),
+            r * 1.48f,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(ringAccent, tokens.IsDark ? 0.16f : 0.10f)),
+                new GradientStop(0.65f, ArcSpecialParts.WithAlpha(tokens.Series2, 0.04f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
+            ]);
+        ArcSpecialParts.DrawCircle(dc, cx, cy, r * 1.48f, new Paint(bgAura));
 
-        // Central model core
-        float pulse = phase == AgentLoopPhase.Running ? 1f + 0.06f * MathF.Sin((float)(orbitProgress * Math.PI * 6.0)) : 1f;
-        ArcSpecialParts.DrawCircle(dc, cx, cy, 24f * pulse, ArcSpecialParts.WithAlpha(ringAccent, 0.14f));
-        ArcSpecialParts.DrawCircle(dc, cx, cy, 16f, tokens.SurfaceRaised);
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, 16f, ringAccent, new Stroke(2f));
+        // Concentric precision guide tracks
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r + 11f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.35f), new Stroke(1f, StrokeCap.Round, StrokeJoin.Round, 4f, OrbitDash));
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.75f), new Stroke(2.4f));
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r - 11f, ArcSpecialParts.WithAlpha(tokens.BorderSubtle, 0.55f), new Stroke(1f));
 
-        // Iteration progress dots inside core
-        float dotSpan = (iterCount - 1) * 7f;
-        for (int i = 0; i < iterCount; i++)
+        // Central reasoning core with spoke connections to stations
+        for (int i = 0; i < 3; i++)
         {
-            float dx = cx - dotSpan * 0.5f + i * 7f;
-            Color c = i <= iterIndex ? ringAccent : tokens.BorderStrong;
-            ArcSpecialParts.DrawCircle(dc, dx, cy, 2.2f, c);
+            float a = StationAngles[i];
+            float sx = cx + MathF.Cos(a) * (r - 12f);
+            float sy = cy + MathF.Sin(a) * (r - 12f);
+            float ix = cx + MathF.Cos(a) * 20f;
+            float iy = cy + MathF.Sin(a) * 20f;
+            bool isActive = i == activeStation || phase == AgentLoopPhase.Done;
+            dc.DrawLine(new Point(ix, iy), new Point(sx, sy), ArcSpecialParts.WithAlpha(isActive ? ringAccent : tokens.BorderStrong, isActive ? 0.45f : 0.22f), new Stroke(isActive ? 1.5f : 1f, StrokeCap.Round));
         }
 
-        // Orbital trail & head
+        float pulse = phase == AgentLoopPhase.Running ? 1f + 0.08f * MathF.Sin((float)(storyTime * 4.2)) : 1f;
+        var coreHalo = new RadialGradientBrush(
+            new Point(cx, cy),
+            30f * pulse,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(ringAccent, 0.34f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
+            ]);
+        ArcSpecialParts.DrawCircle(dc, cx, cy, 30f * pulse, new Paint(coreHalo));
+        ArcSpecialParts.DrawCircle(dc, cx, cy, 19f, tokens.SurfaceRaised);
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, 19f, ringAccent, new Stroke(2.2f));
+
+        // Iteration progress pips inside core
+        float dotSpan = (iterCount - 1) * 7.5f;
+        for (int i = 0; i < iterCount; i++)
+        {
+            float dx = cx - dotSpan * 0.5f + i * 7.5f;
+            Color c = i <= iterIndex ? ringAccent : tokens.BorderStrong;
+            ArcSpecialParts.DrawCircle(dc, dx, cy, i == iterIndex ? 2.8f : 2.1f, c);
+        }
+
+        // Luminous orbital comet trail & head
         double startRad = StationAngles[0];
         double headRad = startRad + orbitProgress * Math.PI * 2.0;
-        double trailSweep = Math.Min(Math.PI * 0.85, Math.Max(0.25, orbitProgress * Math.PI * 2.0));
+        double trailSweep = Math.Min(Math.PI * 0.95, Math.Max(0.32, orbitProgress * Math.PI * 2.0));
         if (phase == AgentLoopPhase.Done)
         {
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.Success, new Stroke(3.2f));
+            ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.Success, new Stroke(3.6f));
         }
         else
         {
-            for (int seg = 0; seg < 6; seg++)
+            const int segs = 12;
+            for (int seg = 0; seg < segs; seg++)
             {
-                double f0 = seg / 6.0;
-                double f1 = (seg + 1) / 6.0;
+                double f0 = seg / (double)segs;
+                double f1 = (seg + 1) / (double)segs;
                 double a0 = headRad - trailSweep * (1.0 - f0);
-                double sweep = trailSweep / 6.0;
-                var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, a0, sweep, 16);
+                double sweep = trailSweep / segs;
+                var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, a0, sweep, 10);
+                Color segCol = ArcSpecialParts.LerpColor(tokens.Series2, ringAccent, (float)f1);
                 dc.StrokePath(
                     arc,
-                    ArcSpecialParts.WithAlpha(ringAccent, (float)(0.12 + 0.85 * f1)),
-                    new Stroke((float)(1.8 + 2.4 * f1), StrokeCap.Round));
+                    ArcSpecialParts.WithAlpha(segCol, (float)(0.08 + 0.90 * f1 * f1)),
+                    new Stroke((float)(1.4 + 3.2 * f1), StrokeCap.Round));
             }
 
             float hx = cx + (float)Math.Cos(headRad) * r;
             float hy = cy + (float)Math.Sin(headRad) * r;
-            ArcSpecialParts.DrawCircle(dc, hx, hy, 8.5f, ArcSpecialParts.WithAlpha(ringAccent, 0.25f));
-            ArcSpecialParts.DrawCircle(dc, hx, hy, 4.5f, ringAccent);
+            var headGlow = new RadialGradientBrush(
+                new Point(hx, hy),
+                14f,
+                [
+                    new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), 0.9f)),
+                    new GradientStop(0.45f, ArcSpecialParts.WithAlpha(ringAccent, 0.55f)),
+                    new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
+                ]);
+            ArcSpecialParts.DrawCircle(dc, hx, hy, 14f, new Paint(headGlow, tokens.IsDark ? BlendMode.Plus : BlendMode.SrcOver));
+            ArcSpecialParts.DrawCircle(dc, hx, hy, 4.4f, ringAccent);
+            ArcSpecialParts.DrawCircle(dc, hx, hy, 2.0f, new Color(1f, 1f, 1f, 0.95f));
         }
 
         // Three station nodes (Gather, Act, Verify)
@@ -511,23 +571,32 @@ public sealed partial class AgentLoop : Component
 
             if (isActive)
             {
-                ArcSpecialParts.DrawCircle(dc, sx, sy, 14f, ArcSpecialParts.WithAlpha(nodeColor, 0.2f));
+                float haloR = 16f + 3f * MathF.Sin((float)storyTime * 5f + i);
+                ArcSpecialParts.DrawCircle(dc, sx, sy, haloR, ArcSpecialParts.WithAlpha(nodeColor, 0.22f));
+                ArcSpecialParts.StrokeCircle(dc, sx, sy, haloR, ArcSpecialParts.WithAlpha(nodeColor, 0.35f), new Stroke(1.1f));
             }
-            ArcSpecialParts.DrawCircle(dc, sx, sy, 9.5f, tokens.SurfaceRaised);
-            ArcSpecialParts.StrokeCircle(dc, sx, sy, 9.5f, isActive ? nodeColor : tokens.BorderStrong, new Stroke(isActive ? 2.4f : 1.5f));
-            ArcSpecialParts.DrawCircle(dc, sx, sy, 3.4f, isActive ? nodeColor : tokens.TextMuted);
+            ArcSpecialParts.DrawCircle(dc, sx, sy, 10.5f, tokens.SurfaceRaised);
+            ArcSpecialParts.StrokeCircle(dc, sx, sy, 10.5f, isActive ? nodeColor : tokens.BorderStrong, new Stroke(isActive ? 2.5f : 1.5f));
+            ArcSpecialParts.DrawCircle(dc, sx, sy, 3.8f, isActive ? nodeColor : tokens.TextMuted);
 
-            // Tool call pins branching off TakeAction station
+            // Tool call telemetry pins branching off TakeAction station
             if (i == 1 && activeStation >= 1)
             {
                 int pins = Math.Clamp(callCount, 1, 3);
                 for (int p = 0; p < pins; p++)
                 {
-                    float pa = a + (p - (pins - 1) * 0.5f) * 0.36f;
-                    float px = sx + MathF.Cos(pa) * 24f;
-                    float py = sy + MathF.Sin(pa) * 24f;
-                    dc.DrawLine(new Point(sx + MathF.Cos(pa) * 10f, sy + MathF.Sin(pa) * 10f), new Point(px, py), ArcSpecialParts.WithAlpha(tokens.Series2, 0.7f), new Stroke(1.6f, StrokeCap.Round));
-                    ArcSpecialParts.DrawCircle(dc, px, py, 3.6f, tokens.Series2);
+                    float pa = a + (p - (pins - 1) * 0.5f) * 0.38f;
+                    float px = sx + MathF.Cos(pa) * 28f;
+                    float py = sy + MathF.Sin(pa) * 28f;
+                    var p0 = new Point(sx + MathF.Cos(pa) * 11f, sy + MathF.Sin(pa) * 11f);
+                    var p1 = new Point(px, py);
+                    dc.DrawLine(p0, p1, ArcSpecialParts.WithAlpha(tokens.Series2, 0.72f), new Stroke(1.8f, StrokeCap.Round));
+                    float pulseT = (float)((storyTime * 1.8 + p * 0.33) % 1.0);
+                    float bx = p0.X + (p1.X - p0.X) * pulseT;
+                    float by = p0.Y + (p1.Y - p0.Y) * pulseT;
+                    ArcSpecialParts.DrawCircle(dc, bx, by, 2.4f, new Color(1f, 1f, 1f, 0.85f));
+                    ArcSpecialParts.DrawCircle(dc, px, py, 4.4f, tokens.SurfaceRaised);
+                    ArcSpecialParts.StrokeCircle(dc, px, py, 4.4f, tokens.Series2, new Stroke(1.8f));
                 }
             }
         }

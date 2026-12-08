@@ -48,7 +48,9 @@ public sealed partial class TocProgress : Component
     private readonly State<int> _activeIndex = new(1);
     private readonly State<double> _progress = new(0.28);
     private readonly State<bool> _compactOpen = new(false);
-    private readonly State<int> _tick = new(0);
+    private readonly State<int> _displayPct = new(28);
+    private readonly Ref<Element> _ringRef = new();
+    private readonly Ref<Element> _railRef = new();
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -82,6 +84,12 @@ public sealed partial class TocProgress : Component
         _hasLastClock = false;
     }
 
+    private void InvalidateCanvases()
+    {
+        (_ringRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_railRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
@@ -104,7 +112,9 @@ public sealed partial class TocProgress : Component
             bool moving = false;
             moving |= ArcSpecialParts.StepSpring(ref _springY, ref _springYVel, targetIdx, dt, ArcMotionPresets.Snappy);
             moving |= ArcSpecialParts.StepSpring(ref _springProg, ref _springProgVel, targetProg, dt, ArcMotionPresets.Smooth);
-            _tick.Value = _tick.Peek() + 1;
+            int pct = (int)Math.Round(Math.Clamp(_springProg, 0.0, 1.0) * 100.0);
+            if (pct != _displayPct.Peek()) _displayPct.Value = pct;
+            InvalidateCanvases();
             if (moving) ScheduleNext();
         }
 
@@ -128,46 +138,35 @@ public sealed partial class TocProgress : Component
         {
             _springY = idx;
             _springProg = pos;
+            _displayPct.Value = (int)Math.Round(pos * 100.0);
+            InvalidateCanvases();
         }
         OnActiveChanged?.Invoke(idx, items[idx]);
     }
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         var items = Entries is { Count: > 0 } ? Entries : s_defaultEntries;
         int active = Math.Clamp(ActiveIndex ?? _activeIndex.Value, 0, items.Count - 1);
         double prog = Math.Clamp(Progress ?? _progress.Value, 0.0, 1.0);
         bool compactOpen = _compactOpen.Value;
-        _ = _tick.Value;
 
         bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
-        double visIdx = fullMotion ? _springY : active;
-        double visProg = fullMotion ? Math.Clamp(_springProg, 0.0, 1.0) : prog;
-
-        int pct = (int)Math.Round(visProg * 100.0);
-        double minsLeft = Math.Max(0.0, ReadingTime * (1.0 - visProg));
+        int pct = fullMotion ? _displayPct.Value : (int)Math.Round(prog * 100.0);
+        double visProgForText = pct / 100.0;
+        double minsLeft = Math.Max(0.0, ReadingTime * (1.0 - visProgForText));
         string timeText = minsLeft < 0.5
             ? "Done"
             : FormattableString.Invariant($"{Math.Ceiling(minsLeft):0} min left");
 
         if (DisplayMode == TocProgressDisplayMode.Compact && !compactOpen)
         {
-            var ring = new PaintSurface((dc, rect) =>
+            var ring = new DrawingSurface(PaintCompactRing)
             {
-                float cx = rect.Width * 0.5f;
-                float cy = rect.Height * 0.5f;
-                float r = MathF.Min(cx, cy) - 2f;
-                ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.Border, s_trackStroke);
-                if (visProg > 0.01)
-                {
-                    var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, -Math.PI * 0.5, Math.PI * 2.0 * visProg, 32);
-                    dc.StrokePath(arc, tokens.Accent, s_fillStroke);
-                }
-            })
-            {
+                Ref = _ringRef,
                 Width = 20f,
                 Height = 20f,
+                Style = "width: 20px; height: 20px;",
             };
 
             var pill = new UIButton
@@ -190,24 +189,13 @@ public sealed partial class TocProgress : Component
 
         const float rowH = 30f;
         float railH = MathF.Max(60f, items.Count * rowH);
-        var rail = new PaintSurface((dc, rect) =>
+        var rail = new DrawingSurface(PaintRail)
         {
-            float x = rect.Width * 0.5f;
-            float top = 8f;
-            float bottom = rect.Height - 8f;
-            float span = MathF.Max(1f, bottom - top);
-            dc.DrawLine(new Point(x, top), new Point(x, bottom), tokens.Border, s_trackStroke);
-            float fillEnd = top + span * (float)visProg;
-            dc.DrawLine(new Point(x, top), new Point(x, fillEnd), tokens.Accent, s_fillStroke);
-
-            float markerY = Math.Clamp((float)(visIdx * rowH + rowH * 0.5), top, bottom);
-            ArcSpecialParts.DrawCircle(dc, x, markerY, 4.5f, tokens.Accent);
-            ArcSpecialParts.DrawCircle(dc, x, markerY, 2f, tokens.Surface);
-        })
-        {
+            Ref = _railRef,
             Width = 16f,
             Height = railH,
             Class = "shrink-0",
+            Style = FormattableString.Invariant($"width: 16px; height: {railH:0}px;"),
         };
 
         var rowNodes = new NodeList(items.Count);
@@ -280,5 +268,51 @@ public sealed partial class TocProgress : Component
             "flex w-64 flex-col rounded-panel border border-border bg-surface p-3.5 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintCompactRing(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+        double prog = Math.Clamp(Progress ?? _progress.Peek(), 0.0, 1.0);
+        double visProg = fullMotion ? Math.Clamp(_springProg, 0.0, 1.0) : prog;
+
+        float cx = rect.Width * 0.5f;
+        float cy = rect.Height * 0.5f;
+        float r = MathF.Min(cx, cy) - 2f;
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.Border, s_trackStroke);
+        if (visProg > 0.01)
+        {
+            var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, -Math.PI * 0.5, Math.PI * 2.0 * visProg, 32);
+            dc.StrokePath(arc, tokens.Accent, s_fillStroke);
+        }
+    }
+
+    private void PaintRail(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        var items = Entries is { Count: > 0 } ? Entries : s_defaultEntries;
+        int active = Math.Clamp(ActiveIndex ?? _activeIndex.Peek(), 0, items.Count - 1);
+        double prog = Math.Clamp(Progress ?? _progress.Peek(), 0.0, 1.0);
+        bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+        double visIdx = fullMotion ? _springY : active;
+        double visProg = fullMotion ? Math.Clamp(_springProg, 0.0, 1.0) : prog;
+
+        const float rowH = 30f;
+        float x = rect.Width * 0.5f;
+        float top = 8f;
+        float bottom = rect.Height - 8f;
+        float span = MathF.Max(1f, bottom - top);
+        dc.DrawLine(new Point(x, top), new Point(x, bottom), tokens.Border, s_trackStroke);
+        float fillEnd = top + span * (float)visProg;
+        dc.DrawLine(new Point(x, top), new Point(x, fillEnd), tokens.Accent, s_fillStroke);
+
+        float markerY = Math.Clamp((float)(visIdx * rowH + rowH * 0.5), top, bottom);
+        ArcSpecialParts.DrawCircle(dc, x, markerY, 4.5f, tokens.Accent);
+        ArcSpecialParts.DrawCircle(dc, x, markerY, 2f, tokens.Surface);
     }
 }

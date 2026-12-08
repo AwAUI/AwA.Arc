@@ -39,7 +39,7 @@ public sealed partial class InfiniteMoodboard : Component
     ];
 
     private readonly Ref<Element> _viewportRef = new();
-    private readonly State<Point> _camera = new(new Point(0f, 0f));
+    private readonly Ref<Element> _boardRef = new();
     private readonly State<double> _zoom = new(1.0);
     private readonly State<int> _selectedIndex = new(-1);
 
@@ -73,21 +73,21 @@ public sealed partial class InfiniteMoodboard : Component
     protected override Node Build()
     {
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
-        Point cam = _camera.Value;
         double zoom = Math.Clamp(_zoom.Value, 0.65, 1.8);
         int selected = _selectedIndex.Value;
-        var tokens = ArcThemeManager.Tokens;
 
         const float viewW = 560f;
         const float viewH = 336f;
         float pitchX = Math.Clamp(CellWidth, 96f, 220f) + Math.Clamp(Gap, 8f, 36f);
         float pitchY = Math.Clamp(CellHeight, 88f, 200f) + Math.Clamp(Gap, 8f, 36f);
 
-        var surface = new PaintSurface((dc, rect) => PaintBoard(dc, rect, items, cam, (float)zoom, pitchX, pitchY, selected, tokens))
+        var surface = new DrawingSurface(PaintBoardSurface)
         {
+            Ref = _boardRef,
             Width = viewW,
             Height = viewH,
             Class = "block w-full",
+            Style = FormattableString.Invariant($"height: {viewH:0.##}px;"),
         };
 
         var overlayChildren = new NodeList(3);
@@ -181,7 +181,13 @@ public sealed partial class InfiniteMoodboard : Component
         return btn;
     }
 
-    private void SetZoom(double next) => _zoom.Value = Math.Clamp(next, 0.65, 1.8);
+    private void InvalidateBoard() => (_boardRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void SetZoom(double next)
+    {
+        _zoom.Value = Math.Clamp(next, 0.65, 1.8);
+        InvalidateBoard();
+    }
 
     private void ResetView()
     {
@@ -190,9 +196,9 @@ public sealed partial class InfiniteMoodboard : Component
         _velX = 0;
         _velY = 0;
         _camVal = new Point(0f, 0f);
-        _camera.Value = _camVal;
         _zoom.Value = 1.0;
         _selectedIndex.Value = -1;
+        InvalidateBoard();
     }
 
     private void HandlePointerDown(PointerEvent e)
@@ -217,7 +223,7 @@ public sealed partial class InfiniteMoodboard : Component
         _velX = dx;
         _velY = dy;
         _camVal = new Point(_camVal.X - dx, _camVal.Y - dy);
-        _camera.Value = _camVal;
+        InvalidateBoard();
     }
 
     private void HandlePointerUp(PointerEvent e, IReadOnlyList<MoodboardItem> items, float zoom, float pitchX, float pitchY)
@@ -258,7 +264,7 @@ public sealed partial class InfiniteMoodboard : Component
         else
         {
             _camVal = new Point(_camVal.X + e.DeltaX / (float)zoom, _camVal.Y + e.DeltaY / (float)zoom);
-            _camera.Value = _camVal;
+            InvalidateBoard();
         }
     }
 
@@ -269,6 +275,7 @@ public sealed partial class InfiniteMoodboard : Component
         {
             e.PreventDefault();
             _selectedIndex.Value = -1;
+            InvalidateBoard();
             return;
         }
         Point? delta = e.Key switch
@@ -283,7 +290,7 @@ public sealed partial class InfiniteMoodboard : Component
         {
             e.PreventDefault();
             _camVal = new Point(_camVal.X + delta.Value.X, _camVal.Y + delta.Value.Y);
-            _camera.Value = _camVal;
+            InvalidateBoard();
         }
     }
 
@@ -295,10 +302,19 @@ public sealed partial class InfiniteMoodboard : Component
             _velX = (float)(_velX * friction);
             _velY = (float)(_velY * friction);
             _camVal = new Point(_camVal.X - _velX, _camVal.Y - _velY);
-            _camera.Value = _camVal;
+            InvalidateBoard();
             if (MathF.Abs(_velX) > 0.25f || MathF.Abs(_velY) > 0.25f) ScheduleCoast();
             else _coastTimer = null;
         });
+    }
+
+    private void PaintBoardSurface(DrawingSurfacePaintContext ctx)
+    {
+        var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
+        float zoom = (float)Math.Clamp(_zoom.Peek(), 0.65, 1.8);
+        float pitchX = Math.Clamp(CellWidth, 96f, 220f) + Math.Clamp(Gap, 8f, 36f);
+        float pitchY = Math.Clamp(CellHeight, 88f, 200f) + Math.Clamp(Gap, 8f, 36f);
+        PaintBoard(ctx.DrawingContext, ctx.ContentBox, items, _camVal, zoom, pitchX, pitchY, _selectedIndex.Peek(), ArcThemeManager.Tokens);
     }
 
     private static int CellItemIndex(int gx, int gy, int count)

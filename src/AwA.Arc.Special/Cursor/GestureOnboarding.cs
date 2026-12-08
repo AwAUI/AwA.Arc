@@ -55,7 +55,7 @@ public sealed partial class GestureOnboarding : Component
     private readonly Ref<Element> _stageRef = new();
     private readonly State<int> _currentIndex = new(0);
     private readonly State<bool> _tourCompleted = new(false);
-    private readonly State<int> _frame = new(0);
+    private readonly State<int> _doneVersion = new(0);
 
     private readonly HashSet<string> _doneIds = new(StringComparer.Ordinal);
     private double _coachPhase;
@@ -120,13 +120,12 @@ public sealed partial class GestureOnboarding : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
+        _ = _doneVersion.Value;
         var steps = Steps is { Count: > 0 } custom ? custom : s_defaultSteps;
         bool completed = _tourCompleted.Value;
         int idx = Math.Clamp(CurrentIndex ?? _currentIndex.Value, 0, steps.Count - 1);
         var step = steps[idx];
         bool stepDone = _doneIds.Contains(step.Id);
-        var tokens = ArcThemeManager.Tokens;
 
         if (!completed && ArcThemeManager.MotionLevel == ArcMotionLevel.Full)
         {
@@ -174,7 +173,13 @@ public sealed partial class GestureOnboarding : Component
         const float stageW = 340f;
         const float stageH = 220f;
 
-        var surface = new PaintSurface((dc, rect) => PaintStage(dc, rect, step.Gesture, stepDone, tokens))
+        var surface = new DrawingSurface(ctx =>
+        {
+            var curSteps = Steps is { Count: > 0 } c ? c : s_defaultSteps;
+            int curIdx = Math.Clamp(CurrentIndex ?? _currentIndex.Peek(), 0, curSteps.Count - 1);
+            var curStep = curSteps[curIdx];
+            PaintStage(ctx.DrawingContext, ctx.ContentBox, curStep.Gesture, _doneIds.Contains(curStep.Id), ArcThemeManager.Tokens);
+        })
         {
             Ref = _stageRef,
             Width = stageW,
@@ -368,7 +373,8 @@ public sealed partial class GestureOnboarding : Component
         {
             OnStepCompleted?.Invoke(step, idx);
         }
-        _frame.Update(v => v + 1);
+        _doneVersion.Update(v => v + 1);
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (AutoAdvance && Root?.Clock is not null)
         {
             _advanceTimer?.Dispose();
@@ -428,7 +434,7 @@ public sealed partial class GestureOnboarding : Component
             _pullOffset *= 0.82f;
         }
 
-        _frame.Update(v => v + 1);
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
             EnsureTimer(steps, CurrentIndex ?? _currentIndex.Peek());
@@ -468,7 +474,7 @@ public sealed partial class GestureOnboarding : Component
                 _lastTapSec = _clockSec;
             }
         }
-        _frame.Update(v => v + 1);
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandlePointerMove(PointerEvent e, IReadOnlyList<GestureOnboardingStep> steps, int idx)
@@ -485,7 +491,7 @@ public sealed partial class GestureOnboarding : Component
             float raw = MathF.Max(0f, pt.Y - _dragStart.Y);
             _pullOffset = 72f * (1f - MathF.Exp(-raw / 72f));
         }
-        _frame.Update(v => v + 1);
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandlePointerUp(PointerEvent e, IReadOnlyList<GestureOnboardingStep> steps, int idx)
@@ -505,7 +511,7 @@ public sealed partial class GestureOnboarding : Component
         }
         _dragging = false;
         _holding = false;
-        _frame.Update(v => v + 1);
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandleKeyDown(KeyEvent e, IReadOnlyList<GestureOnboardingStep> steps, int idx)

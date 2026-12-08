@@ -107,7 +107,7 @@ public sealed partial class ActionMorph : Component
     private readonly State<string?> _statusText = new((string?)null);
     private readonly State<string?> _errorText = new((string?)null);
     private readonly State<int> _draftTick = new(0);
-    private readonly State<double> _morphProgress = new(0.0);
+    private readonly Ref<Element> _sheenRef = new();
 
     private readonly Dictionary<string, string> _draftTexts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _draftChoices = new(StringComparer.Ordinal);
@@ -143,7 +143,6 @@ public sealed partial class ActionMorph : Component
         string? status = _statusText.Value;
         string? error = _errorText.Value;
         _ = _draftTick.Value;
-        double progress = Math.Clamp(_morphProgress.Value, 0.0, 1.0);
 
         if (view == ActionMorphView.Composer && (selectedIdx < 0 || selectedIdx >= actions.Count))
         {
@@ -158,12 +157,13 @@ public sealed partial class ActionMorph : Component
             _ => "button",
         };
 
-        var tokens = ArcThemeManager.Tokens;
-        var sheen = new PaintSurface((dc, rect) => PaintSurfaceHighlight(dc, rect, tokens, progress, !string.IsNullOrEmpty(status)))
+        var sheen = new DrawingSurface(PaintSurfaceHighlight)
         {
+            Ref = _sheenRef,
             Width = view == ActionMorphView.Button ? 48f : 312f,
             Height = 4f,
             Class = "block w-full pointer-events-none",
+            Style = "height: 4px;",
         };
 
         Node body = view switch
@@ -501,16 +501,18 @@ public sealed partial class ActionMorph : Component
         }
     }
 
+    private void InvalidateSheen() => (_sheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartMorph(double target)
     {
         _morphTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _morphVal = target;
             _morphVel = 0;
-            _morphProgress.Value = target;
+            InvalidateSheen();
             return;
         }
         ScheduleMorphTick();
@@ -521,7 +523,7 @@ public sealed partial class ActionMorph : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _morphVal, ref _morphVel, _morphTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _morphProgress.Value = _morphVal;
+            InvalidateSheen();
             if (moving) ScheduleMorphTick();
             else _animTimer = null;
         });
@@ -546,9 +548,14 @@ public sealed partial class ActionMorph : Component
         return action.Choices[0];
     }
 
-    private static void PaintSurfaceHighlight(DrawingContext dc, Rect rect, ArcDesignTokens tokens, double progress, bool confirmed)
+    private void PaintSurfaceHighlight(DrawingSurfacePaintContext ctx)
     {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
         if (rect.Width <= 0 || rect.Height <= 0) return;
+        var tokens = ArcThemeManager.Tokens;
+        double progress = Math.Clamp(_morphVal, 0.0, 1.0);
+        bool confirmed = !string.IsNullOrEmpty(_statusText.Peek());
         Color lead = confirmed ? tokens.Success : tokens.Accent;
         var brush = new LinearGradientBrush(
             new Point(0f, 0f),

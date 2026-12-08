@@ -71,7 +71,8 @@ public sealed partial class ReasoningTree : Component
         public Point Pos { get; set; }
     }
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _depthKey = new(0);
     private readonly State<int> _beamWidth = new(2);
     private readonly State<bool> _playing = new(true);
     private readonly State<string?> _inspectedId = new((string?)null);
@@ -79,6 +80,7 @@ public sealed partial class ReasoningTree : Component
     private double _storyTime;
     private bool _answeredEmitted;
     private bool _userControlled;
+    private int _lastDepthKey = -1;
 
     public string Title { get; set; } = "Tree of thoughts";
     public string ModelName { get; set; } = "Lumen 4";
@@ -98,7 +100,7 @@ public sealed partial class ReasoningTree : Component
         {
             _playing.Value = false;
             _storyTime = 4.0;
-            _tick.Value = _tick.Peek() + 1;
+            SyncDepthKey();
             return;
         }
         _playing.Value = true;
@@ -137,8 +139,20 @@ public sealed partial class ReasoningTree : Component
             _answeredEmitted = false;
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        SyncDepthKey();
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
+    }
+
+    private void SyncDepthKey()
+    {
+        int rd = Math.Clamp((int)Math.Floor(_storyTime) + 1, 1, 4);
+        int key = rd * 2 + (_storyTime >= 3.5 ? 1 : 0);
+        if (key != _lastDepthKey)
+        {
+            _lastDepthKey = key;
+            _depthKey.Value = key;
+        }
     }
 
     private static (List<FlatNode> Nodes, ReasoningThought? Winner) EvaluateBeam(IReadOnlyList<ReasoningThought> roots, int beam)
@@ -202,8 +216,10 @@ public sealed partial class ReasoningTree : Component
         _beamWidth.Value = Math.Clamp(beam, 1, 3);
         _storyTime = 0.0;
         _answeredEmitted = false;
+        _lastDepthKey = -1;
         _playing.Value = true;
-        _tick.Value = _tick.Peek() + 1;
+        SyncDepthKey();
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -221,8 +237,7 @@ public sealed partial class ReasoningTree : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _depthKey.Value;
         int beam = _beamWidth.Value;
         bool isPlaying = _userControlled ? _playing.Value : (AutoPlay && _playing.Value);
         var (nodes, winner) = EvaluateBeam(GetThoughts(), beam);
@@ -266,9 +281,14 @@ public sealed partial class ReasoningTree : Component
             ],
         };
 
-        double storyT = _storyTime;
-        var surface = new PaintSurface((dc, bounds) => DrawTree(dc, bounds, tokens, nodes, revealedDepth, showWinner, storyT))
+        var surface = new DrawingSurface(ctx =>
         {
+            int rd = Math.Clamp((int)Math.Floor(_storyTime) + 1, 1, 4);
+            bool sw = _storyTime >= 3.5;
+            DrawTree(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, nodes, rd, sw, _storyTime);
+        })
+        {
+            Ref = _surfaceRef,
             Width = 520f,
             Height = 204f,
             Style = "width: 100%; height: 204px;",
@@ -319,7 +339,8 @@ public sealed partial class ReasoningTree : Component
             _playing.Value = false;
             _storyTime = Math.Floor(_storyTime + 0.01) + 1.0;
             if (_storyTime > 4.0) _storyTime = 0.0;
-            _tick.Value = _tick.Peek() + 1;
+            SyncDepthKey();
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         });
         var restartBtn = MakeBtn(ArcIcons.RotateCcw, "Restart", "arc-reasoning-tree-restart", () => SetBeam(beam));
 

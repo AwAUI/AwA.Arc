@@ -75,7 +75,7 @@ public sealed partial class CursorTrailDraw : Component
     private readonly State<CursorTrailDrawTool> _tool = new(CursorTrailDrawTool.Pen);
     private readonly State<string> _inkId = new("accent");
     private readonly State<bool> _snapEnabled = new(true);
-    private readonly State<int> _paintTick = new(0);
+    private readonly State<int> _itemsVersion = new(0);
     private readonly State<string?> _snapNotice = new((string?)null);
 
     private readonly List<CursorTrailDrawItem> _items = [];
@@ -132,7 +132,7 @@ public sealed partial class CursorTrailDraw : Component
 
     protected override Node Build()
     {
-        _ = _paintTick.Value;
+        _ = _itemsVersion.Value;
         var tool = Tool ?? _tool.Value;
         string inkId = SelectedInkId ?? _inkId.Value;
         bool snap = IsSnapEnabled ?? _snapEnabled.Value;
@@ -151,7 +151,7 @@ public sealed partial class CursorTrailDraw : Component
 
         if (_laserTrail.Count > 0) EnsureLaserTimer();
 
-        var surface = new PaintSurface((dc, rect) => PaintBoard(dc, rect, tokens, inks))
+        var surface = new DrawingSurface(ctx => PaintBoard(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, Inks is { Count: > 0 } cInks ? cInks : s_defaultInks))
         {
             Ref = _surfaceRef,
             Width = canvasW,
@@ -347,7 +347,8 @@ public sealed partial class CursorTrailDraw : Component
         _items.RemoveAt(_items.Count - 1);
         _lastRawBeforeSnap = null;
         _snapNotice.Value = null;
-        _paintTick.Update(v => v + 1);
+        _itemsVersion.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         OnItemsChanged?.Invoke(CursorTrailDrawChange.Undone, removed, _items.AsReadOnly());
     }
 
@@ -357,7 +358,8 @@ public sealed partial class CursorTrailDraw : Component
         _items.Clear();
         _lastRawBeforeSnap = null;
         _snapNotice.Value = null;
-        _paintTick.Update(v => v + 1);
+        _itemsVersion.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         OnItemsChanged?.Invoke(CursorTrailDrawChange.Cleared, null, _items.AsReadOnly());
     }
 
@@ -368,7 +370,8 @@ public sealed partial class CursorTrailDraw : Component
         _items[^1] = raw;
         _lastRawBeforeSnap = null;
         _snapNotice.Value = null;
-        _paintTick.Update(v => v + 1);
+        _itemsVersion.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         OnItemsChanged?.Invoke(CursorTrailDrawChange.KeptAsDrawn, raw, _items.AsReadOnly());
     }
 
@@ -390,7 +393,7 @@ public sealed partial class CursorTrailDraw : Component
             _snapNotice.Value = null;
             _lastRawBeforeSnap = null;
         }
-        _paintTick.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandlePointerMove(PointerEvent e, CursorTrailDrawTool tool)
@@ -403,14 +406,14 @@ public sealed partial class CursorTrailDraw : Component
             {
                 _laserTrail.Add(new LaserPoint { Pos = pt, Age = 0.0 });
                 EnsureLaserTimer();
-                _paintTick.Update(v => v + 1);
+                (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             }
             return;
         }
         if (_activeStroke is null) return;
         if (DistSq(_activeStroke[^1], pt) < 3f) return;
         _activeStroke.Add(pt);
-        _paintTick.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandlePointerUp(PointerEvent e, CursorTrailDrawTool tool, string inkId, bool snap)
@@ -436,7 +439,8 @@ public sealed partial class CursorTrailDraw : Component
             _items.Add(snapped);
             _lastRawBeforeSnap = rawItem;
             _snapNotice.Value = FormattableString.Invariant($"Snapped to {shape} ·");
-            _paintTick.Update(v => v + 1);
+            _itemsVersion.Update(v => v + 1);
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             OnItemsChanged?.Invoke(CursorTrailDrawChange.Snapped, snapped, _items.AsReadOnly());
         }
         else
@@ -444,7 +448,8 @@ public sealed partial class CursorTrailDraw : Component
             _items.Add(rawItem);
             _lastRawBeforeSnap = null;
             _snapNotice.Value = null;
-            _paintTick.Update(v => v + 1);
+            _itemsVersion.Update(v => v + 1);
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             OnItemsChanged?.Invoke(CursorTrailDrawChange.Added, rawItem, _items.AsReadOnly());
         }
     }
@@ -458,6 +463,7 @@ public sealed partial class CursorTrailDraw : Component
     private void StepLaser()
     {
         _laserTimer = null;
+        if (!IsMounted) return;
         double dt = s_laserTick.TotalSeconds;
         double fadeSec = Math.Max(0.2, LaserFade.TotalSeconds);
         for (int i = _laserTrail.Count - 1; i >= 0; i--)
@@ -465,7 +471,7 @@ public sealed partial class CursorTrailDraw : Component
             _laserTrail[i].Age += dt;
             if (_laserTrail[i].Age >= fadeSec) _laserTrail.RemoveAt(i);
         }
-        _paintTick.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (_laserTrail.Count > 0) EnsureLaserTimer();
     }
 

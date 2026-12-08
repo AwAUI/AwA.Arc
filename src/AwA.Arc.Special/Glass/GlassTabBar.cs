@@ -22,7 +22,7 @@ public sealed class GlassTab
 
 /// <summary>
 /// Floating frosted-glass bottom tab bar with a spring-gliding bright glass selection lens,
-/// interactive drag scrubbing across tabs, optional icon badges, and keyboard navigation.
+/// interactive drag scrubbing across tabs, pointer-tracked specular sheen, and zero-DOM-rebuild animation.
 /// </summary>
 public sealed partial class GlassTabBar : Component
 {
@@ -35,13 +35,18 @@ public sealed partial class GlassTabBar : Component
     ];
 
     private readonly Ref<Element> _barRef = new();
+    private readonly Ref<Element> _lensRef = new();
     private readonly State<int> _selectedIndex = new(0);
-    private readonly State<double> _lensPos = new(0.0);
-    private readonly State<double> _lensStretch = new(0.0);
 
     private double _posVal;
     private double _posVel;
     private double _posTarget;
+    private double _stretch;
+    private double _sheenX = 0.25;
+    private double _sheenY = 0.35;
+    private double _sheenAlpha;
+    private double _sheenAlphaTarget;
+    private int _tabCount = 4;
     private bool _dragging;
     private long _dragPointerId = -1;
     private IDisposable? _animTimer;
@@ -63,18 +68,23 @@ public sealed partial class GlassTabBar : Component
     protected override Node Build()
     {
         var tabs = Tabs is { Count: > 0 } custom ? custom : s_defaultTabs;
+        _tabCount = tabs.Count;
         int selected = Math.Clamp(SelectedIndex ?? _selectedIndex.Value, 0, tabs.Count - 1);
-        double lensPos = Math.Clamp(_lensPos.Value, 0.0, Math.Max(0, tabs.Count - 1));
-        double stretch = _lensStretch.Value;
-        var tokens = ArcThemeManager.Tokens;
+        if (SelectedIndex.HasValue && Math.Abs(_posTarget - selected) > 0.01 && !_dragging)
+        {
+            _posTarget = selected;
+            _posVal = selected;
+        }
 
         float tabW = ShowLabels ? 82f : 62f;
         float barH = ShowLabels ? 62f : 50f;
         const float pad = 5f;
         float barW = tabs.Count * tabW + pad * 2f;
 
-        var lensCanvas = new PaintSurface((dc, rect) => PaintGlassBar(dc, rect, tabs.Count, lensPos, stretch, pad, tokens))
+        var lensCanvas = new DrawingSurface(ctx =>
+            PaintGlassBar(ctx.DrawingContext, ctx.ContentBox, _tabCount, _posVal, _stretch, pad, new Point((float)_sheenX, (float)_sheenY), (float)_sheenAlpha, ArcThemeManager.Tokens))
         {
+            Ref = _lensRef,
             Width = barW,
             Height = barH,
             Class = "absolute inset-0 block pointer-events-none",
@@ -139,10 +149,12 @@ public sealed partial class GlassTabBar : Component
             Role = Role.TabList,
             TabIndex = 0,
             Style = FormattableString.Invariant($"width: {barW:0.##}px; height: {barH:0.##}px; padding: {pad:0.##}px;"),
+            OnPointerEnter = e => { _sheenAlphaTarget = 1.0; UpdateSheen(e); EnsureAnim(); },
             OnPointerDown = e => BeginScrub(e, tabs.Count),
-            OnPointerMove = e => MoveScrub(e, tabs.Count),
+            OnPointerMove = e => { UpdateSheen(e); MoveScrub(e, tabs.Count); },
             OnPointerUp = e => EndScrub(e, tabs),
             OnPointerCancel = e => EndScrub(e, tabs),
+            OnPointerLeave = _ => { _sheenAlphaTarget = 0.0; EnsureAnim(); },
             OnKeyDown = e => HandleKeyDown(e, selected, tabs),
             Children = [lensCanvas, row],
         };
@@ -151,7 +163,7 @@ public sealed partial class GlassTabBar : Component
         return ArcSpecialParts.Style(
             bar,
             "arc-glass-tab-bar",
-            "arc-special-glass relative inline-flex items-center rounded-pill shadow-floating select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            "arc-special-glass relative inline-flex items-center overflow-hidden rounded-pill shadow-floating select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Class,
             Rest);
     }
@@ -160,8 +172,20 @@ public sealed partial class GlassTabBar : Component
     {
         int clamped = Math.Clamp(index, 0, tabs.Count - 1);
         _selectedIndex.Value = clamped;
-        StartSpring(clamped);
+        _posTarget = clamped;
+        EnsureAnim();
         OnSelect?.Invoke(clamped, tabs[clamped]);
+    }
+
+    private void UpdateSheen(PointerEvent e)
+    {
+        if (_barRef.Current is not { } el) return;
+        var rect = el.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+        if (rect.Width <= 0f || rect.Height <= 0f) return;
+        _sheenX = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0.0, 1.0);
+        _sheenY = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0.0, 1.0);
+        (_lensRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void BeginScrub(PointerEvent e, int count)
@@ -196,8 +220,8 @@ public sealed partial class GlassTabBar : Component
         double continuous = Math.Clamp(norm * count - 0.5, 0.0, Math.Max(0, count - 1));
         _posVel = (continuous - _posVal) * 20.0;
         _posVal = continuous;
-        _lensPos.Value = continuous;
-        _lensStretch.Value = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.26);
+        _stretch = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.26);
+        (_lensRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandleKeyDown(KeyEvent e, int selected, IReadOnlyList<GlassTab> tabs)
@@ -217,19 +241,18 @@ public sealed partial class GlassTabBar : Component
         }
     }
 
-    private void StartSpring(double target)
+    private void EnsureAnim()
     {
-        _posTarget = target;
-        _animTimer?.Dispose();
-        _animTimer = null;
-        if (Root?.Clock is null)
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
         {
-            _posVal = target;
+            _posVal = _posTarget;
             _posVel = 0;
-            _lensPos.Value = target;
-            _lensStretch.Value = 0;
+            _stretch = 0;
+            _sheenAlpha = _sheenAlphaTarget;
+            (_lensRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
+        if (_animTimer is not null) return;
         ScheduleTick();
     }
 
@@ -237,59 +260,46 @@ public sealed partial class GlassTabBar : Component
     {
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
-            bool moving = ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _lensPos.Value = _posVal;
-            _lensStretch.Value = moving ? Math.Clamp(Math.Abs(_posVel) * 0.028, 0.0, 0.28) : 0.0;
-            if (moving) ScheduleTick();
-            else _animTimer = null;
+            _animTimer = null;
+            if (!IsMounted) return;
+            const double dt = 1.0 / 60.0;
+            bool moving = !_dragging && ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, dt, ArcMotionPresets.Morph);
+            _stretch = moving ? Math.Clamp(Math.Abs(_posVel) * 0.028, 0.0, 0.28) : 0.0;
+
+            double da = _sheenAlphaTarget - _sheenAlpha;
+            bool fading = Math.Abs(da) > 0.005;
+            if (fading) _sheenAlpha += da * Math.Min(1.0, dt * 11.0);
+            else _sheenAlpha = _sheenAlphaTarget;
+
+            (_lensRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (moving || fading) ScheduleTick();
         });
     }
 
-    private static void PaintGlassBar(DrawingContext dc, Rect rect, int count, double lensPos, double stretch, float pad, ArcDesignTokens tokens)
+    private static void PaintGlassBar(
+        DrawingContext dc,
+        Rect rect,
+        int count,
+        double lensPos,
+        double stretch,
+        float pad,
+        Point sheenNorm,
+        float sheenAlpha,
+        ArcDesignTokens tokens)
     {
         if (count <= 0 || rect.Width <= pad * 2f) return;
         float barR = rect.Height * 0.5f;
 
-        // Frosted floating pill backdrop + rim bevel
-        var barBg = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, tokens.IsDark ? 0.66f : 0.80f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, tokens.IsDark ? 0.54f : 0.68f)),
-            ]);
-        dc.FillRoundRect(new RoundRect(rect, barR), new Paint(barBg));
+        GlassOpticalPainter.PaintPane(dc, rect, barR, sheenNorm, sheenAlpha, 0.85f, tokens);
 
         float slotW = (rect.Width - pad * 2f) / count;
         float lensH = rect.Height - pad * 2f;
         float lensW = slotW * (1f + (float)stretch);
-        float cx = pad + ((float)lensPos + 0.5f) * slotW;
+        float cx = pad + ((float)Math.Clamp(lensPos, 0.0, Math.Max(0, count - 1)) + 0.5f) * slotW;
         float lx = Math.Clamp(cx - lensW * 0.5f, pad, rect.Width - pad - lensW);
         var lensRect = new Rect(lx, pad, lensW, lensH);
         float lensR = lensH * 0.5f;
 
-        // Luminous glass lens highlight
-        var lensGrad = new LinearGradientBrush(
-            lensRect.TopLeft,
-            lensRect.BottomLeft,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.24f : 0.94f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Accent, tokens.IsDark ? 0.16f : 0.10f)),
-            ]);
-        dc.FillRoundRect(new RoundRect(lensRect, lensR), new Paint(lensGrad));
-        dc.StrokeRoundRect(
-            new RoundRect(lensRect.Inflate(-0.5f), lensR),
-            ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.36f : 0.92f),
-            new Stroke(1f));
-
-        // Outer pill 1px bevel
-        var rim = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.38f : 0.88f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.32f)),
-            ]);
-        dc.StrokeRoundRect(new RoundRect(rect.Inflate(-0.5f), barR), new Paint(rim), new Stroke(1f));
+        GlassOpticalPainter.PaintLensPill(dc, lensRect, lensR, tokens);
     }
 }

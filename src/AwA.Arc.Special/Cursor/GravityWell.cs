@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
@@ -12,8 +11,9 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Special;
 
 /// <summary>
-/// Grid of tactile rounded tiles that bend, lean, shrink, and dim toward a spring-smoothed
-/// gravitational pointer well and ripple outward with shockwave pulses on click or keypress.
+/// Grid of tactile rounded tiles that bend, shrink, and dim toward a spring-smoothed gravitational
+/// pointer well with orbital field particles and expanding shockwave rings on click or keypress.
+/// Zero DOM rebuilds during physics frames via <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/>.
 /// </summary>
 public sealed partial class GravityWell : Component
 {
@@ -29,7 +29,6 @@ public sealed partial class GravityWell : Component
     }
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _frame = new(0);
 
     private float[] _homeX = [];
     private float[] _homeY = [];
@@ -58,14 +57,15 @@ public sealed partial class GravityWell : Component
     private double _targetX;
     private double _targetY;
     private double _presence;
+    private double _orbitTime;
     private bool _inside;
     private IDisposable? _timer;
 
-    /// <summary>Surface width in logical pixels (default 400).</summary>
-    public float Width { get; set; } = 400f;
+    /// <summary>Surface width in logical pixels (default 440).</summary>
+    public float Width { get; set; } = 440f;
 
-    /// <summary>Surface height in logical pixels (default 252).</summary>
-    public float Height { get; set; } = 252f;
+    /// <summary>Surface height in logical pixels (default 268).</summary>
+    public float Height { get; set; } = 268f;
 
     /// <summary>Number of tile columns (default 6).</summary>
     public int Columns { get; set; } = 6;
@@ -76,14 +76,14 @@ public sealed partial class GravityWell : Component
     /// <summary>Gap between adjacent tiles in logical pixels (default 8).</summary>
     public double Gap { get; set; } = 8.0;
 
-    /// <summary>Influence radius of the gravitational well in logical pixels (default 145).</summary>
-    public double Radius { get; set; } = 145.0;
+    /// <summary>Influence radius of the gravitational well in logical pixels (default 155).</summary>
+    public double Radius { get; set; } = 155.0;
 
     /// <summary>Pull strength multiplier (default 1.0).</summary>
     public double Strength { get; set; } = 1.0;
 
-    /// <summary>Corner radius of each tile in logical pixels (default 10).</summary>
-    public float TileCornerRadius { get; set; } = 10f;
+    /// <summary>Corner radius of each tile in logical pixels (default 11).</summary>
+    public float TileCornerRadius { get; set; } = 11f;
 
     /// <summary>Accessible name of the gravity well grid.</summary>
     public string Label { get; set; } = "Gravity well";
@@ -104,15 +104,13 @@ public sealed partial class GravityWell : Component
 
     protected override Node Build()
     {
-        _ = _frame.Value;
-        var tokens = ArcThemeManager.Tokens;
         float w = MathF.Max(160f, Width);
         float h = MathF.Max(120f, Height);
         int cols = Math.Clamp(Columns, 2, 12);
         int rows = Math.Clamp(Rows, 2, 10);
         EnsureGrid(w, h, cols, rows);
 
-        var surface = new PaintSurface((dc, rect) => PaintTiles(dc, rect, tokens))
+        var surface = new DrawingSurface(ctx => PaintTiles(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens))
         {
             Ref = _surfaceRef,
             Width = w,
@@ -159,7 +157,7 @@ public sealed partial class GravityWell : Component
             Style = FormattableString.Invariant($"width:{w:0}px;"),
             Children =
             [
-                new UIText("Hover to bend · click to send a shockwave"),
+                new UIText("Hover to bend field · click to send a shockwave"),
                 pulseBtn,
             ],
         };
@@ -280,10 +278,13 @@ public sealed partial class GravityWell : Component
     private void Step()
     {
         _timer = null;
+        if (!IsMounted) return;
         double dt = s_frameInterval.TotalSeconds;
         bool canMove = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+        _orbitTime += dt;
 
-        _presence += ((_inside ? 1.0 : 0.0) - _presence) * Math.Min(1.0, dt * 7.5);
+        _presence += ((_inside ? 1.0 : 0.0) - _presence) * Math.Min(1.0, dt * 8.0);
+        if (!_inside && _presence < 0.004) _presence = 0.0;
         ArcSpecialParts.StepSpring(ref _wellX, ref _wellVelX, _targetX, dt, in s_wellSpring);
         ArcSpecialParts.StepSpring(ref _wellY, ref _wellVelY, _targetY, dt, in s_wellSpring);
 
@@ -300,12 +301,12 @@ public sealed partial class GravityWell : Component
                 double d = Math.Sqrt(dx * dx + dy * dy);
                 if (d >= prevDist && d <= nextDist)
                 {
-                    double atten = Math.Max(0.25, 1.0 - d / 420.0);
+                    double atten = Math.Max(0.25, 1.0 - d / 440.0);
                     if (canMove && d > 0.5)
                     {
-                        _velX[t] += (dx / d) * 320.0 * atten;
-                        _velY[t] += (dy / d) * 320.0 * atten;
-                        _scaleVel[t] -= 2.8 * atten;
+                        _velX[t] += (dx / d) * 340.0 * atten;
+                        _velY[t] += (dy / d) * 340.0 * atten;
+                        _scaleVel[t] -= 3.0 * atten;
                     }
                     _ring[t] = MathF.Min(1f, _ring[t] + (float)(1.05 * atten));
                 }
@@ -320,7 +321,7 @@ public sealed partial class GravityWell : Component
 
         double rad = Math.Max(30.0, Radius);
         double str = Math.Clamp(Strength, 0.0, 2.0);
-        bool active = _inside || _waveCount > 0 || _presence > 0.01;
+        bool active = _inside || _waveCount > 0 || _presence > 0.005;
 
         for (int i = 0; i < _homeX.Length; i++)
         {
@@ -330,9 +331,9 @@ public sealed partial class GravityWell : Component
             double u = Math.Clamp(dist / rad, 0.0, 1.0);
             double field = (1.0 - u) * (1.0 - u) * _presence * str;
 
-            double targetOx = canMove ? dx * 0.32 * field : 0.0;
-            double targetOy = canMove ? dy * 0.32 * field : 0.0;
-            double targetScale = canMove ? Math.Clamp(1.0 - 0.38 * field, 0.55, 1.15) : 1.0;
+            double targetOx = canMove ? dx * 0.34 * field : 0.0;
+            double targetOy = canMove ? dy * 0.34 * field : 0.0;
+            double targetScale = canMove ? Math.Clamp(1.0 - 0.38 * field, 0.54, 1.15) : 1.0;
 
             bool mx = ArcSpecialParts.StepSpring(ref _offX[i], ref _velX[i], targetOx, dt, in s_tileSpring);
             bool my = ArcSpecialParts.StepSpring(ref _offY[i], ref _velY[i], targetOy, dt, in s_tileSpring);
@@ -342,22 +343,41 @@ public sealed partial class GravityWell : Component
             _depth[i] = (float)Math.Clamp(field, 0.0, 1.0);
             if (_ring[i] > 0.004f)
             {
-                _ring[i] = MathF.Max(0f, _ring[i] - (float)(dt * 3.4));
+                _ring[i] = MathF.Max(0f, _ring[i] - (float)(dt * 3.2));
                 active = true;
             }
         }
 
-        _frame.Update(v => v + 1);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (active) EnsureTimer();
     }
 
     private void PaintTiles(DrawingContext dc, Rect rect, ArcDesignTokens tokens)
     {
-        // Sort tiles deepest-first so shallower neighbors overlap tiles pulled into the well
-        Array.Sort(_drawOrder, (a, b) => _depth[b].CompareTo(_depth[a]));
-
         float ox = rect.Left;
         float oy = rect.Top;
+
+        // 1. Subtle gravitational field aura under the cursor well
+        if (_presence > 0.01)
+        {
+            float wx = ox + (float)_wellX;
+            float wy = oy + (float)_wellY;
+            float wellR = (float)Math.Max(48.0, Radius * 0.95);
+            float p = (float)_presence;
+            var wellGlow = new RadialGradientBrush(
+                new Point(wx, wy),
+                wellR,
+                [
+                    new GradientStop(0.0f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.22f * p)),
+                    new GradientStop(0.5f, ArcSpecialParts.WithAlpha(tokens.Series2, 0.09f * p)),
+                    new GradientStop(1.0f, ArcSpecialParts.WithAlpha(tokens.Accent, 0f)),
+                ]);
+            ArcSpecialParts.DrawCircle(dc, wx, wy, wellR, new Paint(wellGlow));
+            ArcSpecialParts.StrokeCircle(dc, wx, wy, 14f + 6f * MathF.Sin((float)_orbitTime * 3.2f), ArcSpecialParts.WithAlpha(tokens.Accent, 0.28f * p), new Stroke(1.2f));
+        }
+
+        // 2. Sort tiles deepest-first so shallower neighbors overlap tiles pulled into the well
+        Array.Sort(_drawOrder, (a, b) => _depth[b].CompareTo(_depth[a]));
 
         for (int k = 0; k < _drawOrder.Length; k++)
         {
@@ -370,22 +390,74 @@ public sealed partial class GravityWell : Component
             float cy = oy + _homeY[i] + (float)_offY[i];
             var tileRect = new Rect(cx - sz * 0.5f, cy - sz * 0.5f, sz, sz);
             float cr = MathF.Min(TileCornerRadius * sc, sz * 0.4f);
+            var rr = new RoundRect(tileRect, cr);
 
-            Color baseFill = ArcSpecialParts.LerpColor(tokens.SurfaceRaised, tokens.SurfaceMuted, d * 0.75f);
+            Color baseFill = ArcSpecialParts.LerpColor(tokens.SurfaceRaised, tokens.SurfaceMuted, d * 0.72f);
             Color fill = rFlash > 0.02f
-                ? ArcSpecialParts.LerpColor(baseFill, tokens.AccentSubtle, rFlash * 0.8f)
+                ? ArcSpecialParts.LerpColor(baseFill, tokens.AccentSubtle, rFlash * 0.85f)
                 : baseFill;
             Color border = rFlash > 0.02f
                 ? ArcSpecialParts.LerpColor(tokens.Border, tokens.Accent, rFlash)
-                : ArcSpecialParts.LerpColor(tokens.Border, tokens.BorderSubtle, d);
+                : ArcSpecialParts.LerpColor(tokens.Border, tokens.Accent, d * 0.45f);
 
-            dc.FillRoundRect(new RoundRect(tileRect, cr), ArcSpecialParts.WithAlpha(fill, 1f - 0.32f * d));
-            dc.StrokeRoundRect(new RoundRect(tileRect, cr), border, new Stroke(rFlash > 0.05f ? 1.6f : 1f));
+            // Subtle depth elevation shadow
+            if (d < 0.75f)
+            {
+                dc.FillRoundRect(new RoundRect(tileRect.Offset(0f, 2f * (1f - d)), cr), ArcSpecialParts.WithAlpha(new Color(0f, 0f, 0f, 1f), (tokens.IsDark ? 0.26f : 0.07f) * (1f - d)));
+            }
 
-            // Center marker dot colored by series palette
+            dc.FillRoundRect(rr, ArcSpecialParts.WithAlpha(fill, 1f - 0.28f * d));
+
+            // Top specular highlight bevel
+            dc.DrawLine(
+                new Point(tileRect.Left + cr, tileRect.Top + 1f),
+                new Point(tileRect.Right - cr, tileRect.Top + 1f),
+                ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), (tokens.IsDark ? 0.14f : 0.65f) * (1f - 0.5f * d)),
+                new Stroke(1f));
+
+            dc.StrokeRoundRect(rr, border, new Stroke(rFlash > 0.05f ? 1.6f : 1f));
+
+            // Center luminous orb dot colored by series palette
             Color dotCol = ArcSpecialParts.SeriesColor(tokens, i);
-            float dotR = MathF.Max(2f, sz * 0.12f);
-            ArcSpecialParts.DrawCircle(dc, cx, cy, dotR, ArcSpecialParts.WithAlpha(dotCol, Math.Clamp(0.45f + 0.55f * (d + rFlash), 0.25f, 1f)));
+            float dotR = MathF.Max(2.2f, sz * 0.11f);
+            if (d > 0.12f || rFlash > 0.1f)
+            {
+                ArcSpecialParts.DrawCircle(dc, cx, cy, dotR * 2.2f, ArcSpecialParts.WithAlpha(dotCol, Math.Clamp(0.24f * (d + rFlash), 0f, 0.42f)));
+            }
+            ArcSpecialParts.DrawCircle(dc, cx, cy, dotR, ArcSpecialParts.WithAlpha(dotCol, Math.Clamp(0.48f + 0.52f * (d + rFlash), 0.25f, 1f)));
+        }
+
+        // 3. Orbiting field particles circling the cursor well
+        if (_presence > 0.04)
+        {
+            float wx = ox + (float)_wellX;
+            float wy = oy + (float)_wellY;
+            float p = (float)_presence;
+            for (int orb = 0; orb < 6; orb++)
+            {
+                float a = (float)_orbitTime * (2.2f + (orb % 3) * 0.7f) + orb * (MathF.PI / 3f);
+                float r = 18f + (orb % 3) * 14f;
+                float px = wx + MathF.Cos(a) * r;
+                float py = wy + MathF.Sin(a) * r;
+                Color pc = orb % 2 == 0 ? tokens.Accent : tokens.Series2;
+                ArcSpecialParts.DrawCircle(dc, px, py, 2.2f, new Paint(ArcSpecialParts.WithAlpha(pc, 0.72f * p), BlendMode.Plus));
+            }
+        }
+
+        // 4. Expanding visible shockwave rings
+        for (int w = 0; w < _waveCount; w++)
+        {
+            float age = (float)_waves[w].Age;
+            float radius = age * 680f;
+            float fade = MathF.Max(0f, 1f - age / 0.85f);
+            if (fade <= 0.01f) continue;
+            ArcSpecialParts.StrokeCircle(
+                dc,
+                ox + (float)_waves[w].X,
+                oy + (float)_waves[w].Y,
+                radius,
+                ArcSpecialParts.WithAlpha(tokens.Accent, fade * 0.55f),
+                new Stroke(2.2f * fade + 0.6f));
         }
     }
 

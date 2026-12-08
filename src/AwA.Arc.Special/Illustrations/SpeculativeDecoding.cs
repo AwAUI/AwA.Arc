@@ -23,7 +23,8 @@ public sealed record DecodeToken(string Text, double Ease, string? WrongGuess = 
 
 /// <summary>
 /// Animated explainer of speculative decoding: a fast draft model proposes K tokens ahead and the target model
-/// verifies them in one parallel forward pass, comparing speedup against autoregressive baseline decoding.
+/// verifies them in one parallel forward pass with a luminous verification beam and speed-comparison bars.
+/// Continuous frames paint via <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class SpeculativeDecoding : Component
 {
@@ -57,13 +58,15 @@ public sealed partial class SpeculativeDecoding : Component
 
     private sealed record PlannedRound(int StartIdx, int DraftCount, int AcceptedCount, bool HasRejection, string? RejectedGuess);
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _phaseKey = new(0);
     private readonly State<int> _draftLength = new(4);
     private readonly State<bool> _playing = new(true);
     private IDisposable? _timer;
     private double _roundClock;
     private bool _doneNotified;
     private bool _userControlled;
+    private int _lastPhaseKey = -1;
 
     public string Title { get; set; } = "Speculative decoding";
     public string DraftLabel { get; set; } = "Draft 1.5B";
@@ -84,7 +87,7 @@ public sealed partial class SpeculativeDecoding : Component
             _playing.Value = false;
             var rounds = BuildRounds(GetTokens(), _draftLength.Peek());
             _roundClock = rounds.Count;
-            _tick.Value = _tick.Peek() + 1;
+            SyncDiscretePhase(rounds.Count);
             return;
         }
         _playing.Value = true;
@@ -101,8 +104,8 @@ public sealed partial class SpeculativeDecoding : Component
 
     private void ScheduleTick()
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
+        if (_timer is not null || Root?.Clock is null) return;
+        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(28), OnTick);
     }
 
     private static List<PlannedRound> BuildRounds(IReadOnlyList<DecodeToken> toks, int k)
@@ -127,20 +130,34 @@ public sealed partial class SpeculativeDecoding : Component
                 accepted++;
             }
             rounds.Add(new PlannedRound(idx, draft, accepted, rejected, wrong));
-            idx += accepted + 1; // +1 bonus/corrected token from target pass
+            idx += accepted + 1;
         }
         return rounds;
+    }
+
+    private void SyncDiscretePhase(int roundCount)
+    {
+        bool completed = _roundClock >= roundCount;
+        int curRoundIdx = completed ? Math.Max(0, roundCount - 1) : Math.Clamp((int)_roundClock, 0, Math.Max(0, roundCount - 1));
+        float subT = completed ? 1f : (float)Math.Clamp(_roundClock - curRoundIdx, 0.0, 1.0);
+        int subPhase = completed ? 2 : (subT >= 0.65f ? 1 : 0);
+        int key = curRoundIdx * 10 + subPhase;
+        if (key != _lastPhaseKey)
+        {
+            _lastPhaseKey = key;
+            _phaseKey.Value = key;
+        }
     }
 
     private void OnTick()
     {
         _timer = null;
-        if (!IsMounted || !_playing.Peek()) return;
+        if (!IsMounted || !_playing.Peek() || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
 
         var toks = GetTokens();
         int k = _draftLength.Peek();
         var rounds = BuildRounds(toks, k);
-        _roundClock += 0.033 * 0.72;
+        _roundClock += 0.028 * 0.72;
         if (_roundClock >= rounds.Count && !_doneNotified)
         {
             _doneNotified = true;
@@ -153,7 +170,8 @@ public sealed partial class SpeculativeDecoding : Component
             _doneNotified = false;
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        SyncDiscretePhase(rounds.Count);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -170,8 +188,10 @@ public sealed partial class SpeculativeDecoding : Component
         _draftLength.Value = k;
         _roundClock = 0.0;
         _doneNotified = false;
+        _lastPhaseKey = -1;
         _playing.Value = true;
-        _tick.Value = _tick.Peek() + 1;
+        SyncDiscretePhase(BuildRounds(GetTokens(), k).Count);
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -181,12 +201,16 @@ public sealed partial class SpeculativeDecoding : Component
         bool next = !_playing.Peek();
         _playing.Value = next;
         if (next) ScheduleTick();
+        else
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _phaseKey.Value;
         var toks = GetTokens();
         int k = _draftLength.Value;
         var rounds = BuildRounds(toks, k);
@@ -209,8 +233,6 @@ public sealed partial class SpeculativeDecoding : Component
         }
         double acceptRate = totalDrafted > 0 ? (totalAccepted / (double)totalDrafted) * 100.0 : 0;
         double speedup = ComputeSpeedup(toks.Count, Math.Max(1, rounds.Count), k);
-        double baselineFrac = Math.Clamp((curRoundIdx + subT) / Math.Max(1.0, toks.Count), 0.0, 1.0);
-        double specFrac = Math.Clamp(emittedCount / (double)Math.Max(1, toks.Count), 0.0, 1.0);
 
         var kBar = new Div { Class = "inline-flex items-center rounded-pill border border-border bg-surface-muted p-0.5 gap-0.5" };
         for (int i = 0; i < DraftOptions.Length; i++)
@@ -252,17 +274,27 @@ public sealed partial class SpeculativeDecoding : Component
             ],
         };
 
-        bool comparing = IsComparing;
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawPipeline(dc, bounds, tokens, curRound, subT, specFrac, baselineFrac, comparing))
+        var surface = new DrawingSurface(ctx =>
         {
-            Width = 520f,
-            Height = 148f,
-            Style = "width: 100%; height: 148px;",
+            var curToks = GetTokens();
+            var curRounds = BuildRounds(curToks, _draftLength.Peek());
+            bool comp = _roundClock >= curRounds.Count;
+            int ri = comp ? Math.Max(0, curRounds.Count - 1) : Math.Clamp((int)_roundClock, 0, Math.Max(0, curRounds.Count - 1));
+            float st = comp ? 1f : (float)Math.Clamp(_roundClock - ri, 0.0, 1.0);
+            var rnd = curRounds.Count > 0 ? curRounds[ri] : new PlannedRound(0, 0, 0, false, null);
+            int emit = comp ? curToks.Count : Math.Min(curToks.Count, rnd.StartIdx + (st >= 0.65f ? rnd.AcceptedCount + 1 : 0));
+            double baseFrac = Math.Clamp((ri + st) / Math.Max(1.0, curToks.Count), 0.0, 1.0);
+            double spFrac = Math.Clamp(emit / (double)Math.Max(1, curToks.Count), 0.0, 1.0);
+            DrawPipeline(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, rnd, st, spFrac, baseFrac, IsComparing);
+        })
+        {
+            Ref = _surfaceRef,
+            Width = 540f,
+            Height = 160f,
+            Style = "width: 100%; height: 160px;",
             Class = "block",
         };
 
-        // Token output stream
         var stream = new Div { Class = "flex flex-wrap items-baseline gap-1 rounded-control border border-border-subtle bg-surface-muted/40 p-2.5 min-h-[54px]" };
         for (int i = 0; i < toks.Count; i++)
         {
@@ -298,9 +330,12 @@ public sealed partial class SpeculativeDecoding : Component
         {
             _userControlled = true;
             _playing.Value = false;
+            _timer?.Dispose();
+            _timer = null;
             _roundClock = Math.Floor(_roundClock + 0.01) + 1.0;
             if (_roundClock > rounds.Count) _roundClock = 0.0;
-            _tick.Value = _tick.Peek() + 1;
+            SyncDiscretePhase(rounds.Count);
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         });
         var restartBtn = MakeBtn(ArcIcons.RotateCcw, "Restart", "arc-speculative-decoding-restart", () => SetDraftK(k));
 
@@ -374,36 +409,84 @@ public sealed partial class SpeculativeDecoding : Component
         bool isComparing)
     {
         float w = bounds.Width;
-        float draftBoxW = 68f;
-        float targetBoxW = 78f;
-        float stageY = 16f;
-        float stageH = 68f;
+        float draftBoxW = 72f;
+        float targetBoxW = 82f;
+        float stageY = 14f;
+        float stageH = 74f;
+        float cy = stageY + stageH * 0.5f;
 
-        // Draft model box (left)
-        var draftRect = new Rect(6f, stageY + 10f, draftBoxW, stageH - 20f);
-        dc.FillRoundRect(new RoundRect(draftRect, 10f), ArcSpecialParts.WithAlpha(tokens.Accent, 0.14f));
-        dc.StrokeRoundRect(new RoundRect(draftRect, 10f), tokens.Accent, new Stroke(1.8f));
-
-        // Target verifier box (right)
+        // Data-flow conduit rails linking Draft -> Slots -> Target
+        var draftRect = new Rect(6f, stageY + 11f, draftBoxW, stageH - 22f);
         var targetRect = new Rect(w - targetBoxW - 6f, stageY, targetBoxW, stageH);
-        dc.FillRoundRect(new RoundRect(targetRect, 12f), ArcSpecialParts.WithAlpha(tokens.Success, 0.12f));
-        dc.StrokeRoundRect(new RoundRect(targetRect, 12f), tokens.Success, new Stroke(2f));
+
+        dc.DrawLine(new Point(draftRect.Right, cy), new Point(targetRect.Left, cy), ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.45f), new Stroke(1.6f));
+
+        // Draft model node (left) with luminous gradient
+        var draftGrad = new LinearGradientBrush(
+            draftRect.TopLeft,
+            draftRect.BottomRight,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.24f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.08f)),
+            ]);
+        dc.FillRoundRect(new RoundRect(draftRect, 11f), new Paint(draftGrad));
+        dc.StrokeRoundRect(new RoundRect(draftRect, 11f), tokens.Accent, new Stroke(1.8f));
+        // Draft mini neural layers
+        for (int b = 0; b < 3; b++)
+        {
+            float bx = draftRect.Left + 18f + b * 17f;
+            ArcSpecialParts.DrawCircle(dc, bx, cy - 8f, 3f, tokens.Accent);
+            ArcSpecialParts.DrawCircle(dc, bx, cy + 8f, 3f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.65f));
+        }
+
+        // Target 70B parallel verifier node (right)
+        var targetGrad = new LinearGradientBrush(
+            targetRect.TopLeft,
+            targetRect.BottomRight,
+            [
+                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Success, 0.24f)),
+                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Series2, 0.08f)),
+            ]);
+        dc.FillRoundRect(new RoundRect(targetRect, 13f), new Paint(targetGrad));
+        dc.StrokeRoundRect(new RoundRect(targetRect, 13f), tokens.Success, new Stroke(2f));
+        for (int r = 0; r < 3; r++)
+        {
+            float ry = targetRect.Top + 18f + r * 18f;
+            dc.FillRoundRect(new RoundRect(new Rect(targetRect.Left + 14f, ry, targetBoxW - 28f, 5f), 2.5f),
+                ArcSpecialParts.WithAlpha(tokens.Success, subT >= 0.48f ? 0.85f : 0.35f));
+        }
 
         // Draft token slots flying in the middle lane
         float laneL = draftRect.Right + 16f;
         float laneR = targetRect.Left - 16f;
         float laneW = MathF.Max(40f, laneR - laneL);
         int count = Math.Max(1, round.DraftCount);
-        float gap = 6f;
-        float slotW = MathF.Min(42f, (laneW - gap * (count - 1)) / count);
+        float gap = 7f;
+        float slotW = MathF.Min(44f, (laneW - gap * (count - 1)) / count);
         float totalSlotsW = slotW * count + gap * (count - 1);
         float startX = laneL + (laneW - totalSlotsW) * 0.5f;
-        float cy = stageY + stageH * 0.5f;
+
+        // Parallel verification scan wave sweeping left-to-right during subT 0.45..0.72
+        if (subT >= 0.44f && subT <= 0.78f)
+        {
+            float beamU = (subT - 0.44f) / 0.34f;
+            float beamX = startX - 6f + beamU * (totalSlotsW + 12f);
+            var beamGrad = new LinearGradientBrush(
+                new Point(beamX - 24f, cy),
+                new Point(beamX + 6f, cy),
+                [
+                    new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Success, 0f)),
+                    new GradientStop(0.8f, ArcSpecialParts.WithAlpha(tokens.Success, 0.36f)),
+                    new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Success, 0f)),
+                ]);
+            dc.FillRect(new Rect(beamX - 24f, stageY + 6f, 30f, stageH - 12f), new Paint(beamGrad));
+            dc.DrawLine(new Point(beamX, stageY + 8f), new Point(beamX, stageY + stageH - 8f), tokens.Success, new Stroke(2f, StrokeCap.Round));
+        }
 
         for (int i = 0; i < count; i++)
         {
             float sx = startX + i * (slotW + gap);
-            bool verified = subT >= 0.55f;
+            bool verified = subT >= 0.50f + (i / (float)Math.Max(1, count)) * 0.20f;
             bool accepted = i < round.AcceptedCount;
             bool rejected = round.HasRejection && i == round.AcceptedCount;
             Color c = !verified
@@ -414,25 +497,40 @@ public sealed partial class SpeculativeDecoding : Component
                         ? tokens.Danger
                         : tokens.TextMuted;
 
-            float slideOffset = subT < 0.45f ? (1f - Math.Clamp(subT / 0.45f, 0f, 1f)) * -18f : 0f;
-            var r = new Rect(sx + slideOffset, cy - 16f, slotW, 32f);
-            dc.FillRoundRect(new RoundRect(r, 8f), ArcSpecialParts.WithAlpha(c, verified && !accepted && !rejected ? 0.08f : 0.22f));
-            dc.StrokeRoundRect(new RoundRect(r, 8f), c, new Stroke(1.6f));
-            ArcSpecialParts.DrawCircle(dc, r.Center.X, r.Center.Y, 4f, c);
+            float launchDelay = i * 0.06f;
+            float slideU = Math.Clamp((subT - launchDelay) / 0.32f, 0f, 1f);
+            float slideOffset = (1f - slideU) * (1f - slideU) * -22f;
+            var r = new Rect(sx + slideOffset, cy - 18f, slotW, 36f);
+
+            if (verified && (accepted || rejected))
+            {
+                dc.FillRoundRect(new RoundRect(r.Inflate(3f), 10f), ArcSpecialParts.WithAlpha(c, 0.14f));
+            }
+            dc.FillRoundRect(new RoundRect(r, 9f), ArcSpecialParts.WithAlpha(c, verified && !accepted && !rejected ? 0.08f : 0.22f));
+            dc.StrokeRoundRect(new RoundRect(r, 9f), c, new Stroke(verified && (accepted || rejected) ? 2f : 1.5f));
+            ArcSpecialParts.DrawCircle(dc, r.Center.X, r.Center.Y, verified && accepted ? 4.8f : 3.8f, c);
         }
 
-        // Speed race bars at bottom
+        // Speed race comparison bars at bottom
         if (isComparing)
         {
             float barY1 = stageY + stageH + 22f;
-            float barY2 = barY1 + 18f;
+            float barY2 = barY1 + 19f;
             float trackW = MathF.Max(40f, w - 12f);
 
-            dc.FillRoundRect(new RoundRect(new Rect(6f, barY1, trackW, 8f), 4f), tokens.ControlTrack);
-            dc.FillRoundRect(new RoundRect(new Rect(6f, barY1, trackW * (float)specFrac, 8f), 4f), tokens.Success);
+            dc.FillRoundRect(new RoundRect(new Rect(6f, barY1, trackW, 9f), 4.5f), tokens.ControlTrack);
+            float specW = MathF.Max(8f, trackW * (float)specFrac);
+            var specGrad = new LinearGradientBrush(
+                new Point(6f, barY1),
+                new Point(6f + specW, barY1),
+                [
+                    new GradientStop(0f, tokens.Accent),
+                    new GradientStop(1f, tokens.Success),
+                ]);
+            dc.FillRoundRect(new RoundRect(new Rect(6f, barY1, specW, 9f), 4.5f), new Paint(specGrad));
 
             dc.FillRoundRect(new RoundRect(new Rect(6f, barY2, trackW, 8f), 4f), tokens.ControlTrack);
-            dc.FillRoundRect(new RoundRect(new Rect(6f, barY2, trackW * (float)baselineFrac, 8f), 4f), tokens.Series3);
+            dc.FillRoundRect(new RoundRect(new Rect(6f, barY2, MathF.Max(6f, trackW * (float)baselineFrac), 8f), 4f), tokens.Series3);
         }
     }
 }

@@ -43,14 +43,14 @@ public sealed partial class LiquidTabBar : Component
     ];
 
     private readonly Ref<Element> _barRef = new();
+    private readonly Ref<Element> _canvasRef = new();
     private readonly State<int> _selectedIndex = new(0);
     private readonly State<int> _hoveredIndex = new(-1);
-    private readonly State<double> _lensPos = new(0.0);
-    private readonly State<double> _lensStretch = new(0.0);
 
     private double _posVal;
     private double _posVel;
     private double _posTarget;
+    private double _stretchVal;
     private bool _dragging;
     private long _dragPointerId = -1;
     private IDisposable? _animTimer;
@@ -73,26 +73,20 @@ public sealed partial class LiquidTabBar : Component
     {
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         int selected = Math.Clamp(SelectedIndex ?? _selectedIndex.Value, 0, items.Count - 1);
-        int hovered = _hoveredIndex.Value;
-        double lensPos = Math.Clamp(_lensPos.Value, 0.0, Math.Max(0, items.Count - 1));
-        double stretch = _lensStretch.Value;
+        _ = _hoveredIndex.Value;
 
-        var tokens = ArcThemeManager.Tokens;
-        Color lensFill = LensColor ?? tokens.Foreground;
         float tabW = Labels == LiquidTabBarLabels.Never ? 58f : 104f;
         float barPad = 6f;
         float barH = 50f;
         float barW = items.Count * tabW + barPad * 2f;
 
-        double tipOffset = hovered >= 0 && hovered != selected && !_dragging
-            ? Math.Sign(hovered - selected) * 0.08
-            : 0.0;
-
-        var canvas = new PaintSurface((dc, rect) => PaintLens(dc, rect, items.Count, lensPos + tipOffset, stretch, barPad, lensFill, tokens))
+        var canvas = new DrawingSurface(PaintLensSurface)
         {
+            Ref = _canvasRef,
             Width = barW,
             Height = barH,
             Class = "absolute inset-0 block pointer-events-none",
+            Style = FormattableString.Invariant($"width: {barW:0.##}px; height: {barH:0.##}px;"),
         };
         canvas.Attributes["data-slot"] = "arc-liquid-tab-bar-canvas";
 
@@ -216,8 +210,8 @@ public sealed partial class LiquidTabBar : Component
         double continuous = Math.Clamp(norm * items.Count - 0.5, 0.0, Math.Max(0, items.Count - 1));
         _posVel = (continuous - _posVal) * 20.0;
         _posVal = continuous;
-        _lensPos.Value = continuous;
-        _lensStretch.Value = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.25);
+        _stretchVal = Math.Clamp(Math.Abs(_posVel) * 0.025, 0.0, 0.25);
+        InvalidateCanvas();
     }
 
     private void HandleKeyDown(KeyEvent e, int selected, IReadOnlyList<LiquidTabBarItem> items)
@@ -237,17 +231,19 @@ public sealed partial class LiquidTabBar : Component
         }
     }
 
+    private void InvalidateCanvas() => (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartSpring(double target)
     {
         _posTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _posVal = target;
             _posVel = 0;
-            _lensPos.Value = target;
-            _lensStretch.Value = 0;
+            _stretchVal = 0;
+            InvalidateCanvas();
             return;
         }
         ScheduleTick();
@@ -258,11 +254,24 @@ public sealed partial class LiquidTabBar : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _posVal, ref _posVel, _posTarget, 1.0 / 60.0, ArcMotionPresets.Morph);
-            _lensPos.Value = _posVal;
-            _lensStretch.Value = moving ? Math.Clamp(Math.Abs(_posVel) * 0.028, 0.0, 0.28) : 0.0;
+            _stretchVal = moving ? Math.Clamp(Math.Abs(_posVel) * 0.028, 0.0, 0.28) : 0.0;
+            InvalidateCanvas();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintLensSurface(DrawingSurfacePaintContext ctx)
+    {
+        var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
+        int selected = Math.Clamp(SelectedIndex ?? _selectedIndex.Peek(), 0, items.Count - 1);
+        int hovered = _hoveredIndex.Peek();
+        double lensPos = Math.Clamp(_posVal, 0.0, Math.Max(0, items.Count - 1));
+        double tipOffset = hovered >= 0 && hovered != selected && !_dragging
+            ? Math.Sign(hovered - selected) * 0.08
+            : 0.0;
+        var tokens = ArcThemeManager.Tokens;
+        PaintLens(ctx.DrawingContext, ctx.ContentBox, items.Count, lensPos + tipOffset, _stretchVal, 6f, LensColor ?? tokens.Foreground, tokens);
     }
 
     private static void PaintLens(

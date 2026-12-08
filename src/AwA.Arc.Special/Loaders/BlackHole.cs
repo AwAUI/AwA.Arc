@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -21,11 +22,30 @@ public enum BlackHoleDirection
 public sealed record BlackHoleItem(string Id, string Title, string Subtitle, string Meta);
 
 /// <summary>
-/// Gravitational delete transition with a live particle accretion disk: selected items spiral into a collapsing
-/// event horizon with gravitational lensing rings and shockwave feedback, and can be released back with Undo.
+/// Gravitational delete transition inspired by Arc BlackHole: features a point-mass gravitational lensing
+/// spacetime grid (<c>β = θ − θE²/θ</c>), multi-color relativistic accretion disk &amp; photon ring,
+/// obsidian event horizon core with <c>EaseOutBack</c> growth and collapse shockwave, and logarithmic-spiral
+/// (<c>θ = θ0 − k·ln(r / r0)</c>) ingestion and Undo release of selected items.
 /// </summary>
 public sealed partial class BlackHole : Component
 {
+    private const double ReferenceDurationMs = 1300.0;
+    private const double OpenStartMs = 15.0;
+    private const double OpenLengthMs = 190.0;
+    private const double GrowStartMs = 240.0;
+    private const double GrowEndMs = 1080.0;
+    private const double CollapseStartMs = 1110.0;
+    private const double CollapseLengthMs = 95.0;
+    private const double CollapsePower = 2.5;
+    private const double ShockStartMs = 1140.0;
+    private const double ShockLengthMs = 160.0;
+    private const double FallDelayMs = 110.0;
+    private const double FallLengthMs = 610.0;
+    private const double SpiralPitch = 0.88;
+    private const double BackOvershoot = 1.70158;
+    private const float CoreGrowth = 0.42f;
+    private const float EinsteinRatio = 3.2f;
+
     private static readonly IReadOnlyList<BlackHoleItem> DefaultItems =
     [
         new("m1", "Lena Hart", "Draft for the launch notes", "10:05"),
@@ -35,20 +55,32 @@ public sealed partial class BlackHole : Component
         new("m5", "Mei Tanaka", "Roadmap review outline", "Yesterday"),
     ];
 
+    private static readonly float[] StarSeeds =
+    [
+        0.07f, 0.14f, 0.18f, 0.78f, 0.25f, 0.29f, 0.34f, 0.86f,
+        0.41f, 0.12f, 0.56f, 0.18f, 0.68f, 0.24f, 0.77f, 0.82f,
+        0.85f, 0.34f, 0.91f, 0.71f, 0.13f, 0.52f, 0.88f, 0.16f,
+        0.62f, 0.89f, 0.29f, 0.64f, 0.74f, 0.49f, 0.46f, 0.84f,
+        0.19f, 0.38f, 0.81f, 0.58f, 0.33f, 0.11f, 0.52f, 0.76f,
+    ];
+
     private readonly Ref<Element> _canvasRef = new();
     private readonly State<HashSet<string>> _selectedIds = new(() => new HashSet<string>(StringComparer.Ordinal) { "m2", "m4" });
     private readonly State<HashSet<string>> _removedIds = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<bool> _animating = new(false);
     private readonly State<BlackHoleDirection> _direction = new(BlackHoleDirection.Swallow);
+
     private IDisposable? _timer;
     private double _ambientPhase;
     private double _transProgress;
     private List<string> _batchIds = new();
+    private List<int> _batchIndices = new();
 
     public string Title { get; set; } = "Mailbox";
     public IReadOnlyList<BlackHoleItem>? Items { get; set; }
-    public int DurationMs { get; set; } = 850;
-    public float HoleRadius { get; set; } = 24f;
+    public int DurationMs { get; set; } = 1300;
+    public float HoleRadius { get; set; } = 26f;
+    public bool AutoPlay { get; set; } = true;
     public Action<IReadOnlyList<BlackHoleItem>>? OnSwallowed { get; set; }
     public Action<IReadOnlyList<BlackHoleItem>>? OnRestored { get; set; }
     public string? Class { get; set; }
@@ -56,7 +88,7 @@ public sealed partial class BlackHole : Component
 
     protected override void OnMount()
     {
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+        if (AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
             ScheduleTick();
         }
@@ -72,8 +104,8 @@ public sealed partial class BlackHole : Component
 
     private void ScheduleTick()
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
+        if (_timer is not null || Root?.Clock is null) return;
+        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(24), OnTick);
     }
 
     private void OnTick()
@@ -81,19 +113,24 @@ public sealed partial class BlackHole : Component
         _timer = null;
         if (!IsMounted) return;
 
-        _ambientPhase += 0.033 * 1.4;
-        if (_animating.Peek())
+        bool running = _animating.Peek();
+        _ambientPhase += 0.024 * (running ? 2.4 : 1.15);
+        if (running)
         {
-            double dur = Math.Max(0.25, DurationMs / 1000.0);
-            _transProgress = Math.Min(1.0, _transProgress + 0.033 / dur);
+            double dur = Math.Max(0.35, DurationMs / 1000.0);
+            double speedFactor = _direction.Peek() == BlackHoleDirection.Release ? 1.0 / 0.92 : 1.0;
+            _transProgress = Math.Min(1.0, _transProgress + (0.024 / dur) * speedFactor);
             if (_transProgress >= 1.0)
             {
                 FinishTransition();
+                running = false;
             }
         }
 
         (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full || _animating.Peek())
+
+        bool keepRunning = running || (AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full);
+        if (keepRunning)
         {
             ScheduleTick();
         }
@@ -138,13 +175,20 @@ public sealed partial class BlackHole : Component
         var next = new HashSet<string>(_selectedIds.Peek(), StringComparer.Ordinal);
         if (!next.Add(id)) next.Remove(id);
         _selectedIds.Value = next;
+        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void StartSwallow()
     {
         var sel = _selectedIds.Peek();
         if (_animating.Peek() || sel.Count == 0) return;
+        var all = GetItems();
         _batchIds = new List<string>(sel);
+        _batchIndices = new List<int>(sel.Count);
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (sel.Contains(all[i].Id)) _batchIndices.Add(i);
+        }
         _direction.Value = BlackHoleDirection.Swallow;
         _transProgress = 0.0;
         _animating.Value = true;
@@ -160,7 +204,13 @@ public sealed partial class BlackHole : Component
     {
         var rem = _removedIds.Peek();
         if (_animating.Peek() || rem.Count == 0) return;
+        var all = GetItems();
         _batchIds = new List<string>(rem);
+        _batchIndices = new List<int>(rem.Count);
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (rem.Contains(all[i].Id)) _batchIndices.Add(i);
+        }
         _direction.Value = BlackHoleDirection.Release;
         _transProgress = 0.0;
         _animating.Value = true;
@@ -179,16 +229,28 @@ public sealed partial class BlackHole : Component
         var removed = _removedIds.Value;
         bool running = _animating.Value;
         var dir = _direction.Value;
-        float holeR = Math.Clamp(HoleRadius, 14f, 40f);
+        float holeR = Math.Clamp(HoleRadius, 16f, 44f);
+
         var vortexSurface = new DrawingSurface(ctx =>
-            DrawAccretionDisk(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, (float)_ambientPhase, holeR, _animating.Peek(), _direction.Peek(), _animating.Peek() ? (float)_transProgress : 0f, _animating.Peek() ? _batchIds.Count : _selectedIds.Peek().Count))
+            DrawBlackHoleScene(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ArcThemeManager.Tokens,
+                (float)_ambientPhase,
+                holeR,
+                _animating.Peek(),
+                _direction.Peek(),
+                _animating.Peek() ? (float)_transProgress : 0f,
+                _batchIndices,
+                _selectedIds.Peek().Count))
         {
             Ref = _canvasRef,
-            Width = 360f,
-            Height = 128f,
-            Style = "width: 100%; height: 128px;",
+            Width = 440f,
+            Height = 236f,
+            Style = "width: 100%; height: 236px;",
             Class = "block",
         };
+        vortexSurface.Attributes["data-slot"] = "arc-black-hole-stage";
 
         var rows = new NodeList(all.Count);
         for (int i = 0; i < all.Count; i++)
@@ -203,7 +265,7 @@ public sealed partial class BlackHole : Component
                 Class = ArcSpecialParts.Cn(
                     "flex w-full items-center justify-between gap-3 rounded-control border px-3 py-2 text-left cursor-pointer transition-all",
                     inFlight
-                        ? "border-accent/40 bg-accent-subtle/40 opacity-35 scale-95"
+                        ? "border-accent/40 bg-accent-subtle/40 opacity-25 scale-95"
                         : isSel
                             ? "border-accent bg-accent-subtle/60 text-foreground"
                             : "border-border-subtle bg-surface-raised text-foreground hover:bg-surface-muted/60"),
@@ -248,7 +310,7 @@ public sealed partial class BlackHole : Component
             OnClick = _ => StartSwallow(),
             Children =
             [
-                ArcSpecialParts.Glyph(ArcIcons.Zap, "size-3.5"),
+                ArcSpecialParts.Glyph(ArcIcons.Trash2, "size-3.5"),
                 new UIText(selected.Count > 0 ? FormattableString.Invariant($"Swallow {selected.Count}") : "Select items"),
             ],
         };
@@ -278,13 +340,26 @@ public sealed partial class BlackHole : Component
                     Class = "flex items-center justify-between gap-2",
                     Children =
                     [
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
+                        new Div
+                        {
+                            Class = "flex items-center gap-2",
+                            Children =
+                            [
+                                new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
+                                new Span(running
+                                    ? (dir == BlackHoleDirection.Swallow ? "Event horizon open" : "Releasing mass")
+                                    : FormattableString.Invariant($"{all.Count - removed.Count} items"))
+                                {
+                                    Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary",
+                                },
+                            ],
+                        },
                         new Div { Class = "flex items-center gap-1.5", Children = [deleteBtn, undoBtn] },
                     ],
                 },
                 new Div
                 {
-                    Class = "rounded-panel border border-border-subtle bg-surface-muted/40 overflow-hidden",
+                    Class = "rounded-panel border border-border overflow-hidden shadow-inner",
                     Children = [vortexSurface],
                 },
                 new Div { Class = "flex flex-col gap-1.5", Children = rows },
@@ -294,12 +369,72 @@ public sealed partial class BlackHole : Component
         return ArcSpecialParts.Style(
             root,
             "arc-black-hole",
-            "flex flex-col gap-3 rounded-surface border border-border bg-surface p-4 shadow-resting max-w-md",
+            "flex flex-col gap-3 rounded-surface border border-border bg-surface p-4 shadow-resting w-full max-w-[480px]",
             Class,
             Rest);
     }
 
-    private static void DrawAccretionDisk(
+    private static double EaseOutBack(double p)
+    {
+        p = Math.Clamp(p, 0.0, 1.0);
+        double q = p - 1.0;
+        return 1.0 + (BackOvershoot + 1.0) * q * q * q + BackOvershoot * q * q;
+    }
+
+    private static double EaseOutCubic(double p)
+    {
+        p = Math.Clamp(p, 0.0, 1.0);
+        double q = 1.0 - p;
+        return 1.0 - q * q * q;
+    }
+
+    private static void EvaluateHoleState(double tMs, float baseR, out float coreR, out float shockR, out float shockAlpha)
+    {
+        double core;
+        if (tMs <= OpenStartMs) core = baseR * 0.48;
+        else if (tMs < OpenStartMs + OpenLengthMs) core = baseR * (0.48 + 0.52 * EaseOutBack((tMs - OpenStartMs) / OpenLengthMs));
+        else if (tMs < GrowStartMs) core = baseR;
+        else if (tMs < GrowEndMs) core = baseR * (1.0 + CoreGrowth * (tMs - GrowStartMs) / (GrowEndMs - GrowStartMs));
+        else if (tMs < CollapseStartMs) core = baseR * (1.0 + CoreGrowth);
+        else if (tMs < CollapseStartMs + CollapseLengthMs)
+        {
+            double p = (tMs - CollapseStartMs) / CollapseLengthMs;
+            core = baseR * (1.0 + CoreGrowth) * Math.Max(0.18, 1.0 - Math.Pow(p, CollapsePower));
+        }
+        else core = baseR * 0.48;
+
+        coreR = (float)core;
+        shockR = 0f;
+        shockAlpha = 0f;
+        if (tMs > ShockStartMs && tMs < ShockStartMs + ShockLengthMs)
+        {
+            double p = (tMs - ShockStartMs) / ShockLengthMs;
+            shockR = (float)(baseR * 0.8 + 112.0 * EaseOutCubic(p));
+            shockAlpha = (float)(0.85 * (1.0 - p) * (1.0 - p));
+        }
+    }
+
+    /// <summary>
+    /// Forward point-mass lens deflection derived from <c>BlackHoleMath.LensSource</c>:
+    /// curves spacetime grid vertices around the Einstein ring of radius <paramref name="einstein"/>.
+    /// </summary>
+    private static Point DeflectByGravity(float x, float y, float cx, float cy, float einstein, float coreR)
+    {
+        float dx = x - cx;
+        float dy = y - cy;
+        float r2 = dx * dx + dy * dy;
+        float minR = MathF.Max(coreR * 0.9f, 8f);
+        if (r2 < 1e-4f) return new Point(cx, cy);
+        float r = MathF.Sqrt(r2);
+        // Point-mass Einstein deflection pushes background rays tangentially outward around the horizon
+        float e2 = einstein * einstein;
+        float shift = (e2 / (r + einstein * 0.65f)) * 0.42f;
+        float newR = MathF.Max(minR, r + shift);
+        float scale = newR / r;
+        return new Point(cx + dx * scale, cy + dy * scale);
+    }
+
+    private static void DrawBlackHoleScene(
         DrawingContext dc,
         Rect bounds,
         ArcDesignTokens tokens,
@@ -308,65 +443,310 @@ public sealed partial class BlackHole : Component
         bool running,
         BlackHoleDirection dir,
         float progress,
-        int itemCount)
+        List<int> batchIndices,
+        int selectedCount)
     {
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+
         float cx = bounds.Center.X;
         float cy = bounds.Center.Y;
-        float intensity = running ? MathF.Sin(progress * MathF.PI) : 0.25f;
-        float r = baseR * (0.85f + 0.35f * intensity);
 
-        // Gravitational lensing outer rings
-        for (int ring = 3; ring >= 1; ring--)
+        double swallowTimeMs = running
+            ? (dir == BlackHoleDirection.Swallow ? progress * ReferenceDurationMs : (1.0 - progress) * ReferenceDurationMs)
+            : 460.0;
+
+        float coreR;
+        float shockR;
+        float shockAlpha;
+        if (running)
         {
-            float rr = r + ring * (12f + intensity * 6f);
-            float alpha = (0.08f + intensity * 0.14f) / ring;
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, rr, ArcSpecialParts.WithAlpha(tokens.Accent, alpha), new Stroke(1.4f));
+            EvaluateHoleState(swallowTimeMs, baseR, out coreR, out shockR, out shockAlpha);
+        }
+        else
+        {
+            float breathe = 1f + 0.045f * MathF.Sin(phase * 1.4f);
+            coreR = baseR * 0.92f * breathe;
+            shockR = 0f;
+            shockAlpha = 0f;
         }
 
-        // Spiral accretion particles orbiting into event horizon
-        const int particleCount = 26;
+        float einstein = coreR * EinsteinRatio;
+        float intensity = running ? MathF.Sin(Math.Clamp(progress, 0f, 1f) * MathF.PI) : 0.35f;
+
+        dc.Save();
+        dc.ClipRect(bounds);
+
+        // 1. Deep space backdrop with subtle violet-indigo radial depth
+        Color spaceCenter = tokens.IsDark ? new Color(0.055f, 0.058f, 0.105f, 1f) : new Color(0.065f, 0.072f, 0.135f, 1f);
+        Color spaceEdge = new Color(0.018f, 0.020f, 0.036f, 1f);
+        var spaceBg = new RadialGradientBrush(
+            new Point(cx, cy),
+            MathF.Max(bounds.Width, bounds.Height) * 0.72f,
+            [
+                new GradientStop(0f, spaceCenter),
+                new GradientStop(0.55f, new Color(0.032f, 0.036f, 0.068f, 1f)),
+                new GradientStop(1f, spaceEdge),
+            ]);
+        dc.FillRect(bounds, new Paint(spaceBg));
+
+        // 2. Gravitationally lensed spacetime coordinate grid
+        Color gridCol = ArcSpecialParts.LerpColor(new Color(0.42f, 0.56f, 0.96f, 1f), tokens.Accent, 0.35f);
+        float gridAlpha = 0.18f + intensity * 0.14f;
+        const float step = 22f;
+        const int subdiv = 22;
+
+        // Horizontal warped field lines
+        for (float y = bounds.Top + 12f; y < bounds.Bottom; y += step)
+        {
+            var pb = new PathBuilder();
+            for (int s = 0; s <= subdiv; s++)
+            {
+                float x = bounds.Left + (bounds.Width * s) / subdiv;
+                var p = DeflectByGravity(x, y, cx, cy, einstein, coreR);
+                if (s == 0) pb.MoveTo(p);
+                else pb.LineTo(p);
+            }
+            float distNorm = MathF.Abs(y - cy) / (bounds.Height * 0.55f);
+            float lineA = Math.Clamp(gridAlpha * (1.15f - distNorm * 0.65f), 0.04f, 0.34f);
+            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(gridCol, lineA), new Stroke(0.9f));
+        }
+
+        // Vertical warped field lines
+        for (float x = bounds.Left + 14f; x < bounds.Right; x += step)
+        {
+            var pb = new PathBuilder();
+            for (int s = 0; s <= subdiv; s++)
+            {
+                float y = bounds.Top + (bounds.Height * s) / subdiv;
+                var p = DeflectByGravity(x, y, cx, cy, einstein, coreR);
+                if (s == 0) pb.MoveTo(p);
+                else pb.LineTo(p);
+            }
+            float distNorm = MathF.Abs(x - cx) / (bounds.Width * 0.55f);
+            float lineA = Math.Clamp(gridAlpha * (1.15f - distNorm * 0.65f), 0.04f, 0.34f);
+            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(gridCol, lineA), new Stroke(0.9f));
+        }
+
+        // Lensed background stars
+        for (int i = 0; i < StarSeeds.Length; i += 2)
+        {
+            float sx = bounds.Left + StarSeeds[i] * bounds.Width;
+            float sy = bounds.Top + StarSeeds[i + 1] * bounds.Height;
+            var lp = DeflectByGravity(sx, sy, cx, cy, einstein * 1.05f, coreR);
+            float tw = 0.45f + 0.55f * MathF.Sin(phase * 2.1f + i * 1.3f);
+            float sr = (i % 4 == 0) ? 1.5f : 1.0f;
+            ArcSpecialParts.DrawCircle(dc, lp.X, lp.Y, sr, new Color(0.86f, 0.92f, 1f, 0.25f + 0.45f * tw));
+        }
+
+        // 3. Einstein ring & gravitational aura glow (back layer)
+        var outerGlow = new RadialGradientBrush(
+            new Point(cx, cy),
+            einstein * 1.25f,
+            [
+                new GradientStop(0f, new Color(0.0f, 0.0f, 0.0f, 0.85f)),
+                new GradientStop(0.28f, new Color(0.98f, 0.55f, 0.22f, 0.36f + intensity * 0.25f)),
+                new GradientStop(0.52f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.22f + intensity * 0.18f)),
+                new GradientStop(0.78f, new Color(0.32f, 0.45f, 0.98f, 0.08f)),
+                new GradientStop(1f, new Color(0f, 0f, 0f, 0f)),
+            ]);
+        ArcSpecialParts.DrawCircle(dc, cx, cy, einstein * 1.25f, new Paint(outerGlow, BlendMode.Plus));
+
+        // 4. Relativistic tilted accretion disk (back-half photon arc bent over top of shadow)
+        float diskRx = coreR * 3.15f;
+        float diskRy = coreR * 0.82f;
+        var warmCore = new Color(1.00f, 0.88f, 0.62f, 1f);
+        var amber = new Color(0.99f, 0.54f, 0.18f, 1f);
+        var violet = new Color(0.56f, 0.36f, 0.98f, 1f);
+        var cyan = new Color(0.26f, 0.84f, 0.98f, 1f);
+
+        // Gravitationally lensed upper halo arch (light from behind the black hole bent upward)
+        for (int arch = 0; arch < 3; arch++)
+        {
+            float ar = coreR * (1.28f + arch * 0.24f);
+            float aa = (0.58f - arch * 0.16f) * (0.75f + 0.35f * intensity);
+            var upperArch = ArcSpecialParts.BuildArcPath(cx, cy - coreR * 0.06f, ar, Math.PI * 1.06, Math.PI * 0.88, 36);
+            Color archCol = arch == 0 ? warmCore : arch == 1 ? amber : violet;
+            dc.StrokePath(upperArch, new Paint(ArcSpecialParts.WithAlpha(archCol, aa), BlendMode.Plus), new Stroke(3.2f - arch * 0.7f, StrokeCap.Round));
+
+            // Lower gravitationally lensed counter-image
+            var lowerArch = ArcSpecialParts.BuildArcPath(cx, cy + coreR * 0.08f, ar * 0.92f, Math.PI * 0.12, Math.PI * 0.76, 30);
+            dc.StrokePath(lowerArch, new Paint(ArcSpecialParts.WithAlpha(arch == 0 ? amber : cyan, aa * 0.65f), BlendMode.Plus), new Stroke(2.2f - arch * 0.45f, StrokeCap.Round));
+        }
+
+        // Swirling relativistic accretion disk rings (tilted slightly at -11°)
+        dc.Save();
+        dc.Transform(Matrix3x2.CreateRotation(-0.19f, new Vector2(cx, cy)));
+
+        for (int band = 4; band >= 0; band--)
+        {
+            float frac = band / 4f;
+            float rx = coreR * 1.32f + frac * (diskRx - coreR * 1.32f);
+            float ry = coreR * 0.42f + frac * (diskRy - coreR * 0.42f);
+            var ringRect = new Rect(cx - rx, cy - ry, rx * 2f, ry * 2f);
+            var conic = new ConicGradientBrush(
+                new Point(cx, cy),
+                phase * (1.25f + (1f - frac) * 1.1f) + band * 0.6f,
+                [
+                    new GradientStop(0.00f, ArcSpecialParts.WithAlpha(warmCore, 0.82f - frac * 0.38f)),
+                    new GradientStop(0.22f, ArcSpecialParts.WithAlpha(amber, 0.72f - frac * 0.34f)),
+                    new GradientStop(0.48f, ArcSpecialParts.WithAlpha(violet, 0.48f - frac * 0.22f)),
+                    new GradientStop(0.72f, ArcSpecialParts.WithAlpha(cyan, 0.56f - frac * 0.26f)),
+                    new GradientStop(1.00f, ArcSpecialParts.WithAlpha(warmCore, 0.82f - frac * 0.38f)),
+                ]);
+            dc.StrokePath(
+                VectorPath.FromEllipse(ringRect),
+                new Paint(conic, BlendMode.Plus),
+                new Stroke(4.2f - frac * 2.0f));
+        }
+
+        // Orbiting luminous accretion filaments & sparks
+        const int particleCount = 34;
         for (int i = 0; i < particleCount; i++)
         {
             float seed = i / (float)particleCount;
-            float orbit = ((seed + phase * (0.28f + 0.18f * (i % 3))) % 1f);
-            float pull = running
-                ? (dir == BlackHoleDirection.Swallow ? 1f - progress * 0.72f : 0.28f + progress * 0.72f)
-                : 1f;
-            float dist = (r + 6f + (1f - orbit) * 44f) * pull;
-            float ang = seed * MathF.PI * 2f + phase * (1.8f + (1f - orbit) * 2.4f);
-            float px = cx + MathF.Cos(ang) * dist;
-            float py = cy + MathF.Sin(ang) * dist * 0.62f;
-            Color pc = (i % 3) == 0 ? tokens.Accent : (i % 3) == 1 ? tokens.Series2 : tokens.Series3;
-            ArcSpecialParts.DrawCircle(dc, px, py, 1.8f + (1f - orbit) * 1.8f, ArcSpecialParts.WithAlpha(pc, 0.35f + 0.55f * orbit));
+            float radialNorm = ((seed * 1.73f + phase * (0.14f + 0.08f * (i % 3))) % 1f);
+            float rScale = 1f - radialNorm;
+            float prx = coreR * 1.18f + rScale * (diskRx * 1.15f - coreR * 1.18f);
+            float pry = coreR * 0.36f + rScale * (diskRy * 1.15f - coreR * 0.36f);
+            float ang = seed * MathF.PI * 2f + phase * (1.35f + radialNorm * 2.6f);
+            float px = cx + MathF.Cos(ang) * prx;
+            float py = cy + MathF.Sin(ang) * pry;
+            // Doppler brightening on approaching left limb
+            float doppler = 0.65f + 0.35f * (-MathF.Cos(ang));
+            Color pc = (i % 4) switch
+            {
+                0 => warmCore,
+                1 => amber,
+                2 => cyan,
+                _ => violet,
+            };
+            float pa = Math.Clamp((0.28f + 0.68f * radialNorm) * doppler, 0.1f, 0.95f);
+            float pr = 1.1f + (1f - radialNorm) * 1.9f;
+            ArcSpecialParts.DrawCircle(dc, px, py, pr, new Paint(ArcSpecialParts.WithAlpha(pc, pa), BlendMode.Plus));
         }
 
-        // Swallowing item shards spiraling inward
-        if (running && itemCount > 0)
+        dc.Restore();
+
+        // 5. Logarithmic spiral infall of swallowed item strips (BlackHoleMath.Spiral)
+        int activeCards = running && batchIndices.Count > 0 ? batchIndices.Count : Math.Min(3, selectedCount);
+        if (activeCards > 0)
         {
-            int shards = Math.Min(6, itemCount * 2);
-            float u = dir == BlackHoleDirection.Swallow ? progress : 1f - progress;
-            for (int s = 0; s < shards; s++)
+            for (int c = 0; c < activeCards; c++)
             {
-                float a = s * (MathF.PI * 2f / shards) + u * MathF.PI * 3.5f;
-                float dist = (1f - u) * MathF.Min(bounds.Width * 0.42f, 110f);
-                float sx = cx + MathF.Cos(a) * dist;
-                float sy = cy + MathF.Sin(a) * dist * 0.55f;
-                float sz = MathF.Max(2f, (1f - u) * 7f);
-                ArcSpecialParts.DrawCircle(dc, sx, sy, sz, ArcSpecialParts.WithAlpha(tokens.Danger, 0.85f * (1f - u * 0.5f)));
+                int itemIdx = (running && c < batchIndices.Count) ? batchIndices[c] : c;
+                double baseTheta = -Math.PI * 0.85 + c * (Math.PI * 2.0 / Math.Max(1, activeCards)) + (running ? 0.0 : phase * 0.32);
+                double r0 = Math.Min(bounds.Width * 0.44, bounds.Height * 0.44);
+                double fallStart = FallDelayMs + c * 95.0;
+
+                double factor;
+                if (running)
+                {
+                    double p = (swallowTimeMs - fallStart) / FallLengthMs;
+                    factor = p <= 0.0 ? 1.0 : p >= 1.0 ? 0.0 : Math.Cos(p * Math.PI * 0.5);
+                }
+                else
+                {
+                    // Gentle preview orbit showing ready-to-swallow cards outside the photon sphere
+                    factor = 0.82 + 0.06 * Math.Sin(phase * 1.6 + c * 2.1);
+                }
+
+                if (factor <= 0.02) continue;
+
+                // Draw stretched spaghettification tail along the logarithmic spiral
+                Color cardAccent = ArcSpecialParts.SeriesColor(tokens, itemIdx);
+                for (int seg = 4; seg >= 0; seg--)
+                {
+                    double fSeg = Math.Clamp(factor + seg * (running ? 0.055 : 0.02), 0.02, 1.0);
+                    double rSeg = r0 * fSeg;
+                    double thSeg = baseTheta - SpiralPitch * Math.Log(fSeg);
+                    float sx = cx + (float)(rSeg * Math.Cos(thSeg));
+                    float sy = cy + (float)(rSeg * Math.Sin(thSeg) * 0.68);
+                    float segAlpha = (float)(factor * (1.0 - seg * 0.18) * (running ? 0.85 : 0.5));
+                    float cw = (float)(34.0 * (0.35 + 0.65 * factor) * (1.0 - seg * 0.12));
+                    float ch = (float)(12.0 * (0.28 + 0.72 * factor) * (1.0 - seg * 0.14));
+
+                    dc.Save();
+                    dc.Transform(Matrix3x2.CreateRotation((float)(thSeg + Math.PI * 0.5), new Vector2(sx, sy)));
+                    var chipRect = new Rect(sx - cw * 0.5f, sy - ch * 0.5f, cw, ch);
+                    if (seg == 0)
+                    {
+                        dc.FillRoundRect(new RoundRect(chipRect, 4f), ArcSpecialParts.WithAlpha(new Color(0.95f, 0.97f, 1f, 1f), segAlpha * 0.92f));
+                        dc.FillRoundRect(new RoundRect(new Rect(chipRect.Left + 3f, chipRect.Top + 3f, MathF.Max(2f, cw * 0.28f), MathF.Max(2f, ch - 6f)), 2f), ArcSpecialParts.WithAlpha(cardAccent, segAlpha));
+                    }
+                    else
+                    {
+                        dc.FillRoundRect(new RoundRect(chipRect, 4f), new Paint(ArcSpecialParts.WithAlpha(cardAccent, segAlpha * 0.42f), BlendMode.Plus));
+                    }
+                    dc.Restore();
+                }
             }
         }
 
-        // Event horizon core + luminous photon ring
-        ArcSpecialParts.DrawCircle(dc, cx, cy, r + 4f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.28f + intensity * 0.3f));
-        ArcSpecialParts.DrawCircle(dc, cx, cy, r, tokens.Foreground);
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r + 1.5f, ArcSpecialParts.LerpColor(tokens.Accent, tokens.Series2, intensity), new Stroke(2.2f));
+        // 6. Dark gravitational halo + Pitch-black Event Horizon Core + Multi-color Photon Ring
+        var darkHalo = new RadialGradientBrush(
+            new Point(cx, cy),
+            coreR * 1.65f,
+            [
+                new GradientStop(0.00f, new Color(0f, 0f, 0f, 1f)),
+                new GradientStop(0.62f, new Color(0f, 0f, 0f, 0.98f)),
+                new GradientStop(0.76f, new Color(0.02f, 0.01f, 0.04f, 0.55f)),
+                new GradientStop(1.00f, new Color(0f, 0f, 0f, 0f)),
+            ]);
+        ArcSpecialParts.DrawCircle(dc, cx, cy, coreR * 1.65f, new Paint(darkHalo));
 
-        // Collapse shockwave near end of swallow
-        if (running && progress > 0.72f)
+        // Event horizon black sphere
+        ArcSpecialParts.DrawCircle(dc, cx, cy, coreR, new Color(0.01f, 0.01f, 0.015f, 1f));
+
+        // Crisp multi-layer photon ring hugging the event horizon
+        var photonBrush = new ConicGradientBrush(
+            new Point(cx, cy),
+            -phase * 1.8f,
+            [
+                new GradientStop(0.00f, new Color(1.00f, 0.96f, 0.85f, 0.95f)),
+                new GradientStop(0.28f, new Color(1.00f, 0.62f, 0.24f, 0.88f)),
+                new GradientStop(0.55f, new Color(0.68f, 0.46f, 1.00f, 0.72f)),
+                new GradientStop(0.78f, new Color(0.35f, 0.88f, 1.00f, 0.85f)),
+                new GradientStop(1.00f, new Color(1.00f, 0.96f, 0.85f, 0.95f)),
+            ]);
+        dc.StrokePath(
+            VectorPath.FromEllipse(new Rect(cx - coreR - 1.2f, cy - coreR - 1.2f, (coreR + 1.2f) * 2f, (coreR + 1.2f) * 2f)),
+            new Paint(photonBrush, BlendMode.Plus),
+            new Stroke(2.4f));
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, coreR + 0.4f, new Color(1f, 0.97f, 0.9f, 0.65f), new Stroke(0.9f));
+
+        // Front foreground flare crossing the lower edge of the black sphere
+        dc.Save();
+        dc.Transform(Matrix3x2.CreateRotation(-0.19f, new Vector2(cx, cy)));
+        var frontArc = ArcSpecialParts.BuildArcPath(cx, cy, coreR * 1.48f, Math.PI * 0.06, Math.PI * 0.88, 32);
+        dc.StrokePath(
+            frontArc,
+            new Paint(new LinearGradientBrush(
+                new Point(cx - coreR * 1.5f, cy),
+                new Point(cx + coreR * 1.5f, cy),
+                [
+                    new GradientStop(0f, new Color(1f, 0.88f, 0.64f, 0.0f)),
+                    new GradientStop(0.3f, new Color(1f, 0.92f, 0.74f, 0.85f)),
+                    new GradientStop(0.65f, new Color(1f, 0.56f, 0.22f, 0.75f)),
+                    new GradientStop(1f, new Color(0.45f, 0.82f, 1f, 0.0f)),
+                ]), BlendMode.Plus),
+            new Stroke(2.8f, StrokeCap.Round));
+        dc.Restore();
+
+        // 7. Post-collapse shockwave ring (EaseOutCubic radius, (1-p)² opacity)
+        if (shockAlpha > 0.01f && shockR > 1f)
         {
-            float sw = (progress - 0.72f) / 0.28f;
-            float waveR = r + sw * 56f;
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, waveR, ArcSpecialParts.WithAlpha(tokens.Accent, (1f - sw) * 0.75f), new Stroke(2.4f * (1f - sw) + 0.5f));
+            var shockGrad = new RadialGradientBrush(
+                new Point(cx, cy),
+                shockR + 8f,
+                [
+                    new GradientStop(Math.Clamp((shockR - 8f) / (shockR + 8f), 0f, 0.95f), new Color(1f, 1f, 1f, 0f)),
+                    new GradientStop(Math.Clamp(shockR / (shockR + 8f), 0.05f, 0.98f), new Color(0.85f, 0.92f, 1f, shockAlpha)),
+                    new GradientStop(1f, new Color(0.45f, 0.72f, 1f, 0f)),
+                ]);
+            ArcSpecialParts.DrawCircle(dc, cx, cy, shockR + 8f, new Paint(shockGrad, BlendMode.Plus));
+            ArcSpecialParts.StrokeCircle(dc, cx, cy, shockR, new Color(1f, 0.96f, 0.88f, shockAlpha * 0.9f), new Stroke(2.0f));
         }
+
+        dc.Restore();
     }
 }

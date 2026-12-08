@@ -69,7 +69,8 @@ public sealed partial class DnsResolution : Component
 
     private static readonly float[] DashedLink = [4f, 4f];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<int> _stepKey = new(0);
     private readonly State<bool> _playing = new(true);
     private readonly State<double> _speed = new(1.0);
     private IDisposable? _timer;
@@ -95,7 +96,7 @@ public sealed partial class DnsResolution : Component
         {
             _playing.Value = false;
             _storyTime = StepCount();
-            _tick.Value = _tick.Peek() + 1;
+            EmitStepIfChanged(StepCount());
             return;
         }
         _playing.Value = true;
@@ -126,7 +127,7 @@ public sealed partial class DnsResolution : Component
         if (_storyTime >= total + 1.8) _storyTime = 0.0;
 
         EmitStepIfChanged(total);
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -136,6 +137,7 @@ public sealed partial class DnsResolution : Component
         if (idx != _lastStepIdx)
         {
             _lastStepIdx = idx;
+            _stepKey.Value = idx;
             var step = idx >= total ? DnsResolutionStep.Done : FullExchanges[idx].Step;
             OnStepChanged?.Invoke(step);
         }
@@ -168,7 +170,7 @@ public sealed partial class DnsResolution : Component
         double next = Math.Floor(_storyTime + 0.001) + 1.0;
         _storyTime = next > total ? 0.0 : next;
         EmitStepIfChanged(total);
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void Restart()
@@ -178,19 +180,17 @@ public sealed partial class DnsResolution : Component
         _lastStepIdx = -1;
         _playing.Value = true;
         EmitStepIfChanged(StepCount());
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
+        _ = _stepKey.Value;
         int total = StepCount();
         bool isPlaying = _userControlled ? _playing.Value : (AutoPlay && _playing.Value);
         bool done = _storyTime >= total;
         int stepIdx = done ? total - 1 : Math.Clamp((int)_storyTime, 0, total - 1);
-        float packetT = done ? 1f : (float)Math.Clamp(_storyTime - stepIdx, 0.0, 1.0);
         var current = FullExchanges[stepIdx];
 
         int totalMs = 0;
@@ -229,9 +229,16 @@ public sealed partial class DnsResolution : Component
             ],
         };
 
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawTopology(dc, bounds, tokens, current, packetT, isCached, isCacheHit, done))
+        var surface = new DrawingSurface(ctx =>
         {
+            int tot = StepCount();
+            bool d = _storyTime >= tot;
+            int si = d ? tot - 1 : Math.Clamp((int)_storyTime, 0, tot - 1);
+            float pt = d ? 1f : (float)Math.Clamp(_storyTime - si, 0.0, 1.0);
+            DrawTopology(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, FullExchanges[si], pt, si >= 8, si == 10, d);
+        })
+        {
+            Ref = _surfaceRef,
             Width = 520f,
             Height = 200f,
             Style = "width: 100%; height: 200px;",

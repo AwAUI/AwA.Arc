@@ -48,7 +48,7 @@ public sealed partial class PromptCache : Component
         new("Which depots are short on pallet wrap?", 160, 54),
     ];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int> _requestIndex = new(0);
     private readonly State<bool> _changeArmed = new(false);
     private readonly State<bool> _playing = new(true);
@@ -105,7 +105,7 @@ public sealed partial class PromptCache : Component
             OnRequestCompleted?.Invoke(next, state, ComputeCostDollars(GetSegments(), reqs[next], next, _changeArmed.Peek(), ChangeSegmentId));
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         ScheduleTick();
     }
 
@@ -150,7 +150,7 @@ public sealed partial class PromptCache : Component
         _timer = null;
         _requestIndex.Value = idx;
         _scanProgress = 1.0;
-        _tick.Value = _tick.Peek() + 1;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void TogglePlay()
@@ -163,8 +163,6 @@ public sealed partial class PromptCache : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var segs = GetSegments();
         var reqs = GetRequests();
         int reqIdx = Math.Clamp(_requestIndex.Value, 0, reqs.Count - 1);
@@ -232,10 +230,10 @@ public sealed partial class PromptCache : Component
             ],
         };
 
-        float scan = (float)Math.Clamp(_scanProgress, 0.0, 1.0);
-        var surface = new PaintSurface((dc, bounds) =>
-            DrawPrefixBlocks(dc, bounds, tokens, segs, currentReq.Tokens, state, changeIndex, scan, (float)(ttlLeft / Math.Max(1.0, TtlSeconds))))
+        var surface = new DrawingSurface(ctx =>
+            DrawPrefixBlocks(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, segs, currentReq.Tokens, state, changeIndex, (float)Math.Clamp(_scanProgress, 0.0, 1.0), (float)(ttlLeft / Math.Max(1.0, TtlSeconds))))
         {
+            Ref = _surfaceRef,
             Width = 520f,
             Height = 108f,
             Style = "width: 100%; height: 108px;",

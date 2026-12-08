@@ -24,8 +24,8 @@ public sealed class GlassMenuItem
 }
 
 /// <summary>
-/// Frosted glass command menu: a brighter glass highlight glides smoothly on a spring from row to row
-/// with an inner pointer glow, keyboard arrow navigation, shortcut hints, and destructive styling.
+/// Frosted glass command menu: a brighter specular glass highlight glides smoothly on a spring from row to row
+/// with an inner pointer glow, directional 1px rim bevel, and zero DOM rebuilds during motion.
 /// </summary>
 public sealed partial class GlassMenu : Component
 {
@@ -39,16 +39,26 @@ public sealed partial class GlassMenu : Component
         new GlassMenuItem { Id = "delete", Label = "Delete item", Icon = ArcIcons.Trash2, Shortcut = "⌘⌫", IsDestructive = true },
     ];
 
+    private const float MenuPad = 6f;
+    private const float RowH = 36f;
+    private const float SepH = 9f;
+    private const float MenuW = 248f;
+
     private readonly Ref<Element> _menuRef = new();
+    private readonly Ref<Element> _backdropRef = new();
     private readonly State<bool> _isOpen = new(true);
     private readonly State<int> _activeIndex = new(0);
-    private readonly State<double> _highlightY = new(0.0);
-    private readonly State<float> _pointerX = new(0.5f);
     private readonly State<string?> _lastCommand = new((string?)null);
 
-    private double _hyVal;
+    private double _hyVal = MenuPad;
     private double _hyVel;
-    private double _hyTarget;
+    private double _hyTarget = MenuPad;
+    private float _ptrX = 0.5f;
+    private float _ptrY = 0.2f;
+    private double _sheenAlpha;
+    private double _sheenAlphaTarget;
+    private bool _activeValid = true;
+    private bool _activeDanger;
     private IDisposable? _animTimer;
 
     public IReadOnlyList<GlassMenuItem>? Items { get; set; }
@@ -69,25 +79,24 @@ public sealed partial class GlassMenu : Component
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         bool open = IsInline || _isOpen.Value;
         int active = _activeIndex.Value;
-        double highlightY = _highlightY.Value;
-        float ptrX = _pointerX.Value;
         string? lastCmd = _lastCommand.Value;
-        var tokens = ArcThemeManager.Tokens;
-
-        // Pre-compute row Y offsets so the glass highlight aligns cleanly
-        const float pad = 6f;
-        const float rowH = 36f;
-        const float sepH = 9f;
-        const float menuW = 244f;
 
         var rowOffsets = new float[items.Count];
-        float curY = pad;
+        float curY = MenuPad;
         for (int i = 0; i < items.Count; i++)
         {
             rowOffsets[i] = curY;
-            curY += items[i].IsSeparator ? sepH : rowH;
+            curY += items[i].IsSeparator ? SepH : RowH;
         }
-        float menuH = curY + pad;
+        float menuH = curY + MenuPad;
+
+        _activeValid = active >= 0 && active < items.Count && !items[active].IsSeparator;
+        _activeDanger = _activeValid && items[active].IsDestructive;
+        if (_activeValid && Math.Abs(_hyTarget - rowOffsets[active]) > 0.5 && _animTimer is null)
+        {
+            _hyVal = rowOffsets[active];
+            _hyTarget = rowOffsets[active];
+        }
 
         var containerChildren = new NodeList(3);
 
@@ -95,7 +104,7 @@ public sealed partial class GlassMenu : Component
         {
             var trigger = new UIButton
             {
-                Class = "arc-special-glass inline-flex h-9 items-center gap-2 rounded-pill px-3.5 text-xs font-semibold text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "arc-special-glass inline-flex h-9 items-center gap-2 rounded-pill border border-border/50 px-3.5 text-xs font-semibold text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => _isOpen.Value = !_isOpen.Peek(),
                 Children =
                 [
@@ -111,13 +120,11 @@ public sealed partial class GlassMenu : Component
 
         if (open)
         {
-            bool activeValid = active >= 0 && active < items.Count && !items[active].IsSeparator;
-            bool activeDanger = activeValid && items[active].IsDestructive;
-            float drawY = activeValid ? (float)highlightY : -100f;
-
-            var glassBackdrop = new PaintSurface((dc, rect) => PaintGlassMenu(dc, rect, drawY, rowH, pad, ptrX, activeValid, activeDanger, tokens))
+            var glassBackdrop = new DrawingSurface(ctx =>
+                PaintGlassMenu(ctx.DrawingContext, ctx.ContentBox, _activeValid ? (float)_hyVal : -100f, RowH, MenuPad, _ptrX, _ptrY, (float)_sheenAlpha, _activeValid, _activeDanger, ArcThemeManager.Tokens))
             {
-                Width = menuW,
+                Ref = _backdropRef,
+                Width = MenuW,
                 Height = menuH,
                 Class = "absolute inset-0 block pointer-events-none",
             };
@@ -125,7 +132,7 @@ public sealed partial class GlassMenu : Component
             var list = new Div
             {
                 Class = "relative z-10 flex flex-col",
-                Style = FormattableString.Invariant($"padding: {pad:0.##}px;"),
+                Style = FormattableString.Invariant($"padding: {MenuPad:0.##}px;"),
             };
 
             for (int i = 0; i < items.Count; i++)
@@ -136,9 +143,9 @@ public sealed partial class GlassMenu : Component
                 {
                     var sep = new Div
                     {
-                        Style = FormattableString.Invariant($"height: {sepH:0.##}px;"),
+                        Style = FormattableString.Invariant($"height: {SepH:0.##}px;"),
                         Class = "flex items-center px-2",
-                        Children = [new Div { Class = "h-px w-full bg-border-subtle" }],
+                        Children = [new Div { Class = "h-px w-full bg-border-subtle/80" }],
                     };
                     sep.Attributes["data-slot"] = "arc-glass-menu-separator";
                     list.Children.Add(sep);
@@ -163,13 +170,13 @@ public sealed partial class GlassMenu : Component
                 var btn = new UIButton
                 {
                     Disabled = !item.IsEnabled,
-                    Style = FormattableString.Invariant($"height: {rowH:0.##}px;"),
+                    Style = FormattableString.Invariant($"height: {RowH:0.##}px;"),
                     Class = ArcSpecialParts.Cn(
                         "flex w-full items-center justify-between gap-2 rounded-control px-2.5 transition-colors cursor-pointer outline-none disabled:opacity-40",
                         item.IsDestructive
                             ? "text-danger"
                             : isHighlighted ? "text-foreground" : "text-secondary"),
-                    OnPointerEnter = _ => SetActive(idx, rowOffsets[idx]),
+                    OnPointerEnter = _ => SetActive(idx, rowOffsets[idx], item.IsDestructive),
                     OnClick = _ => InvokeItem(item),
                     Children = rowChildren,
                 };
@@ -184,9 +191,11 @@ public sealed partial class GlassMenu : Component
             {
                 Ref = _menuRef,
                 TabIndex = 0,
-                Style = FormattableString.Invariant($"width: {menuW:0.##}px; height: {menuH:0.##}px;"),
+                Style = FormattableString.Invariant($"width: {MenuW:0.##}px; height: {menuH:0.##}px;"),
                 Class = "arc-special-glass relative overflow-hidden rounded-panel shadow-floating select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnPointerEnter = e => { _sheenAlphaTarget = 1.0; HandlePointerMove(e); EnsureAnim(); },
                 OnPointerMove = HandlePointerMove,
+                OnPointerLeave = _ => { _sheenAlphaTarget = 0.0; EnsureAnim(); },
                 OnKeyDown = e => HandleKeyDown(e, items, rowOffsets),
                 Children = [glassBackdrop, list],
             };
@@ -208,20 +217,16 @@ public sealed partial class GlassMenu : Component
             Rest);
     }
 
-    private void SetActive(int idx, float y)
+    private void SetActive(int idx, float y, bool isDestructive)
     {
-        _activeIndex.Value = idx;
+        _activeValid = true;
+        _activeDanger = isDestructive;
         _hyTarget = y;
-        _animTimer?.Dispose();
-        _animTimer = null;
-        if (Root?.Clock is null)
+        if (_activeIndex.Peek() != idx)
         {
-            _hyVal = y;
-            _hyVel = 0;
-            _highlightY.Value = y;
-            return;
+            _activeIndex.Value = idx;
         }
-        ScheduleTick();
+        EnsureAnim();
     }
 
     private void InvokeItem(GlassMenuItem item)
@@ -237,8 +242,10 @@ public sealed partial class GlassMenu : Component
         if (_menuRef.Current is not { } el) return;
         var rect = el.BoundingRect;
         if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
-        if (rect.Width <= 0f) return;
-        _pointerX.Value = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0f, 1f);
+        if (rect.Width <= 0f || rect.Height <= 0f) return;
+        _ptrX = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0f, 1f);
+        _ptrY = Math.Clamp((e.Position.Y - rect.Top) / rect.Height, 0f, 1f);
+        (_backdropRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void HandleKeyDown(KeyEvent e, IReadOnlyList<GlassMenuItem> items, float[] rowOffsets)
@@ -260,7 +267,7 @@ public sealed partial class GlassMenu : Component
                 next = (next + dir + items.Count) % items.Count;
                 if (!items[next].IsSeparator && items[next].IsEnabled)
                 {
-                    SetActive(next, rowOffsets[next]);
+                    SetActive(next, rowOffsets[next], items[next].IsDestructive);
                     return;
                 }
             }
@@ -272,14 +279,35 @@ public sealed partial class GlassMenu : Component
         }
     }
 
+    private void EnsureAnim()
+    {
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full || Root?.Clock is null)
+        {
+            _hyVal = _hyTarget;
+            _hyVel = 0;
+            _sheenAlpha = _sheenAlphaTarget;
+            (_backdropRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            return;
+        }
+        if (_animTimer is not null) return;
+        ScheduleTick();
+    }
+
     private void ScheduleTick()
     {
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
-            bool moving = ArcSpecialParts.StepSpring(ref _hyVal, ref _hyVel, _hyTarget, 1.0 / 60.0, ArcMotionPresets.Snappy);
-            _highlightY.Value = _hyVal;
-            if (moving) ScheduleTick();
-            else _animTimer = null;
+            _animTimer = null;
+            if (!IsMounted) return;
+            const double dt = 1.0 / 60.0;
+            bool moving = ArcSpecialParts.StepSpring(ref _hyVal, ref _hyVel, _hyTarget, dt, ArcMotionPresets.Snappy);
+            double da = _sheenAlphaTarget - _sheenAlpha;
+            bool fading = Math.Abs(da) > 0.005;
+            if (fading) _sheenAlpha += da * Math.Min(1.0, dt * 11.0);
+            else _sheenAlpha = _sheenAlphaTarget;
+
+            (_backdropRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (moving || fading) ScheduleTick();
         });
     }
 
@@ -290,50 +318,21 @@ public sealed partial class GlassMenu : Component
         float rowH,
         float pad,
         float ptrX,
+        float ptrY,
+        float sheenAlpha,
         bool showHighlight,
         bool isDanger,
         ArcDesignTokens tokens)
     {
         if (rect.Width <= 0 || rect.Height <= 0) return;
         float radius = (float)Math.Clamp(tokens.RadiusPanel, 12.0, 24.0);
-        var panelRR = new RoundRect(rect, radius);
 
-        var bg = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.SurfaceRaised, tokens.IsDark ? 0.68f : 0.82f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Surface, tokens.IsDark ? 0.56f : 0.74f)),
-            ]);
-        dc.FillRoundRect(panelRR, new Paint(bg));
+        GlassOpticalPainter.PaintPane(dc, rect, radius, new Point(ptrX, ptrY), sheenAlpha, 0.72f, tokens);
 
         if (showHighlight && highlightY >= 0f)
         {
             var rowRect = new Rect(pad, highlightY, rect.Width - pad * 2f, rowH);
-            float rowR = 10f;
-            Color tint = isDanger ? tokens.Danger : tokens.Foreground;
-            dc.FillRoundRect(new RoundRect(rowRect, rowR), ArcSpecialParts.WithAlpha(tint, tokens.IsDark ? 0.14f : 0.08f));
-
-            float gx = rowRect.Left + ptrX * rowRect.Width;
-            var glow = new RadialGradientBrush(
-                new Point(gx, rowRect.Center.Y),
-                rowRect.Width * 0.45f,
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(isDanger ? tokens.Danger : new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.18f : 0.45f)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(tint, 0f)),
-                ]);
-            dc.FillRoundRect(new RoundRect(rowRect, rowR), new Paint(glow));
-            dc.StrokeRoundRect(new RoundRect(rowRect.Inflate(-0.5f), rowR), ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.22f : 0.65f), new Stroke(1f));
+            GlassOpticalPainter.PaintLensPill(dc, rowRect, 10f, tokens, isDanger, ptrX);
         }
-
-        // 1px glass edge bevel
-        var rim = new LinearGradientBrush(
-            rect.TopLeft,
-            rect.BottomRight,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), tokens.IsDark ? 0.35f : 0.8f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.35f)),
-            ]);
-        dc.StrokeRoundRect(new RoundRect(rect.Inflate(-0.5f), radius), new Paint(rim), new Stroke(1f));
     }
 }

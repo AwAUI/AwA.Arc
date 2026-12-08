@@ -69,15 +69,18 @@ public sealed partial class VoiceRecorder : Component
     private static readonly TimeSpan s_tickInterval = TimeSpan.FromMilliseconds(90);
     private static readonly double[] s_fallbackPeaks = [0.22, 0.48, 0.65, 0.35, 0.52, 0.28];
 
+    private readonly Ref<Element> _liveWaveRef = new();
+    private readonly Ref<Element> _reviewWaveRef = new();
+    private readonly Ref<Element> _activeBubbleWaveRef = new();
     private readonly State<VoiceRecorderPhase> _phase = new(VoiceRecorderPhase.Idle);
     private readonly State<int> _messagesVersion = new(0);
     private readonly State<string?> _playingId = new((string?)null);
-    private readonly State<double> _playProgress = new(0.0);
-    private readonly State<double> _recordElapsed = new(0.0);
-    private readonly State<int> _waveformVersion = new(0);
     private readonly State<bool> _reviewPlaying = new(false);
-    private readonly State<double> _reviewProgress = new(0.0);
+    private readonly State<int> _displaySec = new(0);
 
+    private double _playProgress;
+    private double _recordElapsed;
+    private double _reviewProgress;
     private readonly List<double> _livePeaks = [];
     private List<VoiceRecorderMessage>? _localMessages;
     private IDisposable? _timer;
@@ -121,13 +124,10 @@ public sealed partial class VoiceRecorder : Component
     {
         var phase = _phase.Value;
         _ = _messagesVersion.Value;
+        _ = _displaySec.Value;
         var messages = ResolveMessages();
         string? playingId = _playingId.Value;
-        double playProgress = _playProgress.Value;
-        double recordElapsed = _recordElapsed.Value;
         bool reviewPlaying = _reviewPlaying.Value;
-        double reviewProgress = _reviewProgress.Value;
-        _ = _waveformVersion.Value;
 
         bool needsTimer = phase == VoiceRecorderPhase.Recording || playingId is not null || (phase == VoiceRecorderPhase.Review && reviewPlaying);
         if (needsTimer) EnsureTimer();
@@ -177,12 +177,12 @@ public sealed partial class VoiceRecorder : Component
         {
             var msg = messages[i];
             bool isPlaying = string.Equals(playingId, msg.Id, StringComparison.Ordinal);
-            double prog = isPlaying ? playProgress : 0.0;
+            double prog = isPlaying ? _playProgress : 0.0;
             threadList.Children.Add(BuildBubble(msg, isPlaying, prog, tokens));
         }
 
         // Composer footer
-        var composer = BuildComposer(phase, recordElapsed, reviewPlaying, reviewProgress, tokens);
+        var composer = BuildComposer(phase, _recordElapsed, reviewPlaying, _reviewProgress, tokens);
 
         var root = new Div
         {
@@ -209,8 +209,16 @@ public sealed partial class VoiceRecorder : Component
             ? ArcSpecialParts.WithAlpha(tokens.TextMuted, 0.35f)
             : ArcSpecialParts.WithAlpha(tokens.Background, 0.38f);
 
-        var wave = new PaintSurface((dc, rect) => DrawPeaks(dc, rect, msg.Peaks, (float)progress, activeBar, idleBar))
+        var wave = new DrawingSurface(ctx =>
         {
+            var t = ArcThemeManager.Tokens;
+            bool act = string.Equals(_playingId.Peek(), msg.Id, StringComparison.Ordinal);
+            Color aBar = incoming ? t.Accent : t.Background;
+            Color iBar = incoming ? ArcSpecialParts.WithAlpha(t.TextMuted, 0.35f) : ArcSpecialParts.WithAlpha(t.Background, 0.38f);
+            DrawPeaks(ctx.DrawingContext, ctx.ContentBox, msg.Peaks, act ? (float)_playProgress : 0f, aBar, iBar);
+        })
+        {
+            Ref = isPlaying ? _activeBubbleWaveRef : null,
             Width = 152f,
             Height = 28f,
             Class = "block flex-1 cursor-pointer",
@@ -222,8 +230,9 @@ public sealed partial class VoiceRecorder : Component
                 if (!b.IsFinite || b.Width <= 0f) b = e.CurrentTarget.GetBoundingClientRect();
                 if (b.Width <= 1f) return;
                 double ratio = Math.Clamp((e.Position.X - b.Left) / b.Width, 0.0, 1.0);
+                _playProgress = ratio;
                 _playingId.Value = msg.Id;
-                _playProgress.Value = ratio;
+                (_activeBubbleWaveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             },
         };
 
@@ -327,9 +336,13 @@ public sealed partial class VoiceRecorder : Component
 
         if (phase == VoiceRecorderPhase.Recording)
         {
-            var liveWave = new PaintSurface((dc, rect) =>
-                DrawPeaks(dc, rect, _livePeaks, 1f, tokens.Danger, ArcSpecialParts.WithAlpha(tokens.Danger, 0.25f)))
+            var liveWave = new DrawingSurface(ctx =>
             {
+                var t = ArcThemeManager.Tokens;
+                DrawPeaks(ctx.DrawingContext, ctx.ContentBox, _livePeaks, 1f, t.Danger, ArcSpecialParts.WithAlpha(t.Danger, 0.25f));
+            })
+            {
+                Ref = _liveWaveRef,
                 Width = 172f,
                 Height = 28f,
                 Class = "block flex-1",
@@ -377,16 +390,20 @@ public sealed partial class VoiceRecorder : Component
             Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-pill bg-foreground text-background cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ =>
             {
-                if (_reviewProgress.Peek() >= 0.99) _reviewProgress.Value = 0.0;
+                if (_reviewProgress >= 0.99) _reviewProgress = 0.0;
                 _reviewPlaying.Value = !reviewPlaying;
             },
             Children = [ArcSpecialParts.Glyph(reviewPlaying ? ArcIcons.Pause : ArcIcons.Play, "size-3 pointer-events-none")],
         };
         reviewPlayBtn.Attributes["type"] = "button";
 
-        var reviewWave = new PaintSurface((dc, rect) =>
-            DrawPeaks(dc, rect, _livePeaks, (float)reviewProgress, tokens.Accent, ArcSpecialParts.WithAlpha(tokens.TextMuted, 0.35f)))
+        var reviewWave = new DrawingSurface(ctx =>
         {
+            var t = ArcThemeManager.Tokens;
+            DrawPeaks(ctx.DrawingContext, ctx.ContentBox, _livePeaks, (float)_reviewProgress, t.Accent, ArcSpecialParts.WithAlpha(t.TextMuted, 0.35f));
+        })
+        {
+            Ref = _reviewWaveRef,
             Width = 152f,
             Height = 28f,
             Class = "block flex-1 cursor-pointer",
@@ -397,7 +414,8 @@ public sealed partial class VoiceRecorder : Component
                 var b = e.CurrentTarget.BoundingRect;
                 if (!b.IsFinite || b.Width <= 0f) b = e.CurrentTarget.GetBoundingClientRect();
                 if (b.Width <= 1f) return;
-                _reviewProgress.Value = Math.Clamp((e.Position.X - b.Left) / b.Width, 0.0, 1.0);
+                _reviewProgress = Math.Clamp((e.Position.X - b.Left) / b.Width, 0.0, 1.0);
+                (_reviewWaveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             },
         };
 
@@ -451,8 +469,9 @@ public sealed partial class VoiceRecorder : Component
             return;
         }
         _reviewPlaying.Value = false;
+        _playProgress = 0.0;
         _playingId.Value = id;
-        _playProgress.Value = 0.0;
+        _displaySec.Value = 0;
     }
 
     private void StartRecording()
@@ -461,9 +480,9 @@ public sealed partial class VoiceRecorder : Component
         _reviewPlaying.Value = false;
         _livePeaks.Clear();
         _livePeaks.Add(0.18);
-        _recordElapsed.Value = 0.0;
+        _recordElapsed = 0.0;
+        _displaySec.Value = 0;
         _phase.Value = VoiceRecorderPhase.Recording;
-        _waveformVersion.Update(v => v + 1);
     }
 
     private void StopRecording()
@@ -475,8 +494,8 @@ public sealed partial class VoiceRecorder : Component
                 _livePeaks.Add(SampleVoice(_takeNumber, i));
             }
         }
-        if (_recordElapsed.Peek() < 1.0) _recordElapsed.Value = 2.0;
-        _reviewProgress.Value = 0.0;
+        if (_recordElapsed < 1.0) _recordElapsed = 2.0;
+        _reviewProgress = 0.0;
         _reviewPlaying.Value = false;
         _phase.Value = VoiceRecorderPhase.Review;
     }
@@ -485,7 +504,7 @@ public sealed partial class VoiceRecorder : Component
     {
         var discarded = BuildTakeMessage();
         _livePeaks.Clear();
-        _recordElapsed.Value = 0.0;
+        _recordElapsed = 0.0;
         _reviewPlaying.Value = false;
         _phase.Value = VoiceRecorderPhase.Idle;
         OnCancelled?.Invoke(discarded);
@@ -498,7 +517,7 @@ public sealed partial class VoiceRecorder : Component
         _messagesVersion.Update(v => v + 1);
         _takeNumber++;
         _livePeaks.Clear();
-        _recordElapsed.Value = 0.0;
+        _recordElapsed = 0.0;
         _reviewPlaying.Value = false;
         _phase.Value = VoiceRecorderPhase.Idle;
         OnMessageSent?.Invoke(sent);
@@ -506,7 +525,7 @@ public sealed partial class VoiceRecorder : Component
 
     private VoiceRecorderMessage BuildTakeMessage()
     {
-        double dur = Math.Max(1.0, _recordElapsed.Peek());
+        double dur = Math.Max(1.0, _recordElapsed);
         var peaks = _livePeaks.Count > 0 ? _livePeaks.ToArray() : s_fallbackPeaks;
         return new VoiceRecorderMessage(
             ArcSpecialParts.NextId("voice"),
@@ -536,12 +555,13 @@ public sealed partial class VoiceRecorder : Component
 
         if (phase == VoiceRecorderPhase.Recording)
         {
-            double elapsed = _recordElapsed.Peek() + dt;
+            _recordElapsed += dt;
             _livePeaks.Add(SampleVoice(_takeNumber, _livePeaks.Count));
             if (_livePeaks.Count > 40) _livePeaks.RemoveAt(0);
-            _recordElapsed.Value = elapsed;
-            _waveformVersion.Update(v => v + 1);
-            if (elapsed >= MaxDuration.TotalSeconds)
+            int sec = (int)Math.Floor(_recordElapsed);
+            if (sec != _displaySec.Peek()) _displaySec.Value = sec;
+            (_liveWaveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (_recordElapsed >= MaxDuration.TotalSeconds)
             {
                 StopRecording();
                 return;
@@ -552,18 +572,19 @@ public sealed partial class VoiceRecorder : Component
 
         if (phase == VoiceRecorderPhase.Review && _reviewPlaying.Peek())
         {
-            double dur = Math.Max(1.0, _recordElapsed.Peek());
-            double next = _reviewProgress.Peek() + dt / dur;
+            double dur = Math.Max(1.0, _recordElapsed);
+            double next = _reviewProgress + dt / dur;
             if (next >= 1.0)
             {
-                _reviewProgress.Value = 0.0;
+                _reviewProgress = 0.0;
                 _reviewPlaying.Value = false;
             }
             else
             {
-                _reviewProgress.Value = next;
+                _reviewProgress = next;
                 EnsureTimer();
             }
+            (_reviewWaveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
             return;
         }
 
@@ -580,17 +601,20 @@ public sealed partial class VoiceRecorder : Component
                     break;
                 }
             }
-            double next = _playProgress.Peek() + dt / dur;
+            double next = _playProgress + dt / dur;
             if (next >= 1.0)
             {
+                _playProgress = 0.0;
                 _playingId.Value = null;
-                _playProgress.Value = 0.0;
             }
             else
             {
-                _playProgress.Value = next;
+                _playProgress = next;
+                int sec = (int)Math.Floor(next * dur);
+                if (sec != _displaySec.Peek()) _displaySec.Value = sec;
                 EnsureTimer();
             }
+            (_activeBubbleWaveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
     }
 

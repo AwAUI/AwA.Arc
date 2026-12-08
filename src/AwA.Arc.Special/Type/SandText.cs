@@ -39,8 +39,8 @@ public sealed partial class SandText : Component
     }
 
     private readonly State<bool> _dissolved = new(false);
-    private readonly State<int> _tick = new(0);
     private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _canvasRef = new();
 
     private Grain[] _grains = [];
     private string _builtFor = "";
@@ -64,7 +64,10 @@ public sealed partial class SandText : Component
     protected override void OnMount()
     {
         EnsureGrains(Text, 480f, 136f);
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full) EnsureTimer();
+        if ((IsDissolved ?? _dissolved.Peek()) && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+        {
+            EnsureTimer();
+        }
     }
 
     protected override void OnUnmount()
@@ -78,6 +81,8 @@ public sealed partial class SandText : Component
         _timer = null;
         _hasLastClock = false;
     }
+
+    private void InvalidateCanvas() => (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void EnsureTimer()
     {
@@ -97,8 +102,8 @@ public sealed partial class SandText : Component
             if (dt <= 0.0001 || dt > 0.08) dt = FrameDtSec;
 
             bool moving = StepPhysics((float)dt);
-            _tick.Value = _tick.Peek() + 1;
-            if (moving || _pointerInside || (IsDissolved ?? _dissolved.Peek())) ScheduleNext();
+            InvalidateCanvas();
+            if (moving || _pointerInside) ScheduleNext();
         }
 
         ScheduleNext();
@@ -181,31 +186,20 @@ public sealed partial class SandText : Component
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
         string display = string.IsNullOrWhiteSpace(Text) ? "ARC UI" : Text.Trim();
         bool dissolved = IsDissolved ?? _dissolved.Value;
-        _ = _tick.Value;
 
         const float stageW = 480f;
         const float stageH = 136f;
         EnsureGrains(display, stageW, stageH);
 
-        var canvas = new PaintSurface((dc, _) =>
+        var canvas = new DrawingSurface(PaintGrains)
         {
-            float baseAlpha = dissolved ? 0.55f : 0.96f;
-            for (int i = 0; i < _grains.Length; i++)
-            {
-                var g = _grains[i];
-                var col = g.ColorIdx == 0
-                    ? tokens.Foreground
-                    : ArcSpecialParts.SeriesColor(tokens, g.ColorIdx - 1);
-                ArcSpecialParts.DrawCircle(dc, g.X, g.Y, g.Size, ArcSpecialParts.WithAlpha(col, baseAlpha));
-            }
-        })
-        {
+            Ref = _canvasRef,
             Width = stageW,
             Height = stageH,
             Class = "w-full",
+            Style = FormattableString.Invariant($"height: {stageH:0}px;"),
         };
 
         var stage = new Div
@@ -268,6 +262,26 @@ public sealed partial class SandText : Component
             "flex w-full max-w-xl flex-col gap-2.5 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
+    }
+
+    private void PaintGrains(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var rect = ctx.ContentBox;
+        var tokens = ArcThemeManager.Tokens;
+        bool dissolved = IsDissolved ?? _dissolved.Peek();
+        float sx = rect.Width > 1f ? rect.Width / 480f : 1f;
+        float sy = rect.Height > 1f ? rect.Height / 136f : 1f;
+        float baseAlpha = dissolved ? 0.55f : 0.96f;
+
+        for (int i = 0; i < _grains.Length; i++)
+        {
+            var g = _grains[i];
+            var col = g.ColorIdx == 0
+                ? tokens.Foreground
+                : ArcSpecialParts.SeriesColor(tokens, g.ColorIdx - 1);
+            ArcSpecialParts.DrawCircle(dc, g.X * sx, g.Y * sy, g.Size, ArcSpecialParts.WithAlpha(col, baseAlpha));
+        }
     }
 
     private void EnsureGrains(string text, float width, float height)

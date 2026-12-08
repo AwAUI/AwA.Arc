@@ -37,7 +37,7 @@ public sealed partial class CelebrateButton : Component
         public bool IsCircle;
     }
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _burstRef = new();
     private readonly State<CelebrateButtonStatus> _status = new(CelebrateButtonStatus.Idle);
     private IDisposable? _timer;
     private ConfettiPiece[] _pieces = Array.Empty<ConfettiPiece>();
@@ -150,7 +150,7 @@ public sealed partial class CelebrateButton : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_burstRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (active) ScheduleTick();
     }
 
@@ -174,8 +174,6 @@ public sealed partial class CelebrateButton : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
-        var tokens = ArcThemeManager.Tokens;
         var effectiveStatus = Status ?? _status.Value;
 
         UseEffect(() =>
@@ -213,10 +211,9 @@ public sealed partial class CelebrateButton : Component
             _ => "border-foreground bg-foreground text-background hover:opacity-90",
         };
 
-        var palette = ConfettiColors;
-        var pieces = _pieces;
-        var burstSurface = new PaintSurface((dc, bounds) => DrawConfetti(dc, bounds, tokens, palette, pieces))
+        var burstSurface = new DrawingSurface(ctx => DrawConfetti(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, ConfettiColors, _pieces))
         {
+            Ref = _burstRef,
             Width = 260f,
             Height = 140f,
             Style = "width: 260px; height: 140px;",

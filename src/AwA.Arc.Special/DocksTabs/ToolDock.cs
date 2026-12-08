@@ -52,8 +52,8 @@ public sealed partial class ToolDock : Component
     private readonly State<string> _selectedValue = new("select");
     private readonly State<int> _hoveredIndex = new(-1);
     private readonly State<int> _openGroupIndex = new(-1);
-    private readonly State<double> _tintSlot = new(0.0);
     private readonly State<int> _orderTick = new(0);
+    private readonly Ref<Element> _tintRef = new();
     private readonly Dictionary<string, string> _groupLastMember = new(StringComparer.Ordinal);
     private List<ToolDockItem>? _ordered;
 
@@ -89,8 +89,6 @@ public sealed partial class ToolDock : Component
         string selectedVal = SelectedValue ?? _selectedValue.Value;
         int hovered = _hoveredIndex.Value;
         int openGroup = _openGroupIndex.Value;
-        double tintPos = _tintSlot.Value;
-        var tokens = ArcThemeManager.Tokens;
 
         int selectedSlot = FindSelectedSlot(_ordered, selectedVal);
         if (selectedSlot < 0) selectedSlot = 0;
@@ -101,11 +99,13 @@ public sealed partial class ToolDock : Component
         float dockW = _ordered.Count * slotSize + Math.Max(0, _ordered.Count - 1) * gap + pad * 2f;
         float dockH = slotSize + pad * 2f;
 
-        var tintSurface = new PaintSurface((dc, rect) => PaintTint(dc, rect, tintPos, slotSize, gap, pad, tokens))
+        var tintSurface = new DrawingSurface(PaintTintSurface)
         {
+            Ref = _tintRef,
             Width = dockW,
             Height = dockH,
             Class = "absolute inset-0 block pointer-events-none",
+            Style = FormattableString.Invariant($"width: {dockW:0.##}px; height: {dockH:0.##}px;"),
         };
 
         var slotRow = new Div
@@ -378,16 +378,18 @@ public sealed partial class ToolDock : Component
         return -1;
     }
 
+    private void InvalidateTint() => (_tintRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
     private void StartTintSpring(double target)
     {
         _tintTarget = target;
         _animTimer?.Dispose();
         _animTimer = null;
-        if (Root?.Clock is null)
+        if (Root?.Clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
             _tintVal = target;
             _tintVel = 0;
-            _tintSlot.Value = target;
+            InvalidateTint();
             return;
         }
         ScheduleTick();
@@ -398,10 +400,15 @@ public sealed partial class ToolDock : Component
         _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), () =>
         {
             bool moving = ArcSpecialParts.StepSpring(ref _tintVal, ref _tintVel, _tintTarget, 1.0 / 60.0, ArcMotionPresets.Snappy);
-            _tintSlot.Value = _tintVal;
+            InvalidateTint();
             if (moving) ScheduleTick();
             else _animTimer = null;
         });
+    }
+
+    private void PaintTintSurface(DrawingSurfacePaintContext ctx)
+    {
+        PaintTint(ctx.DrawingContext, ctx.ContentBox, _tintVal, 44f, 6f, 6f, ArcThemeManager.Tokens);
     }
 
     private static void PaintTint(DrawingContext dc, Rect rect, double slotPos, float slotSize, float gap, float pad, ArcDesignTokens tokens)

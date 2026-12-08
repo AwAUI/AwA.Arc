@@ -308,6 +308,8 @@ public sealed partial class InkFluid : Component
     private void PaintFluid(DrawingContext dc, Rect rect, Color neutral, Color accent)
     {
         float intensity = (float)Math.Clamp(Intensity, 0.1, 1.5);
+        var tokens = ArcThemeManager.Tokens;
+        Color secondary = tokens.Series2;
         dc.Save();
         dc.ClipRect(rect);
 
@@ -317,22 +319,43 @@ public sealed partial class InkFluid : Component
             if (!pl.Live) continue;
             float u = pl.Age / pl.Life;
             float fadeIn = Math.Clamp(u / 0.14f, 0f, 1f);
-            float fadeOut = MathF.Pow(Math.Clamp(1f - u, 0f, 1f), 1.4f);
-            float alpha = Math.Clamp(fadeIn * fadeOut * 0.24f * intensity, 0f, 0.42f);
+            float fadeOut = MathF.Pow(Math.Clamp(1f - u, 0f, 1f), 1.35f);
+            float alpha = Math.Clamp(fadeIn * fadeOut * 0.28f * intensity, 0f, 0.48f);
             if (alpha <= 0.005f) continue;
 
-            Color c = ArcSpecialParts.LerpColor(neutral, accent, Math.Clamp(pl.AccentShare, 0f, 1f));
+            float share = Math.Clamp(pl.AccentShare, 0f, 1f);
+            Color tintMid = ArcSpecialParts.LerpColor(secondary, accent, (i % 3 == 0) ? share : share * 0.7f);
+            Color c = ArcSpecialParts.LerpColor(neutral, tintMid, Math.Clamp(share * 1.15f, 0f, 1f));
             float cx = rect.Left + pl.X;
             float cy = rect.Top + pl.Y;
-            var brush = new RadialGradientBrush(
+
+            // Outer velvety diffusion halo
+            float outerR = pl.Radius * 1.32f;
+            var outerBrush = new RadialGradientBrush(
                 new Point(cx, cy),
-                pl.Radius,
+                outerR,
                 [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(c, alpha)),
-                    new GradientStop(0.55f, ArcSpecialParts.WithAlpha(c, alpha * 0.45f)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(c, 0f)),
+                    new GradientStop(0.00f, ArcSpecialParts.WithAlpha(c, alpha * 0.85f)),
+                    new GradientStop(0.45f, ArcSpecialParts.WithAlpha(c, alpha * 0.42f)),
+                    new GradientStop(0.78f, ArcSpecialParts.WithAlpha(secondary, alpha * 0.14f)),
+                    new GradientStop(1.00f, ArcSpecialParts.WithAlpha(c, 0f)),
                 ]);
-            ArcSpecialParts.DrawCircle(dc, cx, cy, pl.Radius, (Paint)brush);
+            ArcSpecialParts.DrawCircle(dc, cx, cy, outerR, new Paint(outerBrush, tokens.IsDark ? BlendMode.Screen : BlendMode.SrcOver));
+
+            // Inner concentrated pigment filament displaced along velocity
+            float speed = MathF.Sqrt(pl.Vx * pl.Vx + pl.Vy * pl.Vy);
+            float coreShift = MathF.Min(pl.Radius * 0.28f, speed * 0.12f);
+            float dx = speed > 1f ? pl.Vx / speed * coreShift : 0f;
+            float dy = speed > 1f ? pl.Vy / speed * coreShift : 0f;
+            float innerR = pl.Radius * 0.56f;
+            var innerBrush = new RadialGradientBrush(
+                new Point(cx + dx, cy + dy),
+                innerR,
+                [
+                    new GradientStop(0.0f, ArcSpecialParts.WithAlpha(c, alpha * 0.95f)),
+                    new GradientStop(1.0f, ArcSpecialParts.WithAlpha(c, 0f)),
+                ]);
+            ArcSpecialParts.DrawCircle(dc, cx + dx, cy + dy, innerR, new Paint(innerBrush));
         }
 
         dc.Restore();

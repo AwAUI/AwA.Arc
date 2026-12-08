@@ -65,7 +65,7 @@ public sealed partial class BranchGraph : Component
 
     private static readonly float[] DashPattern = [4f, 3f];
 
-    private readonly State<int> _tick = new(0);
+    private readonly Ref<Element> _graphRef = new();
     private readonly State<BranchGraphStrategy> _strategy = new(BranchGraphStrategy.Before);
     private readonly State<string?> _selectedId = new((string?)null);
     private readonly State<bool> _playing = new(true);
@@ -130,7 +130,7 @@ public sealed partial class BranchGraph : Component
             }
         }
 
-        _tick.Value = _tick.Peek() + 1;
+        (_graphRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         if (animating || cycling) ScheduleTick();
     }
 
@@ -146,7 +146,6 @@ public sealed partial class BranchGraph : Component
         _morphVel = 0.0;
         _cycleElapsed = 0.0;
         OnStrategyChanged?.Invoke(next);
-        _tick.Value = _tick.Peek() + 1;
         if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
             ScheduleTick();
@@ -155,6 +154,7 @@ public sealed partial class BranchGraph : Component
         {
             _morphProgress = 1.0;
         }
+        (_graphRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void TogglePlay()
@@ -235,7 +235,6 @@ public sealed partial class BranchGraph : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
         var tokens = ArcThemeManager.Tokens;
         var strat = Strategy ?? _strategy.Value;
         bool isPlaying = _userInteracted ? _playing.Value : (AutoPlay && !Strategy.HasValue && _playing.Value);
@@ -294,10 +293,9 @@ public sealed partial class BranchGraph : Component
 
         const float rowH = 44f;
         float canvasH = MathF.Max(140f, rows.Count * rowH);
-        float morph = (float)Math.Clamp(_morphProgress, 0.0, 1.0);
-
-        var graphSurface = new PaintSurface((dc, bounds) => DrawLanes(dc, bounds, tokens, rows, strat, morph, selectedId))
+        var graphSurface = new DrawingSurface(ctx => DrawLanes(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, rows, strat, (float)Math.Clamp(_morphProgress, 0.0, 1.0), _selectedId.Peek()))
         {
+            Ref = _graphRef,
             Width = 76f,
             Height = canvasH,
             Style = FormattableString.Invariant($"width: 76px; height: {canvasH:0}px;"),

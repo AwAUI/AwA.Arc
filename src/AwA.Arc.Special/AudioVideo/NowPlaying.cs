@@ -63,10 +63,12 @@ public sealed partial class NowPlaying : Component
     private readonly State<int> _index = new(0);
     private readonly State<bool> _playing = new(false);
     private readonly State<bool> _expanded = new(true);
-    private readonly State<double> _positionSec = new(42.0);
-    private readonly State<double> _levelPhase = new(0.0);
+    private readonly State<int> _displaySec = new(42);
     private readonly Ref<Element> _waveRef = new();
+    private readonly Ref<Element> _levelsRef = new();
 
+    private double _posSec = 42.0;
+    private double _levelPhase;
     private IDisposable? _timer;
     private bool _scrubbing;
     private long _scrubPointerId = -1;
@@ -121,9 +123,9 @@ public sealed partial class NowPlaying : Component
         var track = tracks[idx];
         bool playing = IsPlaying ?? _playing.Value;
         bool expanded = IsExpanded ?? _expanded.Value;
+        _ = _displaySec.Value;
         double durationSec = Math.Max(1.0, track.Duration.TotalSeconds);
-        double posSec = Math.Clamp(_positionSec.Value, 0.0, durationSec);
-        double levelPhase = _levelPhase.Value;
+        double posSec = Math.Clamp(_posSec, 0.0, durationSec);
 
         if (playing)
         {
@@ -134,23 +136,27 @@ public sealed partial class NowPlaying : Component
             StopTimer();
         }
 
-        var tokens = ArcThemeManager.Tokens;
         int peakCount = Math.Clamp(PeakCount, 16, 96);
         double[] peaks = ResolvePeaks(track, peakCount);
-        float progress = (float)(posSec / durationSec);
 
         var coverSize = expanded ? 72f : 44f;
-        var artwork = new PaintSurface((dc, rect) => DrawArtwork(dc, rect, track.Artwork))
+        var artwork = new DrawingSurface(ctx => DrawArtwork(ctx.DrawingContext, ctx.ContentBox, track.Artwork))
         {
             Width = coverSize,
             Height = coverSize,
+            PaintVersion = (int)track.Artwork * 10 + (expanded ? 1 : 0),
             Class = "block shrink-0 rounded-[14px] overflow-hidden shadow-resting",
             Style = FormattableString.Invariant($"width:{coverSize:0}px;height:{coverSize:0}px;"),
         };
         artwork.Attributes["data-slot"] = "arc-now-playing-artwork";
 
-        var levelsSurface = new PaintSurface((dc, rect) => DrawLevels(dc, rect, playing, levelPhase, tokens.Accent, tokens.TextMuted))
+        var levelsSurface = new DrawingSurface(ctx =>
         {
+            var t = ArcThemeManager.Tokens;
+            DrawLevels(ctx.DrawingContext, ctx.ContentBox, IsPlaying ?? _playing.Peek(), _levelPhase, t.Accent, t.TextMuted);
+        })
+        {
+            Ref = _levelsRef,
             Width = 18f,
             Height = 14f,
             Class = "block shrink-0",
@@ -254,8 +260,12 @@ public sealed partial class NowPlaying : Component
                 ],
             };
 
-            var waveform = new PaintSurface((dc, rect) =>
-                DrawWaveform(dc, rect, peaks, progress, playing, levelPhase, tokens.Accent, tokens.ControlTrack, tokens.Foreground))
+            var waveform = new DrawingSurface(ctx =>
+            {
+                var t = ArcThemeManager.Tokens;
+                float prog = (float)Math.Clamp(_posSec / durationSec, 0.0, 1.0);
+                DrawWaveform(ctx.DrawingContext, ctx.ContentBox, peaks, prog, IsPlaying ?? _playing.Peek(), _levelPhase, t.Accent, t.ControlTrack, t.Foreground);
+            })
             {
                 Ref = _waveRef,
                 Width = 312f,
@@ -268,7 +278,7 @@ public sealed partial class NowPlaying : Component
                 OnPointerMove = e => MoveScrub(e, durationSec),
                 OnPointerUp = e => EndScrub(e, durationSec),
                 OnPointerCancel = e => EndScrub(e, durationSec),
-                OnKeyDown = e => HandleWaveKey(e, posSec, durationSec),
+                OnKeyDown = e => HandleWaveKey(e, _posSec, durationSec),
             };
             waveform.Attributes["data-slot"] = "arc-now-playing-waveform";
 
@@ -355,15 +365,25 @@ public sealed partial class NowPlaying : Component
     {
         if (delta < 0 && posSec > RestartThreshold.TotalSeconds)
         {
-            _positionSec.Value = 0.0;
+            _posSec = 0.0;
+            _displaySec.Value = 0;
+            InvalidateSurfaces();
             OnSeek?.Invoke(TimeSpan.Zero);
             return;
         }
         int nextIdx = WrapIndex(currentIdx + delta, tracks.Count);
         _index.Value = nextIdx;
-        _positionSec.Value = 0.0;
+        _posSec = 0.0;
+        _displaySec.Value = 0;
+        InvalidateSurfaces();
         OnIndexChanged?.Invoke(nextIdx);
         OnSeek?.Invoke(TimeSpan.Zero);
+    }
+
+    private void InvalidateSurfaces()
+    {
+        (_waveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_levelsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void EnsureTimer(IReadOnlyList<NowPlayingTrack> tracks)
@@ -390,20 +410,24 @@ public sealed partial class NowPlaying : Component
 
         if (!_scrubbing)
         {
-            double nextPos = _positionSec.Peek() + dt;
+            double nextPos = _posSec + dt;
             if (nextPos >= durationSec)
             {
                 int nextIdx = WrapIndex(idx + 1, tracks.Count);
                 _index.Value = nextIdx;
-                _positionSec.Value = 0.0;
+                _posSec = 0.0;
+                _displaySec.Value = 0;
                 OnIndexChanged?.Invoke(nextIdx);
             }
             else
             {
-                _positionSec.Value = nextPos;
+                _posSec = nextPos;
+                int wholeSec = (int)Math.Floor(_posSec);
+                if (wholeSec != _displaySec.Peek()) _displaySec.Value = wholeSec;
             }
         }
-        _levelPhase.Value = _levelPhase.Peek() + dt * 5.2;
+        _levelPhase += dt * 5.2;
+        InvalidateSurfaces();
         EnsureTimer(tracks);
     }
 
@@ -441,7 +465,10 @@ public sealed partial class NowPlaying : Component
         if (bounds.Width <= 1f) return;
         double ratio = Math.Clamp((e.Position.X - bounds.Left) / bounds.Width, 0.0, 1.0);
         double sec = ratio * durationSec;
-        _positionSec.Value = sec;
+        _posSec = sec;
+        int wholeSec = (int)Math.Floor(sec);
+        if (wholeSec != _displaySec.Peek()) _displaySec.Value = wholeSec;
+        InvalidateSurfaces();
         if (notify) OnSeek?.Invoke(TimeSpan.FromSeconds(sec));
     }
 
@@ -455,7 +482,9 @@ public sealed partial class NowPlaying : Component
         else return;
 
         e.PreventDefault();
-        _positionSec.Value = next;
+        _posSec = next;
+        _displaySec.Value = (int)Math.Floor(next);
+        InvalidateSurfaces();
         OnSeek?.Invoke(TimeSpan.FromSeconds(next));
     }
 
