@@ -1,400 +1,600 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using AwA.Arc.Motion;
+using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
-using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
 /// <summary>
-/// Interactive field of dots that bulge away from the pointer like a lens on underdamped springs
-/// and radiate circular ripple shockwaves on every click or tap.
+/// A field of dots that bulge away from the pointer like a lens on underdamped springs and radiate Gaussian
+/// circular ripple shockwaves on every click or tap (1:1 port of <c>TKCode.Arc.DotGrid</c>).
+/// Content placed inside sits on top and stays interactive while the field listens to pointer events across
+/// the entire control. Under reduced motion dots never move (the lens only lights dots near the pointer and
+/// clicks never ripple); with motion off the field stays still. Zero DOM rebuilds occur during animation.
 /// </summary>
 public sealed partial class DotGrid : Component
 {
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(24);
-    private static readonly SpringSpec s_dotSpring = SpringSpec.FromPhysical(440, 18);
+    /// <summary>Minimum field height in logical pixels (matching <c>DotGridToken.FieldMinHeight</c>).</summary>
+    public const float DefaultMinHeight = 240f;
 
-    private struct Ripple
+    /// <summary>A dot whose glow is at or below this threshold is drawn with the resting dot color.</summary>
+    private const double GlowThreshold = 0.04;
+
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly DotGridSimulation _simulation = new();
+    private readonly Action<DrawingSurfacePaintContext> _paintCallback;
+    private readonly Action<Rect, float> _boxChangedCallback;
+
+    private Size _surfaceSize;
+    private double _appliedGap = 22.0;
+    private double _appliedDotSize = 1.4;
+    private double _appliedRadius = 150.0;
+    private double _appliedStrength = 16.0;
+    private bool _appliedFade = true;
+    private Color _dotColor;
+    private Color _activeDotColor;
+    private bool _colorsInitialized;
+    private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
+
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastTickClock;
+    private bool _hasLastTickClock;
+
+    public DotGrid()
     {
-        public double X;
-        public double Y;
-        public double Age;
+        _paintCallback = PaintField;
+        _boxChangedCallback = OnSurfaceBoxChanged;
     }
 
-    private readonly Ref<Element> _surfaceRef = new();
+    /// <summary>Optional fixed width in logical pixels. Leave null for responsive/container width.</summary>
+    public float? Width { get; set; }
 
-    private float[] _homeX = [];
-    private float[] _homeY = [];
-    private double[] _offX = [];
-    private double[] _offY = [];
-    private double[] _velX = [];
-    private double[] _velY = [];
-    private float[] _glow = [];
-    private readonly Ripple[] _ripples = new Ripple[6];
-    private int _rippleCount;
-    private float _builtW;
-    private float _builtH;
-    private double _builtGap;
+    /// <summary>Optional fixed height in logical pixels. Leave null to size via <see cref="MinHeight"/> and content.</summary>
+    public float? Height { get; set; }
 
-    private double _pointerX;
-    private double _pointerY;
-    private double _lensX;
-    private double _lensY;
-    private double _lensPower;
-    private bool _pointerInside;
-    private IDisposable? _timer;
+    /// <summary>Minimum height in logical pixels (default 240, matching <c>DotGridToken.FieldMinHeight</c>).</summary>
+    public float? MinHeight { get; set; } = DefaultMinHeight;
 
-    /// <summary>Surface width in logical pixels (default 420).</summary>
-    public float Width { get; set; } = 420f;
+    /// <summary>Optional maximum width in logical pixels.</summary>
+    public float? MaxWidth { get; set; }
 
-    /// <summary>Surface height in logical pixels (default 230).</summary>
-    public float Height { get; set; } = 230f;
+    /// <summary>Spacing between dot centres in logical pixels; lower is denser. Clamped to at least 6 (default 22).</summary>
+    public double Gap { get; set; } = 22.0;
 
-    /// <summary>Spacing between dot centers in logical pixels (default 20).</summary>
-    public double Gap { get; set; } = 20.0;
+    /// <summary>Resting dot radius in logical pixels (default 1.4).</summary>
+    public double DotSize { get; set; } = 1.4;
 
-    /// <summary>Resting dot diameter in logical pixels (default 3.0).</summary>
-    public double DotSize { get; set; } = 3.0;
+    /// <summary>Radius of the pointer lens in logical pixels (default 150).</summary>
+    public double Radius { get; set; } = 150.0;
 
-    /// <summary>Lens influence radius in logical pixels (default 135).</summary>
-    public double Radius { get; set; } = 135.0;
-
-    /// <summary>Maximum radial push distance of the pointer lens in logical pixels (default 16).</summary>
+    /// <summary>Maximum radial push of the pointer lens at one-third of <see cref="Radius"/>, in logical pixels (default 16).</summary>
     public double Strength { get; set; } = 16.0;
 
-    /// <summary>Whether clicking spawns an outward ripple wave (default true).</summary>
+    /// <summary>Whether clicks and taps send a 620 px/s ripple wave through the field (default true).</summary>
     public bool IsRippleEnabled { get; set; } = true;
 
-    /// <summary>Whether dots softly fade near the outer edges (default true).</summary>
+    /// <summary>Whether the dot field fades smoothly toward its edges via an elliptical falloff (default true).</summary>
     public bool IsFadeEnabled { get; set; } = true;
 
     /// <summary>Resting dot color; defaults to <see cref="ArcDesignTokens.BorderStrong"/>.</summary>
     public Color? DotColor { get; set; }
 
-    /// <summary>Lit dot color under the lens or ripple crest; defaults to <see cref="ArcDesignTokens.Accent"/>.</summary>
+    /// <summary>Lit dot color under the pointer lens and ripple crests; defaults to <see cref="ArcDesignTokens.Accent"/>.</summary>
     public Color? ActiveDotColor { get; set; }
 
-    /// <summary>Accessible name of the dot field.</summary>
-    public string Label { get; set; } = "Interactive dot grid";
+    /// <summary>
+    /// Optional accessible name for the dot field container. When null or whitespace, the field acts as pure
+    /// decoration while foreground content keeps its own semantics.
+    /// </summary>
+    public string? Label { get; set; }
 
-    /// <summary>Optional foreground overlay content seated above the dot field.</summary>
+    /// <summary>Optional foreground overlay children seated above the dot field.</summary>
     public NodeList? Children { get; set; }
+
+    /// <summary>Optional single foreground child rendered when <see cref="Children"/> is empty.</summary>
+    public Node? Child { get; set; }
+
+    /// <summary>Alias for <see cref="Child"/> matching Avalonia <c>ContentControl.Content</c>.</summary>
+    public Node? Content { get; set; }
 
     /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
+    /// <summary>Optional inline CSS style appended to the root container.</summary>
+    public string? Style { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Underlying pure-math simulation (for unit and fidelity verification).</summary>
+    internal DotGridSimulation Simulation => _simulation;
+
+    /// <summary>Current layout bounding rect of the drawing surface element.</summary>
+    internal Rect SurfaceBounds => _surfaceRef.Current?.GetBoundingClientRect() ?? default;
+
+    /// <summary>
+    /// Sends a ripple from <paramref name="origin"/> (in local coordinates of the control), as a click there would.
+    /// Does nothing when <see cref="IsRippleEnabled"/> is false or motion is not <see cref="ArcMotionLevel.Full"/>.
+    /// </summary>
+    public void Ripple(Point origin)
+    {
+        if (!IsRippleEnabled)
+        {
+            return;
+        }
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        _simulation.CanMove = motion == ArcMotionLevel.Full;
+        if (motion != ArcMotionLevel.Full)
+        {
+            return;
+        }
+        if (_simulation.AddRipple(origin.X, origin.Y))
+        {
+            Wake();
+        }
+    }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        StopTimer();
+        _surfaceSize = default;
     }
 
     protected override Node Build()
     {
-        float w = MathF.Max(120f, Width);
-        float h = MathF.Max(100f, Height);
-        double gap = Math.Clamp(Gap, 10.0, 48.0);
-        EnsureLattice(w, h, gap);
+        var tokens = ArcThemeManager.Tokens;
+        var motion = ArcThemeManager.MotionLevel;
 
-        var surface = new DrawingSurface(ctx => PaintDots(ctx.DrawingContext, ctx.ContentBox, DotColor ?? ArcThemeManager.Tokens.BorderStrong, ActiveDotColor ?? ArcThemeManager.Tokens.Accent, (float)Math.Clamp(DotSize * 0.5, 0.8, 8.0)))
+        Color dot = DotColor ?? tokens.BorderStrong;
+        Color active = ActiveDotColor ?? tokens.Accent;
+        double gap = Math.Max(DotGridSimulation.MinimumGap, double.IsFinite(Gap) ? Gap : DotGridSimulation.MinimumGap);
+        double dotSize = Math.Max(0.0, double.IsFinite(DotSize) ? DotSize : 0.0);
+        double radius = double.IsFinite(Radius) ? Radius : 150.0;
+        double strength = double.IsFinite(Strength) ? Strength : 16.0;
+        bool fade = IsFadeEnabled;
+
+        bool visualChanged = !_colorsInitialized
+            || dot != _dotColor
+            || active != _activeDotColor
+            || !dotSize.Equals(_appliedDotSize)
+            || fade != _appliedFade;
+        bool gapChanged = !gap.Equals(_appliedGap);
+        bool lensChanged = !radius.Equals(_appliedRadius) || !strength.Equals(_appliedStrength);
+        bool motionChanged = motion != _lastMotionLevel;
+
+        _dotColor = dot;
+        _activeDotColor = active;
+        _colorsInitialized = true;
+        _appliedGap = gap;
+        _appliedDotSize = dotSize;
+        _appliedRadius = radius;
+        _appliedStrength = strength;
+        _appliedFade = fade;
+        _lastMotionLevel = motion;
+
+        _simulation.Radius = radius;
+        _simulation.Strength = strength;
+        _simulation.CanMove = motion == ArcMotionLevel.Full;
+
+        if (motionChanged && motion != ArcMotionLevel.Full)
+        {
+            // Under reduced/off motion every dot goes back home immediately; in Off the loop stops completely.
+            _simulation.Rest();
+            if (motion == ArcMotionLevel.Off)
+            {
+                StopTimer();
+            }
+            visualChanged = true;
+        }
+
+        if (gapChanged && _surfaceSize.Width > 0f && _surfaceSize.Height > 0f)
+        {
+            RebuildLattice(_surfaceSize.Width, _surfaceSize.Height);
+            visualChanged = true;
+        }
+        else if (lensChanged && _simulation.LensPower > 0.0 && motion != ArcMotionLevel.Off)
+        {
+            Wake();
+        }
+
+        if (visualChanged)
+        {
+            InvalidateSurface();
+        }
+
+        var surface = new DrawingSurface(_paintCallback)
         {
             Ref = _surfaceRef,
-            Width = w,
-            Height = h,
-            Class = "block select-none pointer-events-none",
-            Style = FormattableString.Invariant($"width:{w:0}px;height:{h:0}px;"),
+            AlwaysRepaint = false,
+            ClipToBounds = true,
+            OnContentBoxChanged = _boxChangedCallback,
+            Class = "pointer-events-none absolute block select-none",
+            Style = "left: 0px; top: 0px; right: 0px; bottom: 0px;",
         };
         surface.Attributes["data-slot"] = "arc-dot-grid-canvas";
+        surface.Attributes["aria-hidden"] = "true";
 
-        Node overlay = Children is { Count: > 0 } custom
-            ? new Div { Class = "relative z-10 flex h-full w-full items-center justify-center p-4", Children = custom }
-            : new Div
+        NodeList? contentNodes = ResolveContentNodes();
+        var rootChildren = new NodeList { surface };
+        if (contentNodes is { Count: > 0 })
+        {
+            var overlay = new Div
             {
-                Class = "pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-center",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-raised/85 px-3 py-1 text-xs font-medium text-foreground shadow-resting",
-                        Children =
-                        [
-                            ArcSpecialParts.Glyph(ArcIcons.Sparkles, "size-3.5 text-accent pointer-events-none"),
-                            new UIText("Move & click to ripple"),
-                        ],
-                    },
-                ],
+                Class = "relative z-10 flex w-full flex-1 flex-col items-center justify-center",
+                Children = contentNodes,
             };
-        if (overlay is ElementNode el) el.Attributes["data-slot"] = "arc-dot-grid-content";
+            overlay.Attributes["data-slot"] = "arc-dot-grid-content";
+            rootChildren.Add(overlay);
+        }
+
+        string rootStyle = BuildRootStyle(contentNodes is { Count: > 0 });
+        bool hasLabel = !string.IsNullOrWhiteSpace(Label);
 
         var root = new Div
         {
-            Role = Role.Region,
-            AriaLabel = Label,
-            Style = FormattableString.Invariant($"width:{w:0}px;height:{h:0}px;"),
-            OnPointerEnter = HandlePointerMove,
-            OnPointerMove = HandlePointerMove,
-            OnPointerLeave = _ =>
-            {
-                _pointerInside = false;
-                EnsureTimer();
-            },
-            OnPointerDown = HandlePointerDown,
-            Children = [surface, overlay],
+            Ref = _rootRef,
+            Style = rootStyle.Length > 0 ? rootStyle : null,
+            OnPointerMoveCapture = HandlePointerMove,
+            OnPointerDownCapture = HandlePointerDown,
+            OnPointerUpCapture = HandlePointerUp,
+            OnPointerLeave = _ => Leave(),
+            OnPointerCancel = _ => Leave(),
+            Children = rootChildren,
         };
+        if (hasLabel)
+        {
+            root.Role = Role.Group;
+            root.AriaLabel = Label;
+        }
+        root.Attributes["data-fade"] = fade ? "true" : "false";
+        root.Attributes["data-ripple"] = IsRippleEnabled ? "true" : "false";
 
         return ArcSpecialParts.Style(
             root,
             "arc-dot-grid",
-            "relative inline-block overflow-hidden rounded-surface border border-border bg-surface text-foreground shadow-resting select-none",
+            "relative flex flex-col overflow-hidden rounded-surface border border-border bg-surface text-foreground select-none",
             Class,
             Rest);
     }
 
-    private void EnsureLattice(float w, float h, double gap)
+    private NodeList? ResolveContentNodes()
     {
-        if (MathF.Abs(_builtW - w) < 0.5f && MathF.Abs(_builtH - h) < 0.5f && Math.Abs(_builtGap - gap) < 0.1)
+        if (Children is { Count: > 0 })
+        {
+            return Children;
+        }
+        Node? single = Child ?? Content;
+        if (single is not null)
+        {
+            return [single];
+        }
+        return null;
+    }
+
+    private string BuildRootStyle(bool hasContent)
+    {
+        var sb = new StringBuilder();
+        bool hasWidthClass = !string.IsNullOrEmpty(Class)
+            && (Class.Contains("w-full", StringComparison.Ordinal)
+                || Class.Contains("w-[", StringComparison.Ordinal)
+                || Class.Contains("w-screen", StringComparison.Ordinal));
+
+        if (Width is { } w && float.IsFinite(w) && w > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"width: {w:0.##}px; "));
+        }
+        else if (!hasWidthClass && !hasContent && MaxWidth is null
+            && (string.IsNullOrEmpty(Style) || !Style.Contains("width", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Give a clean default footprint when mounted standalone with no explicit width or children.
+            sb.Append("width: 420px; ");
+        }
+
+        if (MaxWidth is { } mw && float.IsFinite(mw) && mw > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"max-width: {mw:0.##}px; "));
+        }
+
+        if (Height is { } h && float.IsFinite(h) && h > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"height: {h:0.##}px; "));
+        }
+        else if (MinHeight is { } mh && float.IsFinite(mh) && mh > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"min-height: {mh:0.##}px; "));
+        }
+
+        if (!string.IsNullOrWhiteSpace(Style))
+        {
+            sb.Append(Style);
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private void OnSurfaceBoxChanged(Rect box, float _)
+    {
+        if (!float.IsFinite(box.Width) || !float.IsFinite(box.Height) || box.Width <= 0f || box.Height <= 0f)
         {
             return;
         }
-        _builtW = w;
-        _builtH = h;
-        _builtGap = gap;
-
-        int cols = Math.Max(2, (int)Math.Floor((w - gap) / gap) + 1);
-        int rows = Math.Max(2, (int)Math.Floor((h - gap) / gap) + 1);
-        int count = cols * rows;
-        float ox = (float)((w - (cols - 1) * gap) * 0.5);
-        float oy = (float)((h - (rows - 1) * gap) * 0.5);
-
-        _homeX = new float[count];
-        _homeY = new float[count];
-        _offX = new double[count];
-        _offY = new double[count];
-        _velX = new double[count];
-        _velY = new double[count];
-        _glow = new float[count];
-
-        int idx = 0;
-        for (int r = 0; r < rows; r++)
+        var next = new Size(box.Width, box.Height);
+        if (MathF.Abs(next.Width - _surfaceSize.Width) <= 0.5f && MathF.Abs(next.Height - _surfaceSize.Height) <= 0.5f
+            && _simulation.Count > 0)
         {
-            for (int c = 0; c < cols; c++)
-            {
-                _homeX[idx] = ox + (float)(c * gap);
-                _homeY[idx] = oy + (float)(r * gap);
-                idx++;
-            }
+            return;
+        }
+        _surfaceSize = next;
+        RebuildLattice(next.Width, next.Height);
+    }
+
+    private void RebuildLattice(double width, double height)
+    {
+        _simulation.Build(width, height, _appliedGap);
+        InvalidateSurface();
+        // A lens resting over the field lights the newly built dots even if the loop had settled.
+        if (_simulation.LensPower > 0.0 && _simulation.Count > 0 && ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Off)
+        {
+            Wake();
         }
     }
 
     private void HandlePointerMove(PointerEvent e)
     {
-        var p = ToLocalPoint(e);
-        if (!_pointerInside)
+        // A touch/pen finger only lights the field while pressed.
+        if (e.PointerType != PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
         {
-            _lensX = p.X;
-            _lensY = p.Y;
+            return;
         }
-        _pointerX = p.X;
-        _pointerY = p.Y;
-        _pointerInside = true;
-        EnsureTimer();
+        var p = ToLocalPoint(e);
+        _simulation.PointerMoved(p.X, p.Y);
+        Wake();
     }
 
     private void HandlePointerDown(PointerEvent e)
     {
         var p = ToLocalPoint(e);
-        _pointerX = p.X;
-        _pointerY = p.Y;
-        _pointerInside = true;
-        if (IsRippleEnabled)
+        if (e.PointerType != PointerType.Mouse)
         {
-            int slot = _rippleCount < _ripples.Length ? _rippleCount++ : 0;
-            if (slot == 0 && _rippleCount == _ripples.Length)
-            {
-                Array.Copy(_ripples, 1, _ripples, 0, _ripples.Length - 1);
-                slot = _ripples.Length - 1;
-            }
-            _ripples[slot] = new Ripple { X = p.X, Y = p.Y, Age = 0.0 };
+            _simulation.PointerMoved(p.X, p.Y);
+            _simulation.SnapLens();
+            Wake();
         }
-        EnsureTimer();
+        bool isPrimaryPress = e.Button == PointerButtons.Left || e.Buttons.HasFlag(PointerButtons.Left);
+        if (!isPrimaryPress)
+        {
+            return;
+        }
+        Ripple(p);
     }
 
-    private void EnsureTimer()
+    private void HandlePointerUp(PointerEvent e)
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        _timer = Root.Clock.Schedule(s_frameInterval, Step);
+        if (e.PointerType != PointerType.Mouse)
+        {
+            Leave();
+        }
     }
 
-    private void Step()
+    private void Leave()
     {
-        _timer = null;
+        _simulation.PointerLeft();
+        Wake();
+    }
+
+    private void Wake()
+    {
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        _simulation.CanMove = motion == ArcMotionLevel.Full;
+        if (motion == ArcMotionLevel.Off)
+        {
+            StopTimer();
+            return;
+        }
+        if (_frameTimer is not null || Root?.Clock is null)
+        {
+            return;
+        }
+        _lastTickClock = Root.Clock.Now;
+        _hasLastTickClock = true;
+        _frameTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+    }
+
+    private void StopTimer()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasLastTickClock = false;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameTimer = null;
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        if (motion == ArcMotionLevel.Off)
+        {
+            _hasLastTickClock = false;
+            _simulation.Rest();
+            InvalidateSurface();
+            return;
+        }
+
+        _simulation.CanMove = motion == ArcMotionLevel.Full;
+
+        var clock = Root?.Clock;
         double dt = s_frameInterval.TotalSeconds;
-        bool canMove = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-
-        double targetPower = _pointerInside ? 1.0 : 0.0;
-        _lensPower += (targetPower - _lensPower) * Math.Min(1.0, dt * 8.5);
-        _lensX += (_pointerX - _lensX) * Math.Min(1.0, dt * 16.0);
-        _lensY += (_pointerY - _lensY) * Math.Min(1.0, dt * 16.0);
-
-        for (int i = _rippleCount - 1; i >= 0; i--)
+        if (clock is not null)
         {
-            _ripples[i].Age += dt;
-            if (_ripples[i].Age >= 1.5)
+            TimeSpan now = clock.Now;
+            if (_hasLastTickClock)
             {
-                for (int j = i; j < _rippleCount - 1; j++) _ripples[j] = _ripples[j + 1];
-                _rippleCount--;
-            }
-        }
-
-        double rad = Math.Max(20.0, Radius);
-        double str = Math.Max(0.0, Strength);
-        bool active = _pointerInside || _rippleCount > 0 || _lensPower > 0.01;
-
-        for (int i = 0; i < _homeX.Length; i++)
-        {
-            double tx = 0.0, ty = 0.0, tg = 0.0;
-
-            if (_lensPower > 0.005)
-            {
-                double dx = _homeX[i] - _lensX;
-                double dy = _homeY[i] - _lensY;
-                double dist = Math.Sqrt(dx * dx + dy * dy);
-                if (dist < rad)
+                double elapsed = (now - _lastTickClock).TotalSeconds;
+                if (elapsed > 0.0 && double.IsFinite(elapsed))
                 {
-                    double u = dist / rad;
-                    double falloff = (1.0 - u) * (1.0 - u);
-                    if (canMove && dist > 0.5)
-                    {
-                        double push = (27.0 / 4.0) * u * falloff * str * _lensPower;
-                        tx += (dx / dist) * push;
-                        ty += (dy / dist) * push;
-                    }
-                    tg = Math.Max(tg, falloff * _lensPower);
+                    dt = elapsed;
                 }
             }
-
-            for (int r = 0; r < _rippleCount; r++)
-            {
-                var rip = _ripples[r];
-                double front = rip.Age * 520.0;
-                double fade = Math.Max(0.0, 1.0 - rip.Age / 1.5);
-                double dx = _homeX[i] - rip.X;
-                double dy = _homeY[i] - rip.Y;
-                double dist = Math.Sqrt(dx * dx + dy * dy);
-                double band = Math.Abs(dist - front);
-                if (band < 44.0)
-                {
-                    double crest = Math.Cos((band / 44.0) * (Math.PI * 0.5));
-                    crest *= crest * fade;
-                    if (canMove && dist > 0.5)
-                    {
-                        tx += (dx / dist) * crest * 11.0;
-                        ty += (dy / dist) * crest * 11.0;
-                    }
-                    tg = Math.Max(tg, crest);
-                }
-            }
-
-            if (canMove)
-            {
-                bool movedX = ArcSpecialParts.StepSpring(ref _offX[i], ref _velX[i], tx, dt, in s_dotSpring);
-                bool movedY = ArcSpecialParts.StepSpring(ref _offY[i], ref _velY[i], ty, dt, in s_dotSpring);
-                if (movedX || movedY) active = true;
-            }
-            else
-            {
-                _offX[i] = 0.0;
-                _offY[i] = 0.0;
-            }
-
-            float nextG = _glow[i] + ((float)tg - _glow[i]) * MathF.Min(1f, (float)(dt * 14.0));
-            if (MathF.Abs(nextG - _glow[i]) > 0.004f || nextG > 0.01f) active = true;
-            _glow[i] = nextG < 0.003f ? 0f : nextG;
+            _lastTickClock = now;
+            _hasLastTickClock = true;
         }
 
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        if (active) EnsureTimer();
+        bool moving = _simulation.Step(dt);
+        InvalidateSurface();
+
+        if (moving && clock is not null)
+        {
+            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+        }
+        else
+        {
+            _hasLastTickClock = false;
+        }
     }
 
-    private void PaintDots(DrawingContext dc, Rect rect, Color baseColor, Color activeColor, float dotRadius)
+    private void InvalidateSurface() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void PaintField(DrawingSurfacePaintContext ctx)
     {
+        Rect rect = ctx.ContentBox;
+        float w = rect.Width;
+        float h = rect.Height;
+        if (!float.IsFinite(w) || !float.IsFinite(h) || w <= 0f || h <= 0f)
+        {
+            return;
+        }
+
+        if (_simulation.Count == 0
+            || Math.Abs(_simulation.Width - w) > 0.5
+            || Math.Abs(_simulation.Height - h) > 0.5
+            || Math.Abs(_simulation.Gap - _appliedGap) > 1e-6)
+        {
+            _surfaceSize = new Size(w, h);
+            _simulation.Build(w, h, _appliedGap);
+        }
+
+        float dotSize = (float)_appliedDotSize;
+        int count = _simulation.Count;
+        if (count == 0 || dotSize <= 0f)
+        {
+            return;
+        }
+
+        DrawingContext dc = ctx.DrawingContext;
         float ox = rect.Left;
         float oy = rect.Top;
-        float w = MathF.Max(1f, rect.Width);
-        float h = MathF.Max(1f, rect.Height);
+        float cx = w * 0.5f;
+        float cy = h * 0.5f;
+        // Elliptical fade radii matching TKCode.Arc DotGridField.FadeMask (0.7 * W, 0.7 * H; opaque to 0.4, clear at 1.0).
+        float invRx = 1f / (0.7f * w);
+        float invRy = 1f / (0.7f * h);
+        bool fade = _appliedFade;
+        Color baseColor = _dotColor;
+        Color activeColor = _activeDotColor;
 
-        // Soft pointer lens ambient aura
-        if (_lensPower > 0.01)
+        // First pass: resting dots (glow <= GlowThreshold).
+        for (int i = 0; i < count; i++)
         {
-            float lx = ox + (float)_lensX;
-            float ly = oy + (float)_lensY;
-            float lr = (float)Math.Max(30.0, Radius * 0.92);
-            var aura = new RadialGradientBrush(
-                new Point(lx, ly),
-                lr,
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(activeColor, (float)(0.16 * _lensPower))),
-                    new GradientStop(0.6f, ArcSpecialParts.WithAlpha(activeColor, (float)(0.05 * _lensPower))),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(activeColor, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, lx, ly, lr, new Paint(aura));
-        }
-
-        // Visible shockwave ripple crest rings
-        for (int r = 0; r < _rippleCount; r++)
-        {
-            var rip = _ripples[r];
-            float front = (float)(rip.Age * 520.0);
-            float fade = MathF.Max(0f, 1f - (float)(rip.Age / 1.35));
-            if (fade <= 0.01f) continue;
-            ArcSpecialParts.StrokeCircle(
-                dc,
-                ox + (float)rip.X,
-                oy + (float)rip.Y,
-                front,
-                ArcSpecialParts.WithAlpha(activeColor, fade * 0.32f),
-                new Stroke(1.8f * fade + 0.5f));
-        }
-
-        for (int i = 0; i < _homeX.Length; i++)
-        {
-            float px = ox + _homeX[i] + (float)_offX[i];
-            float py = oy + _homeY[i] + (float)_offY[i];
-            float g = Math.Clamp(_glow[i], 0f, 1f);
-
-            float edgeFade = 1f;
-            if (IsFadeEnabled)
+            if (_simulation.Glow(i) > GlowThreshold)
             {
-                float ex = MathF.Min(_homeX[i], w - _homeX[i]) / MathF.Min(48f, w * 0.25f);
-                float ey = MathF.Min(_homeY[i], h - _homeY[i]) / MathF.Min(48f, h * 0.25f);
-                edgeFade = Math.Clamp(MathF.Min(ex, ey), 0.15f, 1f);
+                continue;
+            }
+            float x = (float)_simulation.X(i);
+            float y = (float)_simulation.Y(i);
+            float mask = fade ? ComputeEdgeFade(x, y, cx, cy, invRx, invRy) : 1f;
+            if (mask <= 0.002f)
+            {
+                continue;
+            }
+            float alpha = baseColor.A * mask;
+            if (alpha <= 0.002f)
+            {
+                continue;
+            }
+            dc.FillCircle(new Point(ox + x, oy + y), dotSize, ArcSpecialParts.WithAlpha(baseColor, alpha));
+        }
+
+        // Second pass: lit dots (glow > GlowThreshold) drawn on top with resting fade-out + growing active dot.
+        for (int i = 0; i < count; i++)
+        {
+            double glow = _simulation.Glow(i);
+            if (glow <= GlowThreshold)
+            {
+                continue;
+            }
+            float x = (float)_simulation.X(i);
+            float y = (float)_simulation.Y(i);
+            float mask = fade ? ComputeEdgeFade(x, y, cx, cy, invRx, invRy) : 1f;
+            if (mask <= 0.002f)
+            {
+                continue;
             }
 
-            Color col = ArcSpecialParts.LerpColor(baseColor, activeColor, g);
-            float alpha = Math.Clamp((0.52f + 0.48f * g) * edgeFade, 0.08f, 1f);
-            float r = dotRadius * (1f + 0.85f * g);
-            if (g > 0.22f)
+            var center = new Point(ox + x, oy + y);
+            float g = (float)Math.Clamp(glow, 0.0, 1.0);
+            float activeOpacity = Math.Clamp(0.4f + 0.6f * g, 0f, 1f);
+            float aA = activeColor.A * activeOpacity;
+
+            // Resting color fades out smoothly under the growing active dot, using exact PushOpacityMask equivalence.
+            if (g < 0.5f)
             {
-                ArcSpecialParts.DrawCircle(dc, px, py, r * 2.1f, ArcSpecialParts.WithAlpha(activeColor, g * 0.22f * edgeFade));
+                float restOpacity = 1f - g * 2f;
+                float aR = baseColor.A * restOpacity;
+                float denom = 1f - aA * mask;
+                float aREff = denom > 1e-4f ? (mask * aR * (1f - aA)) / denom : 0f;
+                if (aREff > 0.002f)
+                {
+                    dc.FillCircle(center, dotSize, ArcSpecialParts.WithAlpha(baseColor, aREff));
+                }
             }
-            ArcSpecialParts.DrawCircle(dc, px, py, r, ArcSpecialParts.WithAlpha(col, alpha));
+
+            float radius = dotSize * (1f + g);
+            float aAEff = aA * mask;
+            if (aAEff > 0.002f)
+            {
+                dc.FillCircle(center, radius, ArcSpecialParts.WithAlpha(activeColor, aAEff));
+            }
         }
+    }
+
+    /// <summary>
+    /// Evaluates the elliptical radial opacity mask matching <c>TKCode.Arc.DotGridField.FadeMask</c>:
+    /// opaque inside the inner 40% of an ellipse whose radii are 70% of the field's width and height,
+    /// fading linearly to 0 at 100% of that ellipse.
+    /// </summary>
+    internal static float ComputeEdgeFade(float x, float y, float cx, float cy, float invRx, float invRy)
+    {
+        float nx = (x - cx) * invRx;
+        float ny = (y - cy) * invRy;
+        float dSq = nx * nx + ny * ny;
+        if (dSq <= 0.16f) // 0.4^2
+        {
+            return 1f;
+        }
+        if (dSq >= 1f)
+        {
+            return 0f;
+        }
+        float d = MathF.Sqrt(dSq);
+        return (1f - d) / 0.6f;
     }
 
     private Point ToLocalPoint(PointerEvent e)
     {
-        var el = _surfaceRef.Current ?? e.CurrentTarget;
-        if (el is null) return e.Position;
+        var el = _surfaceRef.Current ?? _rootRef.Current ?? e.CurrentTarget;
+        if (el is null)
+        {
+            return e.Position;
+        }
         var b = el.BoundingRect;
-        if (!b.IsFinite || b.Width <= 0f) b = el.GetBoundingClientRect();
-        return new Point(Math.Clamp(e.Position.X - b.Left, 0f, MathF.Max(0f, b.Width)),
-                         Math.Clamp(e.Position.Y - b.Top, 0f, MathF.Max(0f, b.Height)));
+        if (!b.IsFinite || b.Width <= 0f)
+        {
+            b = el.GetBoundingClientRect();
+        }
+        return new Point(e.Position.X - b.Left, e.Position.Y - b.Top);
     }
 }
