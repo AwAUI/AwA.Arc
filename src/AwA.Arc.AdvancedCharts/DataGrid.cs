@@ -191,6 +191,7 @@ public sealed partial class DataGrid : Component
     // Rendered layout cache for O(1) pointer drag hit-testing
     private float[] _renderedColLefts = Array.Empty<float>();
     private float[] _renderedColWidths = Array.Empty<float>();
+    private float[] _renderedStickyLefts = Array.Empty<float>();
     private float _renderedRowH = 40f;
     private int _renderedDisplayCount;
     private List<DisplayItem>? _lastDisplayItems;
@@ -890,7 +891,7 @@ public sealed partial class DataGrid : Component
         bool allChecked = checkableCount > 0 && selectedOnView == checkableCount;
         bool someChecked = selectedOnView > 0 && !allChecked;
 
-        // Compute sticky left offsets for pinned columns
+        // Compute sticky left offsets for pinned columns using exact rendered widths
         var stickyLefts = new float[visibleCols.Count];
         float pinCursor = Selectable ? gutterW : 0f;
         int lastPinnedIdx = -1;
@@ -899,7 +900,7 @@ public sealed partial class DataGrid : Component
             if (pinnedCols.Contains(visibleCols[c].Key))
             {
                 stickyLefts[c] = pinCursor;
-                pinCursor += GetColWidth(visibleCols[c], colWidths);
+                pinCursor += _renderedColWidths[c];
                 lastPinnedIdx = c;
             }
             else
@@ -907,6 +908,7 @@ public sealed partial class DataGrid : Component
                 stickyLefts[c] = -1f;
             }
         }
+        _renderedStickyLefts = stickyLefts;
 
         var headerCells = new NodeList(visibleCols.Count + 1);
         if (Selectable)
@@ -1007,8 +1009,8 @@ public sealed partial class DataGrid : Component
                     c == lastPinnedIdx ? "border-r border-border" : null,
                     colInRange ? "text-foreground" : null),
                 Style = isStickyPin
-                    ? FormattableString.Invariant($"flex: {colW:0} 0 0px; left: {stickyLefts[c]:0}px;")
-                    : FormattableString.Invariant($"flex: {colW:0} 0 0px;"),
+                    ? FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px; left: {stickyLefts[c]:0.##}px;")
+                    : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                 Children = hdrCellKids,
             };
             if (colInRange) hdrCell.Attributes["data-in-range"] = "true";
@@ -1057,8 +1059,8 @@ public sealed partial class DataGrid : Component
                         isStickyPin ? "sticky z-20 flex min-w-0 items-center bg-surface px-1.5 py-1" : "flex min-w-0 items-center px-1.5 py-1",
                         c == lastPinnedIdx ? "border-r border-border" : "border-r border-border-subtle last:border-r-0"),
                     Style = isStickyPin
-                        ? FormattableString.Invariant($"flex: {colW:0} 0 0px; left: {stickyLefts[c]:0}px;")
-                        : FormattableString.Invariant($"flex: {colW:0} 0 0px;"),
+                        ? FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px; left: {stickyLefts[c]:0.##}px;")
+                        : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                     Children = [fi],
                 });
             }
@@ -1160,7 +1162,7 @@ public sealed partial class DataGrid : Component
                         {
                             Key = "gc-" + col.Key,
                             Class = AdvChartParts.Cn("flex min-w-0 items-center overflow-hidden border-r border-border-subtle last:border-r-0 px-2.5", alignClass),
-                            Style = FormattableString.Invariant($"flex: {colW:0} 0 0px;"),
+                            Style = FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                             Children = [cellBody],
                         });
                     }
@@ -1335,8 +1337,8 @@ public sealed partial class DataGrid : Component
                             alignClass,
                             isFlashed ? "arc-grid-cell-flash" : (isEditing ? "z-30 bg-surface" : null)),
                         Style = isStickyPin
-                            ? FormattableString.Invariant($"flex: {colW:0} 0 0px; left: {stickyLefts[c]:0}px;")
-                            : FormattableString.Invariant($"flex: {colW:0} 0 0px;"),
+                            ? FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px; left: {stickyLefts[c]:0.##}px;")
+                            : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                         OnPointerDown = e => HandleCellPointerDown(e, row, col, rowIdx, colIdx, val),
                         OnPointerEnter = _ => HandleCellPointerEnter(rowIdx, colIdx),
                         Children = [cellInner],
@@ -1448,7 +1450,7 @@ public sealed partial class DataGrid : Component
             scrollContentChildren.Add(new Div
             {
                 Ref = _bodyRef,
-                Class = virtualize ? "relative w-full" : "relative flex w-full flex-col",
+                Class = virtualize ? "relative z-0 w-full" : "relative z-0 flex w-full flex-col",
                 Style = virtualize
                     ? FormattableString.Invariant($"height: {totalDisplay * rowH:0}px; min-width: {totalColW:0}px;")
                     : FormattableString.Invariant($"min-width: {totalColW:0}px;"),
@@ -1520,8 +1522,8 @@ public sealed partial class DataGrid : Component
                         c == lastPinnedIdx ? "border-r border-border" : null,
                         alignClass),
                     Style = isStickyPin
-                        ? FormattableString.Invariant($"flex: {colW:0} 0 0px; left: {stickyLefts[c]:0}px;")
-                        : FormattableString.Invariant($"flex: {colW:0} 0 0px;"),
+                        ? FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px; left: {stickyLefts[c]:0.##}px;")
+                        : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                     Children = [totNode],
                 });
             }
@@ -1755,6 +1757,7 @@ public sealed partial class DataGrid : Component
             return;
         }
 
+        e.PreventDefault();
         _editingCell.Value = null;
         _editInvalid.Value = false;
         _anchor.Value = clicked;
@@ -1770,6 +1773,7 @@ public sealed partial class DataGrid : Component
         if (e.Button != PointerButtons.Left || colCount <= 0) return;
         // Let clicks directly on the Checkbox pass through cleanly
         if (e.Target is Element t && (t.GetAttribute("data-slot") == "arc-checkbox" || t.Tag == "button")) return;
+        e.PreventDefault();
         _openColMenu.Value = null;
         _editingCell.Value = null;
         if ((e.Modifiers & KeyModifiers.Shift) != 0 && _anchor.Peek() is { } prev)
@@ -1808,7 +1812,7 @@ public sealed partial class DataGrid : Component
         if (_dragPointerId.HasValue && e.PointerId != _dragPointerId.Value) return;
         if (_bodyRef.Current is not { } body || _renderedDisplayCount <= 0 || _renderedColLefts.Length == 0) return;
 
-        var rect = body.BoundingRect;
+        var rect = body.GetBoundingClientRect();
         float localX = e.Position.X - rect.X;
         float localY = e.Position.Y - rect.Y;
 
@@ -1849,6 +1853,20 @@ public sealed partial class DataGrid : Component
     {
         int count = _renderedColLefts.Length;
         if (count == 0) return 0;
+
+        if (_scrollLeft > 0.5f && _renderedStickyLefts.Length == count)
+        {
+            float viewportLocalX = localX - _scrollLeft;
+            for (int i = 0; i < count; i++)
+            {
+                float pinLeft = _renderedStickyLefts[i];
+                if (pinLeft >= 0f && viewportLocalX >= pinLeft && viewportLocalX < pinLeft + _renderedColWidths[i])
+                {
+                    return i;
+                }
+            }
+        }
+
         if (localX <= _renderedColLefts[0]) return 0;
         for (int i = 0; i < count; i++)
         {

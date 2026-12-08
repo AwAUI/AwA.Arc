@@ -24,11 +24,23 @@ public sealed record ReorderableListItem(
 /// </summary>
 public sealed partial class ReorderableList : Component
 {
+    private readonly record struct RowMetrics(double Top, double Height, double CenterY);
+
+    private const double RowDragThresholdPx = 4.0;
+
     private readonly State<ReorderableListItem[]?> _internalItems = new((ReorderableListItem[]?)null);
     private readonly State<int> _draggingIndex = new(-1);
     private readonly State<int> _dropTargetIndex = new(-1);
+    private readonly State<double> _dragOffsetY = new(0.0);
     private readonly Ref<Element> _listRef = new();
+
     private long _dragPointerId = -1;
+    private int _pendingDragIndex = -1;
+    private double _dragStartPointerY;
+    private double _listTopAtStart;
+    private double _dragStepY = 60.0;
+    private double _dragRowHeight = 54.0;
+    private RowMetrics[] _rowMetrics = Array.Empty<RowMetrics>();
 
     /// <summary>Items to display. When <see cref="ItemsChanged"/> is provided, acts as controlled or updates via callback.</summary>
     public IReadOnlyList<ReorderableListItem> Items { get; set; } = Array.Empty<ReorderableListItem>();
@@ -55,7 +67,13 @@ public sealed partial class ReorderableList : Component
 
     protected override void OnUnmount()
     {
+        if (_dragPointerId >= 0)
+        {
+            _listRef.Current?.ReleasePointerCapture(_dragPointerId);
+        }
         _dragPointerId = -1;
+        _pendingDragIndex = -1;
+        _rowMetrics = Array.Empty<RowMetrics>();
     }
 
     protected override Node Build()
@@ -63,25 +81,64 @@ public sealed partial class ReorderableList : Component
         var items = ResolveItems();
         int dragIdx = Disabled ? -1 : _draggingIndex.Value;
         int dropIdx = Disabled ? -1 : _dropTargetIndex.Value;
+        double dragOffsetY = dragIdx >= 0 ? _dragOffsetY.Value : 0.0;
+        bool isActiveDrag = dragIdx >= 0 && dragIdx < items.Count && dropIdx >= 0 && dropIdx < items.Count;
 
-        var rows = new NodeList(items.Count);
+        var rows = new NodeList(items.Count + (isActiveDrag ? 1 : 0));
+
+        if (isActiveDrag && dropIdx < _rowMetrics.Length)
+        {
+            double slotTop = _rowMetrics[dropIdx].Top - _listTopAtStart;
+            double slotH = _dragRowHeight > 1.0 ? _dragRowHeight : _rowMetrics[dropIdx].Height;
+            var dropSlot = new Div
+            {
+                Key = "__arc-reorder-drop-slot",
+                Class = "pointer-events-none absolute top-0 right-2.5 left-2.5 z-0 rounded-control border border-dashed border-accent/45 bg-accent-subtle/25 transition-transform duration-200",
+                Style = FormattableString.Invariant($"height: {slotH:0.##}px; transform: translate3d(0, {slotTop:0.##}px, 0);"),
+            };
+            dropSlot.Attributes["data-slot"] = "arc-reorder-drop-slot";
+            dropSlot.Attributes["aria-hidden"] = "true";
+            rows.Add(dropSlot);
+        }
+
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
             int idx = i;
-            bool isDragging = idx == dragIdx;
-            bool isDropBefore = dragIdx >= 0 && dropIdx == idx && dropIdx < dragIdx;
-            bool isDropAfter = dragIdx >= 0 && dropIdx == idx && dropIdx > dragIdx;
+            bool isDragging = isActiveDrag && idx == dragIdx;
             bool rowDisabled = Disabled || item.Disabled;
+            bool canMoveUp = !rowDisabled && idx > 0 && !items[idx - 1].Disabled;
+            bool canMoveDown = !rowDisabled && idx < items.Count - 1 && !items[idx + 1].Disabled;
+
+            double translateY = 0.0;
+            if (isDragging)
+            {
+                translateY = dragOffsetY;
+            }
+            else if (isActiveDrag)
+            {
+                if (dragIdx < dropIdx && idx > dragIdx && idx <= dropIdx)
+                {
+                    translateY = -_dragStepY;
+                }
+                else if (dragIdx > dropIdx && idx >= dropIdx && idx < dragIdx)
+                {
+                    translateY = _dragStepY;
+                }
+            }
 
             var handle = new Div
             {
                 Class = ArcParts.Cn(
                     "inline-flex size-7 shrink-0 items-center justify-center rounded-control text-muted transition-colors",
-                    rowDisabled ? "opacity-40" : "cursor-grab active:cursor-grabbing hover:bg-surface-muted hover:text-foreground"),
+                    rowDisabled
+                        ? "opacity-40 cursor-not-allowed"
+                        : isDragging
+                            ? "cursor-grabbing bg-accent-subtle/60 text-accent"
+                            : "cursor-grab hover:bg-surface-muted hover:text-foreground"),
                 OnPointerDown = e =>
                 {
-                    if (!rowDisabled) BeginDrag(e, idx);
+                    if (!rowDisabled) BeginPointerDrag(e, idx, items, immediate: true);
                 },
                 Children = [ArcParts.Glyph(ArcIcons.GripVertical, "size-4 pointer-events-none")],
             };
@@ -121,7 +178,8 @@ public sealed partial class ReorderableList : Component
                         MoveItem(items, idx, idx - 1);
                     },
                     "size-7 rounded-control",
-                    disabled: rowDisabled || idx == 0);
+                    disabled: !canMoveUp);
+                moveUp.OnPointerDown = e => e.StopPropagation();
                 moveUp.Attributes["data-slot"] = "arc-reorder-up";
 
                 var moveDown = ArcParts.IconButton(
@@ -133,7 +191,8 @@ public sealed partial class ReorderableList : Component
                         MoveItem(items, idx, idx + 1);
                     },
                     "size-7 rounded-control",
-                    disabled: rowDisabled || idx == items.Count - 1);
+                    disabled: !canMoveDown);
+                moveDown.OnPointerDown = e => e.StopPropagation();
                 moveDown.Attributes["data-slot"] = "arc-reorder-down";
 
                 rowChildren.Add(new Div
@@ -143,41 +202,39 @@ public sealed partial class ReorderableList : Component
                 });
             }
 
+            string? rowTransformStyle = isDragging
+                ? FormattableString.Invariant($"transform: translate3d(0, {translateY:0.##}px, 0) scale(1.015); z-index: 20;")
+                : isActiveDrag
+                    ? FormattableString.Invariant($"transform: translate3d(0, {translateY:0.##}px, 0); z-index: 1;")
+                    : null;
+
             var row = new Div
             {
                 Key = item.Id,
                 Role = Role.ListItem,
                 TabIndex = rowDisabled ? -1 : 0,
                 Class = ArcParts.Cn(
-                    "relative flex w-full items-center gap-2.5 rounded-control border px-2.5 py-2 transition-all outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "relative flex w-full items-center gap-2.5 rounded-control border px-2.5 py-2 select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     isDragging
-                        ? "border-accent bg-accent-subtle/60 shadow-raised opacity-90"
-                        : "border-border-subtle bg-surface hover:border-border hover:bg-surface-muted/40",
-                    isDropBefore ? "border-t-2 border-t-accent" : null,
-                    isDropAfter ? "border-b-2 border-b-accent" : null),
-                OnPointerMove = e =>
+                        ? "border-accent bg-surface-raised shadow-floating ring-1 ring-accent/25 cursor-grabbing"
+                        : isActiveDrag
+                            ? "border-border-subtle bg-surface transition-transform duration-200"
+                            : rowDisabled
+                                ? "border-border-subtle bg-surface-muted/40 opacity-75"
+                                : "border-border-subtle bg-surface transition-colors hover:border-border hover:bg-surface-muted/40 cursor-grab"),
+                Style = rowTransformStyle,
+                OnPointerDown = e =>
                 {
-                    if (_dragPointerId == e.PointerId && dragIdx >= 0)
-                    {
-                        UpdateDropTarget(e, items.Count);
-                    }
-                },
-                OnPointerUp = e =>
-                {
-                    if (_dragPointerId == e.PointerId)
-                    {
-                        CommitDrag(e, items);
-                    }
-                },
-                OnPointerCancel = e =>
-                {
-                    if (_dragPointerId == e.PointerId)
-                    {
-                        CancelDrag(e);
-                    }
+                    if (!rowDisabled) BeginPointerDrag(e, idx, items, immediate: false);
                 },
                 OnKeyDown = e =>
                 {
+                    if (e.Key == "Escape" && _draggingIndex.Peek() >= 0)
+                    {
+                        e.PreventDefault();
+                        CancelDrag();
+                        return;
+                    }
                     if (rowDisabled) return;
                     if (e.Key == "ArrowUp" && (e.Modifiers.HasFlag(KeyModifiers.Alt) || e.Modifiers.HasFlag(KeyModifiers.Control)))
                     {
@@ -196,6 +253,7 @@ public sealed partial class ReorderableList : Component
             row.Attributes["data-item-id"] = item.Id;
             row.Attributes["data-index"] = idx.ToString(CultureInfo.InvariantCulture);
             if (isDragging) row.Attributes["data-dragging"] = "true";
+            if (isActiveDrag && idx == dropIdx) row.Attributes["data-drop-target"] = "true";
             rows.Add(row);
         }
 
@@ -204,13 +262,36 @@ public sealed partial class ReorderableList : Component
             Ref = _listRef,
             Role = Role.List,
             AriaLabel = AriaLabel ?? "Reorderable list",
+            OnPointerMove = e =>
+            {
+                if (_dragPointerId == e.PointerId)
+                {
+                    HandlePointerMove(e, items);
+                }
+            },
+            OnPointerUp = e =>
+            {
+                if (_dragPointerId == e.PointerId)
+                {
+                    HandlePointerUp(e, items);
+                }
+            },
+            OnPointerCancel = e =>
+            {
+                if (_dragPointerId == e.PointerId)
+                {
+                    CancelDrag();
+                }
+            },
             Children = rows,
         };
 
         return ArcParts.Style(
             list,
             "arc-reorderable-list",
-            "flex w-full flex-col gap-1.5 rounded-panel border border-border bg-surface p-2.5 shadow-resting",
+            ArcParts.Cn(
+                "relative flex w-full flex-col gap-1.5 rounded-panel border border-border bg-surface p-2.5 shadow-resting select-none",
+                isActiveDrag ? "cursor-grabbing" : null),
             Class,
             Rest);
     }
@@ -224,36 +305,185 @@ public sealed partial class ReorderableList : Component
         return _internalItems.Value ?? Items ?? Array.Empty<ReorderableListItem>();
     }
 
-    private void BeginDrag(PointerEvent e, int index)
+    private void BeginPointerDrag(PointerEvent e, int index, IReadOnlyList<ReorderableListItem> items, bool immediate)
     {
+        if (Disabled || index < 0 || index >= items.Count || items[index].Disabled) return;
         if (e.Button != PointerButtons.Left && e.PointerType == PointerType.Mouse) return;
-        e.CurrentTarget?.SetPointerCapture(e.PointerId);
-        _dragPointerId = e.PointerId;
-        _draggingIndex.Value = index;
-        _dropTargetIndex.Value = index;
-    }
 
-    private void UpdateDropTarget(PointerEvent e, int count)
-    {
-        if (count <= 1 || _listRef.Current is not { IsAttached: true } listEl) return;
-        var rect = listEl.GetBoundingClientRect();
-        if (rect.Height <= 1f) return;
-        double rel = Math.Clamp((e.Position.Y - rect.Y) / rect.Height, 0.0, 0.9999);
-        int target = Math.Clamp((int)(rel * count), 0, count - 1);
-        if (_dropTargetIndex.Peek() != target)
+        // If the handle already started the drag on this pointerdown, ignore the bubbled row handler.
+        if (_dragPointerId == e.PointerId) return;
+
+        e.StopPropagation();
+        e.PreventDefault();
+
+        if (e.CurrentTarget is { IsFocusable: true } focusableRow)
         {
-            _dropTargetIndex.Value = target;
+            focusableRow.Focus();
+        }
+
+        var captureHost = _listRef.Current ?? e.CurrentTarget;
+        captureHost?.SetPointerCapture(e.PointerId);
+
+        _dragPointerId = e.PointerId;
+        _dragStartPointerY = e.Position.Y;
+        SnapshotRowGeometry(items.Count);
+
+        if (immediate)
+        {
+            _pendingDragIndex = -1;
+            _draggingIndex.Value = index;
+            _dropTargetIndex.Value = index;
+            _dragOffsetY.Value = 0.0;
+        }
+        else
+        {
+            _pendingDragIndex = index;
         }
     }
 
-    private void CommitDrag(PointerEvent e, IReadOnlyList<ReorderableListItem> items)
+    private void SnapshotRowGeometry(int count)
     {
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        var listEl = _listRef.Current;
+        if (listEl is not { IsAttached: true } || count <= 0)
+        {
+            _rowMetrics = Array.Empty<RowMetrics>();
+            _listTopAtStart = 0.0;
+            _dragStepY = 60.0;
+            _dragRowHeight = 54.0;
+            return;
+        }
+
+        var listRect = listEl.GetBoundingClientRect();
+        _listTopAtStart = listRect.Y;
+
+        var metrics = new RowMetrics[count];
+        int found = 0;
+        var children = listEl.Children;
+        for (int i = 0; i < children.Count && found < count; i++)
+        {
+            var child = children[i];
+            if (!string.Equals(child.GetAttribute("data-slot"), "arc-reorder-item", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var r = child.GetBoundingClientRect();
+            metrics[found++] = new RowMetrics(r.Y, r.Height, r.Y + r.Height * 0.5);
+        }
+
+        if (found == count && metrics[0].Height > 1.0)
+        {
+            _rowMetrics = metrics;
+            _dragRowHeight = metrics[0].Height;
+            _dragStepY = count >= 2 && metrics[1].Top > metrics[0].Top
+                ? metrics[1].Top - metrics[0].Top
+                : metrics[0].Height + 6.0;
+            return;
+        }
+
+        // Fallback to uniform slots inside list content box
+        double pad = 10.0;
+        double innerH = Math.Max(count * 48.0, listRect.Height - pad * 2.0);
+        double step = innerH / count;
+        double rowH = Math.Max(24.0, step - 6.0);
+        for (int i = 0; i < count; i++)
+        {
+            double top = listRect.Y + pad + i * step;
+            metrics[i] = new RowMetrics(top, rowH, top + rowH * 0.5);
+        }
+        _rowMetrics = metrics;
+        _dragRowHeight = rowH;
+        _dragStepY = step;
+    }
+
+    private void HandlePointerMove(PointerEvent e, IReadOnlyList<ReorderableListItem> items)
+    {
+        int dragIdx = _draggingIndex.Peek();
+        if (dragIdx < 0)
+        {
+            if (_pendingDragIndex < 0 || _pendingDragIndex >= items.Count) return;
+            if (Math.Abs(e.Position.Y - _dragStartPointerY) < RowDragThresholdPx) return;
+
+            dragIdx = _pendingDragIndex;
+            _pendingDragIndex = -1;
+            _draggingIndex.Value = dragIdx;
+            _dropTargetIndex.Value = dragIdx;
+        }
+
+        if (items.Count <= 1 || dragIdx < 0 || dragIdx >= items.Count) return;
+
+        GetUnlockedBounds(items, dragIdx, out int minAllowed, out int maxAllowed);
+
+        double rawDeltaY = e.Position.Y - _dragStartPointerY;
+        double clampedDeltaY = rawDeltaY;
+
+        if (_rowMetrics.Length == items.Count)
+        {
+            double minDelta = _rowMetrics[minAllowed].Top - _rowMetrics[dragIdx].Top - 10.0;
+            double maxDelta = _rowMetrics[maxAllowed].Top - _rowMetrics[dragIdx].Top + 10.0;
+            clampedDeltaY = Math.Clamp(rawDeltaY, minDelta, maxDelta);
+
+            double dragCenterY = _rowMetrics[dragIdx].CenterY + clampedDeltaY;
+            int target = dragIdx;
+            if (dragCenterY < _rowMetrics[dragIdx].CenterY)
+            {
+                for (int i = dragIdx - 1; i >= minAllowed; i--)
+                {
+                    if (dragCenterY < _rowMetrics[i].CenterY)
+                    {
+                        target = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+            else if (dragCenterY > _rowMetrics[dragIdx].CenterY)
+            {
+                for (int i = dragIdx + 1; i <= maxAllowed; i++)
+                {
+                    if (dragCenterY > _rowMetrics[i].CenterY)
+                    {
+                        target = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (Math.Abs(_dragOffsetY.Peek() - clampedDeltaY) > 0.25)
+            {
+                _dragOffsetY.Value = clampedDeltaY;
+            }
+            if (_dropTargetIndex.Peek() != target)
+            {
+                _dropTargetIndex.Value = target;
+            }
+            return;
+        }
+
+        // Fallback when row metrics are unavailable
+        if (_listRef.Current is not { IsAttached: true } listEl) return;
+        var rect = listEl.GetBoundingClientRect();
+        if (rect.Height <= 1f) return;
+        double rel = Math.Clamp((e.Position.Y - rect.Y) / rect.Height, 0.0, 0.9999);
+        int fallbackTarget = Math.Clamp((int)(rel * items.Count), minAllowed, maxAllowed);
+        _dragOffsetY.Value = clampedDeltaY;
+        if (_dropTargetIndex.Peek() != fallbackTarget)
+        {
+            _dropTargetIndex.Value = fallbackTarget;
+        }
+    }
+
+    private void HandlePointerUp(PointerEvent e, IReadOnlyList<ReorderableListItem> items)
+    {
+        long pointerId = _dragPointerId;
         int from = _draggingIndex.Peek();
         int to = _dropTargetIndex.Peek();
-        _dragPointerId = -1;
-        _draggingIndex.Value = -1;
-        _dropTargetIndex.Value = -1;
+
+        ReleaseDragState(pointerId);
 
         if (from >= 0 && to >= 0 && from != to)
         {
@@ -261,12 +491,48 @@ public sealed partial class ReorderableList : Component
         }
     }
 
-    private void CancelDrag(PointerEvent e)
+    private void CancelDrag()
     {
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        ReleaseDragState(_dragPointerId);
+    }
+
+    private void ReleaseDragState(long pointerId)
+    {
+        if (pointerId >= 0)
+        {
+            _listRef.Current?.ReleasePointerCapture(pointerId);
+        }
         _dragPointerId = -1;
-        _draggingIndex.Value = -1;
-        _dropTargetIndex.Value = -1;
+        _pendingDragIndex = -1;
+        _rowMetrics = Array.Empty<RowMetrics>();
+        if (_draggingIndex.Peek() != -1) _draggingIndex.Value = -1;
+        if (_dropTargetIndex.Peek() != -1) _dropTargetIndex.Value = -1;
+        if (Math.Abs(_dragOffsetY.Peek()) > 0.001) _dragOffsetY.Value = 0.0;
+    }
+
+    private static void GetUnlockedBounds(IReadOnlyList<ReorderableListItem> items, int index, out int minAllowed, out int maxAllowed)
+    {
+        minAllowed = index;
+        while (minAllowed > 0 && !items[minAllowed - 1].Disabled)
+        {
+            minAllowed--;
+        }
+        maxAllowed = index;
+        while (maxAllowed < items.Count - 1 && !items[maxAllowed + 1].Disabled)
+        {
+            maxAllowed++;
+        }
+    }
+
+    private static bool CanMoveRange(IReadOnlyList<ReorderableListItem> items, int fromIndex, int toIndex)
+    {
+        int lo = Math.Min(fromIndex, toIndex);
+        int hi = Math.Max(fromIndex, toIndex);
+        for (int i = lo; i <= hi; i++)
+        {
+            if (items[i].Disabled) return false;
+        }
+        return true;
     }
 
     /// <summary>Moves an item from <paramref name="fromIndex"/> to <paramref name="toIndex"/>.</summary>
@@ -274,6 +540,7 @@ public sealed partial class ReorderableList : Component
     {
         if (Disabled || current is null || fromIndex == toIndex) return;
         if (fromIndex < 0 || fromIndex >= current.Count || toIndex < 0 || toIndex >= current.Count) return;
+        if (!CanMoveRange(current, fromIndex, toIndex)) return;
 
         var next = new ReorderableListItem[current.Count];
         for (int i = 0; i < current.Count; i++) next[i] = current[i];
