@@ -471,7 +471,7 @@ internal sealed partial class SpecialGroupShowcase : Component
         var cards = new NodeList();
         for (int i = 0; i < Items.Length; i++)
         {
-            var item = Items[i];
+            var item = ComponentDemoRegistry.ResolveSpecialItem(GroupKey, Items[i]);
             if (sel != "__all__" && !string.Equals(sel, item.Name, StringComparison.Ordinal))
             {
                 continue;

@@ -52,6 +52,7 @@ public sealed class ArcTestHost : IDisposable
             Clock = Clock,
         };
         Root.SnapshotProvider = scaleOverride => CaptureSnapshotCore(scaleOverride);
+        Root.ElementSnapshotProvider = (element, scaleOverride) => CaptureElementSnapshotCore(element, scaleOverride);
         Root.Diagnostic += Diagnostics.Add;
 
         ArcTheme.Attach(Root);
@@ -102,12 +103,55 @@ public sealed class ArcTestHost : IDisposable
         return CaptureSnapshotCore(null, clear ?? Color.White);
     }
 
+    /// <summary>Rasterizes the current frame and writes a PNG file to <paramref name="outputPath"/> for visual inspection.</summary>
+    public void SavePng(string outputPath, Color? clear = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        string? dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+        using var bmp = RenderBitmap(clear);
+        File.WriteAllBytes(outputPath, AwAUI.Imaging.PngCodec.Encode(bmp));
+    }
+
     private Bitmap CaptureSnapshotCore(float? scaleOverride, Color? clear = null)
     {
         float effectiveScale = scaleOverride is > 0f ? scaleOverride.Value : Pipeline.Scale;
         var px = PixelSize.FromSize(Pipeline.Viewport, effectiveScale);
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
         target.Render(Pipeline.Frame, new RenderOptions(clear ?? Color.White));
+        var copy = new Bitmap(px);
+        target.Bitmap.CopyTo(copy);
+        return copy;
+    }
+
+    private Bitmap? CaptureElementSnapshotCore(Element element, float? scaleOverride, Color? clear = null)
+    {
+        if (element is null)
+        {
+            return null;
+        }
+        var rect = element.GetBoundingClientRect();
+        var viewport = new Rect(0, 0, Pipeline.Viewport.Width, Pipeline.Viewport.Height);
+        var region = rect.IsFinite ? rect.Intersect(viewport) : Rect.Empty;
+        if (region.IsEmpty)
+        {
+            return null;
+        }
+        float effectiveScale = scaleOverride is > 0f ? scaleOverride.Value : Pipeline.Scale;
+        var px = PixelSize.FromSize(new Size(region.Width, region.Height), effectiveScale);
+        if (px.IsEmpty)
+        {
+            return null;
+        }
+        using var dc = new DrawingContext(64);
+        dc.Translate(-region.X, -region.Y);
+        dc.DrawDisplayList(Pipeline.Frame);
+        var translated = dc.Finish();
+        using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
+        target.Render(translated, new RenderOptions(clear ?? Color.White));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;

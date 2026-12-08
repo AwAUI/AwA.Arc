@@ -14,6 +14,8 @@ public static partial class ComponentDemoRegistry
     // Per-batch WeakReference caches: only the batch owning the requested page is built on demand,
     // and inactive batches can be reclaimed by GC instead of pinning all specs forever.
     private static readonly object s_gate = new();
+    private static readonly Dictionary<string, Func<ComponentPageSpec>> s_componentOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, Dictionary<string, SpecialDemoItem>> s_specialItemOverrides = new(StringComparer.OrdinalIgnoreCase);
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchPro;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchEditors;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack3;
@@ -52,10 +54,62 @@ public static partial class ComponentDemoRegistry
     static partial void RegisterSpecial(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterBlocksAndMobile(Dictionary<string, ComponentPageSpec> map);
 
+    /// <summary>
+    /// Registers an isolated, per-component page specification (typically from a <c>[ModuleInitializer]</c>
+    /// in <c>Demos/Components/&lt;Name&gt;Demo.cs</c>). Takes precedence over batch registries.
+    /// </summary>
+    public static void RegisterComponent(string slug, Func<ComponentPageSpec> factory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(slug);
+        ArgumentNullException.ThrowIfNull(factory);
+        lock (s_gate)
+        {
+            s_componentOverrides[slug] = factory;
+        }
+    }
+
+    /// <summary>
+    /// Registers an isolated, per-component showcase item inside a Special / Special.Ai group page
+    /// (typically from a <c>[ModuleInitializer]</c> in <c>Demos/Components/&lt;Name&gt;Demo.cs</c>).
+    /// </summary>
+    public static void RegisterSpecialItem(string groupSlug, string itemName, SpecialDemoItem item)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(groupSlug);
+        ArgumentException.ThrowIfNullOrWhiteSpace(itemName);
+        ArgumentNullException.ThrowIfNull(item);
+        lock (s_gate)
+        {
+            if (!s_specialItemOverrides.TryGetValue(groupSlug, out var group))
+            {
+                group = new Dictionary<string, SpecialDemoItem>(StringComparer.OrdinalIgnoreCase);
+                s_specialItemOverrides[groupSlug] = group;
+            }
+            group[itemName] = item;
+        }
+    }
+
+    internal static SpecialDemoItem ResolveSpecialItem(string groupSlug, SpecialDemoItem fallback)
+    {
+        lock (s_gate)
+        {
+            if (s_specialItemOverrides.TryGetValue(groupSlug, out var group)
+                && group.TryGetValue(fallback.Name, out var overridden))
+            {
+                return overridden;
+            }
+        }
+        return fallback;
+    }
+
     public static ComponentPageSpec Get(GalleryEntry entry)
     {
         lock (s_gate)
         {
+            if (s_componentOverrides.TryGetValue(entry.Slug, out var overrideFactory))
+            {
+                return overrideFactory();
+            }
+
             // Fast path: Applications & Media/3D batch (11 packages)
             if (entry.CategoryCode is "Applications" or "MediaAnd3D")
             {
