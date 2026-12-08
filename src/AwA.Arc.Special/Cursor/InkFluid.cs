@@ -1,76 +1,121 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
-using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Simulation density preset for <see cref="InkFluid"/>.</summary>
+/// <summary>
+/// Simulation resolution preset for <see cref="InkFluid"/>. A field wider or taller than 2.5:1 uses fewer cells on
+/// its short side so it costs no more than a 2.5:1 field.
+/// </summary>
 public enum InkFluidQuality
 {
+    /// <summary>96 velocity cells and 192 ink cells on the short side.</summary>
     Low,
+
+    /// <summary>128 velocity cells and 256 ink cells on the short side.</summary>
     Medium,
+
+    /// <summary>192 velocity cells and 384 ink cells on the short side.</summary>
     High,
 }
 
 /// <summary>
-/// Interactive real-time fluid ink canvas: pointer movement injects swirling velocity plumes
-/// tinted with the theme accent that drift, curl, shift toward neutral ink, and dissipate gently.
+/// Real-time 2D Eulerian stable-fluids ink surface behind arbitrary foreground content (1:1 port of
+/// <c>TKCode.Arc.InkFluid</c>). Pointer motion stirs soft ink tinted with the theme accent, which curls through
+/// vorticity confinement, shifts toward neutral foreground ink as it spreads, and dissipates gently; after 1.2s of
+/// pointer inactivity, a slow Lissajous ambient stir keeps the ink alive. Under reduced or off motion, a deterministic
+/// 140-step still frame is composed and cached. Zero DOM rebuilds occur during animation.
 /// </summary>
 public sealed partial class InkFluid : Component
 {
-    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(33);
+    /// <summary>The ambient stir starts this long (seconds) after the last pointer move.</summary>
+    public const double AmbientDelaySeconds = 1.2;
 
-    private struct InkPlume
-    {
-        public bool Live;
-        public float X;
-        public float Y;
-        public float Vx;
-        public float Vy;
-        public float Radius;
-        public float Age;
-        public float Life;
-        public float AccentShare;
-    }
+    /// <summary>Minimum field height token (matching <c>InkFluidToken.FieldMinHeight</c>).</summary>
+    public const float DefaultMinHeight = 240f;
 
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly TimeSpan s_resizeDebounce = TimeSpan.FromMilliseconds(120);
+
+    // Pointer strokes: blob radius (share of short side), max ink added per frame, speed cap, push factor.
+    private const double StrokeRadius = 0.03;
+    private const double StrokeInkMax = 0.35;
+    private const double StrokeInkPerTravel = 4.0;
+    private const double MaxStrokeSpeed = 420.0;
+    private const double StrokePush = 0.4;
+
+    // Ambient stir: slow Lissajous wandering plume.
+    private const double AmbientRadius = 0.055;
+    private const double AmbientInkRate = 2.4;
+    private const double AmbientForce = 48.0;
+    private const double AmbientPace = 0.18;
+
+    // Still frame for reduced / off motion: 140 steps from a fixed phase.
+    private const int StillSteps = 140;
+    private const double StillPhase = 3.2;
+
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
+    private readonly InkFluidSolver _solver = new();
+    private readonly InkFluidPacer _pacer = new();
+    private readonly double _ambientSeed = Random.Shared.NextDouble() * 100.0;
 
-    private InkPlume[] _plumes = new InkPlume[72];
-    private int _nextPlume;
-    private float _lastX = float.NaN;
-    private float _lastY = float.NaN;
+    private Bitmap? _front;
+    private Bitmap? _back;
+    private int[] _pixels = [];
+    private Size _surfaceSize;
+    private Size _builtFor;
+    private InkFluidQuality _builtQuality = InkFluidQuality.Medium;
+
+    private Color _inkColor;
+    private Color _accentColor;
+    private double _lastComposedIntensity = double.NaN;
+    private Color _lastComposedInk;
+    private Color _lastComposedAccent;
+    private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
+
+    private double _clock;
+    private double _lastMove = double.NegativeInfinity;
     private double _ambientTime;
-    private double _ambientSpawnAccum;
-    private bool _seeded;
-    private IDisposable? _timer;
+    private Point _pointer;
+    private bool _hasPointer;
+    private double _strokeX;
+    private double _strokeY;
+    private bool _stroked;
 
-    /// <summary>Surface width in logical pixels (default 440).</summary>
-    public float Width { get; set; } = 440f;
+    private bool _stillReady;
+    private double _stillTint;
+    private bool _stillAmbient;
+    private int _stillBuilds;
 
-    /// <summary>Ink opacity intensity (0..1, default 0.85).</summary>
-    public double Intensity { get; set; } = 0.85;
+    private IDisposable? _frameTimer;
+    private IDisposable? _resizeTimer;
+    private TimeSpan _lastTickClock;
+    private bool _hasLastTickClock;
 
-    /// <summary>Initial accent tint share of freshly stirred ink (0..1, default 0.72).</summary>
-    public double Tint { get; set; } = 0.72;
+    /// <summary>How dark the ink gets (0..1, default 0.5).</summary>
+    public double Intensity { get; set; } = 0.5;
 
-    /// <summary>Pointer stir force multiplier (default 1.0).</summary>
-    public double Force { get; set; } = 1.0;
+    /// <summary>Share of fresh ink that takes the accent color (0..1, default 0.8); shifts to neutral as it spreads.</summary>
+    public double Tint { get; set; } = 0.8;
 
-    /// <summary>Surface height in logical pixels (default 240).</summary>
-    public float Height { get; set; } = 240f;
+    /// <summary>How hard the pointer stirs the fluid (0..1, default 0.5).</summary>
+    public double Force { get; set; } = 0.5;
 
-    /// <summary>Whether a slow ambient swirl keeps the ink alive at rest (default true).</summary>
+    /// <summary>Whether a slow ambient stir keeps the ink moving after 1.2s without pointer motion (default true).</summary>
     public bool IsAmbient { get; set; } = true;
 
     /// <summary>Whether pointer motion stirs the fluid (default true).</summary>
     public bool IsInteractive { get; set; } = true;
 
-    /// <summary>Simulation plume count preset (default Medium).</summary>
+    /// <summary>Simulation velocity &amp; ink grid resolution preset (default Medium).</summary>
     public InkFluidQuality Quality { get; set; } = InkFluidQuality.Medium;
 
     /// <summary>Neutral ink color; defaults to <see cref="ArcDesignTokens.Foreground"/>.</summary>
@@ -79,295 +124,631 @@ public sealed partial class InkFluid : Component
     /// <summary>Accent ink color; defaults to <see cref="ArcDesignTokens.Accent"/>.</summary>
     public Color? AccentInkColor { get; set; }
 
-    /// <summary>Accessible label for the ink fluid region.</summary>
+    /// <summary>Accessible label for the ink fluid group (default <c>"Ink fluid"</c>).</summary>
     public string Label { get; set; } = "Ink fluid";
 
-    /// <summary>Optional foreground overlay content rendered above the ink fluid.</summary>
+    /// <summary>Optional fixed width in logical pixels. Leave null for responsive/container width.</summary>
+    public float? Width { get; set; }
+
+    /// <summary>Optional fixed height in logical pixels. Leave null to size via <see cref="MinHeight"/> and content.</summary>
+    public float? Height { get; set; }
+
+    /// <summary>Minimum height in logical pixels (default 240, matching <c>InkFluidToken.FieldMinHeight</c>).</summary>
+    public float? MinHeight { get; set; } = DefaultMinHeight;
+
+    /// <summary>Optional maximum width in logical pixels.</summary>
+    public float? MaxWidth { get; set; }
+
+    /// <summary>Optional foreground overlay children rendered above the ink fluid.</summary>
     public NodeList? Children { get; set; }
+
+    /// <summary>Optional single foreground child rendered when <see cref="Children"/> is empty.</summary>
+    public Node? Child { get; set; }
+
+    /// <summary>Alias for <see cref="Child"/> matching Avalonia <c>ContentControl.Content</c>.</summary>
+    public Node? Content { get; set; }
 
     /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
+    /// <summary>Optional inline CSS style appended to the root container.</summary>
+    public string? Style { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Velocity and ink short-side cell counts for a <see cref="InkFluidQuality"/> preset.</summary>
+    internal static (int Cells, int InkCells) CellsFor(InkFluidQuality quality) => quality switch
+    {
+        InkFluidQuality.Low => (96, 192),
+        InkFluidQuality.High => (192, 384),
+        _ => (128, 256),
+    };
+
+    /// <summary>Underlying 2D Eulerian fluid solver (for unit and fidelity verification).</summary>
+    internal InkFluidSolver Solver => _solver;
+
+    /// <summary>Most recently composed premultiplied BGRA8888 ink frame.</summary>
+    internal Bitmap? Picture => _front;
+
+    /// <summary>Number of times the reduced-motion still frame has been simulated.</summary>
+    internal int StillBuilds => _stillBuilds;
+
+    /// <summary>Current layout bounding rect of the fluid canvas element.</summary>
+    internal Rect SurfaceBounds => _surfaceRef.Current?.GetBoundingClientRect() ?? default;
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        StopFrameTimer();
+        StopResizeTimer();
+        DisposeBitmaps();
+        _pixels = [];
+        _builtFor = default;
+        _surfaceSize = default;
+        _hasPointer = false;
+        _stroked = false;
+        _stillReady = false;
+        _pacer.Reset();
     }
 
     protected override Node Build()
     {
-        float w = MathF.Max(140f, Width);
-        float h = MathF.Max(100f, Height);
-        int targetCount = Quality switch
+        var tokens = ArcThemeManager.Tokens;
+        var motion = ArcThemeManager.MotionLevel;
+        Color ink = InkColor ?? tokens.Foreground;
+        Color accent = AccentInkColor ?? tokens.Accent;
+        bool colorsChanged = ink != _inkColor || accent != _accentColor;
+        bool motionChanged = motion != _lastMotionLevel;
+        _inkColor = ink;
+        _accentColor = accent;
+        _lastMotionLevel = motion;
+
+        if (_solver.Columns > 0)
         {
-            InkFluidQuality.Low => 44,
-            InkFluidQuality.High => 104,
-            _ => 72,
-        };
-        if (_plumes.Length != targetCount)
-        {
-            _plumes = new InkPlume[targetCount];
-            _nextPlume = 0;
-            _seeded = false;
+            if (Quality != _builtQuality)
+            {
+                RebuildGrid(_surfaceSize.Width > 0f && _surfaceSize.Height > 0f ? _surfaceSize : _builtFor);
+            }
+            else if (motion != ArcMotionLevel.Full)
+            {
+                StopFrameTimer();
+                ComposeStill(invalidateSurface: true);
+            }
+            else
+            {
+                if (motionChanged || colorsChanged || Intensity != _lastComposedIntensity)
+                {
+                    Publish(invalidateSurface: true);
+                }
+                if (IsAmbient || _stroked || _solver.TotalInk() > 0.5)
+                {
+                    EnsureFrameTimer();
+                }
+            }
         }
 
-        if (!_seeded)
-        {
-            _seeded = true;
-            SeedAmbientPlumes(w, h);
-        }
-
-        if ((IsAmbient || HasLivePlumes()) && ArcThemeManager.MotionLevel == ArcMotionLevel.Full)
-        {
-            EnsureTimer(w, h);
-        }
-
-        var surface = new DrawingSurface(ctx => PaintFluid(ctx.DrawingContext, ctx.ContentBox, InkColor ?? ArcThemeManager.Tokens.Foreground, AccentInkColor ?? ArcThemeManager.Tokens.Accent))
+        var surface = new DrawingSurface(PaintFluid)
         {
             Ref = _surfaceRef,
-            Width = w,
-            Height = h,
-            Class = "block select-none pointer-events-none",
-            Style = FormattableString.Invariant($"width:{w:0}px;height:{h:0}px;"),
+            AlwaysRepaint = false,
+            ClipToBounds = true,
+            OnContentBoxChanged = OnSurfaceBoxChanged,
+            Class = "pointer-events-none absolute block select-none",
+            Style = "left: 0px; top: 0px; right: 0px; bottom: 0px;",
         };
         surface.Attributes["data-slot"] = "arc-ink-fluid-canvas";
+        surface.Attributes["aria-hidden"] = "true";
 
-        Node overlay = Children is { Count: > 0 } custom
-            ? new Div { Class = "relative z-10 flex h-full w-full items-center justify-center p-4", Children = custom }
-            : new Div
+        NodeList? contentNodes = ResolveContentNodes();
+        var rootChildren = new NodeList { surface };
+        if (contentNodes is { Count: > 0 })
+        {
+            var overlay = new Div
             {
-                Class = "pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-center",
-                Children =
-                [
-                    new UIText("Ink Fluid") { Class = "text-sm font-semibold tracking-tight text-foreground" },
-                    new UIText("Stir with cursor to swirl ink") { Class = "text-xs text-secondary" },
-                ],
+                Class = "relative z-10 flex w-full flex-1 flex-col items-center justify-center",
+                Children = contentNodes,
             };
-        if (overlay is ElementNode el) el.Attributes["data-slot"] = "arc-ink-fluid-content";
+            overlay.Attributes["data-slot"] = "arc-ink-fluid-content";
+            rootChildren.Add(overlay);
+        }
 
+        string rootStyle = BuildRootStyle(contentNodes is { Count: > 0 });
         var root = new Div
         {
-            Role = Role.Region,
-            AriaLabel = Label,
-            Style = FormattableString.Invariant($"width:{w:0}px;height:{h:0}px;"),
-            OnPointerMove = e =>
-            {
-                if (!IsInteractive) return;
-                HandleStir(ToLocalPoint(e), w, h);
-            },
-            OnPointerDown = e =>
-            {
-                if (!IsInteractive) return;
-                var p = ToLocalPoint(e);
-                for (int i = 0; i < 6; i++)
-                {
-                    float a = i * (MathF.PI / 3f);
-                    SpawnPlume(p.X, p.Y, MathF.Cos(a) * 65f, MathF.Sin(a) * 65f, 34f, (float)Math.Clamp(Tint, 0.0, 1.0));
-                }
-                EnsureTimer(w, h);
-            },
-            OnPointerLeave = _ =>
-            {
-                _lastX = float.NaN;
-                _lastY = float.NaN;
-            },
-            Children = [surface, overlay],
+            Ref = _rootRef,
+            Role = Role.Group,
+            AriaLabel = string.IsNullOrWhiteSpace(Label) ? null : Label,
+            Style = rootStyle.Length > 0 ? rootStyle : null,
+            OnPointerMoveCapture = OnPointerActive,
+            OnPointerDownCapture = OnPointerActive,
+            OnPointerUpCapture = OnPointerUp,
+            OnPointerLeave = _ => PointerGone(),
+            OnPointerCancel = _ => PointerGone(),
+            Children = rootChildren,
         };
+        root.Attributes["data-quality"] = Quality.ToString().ToLowerInvariant();
+        root.Attributes["data-ambient"] = IsAmbient ? "true" : "false";
+        root.Attributes["data-interactive"] = IsInteractive ? "true" : "false";
 
         return ArcSpecialParts.Style(
             root,
             "arc-ink-fluid",
-            "relative inline-block overflow-hidden rounded-surface border border-border bg-surface text-foreground shadow-raised select-none",
+            "relative flex flex-col items-center justify-center overflow-hidden rounded-surface border border-border bg-surface text-foreground select-none",
             Class,
             Rest);
     }
 
-    private void SeedAmbientPlumes(float w, float h)
+    private NodeList? ResolveContentNodes()
     {
-        for (int i = 0; i < 10; i++)
+        if (Children is { Count: > 0 })
         {
-            float t = i / 10f * MathF.PI * 2f;
-            float x = w * (0.5f + 0.24f * MathF.Cos(t));
-            float y = h * (0.5f + 0.20f * MathF.Sin(t * 2f));
-            SpawnPlume(x, y, -MathF.Sin(t) * 20f, MathF.Cos(t * 2f) * 20f, 44f + (i % 3) * 10f, (float)Math.Clamp(Tint, 0.0, 1.0));
-            _plumes[(_nextPlume + _plumes.Length - 1) % _plumes.Length].Age = i * 0.16f;
+            return Children;
+        }
+        Node? single = Child ?? Content;
+        if (single is not null)
+        {
+            return [single];
+        }
+        return null;
+    }
+
+    private string BuildRootStyle(bool hasContent)
+    {
+        var sb = new StringBuilder();
+        bool hasWidthClass = !string.IsNullOrEmpty(Class)
+            && (Class.Contains("w-full", StringComparison.Ordinal)
+                || Class.Contains("w-[", StringComparison.Ordinal)
+                || Class.Contains("w-screen", StringComparison.Ordinal));
+
+        if (Width is { } w && float.IsFinite(w) && w > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"width: {w:0.##}px; "));
+        }
+        else if (!hasWidthClass && !hasContent && MaxWidth is null && (string.IsNullOrEmpty(Style) || !Style.Contains("width", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Give a clean default card footprint when mounted standalone with no children or explicit width.
+            sb.Append("width: 440px; ");
+        }
+
+        if (MaxWidth is { } mw && float.IsFinite(mw) && mw > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"max-width: {mw:0.##}px; "));
+        }
+
+        if (Height is { } h && float.IsFinite(h) && h > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"height: {h:0.##}px; "));
+        }
+        else if (MinHeight is { } mh && float.IsFinite(mh) && mh > 0f)
+        {
+            sb.Append(FormattableString.Invariant($"min-height: {mh:0.##}px; "));
+        }
+
+        if (!string.IsNullOrWhiteSpace(Style))
+        {
+            sb.Append(Style);
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private void OnSurfaceBoxChanged(Rect box, float _)
+    {
+        if (!float.IsFinite(box.Width) || !float.IsFinite(box.Height) || box.Width <= 0f || box.Height <= 0f)
+        {
+            return;
+        }
+        var next = new Size(box.Width, box.Height);
+        _surfaceSize = next;
+        if (_solver.Columns == 0)
+        {
+            RebuildGrid(next);
+            return;
+        }
+        if (MathF.Abs(next.Width - _builtFor.Width) <= 0.5f && MathF.Abs(next.Height - _builtFor.Height) <= 0.5f)
+        {
+            return;
+        }
+        StopResizeTimer();
+        if (Root?.Clock is { } clock)
+        {
+            _resizeTimer = clock.Schedule(s_resizeDebounce, () =>
+            {
+                _resizeTimer = null;
+                RebuildGrid(_surfaceSize);
+            });
+        }
+        else
+        {
+            RebuildGrid(next);
         }
     }
 
-    private void HandleStir(Point p, float w, float h)
+    private void RebuildGrid(Size size, bool invalidateSurface = true)
     {
-        if (float.IsNaN(_lastX))
+        if (!float.IsFinite(size.Width) || !float.IsFinite(size.Height) || size.Width <= 0f || size.Height <= 0f)
         {
-            _lastX = p.X;
-            _lastY = p.Y;
-            SpawnPlume(p.X, p.Y, 0f, -18f, 30f, (float)Math.Clamp(Tint, 0.0, 1.0));
-            EnsureTimer(w, h);
+            return;
+        }
+        if (_solver.Columns != 0
+            && MathF.Abs(size.Width - _builtFor.Width) <= 0.5f
+            && MathF.Abs(size.Height - _builtFor.Height) <= 0.5f
+            && Quality == _builtQuality)
+        {
             return;
         }
 
-        float dx = p.X - _lastX;
-        float dy = p.Y - _lastY;
-        float dist = MathF.Sqrt(dx * dx + dy * dy);
-        if (dist < 3f) return;
+        _builtFor = size;
+        _builtQuality = Quality;
+        var (cells, inkCells) = CellsFor(Quality);
+        _solver.Resize(size.Width / (double)size.Height, cells, inkCells);
+        _pixels = new int[_solver.InkColumns * _solver.InkRows];
+        DisposeBitmaps();
+        _hasPointer = false;
+        _stroked = false;
+        _stillReady = false;
+        _pacer.Reset();
 
-        float f = (float)Math.Clamp(Force, 0.2, 3.0);
-        float vx = Math.Clamp(dx * 5.2f * f, -180f, 180f);
-        float vy = Math.Clamp(dy * 5.2f * f, -180f, 180f);
-        SpawnPlume(p.X, p.Y, vx, vy, 24f + MathF.Min(26f, dist * 0.6f), (float)Math.Clamp(Tint, 0.0, 1.0));
-
-        _lastX = p.X;
-        _lastY = p.Y;
-        EnsureTimer(w, h);
-    }
-
-    private void SpawnPlume(float x, float y, float vx, float vy, float radius, float accentShare)
-    {
-        _plumes[_nextPlume] = new InkPlume
+        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
         {
-            Live = true,
-            X = x,
-            Y = y,
-            Vx = vx,
-            Vy = vy,
-            Radius = radius,
-            Age = 0f,
-            Life = 2.6f,
-            AccentShare = accentShare,
-        };
-        _nextPlume = (_nextPlume + 1) % _plumes.Length;
-    }
-
-    private bool HasLivePlumes()
-    {
-        for (int i = 0; i < _plumes.Length; i++)
-        {
-            if (_plumes[i].Live) return true;
+            Publish(invalidateSurface);
+            if (IsAmbient)
+            {
+                EnsureFrameTimer();
+            }
         }
-        return false;
+        else
+        {
+            StopFrameTimer();
+            ComposeStill(invalidateSurface);
+        }
     }
 
-    private void EnsureTimer(float w, float h)
+    private void ComposeStill(bool invalidateSurface)
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        _timer = Root.Clock.Schedule(s_frameInterval, () => Step(w, h));
+        if (_solver.Columns == 0)
+        {
+            return;
+        }
+        // Only resimulate when the ink shape inputs change; theme/intensity changes reuse the cached still field.
+        if (!_stillReady || _stillTint != Tint || _stillAmbient != IsAmbient)
+        {
+            _solver.Clear();
+            if (IsAmbient)
+            {
+                for (int i = 0; i < StillSteps; i++)
+                {
+                    StirAmbient(StillPhase + i * (1.0 / 60.0) * 2.4, 1.0 / 60.0);
+                    _solver.Step(1.0 / 60.0);
+                }
+            }
+            _stillReady = true;
+            _stillTint = Tint;
+            _stillAmbient = IsAmbient;
+            _stillBuilds++;
+        }
+        Publish(invalidateSurface);
     }
 
-    private void Step(float w, float h)
+    private void OnPointerActive(PointerEvent e)
     {
-        _timer = null;
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
+        if (!IsInteractive || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            return;
+        }
+        // A finger/touch stirs only while pressed; vertical swipes still scroll the page.
+        if (e.PointerType != PointerType.Mouse && (e.Buttons & PointerButtons.Left) == 0)
+        {
+            return;
+        }
 
-        float dt = (float)s_frameInterval.TotalSeconds;
-        _ambientTime += dt;
+        Point position = ToLocalPoint(e);
+        if (_hasPointer)
+        {
+            _strokeX += position.X - _pointer.X;
+            _strokeY += position.Y - _pointer.Y;
+            _stroked = true;
+        }
+        _pointer = position;
+        _hasPointer = true;
+        _lastMove = _clock;
+        EnsureFrameTimer();
+    }
 
+    private void OnPointerUp(PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Mouse)
+        {
+            PointerGone();
+        }
+    }
+
+    private void PointerGone() => _hasPointer = false;
+
+    private void EnsureFrameTimer()
+    {
+        if (_frameTimer is not null || Root?.Clock is null)
+        {
+            return;
+        }
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            return;
+        }
+        _lastTickClock = Root.Clock.Now;
+        _hasLastTickClock = true;
+        _pacer.Reset();
+        _frameTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+    }
+
+    private void StopFrameTimer()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasLastTickClock = false;
+    }
+
+    private void StopResizeTimer()
+    {
+        _resizeTimer?.Dispose();
+        _resizeTimer = null;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameTimer = null;
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            ComposeStill(invalidateSurface: true);
+            return;
+        }
+
+        var clock = Root?.Clock;
+        double frameDt = s_frameInterval.TotalSeconds;
+        if (clock is not null)
+        {
+            TimeSpan now = clock.Now;
+            if (_hasLastTickClock)
+            {
+                double elapsed = (now - _lastTickClock).TotalSeconds;
+                if (elapsed > 0.0 && double.IsFinite(elapsed))
+                {
+                    frameDt = Math.Min(elapsed, 0.25);
+                }
+            }
+            _lastTickClock = now;
+            _hasLastTickClock = true;
+        }
+
+        bool keepRunning = true;
+        if (_solver.Columns > 0)
+        {
+            if (_pacer.TryStep(frameDt, out double dt))
+            {
+                long started = Stopwatch.GetTimestamp();
+                keepRunning = Simulate(dt);
+                // Repay wall-clock step cost on real UI clocks; keep ManualUIClock headless tests deterministic.
+                double cost = clock is ManualUIClock ? 0.0 : Stopwatch.GetElapsedTime(started).TotalSeconds;
+                _pacer.Stepped(cost);
+            }
+        }
+
+        if (keepRunning && clock is not null)
+        {
+            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+        }
+    }
+
+    private bool Simulate(double dt)
+    {
+        _stillReady = false;
+        _clock += dt;
+        if (_stroked)
+        {
+            ApplyStroke(dt);
+        }
+        if (IsAmbient && _clock - _lastMove > AmbientDelaySeconds)
+        {
+            _ambientTime += dt;
+            StirAmbient(_ambientSeed + _ambientTime, dt);
+        }
+        _solver.Step(dt);
+        Publish(invalidateSurface: true);
         if (IsAmbient)
         {
-            _ambientSpawnAccum += dt;
-            if (_ambientSpawnAccum >= 0.14)
-            {
-                _ambientSpawnAccum = 0.0;
-                double t = _ambientTime * 0.65;
-                float ax = w * (0.5f + 0.28f * (float)Math.Cos(t));
-                float ay = h * (0.5f + 0.22f * (float)Math.Sin(t * 1.7));
-                float avx = -(float)Math.Sin(t) * 28f;
-                float avy = (float)Math.Cos(t * 1.7) * 24f;
-                SpawnPlume(ax, ay, avx, avy, 38f, (float)Math.Clamp(Tint, 0.0, 1.0));
-            }
+            return true;
         }
-
-        bool anyLive = IsAmbient;
-        for (int i = 0; i < _plumes.Length; i++)
-        {
-            ref var pl = ref _plumes[i];
-            if (!pl.Live) continue;
-            pl.Age += dt;
-            if (pl.Age >= pl.Life)
-            {
-                pl.Live = false;
-                continue;
-            }
-            anyLive = true;
-
-            // Curl vortex drift + viscous drag
-            float curlX = MathF.Sin(pl.Y * 0.025f + (float)_ambientTime * 1.1f) * 18f;
-            float curlY = MathF.Cos(pl.X * 0.022f - (float)_ambientTime * 0.9f) * 18f;
-            pl.Vx = (pl.Vx + curlX * dt) / (1f + 0.85f * dt);
-            pl.Vy = (pl.Vy + curlY * dt) / (1f + 0.85f * dt);
-            pl.X += pl.Vx * dt;
-            pl.Y += pl.Vy * dt;
-            pl.Radius += 16f * dt;
-            pl.AccentShare = MathF.Max(0f, pl.AccentShare - 0.24f * dt);
-        }
-
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        if (anyLive) EnsureTimer(w, h);
+        // Without ambient stir, stop the loop once the ink has faded away.
+        return _solver.TotalInk() > 0.5;
     }
 
-    private void PaintFluid(DrawingContext dc, Rect rect, Color neutral, Color accent)
+    private void ApplyStroke(double dt)
     {
-        float intensity = (float)Math.Clamp(Intensity, 0.1, 1.5);
-        var tokens = ArcThemeManager.Tokens;
-        Color secondary = tokens.Series2;
-        dc.Save();
-        dc.ClipRect(rect);
-
-        for (int i = 0; i < _plumes.Length; i++)
+        Size size = _surfaceSize.Width > 0f && _surfaceSize.Height > 0f ? _surfaceSize : _builtFor;
+        if (size.Width <= 0f || size.Height <= 0f)
         {
-            ref var pl = ref _plumes[i];
-            if (!pl.Live) continue;
-            float u = pl.Age / pl.Life;
-            float fadeIn = Math.Clamp(u / 0.14f, 0f, 1f);
-            float fadeOut = MathF.Pow(Math.Clamp(1f - u, 0f, 1f), 1.35f);
-            float alpha = Math.Clamp(fadeIn * fadeOut * 0.28f * intensity, 0f, 0.48f);
-            if (alpha <= 0.005f) continue;
-
-            float share = Math.Clamp(pl.AccentShare, 0f, 1f);
-            Color tintMid = ArcSpecialParts.LerpColor(secondary, accent, (i % 3 == 0) ? share : share * 0.7f);
-            Color c = ArcSpecialParts.LerpColor(neutral, tintMid, Math.Clamp(share * 1.15f, 0f, 1f));
-            float cx = rect.Left + pl.X;
-            float cy = rect.Top + pl.Y;
-
-            // Outer velvety diffusion halo
-            float outerR = pl.Radius * 1.32f;
-            var outerBrush = new RadialGradientBrush(
-                new Point(cx, cy),
-                outerR,
-                [
-                    new GradientStop(0.00f, ArcSpecialParts.WithAlpha(c, alpha * 0.85f)),
-                    new GradientStop(0.45f, ArcSpecialParts.WithAlpha(c, alpha * 0.42f)),
-                    new GradientStop(0.78f, ArcSpecialParts.WithAlpha(secondary, alpha * 0.14f)),
-                    new GradientStop(1.00f, ArcSpecialParts.WithAlpha(c, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, cx, cy, outerR, new Paint(outerBrush, tokens.IsDark ? BlendMode.Screen : BlendMode.SrcOver));
-
-            // Inner concentrated pigment filament displaced along velocity
-            float speed = MathF.Sqrt(pl.Vx * pl.Vx + pl.Vy * pl.Vy);
-            float coreShift = MathF.Min(pl.Radius * 0.28f, speed * 0.12f);
-            float dx = speed > 1f ? pl.Vx / speed * coreShift : 0f;
-            float dy = speed > 1f ? pl.Vy / speed * coreShift : 0f;
-            float innerR = pl.Radius * 0.56f;
-            var innerBrush = new RadialGradientBrush(
-                new Point(cx + dx, cy + dy),
-                innerR,
-                [
-                    new GradientStop(0.0f, ArcSpecialParts.WithAlpha(c, alpha * 0.95f)),
-                    new GradientStop(1.0f, ArcSpecialParts.WithAlpha(c, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, cx + dx, cy + dy, innerR, new Paint(innerBrush));
+            _strokeX = 0.0;
+            _strokeY = 0.0;
+            _stroked = false;
+            return;
         }
 
-        dc.Restore();
+        double shortSide = Math.Max(1.0, Math.Min(size.Width, size.Height));
+        double travel = Math.Sqrt(_strokeX * _strokeX + _strokeY * _strokeY);
+        double cellsPerPx = Math.Min(_solver.Columns, _solver.Rows) / shortSide;
+        double gain = StrokePush * (0.5 + 1.5 * Math.Clamp(Force, 0.0, 1.0));
+        double invDt = 1.0 / Math.Max(dt, 1e-3);
+        double forceX = _strokeX * cellsPerPx * invDt * gain;
+        double forceY = _strokeY * cellsPerPx * invDt * gain;
+        double speed = Math.Sqrt(forceX * forceX + forceY * forceY);
+        if (speed > MaxStrokeSpeed)
+        {
+            double scale = MaxStrokeSpeed / speed;
+            forceX *= scale;
+            forceY *= scale;
+        }
+
+        // Ink scales with travel: gentle moves leave soft trails, quick flicks bloom.
+        double ink = Math.Min(StrokeInkMax, StrokeInkPerTravel * travel / shortSide);
+        double tint = Math.Clamp(Tint, 0.0, 1.0);
+        _solver.Splat(
+            _pointer.X / size.Width,
+            _pointer.Y / size.Height,
+            forceX,
+            forceY,
+            ink * (1.0 - tint),
+            ink * tint,
+            StrokeRadius);
+        _strokeX = 0.0;
+        _strokeY = 0.0;
+        _stroked = false;
     }
+
+    private void StirAmbient(double time, double dt)
+    {
+        double t = time * AmbientPace;
+        double x = 0.5 + 0.32 * Math.Sin(1.2 * t + 0.4) * Math.Cos(0.75 * t);
+        double y = 0.5 + 0.26 * Math.Sin(0.95 * t + 1.4);
+        double scale = Math.Min(_solver.Columns, _solver.Rows) / 128.0;
+        double forceX = AmbientForce * scale * Math.Cos(1.3 * t);
+        double forceY = AmbientForce * scale * Math.Sin(1.7 * t);
+        double ink = AmbientInkRate * dt;
+        double tint = Math.Clamp(Tint, 0.0, 1.0);
+        _solver.Splat(x, y, forceX, forceY, ink * (1.0 - tint * 0.85), ink * tint * 0.85, AmbientRadius);
+    }
+
+    private void Publish(bool invalidateSurface)
+    {
+        if (_solver.Columns == 0)
+        {
+            return;
+        }
+
+        int w = _solver.InkColumns;
+        int h = _solver.InkRows;
+        Color ink = _inkColor;
+        Color accent = _accentColor;
+        _solver.Compose(_pixels, ink, accent, Strength(ink));
+        _lastComposedInk = ink;
+        _lastComposedAccent = accent;
+        _lastComposedIntensity = Intensity;
+
+        if (_back is null || _back.IsDisposed || _back.Width != w || _back.Height != h)
+        {
+            _back?.Dispose();
+            _back = new Bitmap(new PixelSize(w, h), PixelFormat.Bgra8888);
+        }
+
+        CopyPixelsToBitmap(_pixels, w, h, _back);
+        _back.Invalidate();
+        (_front, _back) = (_back, _front);
+
+        if (invalidateSurface)
+        {
+            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+    }
+
+    private static void CopyPixelsToBitmap(int[] pixels, int width, int height, Bitmap bitmap)
+    {
+        if (BitConverter.IsLittleEndian)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                MemoryMarshal.AsBytes(pixels.AsSpan(y * width, width)).CopyTo(bitmap.GetRow(y));
+            }
+            return;
+        }
+
+        for (int y = 0; y < height; y++)
+        {
+            Span<byte> row = bitmap.GetRow(y);
+            int rowStart = y * width;
+            for (int x = 0; x < width; x++)
+            {
+                int px = pixels[rowStart + x];
+                int o = x * 4;
+                row[o] = (byte)px;
+                row[o + 1] = (byte)(px >> 8);
+                row[o + 2] = (byte)(px >> 16);
+                row[o + 3] = (byte)(px >> 24);
+            }
+        }
+    }
+
+    private void PaintFluid(DrawingSurfacePaintContext ctx)
+    {
+        Rect rect = ctx.ContentBox;
+        if (rect.Width <= 0f || rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        Color ink = InkColor ?? tokens.Foreground;
+        Color accent = AccentInkColor ?? tokens.Accent;
+        _inkColor = ink;
+        _accentColor = accent;
+
+        if (_solver.Columns == 0)
+        {
+            _surfaceSize = new Size(rect.Width, rect.Height);
+            RebuildGrid(_surfaceSize, invalidateSurface: false);
+        }
+        else if (ink != _lastComposedInk || accent != _lastComposedAccent || Intensity != _lastComposedIntensity)
+        {
+            if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+            {
+                Publish(invalidateSurface: false);
+            }
+            else
+            {
+                ComposeStill(invalidateSurface: false);
+            }
+        }
+
+        if (_front is { IsDisposed: false } picture)
+        {
+            ctx.DrawingContext.DrawImage(
+                picture,
+                new Rect(0f, 0f, picture.Width, picture.Height),
+                rect,
+                ImageSampling.Linear,
+                1f);
+        }
+    }
+
+    /// <summary>Top ink opacity cap: kept gentle so foreground text retains contrast, slightly higher on dark themes.</summary>
+    private double Strength(Color ink)
+    {
+        bool dark = Luminance(ink) > 0.5;
+        return Math.Min(1.0, Math.Clamp(Intensity, 0.0, 1.0) * (dark ? 0.42 : 0.34));
+    }
+
+    private static double Luminance(Color color)
+        => 0.2126 * Math.Clamp(color.R, 0f, 1f) + 0.7152 * Math.Clamp(color.G, 0f, 1f) + 0.0722 * Math.Clamp(color.B, 0f, 1f);
 
     private Point ToLocalPoint(PointerEvent e)
     {
-        var el = _surfaceRef.Current ?? e.CurrentTarget;
-        if (el is null) return e.Position;
-        var b = el.BoundingRect;
-        if (!b.IsFinite || b.Width <= 0f) b = el.GetBoundingClientRect();
-        return new Point(Math.Clamp(e.Position.X - b.Left, 0f, MathF.Max(0f, b.Width)),
-                         Math.Clamp(e.Position.Y - b.Top, 0f, MathF.Max(0f, b.Height)));
+        Element? el = _surfaceRef.Current ?? _rootRef.Current ?? e.CurrentTarget;
+        if (el is null)
+        {
+            return e.Position;
+        }
+        Rect b = el.BoundingRect;
+        if (!b.IsFinite || b.Width <= 0f || b.Height <= 0f)
+        {
+            b = el.GetBoundingClientRect();
+        }
+        return new Point(
+            Math.Clamp(e.Position.X - b.Left, 0f, MathF.Max(0f, b.Width)),
+            Math.Clamp(e.Position.Y - b.Top, 0f, MathF.Max(0f, b.Height)));
+    }
+
+    private void DisposeBitmaps()
+    {
+        _front?.Dispose();
+        _back?.Dispose();
+        _front = null;
+        _back = null;
     }
 }
