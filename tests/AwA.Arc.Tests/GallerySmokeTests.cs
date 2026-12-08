@@ -1,3 +1,4 @@
+using AwA.Arc.Blocks;
 using AwA.Arc.Gallery;
 using AwA.Arc.Gallery.Catalog;
 using AwA.Arc.Gallery.Shell;
@@ -7,8 +8,8 @@ namespace AwA.Arc.Tests;
 
 /// <summary>
 /// Headless end-to-end smoke tests verifying the ArcGallery-replicated layout:
-/// Home view, /components Atlas, 280px Sidebar + Component Page + Right TOC, Appearance popover,
-/// and mounting every single registered component & docs page without runtime errors.
+/// Home view, /components Atlas, 280px Sidebar + Component Page + Right TOC, orthodox category hygiene,
+/// full ecosystem coverage across all 40 packages, and mounting every single registered page without errors.
 /// </summary>
 [Collection("ArcTheme")]
 public sealed class GallerySmokeTests
@@ -49,10 +50,39 @@ public sealed class GallerySmokeTests
     }
 
     [Fact]
+    public void GalleryCatalog_HasCleanOrthodoxCategories_AndFullEcosystemCoverage()
+    {
+        var codes = GalleryCatalog.Categories.Select(c => c.Code).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain("Track1Inputs", codes);
+        Assert.DoesNotContain("ParityTrack2", codes);
+
+        Assert.Contains("Applications", codes);
+        Assert.Contains("MediaAnd3D", codes);
+        Assert.Contains("Special", codes);
+        Assert.Contains("SpecialAi", codes);
+        Assert.Contains("BlocksAndScreens", codes);
+        Assert.Contains("Mobile", codes);
+
+        // Verify unique slugs across Docs and Components
+        var allEntries = GalleryCatalog.Docs.Concat(GalleryCatalog.AllComponents).ToList();
+        var slugs = allEntries.Select(e => e.Slug).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(allEntries.Count, slugs.Count);
+
+        // Verify 100% coverage of Special (70), Special.Ai (51), Blocks & Screens (153), Apps/Media (11), Mobile (6 groups / 36 controls)
+        Assert.Equal(70, ComponentDemoRegistry.SpecialGroups.Values.Sum(items => items.Length));
+        Assert.Equal(51, ComponentDemoRegistry.SpecialAiGroups.Values.Sum(items => items.Length));
+        Assert.Equal(153, BlockCatalog.AllBlocks.Count);
+        Assert.Equal(27, GalleryCatalog.Categories.Single(c => c.Code == "BlocksAndScreens").Entries.Count);
+        Assert.Equal(6, GalleryCatalog.Categories.Single(c => c.Code == "Applications").Entries.Count);
+        Assert.Equal(5, GalleryCatalog.Categories.Single(c => c.Code == "MediaAnd3D").Entries.Count);
+        Assert.Equal(6, GalleryCatalog.Categories.Single(c => c.Code == "Mobile").Entries.Count);
+    }
+
+    [Fact]
     public void GalleryCatalog_AllRegisteredPages_HaveSpecsAndMountCleanly()
     {
         var allEntries = GalleryCatalog.Docs.Concat(GalleryCatalog.AllComponents).ToList();
-        Assert.True(allEntries.Count >= 80);
+        Assert.True(allEntries.Count >= 200, $"Expected >= 200 gallery pages, got {allEntries.Count}");
 
         using var host = new ArcTestHost(width: 1280f, height: 840f);
         var toasts = new ToastStore();
@@ -61,8 +91,17 @@ public sealed class GallerySmokeTests
         {
             var spec = ComponentDemoRegistry.Get(entry);
             Assert.True(spec.Examples.Count > 0, $"Missing preview examples for {entry.Slug}");
+            Assert.False(
+                spec.Examples.Count == 1 && spec.ApiProps.Count == 0 && spec.Examples[0].Code.StartsWith($"// {entry.ClassName} example", StringComparison.Ordinal),
+                $"Entry '{entry.Slug}' hit the generic fallback instead of a real demo spec.");
+
+            host.Diagnostics.Clear();
             host.Mount(new GalleryPageView { Key = entry.Slug, Entry = entry, Toasts = toasts });
             Assert.Contains(entry.Title, host.Root.RootElement.TextContent, StringComparison.Ordinal);
+            var errors = host.Diagnostics.Where(d => d.Severity == AwAUI.UI.DiagnosticSeverity.Error).ToList();
+            Assert.True(
+                errors.Count == 0,
+                $"Page '{entry.Slug}' emitted diagnostic errors: {string.Join("; ", errors.Select(d => d.Message))}");
         }
     }
 

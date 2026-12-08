@@ -499,7 +499,7 @@ public static partial class ComponentDemoRegistry
                 new ComponentDemoSection(
                     "Preview",
                     "10,000-row virtualized Renewals spreadsheet grid with pinned Account column, range selection (drag or Shift-click), bottom-right fill handle, typed inline editing (Select/Number/Currency/Percent), Undo/Redo, per-column filter expressions, column grouping, resizing, and rolling totals.",
-                    toasts => new DataGrid
+                    toasts => new AwA.Arc.AdvancedCharts.DataGrid
                     {
                         Title = "Renewals",
                         PageSize = 0,

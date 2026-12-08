@@ -49,7 +49,7 @@ public sealed partial class GalleryHomeView : Component
                         {
                             Class = "text-[46px] font-semibold tracking-tight leading-[1.06] text-foreground",
                         },
-                        new UIText("67+ native AwAUI components across all 22 Arc sidebar groups, powered by OKLCH accent palettes, damped-harmonic spring physics, and zero-runtime-overhead Tailwind v4 tokens.")
+                        new UIText($"400+ native AwAUI components, blocks, full-page screens, mobile touch controls and desktop application suites across all 40 AwA.Arc packages and {GalleryCatalog.Categories.Count} sidebar groups.")
                         {
                             Class = "max-w-[620px] text-[17px] leading-relaxed text-secondary",
                         },
