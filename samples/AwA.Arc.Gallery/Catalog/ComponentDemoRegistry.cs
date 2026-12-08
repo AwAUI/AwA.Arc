@@ -21,6 +21,7 @@ public static partial class ComponentDemoRegistry
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchB;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchC;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack1;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack2;
 
     private static Dictionary<string, ComponentPageSpec> GetOrBuildBatch(
         ref WeakReference<Dictionary<string, ComponentPageSpec>>? slot,
@@ -42,6 +43,7 @@ public static partial class ComponentDemoRegistry
     static partial void RegisterPro(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterMarkdownAndEditor(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterTrack1(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterTrack2(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterTrack3(Dictionary<string, ComponentPageSpec> map);
 
     public static ComponentPageSpec Get(GalleryEntry entry)
@@ -83,6 +85,7 @@ public static partial class ComponentDemoRegistry
             if (s_batchC is not null && s_batchC.TryGetTarget(out var c) && c.TryGetValue(entry.Slug, out var sc)) return sc;
             if (s_batchPro is not null && s_batchPro.TryGetTarget(out var p) && p.TryGetValue(entry.Slug, out var sp)) return sp;
             if (s_batchTrack1 is not null && s_batchTrack1.TryGetTarget(out var t1) && t1.TryGetValue(entry.Slug, out var st1)) return st1;
+            if (s_batchTrack2 is not null && s_batchTrack2.TryGetTarget(out var t2) && t2.TryGetValue(entry.Slug, out var st2)) return st2;
 
             if (entry.CategoryCode == "Track1Inputs")
             {
@@ -123,6 +126,11 @@ public static partial class ComponentDemoRegistry
             if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var fallbackPro))
             {
                 return fallbackPro;
+            }
+
+            if (GetOrBuildBatch(ref s_batchTrack2, RegisterTrack2).TryGetValue(entry.Slug, out var track2Spec))
+            {
+                return track2Spec;
             }
         }
 
