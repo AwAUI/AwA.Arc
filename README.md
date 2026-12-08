@@ -8,14 +8,14 @@ English | [简体中文](README.zh-CN.md)
 
 **The visual language and spring motion of [Arc](https://uiarc.dev), built as native [AwAUI](https://github.com/AwAUI/AwAUI) components on Tailwind v4 and CVA.**
 
-Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **40 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, TextMate), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
+Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **41 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, bundled OFL font families, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, TextMate), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
 
 ## Why AwA.Arc
 
 - **Native AwAUI + Tailwind v4 + CVA.** Every control is a native AwAUI component styled with compiled Tailwind v4 utilities (`bg-surface`, `text-foreground`, `border-border`, `rounded-control`, `shadow-floating`) backed by `--arc-*` CSS custom properties and CVA variants.
 - **Perceptual OKLCH color system.** Full OKLCH / OKLab gamut mapping (`Oklch`, `ArcColor`, `ArcPaletteGenerator`, `ArcPalette`) with 8 built-in accent presets (`Neutral`, `Violet`, `Blue`, `Green`, `Amber`, `Orange`, `Coral`, `Rose`) and dynamic 10-step derivation from any custom seed color.
 - **Physics spring motion.** Built-in spring solver (`Springs`, `SpringSpec`, `MotionValue`) with CSS Easing 2 `linear(...)` baking, velocity-preserving `UIClock` animation, gesture physics (`RubberBand`, `MomentumProjector`), and app-wide `Full` / `Reduced` / `Off` motion levels.
-- **Modular & NativeAOT ready.** All 40 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
+- **Modular & NativeAOT ready.** All 41 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
 - **Full-product breadth.** Go from individual buttons and inputs to entire AI chat surfaces, analytics dashboards, IDE docking workspaces, workflow canvases, spreadsheets, code editors, terminals, PDF/media viewers, and 3D viewports under one token system.
 
 ## Quick Start
@@ -88,15 +88,16 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
-## Packages (40 Total)
+## Packages (41 Total)
 
-All 40 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled.
+All 41 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled.
 
-### Core & Theming (3)
+### Core, Theming & Fonts (4)
 
 | Package | Contents |
 |---|---|
 | `AwA.Arc.Core` | OKLCH / OKLab color math & 10-step palette generator, 8 accent presets, `ArcDesignTokens`, reactive `ArcThemeManager` / `ArcTheme`, physics spring engine (`Springs`, `MotionValue`), gesture physics (`RubberBand`, `MomentumProjector`), text/number primitives (`ArcFormatting`, `WordDiff`, `WordPacer`), and 222 built-in Lucide SVG icons (`ArcIcons`). |
+| `AwA.Arc.Fonts` | Embedded SIL OFL 1.1 open-source typography (`Geist`, `Geist Mono`, `Silkscreen`, `VT323`) with AwAUI font collection registration helpers (`ArcFontCollections`). |
 | `AwA.Arc.Themes.Corners` | Global corner style overrides (`ArcCornerStyle.Default`, `Half`, `Square`, `Scale(factor)`) and fluent `ArcThemeBuilder` extensions (`HalfCorners()`, `SquareCorners()`, `Corners(...)`). |
 | `AwA.Arc.Themes.Pixel` | Retro pixel-art theme via token overrides only: Sweetie-16 inspired Light/Dark 16-color palettes, square corners, hard zero-blur offset shadows, pixel font stacks, and `ArcPixelRendering` (`image-rendering: pixelated`). |
 

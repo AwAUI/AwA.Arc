@@ -8,14 +8,14 @@
 
 **将 [Arc](https://uiarc.dev) 的视觉语言与物理弹簧动效，基于 Tailwind v4 与 CVA 实现为原生 [AwAUI](https://github.com/AwAUI/AwAUI) 组件库。**
 
-AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **40 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / TextMate）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
+AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **41 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件、内置 OFL 开源字体包，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / TextMate）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
 
 ## 核心亮点
 
 - **原生 AwAUI + Tailwind v4 + CVA。** 每个组件均为原生 AwAUI 控件，通过预编译 Tailwind v4 语义工具类（`bg-surface`、`text-foreground`、`border-border`、`rounded-control`、`shadow-floating` 等）、`--arc-*` CSS 变量与 CVA 变体驱动，无运行时反射开销。
 - **OKLCH 感知色域体系。** 完整实现 OKLCH / OKLab 色域映射（`Oklch`、`ArcColor`、`ArcPaletteGenerator`、`ArcPalette`），内置 8 套强调色预设（`Neutral`、`Violet`、`Blue`、`Green`、`Amber`、`Orange`、`Coral`、`Rose`），并支持从任意十六进制种子色实时推导 10 级明暗色板。
 - **物理弹簧动效引擎。** 内置物理弹簧求解器（`Springs`、`SpringSpec`、`MotionValue`），支持 CSS Easing 2 `linear(...)` 曲线烘焙、`UIClock` 保速弹簧驱动与手势物理（`RubberBand`、`MomentumProjector`），提供全局 `Full` / `Reduced` / `Off` 三级动效控制。
-- **模块化且支持 NativeAOT。** 全部 40 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
+- **模块化且支持 NativeAOT。** 全部 41 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
 - **覆盖完整产品形态。** 在同一套设计令牌下，既可按需引入基础按钮与表单，也可直接装配 AI 对话界面、数据分析看板、IDE 停靠工作区、工作流画布、电子表格、代码编辑器、终端、PDF/音视频播放器与 3D 视口。
 
 ## 快速开始
@@ -88,15 +88,16 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
-## 全部 40 个包一览
+## 全部 41 个包一览
 
-`src/` 下的全部 40 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。
+`src/` 下的全部 41 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。
 
-### 核心与主题（3）
+### 核心、主题与字体（4）
 
 | 包名 | 说明 |
 |---|---|
 | `AwA.Arc.Core` | OKLCH / OKLab 色彩空间与 10 级调色板生成、8 套强调色预设、`ArcDesignTokens`、响应式 `ArcThemeManager` / `ArcTheme`、物理弹簧引擎（`Springs`、`MotionValue`）、手势物理（`RubberBand`、`MomentumProjector`）、文本/数字基元（`ArcFormatting`、`WordDiff`、`WordPacer`），以及 222 枚内置 Lucide SVG 图标（`ArcIcons`）。 |
+| `AwA.Arc.Fonts` | 内嵌 SIL OFL 1.1 开源字体包（`Geist`、`Geist Mono`、`Silkscreen`、`VT323`）及 AwAUI 字体集合注册扩展（`ArcFontCollections`）。 |
 | `AwA.Arc.Themes.Corners` | 全局圆角风格主题包（`ArcCornerStyle.Default` / `Half` / `Square` / `Scale(factor)`）及流式扩展（`HalfCorners()`、`SquareCorners()`、`Corners(...)`）。 |
 | `AwA.Arc.Themes.Pixel` | 复古像素风主题包（纯令牌覆盖）：Sweetie-16 灵感明/暗 16 色调色板、直角圆角、零模糊硬投影、像素字体栈与 `ArcPixelRendering`（`image-rendering: pixelated`）。 |
 
