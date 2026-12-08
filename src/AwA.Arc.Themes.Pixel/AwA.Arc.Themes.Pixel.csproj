@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Retro pixel-art theme preset (Sweetie-16 light/dark palettes, hard zero-blur shadows, square corners, pixel rendering helpers) for AwA.Arc.</Description>
+    <RootNamespace>AwA.Arc.Themes.Pixel</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+  </ItemGroup>
+</Project>
