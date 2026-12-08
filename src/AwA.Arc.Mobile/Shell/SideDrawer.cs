@@ -1,0 +1,229 @@
+using System;
+using System.Globalization;
+using AwAUI.Controls.Primitives;
+using AwAUI.UI;
+
+namespace AwA.Arc.Mobile;
+
+/// <summary>Edge from which a mobile <see cref="SideDrawer"/> slides into view.</summary>
+public enum SideDrawerEdge
+{
+    Left,
+    Right,
+}
+
+/// <summary>
+/// Mobile slide-out side drawer anchored to the left or right edge over <see cref="Children"/>,
+/// with scrim dismissal, swipe-to-close gesture, Escape key support, and <see cref="MobileBackNavigation"/>.
+/// </summary>
+public sealed partial class SideDrawer : Component
+{
+    private readonly ControllableState<bool> _open = new();
+    private readonly State<double> _dragX = new(0);
+    private IDisposable? _backRegistration;
+    private bool _wasOpen;
+    private long? _pointerId;
+    private double _startX;
+
+    public bool? Open { get; set; }
+    public bool DefaultOpen { get; set; }
+    public Action<bool>? OpenChanged { get; set; }
+    public SideDrawerEdge Edge { get; set; } = SideDrawerEdge.Left;
+    public double DrawerWidth { get; set; } = 280;
+    public bool DismissOnBackdrop { get; set; } = true;
+    public Node? Header { get; set; }
+    public Node? Footer { get; set; }
+    public Node? DrawerContent { get; set; }
+    public NodeList? Children { get; set; }
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override void OnUnmount()
+    {
+        _backRegistration?.Dispose();
+        _backRegistration = null;
+    }
+
+    protected override Node Build()
+    {
+        bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
+        bool dismissible = DismissOnBackdrop;
+        bool isRight = Edge == SideDrawerEdge.Right;
+        double width = Math.Max(180, DrawerWidth);
+
+        UseEffect(() =>
+        {
+            if (isOpen && !_wasOpen)
+            {
+                Haptics.Trigger(HapticKind.Light);
+            }
+            _wasOpen = isOpen;
+
+            _backRegistration?.Dispose();
+            _backRegistration = null;
+            if (isOpen)
+            {
+                _backRegistration = MobileBackNavigation.Register(MobileBackPriority.Overlay, () =>
+                {
+                    if (!_open.Value) return false;
+                    if (DismissOnBackdrop)
+                    {
+                        _open.Set(false);
+                    }
+                    return true;
+                });
+            }
+            else if (_dragX.Peek() != 0)
+            {
+                _dragX.Value = 0;
+            }
+
+            return () =>
+            {
+                _backRegistration?.Dispose();
+                _backRegistration = null;
+            };
+        }, isOpen, dismissible);
+
+        var rootChildren = new NodeList();
+        if (Children is { Count: > 0 })
+        {
+            var mainContent = new Div
+            {
+                Class = "flex h-full w-full flex-col",
+                Children = Children,
+            };
+            mainContent.Attributes["data-slot"] = "arc-mobile-side-drawer-content";
+            rootChildren.Add(mainContent);
+        }
+
+        if (isOpen)
+        {
+            var panelSections = new NodeList();
+            if (Header is not null)
+            {
+                var headerSlot = new Div
+                {
+                    Class = "shrink-0 border-b border-border-subtle p-4",
+                    Children = [Header],
+                };
+                headerSlot.Attributes["data-slot"] = "arc-mobile-side-drawer-header";
+                panelSections.Add(headerSlot);
+            }
+
+            if (DrawerContent is not null)
+            {
+                var bodySlot = new Div
+                {
+                    Class = "flex flex-1 flex-col overflow-y-auto p-3",
+                    Children = [DrawerContent],
+                };
+                bodySlot.Attributes["data-slot"] = "arc-mobile-side-drawer-body";
+                panelSections.Add(bodySlot);
+            }
+
+            if (Footer is not null)
+            {
+                var footerSlot = new Div
+                {
+                    Class = "shrink-0 border-t border-border-subtle p-4",
+                    Children = [Footer],
+                };
+                footerSlot.Attributes["data-slot"] = "arc-mobile-side-drawer-footer";
+                panelSections.Add(footerSlot);
+            }
+
+            double dragOffset = _dragX.Value;
+            string style = string.Concat(
+                "width: ",
+                width.ToString("0.##", CultureInfo.InvariantCulture),
+                "px; max-width: 85vw;",
+                dragOffset != 0
+                    ? " transform: translateX(" + dragOffset.ToString("0.##", CultureInfo.InvariantCulture) + "px);"
+                    : "");
+
+            var panel = new Div
+            {
+                Class = MobileParts.Cn(
+                    "arc-mobile-sheet relative z-10 flex h-full flex-col bg-surface-raised text-foreground shadow-floating touch-pan-y",
+                    isRight ? "border-l border-border" : "border-r border-border"),
+                Style = style,
+                Children = panelSections,
+                OnPointerDown = e =>
+                {
+                    if (!dismissible) return;
+                    _pointerId = e.PointerId;
+                    _startX = e.Position.X;
+                },
+                OnPointerMove = e =>
+                {
+                    if (_pointerId != e.PointerId || !dismissible) return;
+                    double delta = e.Position.X - _startX;
+                    _dragX.Value = isRight ? Math.Max(0, delta) : Math.Min(0, delta);
+                },
+                OnPointerUp = e => FinishSwipe(e, isRight, width, cancelled: false),
+                OnPointerCancel = e => FinishSwipe(e, isRight, width, cancelled: true),
+            };
+            panel.Attributes["data-slot"] = "arc-mobile-side-drawer-panel";
+            panel.Attributes["role"] = "dialog";
+            panel.Attributes["aria-modal"] = "true";
+
+            var scrim = new Div
+            {
+                Class = "absolute inset-0 bg-scrim",
+                OnPointerDown = _ =>
+                {
+                    if (dismissible)
+                    {
+                        _open.Set(false);
+                    }
+                },
+            };
+            scrim.Attributes["data-slot"] = "arc-mobile-side-drawer-scrim";
+
+            var overlay = new Div
+            {
+                Class = MobileParts.Cn(
+                    "fixed inset-0 z-50 flex",
+                    isRight ? "justify-end" : "justify-start"),
+                Children = [scrim, panel],
+                OnKeyDown = e =>
+                {
+                    if (e.Key == "Escape" && dismissible)
+                    {
+                        e.PreventDefault();
+                        _open.Set(false);
+                    }
+                },
+            };
+            overlay.Attributes["data-slot"] = "arc-mobile-side-drawer-overlay";
+            rootChildren.Add(overlay);
+        }
+
+        var root = new Div { Children = rootChildren };
+        root.Attributes["data-state"] = isOpen ? "open" : "closed";
+        root.Attributes["data-edge"] = isRight ? "right" : "left";
+
+        return MobileParts.Style(
+            root,
+            "arc-mobile-side-drawer",
+            "relative flex h-full w-full flex-col",
+            Class,
+            Rest);
+    }
+
+    private void FinishSwipe(PointerEvent e, bool isRight, double width, bool cancelled)
+    {
+        if (_pointerId != e.PointerId) return;
+        _pointerId = null;
+        double offset = _dragX.Peek();
+        _dragX.Value = 0;
+
+        if (cancelled || !DismissOnBackdrop) return;
+        double closingDist = isRight ? offset : -offset;
+        if (closingDist >= Math.Min(80, width * 0.35))
+        {
+            _open.Set(false);
+        }
+    }
+}

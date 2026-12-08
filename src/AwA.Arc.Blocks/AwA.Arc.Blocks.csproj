@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Umbrella package referencing all AwA.Arc.Blocks.* page block and full-page screen packages plus an AOT-safe BlockRegistry.</Description>
+    <RootNamespace>AwA.Arc.Blocks</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Ai/AwA.Arc.Blocks.Ai.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Analytics/AwA.Arc.Blocks.Analytics.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Marketing/AwA.Arc.Blocks.Marketing.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+  </ItemGroup>
+</Project>

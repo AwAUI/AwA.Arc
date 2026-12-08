@@ -1,0 +1,90 @@
+/* AwA.Arc.Mobile touch-first Tailwind v4 stylesheet referencing Arc semantic design tokens. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-scrim: var(--arc-scrim);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+  --color-accent: var(--arc-accent);
+  --color-accent-strong: var(--arc-accent-strong);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-control-on: var(--arc-control-on);
+  --color-control-on-subtle: var(--arc-control-on-subtle);
+  --color-control-glyph: var(--arc-control-glyph);
+  --color-control-track: var(--arc-control-track);
+  --color-control-track-hover: var(--arc-control-track-hover);
+  --color-control-thumb: var(--arc-control-thumb);
+  --color-control-fill: var(--arc-control-fill);
+  --color-focus-ring: var(--arc-focus-ring);
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-surface: var(--arc-radius-surface);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+  --shadow-raised: var(--arc-shadow-raised);
+  --shadow-floating: var(--arc-shadow-floating);
+  --shadow-thumb: var(--arc-shadow-thumb);
+}
+
+@layer components {
+  .arc-mobile-press {
+    transition: transform 140ms var(--ease-arc-snappy), opacity 120ms var(--ease-arc-standard), background-color 140ms var(--ease-arc-standard);
+  }
+  .arc-mobile-press:active:not(:disabled) {
+    transform: scale(0.97);
+    opacity: 0.86;
+  }
+
+  .arc-mobile-row-press {
+    transition: background-color 120ms var(--ease-arc-standard);
+  }
+  .arc-mobile-row-press:active:not(:disabled) {
+    background-color: var(--arc-surface-muted);
+  }
+
+  .arc-mobile-glider {
+    transition: transform 240ms var(--ease-arc-snappy), width 240ms var(--ease-arc-snappy), opacity 140ms var(--ease-arc-standard);
+  }
+
+  .arc-mobile-sheet {
+    transition: transform 280ms var(--ease-arc-smooth), opacity 180ms var(--ease-arc-standard);
+  }
+
+  .arc-mobile-switch-thumb {
+    transition: transform 240ms var(--ease-arc-snappy);
+  }
+}
+
+[data-arc-motion=reduced] .arc-mobile-press,
+[data-arc-motion=reduced] .arc-mobile-glider,
+[data-arc-motion=reduced] .arc-mobile-sheet,
+[data-arc-motion=reduced] .arc-mobile-switch-thumb {
+  transition: opacity 120ms var(--ease-arc-standard) !important;
+  transform: none !important;
+}
+
+[data-arc-motion=off] .arc-mobile-press,
+[data-arc-motion=off] .arc-mobile-row-press,
+[data-arc-motion=off] .arc-mobile-glider,
+[data-arc-motion=off] .arc-mobile-sheet,
+[data-arc-motion=off] .arc-mobile-switch-thumb {
+  transition: none !important;
+  transform: none !important;
+}

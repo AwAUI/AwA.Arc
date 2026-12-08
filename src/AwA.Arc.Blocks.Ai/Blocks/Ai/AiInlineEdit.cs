@@ -1,0 +1,278 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AwA.Arc.Primitives;
+using AwAUI.UI;
+using ArcButton = AwA.Arc.Button;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc.Blocks;
+
+/// <summary>Inline paragraph rewrite block with instruction input, quick presets, word-level diff via <see cref="WordDiff"/>, and per-hunk or all Accept/Reject controls.</summary>
+public sealed partial class AiInlineEdit : Component
+{
+    private const string InitialPassage =
+        "When our API gateway sees too many webhook errors in a row, it will basically pause sending events for a bit and tell the team later so things do not break.";
+
+    private readonly State<string> _baseText = new(InitialPassage);
+    private readonly State<string> _proposedText = new("When the API gateway detects consecutive webhook delivery failures, it pauses dispatch automatically and alerts the workspace owner before retries exhaust.");
+    private readonly State<string> _instruction = new("Make this clearer and more precise");
+    private readonly State<int> _revision = new(0);
+    private readonly State<string> _announcement = new("");
+    private readonly Dictionary<int, bool> _hunkDecisions = new(); // true = accepted, false = rejected
+
+    public string? Class { get; set; }
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override Node Build()
+    {
+        _ = _revision.Value;
+        string before = _baseText.Value;
+        string after = _proposedText.Value;
+        string instruction = _instruction.Value;
+
+        var diff = WordDiff.Compute(before, after);
+
+        // Group adjacent Delete+Insert runs into reviewable hunks
+        var hunks = new List<(int HunkIndex, string Deleted, string Inserted)>();
+        var inlineSpans = new NodeList();
+        int segIdx = 0;
+        int hunkCounter = 0;
+
+        while (segIdx < diff.Segments.Count)
+        {
+            var seg = diff.Segments[segIdx];
+            if (seg.Kind == WordDiffKind.Equal)
+            {
+                inlineSpans.Add(new Span { Class = "text-foreground", Children = [new UIText(seg.Text)] });
+                segIdx++;
+                continue;
+            }
+
+            string del = "";
+            string ins = "";
+            if (seg.Kind == WordDiffKind.Delete)
+            {
+                del = seg.Text;
+                segIdx++;
+                if (segIdx < diff.Segments.Count && diff.Segments[segIdx].Kind == WordDiffKind.Insert)
+                {
+                    ins = diff.Segments[segIdx].Text;
+                    segIdx++;
+                }
+            }
+            else if (seg.Kind == WordDiffKind.Insert)
+            {
+                ins = seg.Text;
+                segIdx++;
+            }
+
+            int hIdx = hunkCounter++;
+            hunks.Add((hIdx, del, ins));
+
+            if (_hunkDecisions.TryGetValue(hIdx, out bool accepted))
+            {
+                string chosen = accepted ? ins : del;
+                if (!string.IsNullOrEmpty(chosen))
+                {
+                    inlineSpans.Add(new Span
+                    {
+                        Class = accepted ? "rounded bg-success-subtle/60 px-1 text-foreground" : "text-foreground",
+                        Children = [new UIText(chosen)],
+                    });
+                }
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(del))
+                {
+                    inlineSpans.Add(new Span
+                    {
+                        Class = "arc-ai-diff-del rounded bg-danger-subtle px-1 py-0.5 text-danger",
+                        Children = [new UIText(del)],
+                    });
+                }
+                if (!string.IsNullOrEmpty(ins))
+                {
+                    inlineSpans.Add(new Span
+                    {
+                        Class = "arc-ai-diff-ins rounded bg-success-subtle px-1 py-0.5 text-success font-medium",
+                        Children = [new UIText(ins)],
+                    });
+                }
+            }
+        }
+
+        void ApplyPreset(string presetName, string rewrite)
+        {
+            _instruction.Value = presetName;
+            _proposedText.Value = rewrite;
+            _hunkDecisions.Clear();
+            _announcement.Value = $"Generated “{presetName}” rewrite.";
+            _revision.Value = _revision.Peek() + 1;
+        }
+
+        var presets = new Div
+        {
+            Class = "flex items-center gap-1.5 flex-wrap",
+            Children =
+            [
+                BlockParts.PillButton("Shorter", instruction == "Shorter", () => ApplyPreset("Shorter", "On repeated webhook failures, the gateway pauses delivery and notifies the workspace owner.")),
+                BlockParts.PillButton("Clearer", instruction == "Clearer", () => ApplyPreset("Clearer", "When the API gateway detects consecutive webhook delivery failures, it pauses dispatch automatically and alerts the workspace owner before retries exhaust.")),
+                BlockParts.PillButton("Formal", instruction == "Formal", () => ApplyPreset("Formal", "Upon detecting consecutive webhook delivery errors, the API gateway suspends outbound dispatch and issues an automated incident notification to workspace administrators.")),
+            ],
+        };
+
+        var hunkRows = new NodeList();
+        foreach (var (hIdx, del, ins) in hunks)
+        {
+            int captureIdx = hIdx;
+            bool decided = _hunkDecisions.TryGetValue(captureIdx, out bool isAcc);
+            hunkRows.Add(new Div
+            {
+                Class = "flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface px-3 py-2 text-xs flex-wrap",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center gap-1.5 flex-wrap min-w-0",
+                        Children =
+                        [
+                            .. (string.IsNullOrEmpty(del)
+                                ? Array.Empty<Node>()
+                                : [new Span { Class = "arc-ai-diff-del rounded bg-danger-subtle px-1.5 py-0.5 text-danger", Children = [new UIText(del.Trim())] }]),
+                            BlockParts.Glyph(ArcIcons.ArrowRight, "size-3 text-muted shrink-0"),
+                            .. (string.IsNullOrEmpty(ins)
+                                ? Array.Empty<Node>()
+                                : [new Span { Class = "rounded bg-success-subtle px-1.5 py-0.5 text-success font-medium", Children = [new UIText(ins.Trim())] }]),
+                        ],
+                    },
+                    decided
+                        ? new Badge
+                        {
+                            Variant = isAcc ? BadgeVariant.Success : BadgeVariant.Default,
+                            Children = [new UIText(isAcc ? "Accepted" : "Rejected")],
+                        }
+                        : new Div
+                        {
+                            Class = "flex items-center gap-1 shrink-0",
+                            Children =
+                            [
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => { _hunkDecisions[captureIdx] = false; _revision.Value = _revision.Peek() + 1; },
+                                    Children = [new UIText("Reject")],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => { _hunkDecisions[captureIdx] = true; _revision.Value = _revision.Peek() + 1; },
+                                    Children = [new UIText("Accept")],
+                                },
+                            ],
+                        },
+                ],
+            });
+        }
+
+        int pendingHunks = hunks.Count(h => !_hunkDecisions.ContainsKey(h.HunkIndex));
+
+        return BlockParts.Shell(
+            "arc-block-ai-inline-edit",
+            Class,
+            Rest,
+            [
+                BlockParts.HeaderBar(
+                    "AI inline edit",
+                    "Rewrite a selected passage in place and review word-level insertions and deletions.",
+                    new Badge
+                    {
+                        Variant = pendingHunks == 0 ? BadgeVariant.Success : BadgeVariant.Secondary,
+                        Children = [new UIText($"+{diff.InsertedWords} / -{diff.DeletedWords} words")],
+                    },
+                    ArcIcons.PenLine),
+                new Div
+                {
+                    Class = "flex flex-col gap-4 p-5",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex items-center gap-2 flex-wrap",
+                            Children =
+                            [
+                                new Input
+                                {
+                                    Value = instruction,
+                                    ValueChanged = v => _instruction.Value = v,
+                                    Placeholder = "Describe how to edit this passage...",
+                                    Size = ControlSize.Small,
+                                    Class = "flex-1 min-w-[200px]",
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Primary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => ApplyPreset(
+                                        instruction,
+                                        "When consecutive webhook delivery errors occur, the API gateway pauses outbound dispatch and notifies the workspace owner immediately."),
+                                    Children = [BlockParts.Glyph(ArcIcons.Sparkles, "size-3.5 mr-1"), new UIText("Rewrite")],
+                                },
+                            ],
+                        },
+                        presets,
+                        new Div
+                        {
+                            Class = "rounded-panel border border-border bg-surface-raised p-4 text-sm leading-relaxed whitespace-pre-wrap",
+                            Children = inlineSpans,
+                        },
+                        new Div
+                        {
+                            Class = "flex items-center justify-between gap-2 flex-wrap",
+                            Children =
+                            [
+                                AiBlockParts.SectionHeading("Changes", $"{pendingHunks} pending of {hunks.Count}"),
+                                new Div
+                                {
+                                    Class = "flex items-center gap-2",
+                                    Children =
+                                    [
+                                        new ArcButton
+                                        {
+                                            Variant = ButtonVariant.Secondary,
+                                            Size = ControlSize.Small,
+                                            OnClick = _ =>
+                                            {
+                                                foreach (var h in hunks) _hunkDecisions[h.HunkIndex] = false;
+                                                _announcement.Value = "Rejected all edits.";
+                                                _revision.Value = _revision.Peek() + 1;
+                                            },
+                                            Children = [new UIText("Reject all")],
+                                        },
+                                        new ArcButton
+                                        {
+                                            Variant = ButtonVariant.Primary,
+                                            Size = ControlSize.Small,
+                                            OnClick = _ =>
+                                            {
+                                                _baseText.Value = after;
+                                                _hunkDecisions.Clear();
+                                                _announcement.Value = "Accepted all inline edits.";
+                                                _revision.Value = _revision.Peek() + 1;
+                                            },
+                                            Children = [BlockParts.Glyph(ArcIcons.CheckCheck, "size-3.5 mr-1"), new UIText("Accept all")],
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                        new Div { Class = "flex flex-col gap-1.5", Children = hunkRows },
+                    ],
+                },
+                new BlockAnnouncer { Message = _announcement.Value },
+            ]);
+    }
+}
