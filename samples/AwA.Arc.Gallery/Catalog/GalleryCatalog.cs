@@ -177,6 +177,27 @@ public static class GalleryCatalog
 
         Cat("Forms", "Forms", "Inputs",
             E("form", "Form", "Form & item", "Structured form container and FormItem wrapper with labels, required markers and validation errors.", IsArc: false)),
+
+        Cat("Track1Inputs", "Extended inputs", "Inputs",
+            E("field", "Field", "Field & frame", "Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts."),
+            E("search-box", "SearchBox", "Search box", "Search input paired with a non-focus-stealing anchored popup surface."),
+            E("expanding-search", "ExpandingSearch", "Expanding search", "Icon button that expands into a ranked, grouped search field with match highlighting."),
+            E("toggle-group", "ToggleGroup", "Toggle group", "Flat toggle row supporting single-selection gliding fill and multi-selection fused pills."),
+            E("enum-selector", "EnumSelector", "Enum selector", "AOT-safe enum radio and [Flags] bitmask three-state checkbox selector."),
+            E("billing-price", "BillingPrice", "Billing price", "Rolling price display with struck-through previous amount and period swap."),
+            E("date-range-picker", "DateRangePicker", "Date range picker", "Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow."),
+            E("time-picker", "TimePicker", "Time picker", "12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts."),
+            E("multi-select", "MultiSelect", "Multi select", "Single-line multi-select with removable chips, +N overflow folding and optional live search."),
+            E("tree-select", "TreeSelect", "Tree select", "Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search."),
+            E("cascader", "Cascader", "Cascader", "Multi-column level-by-level hierarchical picker with path display and clear button."),
+            E("morph-select", "MorphSelect", "Morph select", "Grouped option selector with icons, trailing metadata and automatic search."),
+            E("transfer-box", "TransferBox", "Transfer box", "Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls."),
+            E("money-input", "MoneyInput", "Money input", "Formatted ISO 4217 currency input with currency menu, quick-add chips and range validation."),
+            E("phone-input", "PhoneInput", "Phone input", "International phone input with searchable country picker, national formatting and E.164 output."),
+            E("mention-input", "MentionInput", "Mention input", "Multi-line composer with @people and #channel suggestion popovers and structured MentionValue."),
+            E("scrub-input", "ScrubInput", "Scrub input", "Figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling."),
+            E("token-text-editor", "TokenTextEditor", "Token text editor", "Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal."),
+            E("on-screen-keyboard", "OnScreenKeyboard", "On-screen keyboard", "Touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.")),
     ];
 
     public static IReadOnlyList<GalleryEntry> AllComponents { get; } =

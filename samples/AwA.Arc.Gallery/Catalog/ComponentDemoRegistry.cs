@@ -19,6 +19,7 @@ public static partial class ComponentDemoRegistry
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchA;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchB;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchC;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack1;
 
     private static Dictionary<string, ComponentPageSpec> GetOrBuildBatch(
         ref WeakReference<Dictionary<string, ComponentPageSpec>>? slot,
@@ -39,6 +40,7 @@ public static partial class ComponentDemoRegistry
     static partial void RegisterBatchC(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterPro(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterMarkdownAndEditor(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterTrack1(Dictionary<string, ComponentPageSpec> map);
 
     public static ComponentPageSpec Get(GalleryEntry entry)
     {
@@ -67,6 +69,15 @@ public static partial class ComponentDemoRegistry
             if (s_batchB is not null && s_batchB.TryGetTarget(out var b) && b.TryGetValue(entry.Slug, out var sb)) return sb;
             if (s_batchC is not null && s_batchC.TryGetTarget(out var c) && c.TryGetValue(entry.Slug, out var sc)) return sc;
             if (s_batchPro is not null && s_batchPro.TryGetTarget(out var p) && p.TryGetValue(entry.Slug, out var sp)) return sp;
+            if (s_batchTrack1 is not null && s_batchTrack1.TryGetTarget(out var t1) && t1.TryGetValue(entry.Slug, out var st1)) return st1;
+
+            if (entry.CategoryCode == "Track1Inputs")
+            {
+                if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var track1Spec))
+                {
+                    return track1Spec;
+                }
+            }
 
             // Hint batch order by category so visiting a late category (e.g. Tables/Charts) doesn't JIT BatchA+B unnecessarily
             bool preferC = entry.CategoryCode is "Tables" or "Charts" or "Overlays" or "Messages" or "Progress" or "Media" or "Avatars" or "TextEffects" or "Forms";
@@ -89,6 +100,11 @@ public static partial class ComponentDemoRegistry
                 if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out var s)) return s;
                 if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out s)) return s;
                 if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out s)) return s;
+            }
+
+            if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var fallbackTrack1))
+            {
+                return fallbackTrack1;
             }
 
             if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var fallbackPro))
