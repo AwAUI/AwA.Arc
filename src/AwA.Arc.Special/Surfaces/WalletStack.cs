@@ -4,391 +4,2190 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Physical card finish rendered by <see cref="WalletStack"/>.</summary>
-public enum WalletStackMaterial
-{
-    Metal,
-    Black,
-    Glass,
-    Color,
-}
-
-/// <summary>One recent transaction listed beneath an expanded <see cref="WalletStackCard"/>.</summary>
-public sealed record WalletStackTransaction(
-    string Id,
-    string Merchant,
-    string Detail,
-    decimal Amount);
-
-/// <summary>A single payment or membership card inside <see cref="WalletStack"/>.</summary>
-public sealed record WalletStackCard(
-    string Id,
-    string Issuer,
-    string Product,
-    string LastFour,
-    string Holder,
-    string Expires,
-    WalletStackMaterial Material,
-    decimal Balance,
-    string BalanceLabel,
-    IReadOnlyList<WalletStackTransaction> Transactions,
-    Color? Tint = null);
-
 /// <summary>
-/// Interactive digital wallet stack: four material finishes (Metal, Black, Glass, Color) with EMV chip
-/// vector detailing, hover lift, tap-to-inspect balance and transactions, and deck cycling.
+/// Interactive digital wallet stack (Arc Wallet stack, design reference):
+/// brushed metal, guilloche black, frosted glass (with real compositor backdrop blur), and deep OKLCH color finishes;
+/// gold/silver EMV chip, contactless mark, embossed card number, orbit network mark, and pointer-tracked specular light.
+/// Hover to fan the deck and lift/tilt cards, drag vertically (1:1 with iOS rubber-banding and 0.2s momentum projection)
+/// or use arrow keys to cycle cards, and click/Enter to raise a card into its counting-up balance and staggered recent activity.
+/// Zero DOM rebuilds occur during springs, hover, tilt, drags, count rolls, or activity transitions.
 /// </summary>
 public sealed partial class WalletStack : Component
 {
-    private static readonly Stroke s_chipStroke = new(1.2f);
+    private static readonly IReadOnlyList<WalletStackCard> s_defaultCards = WalletStackSamples.Cards();
+    private static readonly WalletStackLabels s_defaultLabels = new();
+    private static readonly SpringSpec s_smoothSpring = ArcMotionPresets.Smooth;
+    private static readonly ArcSpringCurve s_smoothCurve = ArcSpringCurve.For(ArcSpring.Smooth);
 
-    private static readonly IReadOnlyList<WalletStackCard> s_defaultCards =
-    [
-        new(
-            "larkspur",
-            "Larkspur",
-            "Current account",
-            "5306",
-            "Mira Castell",
-            "08/29",
-            WalletStackMaterial.Metal,
-            2914.35m,
-            "Available",
-            [
-                new("l1", "Pinecrest Power", "Electricity · This morning", -96.40m),
-                new("l2", "Odile Brandt", "Rent share · Monday", 640.00m),
-                new("l3", "Second Story Books", "Two paperbacks · Oct 20", -27.15m),
-            ]),
-        new(
-            "obsidian",
-            "Obsidian",
-            "Charge card",
-            "1148",
-            "Mira Castell",
-            "02/28",
-            WalletStackMaterial.Black,
-            1472.18m,
-            "Statement balance",
-            [
-                new("o1", "Ruth Okafor", "Paid you back · Oct 23", 75.00m),
-                new("o2", "Marlow & Finch", "Birthday present · Oct 21", -84.00m),
-                new("o3", "Kestrel Fuel", "Pump 6 · Oct 19", -58.30m),
-            ]),
-        new(
-            "bayline",
-            "Bayline",
-            "Ride card",
-            "6620",
-            "Mira Castell",
-            "10/27",
-            WalletStackMaterial.Glass,
-            37.80m,
-            "Stored value",
-            [
-                new("b1", "Tram 12", "Quayside to Elm Park", -2.75m),
-                new("b2", "Weekly fare cap", "Rides 9-11 refunded", 4.50m),
-                new("b3", "Harbor Night Market", "Entry · Oct 14", -6.00m),
-            ]),
-        new(
-            "pebble",
-            "Pebble Gym",
-            "Member",
-            "2093",
-            "Mira Castell",
-            "05/28",
-            WalletStackMaterial.Color,
-            21.60m,
-            "Class credit",
-            [
-                new("p1", "Rowing class", "Studio B · 6:30 AM", -12.00m),
-                new("p2", "Friend referral", "Credit added", 15.00m),
-                new("p3", "Front desk", "Towel hire · Oct 9", -2.40m),
-            ],
-            new Color(0.56f, 0.22f, 0.19f, 1f)),
-    ];
+    private const double HeaderExitSeconds = 0.072;
+    private const double HeaderEnterSeconds = 0.160;
+    private const double HeaderEnterDelaySeconds = 0.040;
+    private const double CountRollSeconds = 0.700;
+    private const double PressSeconds = 0.160;
+    private const double DetailExitSeconds = 0.180;
+    private const double DetailEnterSeconds = 0.300;
+    private const double RowFadeSeconds = 0.700;
 
-    private readonly State<string?> _selectedId = new((string?)null);
-    private readonly State<string?> _hoveredId = new((string?)null);
-    private readonly State<int> _frontIndex = new(0);
+    private enum DragMode
+    {
+        None,
+        Stack,
+        Open,
+    }
 
-    public string Label { get; set; } = "Mira's wallet";
+    private sealed class CardSlotState
+    {
+        public readonly Ref<Element> SlotRef = new();
+        public readonly Ref<Element> ShadowSurfaceRef = new();
+        public readonly Ref<Element> ViewRef = new();
+        public readonly Ref<Element> FaceSurfaceRef = new();
+
+        public double Lift;
+        public double LiftVel;
+        public double LiftTarget;
+
+        public double Raise;
+        public double RaiseVel;
+        public double RaiseTarget;
+
+        public double TiltX;
+        public double TiltVx;
+        public double TiltTargetX;
+
+        public double TiltY;
+        public double TiltVy;
+        public double TiltTargetY;
+
+        public double Light = WalletStackLayout.RestLight;
+        public double LightVel;
+        public double LightTarget = WalletStackLayout.RestLight;
+
+        public double Press = 1.0;
+        public double PressStart = 1.0;
+        public double PressTarget = 1.0;
+        public double PressElapsed = PressSeconds;
+
+        public bool FocusVisible;
+        public WalletStackPose LastPose;
+    }
+
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _countWrapRef = new();
+    private readonly Ref<Element> _countSurfaceRef = new();
+    private readonly Ref<Element> _allCardsRef = new();
+    private readonly Ref<Element> _detailWrapRef = new();
+    private readonly Ref<Element> _detailSurfaceRef = new();
+
+    private readonly List<CardSlotState> _slots = new();
+    private IReadOnlyList<WalletStackCard> _activeCards = s_defaultCards;
+    private WalletStackFormat _format = new("USD", null);
+
+    // Continuous motion state (never stored in State<T> so animations cause zero DOM rebuilds).
+    private double _position;
+    private double _positionVel;
+    private double _positionTarget;
+
+    private double _fan;
+    private double _fanVel;
+    private double _fanTarget;
+
+    private double _countShown = 1.0;
+    private double _countShownStart = 1.0;
+    private double _countShownTarget = 1.0;
+    private double _countShownElapsed = 1.0;
+    private double _countShownDuration = HeaderEnterSeconds;
+    private double _countShownDelay;
+
+    private double _buttonShown;
+    private double _buttonShownStart;
+    private double _buttonShownTarget;
+    private double _buttonShownElapsed = 1.0;
+    private double _buttonShownDuration = HeaderExitSeconds;
+    private double _buttonShownDelay;
+
+    // Rolling count state ("1 of 4")
+    private int _countValue = 1;
+    private string _countCurrent = "1";
+    private string? _countPrevious;
+    private int _countDirection = 1;
+    private double _countRollElapsed = CountRollSeconds;
+    private double _countRollProgress = 1.0;
+
+    // Activity detail state (body cross-fade, balance count-up, 3 staggered rows)
+    private WalletStackCard? _detailCard;
+    private WalletStackCard? _pendingDetailCard;
+    private double _detailBodyOpacity;
+    private double _detailBodyStart;
+    private double _detailBodyTarget;
+    private double _detailBodyElapsed = DetailEnterSeconds;
+    private double _detailBodyDuration = DetailEnterSeconds;
+    private bool _detailBodyExiting;
+
+    private double _detailBalance;
+    private double _detailBalanceVel;
+    private double _detailBalanceTarget;
+
+    private readonly double[] _rowOpacity = new double[WalletStackDetailPainter.MaxRows];
+    private readonly double[] _rowOpacityElapsed = new double[WalletStackDetailPainter.MaxRows];
+    private readonly double[] _rowOffset = new double[WalletStackDetailPainter.MaxRows];
+    private readonly double[] _rowOffsetVel = new double[WalletStackDetailPainter.MaxRows];
+    private readonly double[] _rowDelay = new double[WalletStackDetailPainter.MaxRows];
+
+    // Logical selection / focus / drag state
+    private WalletStackCard? _open;
+    private int _front;
+    private int _raised = -1;
+    private int _previousRaised = -1;
+    private int _hoveredIndex = -1;
+    private int _pressedIndex = -1;
+    private bool _pointerInside;
+    private bool _hoverIsMouse;
+    private bool _initialized;
+    private int? _lastPositionProp;
+    private string? _lastSelectedIdProp;
+    private WalletStackCard? _lastSelectedCardProp;
+    private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
+
+    // Drag gesture state + 4-sample ring buffer for velocity estimation
+    private DragMode _dragMode;
+    private long _activePointerId = -1;
+    private Point _pressOrigin;
+    private double _dragStart;
+    private int _dragStartIndex;
+    private double _dragDistance;
+    private double _dragZero;
+    private bool _dragRejectedCrossAxis;
+    private readonly (double Y, double TimeSec)[] _velSamples = new (double, double)[6];
+    private int _velCount;
+    private int _velHead;
+
+    private WalletStackGeometry _geometry = new(WalletStackGeometry.DefaultWalletWidth);
+    private IDisposable? _animTimer;
+
+    /// <summary>The heading above the stack, also its accessible name.</summary>
+    public string Label { get; set; } = WalletStackSamples.Label;
+
+    /// <summary>ISO 4217 currency code for balances and activity (default <c>"USD"</c>).</summary>
+    public string Currency { get; set; } = "USD";
+
+    /// <summary>Backwards-compatible currency symbol override when set to a value other than <c>"$"</c> with default <see cref="Currency"/>.</summary>
     public string CurrencySymbol { get; set; } = "$";
+
+    /// <summary>Culture used to format balances, activity amounts, and header integers (<c>en-US</c> when null).</summary>
+    public CultureInfo? Culture { get; set; }
+
+    /// <summary>Cards in stack order (index 0 in front). Defaults to <see cref="WalletStackSamples.Cards"/>.</summary>
     public IReadOnlyList<WalletStackCard>? Cards { get; set; }
+
+    /// <summary>Optional initial/controlled index of the front card.</summary>
+    public int? Position { get; set; }
+
+    /// <summary>Optional initial/controlled open card.</summary>
+    public WalletStackCard? SelectedCard { get; set; }
+
+    /// <summary>Optional initial/controlled open card id.</summary>
+    public string? SelectedCardId { get; set; }
+
+    /// <summary>Whether hovering with a mouse fans the stack and lifts hovered cards (default true).</summary>
+    public bool IsFanEnabled { get; set; } = true;
+
+    /// <summary>Whether hovered cards tilt toward the mouse and shift their specular light (default true).</summary>
+    public bool IsTiltEnabled { get; set; } = true;
+
+    /// <summary>Optional explicit wallet width in px (defaults to max 296px; scales every cqw detail proportionally).</summary>
+    public double? Width { get; set; }
+
+    /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevel { get; set; }
+
+    /// <summary>Localized labels and announcements (defaults to English).</summary>
+    public WalletStackLabels? Labels { get; set; }
+
+    /// <summary>Backwards-compatible callback invoked when a card opens, switches, or returns to the stack.</summary>
     public Action<WalletStackCard?>? OnSelectedCardChanged { get; set; }
+
+    /// <summary>Rich selection callback receiving <c>(oldCard, newCard)</c>.</summary>
+    public Action<WalletStackCard?, WalletStackCard?>? OnCardSelectionChanged { get; set; }
+
+    /// <summary>Callback invoked when another card comes to the front: <c>(oldPosition, newPosition, frontCard)</c>.</summary>
+    public Action<int, int, WalletStackCard?>? OnPositionChanged { get; set; }
+
+    /// <summary>Additional CSS classes merged onto the root element.</summary>
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    private string FormatMoney(decimal amount, bool signed)
+    /// <summary>Whether a card is currently open.</summary>
+    public bool IsOpen => _open is not null;
+
+    /// <summary>Index of the currently front (or open) card.</summary>
+    public int FrontIndex => _raised >= 0 && _open is not null
+        ? _raised
+        : Math.Clamp(_front, 0, Math.Max(0, _activeCards.Count - 1));
+
+    /// <summary>The currently open card, or null while all cards are in the stack.</summary>
+    public WalletStackCard? CurrentSelectedCard => _open;
+
+    /// <summary>Current continuous stack position (read by tests).</summary>
+    internal double StackPosition => _position;
+
+    /// <summary>Current fan amount (0..1, read by tests).</summary>
+    internal double FanAmount => _fan;
+
+    /// <summary>Summed raise of all cards (0 closed, 1 open; read by tests).</summary>
+    internal double OpenAmount
     {
-        string sign = signed ? (amount >= 0 ? "+" : "-") : (amount < 0 ? "-" : "");
-        decimal abs = Math.Abs(amount);
-        return sign + CurrencySymbol + abs.ToString("N2", CultureInfo.InvariantCulture);
+        get
+        {
+            double sum = 0.0;
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                sum += _slots[i].Raise;
+            }
+            return sum;
+        }
+    }
+
+    /// <summary>Brings the next card to the front (or opens the next card while one is open).</summary>
+    public void Next() => Step(1, focus: false);
+
+    /// <summary>Brings the previous card to the front (or opens the previous card while one is open).</summary>
+    public void Previous() => Step(-1, focus: false);
+
+    /// <summary>Brings card <paramref name="index"/> to the front (or switches the open card to it).</summary>
+    public void GoTo(int index) => Navigate(index, velocity: 0.0, focus: false);
+
+    /// <summary>Opens <paramref name="card"/> if it belongs to the current deck.</summary>
+    public void Open(WalletStackCard card)
+    {
+        int index = FindCardIndex(card);
+        if (index >= 0)
+        {
+            OpenCard(index, velocity: 0.0);
+        }
+    }
+
+    /// <summary>Opens the card at <paramref name="index"/>.</summary>
+    public void Open(int index)
+    {
+        if (index >= 0 && index < _activeCards.Count)
+        {
+            OpenCard(index, velocity: 0.0);
+        }
+    }
+
+    /// <summary>Returns the open card to the stack.</summary>
+    public void Close() => CloseCard(velocity: 0.0, focus: false);
+
+    protected override void OnUnmount()
+    {
+        _animTimer?.Dispose();
+        _animTimer = null;
+        _activePointerId = -1;
+        _dragMode = DragMode.None;
     }
 
     protected override Node Build()
     {
         var tokens = ArcThemeManager.Tokens;
+        var motion = ResolveMotionLevel(subscribe: true);
+        var labels = EffectiveLabels;
         var cards = Cards is { Count: > 0 } ? Cards : s_defaultCards;
-        string? selectedId = _selectedId.Value;
-        string? hoveredId = _hoveredId.Value;
-        int front = ((_frontIndex.Value % cards.Count) + cards.Count) % cards.Count;
+        bool isDark = tokens.IsDark;
 
-        WalletStackCard? selected = null;
-        if (selectedId is not null)
+        string? symbolOverride = string.Equals(Currency, "USD", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.Equals(CurrencySymbol, "$", StringComparison.Ordinal)
+            ? CurrencySymbol
+            : null;
+        _format = new WalletStackFormat(Currency, Culture, symbolOverride);
+
+        double walletWidth = Width is { } explicitW && double.IsFinite(explicitW) && explicitW > 40.0
+            ? explicitW
+            : WalletStackGeometry.DefaultWalletWidth;
+        _geometry = new WalletStackGeometry(walletWidth);
+
+        SyncCardsAndProps(cards, motion);
+
+        float stageWidth = (float)(_geometry.CardWidth + 2.0 * WalletStackGeometry.Inset);
+        float stageHeight = (float)_geometry.StageHeight;
+        float cardWidth = (float)_geometry.CardWidth;
+        float cardHeight = (float)_geometry.CardHeight;
+        float shadowMargin = (float)WalletStackGeometry.ShadowMargin;
+        float cardLeftInSpill = shadowMargin + (float)WalletStackGeometry.Inset;
+        float cardTopInSpill = (float)WalletStackGeometry.Inset;
+        float detailTop = (float)WalletStackLayout.DetailTop(_geometry);
+        float detailHeight = MathF.Max(80f, stageHeight - detailTop - 36f);
+
+        bool fullMotion = motion == ArcMotionLevel.Full;
+        double openAmt = OpenAmount;
+        var (detailOff, detailOp) = WalletStackLayout.Detail(openAmt);
+        bool detailVisible = openAmt > 0.001 || _open is not null;
+
+        // Build detail panel (sits behind cards inside the stage)
+        var detailSurface = new DrawingSurface(ctx =>
         {
-            for (int i = 0; i < cards.Count; i++)
-            {
-                if (string.Equals(cards[i].Id, selectedId, StringComparison.Ordinal)) { selected = cards[i]; break; }
-            }
-        }
-
-        if (selected is not null)
-        {
-            var doneBtn = new UIButton
-            {
-                Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-                OnClick = _ =>
-                {
-                    _selectedId.Value = null;
-                    OnSelectedCardChanged?.Invoke(null);
-                },
-                Children = [ArcSpecialParts.Glyph(ArcIcons.ChevronLeft, "size-3.5"), new UIText("All cards")],
-            };
-            doneBtn.Attributes["type"] = "button";
-            doneBtn.Attributes["data-slot"] = "arc-wallet-stack-back";
-
-            var txRows = new NodeList(selected.Transactions.Count);
-            for (int i = 0; i < selected.Transactions.Count; i++)
-            {
-                var tx = selected.Transactions[i];
-                txRows.Add(new Div
-                {
-                    Key = tx.Id,
-                    Class = "flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface px-3 py-2 text-xs",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col",
-                            Children =
-                            [
-                                new UIText(tx.Merchant) { Class = "font-semibold text-foreground" },
-                                new UIText(tx.Detail) { Class = "text-[11px] text-muted" },
-                            ],
-                        },
-                        new UIText(FormatMoney(tx.Amount, true))
-                        {
-                            Class = ArcSpecialParts.Cn("font-mono font-semibold tabular-nums", tx.Amount >= 0 ? "text-success" : "text-foreground"),
-                        },
-                    ],
-                });
-            }
-
-            return ArcSpecialParts.Style(
-                new Div
-                {
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2",
-                            Children =
-                            [
-                                doneBtn,
-                                new UIText(selected.Issuer + " · •••• " + selected.LastFour) { Class = "text-xs font-medium text-muted tabular-nums" },
-                            ],
-                        },
-                        BuildCardSurface(tokens, selected, false, 0, true),
-                        new Div
-                        {
-                            Class = "flex items-baseline justify-between rounded-panel border border-border-subtle bg-surface-raised px-4 py-3",
-                            Children =
-                            [
-                                new UIText(selected.BalanceLabel) { Class = "text-xs text-secondary" },
-                                new UIText(FormatMoney(selected.Balance, false)) { Class = "text-lg font-bold tabular-nums text-foreground" },
-                            ],
-                        },
-                        new Div { Class = "flex flex-col gap-1.5", Children = txRows },
-                    ],
-                },
-                "arc-wallet-stack",
-                "flex w-full max-w-sm flex-col gap-3 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
-                Class,
-                Rest);
-        }
-
-        // Stacked deck view
-        var stackNodes = new NodeList(cards.Count);
-        for (int slot = 0; slot < cards.Count; slot++)
-        {
-            int cardIdx = (front + slot) % cards.Count;
-            var card = cards[cardIdx];
-            bool isHov = string.Equals(hoveredId, card.Id, StringComparison.Ordinal);
-            float topPx = slot * 42f - (isHov ? 8f : 0f);
-            double scale = 0.94 + slot * (0.06 / Math.Max(1, cards.Count - 1));
-
-            var wrapper = new Div
-            {
-                Key = card.Id,
-                Class = "absolute inset-x-0 transition-transform cursor-pointer",
-                Style = FormattableString.Invariant($"top: {topPx:0.#}px; transform: scale({scale:0.###}); z-index: {slot + 1};"),
-                OnPointerEnter = _ => _hoveredId.Value = card.Id,
-                OnPointerLeave = _ =>
-                {
-                    if (string.Equals(_hoveredId.Peek(), card.Id, StringComparison.Ordinal)) _hoveredId.Value = null;
-                },
-                OnClick = _ =>
-                {
-                    _selectedId.Value = card.Id;
-                    OnSelectedCardChanged?.Invoke(card);
-                },
-                Children = [BuildCardSurface(tokens, card, isHov, slot, false)],
-            };
-            wrapper.Attributes["data-slot"] = "arc-wallet-stack-card";
-            stackNodes.Add(wrapper);
-        }
-
-        var cycleBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _frontIndex.Value = (front + 1) % cards.Count,
-            Children = [ArcSpecialParts.Glyph(ArcIcons.RotateCcw, "size-3"), new UIText("Cycle")],
-        };
-        cycleBtn.Attributes["type"] = "button";
-        cycleBtn.Attributes["data-slot"] = "arc-wallet-stack-cycle";
-
-        return ArcSpecialParts.Style(
-            new Div
-            {
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex items-center gap-1.5",
-                                Children =
-                                [
-                                    ArcSpecialParts.Glyph(ArcIcons.CreditCard, "size-4 text-accent"),
-                                    new UIText(Label) { Class = "text-sm font-semibold text-foreground" },
-                                ],
-                            },
-                            cycleBtn,
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "relative w-full",
-                        Style = FormattableString.Invariant($"height: {174 + (cards.Count - 1) * 42}px;"),
-                        Children = stackNodes,
-                    },
-                ],
-            },
-            "arc-wallet-stack",
-            "flex w-full max-w-sm flex-col gap-3 rounded-surface border border-border bg-surface p-4 text-foreground shadow-resting",
-            Class,
-            Rest);
-    }
-
-    private static Node BuildCardSurface(ArcDesignTokens tokens, WalletStackCard card, bool hovered, int index, bool expanded)
-    {
-        var (bgA, bgB, lightText) = card.Material switch
-        {
-            WalletStackMaterial.Metal => (new Color(0.76f, 0.78f, 0.82f, 1f), new Color(0.56f, 0.59f, 0.65f, 1f), false),
-            WalletStackMaterial.Black => (new Color(0.14f, 0.15f, 0.18f, 1f), new Color(0.06f, 0.07f, 0.09f, 1f), true),
-            WalletStackMaterial.Glass => (ArcSpecialParts.LerpColor(tokens.Accent, tokens.SurfaceRaised, 0.55f), ArcSpecialParts.LerpColor(tokens.Series2, tokens.SurfaceMuted, 0.45f), false),
-            _ => (card.Tint ?? ArcSpecialParts.SeriesColor(tokens, index), ArcSpecialParts.LerpColor(card.Tint ?? ArcSpecialParts.SeriesColor(tokens, index), new Color(0.1f, 0.08f, 0.12f, 1f), 0.35f), true),
-        };
-
-        var art = new PaintSurface((dc, rect) =>
-        {
-            var grad = new LinearGradientBrush(
-                new Point(0f, 0f),
-                new Point(rect.Width, rect.Height),
-                [new GradientStop(0f, bgA), new GradientStop(1f, bgB)]);
-            dc.FillRect(new Rect(0f, 0f, rect.Width, rect.Height), grad);
-
-            // Subtle diagonal sheen
-            var sheen = new LinearGradientBrush(
-                new Point(rect.Width * 0.2f, 0f),
-                new Point(rect.Width * 0.85f, rect.Height),
-                [
-                    new GradientStop(0f, new Color(1f, 1f, 1f, 0f)),
-                    new GradientStop(0.5f, new Color(1f, 1f, 1f, hovered ? 0.22f : 0.12f)),
-                    new GradientStop(1f, new Color(1f, 1f, 1f, 0f)),
-                ]);
-            dc.FillRect(new Rect(0f, 0f, rect.Width, rect.Height), sheen);
-
-            // EMV chip
-            var chipRect = new Rect(20f, 72f, 32f, 24f);
-            dc.FillRoundRect(new RoundRect(chipRect, 4f), new Color(0.88f, 0.78f, 0.52f, 0.9f));
-            dc.StrokeRoundRect(new RoundRect(chipRect, 4f), new Color(0.45f, 0.38f, 0.22f, 0.7f), s_chipStroke);
+            var currentTokens = ArcThemeManager.PeekTokens();
+            WalletStackDetailPainter.Paint(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                _detailCard,
+                _format,
+                _detailBalance,
+                _detailBodyOpacity,
+                _rowOpacity,
+                _rowOffset,
+                currentTokens);
         })
         {
-            Width = 320f,
-            Height = 172f,
-            Class = "pointer-events-none absolute inset-0 h-full w-full",
+            Ref = _detailSurfaceRef,
+            Width = cardWidth,
+            Height = detailHeight,
+            Class = "block h-full w-full pointer-events-none",
+        };
+        detailSurface.Attributes["aria-hidden"] = "true";
+
+        var detailWrap = new Div
+        {
+            Ref = _detailWrapRef,
+            Class = "absolute",
+            Style = FormattableString.Invariant(
+                $"left: {cardLeftInSpill:0.##}px; top: {detailTop:0.##}px; width: {cardWidth:0.##}px; height: {detailHeight:0.##}px; transform: translateY({detailOff:0.##}px); opacity: {detailOp:0.###}; pointer-events: {(detailOp > 0.99 ? "auto" : "none")}; visibility: {(detailVisible ? "visible" : "hidden")};"),
+            Children = [detailSurface],
+        };
+        detailWrap.Attributes["data-slot"] = "arc-wallet-stack-detail";
+        detailWrap.Attributes["data-card-id"] = _detailCard?.Id ?? string.Empty;
+        detailWrap.Attributes["data-balance"] = _detailCard is { } dc ? _format.Money(dc.Balance) : string.Empty;
+        detailWrap.Attributes["role"] = "region";
+        if (_detailCard is not null)
+        {
+            detailWrap.Attributes["aria-label"] = labels.ActivityName(_detailCard);
+        }
+
+        // Build card slots in back-to-front order so index 0 renders and hit-tests on top!
+        var stageChildren = new NodeList(cards.Count + 1) { detailWrap };
+        int front = FrontIndex;
+        for (int i = cards.Count - 1; i >= 0; i--)
+        {
+            int idx = i;
+            var card = cards[idx];
+            var slotState = _slots[idx];
+            int tuckRank = WalletStackLayout.TuckRank(idx, _raised, _previousRaised);
+            var pose = WalletStackLayout.Pose(idx, cards.Count, _geometry, _position, _fan, slotState.Lift, openAmt, slotState.Raise, tuckRank);
+            slotState.LastPose = pose;
+
+            // Soft drop shadow surface (bleeds around card box so 34px/60px blur never clips)
+            var shadowSurface = new DrawingSurface(ctx =>
+            {
+                var currentTokens = ArcThemeManager.PeekTokens();
+                var cardLocal = new Rect(96f, 48f, cardWidth, cardHeight);
+                WalletStackCardPainter.PaintSlotShadow(ctx.DrawingContext, cardLocal, slotState.LastPose.Shadow, currentTokens.IsDark);
+            })
+            {
+                Ref = slotState.ShadowSurfaceRef,
+                ClipToBounds = false,
+                Class = "pointer-events-none absolute block",
+                Style = "left: -96px; top: -48px; right: -96px; bottom: -110px;",
+            };
+            shadowSurface.Attributes["aria-hidden"] = "true";
+
+            // Card face surface (12px bleed for contact shadow & 2px focus ring; AlwaysRepaint for Glass backdrop)
+            var faceSurface = new DrawingSurface(ctx =>
+            {
+                var currentTokens = ArcThemeManager.PeekTokens();
+                var cardLocal = new Rect(12f, 12f, cardWidth, cardHeight);
+                WalletStackCardPainter.PaintCardFace(
+                    ctx.DrawingContext,
+                    cardLocal,
+                    ctx.Scale,
+                    ctx.TextEngine,
+                    card,
+                    currentTokens.IsDark,
+                    EffectiveLabels,
+                    slotState.TiltX,
+                    slotState.TiltY,
+                    slotState.Light,
+                    slotState.FocusVisible,
+                    currentTokens.FocusRing);
+            })
+            {
+                Ref = slotState.FaceSurfaceRef,
+                ClipToBounds = false,
+                AlwaysRepaint = card.Material == WalletStackMaterial.Glass,
+                Class = "pointer-events-none absolute block",
+                Style = "left: -12px; top: -12px; right: -12px; bottom: -12px;",
+            };
+            faceSurface.Attributes["aria-hidden"] = "true";
+
+            string? tiltCss = FormatCardViewTransform(slotState);
+            bool isExpanded = _open is not null && idx == _raised;
+            var cardView = new Div
+            {
+                Ref = slotState.ViewRef,
+                TabIndex = idx == front ? 0 : -1,
+                Class = "absolute inset-0 cursor-pointer select-none outline-none",
+                Style = tiltCss is not null
+                    ? FormattableString.Invariant($"transform-origin: 50% 50%; transform: {tiltCss};")
+                    : "transform-origin: 50% 50%;",
+                OnPointerEnter = e => HandleCardPointerEnter(idx, e),
+                OnPointerMove = e => HandleCardPointerMove(idx, e),
+                OnPointerLeave = e => HandleCardPointerLeave(idx, e),
+                OnPointerDown = e => HandleCardPointerDown(idx, e),
+                OnPointerUp = HandlePointerUp,
+                OnPointerCancel = HandlePointerCancel,
+                OnFocus = _ => HandleCardFocus(idx),
+                OnBlur = _ => HandleCardBlur(idx),
+                OnKeyDown = HandleKeyDown,
+                Children = [faceSurface],
+            };
+            cardView.Attributes["data-slot"] = "arc-wallet-stack-card";
+            cardView.Attributes["data-card-id"] = card.Id;
+            cardView.Attributes["data-card-index"] = idx.ToString(CultureInfo.InvariantCulture);
+            cardView.Attributes["data-material"] = card.Material.ToString().ToLowerInvariant();
+            cardView.Attributes["data-expanded"] = isExpanded ? "true" : "false";
+            cardView.Attributes["role"] = "button";
+            cardView.Attributes["aria-expanded"] = isExpanded ? "true" : "false";
+            cardView.Attributes["aria-label"] = labels.CardName(card, idx + 1, cards.Count, _format.Money(card.Balance));
+
+            double clampedOpacity = Math.Clamp(pose.Opacity, 0.0, 1.0);
+            string slotStyle = clampedOpacity < 0.999
+                ? FormattableString.Invariant(
+                    $"left: {cardLeftInSpill:0.##}px; top: {cardTopInSpill:0.##}px; width: {cardWidth:0.##}px; height: {cardHeight:0.##}px; transform-origin: 50% 0%; transform: translateY({pose.Y:0.###}px) scale({pose.Scale:0.####}); opacity: {clampedOpacity:0.###}; pointer-events: {(clampedOpacity > 0.01 ? "auto" : "none")};")
+                : FormattableString.Invariant(
+                    $"left: {cardLeftInSpill:0.##}px; top: {cardTopInSpill:0.##}px; width: {cardWidth:0.##}px; height: {cardHeight:0.##}px; transform-origin: 50% 0%; transform: translateY({pose.Y:0.###}px) scale({pose.Scale:0.####}); pointer-events: auto;");
+
+            var slotWrap = new Div
+            {
+                Key = card.Id,
+                Ref = slotState.SlotRef,
+                Class = "absolute",
+                Style = slotStyle,
+                Children = [shadowSurface, cardView],
+            };
+            stageChildren.Add(slotWrap);
+        }
+
+        // Vertically-clipped spill container (clips pocket cleanly at stage bottom while allowing 96px horizontal shadow spill).
+        var spillClip = new Div
+        {
+            Class = "pointer-events-none absolute overflow-hidden",
+            Style = FormattableString.Invariant($"top: 0; bottom: 0; left: -{shadowMargin:0}px; right: -{shadowMargin:0}px;"),
+            Children = stageChildren,
         };
 
-        string fg = lightText ? "text-white" : "text-slate-900";
-        string fgSub = lightText ? "text-white/75" : "text-slate-800/75";
-
-        return new Div
+        var stage = new Div
         {
-            Class = ArcSpecialParts.Cn(
-                "relative flex h-[172px] w-full flex-col justify-between overflow-hidden rounded-panel border border-white/20 p-4 shadow-raised",
-                fg),
+            Ref = _stageRef,
+            Class = "relative select-none",
+            Style = FormattableString.Invariant(
+                $"width: {stageWidth:0.##}px; height: {stageHeight:0.##}px; margin-left: -{WalletStackGeometry.Inset:0}px; margin-right: -{WalletStackGeometry.Inset:0}px;"),
+            OnPointerEnter = HandleStagePointerEnter,
+            OnPointerMove = HandleStagePointerMove,
+            OnPointerLeave = HandleStagePointerLeave,
+            OnPointerUp = HandlePointerUp,
+            OnPointerCancel = HandlePointerCancel,
+            Children = [spillClip],
+        };
+        stage.Attributes["data-slot"] = "arc-wallet-stack-stage";
+        stage.Attributes["aria-label"] = Label;
+        stage.Attributes["aria-description"] = labels.KeyboardHint;
+
+        // Header right: rolling counter + "All cards" pill button
+        string countBefore = labels.CountBefore(cards.Count);
+        string countAfter = labels.CountAfter(cards.Count);
+        string countText = countBefore + _countCurrent + countAfter;
+
+        var countSurface = new DrawingSurface(ctx =>
+        {
+            var currentTokens = ArcThemeManager.PeekTokens();
+            var lbl = EffectiveLabels;
+            WalletStackCardPainter.PaintHeaderCount(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                lbl.CountBefore(_activeCards.Count),
+                _countCurrent,
+                _countPrevious,
+                lbl.CountAfter(_activeCards.Count),
+                _countRollProgress,
+                _countDirection,
+                ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full,
+                currentTokens.TextMuted);
+        })
+        {
+            Ref = _countSurfaceRef,
+            Width = 104f,
+            Height = (float)WalletStackGeometry.HeaderHeight,
+            Class = "block h-full w-full pointer-events-none",
+        };
+        countSurface.Attributes["aria-hidden"] = "true";
+
+        double countScale = fullMotion ? 0.96 + 0.04 * _countShown : 1.0;
+        var countWrap = new Div
+        {
+            Ref = _countWrapRef,
+            Class = "pointer-events-none absolute right-0 top-0 flex items-center justify-end",
+            Style = FormattableString.Invariant(
+                $"width: 104px; height: {WalletStackGeometry.HeaderHeight:0}px; transform-origin: 100% 50%; transform: scale({countScale:0.####}); opacity: {_countShown:0.###}; visibility: {(_countShown > 0.001 || _open is null ? "visible" : "hidden")};"),
+            Children = [countSurface],
+        };
+        countWrap.Attributes["data-slot"] = "arc-wallet-stack-count";
+        countWrap.Attributes["data-text"] = countText;
+        countWrap.Attributes["aria-hidden"] = "true";
+
+        double btnScale = fullMotion ? 0.96 + 0.04 * _buttonShown : 1.0;
+        var allCardsBtn = new UIButton
+        {
+            Ref = _allCardsRef,
+            TabIndex = _open is not null ? 0 : -1,
+            Class = "inline-flex items-center rounded-full border border-border bg-surface text-sm font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2",
+            Style = FormattableString.Invariant(
+                $"position: absolute; right: 0; top: 0; height: {WalletStackGeometry.HeaderHeight:0}px; padding: 0 12px 0 10px; gap: 6px; white-space: nowrap; transform-origin: 100% 50%; transform: scale({btnScale:0.####}); opacity: {_buttonShown:0.###}; pointer-events: {(_open is not null ? "auto" : "none")}; visibility: {(_buttonShown > 0.001 || _open is not null ? "visible" : "hidden")};"),
+            OnClick = _ =>
+            {
+                int index = _raised;
+                CloseCard(velocity: 0.0, focus: false);
+                FocusCard(index);
+            },
             Children =
             [
-                art,
-                new Div
+                ArcSpecialParts.Glyph(ArcIcons.ChevronLeft, "size-4 shrink-0 pointer-events-none"),
+                new UIText(labels.AllCards) { Class = "text-sm font-medium leading-none text-foreground" },
+            ],
+        };
+        allCardsBtn.Attributes["type"] = "button";
+        allCardsBtn.Attributes["data-slot"] = "arc-wallet-stack-back";
+        allCardsBtn.Attributes["aria-label"] = labels.AllCards;
+
+        var header = new Div
+        {
+            Class = "flex w-full items-center justify-between gap-3",
+            Style = FormattableString.Invariant($"height: {WalletStackGeometry.HeaderHeight:0}px;"),
+            Children =
+            [
+                new UIText(Label)
                 {
-                    Class = "relative z-10 flex items-center justify-between",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col",
-                            Children =
-                            [
-                                new UIText(card.Issuer) { Class = "text-sm font-bold tracking-tight" },
-                                new UIText(card.Product) { Class = ArcSpecialParts.Cn("text-[11px]", fgSub) },
-                            ],
-                        },
-                        new Span(card.Material.ToString().ToUpperInvariant())
-                        {
-                            Class = "rounded-pill bg-black/15 px-2 py-0.5 text-[9px] font-bold tracking-widest",
-                        },
-                    ],
+                    Class = "min-w-0 flex-1 truncate font-medium text-foreground",
+                    Style = "font-size: 16px; letter-spacing: -0.03em; line-height: 1.2;",
                 },
                 new Div
                 {
-                    Class = "relative z-10 flex items-end justify-between",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col",
-                            Children =
-                            [
-                                new UIText("•••• " + card.LastFour) { Class = "font-mono text-xs font-semibold tracking-widest tabular-nums" },
-                                new UIText(card.Holder) { Class = ArcSpecialParts.Cn("text-[11px]", fgSub) },
-                            ],
-                        },
-                        new UIText(expanded ? "EXP " + card.Expires : card.Expires) { Class = "font-mono text-[11px] tabular-nums" },
-                    ],
+                    Class = "relative shrink-0",
+                    Style = FormattableString.Invariant($"width: 120px; height: {WalletStackGeometry.HeaderHeight:0}px;"),
+                    Children = [countWrap, allCardsBtn],
                 },
             ],
         };
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Class = "relative flex flex-col text-foreground select-none",
+            Style = FormattableString.Invariant($"width: {cardWidth:0.##}px;"),
+            Children = [header, stage],
+        };
+
+        var styled = ArcSpecialParts.Style(root, "arc-wallet-stack", null, Class, Rest);
+        styled.Attributes["role"] = "group";
+        styled.Attributes["aria-label"] = Label;
+        styled.Attributes["data-open"] = _open is not null ? "true" : "false";
+        styled.Attributes["data-fanned"] = _fan > 0.5 ? "true" : "false";
+        styled.Attributes["data-dragging"] = _dragMode != DragMode.None ? "true" : "false";
+        styled.Attributes["data-position"] = front.ToString(CultureInfo.InvariantCulture);
+        _ = isDark;
+        return styled;
+    }
+
+    private WalletStackLabels EffectiveLabels => Labels ?? s_defaultLabels;
+
+    private ArcMotionLevel ResolveMotionLevel(bool subscribe)
+    {
+        if (MotionLevel.HasValue)
+        {
+            return MotionLevel.Value;
+        }
+        return subscribe ? ArcThemeManager.Current.MotionLevel : ArcThemeManager.Peek().MotionLevel;
+    }
+
+    private void SyncCardsAndProps(IReadOnlyList<WalletStackCard> cards, ArcMotionLevel motion)
+    {
+        bool listChanged = !_initialized || _activeCards.Count != cards.Count;
+        if (!listChanged)
+        {
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (!string.Equals(_activeCards[i].Id, cards[i].Id, StringComparison.Ordinal))
+                {
+                    listChanged = true;
+                    break;
+                }
+            }
+        }
+
+        _activeCards = cards;
+
+        if (listChanged)
+        {
+            WalletStackCard? prevOpen = _open;
+            _slots.Clear();
+            for (int i = 0; i < cards.Count; i++)
+            {
+                _slots.Add(new CardSlotState());
+            }
+
+            int openIndex = -1;
+            if (SelectedCard is not null)
+            {
+                openIndex = FindCardIndex(SelectedCard);
+            }
+            else if (!string.IsNullOrEmpty(SelectedCardId))
+            {
+                openIndex = FindCardIndexById(SelectedCardId);
+            }
+            else if (prevOpen is not null)
+            {
+                openIndex = FindCardIndex(prevOpen);
+            }
+
+            _raised = openIndex;
+            _previousRaised = -1;
+            int initialFront = Math.Clamp(openIndex >= 0 ? openIndex : (Position ?? _front), 0, Math.Max(0, cards.Count - 1));
+            _front = initialFront;
+            _position = initialFront;
+            _positionTarget = initialFront;
+            _positionVel = 0.0;
+            _fan = 0.0;
+            _fanTarget = 0.0;
+            _fanVel = 0.0;
+            _hoveredIndex = -1;
+            _pressedIndex = -1;
+
+            if (openIndex >= 0)
+            {
+                _slots[openIndex].Raise = 1.0;
+                _slots[openIndex].RaiseTarget = 1.0;
+                _open = cards[openIndex];
+                _countShown = _countShownStart = _countShownTarget = 0.0;
+                _buttonShown = _buttonShownStart = _buttonShownTarget = 1.0;
+                SnapDetailToCard(_open);
+            }
+            else
+            {
+                _open = null;
+                _countShown = _countShownStart = _countShownTarget = 1.0;
+                _buttonShown = _buttonShownStart = _buttonShownTarget = 0.0;
+                ResetDetail();
+            }
+
+            _countValue = cards.Count == 0 ? 0 : FrontIndex + 1;
+            _countCurrent = _format.Integer(_countValue);
+            _countPrevious = null;
+            _countRollProgress = 1.0;
+            _countRollElapsed = CountRollSeconds;
+
+            _initialized = true;
+            _lastPositionProp = Position;
+            _lastSelectedCardProp = SelectedCard;
+            _lastSelectedIdProp = SelectedCardId;
+            _lastMotionLevel = motion;
+            return;
+        }
+
+        if (_lastMotionLevel != motion)
+        {
+            _lastMotionLevel = motion;
+            if (motion != ArcMotionLevel.Full)
+            {
+                SnapMotionForReduced(motion);
+            }
+        }
+
+        if (!IsFanEnabled && (_fanTarget > 0.0 || _fan > 0.0))
+        {
+            SetFan(0.0);
+        }
+
+        if (!IsTiltEnabled)
+        {
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                LeaveTilt(_slots[i]);
+            }
+        }
+
+        // Sync controlled Position prop when changed by parent
+        if (Position != _lastPositionProp)
+        {
+            _lastPositionProp = Position;
+            if (Position is { } p)
+            {
+                Navigate(p, velocity: 0.0, focus: false);
+            }
+        }
+
+        // Sync controlled SelectedCard / SelectedCardId when changed by parent
+        if (!ReferenceEquals(SelectedCard, _lastSelectedCardProp))
+        {
+            _lastSelectedCardProp = SelectedCard;
+            if (SelectedCard is { } sc)
+            {
+                int idx = FindCardIndex(sc);
+                if (idx >= 0) OpenCard(idx, 0.0);
+                else CloseCard(0.0, false);
+            }
+            else if (SelectedCardId is null)
+            {
+                CloseCard(0.0, false);
+            }
+        }
+        else if (!string.Equals(SelectedCardId, _lastSelectedIdProp, StringComparison.Ordinal))
+        {
+            _lastSelectedIdProp = SelectedCardId;
+            if (!string.IsNullOrEmpty(SelectedCardId))
+            {
+                int idx = FindCardIndexById(SelectedCardId);
+                if (idx >= 0) OpenCard(idx, 0.0);
+                else CloseCard(0.0, false);
+            }
+            else if (SelectedCard is null)
+            {
+                CloseCard(0.0, false);
+            }
+        }
+    }
+
+    private int FindCardIndex(WalletStackCard card)
+    {
+        for (int i = 0; i < _activeCards.Count; i++)
+        {
+            if (ReferenceEquals(_activeCards[i], card) ||
+                (card.Id.Length > 0 && string.Equals(_activeCards[i].Id, card.Id, StringComparison.Ordinal)))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int FindCardIndexById(string id)
+    {
+        for (int i = 0; i < _activeCards.Count; i++)
+        {
+            if (string.Equals(_activeCards[i].Id, id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void SnapMotionForReduced(ArcMotionLevel motion)
+    {
+        _position = _positionTarget;
+        _positionVel = 0.0;
+        _fan = _fanTarget;
+        _fanVel = 0.0;
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            var s = _slots[i];
+            s.Lift = s.LiftTarget;
+            s.LiftVel = 0.0;
+            s.Raise = s.RaiseTarget;
+            s.RaiseVel = 0.0;
+            s.TiltX = s.TiltTargetX = 0.0;
+            s.TiltVx = 0.0;
+            s.TiltY = s.TiltTargetY = 0.0;
+            s.TiltVy = 0.0;
+            s.Light = s.LightTarget = WalletStackLayout.RestLight;
+            s.LightVel = 0.0;
+            s.Press = s.PressTarget;
+            s.PressElapsed = PressSeconds;
+        }
+        _detailBalance = _detailBalanceTarget;
+        _detailBalanceVel = 0.0;
+        for (int i = 0; i < WalletStackDetailPainter.MaxRows; i++)
+        {
+            _rowOffset[i] = 0.0;
+            _rowOffsetVel[i] = 0.0;
+            if (motion == ArcMotionLevel.Off)
+            {
+                _rowOpacity[i] = _detailCard is not null ? 1.0 : 0.0;
+                _rowOpacityElapsed[i] = RowFadeSeconds;
+            }
+        }
+        if (motion == ArcMotionLevel.Off)
+        {
+            _countShown = _countShownTarget;
+            _buttonShown = _buttonShownTarget;
+            _countRollProgress = 1.0;
+            _countPrevious = null;
+            _detailBodyOpacity = _detailBodyTarget;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Public / Internal Navigation & Selection
+    // -------------------------------------------------------------------------
+
+    private void Step(int delta, bool focus)
+    {
+        if (_activeCards.Count == 0)
+        {
+            return;
+        }
+        int from = _open is not null ? _raised : _front;
+        Navigate(from + delta, velocity: 0.0, focus: focus);
+    }
+
+    private void Navigate(int index, double velocity, bool focus)
+    {
+        if (_activeCards.Count == 0)
+        {
+            return;
+        }
+        index = Math.Clamp(index, 0, _activeCards.Count - 1);
+        if (_open is not null)
+        {
+            if (index != _raised)
+            {
+                OpenCard(index, velocity: 0.0);
+            }
+        }
+        else
+        {
+            SettlePosition(index, velocity);
+        }
+        if (focus)
+        {
+            FocusCard(index);
+        }
+    }
+
+    private void SettlePosition(int index, double velocity)
+    {
+        bool full = ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full;
+        bool alreadyHeadingThere = Math.Abs(_positionTarget - index) < 1e-6;
+        _positionTarget = index;
+        if (!full || Root?.Clock is null)
+        {
+            _position = index;
+            _positionVel = 0.0;
+        }
+        else if (!alreadyHeadingThere || Math.Abs(velocity) > 1e-6)
+        {
+            _positionVel = velocity;
+        }
+
+        if (_front != index)
+        {
+            SetPosition(index);
+        }
+
+        ApplyAllToDom();
+        EnsureAnim();
+    }
+
+    private void SetPosition(int index)
+    {
+        int old = _front;
+        _front = index;
+        UpdateCount(animate: true);
+        UpdateTabStopsAndAttrs();
+        if (old != index)
+        {
+            OnPositionChanged?.Invoke(old, index, _activeCards[index]);
+        }
+    }
+
+    private void ActivateCard(int index, bool keyboard)
+    {
+        if (_open is not null && index == _raised)
+        {
+            CloseCard(velocity: 0.0, focus: keyboard);
+        }
+        else
+        {
+            OpenCard(index, velocity: 0.0);
+        }
+    }
+
+    private void OpenCard(int index, double velocity)
+    {
+        if (index < 0 || index >= _activeCards.Count || index >= _slots.Count)
+        {
+            return;
+        }
+        var old = _open;
+        var card = _activeCards[index];
+        if (ReferenceEquals(old, card) && _raised == index)
+        {
+            return;
+        }
+
+        bool full = ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full;
+        bool hasClock = Root?.Clock is not null;
+
+        if (old is not null && _raised >= 0 && _raised < _slots.Count)
+        {
+            _previousRaised = _raised;
+            _slots[_raised].RaiseTarget = 0.0;
+            if (!full || !hasClock)
+            {
+                _slots[_raised].Raise = 0.0;
+                _slots[_raised].RaiseVel = 0.0;
+            }
+        }
+        else
+        {
+            _previousRaised = -1;
+        }
+
+        _raised = index;
+        _slots[index].RaiseTarget = 1.0;
+        if (!full || !hasClock)
+        {
+            _slots[index].Raise = 1.0;
+            _slots[index].RaiseVel = 0.0;
+        }
+        else
+        {
+            _slots[index].RaiseVel = velocity;
+        }
+
+        SetFan(0.0);
+        ClearHover();
+
+        _positionTarget = index;
+        if (!full || !hasClock)
+        {
+            _position = index;
+            _positionVel = 0.0;
+        }
+
+        _open = card;
+        if (_front != index)
+        {
+            SetPosition(index);
+        }
+        else
+        {
+            UpdateTabStopsAndAttrs();
+        }
+
+        UpdateHeader(animate: old is null);
+        ShowDetail(card, previousCard: old);
+        OnSelectedCardChanged?.Invoke(card);
+        OnCardSelectionChanged?.Invoke(old, card);
+        ApplyAllToDom();
+        EnsureAnim();
+    }
+
+    private void CloseCard(double velocity, bool focus)
+    {
+        var old = _open;
+        if (old is null || _raised < 0 || _raised >= _slots.Count)
+        {
+            return;
+        }
+        int index = _raised;
+        bool full = ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full;
+        bool hasClock = Root?.Clock is not null;
+
+        _previousRaised = -1;
+        _slots[index].RaiseTarget = 0.0;
+        if (!full || !hasClock)
+        {
+            _slots[index].Raise = 0.0;
+            _slots[index].RaiseVel = 0.0;
+        }
+        else
+        {
+            _slots[index].RaiseVel = velocity;
+        }
+
+        _open = null;
+        ResetDetail();
+        if (_pointerInside && _hoverIsMouse)
+        {
+            SetFan(1.0);
+        }
+        UpdateCount(animate: false);
+        UpdateTabStopsAndAttrs();
+        UpdateHeader(animate: true);
+        OnSelectedCardChanged?.Invoke(null);
+        OnCardSelectionChanged?.Invoke(old, null);
+        if (focus)
+        {
+            FocusCard(index);
+        }
+        ApplyAllToDom();
+        EnsureAnim();
+    }
+
+    private void FocusCard(int index)
+    {
+        if (index >= 0 && index < _slots.Count)
+        {
+            _slots[index].ViewRef.Current?.Focus();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Header Count Roll & All-Cards Pill Cross-Fade
+    // -------------------------------------------------------------------------
+
+    private void UpdateCount(bool animate)
+    {
+        int total = _activeCards.Count;
+        int nextVal = total == 0 ? 0 : FrontIndex + 1;
+        string nextText = _format.Integer(nextVal);
+        bool changed = !string.Equals(nextText, _countCurrent, StringComparison.Ordinal);
+        var motion = ResolveMotionLevel(subscribe: false);
+
+        if (changed && animate && _countCurrent.Length > 0 && motion != ArcMotionLevel.Off && Root?.Clock is not null)
+        {
+            _countDirection = nextVal >= _countValue ? 1 : -1;
+            _countPrevious = _countCurrent;
+            _countRollElapsed = 0.0;
+            _countRollProgress = 0.0;
+        }
+        else if (!animate || motion == ArcMotionLevel.Off || Root?.Clock is null)
+        {
+            _countPrevious = null;
+            _countRollElapsed = CountRollSeconds;
+            _countRollProgress = 1.0;
+        }
+
+        _countValue = nextVal;
+        _countCurrent = nextText;
+
+        if (_countWrapRef.Current is { } wrap)
+        {
+            var lbl = EffectiveLabels;
+            wrap.SetAttributeOverride("data-text", lbl.CountBefore(total) + _countCurrent + lbl.CountAfter(total));
+        }
+        InvalidateCount();
+    }
+
+    private void UpdateHeader(bool animate)
+    {
+        bool open = _open is not null;
+        var motion = ResolveMotionLevel(subscribe: false);
+        double countTarget = open ? 0.0 : 1.0;
+        double btnTarget = open ? 1.0 : 0.0;
+
+        if (!animate || motion == ArcMotionLevel.Off || Root?.Clock is null)
+        {
+            _countShown = _countShownStart = _countShownTarget = countTarget;
+            _countShownElapsed = _countShownDuration = HeaderEnterSeconds;
+            _countShownDelay = 0.0;
+            _buttonShown = _buttonShownStart = _buttonShownTarget = btnTarget;
+            _buttonShownElapsed = _buttonShownDuration = HeaderEnterSeconds;
+            _buttonShownDelay = 0.0;
+        }
+        else
+        {
+            _countShownStart = _countShown;
+            _countShownTarget = countTarget;
+            _countShownElapsed = 0.0;
+            _countShownDuration = open ? HeaderExitSeconds : HeaderEnterSeconds;
+            _countShownDelay = open ? 0.0 : HeaderEnterDelaySeconds;
+
+            _buttonShownStart = _buttonShown;
+            _buttonShownTarget = btnTarget;
+            _buttonShownElapsed = 0.0;
+            _buttonShownDuration = open ? HeaderEnterSeconds : HeaderExitSeconds;
+            _buttonShownDelay = open ? HeaderEnterDelaySeconds : 0.0;
+        }
+        ApplyHeaderPresence();
+    }
+
+    // -------------------------------------------------------------------------
+    // Activity Detail Transitions (Body Fade, Balance Count-Up, Row Stagger)
+    // -------------------------------------------------------------------------
+
+    private void ShowDetail(WalletStackCard card, WalletStackCard? previousCard)
+    {
+        var motion = ResolveMotionLevel(subscribe: false);
+        if (motion == ArcMotionLevel.Off || Root?.Clock is null)
+        {
+            SnapDetailToCard(card);
+            return;
+        }
+
+        if (previousCard is not null && !ReferenceEquals(previousCard, card) && _detailCard is not null)
+        {
+            // Switching open cards: fade old body out over 180ms first, then reveal new card.
+            _pendingDetailCard = card;
+            _detailBodyExiting = true;
+            _detailBodyStart = _detailBodyOpacity;
+            _detailBodyTarget = 0.0;
+            _detailBodyElapsed = 0.0;
+            _detailBodyDuration = DetailExitSeconds;
+            return;
+        }
+
+        BeginDetailEnter(card, fromBalance: 0.0);
+    }
+
+    private void BeginDetailEnter(WalletStackCard card, double fromBalance)
+    {
+        var motion = ResolveMotionLevel(subscribe: false);
+        bool full = motion == ArcMotionLevel.Full;
+        _detailCard = card;
+        _pendingDetailCard = null;
+        _detailBodyExiting = false;
+
+        _detailBodyStart = 0.0;
+        _detailBodyOpacity = 0.0;
+        _detailBodyTarget = 1.0;
+        _detailBodyElapsed = 0.0;
+        _detailBodyDuration = DetailEnterSeconds;
+
+        _detailBalanceTarget = (double)card.Balance;
+        if (full && Root?.Clock is not null)
+        {
+            _detailBalance = fromBalance;
+            _detailBalanceVel = 0.0;
+        }
+        else
+        {
+            _detailBalance = _detailBalanceTarget;
+            _detailBalanceVel = 0.0;
+        }
+
+        for (int i = 0; i < WalletStackDetailPainter.MaxRows; i++)
+        {
+            _rowDelay[i] = (80.0 + 56.0 * i) / 1000.0;
+            _rowOpacity[i] = 0.0;
+            _rowOpacityElapsed[i] = 0.0;
+            _rowOffset[i] = full ? 10.0 : 0.0;
+            _rowOffsetVel[i] = 0.0;
+        }
+
+        SyncDetailAttributes(card);
+        InvalidateDetail();
+    }
+
+    private void SnapDetailToCard(WalletStackCard card)
+    {
+        _detailCard = card;
+        _pendingDetailCard = null;
+        _detailBodyExiting = false;
+        _detailBodyOpacity = _detailBodyStart = _detailBodyTarget = 1.0;
+        _detailBodyElapsed = _detailBodyDuration = DetailEnterSeconds;
+        _detailBalance = _detailBalanceTarget = (double)card.Balance;
+        _detailBalanceVel = 0.0;
+        for (int i = 0; i < WalletStackDetailPainter.MaxRows; i++)
+        {
+            _rowDelay[i] = 0.0;
+            _rowOpacity[i] = 1.0;
+            _rowOpacityElapsed[i] = RowFadeSeconds;
+            _rowOffset[i] = 0.0;
+            _rowOffsetVel[i] = 0.0;
+        }
+        SyncDetailAttributes(card);
+        InvalidateDetail();
+    }
+
+    private void ResetDetail()
+    {
+        _pendingDetailCard = null;
+        _detailBodyExiting = false;
+        // Keep _detailCard visible while the open spring closes (it fades out via WalletStackLayout.Detail(open)).
+    }
+
+    private void SyncDetailAttributes(WalletStackCard card)
+    {
+        if (_detailWrapRef.Current is { } el)
+        {
+            el.SetAttributeOverride("data-card-id", card.Id);
+            el.SetAttributeOverride("data-balance", _format.Money(card.Balance));
+            el.SetAttributeOverride("aria-label", EffectiveLabels.ActivityName(card));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Pointer, Hover, Tilt, Vertical Drag & Keyboard Input
+    // -------------------------------------------------------------------------
+
+    private void HandleStagePointerEnter(PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Mouse)
+        {
+            return;
+        }
+        _pointerInside = true;
+        _hoverIsMouse = true;
+        if (_dragMode == DragMode.None && _open is null)
+        {
+            SetFan(1.0);
+        }
+    }
+
+    private void HandleStagePointerMove(PointerEvent e)
+    {
+        if (_activePointerId >= 0 && e.PointerId == _activePointerId)
+        {
+            HandleActivePointerMove(e);
+            return;
+        }
+        if (e.PointerType != PointerType.Mouse || _dragMode != DragMode.None)
+        {
+            return;
+        }
+        _hoverIsMouse = true;
+        if (!_pointerInside)
+        {
+            _pointerInside = true;
+            if (_open is null)
+            {
+                SetFan(1.0);
+            }
+        }
+    }
+
+    private void HandleStagePointerLeave(PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Mouse)
+        {
+            return;
+        }
+        _pointerInside = false;
+        if (_dragMode != DragMode.None)
+        {
+            return;
+        }
+        SetFan(0.0);
+        ClearHover();
+    }
+
+    private void HandleCardPointerEnter(int index, PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Mouse || _dragMode != DragMode.None)
+        {
+            return;
+        }
+        _pointerInside = true;
+        _hoverIsMouse = true;
+        if (_open is null)
+        {
+            SetFan(1.0);
+        }
+        SetHovered(index);
+        UpdateTiltForCard(index, e.Position);
+    }
+
+    private void HandleCardPointerMove(int index, PointerEvent e)
+    {
+        if (_activePointerId >= 0 && e.PointerId == _activePointerId)
+        {
+            HandleActivePointerMove(e);
+            return;
+        }
+        if (e.PointerType != PointerType.Mouse || _dragMode != DragMode.None)
+        {
+            return;
+        }
+        _hoverIsMouse = true;
+        if (!_pointerInside)
+        {
+            _pointerInside = true;
+            if (_open is null)
+            {
+                SetFan(1.0);
+            }
+        }
+        SetHovered(index);
+        UpdateTiltForCard(index, e.Position);
+    }
+
+    private void HandleCardPointerLeave(int index, PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Mouse || _dragMode != DragMode.None)
+        {
+            return;
+        }
+        if (index >= 0 && index < _slots.Count)
+        {
+            LeaveTilt(_slots[index]);
+        }
+        if (_hoveredIndex == index)
+        {
+            SetHovered(-1);
+        }
+    }
+
+    private void HandleCardPointerDown(int index, PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Mouse && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+        if (index < 0 || index >= _slots.Count)
+        {
+            return;
+        }
+
+        _activePointerId = e.PointerId;
+        _pressedIndex = index;
+        _pressOrigin = e.Position;
+        _dragMode = DragMode.None;
+        _dragRejectedCrossAxis = false;
+        _velCount = 0;
+        _velHead = 0;
+        RecordVelocitySample(e.Position.Y);
+
+        _stageRef.Current?.SetPointerCapture(e.PointerId);
+        SetPress(_slots[index], down: true);
+    }
+
+    private void HandleActivePointerMove(PointerEvent e)
+    {
+        double dx = e.Position.X - _pressOrigin.X;
+        double dy = e.Position.Y - _pressOrigin.Y;
+        RecordVelocitySample(e.Position.Y);
+
+        if (_dragMode == DragMode.None)
+        {
+            if (_dragRejectedCrossAxis)
+            {
+                return;
+            }
+            if (Math.Abs(dx) >= WalletStackGesture.Threshold && Math.Abs(dx) > Math.Abs(dy))
+            {
+                _dragRejectedCrossAxis = true;
+                return;
+            }
+            if (Math.Abs(dy) >= WalletStackGesture.Threshold)
+            {
+                BeginDrag(dy);
+            }
+            return;
+        }
+
+        double offset = dy - _dragZero;
+        if (_dragMode == DragMode.Stack)
+        {
+            _position = WalletStackGesture.DragPosition(_dragStart, offset, _dragDistance, _activeCards.Count);
+            _positionTarget = _position;
+            _positionVel = 0.0;
+        }
+        else if (_dragMode == DragMode.Open && _raised >= 0 && _raised < _slots.Count)
+        {
+            double nextRaise = WalletStackGesture.OpenAmount(_dragStart, offset, _dragDistance, _geometry.CardWidth);
+            _slots[_raised].Raise = nextRaise;
+            _slots[_raised].RaiseTarget = nextRaise;
+            _slots[_raised].RaiseVel = 0.0;
+        }
+
+        ApplyAllToDom();
+    }
+
+    private void BeginDrag(double dy)
+    {
+        if (_activeCards.Count == 0)
+        {
+            return;
+        }
+
+        if (_open is not null)
+        {
+            // Only the open card can be pulled; drags on tucked cards remain clicks.
+            if (_pressedIndex != _raised || _raised < 0 || _raised >= _slots.Count)
+            {
+                _dragRejectedCrossAxis = true;
+                return;
+            }
+            _dragMode = DragMode.Open;
+            _dragStart = _slots[_raised].Raise;
+            _dragDistance = WalletStackLayout.OpenDistance(_geometry, _activeCards.Count);
+        }
+        else
+        {
+            _dragMode = DragMode.Stack;
+            _dragStart = _position;
+            _dragStartIndex = Math.Clamp((int)Math.Round(_dragStart), 0, _activeCards.Count - 1);
+            _dragDistance = WalletStackLayout.CardDistance(_geometry, _activeCards.Count, _fan);
+            // Freeze fan during drag.
+            _fanTarget = _fan;
+            _fanVel = 0.0;
+        }
+
+        _dragZero = dy;
+        if (_pressedIndex >= 0 && _pressedIndex < _slots.Count)
+        {
+            SetPress(_slots[_pressedIndex], down: false);
+        }
+        _rootRef.Current?.SetAttributeOverride("data-dragging", "true");
+    }
+
+    private void HandlePointerUp(PointerEvent e)
+    {
+        if (_activePointerId < 0 || e.PointerId != _activePointerId)
+        {
+            return;
+        }
+        _activePointerId = -1;
+        _stageRef.Current?.ReleasePointerCapture(e.PointerId);
+
+        int pressed = _pressedIndex;
+        _pressedIndex = -1;
+        if (pressed >= 0 && pressed < _slots.Count)
+        {
+            SetPress(_slots[pressed], down: false);
+        }
+
+        if (_dragMode != DragMode.None)
+        {
+            double velocityY = EstimateVelocityY();
+            EndDrag(velocityY);
+            return;
+        }
+
+        // Press that never crossed drag threshold -> tap/click to open, switch, or close.
+        if (pressed >= 0 && pressed < _activeCards.Count)
+        {
+            FocusCard(pressed);
+            ActivateCard(pressed, keyboard: false);
+        }
+    }
+
+    private void HandlePointerCancel(PointerEvent e)
+    {
+        if (_activePointerId < 0 || e.PointerId != _activePointerId)
+        {
+            return;
+        }
+        _activePointerId = -1;
+        _stageRef.Current?.ReleasePointerCapture(e.PointerId);
+
+        int pressed = _pressedIndex;
+        _pressedIndex = -1;
+        if (pressed >= 0 && pressed < _slots.Count)
+        {
+            SetPress(_slots[pressed], down: false);
+        }
+        if (_dragMode != DragMode.None)
+        {
+            EndDrag(0.0);
+        }
+    }
+
+    private void EndDrag(double velocityY)
+    {
+        var mode = _dragMode;
+        _dragMode = DragMode.None;
+        _rootRef.Current?.SetAttributeOverride("data-dragging", "false");
+
+        if (mode == DragMode.Stack)
+        {
+            int target = WalletStackGesture.ReleaseTarget(_position, velocityY, _dragDistance, _dragStartIndex, _activeCards.Count);
+            SettlePosition(target, _dragDistance > 0.0 ? velocityY / _dragDistance : 0.0);
+        }
+        else if (mode == DragMode.Open && _raised >= 0 && _raised < _slots.Count)
+        {
+            double rate = _dragDistance > 0.0 ? -velocityY / _dragDistance : 0.0;
+            if (WalletStackGesture.ReleaseCloses(_slots[_raised].Raise, velocityY, _dragDistance))
+            {
+                CloseCard(rate, focus: false);
+            }
+            else
+            {
+                _slots[_raised].RaiseTarget = 1.0;
+                _slots[_raised].RaiseVel = rate;
+                EnsureAnim();
+            }
+        }
+
+        if (!_pointerInside)
+        {
+            SetFan(0.0);
+            ClearHover();
+        }
+        else if (_hoverIsMouse && _open is null)
+        {
+            SetFan(1.0);
+        }
+    }
+
+    private void RecordVelocitySample(double y)
+    {
+        double now = (Root?.Clock?.Now ?? TimeSpan.Zero).TotalSeconds;
+        _velSamples[_velHead] = (y, now);
+        _velHead = (_velHead + 1) % _velSamples.Length;
+        if (_velCount < _velSamples.Length)
+        {
+            _velCount++;
+        }
+    }
+
+    private double EstimateVelocityY()
+    {
+        if (_velCount < 2)
+        {
+            return 0.0;
+        }
+        int latestIdx = (_velHead - 1 + _velSamples.Length) % _velSamples.Length;
+        var latest = _velSamples[latestIdx];
+        // Pick the oldest sample within 120ms for smooth release velocity.
+        var oldest = latest;
+        for (int k = 1; k < _velCount; k++)
+        {
+            int idx = (_velHead - 1 - k + _velSamples.Length * 2) % _velSamples.Length;
+            var s = _velSamples[idx];
+            if (latest.TimeSec - s.TimeSec <= 0.14)
+            {
+                oldest = s;
+            }
+        }
+        double dt = latest.TimeSec - oldest.TimeSec;
+        return dt > 0.002 ? (latest.Y - oldest.Y) / dt : 0.0;
+    }
+
+    private void HandleCardFocus(int index)
+    {
+        if (index >= 0 && index < _slots.Count)
+        {
+            _slots[index].FocusVisible = true;
+            InvalidateCardFace(index);
+        }
+    }
+
+    private void HandleCardBlur(int index)
+    {
+        if (index >= 0 && index < _slots.Count)
+        {
+            _slots[index].FocusVisible = false;
+            InvalidateCardFace(index);
+        }
+    }
+
+    private void HandleKeyDown(KeyEvent e)
+    {
+        if (e.DefaultPrevented || _activeCards.Count == 0)
+        {
+            return;
+        }
+        switch (e.PhysicalKey)
+        {
+            case PhysicalKey.ArrowDown:
+            case PhysicalKey.ArrowRight:
+                Step(1, focus: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.ArrowUp:
+            case PhysicalKey.ArrowLeft:
+                Step(-1, focus: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Home:
+                Navigate(0, velocity: 0.0, focus: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.End:
+                Navigate(_activeCards.Count - 1, velocity: 0.0, focus: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Enter:
+            case PhysicalKey.Space:
+                if (_open is not null)
+                {
+                    CloseCard(velocity: 0.0, focus: true);
+                }
+                else
+                {
+                    int front = FrontIndex;
+                    OpenCard(front, velocity: 0.0);
+                    FocusCard(front);
+                }
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Escape:
+                if (_open is not null)
+                {
+                    CloseCard(velocity: 0.0, focus: true);
+                    e.PreventDefault();
+                }
+                break;
+        }
+    }
+
+    private void SetFan(double target)
+    {
+        if (!IsFanEnabled)
+        {
+            target = 0.0;
+        }
+        _fanTarget = target;
+        if (ResolveMotionLevel(subscribe: false) != ArcMotionLevel.Full || Root?.Clock is null)
+        {
+            _fan = target;
+            _fanVel = 0.0;
+            ApplyAllToDom();
+            return;
+        }
+        EnsureAnim();
+    }
+
+    private void SetHovered(int index)
+    {
+        if (_hoveredIndex == index)
+        {
+            return;
+        }
+        if (_hoveredIndex >= 0 && _hoveredIndex < _slots.Count)
+        {
+            LeaveTilt(_slots[_hoveredIndex]);
+        }
+        _hoveredIndex = index;
+        bool full = ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full && Root?.Clock is not null;
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            double target = _open is null && index == i ? 1.0 : 0.0;
+            _slots[i].LiftTarget = target;
+            if (!full)
+            {
+                _slots[i].Lift = target;
+                _slots[i].LiftVel = 0.0;
+            }
+        }
+        if (!full)
+        {
+            ApplyAllToDom();
+        }
+        else
+        {
+            EnsureAnim();
+        }
+    }
+
+    private void ClearHover()
+    {
+        SetHovered(-1);
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            LeaveTilt(_slots[i]);
+        }
+    }
+
+    private void UpdateTiltForCard(int index, Point pointerPos)
+    {
+        if (!IsTiltEnabled || index < 0 || index >= _slots.Count)
+        {
+            return;
+        }
+        if (ResolveMotionLevel(subscribe: false) != ArcMotionLevel.Full)
+        {
+            return;
+        }
+        var slotEl = _slots[index].SlotRef.Current;
+        if (slotEl is null)
+        {
+            return;
+        }
+        var rect = slotEl.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f)
+        {
+            rect = slotEl.GetBoundingClientRect();
+        }
+        if (rect.Width <= 0f || rect.Height <= 0f)
+        {
+            return;
+        }
+        double nx = Math.Clamp((pointerPos.X - rect.Left) / rect.Width * 2.0 - 1.0, -1.0, 1.0);
+        double ny = Math.Clamp((pointerPos.Y - rect.Top) / rect.Height * 2.0 - 1.0, -1.0, 1.0);
+        var s = _slots[index];
+        s.TiltTargetX = nx;
+        s.TiltTargetY = ny;
+        s.LightTarget = 1.0;
+        EnsureAnim();
+    }
+
+    private void LeaveTilt(CardSlotState slot)
+    {
+        slot.TiltTargetX = 0.0;
+        slot.TiltTargetY = 0.0;
+        slot.LightTarget = WalletStackLayout.RestLight;
+        if (ResolveMotionLevel(subscribe: false) != ArcMotionLevel.Full || Root?.Clock is null)
+        {
+            slot.TiltX = slot.TiltY = 0.0;
+            slot.TiltVx = slot.TiltVy = 0.0;
+            slot.Light = WalletStackLayout.RestLight;
+            slot.LightVel = 0.0;
+            ApplyCardTransform(slot);
+            return;
+        }
+        EnsureAnim();
+    }
+
+    private void SetPress(CardSlotState slot, bool down)
+    {
+        double target = down ? 0.985 : 1.0;
+        slot.PressTarget = target;
+        if (ResolveMotionLevel(subscribe: false) != ArcMotionLevel.Full || Root?.Clock is null)
+        {
+            slot.Press = target;
+            slot.PressStart = target;
+            slot.PressElapsed = PressSeconds;
+            ApplyCardTransform(slot);
+            return;
+        }
+        slot.PressStart = slot.Press;
+        slot.PressElapsed = 0.0;
+        EnsureAnim();
+    }
+
+    // -------------------------------------------------------------------------
+    // Single 60fps Imperative Animation Loop (ZERO State<T> Mutations!)
+    // -------------------------------------------------------------------------
+
+    private void EnsureAnim()
+    {
+        if (Root?.Clock is null)
+        {
+            return;
+        }
+        if (_animTimer is not null)
+        {
+            return;
+        }
+        ScheduleTick();
+    }
+
+    private void ScheduleTick()
+    {
+        _animTimer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(16), StepFrame);
+    }
+
+    private void StepFrame()
+    {
+        _animTimer = null;
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        const double dt = 1.0 / 60.0;
+        var motion = ResolveMotionLevel(subscribe: false);
+        bool full = motion == ArcMotionLevel.Full;
+        bool active = false;
+        bool layoutDirty = false;
+        bool countDirty = false;
+        bool headerDirty = false;
+        bool detailDirty = false;
+
+        // 1. Stack position & fan springs
+        if (_dragMode != DragMode.Stack)
+        {
+            if (full)
+            {
+                if (StepScalar(ref _position, ref _positionVel, _positionTarget, dt))
+                {
+                    active = true;
+                    layoutDirty = true;
+                }
+                if (StepScalar(ref _fan, ref _fanVel, _fanTarget, dt))
+                {
+                    active = true;
+                    layoutDirty = true;
+                }
+            }
+            else
+            {
+                if (_position != _positionTarget) { _position = _positionTarget; _positionVel = 0.0; layoutDirty = true; }
+                if (_fan != _fanTarget) { _fan = _fanTarget; _fanVel = 0.0; layoutDirty = true; }
+            }
+        }
+
+        // 2. Per-card springs (lift, raise, tilt, light, press)
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            var s = _slots[i];
+            if (full)
+            {
+                if (StepScalar(ref s.Lift, ref s.LiftVel, s.LiftTarget, dt))
+                {
+                    active = true;
+                    layoutDirty = true;
+                }
+                if (!(_dragMode == DragMode.Open && i == _raised))
+                {
+                    if (StepScalar(ref s.Raise, ref s.RaiseVel, s.RaiseTarget, dt))
+                    {
+                        active = true;
+                        layoutDirty = true;
+                    }
+                }
+
+                bool tiltMoved = false;
+                if (StepScalar(ref s.TiltX, ref s.TiltVx, s.TiltTargetX, dt)) { active = true; tiltMoved = true; }
+                if (StepScalar(ref s.TiltY, ref s.TiltVy, s.TiltTargetY, dt)) { active = true; tiltMoved = true; }
+                if (StepScalar(ref s.Light, ref s.LightVel, s.LightTarget, dt)) { active = true; tiltMoved = true; }
+
+                bool pressMoved = false;
+                if (s.PressElapsed < PressSeconds)
+                {
+                    s.PressElapsed = Math.Min(PressSeconds, s.PressElapsed + dt);
+                    double p = WalletStackDetailPainter.CubicBezier(0.2, 0.0, 0.0, 1.0, s.PressElapsed / PressSeconds);
+                    s.Press = s.PressStart + (s.PressTarget - s.PressStart) * p;
+                    pressMoved = true;
+                    if (s.PressElapsed < PressSeconds) active = true;
+                }
+
+                if (tiltMoved || pressMoved)
+                {
+                    ApplyCardTransform(s);
+                    if (tiltMoved)
+                    {
+                        InvalidateCardFace(i);
+                    }
+                }
+            }
+            else
+            {
+                if (s.Lift != s.LiftTarget) { s.Lift = s.LiftTarget; s.LiftVel = 0.0; layoutDirty = true; }
+                if (!(_dragMode == DragMode.Open && i == _raised) && s.Raise != s.RaiseTarget)
+                {
+                    s.Raise = s.RaiseTarget;
+                    s.RaiseVel = 0.0;
+                    layoutDirty = true;
+                }
+            }
+        }
+
+        // 3. Header count / All-cards pill cross-fade (fades remain under Reduced motion!)
+        if (motion != ArcMotionLevel.Off)
+        {
+            if (StepTween(ref _countShown, _countShownStart, _countShownTarget, ref _countShownElapsed, _countShownDuration, ref _countShownDelay, dt, 0.0, 0.0, 0.58, 1.0))
+            {
+                active = true;
+                headerDirty = true;
+            }
+            if (StepTween(ref _buttonShown, _buttonShownStart, _buttonShownTarget, ref _buttonShownElapsed, _buttonShownDuration, ref _buttonShownDelay, dt, 0.0, 0.0, 0.58, 1.0))
+            {
+                active = true;
+                headerDirty = true;
+            }
+        }
+
+        // 4. Rolling header count (700ms on Smooth curve)
+        if (_countRollElapsed < CountRollSeconds)
+        {
+            _countRollElapsed = Math.Min(CountRollSeconds, _countRollElapsed + dt);
+            double norm = _countRollElapsed / CountRollSeconds;
+            _countRollProgress = norm >= 1.0 ? 1.0 : s_smoothCurve.Evaluate(norm);
+            countDirty = true;
+            if (_countRollElapsed < CountRollSeconds)
+            {
+                active = true;
+            }
+            else
+            {
+                _countPrevious = null;
+            }
+        }
+
+        // 5. Activity detail panel (body fade, balance count-up, staggered row fade/rise)
+        if (motion != ArcMotionLevel.Off && (_detailCard is not null || _pendingDetailCard is not null))
+        {
+            if (_detailBodyElapsed < _detailBodyDuration)
+            {
+                _detailBodyElapsed = Math.Min(_detailBodyDuration, _detailBodyElapsed + dt);
+                double u = _detailBodyDuration > 0.0 ? _detailBodyElapsed / _detailBodyDuration : 1.0;
+                double eased = _detailBodyExiting
+                    ? WalletStackDetailPainter.CubicBezier(0.0, 0.0, 0.58, 1.0, u)
+                    : WalletStackDetailPainter.CubicBezier(0.25, 0.1, 0.35, 1.0, u);
+                _detailBodyOpacity = _detailBodyStart + (_detailBodyTarget - _detailBodyStart) * eased;
+                detailDirty = true;
+                if (_detailBodyElapsed < _detailBodyDuration)
+                {
+                    active = true;
+                }
+                else if (_detailBodyExiting && _pendingDetailCard is { } nextCard)
+                {
+                    double fromBal = _detailCard is { } prevCard ? (double)prevCard.Balance : 0.0;
+                    BeginDetailEnter(nextCard, fromBal);
+                    active = true;
+                }
+            }
+
+            if (full && !_detailBodyExiting && _detailCard is not null)
+            {
+                if (StepScalar(ref _detailBalance, ref _detailBalanceVel, _detailBalanceTarget, dt, posEps: 0.005, velEps: 0.05))
+                {
+                    active = true;
+                    detailDirty = true;
+                }
+            }
+
+            if (!_detailBodyExiting && _detailCard is not null)
+            {
+                int rowCount = Math.Min(WalletStackDetailPainter.MaxRows, _detailCard.Transactions.Count);
+                for (int i = 0; i < rowCount; i++)
+                {
+                    if (_rowDelay[i] > 0.0)
+                    {
+                        _rowDelay[i] = Math.Max(0.0, _rowDelay[i] - dt);
+                        active = true;
+                        continue;
+                    }
+                    if (_rowOpacityElapsed[i] < RowFadeSeconds)
+                    {
+                        _rowOpacityElapsed[i] = Math.Min(RowFadeSeconds, _rowOpacityElapsed[i] + dt);
+                        double norm = _rowOpacityElapsed[i] / RowFadeSeconds;
+                        _rowOpacity[i] = norm >= 1.0 ? 1.0 : Math.Clamp(s_smoothCurve.Evaluate(norm), 0.0, 1.0);
+                        detailDirty = true;
+                        if (_rowOpacityElapsed[i] < RowFadeSeconds) active = true;
+                    }
+                    if (full && StepScalar(ref _rowOffset[i], ref _rowOffsetVel[i], 0.0, dt))
+                    {
+                        active = true;
+                        detailDirty = true;
+                    }
+                }
+            }
+        }
+
+        if (layoutDirty)
+        {
+            ApplyAllToDom();
+        }
+        if (headerDirty)
+        {
+            ApplyHeaderPresence();
+        }
+        if (countDirty)
+        {
+            InvalidateCount();
+        }
+        if (detailDirty)
+        {
+            InvalidateDetail();
+        }
+
+        if (active)
+        {
+            ScheduleTick();
+        }
+    }
+
+    private static bool StepScalar(ref double value, ref double velocity, double target, double dt, double posEps = 0.001, double velEps = 0.005)
+    {
+        double dx = value - target;
+        if (Math.Abs(dx) < posEps && Math.Abs(velocity) < velEps)
+        {
+            if (value != target || velocity != 0.0)
+            {
+                value = target;
+                velocity = 0.0;
+                return true;
+            }
+            return false;
+        }
+        var (nextDx, nextV) = SpringSolver.Evaluate(in s_smoothSpring, dx, velocity, dt);
+        value = target + nextDx;
+        velocity = nextV;
+        if (Math.Abs(nextDx) < posEps && Math.Abs(nextV) < velEps)
+        {
+            value = target;
+            velocity = 0.0;
+        }
+        return true;
+    }
+
+    private static bool StepTween(
+        ref double value,
+        double start,
+        double target,
+        ref double elapsed,
+        double duration,
+        ref double delay,
+        double dt,
+        double x1,
+        double y1,
+        double x2,
+        double y2)
+    {
+        if (delay > 0.0)
+        {
+            delay = Math.Max(0.0, delay - dt);
+            return true;
+        }
+        if (elapsed >= duration)
+        {
+            if (value != target)
+            {
+                value = target;
+                return true;
+            }
+            return false;
+        }
+        elapsed = Math.Min(duration, elapsed + dt);
+        double u = duration > 0.0 ? elapsed / duration : 1.0;
+        double eased = WalletStackDetailPainter.CubicBezier(x1, y1, x2, y2, u);
+        value = start + (target - start) * eased;
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Imperative DOM Style/Attribute Updates & Surface Invalidations
+    // -------------------------------------------------------------------------
+
+    private void ApplyAllToDom()
+    {
+        double openAmt = OpenAmount;
+        int count = _activeCards.Count;
+
+        for (int i = 0; i < _slots.Count && i < count; i++)
+        {
+            var slot = _slots[i];
+            int tuckRank = WalletStackLayout.TuckRank(i, _raised, _previousRaised);
+            var pose = WalletStackLayout.Pose(i, count, _geometry, _position, _fan, slot.Lift, openAmt, slot.Raise, tuckRank);
+            bool shadowChanged = Math.Abs(slot.LastPose.Shadow - pose.Shadow) > 1e-4;
+            slot.LastPose = pose;
+
+            if (slot.SlotRef.Current is { } el)
+            {
+                el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({pose.Y:0.###}px) scale({pose.Scale:0.####})"));
+                double opacity = Math.Clamp(pose.Opacity, 0.0, 1.0);
+                el.SetStyleOverride("opacity", opacity < 0.999 ? FormattableString.Invariant($"{opacity:0.###}") : null);
+                el.SetStyleOverride("pointer-events", opacity > 0.01 ? "auto" : "none");
+            }
+
+            if (shadowChanged && slot.ShadowSurfaceRef.Current is DrawingSurfaceElement shadowEl)
+            {
+                shadowEl.InvalidatePaint();
+            }
+
+            if (_activeCards[i].Material == WalletStackMaterial.Glass)
+            {
+                InvalidateCardFace(i);
+            }
+        }
+
+        // Update detail container transform & opacity from open amount
+        var (detailOff, detailOp) = WalletStackLayout.Detail(openAmt);
+        bool detailVisible = openAmt > 0.001 || _open is not null;
+        if (_detailWrapRef.Current is { } detailEl)
+        {
+            detailEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({detailOff:0.##}px)"));
+            detailEl.SetStyleOverride("opacity", FormattableString.Invariant($"{detailOp:0.###}"));
+            detailEl.SetStyleOverride("visibility", detailVisible ? "visible" : "hidden");
+            detailEl.SetStyleOverride("pointer-events", detailOp > 0.99 ? "auto" : "none");
+        }
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-open", _open is not null ? "true" : "false");
+            rootEl.SetAttributeOverride("data-fanned", _fan > 0.5 ? "true" : "false");
+            rootEl.SetAttributeOverride("data-position", FrontIndex.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void ApplyCardTransform(CardSlotState slot)
+    {
+        if (slot.ViewRef.Current is { } viewEl)
+        {
+            viewEl.SetStyleOverride("transform", FormatCardViewTransform(slot));
+        }
+    }
+
+    private static string? FormatCardViewTransform(CardSlotState slot)
+    {
+        double rx = -WalletStackLayout.MaxTiltAngle * slot.TiltY;
+        double ry = WalletStackLayout.MaxTiltAngle * slot.TiltX;
+        double press = slot.Press;
+        bool hasTilt = Math.Abs(rx) > 0.005 || Math.Abs(ry) > 0.005;
+        bool hasPress = Math.Abs(press - 1.0) > 0.0005;
+
+        if (!hasTilt && !hasPress)
+        {
+            return null;
+        }
+        if (hasTilt && hasPress)
+        {
+            return FormattableString.Invariant(
+                $"perspective({WalletStackLayout.PerspectiveDepth:0}px) rotateX({rx:0.###}deg) rotateY({ry:0.###}deg) scale({press:0.####})");
+        }
+        if (hasTilt)
+        {
+            return FormattableString.Invariant(
+                $"perspective({WalletStackLayout.PerspectiveDepth:0}px) rotateX({rx:0.###}deg) rotateY({ry:0.###}deg)");
+        }
+        return FormattableString.Invariant($"scale({press:0.####})");
+    }
+
+    private void ApplyHeaderPresence()
+    {
+        bool full = ResolveMotionLevel(subscribe: false) == ArcMotionLevel.Full;
+        if (_countWrapRef.Current is { } countEl)
+        {
+            double s = full ? 0.96 + 0.04 * _countShown : 1.0;
+            countEl.SetStyleOverride("opacity", FormattableString.Invariant($"{_countShown:0.###}"));
+            countEl.SetStyleOverride("transform", FormattableString.Invariant($"scale({s:0.####})"));
+            countEl.SetStyleOverride("visibility", _countShown > 0.001 || _open is null ? "visible" : "hidden");
+        }
+        if (_allCardsRef.Current is { } btnEl)
+        {
+            double s = full ? 0.96 + 0.04 * _buttonShown : 1.0;
+            btnEl.SetStyleOverride("opacity", FormattableString.Invariant($"{_buttonShown:0.###}"));
+            btnEl.SetStyleOverride("transform", FormattableString.Invariant($"scale({s:0.####})"));
+            btnEl.SetStyleOverride("visibility", _buttonShown > 0.001 || _open is not null ? "visible" : "hidden");
+            btnEl.SetStyleOverride("pointer-events", _open is not null ? "auto" : "none");
+            btnEl.SetAttributeOverride("tabindex", _open is not null ? "0" : "-1");
+        }
+    }
+
+    private void UpdateTabStopsAndAttrs()
+    {
+        int front = FrontIndex;
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            if (_slots[i].ViewRef.Current is { } el)
+            {
+                bool isExpanded = _open is not null && i == _raised;
+                el.SetAttributeOverride("tabindex", i == front ? "0" : "-1");
+                el.SetAttributeOverride("data-expanded", isExpanded ? "true" : "false");
+                el.SetAttributeOverride("aria-expanded", isExpanded ? "true" : "false");
+            }
+        }
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-open", _open is not null ? "true" : "false");
+            rootEl.SetAttributeOverride("data-position", front.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void InvalidateCardFace(int index)
+    {
+        if (index >= 0 && index < _slots.Count && _slots[index].FaceSurfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateCount()
+    {
+        if (_countSurfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateDetail()
+    {
+        if (_detailSurfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidatePaint();
+        }
     }
 }
