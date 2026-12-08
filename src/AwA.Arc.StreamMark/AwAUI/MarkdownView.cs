@@ -4,6 +4,7 @@ using StreamMark.AwAUI.Extensions;
 using StreamMark.AwAUI.Plugins;
 using StreamMark.AwAUI.Rendering;
 using StreamMark.AwAUI.Selection;
+using StreamMark.AwAUI.Themes;
 using StreamMark.Core.Model;
 using StreamMark.Core.Streaming;
 
@@ -59,6 +60,7 @@ public class MarkdownView : Component, ISelectionHost
     public MarkdownStream? Stream { get; set; }
     public MarkdownServices? Services { get; set; }
     public MarkdownStyle? Style { get; set; }
+    public StreamMarkTheme? Theme { get; set; }
     public string? ImageBaseUri { get; set; }
     public Size? ImageMaxSize { get; set; }
     public bool IsTaskInteractionEnabled { get; set; }
@@ -103,7 +105,11 @@ public class MarkdownView : Component, ISelectionHost
         ImageMaxSize ?? (TryUse<MarkdownImageMaxSize>(out var ctx) ? ctx.Value : null);
 
     private MarkdownStyle EffectiveStyle =>
-        Style ?? (TryUse<MarkdownStyle>(out var ctx) ? ctx : MarkdownStyle.DefaultLight);
+        Style
+        ?? Theme?.ToMarkdownStyle()
+        ?? (TryUse<MarkdownStyle>(out var ctx) ? ctx
+            : TryUse<StreamMarkTheme>(out var themeCtx) ? themeCtx.ToMarkdownStyle()
+            : MarkdownStyle.DefaultLight);
 
     protected override bool PropsEqual(Component other) =>
         other is MarkdownView o
@@ -112,6 +118,7 @@ public class MarkdownView : Component, ISelectionHost
         && ReferenceEquals(Stream, o.Stream)
         && ReferenceEquals(Services, o.Services)
         && ReferenceEquals(Style, o.Style)
+        && ReferenceEquals(Theme, o.Theme)
         && string.Equals(ImageBaseUri, o.ImageBaseUri, StringComparison.Ordinal)
         && ImageMaxSize == o.ImageMaxSize
         && IsTaskInteractionEnabled == o.IsTaskInteractionEnabled
@@ -126,6 +133,7 @@ public class MarkdownView : Component, ISelectionHost
         Stream = o.Stream;
         Services = o.Services;
         Style = o.Style;
+        Theme = o.Theme;
         ImageBaseUri = o.ImageBaseUri;
         ImageMaxSize = o.ImageMaxSize;
         IsTaskInteractionEnabled = o.IsTaskInteractionEnabled;

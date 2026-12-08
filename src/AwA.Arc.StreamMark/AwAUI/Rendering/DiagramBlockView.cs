@@ -141,50 +141,26 @@ public sealed class DiagramBlockView : BlockView
     {
         if (Context is null || _diagram is not { } diagram) return;
         var style = Context.Style;
-        var bg = MarkdownStyle.ToCss(style.CodeBackgroundColor);
-        var border = MarkdownStyle.ToCss(style.CodeBorderColor);
-        var closeBtn = MarkdownActionButton.Build(MarkdownIcons.Close, "Close", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, () => Context.SetOverlay?.Invoke(null));
-        Context.SetOverlay?.Invoke(new Portal
+        var surface = new DrawingSurface
         {
-            ZOrder = 850,
-            Children =
-            [
-                new Div
-                {
-                    TabIndex = 0,
-                    Style = "position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;padding:32px;",
-                    OnClick = _ => Context.SetOverlay?.Invoke(null),
-                    OnKeyDown = e => { if (e.Key == "Escape") { e.PreventDefault(); Context.SetOverlay?.Invoke(null); } },
-                    Children =
-                    [
-                        new Div
-                        {
-                            Style = $"width:88vw;height:84vh;background:{bg};border:1px solid {border};border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:8px;",
-                            OnClick = e => e.StopPropagation(),
-                            Children =
-                            [
-                                new Div { Style = "display:flex;justify-content:flex-end;", Children = [closeBtn] },
-                                new DrawingSurface
-                                {
-                                    Style = "flex:1;width:100%;height:100%;",
-                                    AlwaysRepaint = true,
-                                    Draw = ctx =>
-                                    {
-                                        var nat = diagram.Size;
-                                        if (nat.Width <= 0 || nat.Height <= 0) return;
-                                        var scale = MathF.Min(ctx.ContentBox.Width / nat.Width, ctx.ContentBox.Height / nat.Height);
-                                        var w = nat.Width * scale;
-                                        var h = nat.Height * scale;
-                                        var dst = new Rect(ctx.ContentBox.X + (ctx.ContentBox.Width - w) * 0.5f, ctx.ContentBox.Y + (ctx.ContentBox.Height - h) * 0.5f, w, h);
-                                        diagram.Draw(ctx.DrawingContext, dst);
-                                    },
-                                },
-                            ],
-                        },
-                    ],
-                },
-            ],
-        });
+            Style = "flex:1;width:100%;height:76vh;",
+            AlwaysRepaint = true,
+            Draw = ctx =>
+            {
+                var nat = diagram.Size;
+                if (nat.Width <= 0 || nat.Height <= 0) return;
+                var scale = MathF.Min(ctx.ContentBox.Width / nat.Width, ctx.ContentBox.Height / nat.Height);
+                var w = nat.Width * scale;
+                var h = nat.Height * scale;
+                var dst = new Rect(ctx.ContentBox.X + (ctx.ContentBox.Width - w) * 0.5f, ctx.ContentBox.Y + (ctx.ContentBox.Height - h) * 0.5f, w, h);
+                diagram.Draw(ctx.DrawingContext, dst);
+            },
+        };
+        Context.SetOverlay?.Invoke(BlockOverlay.CreateFullscreenContent(
+            surface,
+            style,
+            onClose: () => Context.SetOverlay?.Invoke(null),
+            title: _titleText));
     }
 
     protected override void OnDetachedFromTree()

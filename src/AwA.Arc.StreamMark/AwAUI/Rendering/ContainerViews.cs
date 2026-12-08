@@ -317,15 +317,17 @@ public sealed class FootnotesBlockView : BlockView
     public override TextSegmentView? LastSegment() => _items.Count > 0 ? _items[^1].LastSegment() : null;
     public override IEnumerable<ISelectableSegment> Segments() => _items.SelectMany(i => i.Segments());
 
-    private sealed class FootnoteItemView : StackBlockView
+    private sealed class FootnoteItemView : BlockView
     {
+        private readonly DefinitionBodyView _body = new() { Indent = 0 };
+
         public int Order { get; set; }
-        protected override double ChildSpacing => 4;
+        public DefinitionBodyView Body => _body;
 
         public void UpdateDefinition(RenderContext context, FootnoteDefinition fn, int topKey, ref int segment)
         {
             Order = fn.Order;
-            UpdateChildren(context, fn.Children, topKey, ref segment);
+            _body.UpdateBlocks(context, fn.Children, topKey, ref segment);
             InvalidateStructure();
         }
 
@@ -341,23 +343,29 @@ public sealed class FootnotesBlockView : BlockView
                 Children =
                 [
                     new Text($"[{Order}]") { Style = FormattableString.Invariant($"font-size:{style.FontSize * 0.88:F1}px;color:{muted};flex-shrink:0;line-height:{style.LineHeight:F1}px;") },
-                    new Div { Style = "flex:1;min-width:0;", Children = [BuildChildrenColumn()] },
+                    new Div { Style = "flex:1;min-width:0;", Children = [new BlockViewHost { Key = _body.ViewId, View = _body, Generation = _body.StructureGeneration }] },
                 ],
             };
         }
+
+        public override TextSegmentView? LastSegment() => _body.LastSegment();
+        public override IEnumerable<ISelectableSegment> Segments() => _body.Segments();
     }
 }
 
-/// <summary>定义列表（术语加粗 + 缩进释义）。</summary>
+/// <summary>定义列表（术语加粗 + 缩进释义，释义体由 <see cref="DefinitionBodyView"/> 承载）。</summary>
 public sealed class DefinitionListBlockView : BlockView
 {
     private sealed class ItemViews
     {
         public readonly List<TextSegmentView> Terms = [];
-        public readonly List<BlockView> Definitions = [];
+        public readonly DefinitionBodyView Body = new() { Indent = 24 };
     }
 
     private readonly List<ItemViews> _items = [];
+
+    /// <summary>当前所有释义体视图（用于展开/折叠控制与测试检查）。</summary>
+    public IReadOnlyList<DefinitionBodyView> DefinitionBodies => _items.ConvertAll(static x => x.Body);
 
     protected override void OnUpdate(RenderContext context, MarkdownBlock? previous, MarkdownBlock block, int topKey, ref int segment, bool contextChanged)
     {
@@ -374,23 +382,7 @@ public sealed class DefinitionListBlockView : BlockView
             {
                 entry.Terms[t].SetTracked(context, KeyFor(context, topKey, ref segment), model.Terms[t], context.Style.FontSize, FontWeight.SemiBold);
             }
-            for (var d = 0; d < model.Definitions.Length; d++)
-            {
-                var defBlock = model.Definitions[d];
-                if (d < entry.Definitions.Count && BlockViewFactory.CanReuse(entry.Definitions[d], defBlock, context))
-                {
-                    entry.Definitions[d].Update(context, defBlock, topKey, ref segment);
-                }
-                else
-                {
-                    var view = BlockViewFactory.Create(defBlock, context);
-                    view.Update(context, defBlock, topKey, ref segment);
-                    if (d < entry.Definitions.Count) entry.Definitions[d] = view;
-                    else entry.Definitions.Add(view);
-                    changed = true;
-                }
-            }
-            while (entry.Definitions.Count > model.Definitions.Length) { entry.Definitions.RemoveAt(entry.Definitions.Count - 1); changed = true; }
+            entry.Body.UpdateBlocks(context, model.Definitions, topKey, ref segment);
         }
         while (_items.Count > list.Items.Length) { _items.RemoveAt(_items.Count - 1); changed = true; }
         if (changed) InvalidateStructure();
@@ -406,12 +398,11 @@ public sealed class DefinitionListBlockView : BlockView
             {
                 nodes.Add(new TextSegmentViewHost { View = entry.Terms[t] });
             }
-            var defNodes = new NodeList(entry.Definitions.Count);
-            for (var d = 0; d < entry.Definitions.Count; d++)
+            nodes.Add(new Div
             {
-                defNodes.Add(new BlockViewHost { Key = entry.Definitions[d].ViewId, View = entry.Definitions[d] });
-            }
-            nodes.Add(new Div { Style = "display:flex;flex-direction:column;gap:4px;padding-left:20px;margin-bottom:6px;", Children = defNodes });
+                Style = "margin-bottom:6px;width:100%;",
+                Children = [new BlockViewHost { Key = entry.Body.ViewId, View = entry.Body, Generation = entry.Body.StructureGeneration }],
+            });
         }
         return new Div { Style = "display:flex;flex-direction:column;gap:4px;width:100%;", Children = nodes };
     }
@@ -420,10 +411,7 @@ public sealed class DefinitionListBlockView : BlockView
     {
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            for (var d = _items[i].Definitions.Count - 1; d >= 0; d--)
-            {
-                if (_items[i].Definitions[d].LastSegment() is { } seg) return seg;
-            }
+            if (_items[i].Body.LastSegment() is { } seg) return seg;
             if (_items[i].Terms.Count > 0) return _items[i].Terms[^1];
         }
         return null;
@@ -434,10 +422,7 @@ public sealed class DefinitionListBlockView : BlockView
         foreach (var entry in _items)
         {
             foreach (var term in entry.Terms) yield return term;
-            foreach (var def in entry.Definitions)
-            {
-                foreach (var seg in def.Segments()) yield return seg;
-            }
+            foreach (var seg in entry.Body.Segments()) yield return seg;
         }
     }
 }

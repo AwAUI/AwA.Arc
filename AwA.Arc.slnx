@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <Project Path="src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
     <Project Path="src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
     <Project Path="src/AwA.Arc.Themes.Pixel/AwA.Arc.Themes.Pixel.csproj" />
     <Project Path="src/AwA.Arc/AwA.Arc.csproj" />
