@@ -1,0 +1,241 @@
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using AwA.Arc.DataGrid;
+using AwAUI;
+using AwAUI.UI;
+
+namespace AwA.Arc.Productivity.Tests;
+
+[Collection("ProductivityTheme")]
+public sealed class DataGridTests
+{
+    private static DataGridStore CreateSampleStore(int rowCount = 200)
+    {
+        var cols = new List<DataGridColumn>
+        {
+            new("name", "Name", DataGridColumnType.Text) { PinSide = DataGridPinSide.Left, Width = 160 },
+            new("region", "Region", DataGridColumnType.Select)
+            {
+                Width = 120,
+                SelectOptions = ["NA", "EMEA", "APAC"],
+            },
+            new("revenue", "Revenue", DataGridColumnType.Currency)
+            {
+                Width = 130,
+                Align = DataGridAlign.Right,
+                Aggregate = DataGridAggregate.Sum,
+                Validator = v => v is decimal d && d < 0 ? DataGridValidationResult.Error("Must be >= 0") : DataGridValidationResult.Ok,
+            },
+            new("growth", "Growth", DataGridColumnType.Percent)
+            {
+                Width = 110,
+                Align = DataGridAlign.Right,
+                Aggregate = DataGridAggregate.Avg,
+            },
+            new("status", "Status", DataGridColumnType.Badge) { PinSide = DataGridPinSide.Right, Width = 110 },
+        };
+
+        string[] regions = ["NA", "EMEA", "APAC"];
+        string[] statuses = ["Active", "Pending", "Closed"];
+        var rows = new List<DataGridRow>(rowCount);
+        for (int i = 0; i < rowCount; i++)
+        {
+            var row = new DataGridRow($"r-{i}", new Dictionary<string, object?>
+            {
+                ["name"] = $"Account {i + 1:D4}",
+                ["region"] = regions[i % regions.Length],
+                ["revenue"] = (decimal)((i + 1) * 100),
+                ["growth"] = (decimal)((i % 15) * 0.01),
+                ["status"] = statuses[i % statuses.Length],
+            })
+            {
+                PinSide = i == 0 ? DataGridRowPinSide.Top : (i == rowCount - 1 ? DataGridRowPinSide.Bottom : DataGridRowPinSide.None),
+            };
+            rows.Add(row);
+        }
+
+        return new DataGridStore(cols, rows);
+    }
+
+    [Fact]
+    public void StoreAndView_Virtualization_10000Rows_SortingFilteringGroupingPinning()
+    {
+        var store = CreateSampleStore(rowCount: 10_000);
+        Assert.Equal(10_000, store.RowCount);
+
+        var view = DataGridView.Build(store, new DataGridViewQuery
+        {
+            Sorts = [new DataGridSort("revenue", DataGridSortDirection.Descending)],
+            Filters = new Dictionary<string, DataGridFilter>
+            {
+                ["revenue"] = new DataGridFilter { Expression = ">500000" },
+            },
+        });
+
+        Assert.Single(view.LeftPinnedColumns);
+        Assert.Single(view.RightPinnedColumns);
+        Assert.Equal(3, view.CenterColumns.Count);
+        Assert.True(view.FilteredRows.Count is > 4000 and < 6000);
+
+        // Verify descending sort order across unpinned body lines & verify pinned bottom row preserved
+        Assert.Single(view.BottomPinnedRows);
+        Assert.Equal("r-9999", view.BottomPinnedRows[0].Id);
+        decimal firstRev = Convert.ToDecimal(store.GetValue(view.BodyLines[0].Row!.Id, "revenue"), CultureInfo.InvariantCulture);
+        decimal lastRev = Convert.ToDecimal(store.GetValue(view.BodyLines[^1].Row!.Id, "revenue"), CultureInfo.InvariantCulture);
+        Assert.True(firstRev > lastRev);
+
+        // O(1) virtualization window at deep scroll offset
+        var layout = DataGridViewportLayout.Compute(
+            totalRowCount: view.BodyLines.Count,
+            rowHeight: DataGridViewportLayout.RowHeightFor(DataGridDensity.Standard),
+            scrollTop: 80_000,
+            viewportHeight: 480,
+            columnWidths: view.VisibleColumns.Select(c => c.Width).ToArray(),
+            scrollLeft: 0,
+            viewportWidth: 900);
+        Assert.True(layout.VisibleRowCount < 35);
+        Assert.True(layout.FirstVisibleRow > 1800);
+        Assert.True(layout.TopSpacerHeight > 70_000);
+
+        // Grouping with aggregates & collapse
+        var grouped = DataGridView.Build(store, new DataGridViewQuery
+        {
+            GroupBy = ["region"],
+            CollapsedGroups = new HashSet<string>(["region=NA"]),
+        });
+        Assert.True(grouped.IsGrouped);
+        Assert.Equal(3, grouped.Groups!.Count);
+        Assert.True(grouped.Totals["revenue"] > 0);
+    }
+
+    [Fact]
+    public void Editing_Validation_FillSeries_ClipboardTsv_AndUndoRedo()
+    {
+        var store = CreateSampleStore(rowCount: 20);
+        var view = DataGridView.Build(store);
+
+        // Inline edit validation failure
+        var bad = store.SetCellValue("r-1", "revenue", -50m);
+        Assert.False(bad.IsValid);
+
+        // Valid edit + Undo/Redo
+        var ok = store.SetCellValue("r-1", "revenue", 9999m);
+        Assert.True(ok.IsValid);
+        Assert.Equal(9999m, store.GetValue("r-1", "revenue"));
+        Assert.True(store.CanUndo);
+        store.Undo();
+        Assert.Equal(200m, store.GetValue("r-1", "revenue"));
+        store.Redo();
+        Assert.Equal(9999m, store.GetValue("r-1", "revenue"));
+
+        // Smart fill handle arithmetic series extrapolation
+        var series = DataGridFillSeries.Extend([10m, 20m], 3, forward: true, type: DataGridColumnType.Number);
+        Assert.Equal([30m, 40m, 50m], series);
+
+        // FillRange across store rows (display rows 0..1 seeded with 10, 20 -> fills 2..4 with 30, 40, 50)
+        store.SetCellValue(view.DisplayRows[0].Id, "revenue", 10m);
+        store.SetCellValue(view.DisplayRows[1].Id, "revenue", 20m);
+        int filled = store.FillRange(
+            view,
+            new DataGridCellRange(0, 2, 1, 2),
+            new DataGridCellRange(0, 2, 4, 2));
+        Assert.Equal(3, filled);
+        Assert.Equal(50m, store.GetValue(view.DisplayRows[4].Id, "revenue"));
+
+        // Clipboard TSV paste & Undo (row 0 was NA, row 1 was EMEA -> paste APAC & NA so all 4 cells change)
+        int pasted = store.PasteTsv(view, new DataGridCellAddress(0, 0), "Alpha\tAPAC\nBeta\tNA");
+        Assert.Equal(4, pasted);
+        Assert.Equal("Alpha", store.GetValue(view.DisplayRows[0].Id, "name"));
+        Assert.Equal("APAC", store.GetValue(view.DisplayRows[0].Id, "region"));
+        Assert.Equal("Beta", store.GetValue(view.DisplayRows[1].Id, "name"));
+        Assert.Equal("NA", store.GetValue(view.DisplayRows[1].Id, "region"));
+        store.Undo();
+        Assert.NotEqual("Alpha", store.GetValue(view.DisplayRows[0].Id, "name"));
+    }
+
+    [Fact]
+    public void Export_CsvTsvAotJsonXlsx_AndLayoutStateAotRoundTrip()
+    {
+        var store = CreateSampleStore(rowCount: 12);
+        var view = DataGridView.Build(store);
+
+        string csv = DataGridExporter.ExportToCsv(store, view);
+        Assert.Contains("Name,Region,Revenue", csv, StringComparison.Ordinal);
+
+        string tsv = DataGridExporter.ExportToTsv(store, view);
+        Assert.Contains("Name\tRegion\tRevenue", tsv, StringComparison.Ordinal);
+
+        string json = DataGridExporter.ExportToJson(store, view);
+        Assert.StartsWith("[", json, StringComparison.Ordinal);
+        Assert.Contains("\"revenue\"", json, StringComparison.Ordinal);
+
+        // OOXML .xlsx valid zip archive
+        byte[] xlsxBytes = DataGridExporter.ExportToXlsx(store, view);
+        Assert.True(xlsxBytes.Length > 500);
+        using var ms = new MemoryStream(xlsxBytes);
+        using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        Assert.Contains(zip.Entries, e => e.FullName == "[Content_Types].xml");
+        Assert.Contains(zip.Entries, e => e.FullName == "xl/worksheets/sheet1.xml");
+
+        // AOT layout state round-trip
+        var state = new DataGridLayoutState
+        {
+            Density = DataGridDensity.Compact,
+            GroupBy = ["region"],
+            LeftPinnedColumns = ["name"],
+            RightPinnedColumns = ["status"],
+            SortDescriptions = [new DataGridSort("revenue", DataGridSortDirection.Descending)],
+            ColumnWidths = new Dictionary<string, double> { ["name"] = 220 },
+        };
+        string stateJson = state.ToJson();
+        var restored = DataGridLayoutState.FromJson(stateJson);
+        Assert.NotNull(restored);
+        Assert.Equal(DataGridDensity.Compact, restored!.Density);
+        Assert.Single(restored.GroupBy);
+        Assert.Equal(220, restored.ColumnWidths!["name"]);
+    }
+
+    [Fact]
+    public void FindController_AndSelectionNavigation_WorkAcrossVisibleCells()
+    {
+        var store = CreateSampleStore(rowCount: 30);
+        var view = DataGridView.Build(store);
+
+        var find = new DataGridFindController { Query = "Account 000" };
+        int count = find.Search(store, view);
+        Assert.True(count >= 9);
+        var first = find.CurrentMatch;
+        Assert.NotNull(first);
+        var next = find.Next();
+        Assert.NotNull(next);
+        Assert.NotEqual(first, next);
+
+        var sel = new DataGridSelection();
+        sel.SelectCell(0, 0);
+        sel.ExtendTo(2, 2);
+        Assert.Equal(new DataGridCellRange(0, 0, 2, 2), sel.PrimaryRange);
+    }
+
+    [Fact]
+    public void DataGrid_HeadlessSoftwareRender_DrawsToolbarPinnedColumnsAndRows()
+    {
+        using var host = new ProductivityHost(1200, 640);
+        var store = CreateSampleStore(rowCount: 150);
+
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Store = store,
+            Title = "Q4 Revenue Ledger",
+            ShowToolbar = true,
+            ShowTotals = true,
+            ShowStatusBar = true,
+            Height = 560f,
+        };
+        host.Mount(new Div { Class = "w-[1200px] p-4", Children = [grid] });
+
+        using var bmp = host.RenderBitmap(Color.White);
+        int painted = ProductivityHost.CountNonColorPixels(bmp, Color.White);
+        Assert.True(painted > 6000, $"Expected DataGrid to render toolbar + header + rows + totals, got {painted} pixels.");
+    }
+}

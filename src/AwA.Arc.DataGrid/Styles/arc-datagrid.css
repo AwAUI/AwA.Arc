@@ -1,0 +1,86 @@
+/* AwA.Arc.DataGrid Tailwind v4 stylesheet referencing Arc semantic design tokens. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-scrim: var(--arc-scrim);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+  --color-accent: var(--arc-accent);
+  --color-accent-strong: var(--arc-accent-strong);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-control-on: var(--arc-control-on);
+  --color-control-on-subtle: var(--arc-control-on-subtle);
+  --color-control-glyph: var(--arc-control-glyph);
+  --color-control-track: var(--arc-control-track);
+  --color-control-track-hover: var(--arc-control-track-hover);
+  --color-control-thumb: var(--arc-control-thumb);
+  --color-control-thumb-on: var(--arc-control-thumb-on);
+  --color-control-fill: var(--arc-control-fill);
+  --color-focus-ring: var(--arc-focus-ring);
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-surface: var(--arc-radius-surface);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+  --shadow-raised: var(--arc-shadow-raised);
+  --shadow-floating: var(--arc-shadow-floating);
+}
+
+@keyframes arc-dg-cell-flash {
+  0% { background-color: var(--arc-accent-subtle); }
+  100% { background-color: transparent; }
+}
+
+@keyframes arc-dg-invalid-shake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-4px); }
+  48% { transform: translateX(3.5px); }
+  74% { transform: translateX(-2px); }
+}
+
+@layer components {
+  .arc-dg-row {
+    transition: background-color 140ms var(--ease-arc-standard);
+  }
+  .arc-dg-cell-flash {
+    animation: arc-dg-cell-flash 900ms ease-out both;
+  }
+  .arc-dg-shake {
+    animation: arc-dg-invalid-shake 280ms ease-in-out both;
+  }
+  .arc-dg-pin-left-edge {
+    box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.08);
+  }
+  .arc-dg-pin-right-edge {
+    box-shadow: -2px 0 6px -2px rgba(0, 0, 0, 0.08);
+  }
+}
+
+[data-arc-motion=reduced] .arc-dg-row,
+[data-arc-motion=off] .arc-dg-row {
+  transition: none !important;
+}
+
+[data-arc-motion=reduced] .arc-dg-cell-flash,
+[data-arc-motion=reduced] .arc-dg-shake,
+[data-arc-motion=off] .arc-dg-cell-flash,
+[data-arc-motion=off] .arc-dg-shake {
+  animation: none !important;
+}

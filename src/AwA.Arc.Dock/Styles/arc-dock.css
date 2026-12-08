@@ -1,0 +1,127 @@
+/* AwA.Arc.Dock Tailwind v4 stylesheet referencing Arc semantic design tokens. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-scrim: var(--arc-scrim);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+  --color-accent: var(--arc-accent);
+  --color-accent-strong: var(--arc-accent-strong);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-control-on: var(--arc-control-on);
+  --color-control-on-subtle: var(--arc-control-on-subtle);
+  --color-control-glyph: var(--arc-control-glyph);
+  --color-control-track: var(--arc-control-track);
+  --color-control-track-hover: var(--arc-control-track-hover);
+  --color-control-thumb: var(--arc-control-thumb);
+  --color-control-thumb-on: var(--arc-control-thumb-on);
+  --color-control-fill: var(--arc-control-fill);
+  --color-focus-ring: var(--arc-focus-ring);
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-surface: var(--arc-radius-surface);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+  --shadow-raised: var(--arc-shadow-raised);
+  --shadow-floating: var(--arc-shadow-floating);
+  --shadow-thumb: var(--arc-shadow-thumb);
+}
+
+@keyframes arc-dock-float-in {
+  0% { opacity: 0; transform: scale(0.97); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes arc-dock-switcher-in {
+  0% { opacity: 0; transform: scale(0.96) translateY(-6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes arc-dock-flyout-left {
+  0% { opacity: 0; transform: translateX(-16px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes arc-dock-flyout-right {
+  0% { opacity: 0; transform: translateX(16px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes arc-dock-flyout-top {
+  0% { opacity: 0; transform: translateY(-16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes arc-dock-flyout-bottom {
+  0% { opacity: 0; transform: translateY(16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@layer components {
+  .arc-dock-sash {
+    transition: background-color 140ms var(--ease-arc-standard);
+  }
+  .arc-dock-float-enter {
+    animation: arc-dock-float-in 160ms var(--ease-arc-snappy) both;
+  }
+  .arc-dock-switcher-enter {
+    animation: arc-dock-switcher-in 140ms var(--ease-arc-snappy) both;
+  }
+  .arc-dock-flyout-left {
+    animation: arc-dock-flyout-left 180ms var(--ease-arc-smooth) both;
+  }
+  .arc-dock-flyout-right {
+    animation: arc-dock-flyout-right 180ms var(--ease-arc-smooth) both;
+  }
+  .arc-dock-flyout-top {
+    animation: arc-dock-flyout-top 180ms var(--ease-arc-smooth) both;
+  }
+  .arc-dock-flyout-bottom {
+    animation: arc-dock-flyout-bottom 180ms var(--ease-arc-smooth) both;
+  }
+  .arc-dock-preview {
+    transition: left 120ms var(--ease-arc-snappy),
+                top 120ms var(--ease-arc-snappy),
+                width 120ms var(--ease-arc-snappy),
+                height 120ms var(--ease-arc-snappy),
+                opacity 120ms var(--ease-arc-standard);
+  }
+}
+
+[data-arc-motion=reduced] .arc-dock-float-enter,
+[data-arc-motion=reduced] .arc-dock-switcher-enter,
+[data-arc-motion=reduced] .arc-dock-flyout-left,
+[data-arc-motion=reduced] .arc-dock-flyout-right,
+[data-arc-motion=reduced] .arc-dock-flyout-top,
+[data-arc-motion=reduced] .arc-dock-flyout-bottom,
+[data-arc-motion=off] .arc-dock-float-enter,
+[data-arc-motion=off] .arc-dock-switcher-enter,
+[data-arc-motion=off] .arc-dock-flyout-left,
+[data-arc-motion=off] .arc-dock-flyout-right,
+[data-arc-motion=off] .arc-dock-flyout-top,
+[data-arc-motion=off] .arc-dock-flyout-bottom {
+  animation: none !important;
+}
+
+[data-arc-motion=reduced] .arc-dock-preview,
+[data-arc-motion=off] .arc-dock-preview,
+[data-arc-motion=off] .arc-dock-sash {
+  transition: none !important;
+}
