@@ -21,6 +21,9 @@ public static class GalleryCatalog
         new("motion-and-corners", "MotionAndCorners", "Motion & corners", "Docs", "Docs",
             "Physical damped-harmonic springs, CSS linear() curves, Full/Reduced/Off levels, and AwA.Arc.Themes.Corners.",
             Package: "AwA.Arc.Themes.Corners", IsDoc: true, IsArc: false),
+        new("pixel-theme", "ArcPixelPresets", "Pixel theme", "Docs", "Docs",
+            "Retro Sweetie-16 light/dark pixel palettes, square corners, zero-blur hard shadows, and crisp pixel rendering via AwA.Arc.Themes.Pixel.",
+            Package: "AwA.Arc.Themes.Pixel", IsDoc: true, IsArc: false),
     ];
 
     public static IReadOnlyList<GalleryCategory> Categories { get; } =
@@ -145,6 +148,13 @@ public static class GalleryCatalog
             E("line-chart", "LineChart", "Line chart", "Multi-series polyline and area chart with interactive legend toggles and hover readout."),
             E("donut-chart", "DonutChart", "Donut chart", "Segmented circular ring chart with centered metric summary and legend."),
             E("gauge", "Gauge", "Gauge", "220-degree radial arc gauge with smooth track and centered value readout."),
+            E("activity-heatmap", "ActivityHeatmap", "Activity heatmap", "GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection."),
+            E("brush-chart", "BrushChart", "Brush chart", "Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset."),
+            E("ridgeline", "Ridgeline", "Ridgeline", "Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting."),
+            E("slope-chart", "SlopeChart", "Slope chart", "Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation."),
+            E("streamgraph", "Streamgraph", "Streamgraph", "Flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend."),
+            E("treemap", "Treemap", "Treemap", "Squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles."),
+            E("waffle-chart", "WaffleChart", "Waffle chart", "Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation."),
             Pro("split-bar", "SplitBar", "Split bar", "44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.", "AwA.Arc.Pro")),
 
         Cat("AdvancedCharts", "Advanced charts", "Data & Media",
@@ -154,6 +164,9 @@ public static class GalleryCatalog
             Pro("radar-chart", "RadarChart", "Radar chart", "Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.", "AwA.Arc.AdvancedCharts"),
             Pro("realtime-stream", "RealtimeStream", "Realtime stream", "Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.", "AwA.Arc.AdvancedCharts"),
             Pro("race-bar-chart", "RaceBarChart", "Race bar chart", "Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.", "AwA.Arc.AdvancedCharts"),
+            Pkg("beeswarm", "Beeswarm", "Beeswarm", "Deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.", "AwA.Arc.AdvancedCharts"),
+            Pkg("chord-diagram", "ChordDiagram", "Chord diagram", "Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.", "AwA.Arc.AdvancedCharts"),
+            Pkg("wind-rose-chart", "WindRoseChart", "Wind rose chart", "Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.", "AwA.Arc.AdvancedCharts"),
             Pro("data-grid", "DataGrid", "Data grid", "Interactive Pro data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
 
         Cat("Tables", "Tables", "Data & Media",
@@ -168,7 +181,9 @@ public static class GalleryCatalog
 
         Cat("Media", "Media", "Data & Media",
             E("carousel", "Carousel", "Carousel", "Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators."),
-            E("image-compare", "ImageCompare", "Image compare", "Interactive draggable before/after split comparison frame.")),
+            E("image-compare", "ImageCompare", "Image compare", "Interactive draggable before/after split comparison frame."),
+            Pkg("qr-code", "QrCode", "QR code", "Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.", "AwA.Arc.QrCode"),
+            Pkg("gradient-mesh", "GradientMesh", "Gradient mesh", "Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.", "AwA.Arc.GradientMesh")),
 
         Cat("TextEffects", "Text effects", "Data & Media",
             E("text-shimmer", "TextShimmer", "Text shimmer", "Subtle animated shimmer treatment for AI status and loading headlines."),

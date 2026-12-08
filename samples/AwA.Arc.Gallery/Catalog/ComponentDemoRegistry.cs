@@ -16,6 +16,7 @@ public static partial class ComponentDemoRegistry
     private static readonly object s_gate = new();
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchPro;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchEditors;
+    private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchTrack3;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchA;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchB;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchC;
@@ -41,11 +42,23 @@ public static partial class ComponentDemoRegistry
     static partial void RegisterPro(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterMarkdownAndEditor(Dictionary<string, ComponentPageSpec> map);
     static partial void RegisterTrack1(Dictionary<string, ComponentPageSpec> map);
+    static partial void RegisterTrack3(Dictionary<string, ComponentPageSpec> map);
 
     public static ComponentPageSpec Get(GalleryEntry entry)
     {
         lock (s_gate)
         {
+            // Fast path: check Track 3 charts & standalone packages batch
+            if (entry.Slug is "activity-heatmap" or "brush-chart" or "ridgeline" or "slope-chart" or "streamgraph"
+                or "treemap" or "waffle-chart" or "beeswarm" or "chord-diagram" or "wind-rose-chart"
+                or "qr-code" or "gradient-mesh" or "pixel-theme")
+            {
+                if (GetOrBuildBatch(ref s_batchTrack3, RegisterTrack3).TryGetValue(entry.Slug, out var t3Spec))
+                {
+                    return t3Spec;
+                }
+            }
+
             // Fast path: check Pro batch directly for Pro entries (only 13 specs)
             if (entry.IsPro)
             {
