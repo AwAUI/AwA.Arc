@@ -1,863 +1,1582 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Numerics;
-using AwA.Arc.Motion;
+using System.Linq;
+using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
-using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.AdvancedCharts;
 
-/// <summary>Node in an Arc Pro <see cref="SankeyFlow"/> diagram placed in a column (0 = left, 1 = middle, 2 = right).</summary>
-public sealed record SankeyNode(
-    string Id,
-    string Label,
-    int Column,
-    Color? Color = null);
-
-/// <summary>Directed weighted ribbon connecting two <see cref="SankeyNode"/>s.</summary>
-public sealed record SankeyLink(
-    string SourceId,
-    string TargetId,
-    double Value);
-
 /// <summary>
-/// Arc Pro Sankey flow diagram with smooth cubic Bézier ribbons, continuous 60fps drifting particles,
-/// spring-driven end-to-end flow pouring on hover, spring data morphing across datasets,
-/// column stage headers, in-diagram node value labels, and Flow particle toggle.
+/// Official Arc Sankey flow diagram: multi-column barycenter/relaxation layout solver, smooth cubic Bézier
+/// gradient ribbons, continuous 60fps drifting particles with text keep-out zones, hover &amp; keyboard
+/// upstream+downstream proportional flow tracing with progressive accent pour, spring entrance &amp; dataset
+/// morphing, responsive upright stacking below 420 px, floating tabular tooltip, and Reduced/Off motion
+/// compliance — rendered natively on AwAUI's <see cref="DrawingSurface"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class SankeyFlow : Component
 {
-    private const double FrameDtSec = 1.0 / 60.0;
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
+    /// <summary>Below this logical width the chart stacks columns as top-to-bottom rows.</summary>
+    public const double UprightBelow = 420.0;
 
-    private readonly record struct RibbonGeom(
-        SankeyLink Link,
-        float X0,
-        float Y0,
-        float SH,
-        float X1,
-        float Y1,
-        float TH,
-        Color SourceColor,
-        double ShareOfTotal);
+    /// <summary>Maximum drifting particles carried by any single ribbon.</summary>
+    public const int MaxParticlesPerRibbon = 34;
 
-    private readonly State<string?> _hoveredNodeId = new((string?)null);
-    private readonly State<int> _hoveredLinkIndex = new(-1);
-    private readonly State<bool> _particlesOn = new(true);
-    private readonly State<int> _animTick = new(0);
-    private readonly Ref<Element> _stageRef = new();
+    private const double UprightRowSpacing = 112.0;
+    private const double UprightBeneath = 40.0;
+    private const double TipGap = 14.0;
+    private const double TapSlop = 10.0;
+    private const int MaxSpokenDestinations = 5;
+    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
 
-    private IDisposable? _rafTimer;
-    private TimeSpan _lastTime;
-    private bool _hasLastTime;
-    private bool _initialized;
+    // Discrete states (only mutate on explicit particle toggle click or crossing the 420px upright breakpoint)
+    private readonly State<bool> _particlesEnabled = new(true);
+    private readonly State<bool> _uprightState = new(false);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly SankeyFlowRenderer _renderer = new();
+    private readonly List<SankeyNodeDrawItem> _nodeItems = [];
+    private readonly List<SankeyLinkDrawItem> _linkItems = [];
+    private readonly List<SankeyTooltipRow> _tooltipRows = [];
+    private readonly List<string> _tooltipLines = [];
 
-    // Spring-animated node rects for smooth dataset morphing + entrance
-    private readonly Dictionary<string, (float Top, float Height, float VelTop, float VelHeight)> _nodeSprings = new(StringComparer.Ordinal);
-    private double _reveal = 0.0;
-    private double _revealVel = 0.0;
-    private double _pour = 0.0;
-    private double _pourVel = 0.0;
-    private float _particlePhase;
+    // Zero-DOM-rebuild animation & interaction state
+    private SankeyScalarSpring _progress = new(1.0);
+    private SankeyEaseTween _dim = new(0.0);
+    private SankeyScalarSpring _pour = new(1.0);
+    private SankeyEaseTween _tooltipPresence = new(0.0);
+    private SankeyPointSpring _tooltipPosition;
+    private bool _tooltipOpen;
+    private Size _tooltipSize;
+    private Rect _tooltipRect;
+    private string? _tipSignature;
 
-    // Last computed layout for pointer hit-testing
-    private readonly Dictionary<string, Rect> _lastRects = new(StringComparer.Ordinal);
-    private RibbonGeom[] _lastRibbons = Array.Empty<RibbonGeom>();
+    private SankeyFlowModel _model = SankeyFlowModel.Build(null, null);
+    private SankeyFlowPlacement? _placement;
+    private Rect _surfaceBox = new(0f, 0f, 560f, 340f);
+    private float _placedWidth;
+    private float _placedHeight;
+    private bool _placedUpright;
+    private TextEngine? _lastTextEngine;
 
+    // Input & trace state (plain fields — zero State<T> mutations on hover/key navigation)
+    private SankeyTraceTarget? _pointerTarget;
+    private Point? _pointerAt;
+    private int _keyNode = -1;
+    private bool _isFocused;
+    private bool _focusVisible;
+    private SankeyTraceTarget? _traced;
+    private SankeyFlowTrace? _trace;
+    private Point _pressedAt;
+    private bool _hasPressed;
+
+    // Lifecycle, morphing & prop change detection
+    private bool _hasInitialModel;
+    private bool _particlesInitialized;
+    private bool _lastPropParticles;
+    private bool? _lastPropIsParticlesEnabled;
+    private IReadOnlyList<SankeyNode>? _lastNodesRef;
+    private IReadOnlyList<SankeyLink>? _lastLinksRef;
+    private int _lastDataFingerprint;
+    private bool _morphing;
+    private bool _entrance;
+    private int _poseStamp;
+    private int _traceStamp;
+    private double _maxStagger;
+    private double _staggerStep;
+    private double _particleClock;
+    private int _buildCount;
+
+    // UIClock-driven animation loop
+    private IDisposable? _loopTimer;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private Action<Rect, float>? _boxChangedDelegate;
+
+    // ---- public API (backwards-compatible + official TKCode.Arc properties) ------------------------------------
+
+    /// <summary>Optional visible title rendered above the diagram.</summary>
     public string? Title { get; set; }
+
+    /// <summary>Optional subtitle/description rendered below <see cref="Title"/>.</summary>
     public string? Description { get; set; }
+
+    /// <summary>Accessible chart name for assistive technology (falls back to <see cref="Title"/> or "Flow chart").</summary>
+    public string? Label { get; set; }
+
+    /// <summary>Stage names drawn above each column (or above each row in upright layout).</summary>
     public IReadOnlyList<string>? Columns { get; set; }
+
+    /// <summary>Text appended after each value, such as <c>" trials"</c>, <c>" kWh"</c>, or <c>"k"</c>.</summary>
     public string? Unit { get; set; }
+
+    /// <summary>Names the whole in share readouts: e.g. <c>"42% of all trials"</c> (default <c>"the total"</c>).</summary>
     public string TotalLabel { get; set; } = "the total";
-    public IReadOnlyList<SankeyNode> Nodes { get; set; } = Array.Empty<SankeyNode>();
-    public IReadOnlyList<SankeyLink> Links { get; set; } = Array.Empty<SankeyLink>();
-    public float Height { get; set; } = 280f;
+
+    /// <summary>Optional custom value formatter (default: en-US grouped, max one decimal, then <see cref="Unit"/>).</summary>
+    public Func<double, string>? ValueFormatter { get; set; }
+
+    /// <summary>Stage nodes; unknown link ends automatically create implicit nodes named after their id.</summary>
+    public IReadOnlyList<SankeyNode>? Nodes { get; set; } = Array.Empty<SankeyNode>();
+
+    /// <summary>Directed weighted flows between nodes.</summary>
+    public IReadOnlyList<SankeyLink>? Links { get; set; } = Array.Empty<SankeyLink>();
+
+    /// <summary>Plot height in logical pixels (default 340). Overridden by <see cref="PlotHeight"/> when set.</summary>
+    public float Height { get; set; } = 340f;
+
+    /// <summary>Official Arc alias for <see cref="Height"/> (plot height in logical pixels).</summary>
+    public double? PlotHeight { get; set; }
+
+    /// <summary>Whether particles drift along the ribbons (default true). Overridden by <see cref="IsParticlesEnabled"/> when set.</summary>
     public bool Particles { get; set; } = true;
+
+    /// <summary>Official Arc alias for <see cref="Particles"/>. Reduced/Off motion never draws particles.</summary>
+    public bool? IsParticlesEnabled { get; set; }
+
+    /// <summary>Shows the switch that toggles drifting particles (default true). Overridden by <see cref="IsParticleToggleVisible"/> when set.</summary>
     public bool ShowParticleToggle { get; set; } = true;
+
+    /// <summary>Official Arc alias for <see cref="ShowParticleToggle"/>. Reduced/Off motion hides the switch.</summary>
+    public bool? IsParticleToggleVisible { get; set; }
+
+    /// <summary>Label text of the particle toggle switch (default <c>"Particles"</c>).</summary>
+    public string ParticleToggleLabel { get; set; } = "Particles";
+
+    /// <summary>Message centered when there are no positive flows (default <c>"No flows yet"</c>).</summary>
+    public string EmptyLabel { get; set; } = "No flows yet";
+
+    /// <summary>Thickness of a node bar along the flow in logical pixels (default 12).</summary>
+    public double NodeThickness { get; set; } = 12.0;
+
+    /// <summary>Space between neighbouring nodes in a column in logical pixels (default 14).</summary>
+    public double NodeGap { get; set; } = 14.0;
+
+    /// <summary>Corner radius of a node bar in logical pixels (default 3).</summary>
+    public double NodeRadius { get; set; } = 3.0;
+
+    /// <summary>Radius of each drifting particle in logical pixels (default 1.75).</summary>
+    public double ParticleRadius { get; set; } = 1.75;
+
+    /// <summary>Gap between headers/plot and plot/toggle in logical pixels (default 10).</summary>
+    public double FigureGap { get; set; } = 10.0;
+
+    /// <summary>When true, omits the outer card border/background/shadow so the diagram embeds cleanly inside custom layouts.</summary>
+    public bool Frameless { get; set; }
+
+    /// <summary>Raised when a node is clicked or activated via keyboard Enter/Space.</summary>
     public Action<SankeyNode>? OnNodeClick { get; set; }
+
+    /// <summary>Raised when particle flow is toggled on or off.</summary>
+    public Action<SankeyFlowParticlesChangedEventArgs>? ParticlesChanged { get; set; }
+
+    /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ---- public inspection & imperative API --------------------------------------------------------------------
+
+    public int BuildCount => _buildCount;
+    public SankeyFlowModel Model => _model;
+    public SankeyFlowPlacement? Placement => _placement;
+    public bool IsUpright => _placedUpright;
+    public bool IsMorphing => _morphing;
+    public bool IsMotionRunning => _loopTimer is not null;
+    public bool IsDrawingParticles => CurrentParticlesEnabled && !_model.IsEmpty && IsFullMotion;
+    public bool IsToggleShown => EffectiveShowParticleToggle && !_model.IsEmpty && IsFullMotion;
+    public bool CurrentParticlesEnabled => _particlesInitialized ? _particlesEnabled.Peek() : (IsParticlesEnabled ?? Particles);
+    public SankeyTraceTarget? Traced => _traced;
+    public SankeyFlowTrace? ActiveTrace => _traced is null ? null : _trace;
+    public int KeyNode => _keyNode;
+    public double DimValue => _dim.Value;
+    public double PourValue => _pour.Value;
+    public double ProgressValue => _progress.Value;
+    public bool IsTooltipOpen => _tooltipOpen;
+    public double TooltipPresence => _tooltipPresence.Value;
+    public IReadOnlyList<string> TooltipLines => _tooltipLines;
+    public Rect TooltipRect => _tooltipRect;
+    public int ParticleKeepOutCount => _renderer.ParticleKeepOutCount;
+    public double ParticleClock => _particleClock;
+
+    /// <summary>Current drawn pose of node <paramref name="index"/>.</summary>
+    public SankeyNodePose DrawnNodePose(int index)
+        => index >= 0 && index < _nodeItems.Count ? _nodeItems[index].Drawn : default;
+
+    /// <summary>Current drawn pose of link <paramref name="index"/>.</summary>
+    public SankeyLinkPose DrawnLinkPose(int index)
+        => index >= 0 && index < _linkItems.Count ? _linkItems[index].Drawn : default;
+
+    /// <summary>Center point of node <paramref name="index"/> in surface-local coordinates.</summary>
+    public Point NodeCenterPoint(int index)
+    {
+        if (index < 0 || index >= _nodeItems.Count)
+        {
+            return default;
+        }
+        var p = _nodeItems[index].Drawn;
+        return SankeyFlowRenderer.At(_placedUpright, p.Main + p.Thickness * 0.5, p.CrossCenter);
+    }
+
+    /// <summary>Midpoint of link <paramref name="index"/> in surface-local coordinates.</summary>
+    public Point LinkMidpoint(int index)
+    {
+        if (index < 0 || index >= _linkItems.Count)
+        {
+            return default;
+        }
+        var p = _linkItems[index].Drawn;
+        return SankeyFlowRenderer.At(_placedUpright, p.MainAt(0.5), p.CrossAt(0.5));
+    }
+
+    /// <summary>Planned particle count of link <paramref name="index"/>.</summary>
+    public int ParticleCountOf(int index)
+        => index >= 0 && index < _linkItems.Count ? _linkItems[index].Particles : 0;
+
+    /// <summary>Triggers the column-staggered entrance spring sweep from collapsed nodes &amp; ribbons.</summary>
+    public void PlayEntrance(bool animate = true)
+    {
+        if (_model.IsEmpty || _nodeItems.Count == 0)
+        {
+            return;
+        }
+        Play(entrance: true, allowAnimate: animate);
+    }
+
+    /// <summary>Alias for <see cref="PlayEntrance"/>.</summary>
+    public void PlayReveal(bool animate = true) => PlayEntrance(animate);
+
+    /// <summary>Programmatically toggles drifting particles and notifies <see cref="ParticlesChanged"/>.</summary>
+    public void SetParticlesEnabled(bool enabled)
+    {
+        _particlesInitialized = true;
+        if (_particlesEnabled.Peek() == enabled)
+        {
+            return;
+        }
+        _particlesEnabled.Value = enabled;
+        SyncLoop();
+        InvalidateSurfacePaint();
+        ParticlesChanged?.Invoke(new SankeyFlowParticlesChangedEventArgs(enabled));
+    }
+
+    /// <summary>The spoken reading of what is traced, or null at rest.</summary>
+    public string? Reading => _traced switch
+    {
+        { Node: >= 0 } target when target.Node < _model.Nodes.Count => DescribeNode(target.Node),
+        { Link: >= 0 } target when target.Link < _model.Links.Count => DescribeLink(target.Link),
+        _ => null,
+    };
+
+    /// <summary>Accessible summary: total flow and every node's value &amp; share, or the empty label.</summary>
+    public string Summary
+    {
+        get
+        {
+            string name = EffectiveLabel;
+            if (_model.IsEmpty)
+            {
+                return $"{name}. {EmptyLabel}.";
+            }
+            var nodes = string.Join("; ", _model.Nodes.Take(24).Select(n => $"{n.Label} {Format(n.Value)}, {ShareOf(n.Value)}"));
+            return $"{name}. {_model.Nodes.Count} nodes and {_model.Links.Count} flows, {Format(_model.Total)} in all. {nodes}.";
+        }
+    }
+
+    /// <summary>The spoken reading of a node: value, share, and top outgoing destinations.</summary>
+    public string DescribeNode(int index)
+    {
+        var node = _model.Nodes[index];
+        var sb = new StringBuilder();
+        sb.Append(node.Label).Append(": ").Append(Format(node.Value)).Append(", ").Append(ShareOf(node.Value)).Append(" of ").Append(TotalLabel);
+        if (node.OutLinks.Count == 0)
+        {
+            return sb.Append(", no further destinations").ToString();
+        }
+        sb.Append(", flows to ");
+        int spoken = 0;
+        foreach (int l in node.OutLinks.OrderByDescending(l => _model.Links[l].Value).ThenBy(l => l))
+        {
+            if (spoken == MaxSpokenDestinations)
+            {
+                sb.Append(", and ").Append(node.OutLinks.Count - spoken).Append(" more");
+                break;
+            }
+            if (spoken > 0)
+            {
+                sb.Append(", ");
+            }
+            sb.Append(_model.Nodes[_model.Links[l].Target].Label).Append(' ').Append(Format(_model.Links[l].Value));
+            spoken++;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The spoken reading of a ribbon: source, target, value, and share.</summary>
+    public string DescribeLink(int index)
+    {
+        var link = _model.Links[index];
+        return $"{_model.Nodes[link.Source].Label} to {_model.Nodes[link.Target].Label}: {Format(link.Value)}, {ShareOf(link.Value)} of {TotalLabel}";
+    }
+
+    /// <summary>Hit-tests a surface-local point; a node bar wins over a ribbon, and the thinnest ribbon wins over thicker ones.</summary>
+    public SankeyTraceTarget? Pick(Point point)
+    {
+        if (_model.IsEmpty || _placement is null || _nodeItems.Count < _model.Nodes.Count)
+        {
+            return null;
+        }
+        double main = _placedUpright ? point.Y : point.X;
+        double cross = _placedUpright ? point.X : point.Y;
+
+        for (int i = 0; i < _model.Nodes.Count; i++)
+        {
+            var pose = _nodeItems[i].Drawn;
+            double slack = Math.Max(0.0, (8.0 - pose.Extent) * 0.5);
+            if (main >= pose.Main - 4.0
+                && main <= pose.Main + pose.Thickness + 4.0
+                && cross >= pose.Cross - slack
+                && cross <= pose.Cross + pose.Extent + slack)
+            {
+                return new SankeyTraceTarget(i, -1);
+            }
+        }
+
+        int best = -1;
+        double bestThick = double.PositiveInfinity;
+        int linkCount = Math.Min(_model.Links.Count, _linkItems.Count);
+        for (int i = 0; i < linkCount; i++)
+        {
+            var pose = _linkItems[i].Drawn;
+            if (pose.Thick < bestThick && OnRibbon(pose, main, cross))
+            {
+                best = i;
+                bestThick = pose.Thick;
+            }
+        }
+        return best >= 0 ? new SankeyTraceTarget(-1, best) : null;
+    }
+
+    /// <summary>Touch tap: traces what is under <paramref name="point"/>; tapping the same target or empty space clears it.</summary>
+    public void Tap(Point point)
+    {
+        var target = Pick(point);
+        SetPointerTarget(target == _pointerTarget ? null : target, point);
+    }
+
+    // ---- lifecycle & Build -------------------------------------------------------------------------------------
+
+    private string EffectiveLabel => !string.IsNullOrEmpty(Label) ? Label : (!string.IsNullOrEmpty(Title) ? Title : "Flow chart");
+    private double EffectivePlotHeight => Math.Max(120.0, PlotHeight ?? Height);
+    private bool EffectiveShowParticleToggle => IsParticleToggleVisible ?? ShowParticleToggle;
+    private bool IsFullMotion => ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+    private bool CanAnimate => IsMounted && Root?.Clock is not null && IsFullMotion;
+
+    private double HeaderHeight(ArcDesignTokens tokens)
+        => Columns is { Count: > 0 } ? Math.Ceiling(Math.Max(10.0, tokens.TypeXS) * 1.5) : 0.0;
+
+    private double PlotExtent(bool upright)
+        => upright ? Math.Max(EffectivePlotHeight, Math.Max(1, _model.ColumnCount) * UprightRowSpacing) : EffectivePlotHeight;
+
+    private double SurfaceHeightFor(ArcDesignTokens tokens, bool upright)
+    {
+        if (_model.IsEmpty)
+        {
+            return EffectivePlotHeight;
+        }
+        double header = HeaderHeight(tokens);
+        return upright ? PlotExtent(true) : (header > 0.0 ? header + FigureGap : 0.0) + EffectivePlotHeight;
+    }
 
     protected override void OnUnmount()
     {
         StopLoop();
-        _nodeSprings.Clear();
-        _lastRects.Clear();
-        _lastRibbons = Array.Empty<RibbonGeom>();
+        _paintDelegate = null;
+        _boxChangedDelegate = null;
+        _hasPressed = false;
+        _pointerTarget = null;
+        _pointerAt = null;
+        _keyNode = -1;
+        _traced = null;
+        _trace = null;
+        _isFocused = false;
+        _focusVisible = false;
+        _lastTextEngine = null;
     }
 
-    private void StopLoop()
+    protected override Node Build()
     {
-        _rafTimer?.Dispose();
-        _rafTimer = null;
-        _hasLastTime = false;
+        _buildCount++;
+        var tokens = ArcThemeManager.Tokens;
+        bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
+
+        // Sync controlled/uncontrolled particles flag
+        bool propParticles = IsParticlesEnabled ?? Particles;
+        if (!_particlesInitialized)
+        {
+            _particlesInitialized = true;
+            _lastPropParticles = Particles;
+            _lastPropIsParticlesEnabled = IsParticlesEnabled;
+            _particlesEnabled.Value = propParticles;
+        }
+        else if (_lastPropIsParticlesEnabled != IsParticlesEnabled || _lastPropParticles != Particles)
+        {
+            _lastPropIsParticlesEnabled = IsParticlesEnabled;
+            _lastPropParticles = Particles;
+            if (_particlesEnabled.Peek() != propParticles)
+            {
+                _particlesEnabled.Value = propParticles;
+            }
+        }
+
+        // Subscribe to discrete state changes only (toggle click + upright layout switch)
+        bool particlesOn = _particlesEnabled.Value;
+        bool upright = _uprightState.Value;
+
+        SyncModelIfNeeded(tokens);
+
+        double surfaceH = SurfaceHeightFor(tokens, upright);
+        float targetW = _surfaceBox.Width > 1f ? _surfaceBox.Width : 560f;
+        EnsurePlacement(new Size(targetW, (float)surfaceH), tokens, dataChanged: false);
+
+        if (!fullMotion && _morphing)
+        {
+            FinishMorph();
+        }
+        SyncTooltip(tokens);
+
+        UseEffect(() =>
+        {
+            SyncLoop();
+            return null;
+        }, particlesOn, fullMotion, _model.Links.Count);
+
+        _paintDelegate ??= PaintSurface;
+        _boxChangedDelegate ??= OnSurfaceBoxChanged;
+
+        var surface = new DrawingSurface(_paintDelegate)
+        {
+            Ref = _surfaceRef,
+            Height = (float)surfaceH,
+            ClipToBounds = false,
+            TabIndex = _model.IsEmpty ? null : 0,
+            OnContentBoxChanged = _boxChangedDelegate,
+            Style = string.Format(CultureInfo.InvariantCulture, "height: {0:0.##}px;", surfaceH),
+            Class = "block w-full select-none outline-none cursor-pointer",
+            OnPointerMove = OnSurfacePointerMove,
+            OnPointerLeave = OnSurfacePointerLeave,
+            OnPointerDown = OnSurfacePointerDown,
+            OnPointerUp = OnSurfacePointerUp,
+            OnFocus = OnSurfaceFocus,
+            OnBlur = OnSurfaceBlur,
+            OnKeyDown = OnSurfaceKeyDown,
+        };
+        surface.Attributes["data-slot"] = "arc-sankey-surface";
+        surface.Attributes["role"] = "img";
+        surface.Attributes["aria-label"] = Reading ?? EffectiveLabel;
+
+        // Backwards-compatible pointer-events-none semantic node anchors so slot queries & MoveTo(nodeSlot)
+        // hit the exact rendered node bars on the DrawingSurface with ZERO per-frame DOM rebuilds.
+        var stageChildren = new NodeList(_model.Nodes.Count + 1) { surface };
+        if (!_model.IsEmpty && _placement is not null && targetW > 1f && surfaceH > 1.0)
+        {
+            for (int i = 0; i < _model.Nodes.Count; i++)
+            {
+                var node = _model.Nodes[i];
+                var rect = SankeyFlowRenderer.RectOf(upright, _placement.Nodes[i]);
+                double leftPct = Math.Clamp(rect.X / targetW * 100.0, 0.0, 100.0);
+                double topPct = Math.Clamp(rect.Y / surfaceH * 100.0, 0.0, 100.0);
+                double wPct = Math.Clamp(Math.Max(rect.Width, 8f) / targetW * 100.0, 0.5, 100.0);
+                double hPct = Math.Clamp(Math.Max(rect.Height, 8f) / surfaceH * 100.0, 0.5, 100.0);
+
+                var anchor = new Span
+                {
+                    Key = node.Id,
+                    Class = "pointer-events-none absolute block",
+                    Style = FormattableString.Invariant($"left: {leftPct:0.##}%; top: {topPct:0.##}%; width: {wPct:0.##}%; height: {hPct:0.##}%;"),
+                };
+                anchor.Attributes["data-slot"] = "arc-sankey-node";
+                anchor.Attributes["data-node-id"] = node.Id;
+                anchor.Attributes["aria-label"] = DescribeNode(i);
+                stageChildren.Add(anchor);
+            }
+        }
+
+        var stage = new Div
+        {
+            Class = "relative w-full",
+            Children = stageChildren,
+        };
+        stage.Attributes["data-slot"] = "arc-sankey-stage";
+
+        var rootChildren = new NodeList(3);
+
+        if (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Description))
+        {
+            var header = new Div { Class = "flex flex-col gap-0.5 mb-3" };
+            if (!string.IsNullOrEmpty(Title))
+            {
+                header.Children.Add(new UIText(Title) { Class = "text-sm font-semibold text-foreground" });
+            }
+            if (!string.IsNullOrEmpty(Description))
+            {
+                header.Children.Add(new UIText(Description) { Class = "text-xs text-secondary" });
+            }
+            rootChildren.Add(header);
+        }
+
+        rootChildren.Add(stage);
+
+        // Particle switch (right-aligned under the plot, hidden automatically when empty or in Reduced/Off motion)
+        if (EffectiveShowParticleToggle && !_model.IsEmpty && fullMotion)
+        {
+            var sw = new Switch
+            {
+                Checked = particlesOn,
+                Label = ParticleToggleLabel,
+                CheckedChanged = next => SetParticlesEnabled(next),
+            };
+            var toggleRow = new Div
+            {
+                Class = "flex w-full items-center justify-end",
+                Style = string.Format(CultureInfo.InvariantCulture, "margin-top: {0:0.##}px;", FigureGap),
+                Children = [sw],
+            };
+            toggleRow.Attributes["data-slot"] = "arc-sankey-flow-toggle";
+            rootChildren.Add(toggleRow);
+        }
+
+        var rootDiv = new Div { Children = rootChildren };
+        rootDiv.Attributes["data-empty"] = _model.IsEmpty ? "true" : "false";
+        rootDiv.Attributes["data-upright"] = upright ? "true" : "false";
+        rootDiv.Attributes["data-particles"] = (particlesOn && fullMotion) ? "true" : "false";
+
+        string defaultClasses = Frameless
+            ? "flex w-full flex-col text-foreground"
+            : "flex w-full flex-col rounded-panel border border-border bg-surface p-5 shadow-resting text-foreground";
+
+        return AdvChartParts.Style(rootDiv, "arc-sankey-flow", defaultClasses, Class, Rest);
+    }
+
+    // ---- model rebuild & layout placement ---------------------------------------------------------------------
+
+    private void SyncModelIfNeeded(ArcDesignTokens tokens)
+    {
+        int fingerprint = ComputeDataFingerprint(Nodes, Links);
+        bool unchanged = _hasInitialModel
+            && ReferenceEquals(_lastNodesRef, Nodes)
+            && ReferenceEquals(_lastLinksRef, Links)
+            && _lastDataFingerprint == fingerprint;
+        if (unchanged)
+        {
+            return;
+        }
+
+        _lastNodesRef = Nodes;
+        _lastLinksRef = Links;
+        _lastDataFingerprint = fingerprint;
+
+        string? keyId = _keyNode >= 0 && _keyNode < _model.Nodes.Count ? _model.Nodes[_keyNode].Id : null;
+        _model = SankeyFlowModel.Build(Nodes, Links);
+        _placement = null;
+        _tipSignature = null;
+        _keyNode = keyId is null ? -1 : FindNode(keyId);
+        _pointerTarget = null;
+        _traced = null;
+        _trace = null;
+        _dim.Jump(0.0);
+        _pour.Jump(1.0);
+        _tooltipOpen = false;
+        _tooltipPresence.Jump(0.0);
+        _traceStamp++;
+
+        bool upright = _surfaceBox.Width > 1f && _surfaceBox.Width < UprightBelow;
+        double surfaceH = SurfaceHeightFor(tokens, upright);
+        float width = _surfaceBox.Width > 1f ? _surfaceBox.Width : 560f;
+        bool shouldAnimate = _hasInitialModel && CanAnimate;
+        _hasInitialModel = true;
+
+        EnsurePlacement(new Size(width, (float)surfaceH), tokens, dataChanged: true, allowAnimate: shouldAnimate);
+    }
+
+    private static int ComputeDataFingerprint(IReadOnlyList<SankeyNode>? nodes, IReadOnlyList<SankeyLink>? links)
+    {
+        var hc = new HashCode();
+        if (nodes is not null)
+        {
+            hc.Add(nodes.Count);
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var n = nodes[i];
+                if (n is null) continue;
+                hc.Add(n.Id, StringComparer.Ordinal);
+                hc.Add(n.Label, StringComparer.Ordinal);
+                hc.Add(n.Column);
+                hc.Add(n.Color);
+            }
+        }
+        if (links is not null)
+        {
+            hc.Add(links.Count);
+            for (int i = 0; i < links.Count; i++)
+            {
+                var l = links[i];
+                if (l is null) continue;
+                hc.Add(l.SourceId, StringComparer.Ordinal);
+                hc.Add(l.TargetId, StringComparer.Ordinal);
+                hc.Add(l.Value);
+            }
+        }
+        return hc.ToHashCode();
+    }
+
+    private int FindNode(string id)
+    {
+        for (int i = 0; i < _model.Nodes.Count; i++)
+        {
+            if (string.Equals(_model.Nodes[i].Id, id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void EnsurePlacement(Size size, ArcDesignTokens tokens, bool dataChanged, bool allowAnimate = false)
+    {
+        float w = MathF.Max(1f, size.Width);
+        float h = MathF.Max(1f, size.Height);
+        bool upright = w < UprightBelow;
+
+        if (!dataChanged
+            && _placement is not null
+            && MathF.Abs(w - _placedWidth) <= 0.25f
+            && MathF.Abs(h - _placedHeight) <= 0.25f
+            && upright == _placedUpright)
+        {
+            return;
+        }
+
+        _placedWidth = w;
+        _placedHeight = h;
+        _placedUpright = upright;
+
+        double headerH = HeaderHeight(tokens);
+        SankeyFlowLayoutOptions options;
+        if (upright)
+        {
+            double rowHeader = headerH > 0.0 ? headerH + 2.0 : 0.0;
+            options = new SankeyFlowLayoutOptions(
+                rowHeader,
+                PlotExtent(true) - UprightBeneath,
+                SankeyFlowRenderer.Inset,
+                w - SankeyFlowRenderer.Inset,
+                NodeThickness,
+                Math.Min(NodeGap, 8.0));
+        }
+        else
+        {
+            double top = headerH > 0.0 ? headerH + FigureGap : 0.0;
+            options = new SankeyFlowLayoutOptions(
+                SankeyFlowRenderer.Inset,
+                w - SankeyFlowRenderer.Inset,
+                top + SankeyFlowRenderer.Inset,
+                top + EffectivePlotHeight - SankeyFlowRenderer.Inset,
+                NodeThickness,
+                NodeGap);
+        }
+
+        _placement = SankeyFlowLayout.Arrange(_model, options);
+        Retarget(_placement, dataChanged, allowAnimate);
+    }
+
+    private void Retarget(SankeyFlowPlacement placement, bool dataChanged, bool allowAnimate)
+    {
+        double sum = 0.0;
+        for (int i = 0; i < _model.Links.Count; i++)
+        {
+            sum += _model.Links[i].Value;
+        }
+
+        if (dataChanged || _nodeItems.Count < placement.Nodes.Length || _linkItems.Count < placement.Links.Length)
+        {
+            RebuildItems(placement);
+        }
+        else
+        {
+            for (int i = 0; i < placement.Nodes.Length; i++)
+            {
+                _nodeItems[i].To = placement.Nodes[i];
+                if (!_morphing)
+                {
+                    _nodeItems[i].Drawn = placement.Nodes[i];
+                }
+            }
+            for (int i = 0; i < placement.Links.Length; i++)
+            {
+                _linkItems[i].To = placement.Links[i];
+                if (!_morphing)
+                {
+                    _linkItems[i].Drawn = placement.Links[i];
+                }
+            }
+        }
+
+        for (int i = 0; i < placement.Links.Length; i++)
+        {
+            PlanParticles(_linkItems[i], i, _model.Links[i].Value, sum);
+        }
+
+        _staggerStep = _model.ColumnCount > 1 ? Math.Min(0.08, 0.4 / _model.ColumnCount) : 0.0;
+        _maxStagger = _staggerStep * Math.Max(0, _model.ColumnCount - 1);
+        _poseStamp++;
+
+        if (dataChanged)
+        {
+            if (allowAnimate && !_model.IsEmpty)
+            {
+                Play(entrance: false, allowAnimate: true);
+            }
+            else
+            {
+                FinishMorph();
+            }
+        }
+    }
+
+    private void RebuildItems(SankeyFlowPlacement placement)
+    {
+        var oldNodes = new Dictionary<string, SankeyNodeDrawItem>(_nodeItems.Count, StringComparer.Ordinal);
+        foreach (var item in _nodeItems)
+        {
+            oldNodes[item.Id] = item;
+        }
+        var oldLinks = new Dictionary<string, SankeyLinkDrawItem>(_linkItems.Count, StringComparer.Ordinal);
+        foreach (var item in _linkItems)
+        {
+            oldLinks[item.Key] = item;
+        }
+
+        _nodeItems.Clear();
+        _linkItems.Clear();
+
+        for (int i = 0; i < placement.Nodes.Length; i++)
+        {
+            var node = _model.Nodes[i];
+            var to = placement.Nodes[i];
+            var from = oldNodes.Remove(node.Id, out var prev) ? prev.Drawn : CollapsedNode(to);
+            _nodeItems.Add(new SankeyNodeDrawItem
+            {
+                Id = node.Id,
+                Label = node.Label,
+                Column = node.Column,
+                ExplicitColor = node.ExplicitColor,
+                From = from,
+                To = to,
+                Drawn = from,
+            });
+        }
+
+        for (int i = 0; i < placement.Links.Length; i++)
+        {
+            var link = _model.Links[i];
+            var to = placement.Links[i];
+            var from = oldLinks.Remove(link.Key, out var prev) ? prev.Drawn : CollapsedLink(to);
+            var srcNode = _model.Nodes[link.Source];
+            var dstNode = _model.Nodes[link.Target];
+            _linkItems.Add(new SankeyLinkDrawItem
+            {
+                Key = link.Key,
+                SourceColumn = srcNode.Column,
+                TargetColumn = dstNode.Column,
+                SourceExplicitColor = srcNode.ExplicitColor,
+                TargetExplicitColor = dstNode.ExplicitColor,
+                From = from,
+                To = to,
+                Drawn = from,
+                Seed = (i * SankeyFlowRenderer.GoldenRatio) % 1.0,
+            });
+        }
+
+        // Departing ghosts shrink away cleanly during morphing and drop when the spring settles.
+        foreach (var ghost in oldNodes.Values)
+        {
+            ghost.From = ghost.Drawn;
+            ghost.To = ghost.Drawn;
+            ghost.To.Cross += ghost.Drawn.Extent * 0.5;
+            ghost.To.Extent = 0.0;
+            _nodeItems.Add(ghost);
+        }
+        foreach (var ghost in oldLinks.Values)
+        {
+            ghost.From = ghost.Drawn;
+            ghost.To = ghost.Drawn;
+            ghost.To.Thick = 0.0;
+            ghost.Particles = 0;
+            ghost.FillStamp = -1;
+            _linkItems.Add(ghost);
+        }
+    }
+
+    private static SankeyNodePose CollapsedNode(in SankeyNodePose pose) => new()
+    {
+        Main = pose.Main,
+        Cross = pose.CrossCenter,
+        Extent = 0.0,
+        Thickness = pose.Thickness,
+    };
+
+    private static SankeyLinkPose CollapsedLink(in SankeyLinkPose pose) => new()
+    {
+        M0 = pose.M0,
+        M1 = pose.M0,
+        C0 = pose.C0,
+        C1 = pose.C0,
+        Thick = 0.0,
+    };
+
+    private static void PlanParticles(SankeyLinkDrawItem item, int index, double value, double sum)
+    {
+        double length = Math.Max(40.0, Math.Abs(item.To.M1 - item.To.M0) + Math.Abs(item.To.C1 - item.To.C0) * 0.5);
+        item.Speed = (46.0 + 18.0 * ((index * SankeyFlowRenderer.PlasticRatio) % 1.0)) / length;
+        if (item.To.Thick < 0.75 || sum <= 0.0)
+        {
+            item.Particles = 0;
+            return;
+        }
+        int byValue = Math.Max(1, (int)Math.Round(value / sum * 420.0));
+        int byArea = Math.Max(1, (int)Math.Ceiling(item.To.Thick * length / 450.0));
+        item.Particles = Math.Min(MaxParticlesPerRibbon, Math.Min(byValue, byArea));
+    }
+
+    // ---- motion & animation loop -------------------------------------------------------------------------------
+
+    private void Play(bool entrance, bool allowAnimate)
+    {
+        if (entrance)
+        {
+            foreach (var item in _nodeItems)
+            {
+                item.From = CollapsedNode(item.To);
+                item.Drawn = item.From;
+            }
+            foreach (var item in _linkItems)
+            {
+                item.From = CollapsedLink(item.To);
+                item.Drawn = item.From;
+            }
+        }
+
+        if (!allowAnimate || !CanAnimate)
+        {
+            FinishMorph();
+            return;
+        }
+
+        _morphing = true;
+        _entrance = entrance;
+        _progress.Jump(0.0);
+        _progress.AnimateTo(1.0);
+        _poseStamp++;
+        EnsureLoop();
+        InvalidateSurfacePaint();
+    }
+
+    private void ApplyMorphProgress(double t)
+    {
+        double span = Math.Max(0.05, 1.0 - _maxStagger);
+        for (int i = 0; i < _nodeItems.Count; i++)
+        {
+            var item = _nodeItems[i];
+            double local = _entrance ? Math.Clamp((t - item.Column * _staggerStep) / span, 0.0, 1.0) : t;
+            item.Drawn = SankeyNodePose.Mix(item.From, item.To, local);
+        }
+        for (int i = 0; i < _linkItems.Count; i++)
+        {
+            var item = _linkItems[i];
+            double local = _entrance ? Math.Clamp((t - item.SourceColumn * _staggerStep) / span, 0.0, 1.0) : t;
+            item.Drawn = SankeyLinkPose.Mix(item.From, item.To, local);
+        }
+        _poseStamp++;
+    }
+
+    private void FinishMorph()
+    {
+        _morphing = false;
+        _progress.Jump(1.0);
+        if (_nodeItems.Count > _model.Nodes.Count)
+        {
+            _nodeItems.RemoveRange(_model.Nodes.Count, _nodeItems.Count - _model.Nodes.Count);
+        }
+        if (_linkItems.Count > _model.Links.Count)
+        {
+            _linkItems.RemoveRange(_model.Links.Count, _linkItems.Count - _model.Links.Count);
+        }
+        for (int i = 0; i < _nodeItems.Count; i++)
+        {
+            _nodeItems[i].Drawn = _nodeItems[i].To;
+        }
+        for (int i = 0; i < _linkItems.Count; i++)
+        {
+            _linkItems[i].Drawn = _linkItems[i].To;
+        }
+        _poseStamp++;
+        InvalidateSurfacePaint();
+    }
+
+    private bool HasActiveAnimation()
+        => _morphing
+            || _dim.IsAnimating
+            || _pour.IsAnimating
+            || _tooltipPresence.IsAnimating
+            || _tooltipPosition.IsAnimating
+            || IsDrawingParticles;
+
+    private void SyncLoop()
+    {
+        if (HasActiveAnimation() && CanAnimate)
+        {
+            EnsureLoop();
+        }
+        else if (!IsDrawingParticles && !_morphing && !_dim.IsAnimating && !_pour.IsAnimating && !_tooltipPresence.IsAnimating && !_tooltipPosition.IsAnimating)
+        {
+            StopLoop();
+        }
     }
 
     private void EnsureLoop()
     {
-        if (_rafTimer is not null || !IsMounted || Root?.Clock is not { } clock) return;
-        _lastTime = clock.Now;
-        _hasLastTime = true;
-
-        void ScheduleNext() => _rafTimer = clock.Schedule(FrameInterval, OnFrame);
-
-        void OnFrame()
+        if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
         {
-            _rafTimer = null;
-            if (!IsMounted || Root?.Clock is not { } clk) return;
+            return;
+        }
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
 
-            double dt = _hasLastTime ? (clk.Now - _lastTime).TotalSeconds : FrameDtSec;
-            _lastTime = clk.Now;
-            _hasLastTime = true;
-            if (dt <= 0.0001 || dt > 0.1) dt = FrameDtSec;
+        void ScheduleNext() => _loopTimer = clock.Schedule(SankeyFlowMotionSpecs.FrameInterval, OnTick);
+
+        void OnTick()
+        {
+            _loopTimer = null;
+            if (!IsMounted || Root?.Clock is not { } clk)
+            {
+                return;
+            }
+
+            double dt = _hasLastTickTime ? (clk.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
+            _lastTickTime = clk.Now;
+            _hasLastTickTime = true;
+            if (dt <= 0.0001 || dt > SankeyFlowMotionSpecs.MaxFrameDt)
+            {
+                dt = 1.0 / 60.0;
+            }
 
             bool keep = StepAnimation(dt);
-            _animTick.Value = _animTick.Peek() + 1;
-            if (keep) ScheduleNext();
+            InvalidateSurfacePaint();
+            if (keep)
+            {
+                ScheduleNext();
+            }
         }
 
         ScheduleNext();
     }
 
+    private void StopLoop()
+    {
+        _loopTimer?.Dispose();
+        _loopTimer = null;
+        _hasLastTickTime = false;
+    }
+
     private bool StepAnimation(double dt)
     {
-        bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        bool particlesActive = fullMotion && (_initialized ? _particlesOn.Peek() : Particles);
-        bool hasHover = !string.IsNullOrEmpty(_hoveredNodeId.Peek()) || _hoveredLinkIndex.Peek() >= 0;
-        double targetPour = hasHover ? 1.0 : 0.0;
-
-        if (!fullMotion)
+        if (!IsFullMotion)
         {
-            _reveal = 1.0;
-            _revealVel = 0;
-            _pour = targetPour;
-            _pourVel = 0;
+            if (_morphing) FinishMorph();
+            _dim.Jump(_traced is null ? 0.0 : 1.0);
+            _pour.Jump(1.0);
+            _tooltipPresence.Jump(_tooltipOpen ? 1.0 : 0.0);
+            _tooltipPosition.Jump(_tooltipPosition.Target);
             return false;
         }
 
         bool moving = false;
-        moving |= StepSpring(ref _reveal, ref _revealVel, 1.0, 170.0, 24.0, dt);
-        moving |= StepSpring(ref _pour, ref _pourVel, targetPour, 260.0, 28.0, dt);
 
-        // Morph node positions/heights toward latest layout targets
-        const double kNode = 190.0;
-        const double cNode = 25.0;
-        foreach (var kv in _lastRects)
+        if (_morphing)
         {
-            if (!_nodeSprings.TryGetValue(kv.Key, out var st))
+            var spec = _entrance ? SankeyFlowMotionSpecs.EntranceSpring : SankeyFlowMotionSpecs.MorphSpring;
+            bool stillMorphing = _progress.Step(spec, dt);
+            if (stillMorphing)
             {
-                _nodeSprings[kv.Key] = (kv.Value.Top, kv.Value.Height, 0f, 0f);
-                continue;
+                ApplyMorphProgress(_progress.Value);
+                moving = true;
             }
-            double top = st.Top, vTop = st.VelTop;
-            double h = st.Height, vH = st.VelHeight;
-            moving |= StepSpring(ref top, ref vTop, kv.Value.Top, kNode, cNode, dt);
-            moving |= StepSpring(ref h, ref vH, kv.Value.Height, kNode, cNode, dt);
-            _nodeSprings[kv.Key] = ((float)top, (float)h, (float)vTop, (float)vH);
+            else
+            {
+                FinishMorph();
+            }
         }
 
-        if (particlesActive)
+        moving |= _dim.Step(dt);
+        moving |= _pour.Step(SankeyFlowMotionSpecs.PourSpring, dt);
+        moving |= _tooltipPresence.Step(dt);
+        moving |= _tooltipPosition.Step(SankeyFlowMotionSpecs.TooltipFollowSpring, dt);
+
+        if (IsDrawingParticles)
         {
-            _particlePhase = (_particlePhase + (float)(dt * 0.24)) % 1.0f;
+            _particleClock += dt;
             moving = true;
         }
 
         return moving;
     }
 
-    private static bool StepSpring(ref double x, ref double v, double target, double k, double c, double dt)
+    // ---- painting & surface events ----------------------------------------------------------------------------
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
-        double d = x - target;
-        double a = -k * d - c * v;
-        v += a * dt;
-        x += v * dt;
-        if (Math.Abs(x - target) < 0.01 && Math.Abs(v) < 0.02)
+        _lastTextEngine = ctx.TextEngine;
+        var tokens = ArcThemeManager.Tokens;
+
+        if (ctx.ContentBox.Width > 1f && ctx.ContentBox.Height > 1f)
         {
-            x = target;
-            v = 0;
-            return false;
+            _surfaceBox = ctx.ContentBox;
+            EnsurePlacement(ctx.ContentBox.Size, tokens, dataChanged: false);
+            if (_traced is not null)
+            {
+                SyncTooltip(tokens);
+            }
         }
-        return true;
+
+        var state = new SankeyFlowRenderer.PaintState
+        {
+            Tokens = tokens,
+            Model = _model,
+            Placement = _placement,
+            NodeItems = _nodeItems,
+            LinkItems = _linkItems,
+            Columns = Columns,
+            FormatValue = Format,
+            EmptyLabel = EmptyLabel,
+            SurfaceBox = new Rect(0f, 0f, _placedWidth > 1f ? _placedWidth : ctx.ContentBox.Width, _placedHeight > 1f ? _placedHeight : ctx.ContentBox.Height),
+            Upright = _placedUpright,
+            NodeThickness = NodeThickness,
+            NodeRadius = NodeRadius,
+            ParticleRadius = ParticleRadius,
+            PoseStamp = _poseStamp,
+            TraceStamp = _traceStamp,
+            ActiveTrace = _trace,
+            HasTracedTarget = _traced is not null,
+            Dim = _dim.Value,
+            Pour = _pour.Value,
+            DrawParticles = IsDrawingParticles,
+            ParticleClock = _particleClock,
+            ShowFocusRing = _focusVisible && _isFocused && _keyNode >= 0,
+            KeyNode = _keyNode,
+            TooltipRows = _tooltipRows,
+            TooltipOrigin = _tooltipPosition.Value,
+            TooltipSize = _tooltipSize,
+            TooltipPresence = _tooltipPresence.Value,
+        };
+
+        _renderer.Render(ctx.DrawingContext, ctx.TextEngine, state);
     }
 
-    protected override Node Build()
+    private void OnSurfaceBoxChanged(Rect contentBox, float _)
     {
+        if (contentBox.Width <= 1f || contentBox.Height <= 1f)
+        {
+            return;
+        }
+        _surfaceBox = contentBox;
+        bool nextUpright = contentBox.Width < UprightBelow;
+        if (nextUpright != _uprightState.Peek())
+        {
+            _uprightState.Value = nextUpright;
+            return;
+        }
         var tokens = ArcThemeManager.Tokens;
-        var nodes = Nodes ?? Array.Empty<SankeyNode>();
-        var links = Links ?? Array.Empty<SankeyLink>();
-        string? hoveredNodeId = _hoveredNodeId.Value;
-        int hoveredLinkIdx = _hoveredLinkIndex.Value;
-        bool storedParticles = _particlesOn.Value;
-        bool particlesOn = _initialized ? storedParticles : Particles;
-        _ = _animTick.Value;
+        EnsurePlacement(contentBox.Size, tokens, dataChanged: false);
+        SyncTooltip(tokens);
+        InvalidateSurfacePaint();
+    }
 
-        UseEffect(() =>
+    private void InvalidateSurfacePaint()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement surfaceEl)
         {
-            if (!_initialized)
+            surfaceEl.InvalidatePaint();
+        }
+    }
+
+    // ---- pointer, touch, keyboard & tracing --------------------------------------------------------------------
+
+    private SankeyTraceTarget? EffectiveTarget => _pointerTarget ?? (_keyNode >= 0 ? new SankeyTraceTarget(_keyNode, -1) : null);
+
+    private Point ToLocalPoint(PointerEvent e)
+    {
+        if (_surfaceRef.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Width <= 0f || rect.Height <= 0f)
             {
-                _initialized = true;
-                _particlesOn.Value = Particles;
-                bool full = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-                _reveal = full ? 0.05 : 1.0;
-                if (full) EnsureLoop();
+                rect = el.GetBoundingClientRect();
             }
-            return null;
-        });
+            return new Point(e.Position.X - rect.Left, e.Position.Y - rect.Top);
+        }
+        return e.Position;
+    }
 
-        UseEffect(() =>
+    private void OnSurfacePointerMove(PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Touch)
         {
-            if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
-            {
-                EnsureLoop();
-            }
-            return null;
-        }, particlesOn, hoveredNodeId, hoveredLinkIdx, nodes, links);
+            return;
+        }
+        var local = ToLocalPoint(e);
+        SetPointerTarget(Pick(local), local);
+    }
 
-        // Compute target layout
-        float canvasW = 580f;
-        float canvasH = Math.Max(200f, Height);
-        float padLeft = 10f;
-        float padRight = 104f; // right gutter for last-column labels
-        float padY = 14f;
-        float nodeW = 10f;
-        float nodeGap = 14f;
-
-        int maxCol = 0;
-        var nodeMap = new Dictionary<string, SankeyNode>(nodes.Count, StringComparer.Ordinal);
-        var inSum = new Dictionary<string, double>(nodes.Count, StringComparer.Ordinal);
-        var outSum = new Dictionary<string, double>(nodes.Count, StringComparer.Ordinal);
-        var colIndexMap = new Dictionary<string, int>(nodes.Count, StringComparer.Ordinal);
-
-        for (int i = 0; i < nodes.Count; i++)
+    private void OnSurfacePointerLeave(PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Touch)
         {
-            var n = nodes[i];
-            nodeMap[n.Id] = n;
-            if (n.Column > maxCol) maxCol = n.Column;
+            return;
+        }
+        SetPointerTarget(null, null);
+    }
+
+    private void OnSurfacePointerDown(PointerEvent e)
+    {
+        _pressedAt = ToLocalPoint(e);
+        _hasPressed = true;
+    }
+
+    private void OnSurfacePointerUp(PointerEvent e)
+    {
+        if (!_hasPressed)
+        {
+            return;
+        }
+        _hasPressed = false;
+        var local = ToLocalPoint(e);
+        float dx = MathF.Abs(local.X - _pressedAt.X);
+        float dy = MathF.Abs(local.Y - _pressedAt.Y);
+        if (dx > TapSlop || dy > TapSlop)
+        {
+            return;
         }
 
-        double totalFlow = 0;
-        for (int i = 0; i < links.Count; i++)
+        if (e.PointerType == PointerType.Touch || e.PointerType == PointerType.Pen)
         {
-            var l = links[i];
-            double v = Math.Max(0, l.Value);
-            outSum[l.SourceId] = outSum.GetValueOrDefault(l.SourceId) + v;
-            inSum[l.TargetId] = inSum.GetValueOrDefault(l.TargetId) + v;
-            if (nodeMap.TryGetValue(l.SourceId, out var src) && src.Column == 0)
+            Tap(local);
+        }
+
+        var hit = Pick(local);
+        if (hit is { IsNode: true } nodeHit && nodeHit.Node < _model.Nodes.Count)
+        {
+            InvokeNodeClick(nodeHit.Node);
+        }
+    }
+
+    private void InvokeNodeClick(int nodeIndex)
+    {
+        if (OnNodeClick is null || nodeIndex < 0 || nodeIndex >= _model.Nodes.Count)
+        {
+            return;
+        }
+        var mn = _model.Nodes[nodeIndex];
+        var payload = mn.SourceNode ?? new SankeyNode(mn.Id, mn.Label, mn.Column, mn.ExplicitColor);
+        OnNodeClick.Invoke(payload);
+    }
+
+    private void OnSurfaceFocus(FocusEvent _)
+    {
+        _isFocused = true;
+        _focusVisible = true;
+        if (_keyNode < 0 && !_model.IsEmpty)
+        {
+            SetKeyNode(FirstNodeOf(0, 1));
+        }
+        InvalidateSurfacePaint();
+    }
+
+    private void OnSurfaceBlur(FocusEvent _)
+    {
+        _isFocused = false;
+        _focusVisible = false;
+        SetKeyNode(-1);
+        InvalidateSurfacePaint();
+    }
+
+    private void OnSurfaceKeyDown(KeyEvent e)
+    {
+        if (e.DefaultPrevented || _model.IsEmpty)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case "ArrowUp":
+                MoveKey(e, _placedUpright ? -1 : 0, _placedUpright ? 0 : -1);
+                break;
+            case "ArrowDown":
+                MoveKey(e, _placedUpright ? 1 : 0, _placedUpright ? 0 : 1);
+                break;
+            case "ArrowLeft":
+                MoveKey(e, _placedUpright ? 0 : -1, _placedUpright ? -1 : 0);
+                break;
+            case "ArrowRight":
+                MoveKey(e, _placedUpright ? 0 : 1, _placedUpright ? 1 : 0);
+                break;
+            case "Home":
+                e.PreventDefault();
+                _focusVisible = true;
+                SetKeyNode(FirstNodeOf(0, 1));
+                break;
+            case "End":
+                e.PreventDefault();
+                _focusVisible = true;
+                SetKeyNode(FirstNodeOf(_model.ColumnCount - 1, -1));
+                break;
+            case "Escape" when _keyNode >= 0 || _pointerTarget is not null:
+                e.PreventDefault();
+                _pointerTarget = null;
+                _pointerAt = null;
+                _keyNode = -1;
+                ApplyTrace();
+                break;
+            case "Enter":
+            case " ":
+                if (_keyNode >= 0 && _keyNode < _model.Nodes.Count)
+                {
+                    e.PreventDefault();
+                    InvokeNodeClick(_keyNode);
+                }
+                break;
+        }
+    }
+
+    private int FirstNodeOf(int column, int direction)
+    {
+        if (_placement is null)
+        {
+            return -1;
+        }
+        var columns = _placement.Columns;
+        for (int c = column; c >= 0 && c < columns.Length; c += direction)
+        {
+            if (columns[c].Length > 0)
             {
-                totalFlow += v;
+                return columns[c][0];
             }
         }
-        if (totalFlow <= 0) totalFlow = 1;
+        return -1;
+    }
 
-        var columns = new List<SankeyNode>[maxCol + 1];
-        for (int c = 0; c <= maxCol; c++) columns[c] = new List<SankeyNode>();
-        for (int i = 0; i < nodes.Count; i++)
+    private void MoveKey(KeyEvent e, int columns, int rows)
+    {
+        e.PreventDefault();
+        _focusVisible = true;
+        if (_placement is null)
         {
-            int c = Math.Clamp(nodes[i].Column, 0, maxCol);
-            colIndexMap[nodes[i].Id] = columns[c].Count;
-            columns[c].Add(nodes[i]);
+            return;
+        }
+        if (_keyNode < 0)
+        {
+            SetKeyNode(FirstNodeOf(0, 1));
+            return;
         }
 
-        var colors = new Dictionary<string, Color>(nodes.Count, StringComparer.Ordinal);
-        var targetRects = new Dictionary<string, Rect>(nodes.Count, StringComparer.Ordinal);
-        float usableH = canvasH - padY * 2f;
-
-        for (int c = 0; c <= maxCol; c++)
+        int column = _model.Nodes[_keyNode].Column;
+        var members = _placement.Columns[column];
+        if (rows != 0)
         {
-            var colNodes = columns[c];
-            if (colNodes.Count == 0) continue;
-
-            double colTotal = 0;
-            for (int i = 0; i < colNodes.Count; i++)
-            {
-                double v = Math.Max(inSum.GetValueOrDefault(colNodes[i].Id), outSum.GetValueOrDefault(colNodes[i].Id));
-                colTotal += Math.Max(1.0, v);
-            }
-
-            float x = maxCol == 0
-                ? padLeft
-                : padLeft + (canvasW - padLeft - padRight - nodeW) * c / maxCol;
-            float avail = Math.Max(40f, usableH - nodeGap * Math.Max(0, colNodes.Count - 1));
-            float y = padY;
-
-            for (int i = 0; i < colNodes.Count; i++)
-            {
-                var n = colNodes[i];
-                double v = Math.Max(1.0, Math.Max(inSum.GetValueOrDefault(n.Id), outSum.GetValueOrDefault(n.Id)));
-                float h = Math.Max(14f, (float)(v / colTotal) * avail);
-                targetRects[n.Id] = new Rect(x, y, nodeW, h);
-                // Sources wear series-1..4 hues; downstream nodes get subtle neutral/tinted ink unless overridden
-                colors[n.Id] = c == 0
-                    ? AdvChartParts.SeriesColor(tokens, i, n.Color)
-                    : (n.Color ?? AdvChartParts.WithAlpha(tokens.TextMuted, 0.55f));
-                y += h + nodeGap;
-            }
+            int at = Array.IndexOf(members, _keyNode);
+            SetKeyNode(members[Math.Clamp(at + rows, 0, members.Length - 1)]);
+            return;
         }
 
-        _lastRects.Clear();
-        foreach (var kv in targetRects)
+        for (int c = column + columns; c >= 0 && c < _placement.Columns.Length; c += columns)
         {
-            _lastRects[kv.Key] = kv.Value;
-            if (!_nodeSprings.ContainsKey(kv.Key))
-            {
-                _nodeSprings[kv.Key] = (kv.Value.Top, kv.Value.Height, 0f, 0f);
-            }
-        }
-
-        bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
-        float revealF = fullMotion ? (float)Math.Clamp(_reveal, 0.05, 1.0) : 1f;
-
-        // Animated node rects (grown from center on reveal, spring-morphed on data switch)
-        var animRects = new Dictionary<string, Rect>(targetRects.Count, StringComparer.Ordinal);
-        foreach (var kv in targetRects)
-        {
-            var tr = kv.Value;
-            float top = tr.Top;
-            float h = tr.Height;
-            if (fullMotion && _nodeSprings.TryGetValue(kv.Key, out var sp))
-            {
-                top = sp.Top;
-                h = sp.Height;
-            }
-            float center = top + h * 0.5f;
-            float rh = h * revealF;
-            animRects[kv.Key] = new Rect(tr.Left, center - rh * 0.5f, tr.Width, MathF.Max(2f, rh));
-        }
-
-        // Build ribbon geometry
-        var srcCursor = new Dictionary<string, float>(animRects.Count, StringComparer.Ordinal);
-        var dstCursor = new Dictionary<string, float>(animRects.Count, StringComparer.Ordinal);
-        foreach (var kv in animRects)
-        {
-            srcCursor[kv.Key] = kv.Value.Top;
-            dstCursor[kv.Key] = kv.Value.Top;
-        }
-
-        var ribbons = new List<RibbonGeom>(links.Count);
-        for (int i = 0; i < links.Count; i++)
-        {
-            var link = links[i];
-            if (!animRects.TryGetValue(link.SourceId, out var sr) || !animRects.TryGetValue(link.TargetId, out var tr))
+            var next = _placement.Columns[c];
+            if (next.Length == 0)
             {
                 continue;
             }
-            double sTot = Math.Max(1.0, outSum.GetValueOrDefault(link.SourceId));
-            double tTot = Math.Max(1.0, inSum.GetValueOrDefault(link.TargetId));
-            float sh = MathF.Max(1.5f, (float)(link.Value / sTot) * sr.Height);
-            float th = MathF.Max(1.5f, (float)(link.Value / tTot) * tr.Height);
-
-            float y0 = srcCursor[link.SourceId];
-            float y1 = dstCursor[link.TargetId];
-            srcCursor[link.SourceId] = y0 + sh;
-            dstCursor[link.TargetId] = y1 + th;
-
-            Color srcCol = colors.GetValueOrDefault(link.SourceId, tokens.Series1);
-            ribbons.Add(new RibbonGeom(link, sr.Right, y0, sh, tr.Left, y1, th, srcCol, link.Value / totalFlow));
-        }
-        _lastRibbons = ribbons.ToArray();
-
-        // Full end-to-end trace (upstream + downstream across all columns!)
-        HashSet<string>? tracedNodes = null;
-        Dictionary<int, double>? tracedLinkShare = null;
-        Color traceHue = tokens.Series1;
-
-        if (!string.IsNullOrEmpty(hoveredNodeId) && nodeMap.ContainsKey(hoveredNodeId))
-        {
-            TraceFromNode(hoveredNodeId, links, inSum, outSum, out tracedNodes, out tracedLinkShare);
-            if (colors.TryGetValue(hoveredNodeId, out var nc) && nodeMap[hoveredNodeId].Column == 0)
+            double center = _placement.Nodes[_keyNode].CrossCenter;
+            int best = next[0];
+            foreach (int candidate in next)
             {
-                traceHue = nc;
-            }
-        }
-        else if (hoveredLinkIdx >= 0 && hoveredLinkIdx < ribbons.Count)
-        {
-            var rl = ribbons[hoveredLinkIdx];
-            TraceFromNode(rl.Link.SourceId, links, inSum, outSum, out tracedNodes, out tracedLinkShare);
-            traceHue = rl.SourceColor;
-        }
-
-        bool hasFocus = tracedNodes is not null;
-        float pourSnap = fullMotion ? (float)Math.Clamp(_pour, 0.0, 1.0) : (hasFocus ? 1f : 0f);
-        bool drawParticles = fullMotion && particlesOn && revealF > 0.7f;
-        float phaseSnap = _particlePhase;
-        var ribbonsSnap = _lastRibbons;
-        var nodeShapesSnap = new (string Id, RoundRect Shape, Color Color)[animRects.Count];
-        int nsi = 0;
-        foreach (var kv in animRects)
-        {
-            nodeShapesSnap[nsi++] = (kv.Key, new RoundRect(kv.Value, 3f), colors.GetValueOrDefault(kv.Key, tokens.Series1));
-        }
-
-        var canvas = new PaintSurface((dc, rect) =>
-        {
-            float sx = rect.Width / canvasW;
-            float sy = rect.Height / canvasH;
-            bool needScale = MathF.Abs(sx - 1f) > 0.005f || MathF.Abs(sy - 1f) > 0.005f;
-            if (needScale)
-            {
-                dc.Save();
-                dc.Transform(Matrix3x2.CreateScale(sx, sy));
-            }
-
-            // 1. Base ribbons
-            for (int i = 0; i < ribbonsSnap.Length; i++)
-            {
-                var r = ribbonsSnap[i];
-                bool inTrace = tracedLinkShare is not null && tracedLinkShare.TryGetValue(i, out double share) && share > 0.001;
-                float baseAlpha = !hasFocus ? 0.22f : (inTrace ? 0.16f : 0.055f);
-                var basePath = BuildRibbonPath(r.X0, r.Y0, r.SH, r.X1, r.Y1, r.TH);
-                dc.FillPath(basePath, AdvChartParts.WithAlpha(r.SourceColor, baseAlpha));
-
-                // 2. Poured trace highlight (grows across the ribbon on spring!)
-                if (inTrace && pourSnap > 0.01f)
+                if (Math.Abs(_placement.Nodes[candidate].CrossCenter - center) < Math.Abs(_placement.Nodes[best].CrossCenter - center))
                 {
-                    float frac = (float)Math.Clamp(tracedLinkShare![i], 0.12, 1.0);
-                    float pSh = r.SH * frac;
-                    float pTh = r.TH * frac;
-                    var pourPath = BuildRibbonPath(r.X0, r.Y0, pSh, r.X1, r.Y1, pTh);
-                    dc.Save();
-                    float clipW = (r.X1 - r.X0) * pourSnap;
-                    dc.ClipRect(new Rect(r.X0, 0f, clipW, canvasH));
-                    Color col = traceHue;
-                    dc.FillPath(pourPath, AdvChartParts.WithAlpha(col, 0.44f * pourSnap));
-                    dc.Restore();
+                    best = candidate;
                 }
             }
+            SetKeyNode(best);
+            return;
+        }
+    }
 
-            // 3. Drifting particles along each ribbon at constant speed
-            if (drawParticles)
+    private void SetPointerTarget(SankeyTraceTarget? target, Point? at)
+    {
+        _pointerAt = at;
+        if (_pointerTarget != target)
+        {
+            _pointerTarget = target;
+            ApplyTrace();
+        }
+        else if (target is not null)
+        {
+            SyncTooltip(ArcThemeManager.Tokens);
+            SyncLoop();
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private void SetKeyNode(int node)
+    {
+        if (_keyNode != node)
+        {
+            _keyNode = node;
+            ApplyTrace();
+        }
+    }
+
+    private void ApplyTrace()
+    {
+        var next = EffectiveTarget;
+        var tokens = ArcThemeManager.Tokens;
+        if (next == _traced)
+        {
+            SyncTooltip(tokens);
+            InvalidateSurfacePaint();
+            return;
+        }
+
+        _traced = next;
+        bool animate = CanAnimate;
+
+        if (next is { } target)
+        {
+            _trace = target.IsNode ? _model.TraceNode(target.Node) : _model.TraceLink(target.Link);
+            if (animate)
             {
-                for (int i = 0; i < ribbonsSnap.Length; i++)
+                _pour.Jump(0.0);
+                _pour.AnimateTo(1.0);
+            }
+            else
+            {
+                _pour.Jump(1.0);
+            }
+        }
+
+        if (animate)
+        {
+            _dim.AnimateTo(next is null ? 0.0 : 1.0);
+        }
+        else
+        {
+            _dim.Jump(next is null ? 0.0 : 1.0);
+        }
+
+        _traceStamp++;
+        SyncTooltip(tokens);
+        SyncLoop();
+        InvalidateSurfacePaint();
+    }
+
+    private static bool OnRibbon(in SankeyLinkPose pose, double main, double cross)
+    {
+        double half = Math.Max(pose.Thick * 0.5, 3.0);
+        if (pose.M1 >= pose.M0)
+        {
+            if (main < pose.M0 || main > pose.M1)
+            {
+                return false;
+            }
+            double lo = 0.0;
+            double hi = 1.0;
+            for (int i = 0; i < 12; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                if (pose.MainAt(mid) < main)
                 {
-                    var r = ribbonsSnap[i];
-                    bool inTrace = tracedLinkShare is null || (tracedLinkShare.TryGetValue(i, out double sh) && sh > 0.001);
-                    if (hasFocus && !inTrace) continue;
-
-                    int pCount = Math.Clamp((int)Math.Ceiling(r.ShareOfTotal * 34.0), 3, 24);
-                    float midX = (r.X0 + r.X1) * 0.5f;
-                    Color pCol = AdvChartParts.WithAlpha(hasFocus ? traceHue : r.SourceColor, hasFocus ? 0.85f : 0.55f);
-
-                    for (int p = 0; p < pCount; p++)
-                    {
-                        float t = (phaseSnap + (float)p / pCount + (i * 0.137f)) % 1.0f;
-                        float lane = (((p * 37 + i * 17) % 100) / 100f) * 0.76f + 0.12f;
-                        float yStart = r.Y0 + r.SH * lane;
-                        float yEnd = r.Y1 + r.TH * lane;
-                        var pt = EvalCubic(r.X0, yStart, midX, yStart, midX, yEnd, r.X1, yEnd, t);
-                        float fade = MathF.Min(1f, MathF.Min(t * 7f, (1f - t) * 7f));
-                        dc.FillCircle(pt, 1.65f, AdvChartParts.WithAlpha(pCol, pCol.A * fade));
-                    }
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid;
                 }
             }
+            return Math.Abs(pose.CrossAt((lo + hi) * 0.5) - cross) <= half;
+        }
 
-            // 4. Node bars
-            for (int i = 0; i < nodeShapesSnap.Length; i++)
+        for (int i = 0; i <= 24; i++)
+        {
+            double t = i / 24.0;
+            if (Math.Abs(pose.MainAt(t) - main) <= half && Math.Abs(pose.CrossAt(t) - cross) <= half)
             {
-                var (id, shape, c) = nodeShapesSnap[i];
-                bool dim = hasFocus && !tracedNodes!.Contains(id);
-                dc.FillRoundRect(shape, dim ? AdvChartParts.WithAlpha(c, 0.25f) : c);
+                return true;
             }
-
-            if (needScale) dc.Restore();
-        })
-        {
-            Width = canvasW,
-            Height = canvasH,
-            Class = "w-full",
-        };
-
-        // In-diagram positioned node label buttons (interactive + accessible + crisp text!)
-        var stageChildren = new NodeList(nodes.Count + 2) { canvas };
-        for (int i = 0; i < nodes.Count; i++)
-        {
-            var n = nodes[i];
-            if (!animRects.TryGetValue(n.Id, out var r)) continue;
-            double val = Math.Max(inSum.GetValueOrDefault(n.Id), outSum.GetValueOrDefault(n.Id));
-            bool active = string.Equals(hoveredNodeId, n.Id, StringComparison.Ordinal);
-            bool dimmed = hasFocus && !tracedNodes!.Contains(n.Id);
-
-            bool isLastCol = n.Column == maxCol;
-            double leftPct = ((r.Right + 6f) / canvasW) * 100.0;
-            double topPct = ((r.Top + r.Height * 0.5f) / canvasH) * 100.0;
-
-            var lblBtn = new UIButton
-            {
-                Key = n.Id,
-                Class = AdvChartParts.Cn(
-                    "absolute -translate-y-1/2 inline-flex items-baseline gap-1.5 rounded-control border-0 bg-transparent px-1 py-0.5 text-left transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    isLastCol ? "" : "bg-surface/75",
-                    dimmed ? "opacity-35" : "opacity-100"),
-                Style = FormattableString.Invariant($"left: {leftPct:0.##}%; top: {topPct:0.##}%;"),
-                OnPointerEnter = _ =>
-                {
-                    _hoveredLinkIndex.Value = -1;
-                    _hoveredNodeId.Value = n.Id;
-                },
-                OnPointerLeave = _ =>
-                {
-                    if (string.Equals(_hoveredNodeId.Peek(), n.Id, StringComparison.Ordinal))
-                    {
-                        _hoveredNodeId.Value = null;
-                    }
-                },
-                OnFocusIn = _ => _hoveredNodeId.Value = n.Id,
-                OnFocusOut = _ =>
-                {
-                    if (string.Equals(_hoveredNodeId.Peek(), n.Id, StringComparison.Ordinal))
-                    {
-                        _hoveredNodeId.Value = null;
-                    }
-                },
-                OnClick = _ => OnNodeClick?.Invoke(n),
-                Children =
-                [
-                    new UIText(n.Label)
-                    {
-                        Class = AdvChartParts.Cn(
-                            "text-[11px] whitespace-nowrap",
-                            active ? "font-semibold text-foreground" : "font-medium text-foreground"),
-                    },
-                    new UIText(ArcFormatting.Compact(val))
-                    {
-                        Class = "text-[10px] font-medium tabular-nums text-muted whitespace-nowrap",
-                    },
-                ],
-            };
-            lblBtn.Attributes["type"] = "button";
-            lblBtn.Attributes["data-slot"] = "arc-sankey-node";
-            stageChildren.Add(lblBtn);
         }
+        return false;
+    }
 
-        // Column stage names above plot
-        Node? colHeaderRow = null;
-        if (Columns is { Count: > 0 } colNames)
+    // ---- formatting & floating tooltip -------------------------------------------------------------------------
+
+    private string Format(double value)
+    {
+        if (ValueFormatter is { } formatter)
         {
-            var colHdrNodes = new NodeList(colNames.Count);
-            for (int c = 0; c < colNames.Count; c++)
+            return formatter(value);
+        }
+        string grouped = value.ToString("#,0.#", s_enUs).Replace("-", "−", StringComparison.Ordinal);
+        if (string.IsNullOrEmpty(Unit))
+        {
+            return grouped;
+        }
+        bool needsSpace = !char.IsWhiteSpace(Unit[0]) && Unit.Length > 2 && char.IsLetter(Unit[0]);
+        return needsSpace ? grouped + " " + Unit : grouped + Unit;
+    }
+
+    private string ShareOf(double value)
+    {
+        double share = _model.Total > 0.0 ? Math.Min(1.0, value / _model.Total) : 0.0;
+        return (share * 100.0).ToString("#,0.#", s_enUs) + "%";
+    }
+
+    private void SyncTooltip(ArcDesignTokens tokens)
+    {
+        if (_traced is not { } target || _placement is null || _placedWidth <= 1f)
+        {
+            if (_tooltipOpen)
             {
-                float cx = maxCol == 0
-                    ? padLeft
-                    : padLeft + (canvasW - padLeft - padRight - nodeW) * c / Math.Max(1, maxCol);
-                double pct = (cx / canvasW) * 100.0;
-                colHdrNodes.Add(new Span(colNames[c])
+                _tooltipOpen = false;
+                if (CanAnimate)
                 {
-                    Class = "absolute top-0 text-[11px] font-medium text-muted",
-                    Style = FormattableString.Invariant($"left: {pct:0.##}%;"),
-                });
+                    _tooltipPresence.AnimateTo(0.0);
+                }
+                else
+                {
+                    _tooltipPresence.Jump(0.0);
+                }
             }
-            colHeaderRow = new Div { Class = "relative h-4 w-full", Children = colHdrNodes };
+            return;
         }
 
-        // Live trace readout
-        string readout = string.Format(
-            CultureInfo.InvariantCulture,
-            "{0:N0}{1}",
-            totalFlow,
-            string.IsNullOrWhiteSpace(Unit) ? "" : " " + Unit);
-        if (!string.IsNullOrEmpty(hoveredNodeId) && nodeMap.TryGetValue(hoveredNodeId, out var hNode))
-        {
-            double hv = Math.Max(inSum.GetValueOrDefault(hoveredNodeId), outSum.GetValueOrDefault(hoveredNodeId));
-            double pct = (hv / totalFlow) * 100.0;
-            readout = string.Format(
-                CultureInfo.InvariantCulture,
-                "{0} · {1:N0}{2} ({3:0.0}% of {4})",
-                hNode.Label,
-                hv,
-                string.IsNullOrWhiteSpace(Unit) ? "" : " " + Unit,
-                pct,
-                TotalLabel);
-        }
-        else if (hoveredLinkIdx >= 0 && hoveredLinkIdx < ribbons.Count)
-        {
-            var hl = ribbons[hoveredLinkIdx].Link;
-            string sLbl = nodeMap.TryGetValue(hl.SourceId, out var sn) ? sn.Label : hl.SourceId;
-            string tLbl = nodeMap.TryGetValue(hl.TargetId, out var tn) ? tn.Label : hl.TargetId;
-            readout = string.Format(
-                CultureInfo.InvariantCulture,
-                "{0} → {1} · {2:N0}{3} ({4:0.0}%)",
-                sLbl,
-                tLbl,
-                hl.Value,
-                string.IsNullOrWhiteSpace(Unit) ? "" : " " + Unit,
-                (hl.Value / totalFlow) * 100.0);
-        }
+        string title = target.IsNode
+            ? _model.Nodes[target.Node].Label
+            : $"{_model.Nodes[_model.Links[target.Link].Source].Label} → {_model.Nodes[_model.Links[target.Link].Target].Label}";
+        double amount = _trace?.Amount ?? 0.0;
+        string amountText = Format(amount);
+        string shareLine = $"{ShareOf(amount)} of {TotalLabel}";
+        string signature = title + "|" + amountText + "|" + shareLine + "|" + tokens.IsDark;
 
-        // Floating spring-gliding tooltip card for hovered node or ribbon
-        double sTipX = 50.0;
-        double sTipY = 12.0;
-        Node? sTipContent = null;
-        if (hoveredNodeId is { Length: > 0 } tipNodeId && nodeMap.TryGetValue(tipNodeId, out var tipNode) && animRects.TryGetValue(tipNodeId, out var tipRect))
+        if (!string.Equals(signature, _tipSignature, StringComparison.Ordinal))
         {
-            double hv = Math.Max(inSum.GetValueOrDefault(tipNodeId), outSum.GetValueOrDefault(tipNodeId));
-            double pct = (hv / totalFlow) * 100.0;
-            sTipX = Math.Clamp(((tipRect.X + tipRect.Width * 0.5) / canvasW) * 100.0, 18.0, 82.0);
-            sTipY = Math.Clamp(((tipRect.Y - 10.0) / canvasH) * 100.0, 8.0, 74.0);
-            sTipContent = new Div
+            _tipSignature = signature;
+            float xs = (float)Math.Max(10.0, tokens.TypeXS);
+            float sm = (float)Math.Max(12.0, tokens.TypeSM);
+            _tooltipRows.Clear();
+            _tooltipRows.Add(new SankeyTooltipRow
             {
-                Class = "flex flex-col gap-0.5 text-[11px] tabular-nums",
-                Children =
-                [
-                    new UIText(tipNode.Label) { Class = "font-semibold text-foreground" },
-                    new UIText(string.Format(CultureInfo.InvariantCulture, "{0:N0}{1} · {2:0.1}%", hv, string.IsNullOrWhiteSpace(Unit) ? "" : " " + Unit, pct))
-                    {
-                        Class = "text-secondary",
-                    },
-                ],
-            };
-        }
-        else if (hoveredLinkIdx >= 0 && hoveredLinkIdx < ribbons.Count)
-        {
-            var hr = ribbons[hoveredLinkIdx];
-            string sLbl = nodeMap.TryGetValue(hr.Link.SourceId, out var sn) ? sn.Label : hr.Link.SourceId;
-            string tLbl = nodeMap.TryGetValue(hr.Link.TargetId, out var tn) ? tn.Label : hr.Link.TargetId;
-            sTipX = Math.Clamp((((hr.X0 + hr.X1) * 0.5) / canvasW) * 100.0, 20.0, 80.0);
-            sTipY = Math.Clamp((((hr.Y0 + hr.Y1) * 0.5) / canvasH) * 100.0, 10.0, 74.0);
-            sTipContent = new Div
-            {
-                Class = "flex flex-col gap-0.5 text-[11px] tabular-nums",
-                Children =
-                [
-                    new UIText($"{sLbl} → {tLbl}") { Class = "font-semibold text-foreground whitespace-nowrap" },
-                    new UIText(string.Format(CultureInfo.InvariantCulture, "{0:N0}{1} · {2:0.1}%", hr.Link.Value, string.IsNullOrWhiteSpace(Unit) ? "" : " " + Unit, (hr.Link.Value / totalFlow) * 100.0))
-                    {
-                        Class = "text-secondary",
-                    },
-                ],
-            };
-        }
-        stageChildren.Add(new ArcChartTooltip
-        {
-            Open = sTipContent is not null,
-            TargetX = sTipX,
-            TargetY = sTipY,
-            UsePercentX = true,
-            UsePercentY = true,
-            CenterX = true,
-            CenterY = false,
-            Class = "px-2.5 py-1.5",
-            Content = sTipContent,
-        });
-
-        var plotStage = new Div
-        {
-            Ref = _stageRef,
-            Class = "relative w-full overflow-hidden rounded-panel border border-border-subtle bg-surface-muted/20 select-none",
-            OnPointerMove = e => UpdateHoverFromCanvas(e, canvasW, canvasH),
-            OnPointerLeave = _ =>
-            {
-                _hoveredNodeId.Value = null;
-                _hoveredLinkIndex.Value = -1;
-            },
-            Children = stageChildren,
-        };
-
-        var rootChildren = new NodeList(4)
-        {
-            new Div
-            {
-                Class = "flex flex-wrap items-baseline justify-between gap-2",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-col gap-0.5",
-                        Children =
-                        [
-                            new UIText(Title ?? "Signup journey") { Class = "text-sm font-semibold text-foreground" },
-                            new UIText(Description ?? "Hover any node or ribbon to pour its share through the whole journey.")
-                            {
-                                Class = "text-xs text-secondary",
-                            },
-                        ],
-                    },
-                    new UIText(readout) { Class = "text-xs font-medium tabular-nums text-foreground" },
-                ],
-            },
-        };
-
-        if (colHeaderRow is not null) rootChildren.Add(colHeaderRow);
-        rootChildren.Add(plotStage);
-
-        if (ShowParticleToggle)
-        {
-            var flowToggle = new UIButton
-            {
-                Class = AdvChartParts.Cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs font-medium arc-press-96 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    particlesOn
-                        ? "border-border-strong bg-surface-muted text-foreground"
-                        : "border-border bg-surface text-muted hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    _initialized = true;
-                    _particlesOn.Value = !particlesOn;
-                },
-                Children =
-                [
-                    new Span
-                    {
-                        Class = AdvChartParts.Cn("size-1.5 rounded-pill", particlesOn ? "bg-accent" : "bg-muted"),
-                    },
-                    new UIText("Flow"),
-                ],
-            };
-            flowToggle.Attributes["type"] = "button";
-            flowToggle.Attributes["aria-pressed"] = particlesOn ? "true" : "false";
-            flowToggle.Attributes["data-slot"] = "arc-sankey-flow-toggle";
-
-            rootChildren.Add(new Div
-            {
-                Class = "flex items-center justify-between pt-0.5",
-                Children =
-                [
-                    new UIText("Hover a node or ribbon to trace flow") { Class = "text-[11px] text-muted" },
-                    flowToggle,
-                ],
+                LeftText = title,
+                LeftSize = xs,
+                LeftColor = tokens.TextSecondary,
+                MinHeight = xs * 1.5,
             });
+            _tooltipRows.Add(new SankeyTooltipRow
+            {
+                MarginTop = 2.0,
+                MinHeight = sm * 1.4,
+                LeftText = "Value",
+                LeftSize = xs,
+                LeftColor = tokens.TextMuted,
+                RightText = amountText,
+                RightSize = sm,
+                RightWeight = FontWeight.Medium,
+                RightColor = tokens.Foreground,
+                RightTabular = true,
+            });
+            _tooltipRows.Add(new SankeyTooltipRow
+            {
+                MinHeight = xs * 1.5,
+                LeftText = shareLine,
+                LeftSize = xs,
+                LeftColor = tokens.TextMuted,
+            });
+
+            _tooltipLines.Clear();
+            _tooltipLines.Add(title);
+            _tooltipLines.Add("Value: " + amountText);
+            _tooltipLines.Add(shareLine);
+            _tooltipSize = _renderer.MeasureTooltip(_lastTextEngine, _tooltipRows);
         }
 
-        return AdvChartParts.Style(
-            new Div { Children = rootChildren },
-            "arc-sankey-flow",
-            "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground",
-            Class,
-            Rest);
-    }
-
-    private void UpdateHoverFromCanvas(PointerEvent e, float canvasW, float canvasH)
-    {
-        if (_stageRef.Current is not { } el) return;
-        var rect = el.BoundingRect;
-        if (!rect.IsFinite || rect.Width <= 0f || rect.Height <= 0f) rect = el.GetBoundingClientRect();
-        if (rect.Width <= 0f || rect.Height <= 0f) return;
-
-        float x = (float)((e.Position.X - rect.Left) / rect.Width) * canvasW;
-        float y = (float)((e.Position.Y - rect.Top) / rect.Height) * canvasH;
-
-        foreach (var kv in _lastRects)
+        Point anchor;
+        if (_pointerTarget is not null && _pointerAt is { } ptr)
         {
-            var r = kv.Value;
-            if (x >= r.Left - 4f && x <= r.Right + 6f && y >= r.Top - 2f && y <= r.Bottom + 2f)
+            anchor = ptr;
+        }
+        else if (target.IsNode)
+        {
+            var pose = _placement.Nodes[target.Node];
+            anchor = SankeyFlowRenderer.At(_placedUpright, pose.Main + pose.Thickness, pose.CrossCenter);
+        }
+        else
+        {
+            var pose = _placement.Links[target.Link];
+            anchor = SankeyFlowRenderer.At(_placedUpright, pose.MainAt(0.5), pose.CrossAt(0.5));
+        }
+
+        double width = _placedWidth;
+        double height = _placedHeight;
+        double left = anchor.X + TipGap;
+        if (left + _tooltipSize.Width > width)
+        {
+            left = anchor.X - TipGap - _tooltipSize.Width;
+        }
+        double top = anchor.Y - _tooltipSize.Height - TipGap;
+        if (top < 0.0)
+        {
+            top = anchor.Y + TipGap;
+        }
+
+        var clamped = new Point(
+            (float)Math.Clamp(left, 0.0, Math.Max(0.0, width - _tooltipSize.Width)),
+            (float)Math.Clamp(top, 0.0, Math.Max(0.0, height - _tooltipSize.Height)));
+        _tooltipRect = new Rect(clamped.X, clamped.Y, _tooltipSize.Width, _tooltipSize.Height);
+
+        bool animate = CanAnimate;
+        if ((!_tooltipOpen && _tooltipPresence.Value <= 0.001) || !animate)
+        {
+            _tooltipPosition.Jump(clamped);
+        }
+        else if (MathF.Abs(_tooltipPosition.Target.X - clamped.X) > 0.25f || MathF.Abs(_tooltipPosition.Target.Y - clamped.Y) > 0.25f)
+        {
+            _tooltipPosition.AnimateTo(clamped);
+        }
+
+        if (!_tooltipOpen)
+        {
+            _tooltipOpen = true;
+            if (animate)
             {
-                _hoveredLinkIndex.Value = -1;
-                if (!string.Equals(_hoveredNodeId.Peek(), kv.Key, StringComparison.Ordinal))
-                {
-                    _hoveredNodeId.Value = kv.Key;
-                }
-                return;
+                _tooltipPresence.AnimateTo(1.0);
+            }
+            else
+            {
+                _tooltipPresence.Jump(1.0);
             }
         }
-
-        for (int i = 0; i < _lastRibbons.Length; i++)
-        {
-            var r = _lastRibbons[i];
-            if (x >= r.X0 && x <= r.X1)
-            {
-                float t = (x - r.X0) / MathF.Max(1f, r.X1 - r.X0);
-                float smooth = t * t * (3f - 2f * t);
-                float yTop = r.Y0 + (r.Y1 - r.Y0) * smooth;
-                float bandH = r.SH + (r.TH - r.SH) * smooth;
-                if (y >= yTop - 2f && y <= yTop + bandH + 2f)
-                {
-                    _hoveredNodeId.Value = null;
-                    if (_hoveredLinkIndex.Peek() != i) _hoveredLinkIndex.Value = i;
-                    return;
-                }
-            }
-        }
-    }
-
-    private static void TraceFromNode(
-        string startId,
-        IReadOnlyList<SankeyLink> links,
-        Dictionary<string, double> inSum,
-        Dictionary<string, double> outSum,
-        out HashSet<string> tracedNodes,
-        out Dictionary<int, double> linkShare)
-    {
-        tracedNodes = new HashSet<string>(StringComparer.Ordinal) { startId };
-        linkShare = new Dictionary<int, double>();
-
-        // Forward propagation
-        var fwdRatio = new Dictionary<string, double>(StringComparer.Ordinal) { [startId] = 1.0 };
-        bool changed = true;
-        for (int pass = 0; pass < 6 && changed; pass++)
-        {
-            changed = false;
-            for (int i = 0; i < links.Count; i++)
-            {
-                var l = links[i];
-                if (!fwdRatio.TryGetValue(l.SourceId, out double sr) || sr <= 0.001) continue;
-                double share = sr;
-                if (!linkShare.TryGetValue(i, out double cur) || share > cur + 0.001)
-                {
-                    linkShare[i] = share;
-                }
-                double targetTot = Math.Max(1.0, inSum.GetValueOrDefault(l.TargetId));
-                double contrib = (l.Value * sr) / targetTot;
-                double next = Math.Min(1.0, fwdRatio.GetValueOrDefault(l.TargetId) + contrib);
-                if (next > fwdRatio.GetValueOrDefault(l.TargetId) + 0.001)
-                {
-                    fwdRatio[l.TargetId] = next;
-                    tracedNodes.Add(l.TargetId);
-                    changed = true;
-                }
-            }
-        }
-
-        // Backward propagation
-        var bwdRatio = new Dictionary<string, double>(StringComparer.Ordinal) { [startId] = 1.0 };
-        changed = true;
-        for (int pass = 0; pass < 6 && changed; pass++)
-        {
-            changed = false;
-            for (int i = 0; i < links.Count; i++)
-            {
-                var l = links[i];
-                if (!bwdRatio.TryGetValue(l.TargetId, out double tr) || tr <= 0.001) continue;
-                double share = tr;
-                if (!linkShare.TryGetValue(i, out double cur) || share > cur + 0.001)
-                {
-                    linkShare[i] = share;
-                }
-                double srcTot = Math.Max(1.0, outSum.GetValueOrDefault(l.SourceId));
-                double contrib = (l.Value * tr) / srcTot;
-                double next = Math.Min(1.0, bwdRatio.GetValueOrDefault(l.SourceId) + contrib);
-                if (next > bwdRatio.GetValueOrDefault(l.SourceId) + 0.001)
-                {
-                    bwdRatio[l.SourceId] = next;
-                    tracedNodes.Add(l.SourceId);
-                    changed = true;
-                }
-            }
-        }
-    }
-
-    private static VectorPath BuildRibbonPath(float x0, float y0, float sh, float x1, float y1, float th)
-    {
-        float midX = (x0 + x1) * 0.5f;
-        var pb = new PathBuilder();
-        pb.MoveTo(x0, y0);
-        pb.CubicTo(new Point(midX, y0), new Point(midX, y1), new Point(x1, y1));
-        pb.LineTo(x1, y1 + th);
-        pb.CubicTo(new Point(midX, y1 + th), new Point(midX, y0 + sh), new Point(x0, y0 + sh));
-        pb.Close();
-        return pb.ToPath();
-    }
-
-    private static Point EvalCubic(float x0, float y0, float cx0, float cy0, float cx1, float cy1, float x1, float y1, float t)
-    {
-        float u = 1f - t;
-        float tt = t * t;
-        float uu = u * u;
-        float uuu = uu * u;
-        float ttt = tt * t;
-        float x = uuu * x0 + 3f * uu * t * cx0 + 3f * u * tt * cx1 + ttt * x1;
-        float y = uuu * y0 + 3f * uu * t * cy0 + 3f * u * tt * cy1 + ttt * y1;
-        return new Point(x, y);
     }
 }
