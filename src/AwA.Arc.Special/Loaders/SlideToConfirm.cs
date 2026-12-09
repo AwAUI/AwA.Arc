@@ -1,271 +1,517 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using AwA.Arc.Motion;
+using System.Threading.Tasks;
 using AwAUI;
-using AwAUI.Graphics;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Interaction state of <see cref="SlideToConfirm"/>.</summary>
+/// <summary>Where a <see cref="SlideToConfirm"/> is in its slide and confirm cycle.</summary>
 public enum SlideToConfirmState
 {
+    /// <summary>At rest, waiting for a slide (also while the thumb springs back after an early release).</summary>
     Idle,
+
+    /// <summary>The thumb is held by the pointer or glides while Space or Enter is held.</summary>
     Dragging,
+
+    /// <summary>The slide completed and the task returned by <see cref="SlideToConfirm.ConfirmAction"/> is running.</summary>
     Pending,
+
+    /// <summary>The action succeeded: the check and <see cref="SlideToConfirm.ConfirmedLabel"/> show.</summary>
     Confirmed,
+
+    /// <summary>The action failed: <see cref="SlideToConfirm.ErrorLabel"/> replaces the label until the next slide.</summary>
     Error,
 }
 
 /// <summary>
-/// Tactile slide-to-confirm capsule track: drag the circular handle past the threshold (or press Enter/Space)
-/// with spring return on early release, liquid progress fill, track swell physics, and confirmation feedback.
+/// A slider you drag to the end to confirm an action, for payments, transfers and other deliberate steps. A liquid fill
+/// follows the thumb with a lag and necks down when the thumb pulls ahead, while the track swells around the pressed
+/// thumb. Letting go before <see cref="Threshold"/> springs the thumb back. Letting go past it confirms: the track
+/// draws into the thumb, a spinner shows while <see cref="ConfirmAction"/> runs, and the arrow morphs into a check
+/// with <see cref="ConfirmedLabel"/> beside it. Arrow, Page, Home and End keys move the thumb; holding Space or Enter
+/// glides it to the end.
 /// </summary>
 public sealed partial class SlideToConfirm : Component
 {
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<SlideToConfirmState> _state = new(SlideToConfirmState.Idle);
     private readonly Ref<Element> _trackRef = new();
-    private IDisposable? _timer;
-    private double _progress;
-    private double _progressVel;
-    private double _targetProgress;
-    private double _shimmerPhase;
-    private double _stateElapsed;
-    private long _activePointerId = -1;
-    private bool _isDragging;
 
+    private SlideToConfirmState _state = SlideToConfirmState.Idle;
+    private double _progress;
+    private int _actionVersion;
+    private IDisposable? _resetTimer;
+    private int _paintVersion;
+    private bool _prevDisabled;
+    private bool _prevHintEnabled = true;
+    private ArcMotionLevel _prevMotionLevel = ArcMotionLevel.Full;
+
+    /// <summary>The instruction drawn in the track and used as the slider's accessible name.</summary>
     public string Label { get; set; } = "Slide to confirm";
-    public string PendingLabel { get; set; } = "Confirming...";
+
+    /// <summary>Shown beside the spinner while <see cref="ConfirmAction"/> runs.</summary>
+    public string PendingLabel { get; set; } = "Processing";
+
+    /// <summary>Shown beside the check once the action succeeds.</summary>
     public string ConfirmedLabel { get; set; } = "Confirmed";
-    public string ErrorLabel { get; set; } = "Failed — slide again";
-    public double Threshold { get; set; } = 0.85;
-    public int? ResetAfterMs { get; set; } = 2400;
+
+    /// <summary>Replaces the label, in the danger color, after the action fails, until the next slide starts.</summary>
+    public string ErrorLabel { get; set; } = "Didn't go through, slide to retry";
+
+    /// <summary>The fraction of the track the thumb must pass before letting go confirms (0.5 to 1). Below it the thumb springs back.</summary>
+    public double Threshold { get; set; } = 0.9;
+
+    /// <summary>How long after success the control expands back to idle; null stays confirmed until <see cref="Reset"/>.</summary>
+    public TimeSpan? ResetAfter { get; set; }
+
+    /// <summary>Milliseconds version of <see cref="ResetAfter"/> for backwards compatibility (null or &lt;= 0 disables auto-reset unless <see cref="ResetAfter"/> is set).</summary>
+    public int? ResetAfterMs { get; set; }
+
+    /// <summary>Nudges the thumb every few seconds while idle and untouched, so people see that it moves. Only with full motion.</summary>
+    public bool IsHintEnabled { get; set; } = true;
+
+    /// <summary>Disables interaction and renders at 52% opacity.</summary>
+    public bool Disabled { get; set; }
+
+    /// <summary>Enables or disables interaction (Arc <c>IsEnabled</c> equivalent; combined with <see cref="Disabled"/>).</summary>
+    public bool IsEnabled { get; set; } = true;
+
+    /// <summary>The color of the liquid fill and of the success circle; null uses the theme's <c>ControlFill</c>.</summary>
     public Color? AccentColor { get; set; }
+
+    /// <summary>Optional fixed track width in logical pixels (minimum 200 px; &gt;= 360 px uses the 64 px tall track).</summary>
+    public double? Width { get; set; }
+
+    /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>
+    /// Async work to run once a slide completes. While its task runs the control shows the spinner and
+    /// <see cref="PendingLabel"/>; completion shows the check, an exception shows <see cref="ErrorLabel"/>.
+    /// </summary>
+    public Func<Task>? ConfirmAction { get; set; }
+
+    /// <summary>Synchronous validation callback (returns true for confirmed, false for error). Ignored if <see cref="ConfirmAction"/> is set.</summary>
     public Func<bool>? OnConfirm { get; set; }
+
+    /// <summary>Raised once when a slide completes (or when <see cref="OnConfirm"/> succeeds).</summary>
     public Action? OnConfirmed { get; set; }
+
+    /// <summary>Raised whenever <see cref="State"/> changes.</summary>
     public Action<SlideToConfirmState>? OnStateChanged { get; set; }
+
+    /// <summary>Raised whenever <see cref="State"/> changes, with old state, new state, and any failure exception.</summary>
+    public Action<SlideToConfirmState, SlideToConfirmState, Exception?>? OnStateTransition { get; set; }
+
+    /// <summary>Invoked on mount with this instance so parent code can call <see cref="Confirm"/> or <see cref="Reset"/>.</summary>
+    public Action<SlideToConfirm>? OnReady { get; set; }
+
     public string? Class { get; set; }
-    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    [CaptureUnmatchedAttributes]
+    public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Where the control is in its slide and confirm cycle.</summary>
+    public SlideToConfirmState State => _state;
+
+    /// <summary>How far the thumb is along the track, from 0 (start) to 1 (end).</summary>
+    public double Progress => _progress;
+
+    /// <summary>The exception thrown by <see cref="ConfirmAction"/> when in <see cref="SlideToConfirmState.Error"/>; null otherwise.</summary>
+    public Exception? LastError => _lastError;
+
+    /// <summary>True when disabled via <see cref="Disabled"/> or <see cref="IsEnabled"/>.</summary>
+    private bool IsEffectivelyDisabled => Disabled || !IsEnabled;
+
+    /// <summary>True while the pending, confirmed or returning choreography owns the control.</summary>
+    private bool IsBusy => _state is SlideToConfirmState.Pending or SlideToConfirmState.Confirmed || _returning;
+
+    private double EffectiveThreshold => double.IsNaN(Threshold) ? 0.9 : Math.Clamp(Threshold, 0.5, 1.0);
+
+    private TimeSpan? EffectiveResetAfter
+        => ResetAfter ?? (ResetAfterMs is { } ms && ms > 0 ? TimeSpan.FromMilliseconds(ms) : null);
+
+    /// <summary>The value read by assistive technology: the thumb's position in percent (whole numbers).</summary>
+    internal double AutomationValue => Math.Round(Math.Clamp(_progress, 0, 1) * 100);
+
+    /// <summary>The value text: "N percent" while idle, the pending or confirmed text otherwise.</summary>
+    internal string AutomationValueText => _state switch
+    {
+        SlideToConfirmState.Pending => PendingLabel,
+        SlideToConfirmState.Confirmed => ConfirmedLabel,
+        _ => FormattableString.Invariant($"{AutomationValue:0} percent"),
+    };
+
+    /// <summary>
+    /// Confirms from code as the End key does: the thumb glides to the end and the slide completes. Ignored while
+    /// pending or confirmed, and while disabled.
+    /// </summary>
+    public void Confirm()
+    {
+        if (IsEffectivelyDisabled || IsBusy)
+        {
+            return;
+        }
+        BeginCommit();
+    }
+
+    /// <summary>
+    /// Returns a confirmed (or failed) control to its idle state: the track expands back and the thumb returns.
+    /// Ignored while the action is still running.
+    /// </summary>
+    public void Reset()
+    {
+        if (_state == SlideToConfirmState.Confirmed)
+        {
+            BeginReturn(failed: false);
+        }
+        else if (_state == SlideToConfirmState.Error)
+        {
+            _showError = false;
+            SetState(SlideToConfirmState.Idle);
+            InvalidateText();
+        }
+    }
 
     protected override void OnMount()
     {
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
-        {
-            ScheduleTick();
-        }
+        _prevDisabled = IsEffectivelyDisabled;
+        _prevHintEnabled = IsHintEnabled;
+        _prevMotionLevel = EffectiveMotionLevel;
+        _hintFirst = true;
+        UpdateVisuals();
+        SyncElementAttributes();
+        UpdateHintTimer();
+        OnReady?.Invoke(this);
     }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        StopFrameLoop();
+        StopHintTimer();
+        _resetTimer?.Dispose();
+        _resetTimer = null;
+        _actionVersion++;
+        CancelGesture();
+        SnapAll();
     }
 
-    private void ScheduleTick()
+    private static double HeightFor(double width)
+        => width >= SlideToConfirmMath.TallFromWidth ? SlideToConfirmMath.TallTrackHeight : SlideToConfirmMath.TrackHeight;
+
+    private void SyncSize(double width, double height)
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(25), OnTick);
+        double w = Math.Max(200.0, width);
+        double h = height > 0 ? height : HeightFor(w);
+        if (Math.Abs(w - _w) > 0.01 || Math.Abs(h - _h) > 0.01)
+        {
+            double progress = _travel > 0 ? _pos / _travel : 0;
+            double tail = _travel > 0 ? _tail / _travel : 0;
+            _w = w;
+            _h = h;
+            _travel = Math.Max(0, _w - _h);
+            // Keep the thumb at the same fraction of the track when the width changes.
+            _pos = progress * _travel;
+            _tail = tail * _travel;
+            if (_mode == Mode.Spring && _committing)
+            {
+                _target = _travel;
+            }
+            UpdateVisuals();
+            _textDirty = true;
+        }
     }
 
     private void SetState(SlideToConfirmState next)
     {
-        if (_state.Peek() == next) return;
-        _state.Value = next;
-        _stateElapsed = 0.0;
+        SlideToConfirmState old = _state;
+        if (old == next)
+        {
+            return;
+        }
+        _state = next;
+        SyncElementAttributes();
         OnStateChanged?.Invoke(next);
+        OnStateTransition?.Invoke(old, next, next == SlideToConfirmState.Error ? _lastError : null);
     }
 
-    private void OnTick()
+    private void SyncElementAttributes()
     {
-        _timer = null;
-        if (!IsMounted) return;
-
-        var st = _state.Peek();
-        _shimmerPhase = (_shimmerPhase + 0.025 * 0.75) % 1.0;
-
-        bool active = st == SlideToConfirmState.Idle && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        if (!_isDragging)
+        if (_trackRef.Current is not { } el)
         {
-            active |= ArcSpecialParts.StepSpring(ref _progress, ref _progressVel, _targetProgress, 0.025, ArcMotionPresets.Snappy);
+            return;
         }
-
-        if (st == SlideToConfirmState.Pending)
+        string stateToken = _state switch
         {
-            _stateElapsed += 0.025;
-            active = true;
-            if (_stateElapsed >= 0.55)
+            SlideToConfirmState.Dragging => "dragging",
+            SlideToConfirmState.Pending => "pending",
+            SlideToConfirmState.Confirmed => "confirmed",
+            SlideToConfirmState.Error => "error",
+            _ => "idle",
+        };
+        el.SetAttributeOverride("data-state", stateToken);
+        el.SetAttributeOverride("aria-label", Label);
+        el.SetAttributeOverride("aria-valuenow", AutomationValue.ToString("0", CultureInfo.InvariantCulture));
+        el.SetAttributeOverride("aria-valuetext", AutomationValueText);
+        el.SetAttributeOverride("aria-disabled", IsEffectivelyDisabled || IsBusy ? "true" : "false");
+
+        string cursor = IsEffectivelyDisabled || _state is SlideToConfirmState.Pending or SlideToConfirmState.Confirmed
+            ? "default"
+            : _state == SlideToConfirmState.Dragging
+                ? "ew-resize"
+                : "pointer";
+        el.SetStyleOverride("cursor", cursor);
+    }
+
+    // --- the cycle ---
+
+    private void BeginCommit()
+    {
+        CancelHint();
+        _committing = true;
+        _showError = false;
+        _lastError = null;
+        _doneClock = -1;
+        _returnClock = -1;
+        _spinnerAtEnd = 0;
+        _pressTarget = 0;
+        _glideKey = null;
+        SetMode(Mode.Spring, _travel, SlideToConfirmMath.Commit);
+
+        Func<Task>? asyncAction = ConfirmAction;
+        Func<bool>? syncConfirm = OnConfirm;
+        int version = ++_actionVersion;
+
+        if (asyncAction is not null)
+        {
+            OnConfirmed?.Invoke();
+            _statusText = PendingLabel;
+            SetState(SlideToConfirmState.Pending);
+            _ = RunActionAsync(asyncAction, version);
+        }
+        else if (syncConfirm is not null)
+        {
+            bool ok;
+            try
             {
-                bool ok = OnConfirm is null || OnConfirm();
-                if (ok)
-                {
-                    SetState(SlideToConfirmState.Confirmed);
-                    OnConfirmed?.Invoke();
-                }
-                else
-                {
-                    _targetProgress = 0.0;
-                    SetState(SlideToConfirmState.Error);
-                }
+                ok = syncConfirm();
             }
-        }
-        else if (st is SlideToConfirmState.Confirmed or SlideToConfirmState.Error && ResetAfterMs is { } ms && ms > 0)
-        {
-            _stateElapsed += 0.025;
-            active = true;
-            if (_stateElapsed >= ms / 1000.0)
+            catch (Exception ex)
             {
-                _targetProgress = 0.0;
-                SetState(SlideToConfirmState.Idle);
+                _lastError = ex;
+                BeginReturn(failed: true);
+                InvalidateText();
+                Kick();
+                return;
             }
-        }
-
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        if (active || _isDragging) ScheduleTick();
-    }
-
-    private double PointerFraction(PointerEvent e)
-    {
-        if (_trackRef.Current is not { } el) return _progress;
-        var rect = el.BoundingRect;
-        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
-        float pad = 26f;
-        float span = MathF.Max(1f, rect.Width - pad * 2f);
-        return Math.Clamp((e.Position.X - rect.Left - pad) / span, 0.0, 1.0);
-    }
-
-    private void OnPointerDownTrack(PointerEvent e)
-    {
-        var st = _state.Peek();
-        if (st is SlideToConfirmState.Pending or SlideToConfirmState.Confirmed) return;
-        _isDragging = true;
-        _activePointerId = e.PointerId;
-        _progress = PointerFraction(e);
-        _targetProgress = _progress;
-        _progressVel = 0.0;
-        SetState(SlideToConfirmState.Dragging);
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        ScheduleTick();
-    }
-
-    private void OnPointerMoveTrack(PointerEvent e)
-    {
-        if (!_isDragging || e.PointerId != _activePointerId) return;
-        _progress = PointerFraction(e);
-        _targetProgress = _progress;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-    }
-
-    private void OnPointerEndTrack(PointerEvent e, bool commit)
-    {
-        if (!_isDragging || e.PointerId != _activePointerId) return;
-        _isDragging = false;
-        _activePointerId = -1;
-
-        double threshold = Math.Clamp(Threshold, 0.5, 0.98);
-        if (commit && _progress >= threshold)
-        {
-            TriggerConfirm();
+            if (ok)
+            {
+                OnConfirmed?.Invoke();
+                EnterDone(version);
+            }
+            else
+            {
+                _lastError = null;
+                BeginReturn(failed: true);
+            }
         }
         else
         {
-            _targetProgress = 0.0;
-            SetState(SlideToConfirmState.Idle);
-            ScheduleTick();
+            OnConfirmed?.Invoke();
+            EnterDone(version);
+        }
+
+        InvalidateText();
+        Kick();
+    }
+
+    private async Task RunActionAsync(Func<Task> action, int version)
+    {
+        Exception? failure = null;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        if (!IsMounted || version != _actionVersion || _state != SlideToConfirmState.Pending)
+        {
+            return;
+        }
+        if (failure is null)
+        {
+            EnterDone(version);
+        }
+        else
+        {
+            _lastError = failure;
+            BeginReturn(failed: true);
         }
     }
 
-    private void TriggerConfirm()
+    private void EnterDone(int version)
     {
-        _targetProgress = 1.0;
-        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        _statusText = ConfirmedLabel;
+        _lastError = null;
+        SetState(SlideToConfirmState.Confirmed);
+        InvalidateText();
+        if (EffectiveResetAfter is { } after && Root?.Clock is { } clock)
         {
-            _progress = 1.0;
-            bool ok = OnConfirm is null || OnConfirm();
-            SetState(ok ? SlideToConfirmState.Confirmed : SlideToConfirmState.Error);
-            if (ok) OnConfirmed?.Invoke();
-            return;
+            _resetTimer?.Dispose();
+            TimeSpan delay = after < TimeSpan.Zero ? TimeSpan.Zero : after;
+            _resetTimer = clock.Schedule(delay, () =>
+            {
+                _resetTimer = null;
+                if (IsMounted && version == _actionVersion && _state == SlideToConfirmState.Confirmed)
+                {
+                    BeginReturn(failed: false);
+                }
+            });
         }
-        SetState(SlideToConfirmState.Pending);
-        ScheduleTick();
+        Kick();
+    }
+
+    /// <summary>Expands the track back and returns the thumb: after a success (reset) or a failure (error).</summary>
+    private void BeginReturn(bool failed)
+    {
+        _resetTimer?.Dispose();
+        _resetTimer = null;
+        _returning = true;
+        _returnFailed = failed;
+        _returnClock = 0;
+        _spinnerAtEnd = _spinnerShown;
+        _committing = false;
+        _retreatTarget = 0;
+        _awaitThumbReturn = true;
+        if (failed)
+        {
+            _showError = true;
+            SetState(SlideToConfirmState.Error);
+        }
+        else
+        {
+            _showError = false;
+            SetState(SlideToConfirmState.Idle);
+        }
+        _actionVersion++;
+        InvalidateText();
+        Kick();
+    }
+
+    private void FinishReturn()
+    {
+        _returning = false;
+        _returnClock = -1;
+        _doneClock = -1;
+        _spinnerAtEnd = 0;
+        _spinnerShown = 0;
+        _hintFirst = false;
+        SyncElementAttributes();
+        UpdateHintTimer();
     }
 
     protected override Node Build()
     {
-        var state = _state.Value;
-        float progress = (float)Math.Clamp(_progress, 0.0, 1.0);
+        // Subscribe to theme & motion changes so Light/Dark, Accent preset, or MotionLevel updates repaint cleanly.
+        _ = ArcThemeManager.Tokens;
+        ArcMotionLevel motion = EffectiveMotionLevel;
 
-        string labelText = state switch
+        bool disabled = IsEffectivelyDisabled;
+        if (IsMounted)
         {
-            SlideToConfirmState.Pending => PendingLabel,
-            SlideToConfirmState.Confirmed => ConfirmedLabel,
-            SlideToConfirmState.Error => ErrorLabel,
-            _ => Label,
-        };
+            if (disabled && !_prevDisabled)
+            {
+                CancelGesture();
+                StopHintTimer();
+            }
+            if (_prevDisabled != disabled || _prevHintEnabled != IsHintEnabled || _prevMotionLevel != motion)
+            {
+                _prevDisabled = disabled;
+                _prevHintEnabled = IsHintEnabled;
+                _prevMotionLevel = motion;
+                UpdateHintTimer();
+                if (motion == ArcMotionLevel.Off)
+                {
+                    StopFrameLoop();
+                    SnapAll();
+                }
+            }
+            _textDirty = true;
+            _paintVersion++;
+        }
 
-        var surface = new DrawingSurface(ctx =>
-        {
-            var curTokens = ArcThemeManager.Tokens;
-            DrawTrack(ctx.DrawingContext, ctx.ContentBox, curTokens, AccentColor ?? curTokens.Accent, (float)Math.Clamp(_progress, 0.0, 1.0), (float)_shimmerPhase, _state.Peek());
-        })
+        double? explicitWidth = Width is > 0 ? Math.Max(200.0, Width.Value) : null;
+        float? fixedH = explicitWidth.HasValue ? (float)HeightFor(explicitWidth.Value) : null;
+
+        var surface = new DrawingSurface(DrawSurface)
         {
             Ref = _surfaceRef,
-            Width = 300f,
-            Height = 56f,
-            Style = "width: 100%; height: 56px;",
-            Class = "block pointer-events-none",
+            ClipToBounds = false,
+            PaintVersion = _paintVersion,
+            Measure = ctx =>
+            {
+                float w;
+                if (explicitWidth.HasValue)
+                {
+                    w = (float)explicitWidth.Value;
+                }
+                else
+                {
+                    float avail = ctx.AvailableWidth;
+                    w = float.IsInfinity(avail) || avail <= 0f ? 350f : MathF.Max(200f, avail);
+                }
+                float h = (float)HeightFor(w);
+                return new Size(w, h);
+            },
+            OnContentBoxChanged = (rect, _) =>
+            {
+                if (rect.Width > 0 && rect.Height > 0)
+                {
+                    SyncSize(rect.Width, rect.Height);
+                }
+            },
+            Class = "block w-full pointer-events-none",
+            Style = explicitWidth.HasValue
+                ? FormattableString.Invariant($"width: {explicitWidth.Value:0.##}px; height: {fixedH!.Value:0.##}px;")
+                : "width: 100%;",
         };
 
-        var labelOverlay = new Div
-        {
-            Class = "pointer-events-none absolute inset-0 flex items-center justify-center px-14 text-center",
-            Children =
-            [
-                new UIText(labelText)
-                {
-                    Class = ArcSpecialParts.Cn(
-                        "text-xs font-semibold tracking-wide truncate transition-opacity",
-                        state == SlideToConfirmState.Confirmed
-                            ? "text-accent-foreground"
-                            : state == SlideToConfirmState.Error
-                                ? "text-danger"
-                                : "text-foreground"),
-                    Style = state == SlideToConfirmState.Dragging
-                        ? FormattableString.Invariant($"opacity: {Math.Max(0.15f, 1f - progress * 1.15f):0.###};")
-                        : null,
-                },
-            ],
-        };
+        string trackStyle = explicitWidth.HasValue
+            ? FormattableString.Invariant($"width: {explicitWidth.Value:0.##}px; min-width: 200px; height: {fixedH!.Value:0.##}px; overflow: visible;")
+            : "width: 100%; min-width: 200px; overflow: visible;";
 
         var track = new UIButton
         {
             Ref = _trackRef,
             Role = Role.Slider,
-            Class = "relative flex h-14 w-full max-w-xs items-center overflow-hidden rounded-pill border-0 bg-transparent p-0 select-none touch-none cursor-grab active:cursor-grabbing outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Disabled = disabled,
+            Class = "relative inline-flex items-center border-0 bg-transparent p-0 select-none touch-none outline-none cursor-pointer",
+            Style = trackStyle,
+            OnPointerEnter = OnPointerEnterTrack,
+            OnPointerLeave = OnPointerLeaveTrack,
+            OnFocus = OnFocusTrack,
+            OnBlur = OnBlurTrack,
             OnPointerDown = OnPointerDownTrack,
             OnPointerMove = OnPointerMoveTrack,
-            OnPointerUp = e => OnPointerEndTrack(e, commit: true),
-            OnPointerCancel = e => OnPointerEndTrack(e, commit: false),
-            OnKeyDown = e =>
-            {
-                if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) || string.Equals(e.Key, " ", StringComparison.Ordinal))
-                {
-                    e.PreventDefault();
-                    if (state is SlideToConfirmState.Idle or SlideToConfirmState.Error) TriggerConfirm();
-                }
-            },
-            Children = [surface, labelOverlay],
+            OnPointerUp = OnPointerUpTrack,
+            OnPointerCancel = OnPointerCancelTrack,
+            OnKeyDown = OnKeyDownTrack,
+            OnKeyUp = OnKeyUpTrack,
+            Children = [surface],
         };
+
         track.Attributes["type"] = "button";
-        track.Attributes["aria-label"] = labelText;
+        track.Attributes["aria-label"] = Label;
         track.Attributes["aria-valuemin"] = "0";
         track.Attributes["aria-valuemax"] = "100";
-        track.Attributes["aria-valuenow"] = Math.Round(progress * 100.0).ToString(CultureInfo.InvariantCulture);
-        track.Attributes["data-slot"] = "arc-slide-to-confirm-track";
-        track.Attributes["data-state"] = state switch
+        track.Attributes["aria-valuenow"] = AutomationValue.ToString("0", CultureInfo.InvariantCulture);
+        track.Attributes["aria-valuetext"] = AutomationValueText;
+        track.Attributes["aria-disabled"] = disabled || IsBusy ? "true" : "false";
+        track.Attributes["data-state"] = _state switch
         {
             SlideToConfirmState.Dragging => "dragging",
             SlideToConfirmState.Pending => "pending",
@@ -275,81 +521,5 @@ public sealed partial class SlideToConfirm : Component
         };
 
         return ArcSpecialParts.Style(track, "arc-slide-to-confirm", null, Class, Rest);
-    }
-
-    private static void DrawTrack(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        Color accent,
-        float progress,
-        float shimmer,
-        SlideToConfirmState state)
-    {
-        float w = bounds.Width;
-        float h = bounds.Height;
-        float r = h * 0.5f;
-
-        Color fillColor = state switch
-        {
-            SlideToConfirmState.Confirmed => tokens.Success,
-            SlideToConfirmState.Error => tokens.Danger,
-            _ => accent,
-        };
-
-        // Capsule background & border
-        var outer = new Rect(1f, 1f, w - 2f, h - 2f);
-        dc.FillRoundRect(new RoundRect(outer, r - 1f), tokens.SurfaceMuted);
-        dc.StrokeRoundRect(new RoundRect(outer, r - 1f), state == SlideToConfirmState.Confirmed ? tokens.Success : tokens.BorderStrong, new Stroke(1.5f));
-
-        // Animated liquid fill behind knob
-        float knobR = (h - 10f) * 0.5f;
-        float minCx = 5f + knobR;
-        float maxCx = w - 5f - knobR;
-        float cx = minCx + (maxCx - minCx) * progress;
-        float cy = h * 0.5f;
-
-        float fillW = MathF.Max(h - 4f, cx + knobR + 2f);
-        var fillRect = new Rect(2f, 2f, MathF.Min(w - 4f, fillW), h - 4f);
-        dc.FillRoundRect(
-            new RoundRect(fillRect, r - 2f),
-            ArcSpecialParts.WithAlpha(fillColor, state == SlideToConfirmState.Confirmed ? 0.92f : 0.22f + progress * 0.45f));
-
-        // Subtle shimmer sweep while idle
-        if (state == SlideToConfirmState.Idle)
-        {
-            float sx = minCx + shimmer * (maxCx - minCx);
-            ArcSpecialParts.DrawCircle(dc, sx, cy, 14f, ArcSpecialParts.WithAlpha(fillColor, 0.12f));
-        }
-
-        // Elevated circular thumb handle
-        ArcSpecialParts.DrawCircle(dc, cx, cy, knobR + 2f, ArcSpecialParts.WithAlpha(tokens.Foreground, 0.1f));
-        ArcSpecialParts.DrawCircle(dc, cx, cy, knobR, tokens.SurfaceRaised);
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, knobR, fillColor, new Stroke(2f));
-
-        // Inner arrow / checkmark glyph
-        if (state == SlideToConfirmState.Confirmed)
-        {
-            var chk = new PathBuilder();
-            chk.MoveTo(cx - 6f, cy + 0.5f);
-            chk.LineTo(cx - 1.5f, cy + 5f);
-            chk.LineTo(cx + 7f, cy - 4.5f);
-            dc.StrokePath(chk.ToPath(), tokens.Success, new Stroke(2.4f, StrokeCap.Round, StrokeJoin.Round));
-        }
-        else if (state == SlideToConfirmState.Pending)
-        {
-            var spin = ArcSpecialParts.BuildArcPath(cx, cy, 7.5f, shimmer * Math.PI * 2.0, Math.PI * 1.35, 24);
-            dc.StrokePath(spin, fillColor, new Stroke(2.4f, StrokeCap.Round));
-        }
-        else
-        {
-            var arr = new PathBuilder();
-            arr.MoveTo(cx - 5f, cy);
-            arr.LineTo(cx + 5f, cy);
-            arr.MoveTo(cx + 1f, cy - 4.5f);
-            arr.LineTo(cx + 5.5f, cy);
-            arr.LineTo(cx + 1f, cy + 4.5f);
-            dc.StrokePath(arr.ToPath(), fillColor, new Stroke(2.2f, StrokeCap.Round, StrokeJoin.Round));
-        }
     }
 }
