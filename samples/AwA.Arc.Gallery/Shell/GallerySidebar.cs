@@ -27,6 +27,7 @@ public sealed partial class GallerySidebar : Component
         new("pro", "Pro"),
     ];
 
+    private readonly ScrollController _scroll = new() { ScrollAnchoring = false };
     private readonly State<string> _query = new("");
     private readonly State<string> _filter = new("all");
     private readonly State<bool> _docsOpen = new(true);
@@ -234,6 +235,7 @@ public sealed partial class GallerySidebar : Component
         var scrollList = new Div
         {
             Class = "relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pt-1 pb-7",
+            ScrollController = _scroll,
             Children = [new Div { Class = "flex flex-col", Children = listNodes }],
         };
 
@@ -330,6 +332,7 @@ public sealed partial class GallerySidebar : Component
     {
         var btn = new UIButton
         {
+            Key = $"hdr-{cat.Code}",
             Class = "flex h-8 w-full items-center justify-start gap-2.5 rounded-[10px] px-2 text-left text-sm text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
             OnClick = _ => onClick(),
             Children =
@@ -385,6 +388,7 @@ public sealed partial class GallerySidebar : Component
             int yPx = selectedIndex * 32 + 7;
             var bar = new Span
             {
+                Key = "sidebar-gliding-rail",
                 Class = "pointer-events-none absolute -left-px top-0 z-10 w-[2px] h-[18px] rounded-[1px] bg-foreground",
                 Style = $"transform: translateY({yPx}px); transition: transform 260ms var(--ease-arc-snappy);",
             };

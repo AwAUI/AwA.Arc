@@ -58,10 +58,13 @@ public sealed class GallerySmokeTests
 
         Assert.Contains("Applications", codes);
         Assert.Contains("MediaAnd3D", codes);
-        Assert.Contains("Special", codes);
-        Assert.Contains("SpecialAi", codes);
-        Assert.Contains("BlocksAndScreens", codes);
+        Assert.Contains("Special.Ai", codes);
+        Assert.Contains("Special.Glass", codes);
         Assert.Contains("Mobile", codes);
+
+        // uiarc.dev-style top-level sections
+        var sectionCodes = GalleryCatalog.Sections.Select(s => s.Code).ToArray();
+        Assert.Equal(["Components", "Blocks", "Screens", "Special"], sectionCodes);
 
         // Verify unique slugs across Docs and Components
         var allEntries = GalleryCatalog.Docs.Concat(GalleryCatalog.AllComponents).ToList();
@@ -72,7 +75,10 @@ public sealed class GallerySmokeTests
         Assert.Equal(70, ComponentDemoRegistry.SpecialGroups.Values.Sum(items => items.Length));
         Assert.Equal(51, ComponentDemoRegistry.SpecialAiGroups.Values.Sum(items => items.Length));
         Assert.Equal(153, BlockCatalog.AllBlocks.Count);
-        Assert.Equal(27, GalleryCatalog.Categories.Single(c => c.Code == "BlocksAndScreens").Entries.Count);
+        int SectionEntryCount(string code) => GalleryCatalog.Sections.Single(s => s.Code == code).Categories.Sum(c => c.Entries.Count);
+        Assert.Equal(BlockCatalog.AllBlocks.Count, SectionEntryCount("Blocks") + SectionEntryCount("Screens"));
+        Assert.Equal(121, SectionEntryCount("Special"));
+        Assert.Equal(51, GalleryCatalog.Categories.Single(c => c.Code == "Special.Ai").Entries.Count);
         Assert.Equal(6, GalleryCatalog.Categories.Single(c => c.Code == "Applications").Entries.Count);
         Assert.Equal(5, GalleryCatalog.Categories.Single(c => c.Code == "MediaAnd3D").Entries.Count);
         Assert.Equal(6, GalleryCatalog.Categories.Single(c => c.Code == "Mobile").Entries.Count);

@@ -6,9 +6,9 @@ using AwA.Arc.Blocks;
 namespace AwA.Arc.Gallery.Catalog;
 
 /// <summary>
-/// Complete catalog of AwA.Arc's orthodox sidebar categories covering all 40 packages
-/// (Core, Pro, AdvancedCharts, Special, Special.Ai, Blocks &amp; Screens, Mobile, Applications, Media &amp; 3D)
-/// plus 4 documentation guides.
+/// Complete catalog of AwA.Arc organized into uiarc.dev's top-level sidebar sections
+/// (Docs, Components, Blocks, Screens, Special components) and sub-categories, with every
+/// individual component, AI widget, special component, block, and full-page screen exposed as its own menu item.
 /// </summary>
 public static class GalleryCatalog
 {
@@ -16,43 +16,29 @@ public static class GalleryCatalog
     [
         new("getting-started", "GettingStarted", "Getting started", "Docs", "Docs",
             "Install AwA.Arc, register the Tailwind v4 theme sheet, and attach ArcTheme to your UIRoot.",
-            IsDoc: true, IsArc: false),
+            IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
         new("design-tokens", "DesignTokens", "Design tokens", "Docs", "Docs",
             "Semantic OKLCH color ramps, 8 accent presets, elevation shadows, radii, and density scales.",
-            IsDoc: true, IsArc: false),
+            IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
         new("motion-and-corners", "MotionAndCorners", "Motion & corners", "Docs", "Docs",
             "Physical damped-harmonic springs, CSS linear() curves, Full/Reduced/Off levels, and AwA.Arc.Themes.Corners.",
-            Package: "AwA.Arc.Themes.Corners", IsDoc: true, IsArc: false),
+            Package: "AwA.Arc.Themes.Corners", IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
         new("pixel-theme", "ArcPixelPresets", "Pixel theme", "Docs", "Docs",
             "Retro Sweetie-16 light/dark pixel palettes, square corners, zero-blur hard shadows, and crisp pixel rendering via AwA.Arc.Themes.Pixel.",
-            Package: "AwA.Arc.Themes.Pixel", IsDoc: true, IsArc: false),
+            Package: "AwA.Arc.Themes.Pixel", IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
     ];
 
-    public static IReadOnlyList<GalleryCategory> Categories { get; } = BuildCategories();
+    public static IReadOnlyList<GallerySection> Sections { get; } = BuildSections();
 
-    private static GalleryCategory[] BuildCategories()
+    public static IReadOnlyList<GalleryCategory> Categories { get; } =
+        Sections.SelectMany(s => s.Categories).ToArray();
+
+    private static GallerySection[] BuildSections()
     {
-        var blockEntries = new List<GalleryEntry>(BlockCatalog.AllGroups.Count);
-        foreach (var group in BlockCatalog.AllGroups)
-        {
-            bool isScreen = BlockCatalog.IsScreenGroup(group.Code);
-            var groupBlocks = BlockCatalog.AllBlocks
-                .Where(b => string.Equals(b.Group, group.Code, StringComparison.Ordinal))
-                .ToArray();
-            string slugPrefix = isScreen ? "screens-" : "blocks-";
-            string slug = slugPrefix + ToKebabCase(group.Code);
-            string title = isScreen ? $"Screen · {group.Title}" : group.Title;
-            string package = ResolveBlockPackage(group.Code);
-            string sampleNames = string.Join(", ", groupBlocks.Take(4).Select(b => b.Title));
-            if (groupBlocks.Length > 4) sampleNames += $", +{groupBlocks.Length - 4} more";
-            string summary = $"{groupBlocks.Length} live {(isScreen ? "full-page screen" : "page block")}{(groupBlocks.Length == 1 ? "" : "s")} in BlockCatalog.{group.Code}: {sampleNames}.";
-
-            blockEntries.Add(AppPkg(slug, $"BlockGroup.{group.Code}", title, summary, package));
-        }
-
-        return
+        // 1. Components section (uiarc.dev's 23 core groups + AwA.Arc desktop & mobile ecosystem groups)
+        GalleryCategory[] componentCategories =
         [
-            Cat("Buttons", "Buttons", "Core",
+            Cat("Buttons", "Buttons", "Components", "Components", "Components",
                 E("button", "Button", "Button", "Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state."),
                 E("action-button", "ActionButton", "Action button", "Stateful action trigger that transitions smoothly through idle, loading, success and error feedback."),
                 E("action-swap", "ActionSwap", "Action swap", "Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold."),
@@ -65,19 +51,19 @@ public static class GalleryCatalog
                 E("split-button", "SplitButton", "Split button", "Pairs a primary action with a secondary chevron menu for alternate commands."),
                 E("theme-switcher", "ThemeSwitcher", "Theme switcher", "Toggles light and dark appearance via ArcThemeManager with an animated sun/moon icon.")),
 
-            Cat("Gestures", "Gestures", "Core",
+            Cat("Gestures", "Gestures", "Components", "Components", "Components",
                 E("hold-to-confirm", "HoldToConfirm", "Hold to confirm", "Press-and-hold destructive trigger with a smooth progress sweep that cancels on early release."),
                 E("reactions", "Reactions", "Reactions", "Pill reaction counters that toggle active accent state and update counts interactively."),
                 E("swipe-actions", "SwipeActions", "Swipe actions", "Coordinated swipeable rows revealing leading and trailing contextual action trays."),
                 E("card-stack", "CardStack", "Card stack", "Layered swipeable card deck with Pass/Keep stamps, Undo history and Reset.")),
 
-            Cat("Menus", "Menus", "Overlays",
+            Cat("Menus", "Menus", "Components", "Components", "Components",
                 E("dropdown-menu", "DropdownMenu", "Dropdown menu", "Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions."),
                 E("context-menu", "ContextMenu", "Context menu", "Right-click contextual action surface anchored cleanly to the pointer position."),
                 E("user-menu", "UserMenu", "User menu", "Compact avatar trigger with presence dot, account header block and profile actions."),
                 E("radial-menu", "RadialMenu", "Radial menu", "Circular pie command menu with self-drawn sector plate and keyboard navigation.")),
 
-            Cat("TextFields", "Text fields", "Inputs",
+            Cat("TextFields", "Text fields", "Components", "Components", "Components",
                 E("field", "Field", "Field & frame", "Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts."),
                 E("input", "Input", "Input", "Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots."),
                 E("textarea", "Textarea", "Textarea", "Multi-line text editor with optional max-length clamping and live character counter."),
@@ -89,7 +75,7 @@ public static class GalleryCatalog
                 E("inline-edit", "InlineEdit", "Inline edit", "Click-to-edit text display that swaps into an inline input and commits on Enter or blur."),
                 E("mention-input", "MentionInput", "Mention input", "Multi-line composer with @people and #channel suggestion popovers and structured MentionValue.")),
 
-            Cat("SpecialInputs", "Special inputs", "Inputs",
+            Cat("SpecialInputs", "Special inputs", "Components", "Components", "Components",
                 E("number-field", "NumberField", "Number field", "Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping."),
                 E("tag-input", "TagInput", "Tag input", "Multi-value pill token editor with Enter/comma creation and Backspace removal."),
                 E("shortcut-recorder", "ShortcutRecorder", "Shortcut recorder", "Captures keyboard modifier combinations and renders Arc Kbd keycap badges."),
@@ -98,7 +84,7 @@ public static class GalleryCatalog
                 E("scrub-input", "ScrubInput", "Scrub input", "Figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling."),
                 E("on-screen-keyboard", "OnScreenKeyboard", "On-screen keyboard", "Touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.")),
 
-            Cat("Selects", "Selects", "Inputs",
+            Cat("Selects", "Selects", "Components", "Components", "Components",
                 E("select", "Select", "Select", "Popover option picker with outline/ghost trigger chrome, descriptions and check indicators."),
                 E("combobox", "Combobox", "Combobox", "Searchable dropdown picker with live filtering and keyboard selection."),
                 E("chip-group", "ChipGroup", "Chip group", "Single or multi-select Arc pill filter chips with active accent fill."),
@@ -108,7 +94,7 @@ public static class GalleryCatalog
                 E("morph-select", "MorphSelect", "Morph select", "Grouped option selector with icons, trailing metadata and automatic search."),
                 E("transfer-box", "TransferBox", "Transfer box", "Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.")),
 
-            Cat("Toggles", "Toggles", "Core",
+            Cat("Toggles", "Toggles", "Components", "Components", "Components",
                 E("switch", "Switch", "Switch", "Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch."),
                 E("checkbox", "Checkbox", "Checkbox", "Rounded checkbox supporting checked, unchecked and indeterminate mixed states."),
                 E("radio-group", "RadioGroup", "Radio group", "Mutually exclusive option list with crisp accent indicator dots."),
@@ -120,14 +106,14 @@ public static class GalleryCatalog
                 E("billing-price", "BillingPrice", "Billing price", "Rolling price display with struck-through previous amount and period swap."),
                 E("rating", "Rating", "Rating", "Interactive star rating control with hover preview and keyboard arrow stepping.")),
 
-            Cat("Sliders", "Sliders", "Inputs",
+            Cat("Sliders", "Sliders", "Components", "Components", "Components",
                 E("slider", "Slider", "Slider", "Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow."),
                 E("elastic-slider", "ElasticSlider", "Elastic slider", "Signature Arc slider with rubber-band overscroll past ends and snappy spring return."),
                 E("lens-range", "LensRange", "Lens range", "Dual-thumb dock-magnified tick range slider with fusing bubbles and presets."),
                 E("range-histogram-slider", "RangeHistogramSlider", "Range histogram slider", "Binned distribution histogram integrated directly above a dual-thumb range slider."),
                 E("ruler-slider", "RulerSlider", "Ruler slider", "Precision horizontal ruler-tape slider scrubbing beneath a fixed center needle.")),
 
-            Cat("Pickers", "Pickers", "Inputs",
+            Cat("Pickers", "Pickers", "Components", "Components", "Components",
                 E("calendar", "Calendar", "Calendar", "Interactive month grid with month navigation, today highlight and accent selection pill."),
                 E("date-picker", "DatePicker", "Date picker", "Formatted date trigger paired with a floating Calendar popover."),
                 E("date-range-picker", "DateRangePicker", "Date range picker", "Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow."),
@@ -135,7 +121,7 @@ public static class GalleryCatalog
                 E("color-picker", "ColorPicker", "Color picker", "Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout."),
                 Pro("emoji-picker", "EmojiPicker", "Emoji picker", "Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.", "AwA.Arc.Pro")),
 
-            Cat("Editors", "Editors", "Data & Media",
+            Cat("Editors", "Editors", "Components", "Components", "Components",
                 Pkg("markdown", "Markdown", "Markdown", "Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.", "AwA.Arc.Markdown"),
                 Pkg("chat-thread", "ChatThread", "Chat thread", "Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.", "AwA.Arc.Chat"),
                 Pkg("code-editor", "CodeEditor", "Code editor", "Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.", "AwA.Arc.Editor.Controls"),
@@ -146,14 +132,14 @@ public static class GalleryCatalog
                 E("signature-pad", "SignaturePad", "Signature pad", "Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear."),
                 Pro("avatar-upload", "AvatarUpload", "Avatar upload", "Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.", "AwA.Arc.Pro")),
 
-            Cat("Navigation", "Navigation", "Core",
+            Cat("Navigation", "Navigation", "Components", "Components", "Components",
                 E("tabs", "Tabs", "Tabs", "Pill and Line tab strips coordinating active triggers and tab panels."),
                 E("fluid-tab-control", "FluidTabControl", "Fluid tab control", "Fluid pill and underline tab strip with BlurSwap panels and keyboard navigation."),
                 E("breadcrumb", "Breadcrumb", "Breadcrumb", "Hierarchical path trail with chevron separators and current-page emphasis."),
                 E("pagination", "Pagination", "Pagination", "Smart page selector with ellipsis collapsing and prev/next navigation."),
                 Pro("mega-menu-morph", "MegaMenuMorph", "Mega menu morph", "Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.", "AwA.Arc.Pro")),
 
-            Cat("Expand", "Expand", "Core",
+            Cat("Expand", "Expand", "Components", "Components", "Components",
                 E("accordion", "Accordion", "Accordion", "Single or multi-open disclosure sections with rotating chevrons and clean dividers."),
                 E("expandable-card", "ExpandableCard", "Expandable card", "Arc surface card whose detail body toggles cleanly on header click."),
                 E("expandable-text", "ExpandableText", "Expandable text", "Long copy preview with inline Show more / Show less expansion."),
@@ -161,7 +147,7 @@ public static class GalleryCatalog
                 E("scroll-area", "ScrollArea", "Scroll area", "Bounded overflow scroll viewport for vertical, horizontal or dual-axis content."),
                 E("resizable-panels", "ResizablePanels", "Resizable panels", "Draggable two-pane split layout with keyboard-accessible Arc grip handle.")),
 
-            Cat("Overlays", "Overlays", "Overlays",
+            Cat("Overlays", "Overlays", "Components", "Components", "Components",
                 E("dialog", "Dialog", "Dialog", "Centered modal surface with scrim backdrop, Arc surface radius and spring entrance."),
                 E("drawer", "Drawer", "Drawer", "Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides."),
                 E("bottom-sheet", "BottomSheet", "Bottom sheet", "Bottom-docked modal sheet with a drag handle pill and backdrop dismissal."),
@@ -172,14 +158,14 @@ public static class GalleryCatalog
                 E("splash-screen", "SplashScreen", "Splash screen", "Launch splash overlay with brand emblem, progress bar and optional auto-close."),
                 Pro("share-access", "ShareAccess", "Share access", "Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.", "AwA.Arc.Pro")),
 
-            Cat("Messages", "Messages", "Overlays",
+            Cat("Messages", "Messages", "Components", "Components", "Components",
                 E("alert", "Alert", "Alert", "Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones."),
                 E("toast", "ToastStack", "Toast & stack", "FIFO reactive notification queue with auto-dismiss clock, tones and inline action buttons."),
                 E("toast-card", "Toast", "Toast", "Standalone presentational and dismissible Arc toast notification card."),
                 E("announcement-bar", "AnnouncementBar", "Announcement bar", "Top-level release banner with accent pill badge, CTA link and dismiss control."),
                 E("cookie-consent", "CookieConsent", "Cookie consent", "Privacy consent banner with Accept all, Reject optional and granular category toggles.")),
 
-            Cat("Progress", "Progress", "Core",
+            Cat("Progress", "Progress", "Components", "Components", "Components",
                 E("progress", "Progress", "Progress", "Determinate and indeterminate linear progress track with semantic tone colors."),
                 E("progress-ring", "ProgressRing", "Progress ring", "Circular progress indicator with spring sweep and indeterminate spinner mode."),
                 E("skeleton", "Skeleton", "Skeleton", "Shimmering loading placeholders in rectangle, circle and multi-line text shapes."),
@@ -188,19 +174,19 @@ public static class GalleryCatalog
                 E("countdown", "Countdown", "Countdown", "Live UIClock-driven countdown display with tabular digit tiles and playback controls."),
                 E("usage-meter", "UsageMeter", "Usage meter", "Quota bar that shifts automatically through normal, warning and danger thresholds.")),
 
-            Cat("Avatars", "Avatars", "Core",
+            Cat("Avatars", "Avatars", "Components", "Components", "Components",
                 E("avatar", "Avatar", "Avatar", "Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot."),
                 E("avatar-group", "AvatarGroup", "Avatar group", "Overlapping bordered avatar stack with automatic +N overflow indicator."),
                 E("badge", "Badge", "Badge", "Compact pill label supporting 7 semantic variants and optional live status dots."),
                 Pro("presence-stack", "PresenceStack", "Presence stack", "Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.", "AwA.Arc.Pro")),
 
-            Cat("Cards", "Cards", "Core",
+            Cat("Cards", "Cards", "Components", "Components", "Components",
                 E("card", "Card", "Card", "Modular Arc surface container with Header, Title, Description, Content and Footer slots."),
                 E("metric-card", "MetricCard", "Metric card", "KPI showcase tile with display metric, trend delta pill and optional sparkline footer."),
                 E("metric-ticker", "MetricTicker", "Metric ticker", "Horizontal KPI telemetry strip with colored delta pills and optional auto-rotation."),
                 E("empty-state", "EmptyState", "Empty state", "Centered zero-data placeholder with muted icon badge, guidance and primary CTA.")),
 
-            Cat("Charts", "Charts", "Data & Media",
+            Cat("Charts", "Charts", "Components", "Components", "Components",
                 E("animated-counter", "AnimatedCounter", "Animated counter", "Spring-driven numeric readout powered by MotionValue and ArcFormatting."),
                 E("sparkline", "Sparkline", "Sparkline", "Compact inline vector polyline with translucent area wash and accent end dot."),
                 E("bar-chart", "BarChart", "Bar chart", "Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts."),
@@ -216,7 +202,7 @@ public static class GalleryCatalog
                 E("waffle-chart", "WaffleChart", "Waffle chart", "Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation."),
                 Pro("split-bar", "SplitBar", "Split bar", "44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.", "AwA.Arc.Pro")),
 
-            Cat("AdvancedCharts", "Advanced charts", "Data & Media",
+            Cat("AdvancedCharts", "Advanced charts", "Components", "Components", "Components",
                 Pro("sunburst-chart", "SunburstChart", "Sunburst", "Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.", "AwA.Arc.AdvancedCharts", arcSlug: "sunburst"),
                 Pro("sankey-flow", "SankeyFlow", "Sankey flow", "Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.", "AwA.Arc.AdvancedCharts"),
                 Pro("funnel-chart", "FunnelChart", "Funnel chart", "Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.", "AwA.Arc.AdvancedCharts"),
@@ -228,7 +214,7 @@ public static class GalleryCatalog
                 Pkg("wind-rose-chart", "WindRoseChart", "Wind rose chart", "Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.", "AwA.Arc.AdvancedCharts"),
                 Pro("data-grid", "DataGrid", "Data grid", "Interactive Pro data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
 
-            Cat("Tables", "Tables", "Data & Media",
+            Cat("Tables", "Tables", "Components", "Components", "Components",
                 E("table", "Table", "Table", "Sortable data table with column alignment, striping, hover highlight and row selection."),
                 E("tree-table", "TreeTable", "Tree table", "Hierarchical collapsible data table with sorting, row selection and keyboard navigation."),
                 E("reorderable-list", "ReorderableList", "Reorderable list", "Drag-and-drop and keyboard reorderable list with grip handles and move controls."),
@@ -239,18 +225,18 @@ public static class GalleryCatalog
                 E("json-viewer", "JsonViewer", "JSON viewer", "Interactive collapsible JSON tree with syntax-colored primitives and item counts."),
                 E("tree-view", "TreeView", "Tree view", "Hierarchical collapsible tree with rotating chevrons and accent selection highlight.")),
 
-            Cat("Activity", "Activity", "Data & Media",
+            Cat("Activity", "Activity", "Components", "Components", "Components",
                 E("timeline", "Timeline", "Timeline", "Vertical chronological feed with tone-colored milestones, rail lines and timestamps."),
                 E("comment-thread", "CommentThread", "Comment thread", "Nested discussion feed with avatars, timestamps and inline reply composer.")),
 
-            Cat("Media", "Media", "Data & Media",
+            Cat("Media", "Media", "Components", "Components", "Components",
                 E("carousel", "Carousel", "Carousel", "Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators."),
                 E("image-compare", "ImageCompare", "Image compare", "Interactive draggable before/after split comparison frame."),
                 E("page-viewer", "PageViewer", "Page viewer", "Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper."),
                 Pkg("qr-code", "QrCode", "QR code", "Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.", "AwA.Arc.QrCode"),
                 Pkg("gradient-mesh", "GradientMesh", "Gradient mesh", "Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.", "AwA.Arc.GradientMesh")),
 
-            Cat("TextEffects", "Text effects", "Data & Media",
+            Cat("TextEffects", "Text effects", "Components", "Components", "Components",
                 E("text-shimmer", "TextShimmer", "Text shimmer", "Subtle animated shimmer treatment for AI status and loading headlines."),
                 E("text-reveal", "TextReveal", "Text reveal", "Staggered word-by-word reveal timed by UIClock and honoring MotionLevel."),
                 E("text-morph", "TextMorph", "Text morph", "Highlights and smoothly transitions changed words using WordDiff."),
@@ -258,10 +244,10 @@ public static class GalleryCatalog
                 E("slot-text", "SlotText", "Slot text", "Odometer / slot-machine rolling glyph text readout."),
                 E("wave-text", "WaveText", "Wave text", "Interactive sine-wave kinetic typography with hover boost.")),
 
-            Cat("Forms", "Forms", "Inputs",
+            Cat("Forms", "Forms", "Components", "Components", "Components",
                 E("form", "Form", "Form & item", "Structured form container and FormItem wrapper with labels, required markers and validation errors.", IsArc: false)),
 
-            Cat("Layout", "Layout", "Core",
+            Cat("Layout", "Layout", "Components", "Components", "Components",
                 E("back-to-top", "BackToTop", "Back to top", "Floating return-to-top trigger that appears once scroll offset passes a threshold."),
                 E("cyclic-panel", "CyclicPanel", "Cyclic panel", "Seamless looping panel cycling items end-to-end across fixed viewport slots."),
                 E("full-screen-panel", "FullScreenPanel", "Full screen panel", "Container that expands into a full-viewport portal overlay with Escape exit."),
@@ -269,19 +255,19 @@ public static class GalleryCatalog
                 E("tile-panel", "TilePanel", "Tile panel", "Bento dashboard grid supporting per-tile column and row spans."),
                 E("waterfall-panel", "WaterfallPanel", "Waterfall panel", "Multi-column masonry layout placing variable-height items into the shortest column.")),
 
-            Cat("Content", "Content & window", "Core",
+            Cat("Content", "Content & window", "Components", "Components", "Components",
                 E("arc-window", "ArcWindow", "Arc window", "Desktop window shell combining TitleBar, sidebar, viewport body and status bar."),
                 E("title-bar", "TitleBar", "Title bar", "Custom window header bar with icon, subtitle, actions and caption buttons."),
                 E("window-caption-buttons", "WindowCaptionButtons", "Window caption buttons", "Minimize, maximize/restore and close controls in Windows or macOS style.")),
 
-            Cat("Illustrations", "Illustrations", "Data & Media",
+            Cat("Illustrations", "Illustrations", "Components", "Components", "Components",
                 E("illustration", "Illustration", "Illustration", "Reusable framed PaintSurface canvas host for animated technical diagrams."),
                 E("data-flow", "DataFlow", "Data flow", "Animated event ingestion pipeline from sources through stream and transform to warehouse."),
                 E("multi-region-failover", "MultiRegionFailover", "Multi-region failover", "Interactive global load balancer with primary region failover and replica promotion."),
                 E("payment-flow", "PaymentFlow", "Payment flow", "Animated card tokenization, issuer authorization and merchant settlement flow."),
                 E("vector-search", "VectorSearch", "Vector search", "Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.")),
 
-            Cat("Applications", "Applications", "Applications",
+            Cat("Applications", "Applications", "Components", "Components", "Components",
                 AppPkg("dock-layout", "DockLayout", "Dock layout", "IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.", "AwA.Arc.Dock"),
                 AppPkg("ribbon", "Ribbon", "Ribbon", "Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.", "AwA.Arc.Ribbon"),
                 AppPkg("workflow-canvas", "WorkflowCanvas", "Workflow canvas", "Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.", "AwA.Arc.Workflow"),
@@ -289,37 +275,14 @@ public static class GalleryCatalog
                 AppPkg("spreadsheet-grid", "AwA.Arc.DataGrid.DataGrid", "DataGrid (Spreadsheet)", "Virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.", "AwA.Arc.DataGrid"),
                 AppPkg("a2ui-surface", "A2UISurfaceView", "A2UI surface", "Agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.", "AwA.Arc.A2UI")),
 
-            Cat("MediaAnd3D", "Media & 3D", "Data & Media",
+            Cat("MediaAnd3D", "Media & 3D", "Components", "Components", "Components",
                 AppPkg("terminal-view", "TerminalView", "Terminal", "High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.", "AwA.Arc.Terminal"),
                 AppPkg("pdf-viewer", "PdfViewer", "PDF viewer", "Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.", "AwA.Arc.Pdf"),
-                AppPkg("audio-player", "AudioPlayer", "Audio player", "PCM/WAV audio player control with play/pause, timeline scrubbing, mute/volume control and live waveform playback state.", "AwA.Arc.Audio"),
-                AppPkg("video-player", "VideoPlayer", "Video player", "Video playback surface and transport controls with WebVTT/SRT captions, chapter markers, seeking and playback speed.", "AwA.Arc.Video"),
-                AppPkg("graphics-3d", "ModelViewer", "Graphics 3D", "Software PBR 3D scene graph, glTF/GLB loader, OrbitControls, Raycaster picking, Viewport3D and ModelViewer with studio environment presets.", "AwA.Arc.Graphics3D")),
+                AppPkg("audio-player", "AudioPlayer", "Audio player", "Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.", "AwA.Arc.Audio"),
+                AppPkg("video-player", "VideoPlayer", "Video player", "Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.", "AwA.Arc.Video"),
+                AppPkg("graphics-3d", "ModelViewer", "Graphics 3D", "GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.", "AwA.Arc.Graphics3D")),
 
-            Cat("Special", "Special", "Special",
-                AppPkg("special-audio-video", "Special.AudioVideo", "Audio & voice", "3 expressive audio and voice components: NowPlaying, VoiceOrb and VoiceRecorder.", "AwA.Arc.Special"),
-                AppPkg("special-cursor", "Special.Cursor", "Cursor & fluid", "6 pointer-reactive canvas effects: CursorTrailDraw, DotGrid, GestureOnboarding, GravityWell, ImageTrail and InkFluid.", "AwA.Arc.Special"),
-                AppPkg("special-data", "Special.Data", "Data & dials", "4 tactile data and scheduling widgets: ActivityRings, BookingPill, DateReel and TimeDial.", "AwA.Arc.Special"),
-                AppPkg("special-docks-tabs", "Special.DocksTabs", "Docks & menus", "8 morphing docks and radial/liquid navigation bars: ActionMorph, GooeyMenu, LiquidTabBar, MagnifyDock, MorphNav, OrbitMenu, ShareSheet and ToolDock.", "AwA.Arc.Special"),
-                AppPkg("special-galleries", "Special.Galleries", "Galleries", "6 visual galleries and stacks: CoverFlow, FolderStack, InfiniteMoodboard, LightboxGallery, PhotoGrid and ProductGallery.", "AwA.Arc.Special"),
-                AppPkg("special-glass", "Special.Glass", "Glass surfaces", "4 refractive frosted-glass components: GlassCard, GlassMenu, GlassSegmented and GlassTabBar.", "AwA.Arc.Special"),
-                AppPkg("special-illustrations", "Special.Illustrations", "AI & system diagrams", "8 animated technical diagrams: AgentLoop, BranchGraph, DnsResolution, MixtureOfExperts, ModelTraining, PromptCache, ReasoningTree and SpeculativeDecoding.", "AwA.Arc.Special"),
-                AppPkg("special-loaders", "Special.Loaders", "Loaders & switches", "11 kinetic loaders and tactile triggers: ArmingSwitch, BlackHole, CelebrateButton, ChargeSession, DotMatrixLoader, FeedbackMorph, MorphLoader, PadlockToggle, SkeletonMorph, SlideToConfirm and StretchRefresh.", "AwA.Arc.Special"),
-                AppPkg("special-playful", "Special.Playful", "Playful", "6 physical playful delights: OrbitLogos, PageCurl, PrizeWheel, SpoilerDust, StickerPeel and TicketTear.", "AwA.Arc.Special"),
-                AppPkg("special-surfaces", "Special.Surfaces", "Surfaces", "6 layered interactive surfaces: CardToArticle, ControlCenter, HoloCard, LinkUnfurl, SheetStack and WalletStack.", "AwA.Arc.Special"),
-                AppPkg("special-type", "Special.Type", "Kinetic type", "4 expressive typography components: CodeMagicMove, KeycapKeyboard, SandText and TypewriterTerminal.", "AwA.Arc.Special"),
-                AppPkg("special-controls", "Special.Controls", "Popovers, ranges & toasts", "4 specialized controls: UndoToast, TocProgress, ConfirmPopover and WindowRange.", "AwA.Arc.Special")),
-
-            Cat("SpecialAi", "Special AI", "Special",
-                AppPkg("special-ai-agents", "SpecialAi.Agents", "Agents & orchestration", "10 AI agent components: AgentCursor, AgentHandoff, AgentPlan, AgentStatus, AgentTimeline, AiWorkflow, ReasoningBlock, ToolCall, TrainingRun and TicketRouter.", "AwA.Arc.Special.Ai"),
-                AppPkg("special-ai-chat-assist", "SpecialAi.ChatAssist", "Prompts, drafting & voice", "11 conversational AI controls: AiCommandPalette, AiSpark, AiTranslate, AskYourData, DictationButton, GhostText, MeetingSummary, ReplyDraft, ResponseFeedback, SpeechPlayer and StarterPrompts.", "AwA.Arc.Special.Ai"),
-                AppPkg("special-ai-creative-code", "SpecialAi.CreativeCode", "Code, vision & tone", "11 generative studio widgets: CodeSuggestion, DesignToCode, EnrichColumn, ImageGeneration, ImageReveal, PiiRedaction, SketchToImage, SmartFormFill, SourceCards, TldrToggle and ToneTuner.", "AwA.Arc.Special.Ai"),
-                AppPkg("special-ai-mascots", "SpecialAi.Mascots", "Mascots & identity", "5 animated AI companion mascots: AiMascot, BuildingBlocks, CubeMascot, GhostMascot and PixelMascot.", "AwA.Arc.Special.Ai"),
-                AppPkg("special-ai-platform", "SpecialAi.Platform", "Models, billing & growth", "14 AI platform & SaaS widgets: ConnectorSetup, ContextWindow, GenerationStats, InstallSnippet, LiveVisitors, LlmCostCalculator, ModelCard, ProviderKeys, ProviderStatus, ReferralCard, SocialProofToast, TeamSwitcher, TrialBanner and UpgradePrompt.", "AwA.Arc.Special.Ai")),
-
-            Cat("BlocksAndScreens", "Blocks & screens", "Blocks & Mobile", [.. blockEntries]),
-
-            Cat("Mobile", "Mobile", "Blocks & Mobile",
+            Cat("Mobile", "Mobile", "Components", "Components", "Components",
                 AppPkg("mobile-shell", "Mobile.Shell", "Shell & navigation", "6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.", "AwA.Arc.Mobile"),
                 AppPkg("mobile-actions", "Mobile.Actions", "Touch actions", "2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.", "AwA.Arc.Mobile"),
                 AppPkg("mobile-text-fields", "Mobile.TextFields", "Mobile text fields", "5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.", "AwA.Arc.Mobile"),
@@ -327,6 +290,194 @@ public static class GalleryCatalog
                 AppPkg("mobile-lists", "Mobile.Lists", "Lists & gestures", "7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.", "AwA.Arc.Mobile"),
                 AppPkg("mobile-overlays", "Mobile.Overlays", "Overlays & sheets", "6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.", "AwA.Arc.Mobile")),
         ];
+
+        // 2. Blocks section (uiarc.dev's 21 Block groups — each individual block is its own menu item!)
+        var blockCategories = new List<GalleryCategory>(BlockCatalog.Groups.Length);
+        foreach (var group in BlockCatalog.Groups)
+        {
+            string package = ResolveBlockPackage(group.Code);
+            var entries = BlockCatalog.AllBlocks
+                .Where(b => string.Equals(b.Group, group.Code, StringComparison.Ordinal))
+                .Select(b => AppPkg(
+                    b.Slug,
+                    b.ClassName,
+                    b.Title,
+                    b.Description,
+                    package))
+                .ToArray();
+            if (entries.Length > 0)
+            {
+                blockCategories.Add(Cat(
+                    $"Blocks.{group.Code}",
+                    group.Title,
+                    "Blocks",
+                    "Blocks",
+                    "Blocks",
+                    entries));
+            }
+        }
+
+        // 3. Screens section (uiarc.dev's 6 Screen groups — each individual full-page screen is its own menu item!)
+        var screenCategories = new List<GalleryCategory>(BlockCatalog.ScreenGroups.Length);
+        foreach (var group in BlockCatalog.ScreenGroups)
+        {
+            string package = ResolveBlockPackage(group.Code);
+            var entries = BlockCatalog.AllBlocks
+                .Where(b => string.Equals(b.Group, group.Code, StringComparison.Ordinal))
+                .Select(b => AppPkg(
+                    b.Slug,
+                    b.ClassName,
+                    b.Title,
+                    b.Description,
+                    package))
+                .ToArray();
+            if (entries.Length > 0)
+            {
+                screenCategories.Add(Cat(
+                    $"Screens.{group.Code}",
+                    group.Title,
+                    "Screens",
+                    "Screens",
+                    "Screens",
+                    entries));
+            }
+        }
+
+        // 4. Special components section (uiarc.dev's exact 12+ subcategories — every Special & AI component is its own menu item!)
+        GalleryCategory[] specialCategories =
+        [
+            BuildSpecialCategory("Special.DocksTabs", "Docks and tabs", "special-docks-tabs"),
+            BuildSpecialCategory("Special.Glass", "Glass", "special-glass"),
+            BuildSpecialCategory("Special.Surfaces", "Surfaces", "special-surfaces"),
+            BuildSpecialCategory("Special.Galleries", "Galleries", "special-galleries"),
+            BuildSpecialCategory("Special.AudioVideo", "Audio and video", "special-audio-video"),
+            BuildSpecialCategory("Special.Data", "Data", "special-data"),
+            BuildSpecialCategory("Special.Type", "Type", "special-type"),
+            BuildSpecialCategory("Special.Loaders", "Loaders", "special-loaders"),
+            BuildSpecialCategory("Special.Playful", "Playful", "special-playful"),
+            BuildSpecialCategory("Special.Cursor", "Cursor", "special-cursor"),
+            BuildSpecialAiCategory(),
+            BuildSpecialCategory("Special.Illustrations", "Illustrations", "special-illustrations"),
+            BuildSpecialCategory("Special.Controls", "Controls", "special-controls"),
+        ];
+
+        return
+        [
+            new("Components", "Components", componentCategories),
+            new("Blocks", "Blocks", blockCategories),
+            new("Screens", "Screens", screenCategories),
+            new("Special", "Special components", specialCategories),
+        ];
+    }
+
+    private static GalleryCategory BuildSpecialCategory(string code, string title, string groupSlug)
+    {
+        var items = ComponentDemoRegistry.SpecialGroups[groupSlug];
+        var entries = new GalleryEntry[items.Length];
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            entries[i] = AppPkg(
+                ToKebabCase(item.Name),
+                item.Name,
+                FormatComponentTitle(item.Name),
+                item.Description,
+                "AwA.Arc.Special");
+        }
+        return Cat(code, title, "Special", "Special", "Special components", entries);
+    }
+
+    private static GalleryCategory BuildSpecialAiCategory()
+    {
+        // Exact uiarc.dev sidebar order for Special -> AI. A local (not a static field) so it is
+        // available while the static constructor is still running BuildSections().
+        string[] displayOrder =
+        [
+            "AgentStatus", "ToolCall", "AgentPlan", "AgentTimeline", "ContextWindow",
+            "ReasoningBlock", "SourceCards", "ModelCard", "AiWorkflow", "CodeSuggestion",
+            "GhostText", "ImageGeneration", "DictationButton", "SpeechPlayer", "MeetingSummary",
+            "ReplyDraft", "AgentHandoff", "PiiRedaction", "ResponseFeedback", "LlmCostCalculator",
+            "ProviderKeys", "GenerationStats", "AiTranslate", "TldrToggle", "ConnectorSetup",
+            "SmartFormFill", "EnrichColumn", "TicketRouter", "AskYourData", "AgentCursor",
+            "ProviderStatus", "TrainingRun", "DesignToCode", "AiCommandPalette", "StarterPrompts",
+            "AiMascot", "ImageReveal", "AiSpark", "SketchToImage", "BuildingBlocks",
+            "PixelMascot", "GhostMascot", "CubeMascot", "ToneTuner", "UpgradePrompt",
+            "ReferralCard", "TrialBanner", "TeamSwitcher", "LiveVisitors", "SocialProofToast",
+            "InstallSnippet",
+        ];
+
+        var byName = new Dictionary<string, SpecialDemoItem>(StringComparer.Ordinal);
+        foreach (var items in ComponentDemoRegistry.SpecialAiGroups.Values)
+        {
+            foreach (var item in items)
+            {
+                byName[item.Name] = item;
+            }
+        }
+
+        var ordered = new List<GalleryEntry>(byName.Count);
+        var added = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string name in displayOrder)
+        {
+            if (byName.TryGetValue(name, out var item) && added.Add(name))
+            {
+                ordered.Add(AppPkg(
+                    ToKebabCase(item.Name),
+                    item.Name,
+                    FormatComponentTitle(item.Name),
+                    item.Description,
+                    "AwA.Arc.Special.Ai"));
+            }
+        }
+        foreach (var item in byName.Values)
+        {
+            if (added.Add(item.Name))
+            {
+                ordered.Add(AppPkg(
+                    ToKebabCase(item.Name),
+                    item.Name,
+                    FormatComponentTitle(item.Name),
+                    item.Description,
+                    "AwA.Arc.Special.Ai"));
+            }
+        }
+
+        return Cat("Special.Ai", "AI", "Special", "Special", "Special components", ordered.ToArray());
+    }
+
+    private static string FormatComponentTitle(string pascalName) => pascalName switch
+    {
+        "AiWorkflow" => "AI workflow",
+        "AiCommandPalette" => "AI command",
+        "AiSpark" => "AI spark",
+        "AiTranslate" => "AI translate",
+        "AiMascot" => "AI mascot",
+        "PiiRedaction" => "PII redaction",
+        "LlmCostCalculator" => "LLM cost calculator",
+        "TldrToggle" => "TL;DR toggle",
+        "DnsResolution" => "DNS resolution",
+        "TocProgress" => "ToC progress",
+        _ => SplitCamelToSentenceCase(pascalName),
+    };
+
+    private static string SplitCamelToSentenceCase(string pascal)
+    {
+        if (string.IsNullOrEmpty(pascal)) return pascal;
+        var chars = new List<char>(pascal.Length + 6) { pascal[0] };
+        for (int i = 1; i < pascal.Length; i++)
+        {
+            char c = pascal[i];
+            if (char.IsUpper(c))
+            {
+                chars.Add(' ');
+                chars.Add(char.ToLowerInvariant(c));
+            }
+            else
+            {
+                chars.Add(c);
+            }
+        }
+        return new string(chars.ToArray());
     }
 
     public static IReadOnlyList<GalleryEntry> AllComponents { get; } =
@@ -347,6 +498,11 @@ public static class GalleryCatalog
             map[c.Slug] = c;
             map[c.ClassName] = c;
         }
+        // uiarc.dev slug alias
+        if (map.TryGetValue("ai-command-palette", out var aiCmd))
+        {
+            map["ai-command"] = aiCmd;
+        }
         return map;
     }
 
@@ -356,10 +512,24 @@ public static class GalleryCatalog
     public static GalleryEntry? FindBySlug(string? slug)
         => string.IsNullOrWhiteSpace(slug) ? null : s_bySlugOrClass.GetValueOrDefault(slug);
 
-    private static GalleryCategory Cat(string code, string title, string atlasGroup, params GalleryEntry[] entries)
+    private static GalleryCategory Cat(
+        string code,
+        string title,
+        string atlasGroup,
+        string sectionCode,
+        string sectionTitle,
+        params GalleryEntry[] entries)
     {
-        var stamped = entries.Select(e => e with { CategoryCode = code, CategoryTitle = title }).ToArray();
-        return new GalleryCategory(code, title, atlasGroup, stamped);
+        var stamped = entries
+            .Select(e => e with
+            {
+                CategoryCode = code,
+                CategoryTitle = title,
+                SectionCode = sectionCode,
+                SectionTitle = sectionTitle,
+            })
+            .ToArray();
+        return new GalleryCategory(code, title, atlasGroup, stamped, sectionCode, sectionTitle);
     }
 
     private static GalleryEntry E(string slug, string className, string title, string summary, bool IsArc = true)
@@ -374,7 +544,7 @@ public static class GalleryCatalog
     private static GalleryEntry Pro(string slug, string className, string title, string summary, string package, string? arcSlug = null)
         => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: arcSlug ?? slug, IsPro: true);
 
-    private static string ToKebabCase(string pascal)
+    internal static string ToKebabCase(string pascal)
     {
         var chars = new List<char>(pascal.Length + 4);
         for (int i = 0; i < pascal.Length; i++)

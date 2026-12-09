@@ -247,6 +247,35 @@ public static partial class ComponentDemoRegistry
         {
             map[slug] = BuildSpecialGroupSpec(slug, "AwA.Arc.Special.Ai", items);
         }
+
+        // One page per component: the sidebar lists every Special / AI component as its own menu item.
+        foreach (var (slug, items) in SpecialGroups)
+        {
+            RegisterSpecialItems(map, slug, "AwA.Arc.Special", items);
+        }
+
+        foreach (var (slug, items) in SpecialAiGroups)
+        {
+            RegisterSpecialItems(map, slug, "AwA.Arc.Special.Ai", items);
+        }
+    }
+
+    private static void RegisterSpecialItems(Dictionary<string, ComponentPageSpec> map, string groupSlug, string ns, SpecialDemoItem[] items)
+    {
+        foreach (var item in items)
+        {
+            var captured = item;
+            map[GalleryCatalog.ToKebabCase(item.Name)] = new ComponentPageSpec(
+                [
+                    new ComponentDemoSection(
+                        item.Name,
+                        item.Description,
+                        _ => new SpecialGroupShowcase { GroupKey = groupSlug, Items = [captured] },
+                        $"using {ns};\n\nnew {item.Name}();",
+                        IsHero: true),
+                ],
+                [new ApiPropSpec(item.Name, ns, "Interactive", item.Description)]);
+        }
     }
 
     private static ComponentPageSpec BuildSpecialGroupSpec(string slug, string ns, SpecialDemoItem[] items)

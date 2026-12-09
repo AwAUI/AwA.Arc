@@ -158,7 +158,7 @@ public static partial class ComponentDemoRegistry
             }
 
             // Fast path: Special & Special AI batch (121 components across 17 pages)
-            if (entry.CategoryCode is "Special" or "SpecialAi")
+            if (entry.SectionCode is "Special")
             {
                 if (GetOrBuildBatch(ref s_batchSpecial, RegisterSpecial).TryGetValue(entry.Slug, out var spSpec))
                 {
@@ -167,7 +167,7 @@ public static partial class ComponentDemoRegistry
             }
 
             // Fast path: Blocks & Screens + Mobile batch (153 blocks/screens + 36 mobile controls)
-            if (entry.CategoryCode is "BlocksAndScreens" or "Mobile")
+            if (entry.SectionCode is "Blocks" or "Screens" || entry.CategoryCode is "Mobile")
             {
                 if (GetOrBuildBatch(ref s_batchBlocksAndMobile, RegisterBlocksAndMobile).TryGetValue(entry.Slug, out var bmSpec))
                 {

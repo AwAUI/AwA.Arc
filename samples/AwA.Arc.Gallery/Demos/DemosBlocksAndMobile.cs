@@ -68,6 +68,41 @@ public static partial class ComponentDemoRegistry
                 apiProps);
         }
 
+        // 1b. One page per block / screen: the sidebar lists every block as its own menu item (uiarc.dev layout).
+        foreach (var info in BlockCatalog.AllBlocks)
+        {
+            bool isScreen = BlockCatalog.IsScreenGroup(info.Group);
+            var group = BlockCatalog.AllGroups.First(g => string.Equals(g.Code, info.Group, StringComparison.Ordinal));
+            var capturedGroup = group;
+            var capturedBlock = info;
+            string kind = isScreen ? "Screen" : (info.IsArcPort ? "Block (Arc port)" : "Block");
+
+            map[info.Slug] = new ComponentPageSpec(
+                [
+                    new ComponentDemoSection(
+                        info.Title,
+                        info.Description,
+                        _ => new BlockGroupShowcase
+                        {
+                            Group = capturedGroup,
+                            Blocks = [capturedBlock],
+                            IsScreenGroup = isScreen,
+                        },
+                        $"""
+                        using AwA.Arc.Blocks;
+
+                        // Direct instantiation or AOT-safe BlockRegistry lookup:
+                        var block = new {info.ClassName}();
+                        var byName = BlockRegistry.Create("{info.ClassName}");
+                        """,
+                        IsHero: true),
+                ],
+                [
+                    new ApiPropSpec(info.ClassName, kind, $"slug: {info.Slug}", info.Description),
+                    new ApiPropSpec("Group", "BlockGroup", info.Group, $"{group.Title} ({group.ChineseTitle})."),
+                ]);
+        }
+
         // 2. Mobile: 6 pages covering all 36 AwA.Arc.Mobile touch controls in an authentic 390px iOS phone frame
         map["mobile-shell"] = new ComponentPageSpec(
             [

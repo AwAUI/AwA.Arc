@@ -78,7 +78,7 @@ public sealed record ComponentPageSpec(
     IReadOnlyList<ApiPropSpec> ApiProps,
     string? Guidance = null);
 
-/// <summary>One entry in the gallery catalog (a component or a docs page).</summary>
+/// <summary>One entry in the gallery catalog (a component, block, screen, special component, or docs page).</summary>
 public sealed record GalleryEntry(
     string Slug,
     string ClassName,
@@ -91,11 +91,21 @@ public sealed record GalleryEntry(
     bool Implemented = true,
     bool IsArc = true,
     string? ArcSlug = null,
-    bool IsPro = false);
+    bool IsPro = false,
+    string SectionCode = "Components",
+    string SectionTitle = "Components");
 
-/// <summary>One sidebar category group (mirrors Arc's 22 sidebar groups + Forms + Docs).</summary>
+/// <summary>One sidebar subcategory group inside a top-level <see cref="GallerySection"/>.</summary>
 public sealed record GalleryCategory(
     string Code,
     string Title,
     string AtlasGroup,
-    IReadOnlyList<GalleryEntry> Entries);
+    IReadOnlyList<GalleryEntry> Entries,
+    string SectionCode = "Components",
+    string SectionTitle = "Components");
+
+/// <summary>One top-level sidebar section matching uiarc.dev (Components, Blocks, Screens, Special components, Mobile).</summary>
+public sealed record GallerySection(
+    string Code,
+    string Title,
+    IReadOnlyList<GalleryCategory> Categories);
