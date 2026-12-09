@@ -36,13 +36,13 @@ internal sealed class PadlockToggleRenderer : IDisposable
     private PadlockTogglePalette _palette;
 
     // Cached body & hardware paints / strokes.
-    private Paint? _bodyFill;
-    private Paint? _bodyCurveSheen;
-    private Paint? _bodySideChamfer;
-    private Paint? _bodyDiagChamfer;
-    private Paint? _streakBrush;
-    private Paint? _streakFocusBrush;
-    private Paint? _glintBrush;
+    private Paint _bodyFill;
+    private Paint _bodyCurveSheen;
+    private Paint _bodySideChamfer;
+    private Paint _bodyDiagChamfer;
+    private Paint _streakBrush;
+    private Paint _streakFocusBrush;
+    private Paint _glintBrush;
     private Stroke? _bodyEdgeStroke;
     private Stroke? _bevelHiStroke;
     private Stroke? _bevelLoStroke;
@@ -57,23 +57,23 @@ internal sealed class PadlockToggleRenderer : IDisposable
     private Stroke? _shackleGlintStroke;
     private Stroke? _shackleTipRimStroke;
 
-    private Paint? _collarFill;
+    private Paint _collarFill;
     private Stroke? _collarHiStroke;
     private Stroke? _collarEdgeStroke;
-    private Paint? _socketWellBrush;
+    private Paint _socketWellBrush;
     private Stroke? _socketRimStroke;
 
     private VectorPath? _keyholePath;
-    private Paint? _keyholeRecessBrush;
-    private Paint? _keyholeLitBrush;
-    private Paint? _keyholeHotCoreBrush;
+    private Paint _keyholeRecessBrush;
+    private Paint _keyholeLitBrush;
+    private Paint _keyholeHotCoreBrush;
     private Stroke? _keyholeInnerShadowStroke;
     private Stroke? _shockwaveStroke;
     private Color _shockwaveColor;
 
     // Cached shackle geometry (rebuilt only while shackle moves or width/theme changes).
     private VectorPath? _shacklePath;
-    private Paint? _shackleBodyPaint;
+    private Paint _shackleBodyPaint;
     private double _cachedShackleW = -1;
     private double _cachedShackleTravel = double.NaN;
     private double _cachedShackleSwivel = double.NaN;
@@ -480,7 +480,7 @@ internal sealed class PadlockToggleRenderer : IDisposable
             float sy = (float)(bodyTop + (0.012 * w));
             var socketRect = new Rect((float)rightX - rx, sy - ry, rx * 2f, ry * 2f);
             dc.PushLayer(new LayerOptions((float)socketReveal));
-            dc.FillEllipse(socketRect, _socketWellBrush!);
+            dc.FillEllipse(socketRect, _socketWellBrush);
             dc.StrokePath(VectorPath.FromEllipse(socketRect), _palette.SocketRim, _socketRimStroke!);
             dc.PopLayer();
         }
@@ -502,7 +502,7 @@ internal sealed class PadlockToggleRenderer : IDisposable
         dc.FillEllipse(
             new Rect((float)leftX - shadowRx, shadowY - shadowRy, shadowRx * 2f, shadowRy * 2f),
             PadlockTogglePalette.WithOpacity(_palette.ContactShadow, 0.55));
-        dc.FillRoundRect(collarRound, _collarFill!);
+        dc.FillRoundRect(collarRound, _collarFill);
         dc.StrokeRoundRect(collarRound, _palette.ShackleEdge, _collarEdgeStroke!);
         dc.DrawLine(
             new Point(collarRect.X + (float)(0.025 * w), collarRect.Y + (float)(0.008 * w)),
@@ -526,15 +526,15 @@ internal sealed class PadlockToggleRenderer : IDisposable
         // Base brushed-steel block with ambient + contact drop shadows.
         dc.DrawBoxShadow(bodyRound, _bodyShadowPrimaryPx);
         dc.DrawBoxShadow(bodyRound, _bodyShadowSecondaryPx);
-        dc.FillRoundRect(bodyRound, _bodyFill!);
+        dc.FillRoundRect(bodyRound, _bodyFill);
 
         dc.Save();
         dc.ClipRoundRect(bodyRound);
 
         // Curvature sheen, side chamfer reflections, diagonal studio key-light chamfer.
-        dc.FillRect(bodyRect, _bodyCurveSheen!);
-        dc.FillRect(bodyRect, _bodySideChamfer!);
-        dc.FillRect(bodyRect, _bodyDiagChamfer!);
+        dc.FillRect(bodyRect, _bodyCurveSheen);
+        dc.FillRect(bodyRect, _bodySideChamfer);
+        dc.FillRect(bodyRect, _bodyDiagChamfer);
 
         // Horizontal brushed-steel micro-grain texture (deterministic Random(19) 256x256 tile).
         DrawBrushedGrain(dc, bodyRect);
@@ -616,11 +616,11 @@ internal sealed class PadlockToggleRenderer : IDisposable
         dc.Save();
         dc.Transform(m);
         var streakRect = new Rect(0, 0, streakW, streakH);
-        dc.FillRect(streakRect, _streakBrush!);
+        dc.FillRect(streakRect, _streakBrush);
         if (streakBoost > 0.01)
         {
             dc.PushLayer(new LayerOptions((float)Math.Clamp(streakBoost, 0.0, 1.0)));
-            dc.FillRect(streakRect, _streakFocusBrush!);
+            dc.FillRect(streakRect, _streakFocusBrush);
             dc.PopLayer();
         }
         dc.Restore();
@@ -665,19 +665,19 @@ internal sealed class PadlockToggleRenderer : IDisposable
 
         dc.Save();
         dc.Translate(center.X, center.Y);
-        dc.FillPath(keyhole, _keyholeRecessBrush!);
+        dc.FillPath(keyhole, _keyholeRecessBrush);
 
         if (glow > 0.002)
         {
             dc.PushLayer(new LayerOptions((float)Math.Clamp(glow, 0.0, 1.0)));
-            dc.FillPath(keyhole, _keyholeLitBrush!);
+            dc.FillPath(keyhole, _keyholeLitBrush);
             dc.PopLayer();
 
             double coreOpacity = Math.Clamp((glow - 0.15) * 0.95, 0.0, 1.0);
             if (coreOpacity > 0.002)
             {
                 dc.PushLayer(new LayerOptions((float)coreOpacity));
-                dc.FillPath(keyhole, _keyholeHotCoreBrush!);
+                dc.FillPath(keyhole, _keyholeHotCoreBrush);
                 dc.PopLayer();
             }
         }
@@ -749,7 +749,7 @@ internal sealed class PadlockToggleRenderer : IDisposable
         dc.Save();
         dc.PushLayer(new LayerOptions((float)opacity));
         dc.Transform(m);
-        dc.FillRect(new Rect(0, 0, glintW, glintH), _glintBrush!);
+        dc.FillRect(new Rect(0, 0, glintW, glintH), _glintBrush);
         dc.PopLayer();
         dc.Restore();
     }
