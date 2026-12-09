@@ -4,6 +4,7 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -27,35 +28,53 @@ public enum BranchGraphCommitKind
     Merge,
 }
 
-/// <summary>Single commit entry in a <see cref="BranchGraph"/> history.</summary>
+/// <summary>Single commit entry in a <see cref="BranchGraph"/> history (listed oldest first; newest renders on top).</summary>
 public sealed record BranchGraphCommit(
     string Id,
     string Branch,
     string Message,
-    string Author,
-    string Hash,
-    string Date,
+    string Author = "",
+    string? Hash = null,
+    string Date = "",
     BranchGraphCommitKind Kind = BranchGraphCommitKind.Commit,
     string? Tag = null,
-    int Additions = 24,
-    int Deletions = 8);
+    int? Additions = null,
+    int? Deletions = null)
+{
+    /// <summary>Parent commit ids separated by commas, spaces, or semicolons (first parent on this branch).</summary>
+    public string? Parents { get; init; }
+
+    /// <summary>Optional extended commit message body shown in the detail card (up to 2 lines).</summary>
+    public string? Body { get; init; }
+
+    /// <summary>Optional number of files changed, displayed in the detail card footer.</summary>
+    public int? Files { get; init; }
+
+    /// <summary>Optional author avatar hue override when <see cref="AuthorAvatar"/> is not provided.</summary>
+    public Color? AuthorColor { get; init; }
+
+    /// <summary>Optional author avatar bitmap.</summary>
+    public Bitmap? AuthorAvatar { get; init; }
+}
 
 /// <summary>
 /// Interactive git commit graph that previews how a pull request lands under Before, Merge, Rebase, and Squash
-/// strategies with animated branch lanes, Bezier curves, and commit diff inspection.
+/// strategies with dynamic lane allocation, S-curve cubic Bezier branch-off &amp; merge connectors, first-load sweep,
+/// lifted flying commit cards with landing rings, OKLab hash rewrite flash, branch ref pills, and floating commit
+/// detail inspection — rendered via a single <see cref="DrawingSurface"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class BranchGraph : Component
 {
-    private static readonly IReadOnlyList<BranchGraphCommit> DefaultCommits =
-    [
-        new("c1", "main", "Initialize stream cache middleware", "Lena Hart", "a4f1c2e", "3 days ago", BranchGraphCommitKind.Commit, "v1.4.0", 92, 14),
-        new("c2", "feat/stream-cache", "Add prefix hash lookup table", "Owen Price", "b82d90a", "2 days ago", BranchGraphCommitKind.Branch, null, 68, 9),
-        new("c3", "main", "Harden timeout retry backoff", "Priya Nair", "c19e4b1", "Yesterday", BranchGraphCommitKind.Commit, null, 31, 18),
-        new("c4", "feat/stream-cache", "Evict stale buckets on TTL expiry", "Owen Price", "d57a03f", "6 hours ago", BranchGraphCommitKind.Commit, null, 54, 12),
-        new("c5", "feat/stream-cache", "Add cache hit ratio telemetry", "Owen Price", "e93c61b", "2 hours ago", BranchGraphCommitKind.Commit, null, 41, 4),
-    ];
+    /// <summary>Pause after a strategy transition settles before autoplay picks the next strategy (seconds at speed 1).</summary>
+    public const double DwellSeconds = 2.6;
 
-    private static readonly BranchGraphStrategy[] Strategies =
+    /// <summary>Maximum remaining wait after pointer leaves the stage during autoplay.</summary>
+    public const double ResumeAfterHoverSeconds = 1.2;
+
+    /// <summary>Card width threshold below which the strategy control stacks onto a second header row.</summary>
+    public const double NarrowWidth = 600.0;
+
+    private static readonly BranchGraphStrategy[] s_strategies =
     [
         BranchGraphStrategy.Before,
         BranchGraphStrategy.Merge,
@@ -63,199 +82,727 @@ public sealed partial class BranchGraph : Component
         BranchGraphStrategy.Squash,
     ];
 
-    private static readonly float[] DashPattern = [4f, 3f];
+    private static readonly BranchGraphStrategy[] s_cycle =
+    [
+        BranchGraphStrategy.Rebase,
+        BranchGraphStrategy.Merge,
+        BranchGraphStrategy.Squash,
+        BranchGraphStrategy.Before,
+    ];
 
-    private readonly Ref<Element> _graphRef = new();
+    private static readonly IReadOnlyList<BranchGraphCommit> s_sample = BranchGraphSamples.CreateCommits();
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _stageRef = new();
+    private readonly BranchGraphStageEngine _engine = new();
     private readonly State<BranchGraphStrategy> _strategy = new(BranchGraphStrategy.Before);
-    private readonly State<string?> _selectedId = new((string?)null);
     private readonly State<bool> _playing = new(true);
-    private IDisposable? _timer;
-    private double _morphProgress = 1.0;
-    private double _morphVel;
-    private double _cycleElapsed;
-    private bool _userInteracted;
+    private readonly State<bool> _narrow = new(false);
 
-    public string Title { get; set; } = "Branch graph";
-    public string PullRequestTitle { get; set; } = "Stream cache prefix lookup";
-    public int PullRequestNumber { get; set; } = 142;
-    public string SourceBranch { get; set; } = "feat/stream-cache";
-    public string TargetBranch { get; set; } = "main";
+    private BranchGraphModel? _model;
+    private IReadOnlyList<BranchGraphCommit> _history = Array.Empty<BranchGraphCommit>();
+    private bool _usesSample;
+    private int _modelKey;
+    private BranchGraphStrategy? _lastControlledStrategy;
+    private BranchGraphCommit? _lastSelectedCommitProp;
+    private bool _hasLastSelectedCommitProp;
+    private int _revealedCount;
+    private bool _stageFocusVisible;
+    private bool _hovered;
+    private bool _cycle;
+    private int _cycleStep;
+    private double _dwellRemaining;
+    private bool _userInteracted;
+    private IDisposable? _loopTimer;
+    private double _lastTickMs = double.NaN;
+
+    // Public properties (backwards-compatible + full official Arc surface)
+    public string? Title { get; set; }
+    public string? PullRequestTitle { get; set; }
+    public int PullRequestNumber { get; set; }
+    public string? SourceBranch { get; set; }
+    public string? TargetBranch { get; set; }
     public IReadOnlyList<BranchGraphCommit>? Commits { get; set; }
     public BranchGraphStrategy? Strategy { get; set; }
+    public BranchGraphStrategy DefaultStrategy { get; set; } = BranchGraphStrategy.Before;
     public bool AutoPlay { get; set; } = true;
+    public bool StartsFinished { get; set; }
+    public bool AreControlsVisible { get; set; } = true;
+    public bool ShowPlaybackControls { get; set; } = true;
+    public double Speed { get; set; } = 1.0;
+    public BranchGraphLabels? Labels { get; set; }
+    public BranchGraphCommit? SelectedCommit { get; set; }
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
     public Action<BranchGraphStrategy>? OnStrategyChanged { get; set; }
     public Action<BranchGraphCommit>? OnSelectCommit { get; set; }
+    public Action<BranchGraphCommit?>? OnSelectedCommitChanged { get; set; }
+    public Action<BranchGraphCommit, int, BranchGraphCommitKind>? OnCommitDrawn { get; set; }
+    public Action<BranchGraph>? OnReady { get; set; }
     public string? Class { get; set; }
+    public string? Style { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // Inspection / programmatic accessors
+    public BranchGraphStrategy CurrentStrategy => Strategy ?? _strategy.Peek();
+    public bool IsPlaying => _playing.Peek();
+    public bool IsCycling => _cycle;
+    public int RevealedCount => _revealedCount;
+    public string SummaryText => _model?[CurrentStrategy].Summary ?? string.Empty;
+    public string HeadingText => Title is not null ? Title : EffectiveTitle ?? "Branch history";
+
+    internal BranchGraphStageEngine StageEngine => _engine;
+    internal BranchGraphModel? GraphModel => _model;
+
+    private BranchGraphLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private static readonly BranchGraphLabels s_defaultLabels = new();
+
+    private string? EffectiveTitle => !string.IsNullOrWhiteSpace(PullRequestTitle)
+        ? PullRequestTitle
+        : (_usesSample ? BranchGraphSamples.PullRequestTitle : null);
+
+    private int EffectiveNumber => PullRequestNumber > 0
+        ? PullRequestNumber
+        : (_usesSample ? BranchGraphSamples.PullRequestNumber : 0);
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+    private bool IsFullMotion => EffectiveMotionLevel == ArcMotionLevel.Full;
+    private double SafeSpeed => double.IsNaN(Speed) || Speed < 0.0 ? 0.0 : Speed;
+    private bool Animates => IsFullMotion && SafeSpeed > 0.0;
 
     protected override void OnMount()
     {
-        if (Strategy.HasValue) _strategy.Value = Strategy.Value;
-        bool shouldPlay = AutoPlay && !Strategy.HasValue && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        _playing.Value = shouldPlay;
-        if (shouldPlay) ScheduleTick();
+        BranchGraphStrategy initial = Strategy ?? DefaultStrategy;
+        _strategy.Value = initial;
+        _lastControlledStrategy = Strategy;
+        RebuildModel(initial, isMount: true);
+
+        bool canAutoPlay = AutoPlay && !StartsFinished && !Strategy.HasValue && IsFullMotion && _model is { MergeItem: >= 0 };
+        _cycle = canAutoPlay;
+        _playing.Value = canAutoPlay;
+        _cycleStep = 0;
+        _dwellRemaining = DwellSeconds;
+
+        if (StartsFinished || !Animates)
+        {
+            _engine.ShowAll();
+        }
+        else
+        {
+            _engine.StartSweep(animates: true);
+        }
+
+        if (SelectedCommit is not null)
+        {
+            _lastSelectedCommitProp = SelectedCommit;
+            _hasLastSelectedCommitProp = true;
+            _engine.SetActiveCommit(SelectedCommit, animates: false);
+        }
+
+        OnReady?.Invoke(this);
+        EnsureLoop();
     }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        StopLoop();
     }
 
-    private IReadOnlyList<BranchGraphCommit> GetBaseCommits()
-        => Commits is { Count: > 0 } custom ? custom : DefaultCommits;
-
-    private void ScheduleTick()
-    {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
-    }
-
-    private void OnTick()
-    {
-        _timer = null;
-        if (!IsMounted) return;
-
-        bool animating = ArcSpecialParts.StepSpring(ref _morphProgress, ref _morphVel, 1.0, 0.033, ArcMotionPresets.Smooth);
-        bool cycling = _playing.Peek() && !Strategy.HasValue;
-        if (cycling)
-        {
-            _cycleElapsed += 0.033;
-            if (_cycleElapsed >= 2.8)
-            {
-                _cycleElapsed = 0.0;
-                int nextIdx = ((int)_strategy.Peek() + 1) % Strategies.Length;
-                ApplyStrategy(Strategies[nextIdx], fromUser: false);
-                animating = true;
-            }
-        }
-
-        (_graphRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        if (animating || cycling) ScheduleTick();
-    }
-
-    private void ApplyStrategy(BranchGraphStrategy next, bool fromUser)
+    /// <summary>Switches to <paramref name="next"/> strategy (animated at full motion, instant otherwise).</summary>
+    public void SelectStrategy(BranchGraphStrategy next, bool fromUser = true)
     {
         if (fromUser)
         {
             _userInteracted = true;
-            _playing.Value = false;
+            StopCycle();
         }
+
+        BranchGraphStrategy prev = CurrentStrategy;
+        if (prev == next && !fromUser)
+        {
+            return;
+        }
+
         _strategy.Value = next;
-        _morphProgress = 0.0;
-        _morphVel = 0.0;
-        _cycleElapsed = 0.0;
+        _engine.GoTo(next, Animates);
         OnStrategyChanged?.Invoke(next);
-        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
-        {
-            ScheduleTick();
-        }
-        else
-        {
-            _morphProgress = 1.0;
-        }
-        (_graphRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        InvalidateSurface(layoutChanged: true);
+        EnsureLoop();
     }
 
-    private void TogglePlay()
+    /// <summary>Starts or resumes the autoplay strategy cycle.</summary>
+    public void Play()
+    {
+        if (!IsFullMotion || Strategy.HasValue || _model is not { MergeItem: >= 0 })
+        {
+            return;
+        }
+        _userInteracted = true;
+        _cycle = true;
+        _playing.Value = true;
+        _dwellRemaining = Math.Min(_dwellRemaining > 0.0 ? _dwellRemaining : DwellSeconds, 0.8);
+        EnsureLoop();
+    }
+
+    /// <summary>Pauses the autoplay strategy cycle (manual strategy picks still animate).</summary>
+    public void Pause()
     {
         _userInteracted = true;
-        bool next = !_playing.Peek();
-        _playing.Value = next;
-        _cycleElapsed = 0.0;
-        if (next) ScheduleTick();
+        _cycle = false;
+        _playing.Value = false;
     }
 
-    private List<(BranchGraphCommit Commit, int Lane, bool IsSynthetic)> BuildViewRows(BranchGraphStrategy strat)
+    /// <summary>Toggles autoplay cycle play/pause.</summary>
+    public void TogglePlay()
     {
-        var src = GetBaseCommits();
-        var mainList = new List<BranchGraphCommit>();
-        var prList = new List<BranchGraphCommit>();
-        for (int i = 0; i < src.Count; i++)
+        if (_playing.Peek()) Pause();
+        else Play();
+    }
+
+    /// <summary>Advances to the next strategy in the preview order.</summary>
+    public void StepForward()
+    {
+        _userInteracted = true;
+        StopCycle();
+        int nextIdx = ((int)CurrentStrategy + 1) % s_strategies.Length;
+        SelectStrategy(s_strategies[nextIdx], fromUser: true);
+    }
+
+    /// <summary>Re-runs the first-load sweep from Before and resumes autoplay when full motion is active.</summary>
+    public void Restart()
+    {
+        _revealedCount = 0;
+        _strategy.Value = BranchGraphStrategy.Before;
+        if (_model is not null)
         {
-            if (string.Equals(src[i].Branch, TargetBranch, StringComparison.Ordinal))
-                mainList.Add(src[i]);
+            _engine.SetModel(_model, BranchGraphStrategy.Before, drawn: false);
+            if (Animates)
+            {
+                _engine.StartSweep(animates: true);
+            }
             else
-                prList.Add(src[i]);
+            {
+                _engine.ShowAll();
+            }
+        }
+        _cycleStep = 0;
+        _dwellRemaining = DwellSeconds;
+        bool canPlay = !Strategy.HasValue && IsFullMotion && _model is { MergeItem: >= 0 };
+        _cycle = canPlay;
+        _playing.Value = canPlay;
+        InvalidateSurface(layoutChanged: true);
+        EnsureLoop();
+    }
+
+    /// <summary>Programmatically hovers an item index in the stage (-1 to clear).</summary>
+    public void HoverItem(int itemIndex)
+    {
+        if (_engine.SetHover(itemIndex, Animates))
+        {
+            InvalidateSurface(layoutChanged: false);
+            EnsureLoop();
+        }
+    }
+
+    /// <summary>Programmatically selects/pins an item index in the stage (-1 to clear).</summary>
+    public void SelectItem(int itemIndex)
+    {
+        StopCycle();
+        if (_engine.SetActive(itemIndex, Animates))
+        {
+            InvalidateSurface(layoutChanged: false);
+            EnsureLoop();
+        }
+    }
+
+    /// <summary>Clears any pinned commit inspection card.</summary>
+    public void ClearSelection() => SelectItem(-1);
+
+    private void StopCycle()
+    {
+        _cycle = false;
+        if (_playing.Peek())
+        {
+            _playing.Value = false;
+        }
+    }
+
+    private void SyncProps()
+    {
+        int key = ComputeModelKey();
+        if (_model is null || key != _modelKey)
+        {
+            RebuildModel(Strategy ?? _strategy.Peek(), isMount: false);
+            if (StartsFinished || !Animates)
+            {
+                _engine.ShowAll();
+            }
+            else
+            {
+                _engine.StartSweep(animates: true);
+            }
+            EnsureLoop();
         }
 
-        var rows = new List<(BranchGraphCommit Commit, int Lane, bool IsSynthetic)>(src.Count + 1);
-        if (strat == BranchGraphStrategy.Before)
+        if (Strategy != _lastControlledStrategy)
         {
-            for (int i = src.Count - 1; i >= 0; i--)
+            _lastControlledStrategy = Strategy;
+            if (Strategy.HasValue)
             {
-                int lane = string.Equals(src[i].Branch, TargetBranch, StringComparison.Ordinal) ? 0 : 1;
-                rows.Add((src[i], lane, false));
+                StopCycle();
+                _strategy.Value = Strategy.Value;
+                _engine.GoTo(Strategy.Value, Animates);
+                EnsureLoop();
             }
         }
-        else if (strat == BranchGraphStrategy.Merge)
+
+        if (!_hasLastSelectedCommitProp || !ReferenceEquals(_lastSelectedCommitProp, SelectedCommit))
         {
-            int add = 0;
-            int del = 0;
-            for (int i = 0; i < prList.Count; i++) { add += prList[i].Additions; del += prList[i].Deletions; }
-            rows.Add((new BranchGraphCommit(
-                "merge", TargetBranch,
-                FormattableString.Invariant($"Merge pull request #{PullRequestNumber} from {SourceBranch}"),
-                "Merge bot", "f80d2c4", "Just now", BranchGraphCommitKind.Merge, null, add, del), 0, true));
-            for (int i = src.Count - 1; i >= 0; i--)
+            _lastSelectedCommitProp = SelectedCommit;
+            _hasLastSelectedCommitProp = true;
+            if (SelectedCommit is not null)
             {
-                int lane = string.Equals(src[i].Branch, TargetBranch, StringComparison.Ordinal) ? 0 : 1;
-                rows.Add((src[i], lane, false));
+                _engine.SetActiveCommit(SelectedCommit, Animates);
+                EnsureLoop();
             }
         }
-        else if (strat == BranchGraphStrategy.Rebase)
+
+        if (!Animates && _engine.NeedsFrames())
         {
-            for (int i = prList.Count - 1; i >= 0; i--)
-            {
-                var c = prList[i];
-                rows.Add((c with { Branch = TargetBranch, Hash = "r" + c.Hash[1..] }, 0, true));
-            }
-            for (int i = mainList.Count - 1; i >= 0; i--)
-            {
-                rows.Add((mainList[i], 0, false));
-            }
+            _engine.Settle(animates: false);
+        }
+    }
+
+    private int ComputeModelKey()
+    {
+        var hc = new HashCode();
+        hc.Add(Commits);
+        hc.Add(Commits?.Count ?? -1);
+        if (Commits is { Count: > 0 })
+        {
+            hc.Add(Commits[0].Id, StringComparer.Ordinal);
+            hc.Add(Commits[^1].Id, StringComparer.Ordinal);
+        }
+        hc.Add(PullRequestTitle, StringComparer.Ordinal);
+        hc.Add(PullRequestNumber);
+        hc.Add(SourceBranch, StringComparer.Ordinal);
+        hc.Add(TargetBranch, StringComparer.Ordinal);
+        hc.Add(Labels);
+        return hc.ToHashCode();
+    }
+
+    private void RebuildModel(BranchGraphStrategy strategy, bool isMount)
+    {
+        if (Commits is { Count: > 0 } custom)
+        {
+            _history = custom;
+            _usesSample = false;
         }
         else
         {
-            int add = 0;
-            int del = 0;
-            for (int i = 0; i < prList.Count; i++) { add += prList[i].Additions; del += prList[i].Deletions; }
-            rows.Add((new BranchGraphCommit(
-                "squash", TargetBranch,
-                FormattableString.Invariant($"{PullRequestTitle} (#{PullRequestNumber})"),
-                prList.Count > 0 ? prList[^1].Author : "Author",
-                "s49e11a", "Just now", BranchGraphCommitKind.Commit, "squashed", add, del), 0, true));
-            for (int i = mainList.Count - 1; i >= 0; i--)
+            _history = s_sample;
+            _usesSample = true;
+        }
+
+        _modelKey = ComputeModelKey();
+        _revealedCount = 0;
+        var labels = EffectiveLabels;
+        _model = BranchGraphModel.Build(_history, labels, EffectiveTitle, EffectiveNumber, SourceBranch, TargetBranch);
+        _engine.ConfigureCallbacks(
+            labels,
+            item =>
             {
-                rows.Add((mainList[i], 0, false));
+                if (item.Commit is not null)
+                {
+                    _revealedCount = Math.Min(_history.Count, _revealedCount + 1);
+                    OnCommitDrawn?.Invoke(item.Commit, item.CommitIndex, item.Kind);
+                }
+            },
+            commit =>
+            {
+                if (commit is not null)
+                {
+                    OnSelectCommit?.Invoke(commit);
+                }
+                OnSelectedCommitChanged?.Invoke(commit);
+            });
+        _engine.SetModel(_model, strategy, drawn: !isMount && (StartsFinished || !Animates));
+    }
+
+    private bool ShouldRunLoop()
+        => IsMounted && (_engine.NeedsFrames() || (_cycle && _playing.Peek() && !Strategy.HasValue && Animates && _model is { MergeItem: >= 0 }));
+
+    private void EnsureLoop()
+    {
+        if (_loopTimer is not null || Root?.Clock is null || !ShouldRunLoop())
+        {
+            return;
+        }
+        _lastTickMs = Root.Clock.Now.TotalMilliseconds;
+        _loopTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+    }
+
+    private void StopLoop()
+    {
+        _loopTimer?.Dispose();
+        _loopTimer = null;
+        _lastTickMs = double.NaN;
+    }
+
+    private void OnFrameTick()
+    {
+        _loopTimer = null;
+        if (!IsMounted) return;
+
+        double nowMs = Root?.Clock?.Now.TotalMilliseconds ?? (_lastTickMs + 16.0);
+        double dt = double.IsNaN(_lastTickMs) ? 0.016 : Math.Clamp((nowMs - _lastTickMs) / 1000.0, 0.001, 0.08);
+        _lastTickMs = nowMs;
+
+        bool animates = Animates;
+        var (layoutChanged, stageNeedsFrames) = _engine.Tick(dt, SafeSpeed, animates);
+
+        if (_cycle && _playing.Peek() && !Strategy.HasValue && animates && _model is { MergeItem: >= 0 })
+        {
+            if (!_hovered && _engine.RemainingSeconds <= 0.001)
+            {
+                _dwellRemaining -= dt * SafeSpeed;
+                if (_dwellRemaining <= 0.0)
+                {
+                    BranchGraphStrategy next = s_cycle[_cycleStep % s_cycle.Length];
+                    _cycleStep++;
+                    _dwellRemaining = DwellSeconds;
+                    _strategy.Value = next;
+                    _engine.GoTo(next, animates: true);
+                    OnStrategyChanged?.Invoke(next);
+                    layoutChanged = true;
+                    stageNeedsFrames = true;
+                }
             }
         }
-        return rows;
+
+        InvalidateSurface(layoutChanged);
+
+        if (stageNeedsFrames || ShouldRunLoop())
+        {
+            EnsureLoop();
+        }
     }
+
+    private void InvalidateSurface(bool layoutChanged)
+    {
+        if (_stageRef.Current is DrawingSurfaceElement surface)
+        {
+            if (layoutChanged)
+            {
+                surface.InvalidateLayout();
+            }
+            else
+            {
+                surface.InvalidatePaint();
+            }
+        }
+    }
+
+    // ---- Stage input handlers ----
+
+    private (Point LocalPt, double Width) GetStageLocalPoint(PointerEvent e)
+    {
+        var el = _stageRef.Current ?? e.CurrentTarget;
+        if (el is null) return (e.Position, _engine.StageWidth);
+        var b = el.BoundingRect;
+        if (!b.IsFinite || b.Width <= 0f) b = el.GetBoundingClientRect();
+        double w = b.Width > 0f ? b.Width : _engine.StageWidth;
+        return (new Point(e.Position.X - b.Left, e.Position.Y - b.Top), w);
+    }
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Touch) return;
+        var (pt, width) = GetStageLocalPoint(e);
+        int item = _engine.ItemAt(pt, width);
+        bool changed = _engine.SetHover(item, Animates);
+        _hovered = true;
+        if (changed)
+        {
+            InvalidateSurface(layoutChanged: false);
+            EnsureLoop();
+        }
+    }
+
+    private void OnStagePointerLeave(PointerEvent _)
+    {
+        bool changed = _engine.SetHover(-1, Animates);
+        if (_hovered)
+        {
+            _hovered = false;
+            if (_cycle && _playing.Peek() && _dwellRemaining > ResumeAfterHoverSeconds)
+            {
+                _dwellRemaining = ResumeAfterHoverSeconds;
+            }
+        }
+        if (changed)
+        {
+            InvalidateSurface(layoutChanged: false);
+            EnsureLoop();
+        }
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        if (e.PointerType != PointerType.Touch && e.Button != PointerButtons.Left) return;
+        _userInteracted = true;
+        StopCycle();
+        var (pt, width) = GetStageLocalPoint(e);
+        int item = _engine.ItemAt(pt, width);
+        int nextActive = item >= 0 && item == _engine.ActiveItem ? -1 : item;
+        _engine.SetActive(nextActive, Animates);
+        _stageRef.Current?.Focus();
+        InvalidateSurface(layoutChanged: false);
+        EnsureLoop();
+    }
+
+    private void OnStageKeyDown(KeyEvent e)
+    {
+        if (e.Modifiers != KeyModifiers.None) return;
+        if (_engine.HandleKeyDown(e.Key, Animates))
+        {
+            _userInteracted = true;
+            StopCycle();
+            _stageFocusVisible = true;
+            e.PreventDefault();
+            e.StopPropagation();
+            InvalidateSurface(layoutChanged: false);
+            EnsureLoop();
+        }
+    }
+
+    private void OnStageFocus(FocusEvent _)
+    {
+        _stageFocusVisible = true;
+        _engine.OnGotKeyboardFocus(Animates);
+        InvalidateSurface(layoutChanged: false);
+        EnsureLoop();
+    }
+
+    private void OnStageBlur(FocusEvent _)
+    {
+        _stageFocusVisible = false;
+        InvalidateSurface(layoutChanged: false);
+    }
+
+    private void OnStageBoxChanged(Rect box, float _)
+    {
+        bool isNarrow = box.Width > 1f && (box.Width + 18f) < (float)NarrowWidth;
+        if (isNarrow != _narrow.Peek())
+        {
+            _narrow.Value = isNarrow;
+        }
+    }
+
+    // ---- Build ----
 
     protected override Node Build()
     {
+        SyncProps();
         var tokens = ArcThemeManager.Tokens;
+        var labels = EffectiveLabels;
         var strat = Strategy ?? _strategy.Value;
-        bool isPlaying = _userInteracted ? _playing.Value : (AutoPlay && !Strategy.HasValue && _playing.Value);
-        var rows = BuildViewRows(strat);
-        string? selectedId = _selectedId.Value;
+        bool isPlaying = _userInteracted ? _playing.Value : (AutoPlay && !StartsFinished && !Strategy.HasValue && _playing.Value);
+        bool narrow = _narrow.Value;
+        bool hasPr = _model is { MergeItem: >= 0 };
 
-        var stratBar = new Div { Class = "inline-flex items-center rounded-pill border border-border bg-surface-muted p-0.5 gap-0.5" };
-        for (int i = 0; i < Strategies.Length; i++)
+        // Heading: GitBranch icon + Title + #Number (official BranchGraphTheme.axaml)
+        var headingChildren = new NodeList(3)
         {
-            var s = Strategies[i];
-            bool active = s == strat;
-            string label = s.ToString();
+            ArcSpecialParts.Glyph(ArcIcons.GitBranch, "size-4 text-muted shrink-0"),
+            new UIText(HeadingText)
+            {
+                Class = "text-[15px] font-medium text-foreground truncate",
+            },
+        };
+        int number = EffectiveNumber;
+        if (number > 0)
+        {
+            headingChildren.Add(new UIText(FormattableString.Invariant($"#{number}"))
+            {
+                Class = "text-[13px] text-muted shrink-0 tabular-nums",
+            });
+        }
+
+        var heading = new Div
+        {
+            Class = "flex items-center gap-2 min-w-0 flex-1",
+            Children = headingChildren,
+        };
+
+        var headerChildren = new NodeList(2);
+        if (HeadingText.Length > 0)
+        {
+            headerChildren.Add(heading);
+        }
+
+        if (AreControlsVisible && hasPr)
+        {
+            headerChildren.Add(BuildStrategyBar(strat, labels, narrow, IsFullMotion));
+        }
+
+        var header = new Div
+        {
+            Class = ArcSpecialParts.Cn(
+                "flex items-center justify-between gap-2 min-h-[46px]",
+                narrow ? "flex-col items-stretch px-3 py-1" : "flex-row pl-4 pr-1 py-1"),
+            Children = headerChildren,
+        };
+
+        // Stage: single DrawingSurface with ClipToBounds=false so lifted cards & floating detail card shadows never clip
+        var stageSurface = new DrawingSurface(ctx =>
+        {
+            _engine.Render(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), _stageFocusVisible);
+        })
+        {
+            Ref = _stageRef,
+            ClipToBounds = false,
+            Measure = ctx =>
+            {
+                float w = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 0f ? ctx.AvailableWidth : 640f;
+                float h = (float)_engine.StageHeightFor(_engine.RowsShown);
+                return new Size(w, h);
+            },
+            OnContentBoxChanged = OnStageBoxChanged,
+            TabIndex = 0,
+            Role = Role.List,
+            AriaLabel = labels.CommitList + ". " + SummaryText,
+            Class = "block w-full select-none outline-none cursor-pointer",
+            OnPointerMove = OnStagePointerMove,
+            OnPointerLeave = OnStagePointerLeave,
+            OnPointerDown = OnStagePointerDown,
+            OnKeyDown = OnStageKeyDown,
+            OnFocus = OnStageFocus,
+            OnBlur = OnStageBlur,
+        };
+        stageSurface.Attributes["data-slot"] = "arc-branch-graph-stage";
+
+        // Footer: summary line + subtle playback controls (official summary + play/pause/step)
+        var summaryNode = new UIText(SummaryText)
+        {
+            Class = "text-[13px] text-secondary flex-1 min-w-[180px]",
+            Style = "line-height: 18.2px;",
+        };
+        summaryNode.Attributes["data-slot"] = "arc-branch-graph-summary";
+
+        var footerChildren = new NodeList(2) { summaryNode };
+        if (ShowPlaybackControls && AreControlsVisible && hasPr && !Strategy.HasValue)
+        {
+            var playBtn = new UIButton
+            {
+                AriaLabel = isPlaying ? "Pause autoplay" : "Play autoplay",
+                Class = "inline-flex items-center gap-1 rounded-pill px-2.5 h-[28px] text-xs font-medium text-secondary hover:text-foreground hover:bg-surface-muted border border-border-subtle bg-surface-raised/60 transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => TogglePlay(),
+                Children =
+                [
+                    ArcSpecialParts.Glyph(isPlaying ? ArcIcons.Pause : ArcIcons.Play, "size-3 shrink-0"),
+                    new UIText(isPlaying ? "Pause" : "Play"),
+                ],
+            };
+            playBtn.Attributes["type"] = "button";
+            playBtn.Attributes["data-slot"] = "arc-branch-graph-play";
+
+            var stepBtn = new UIButton
+            {
+                AriaLabel = "Next strategy",
+                Class = "inline-flex items-center gap-1 rounded-pill px-2.5 h-[28px] text-xs font-medium text-secondary hover:text-foreground hover:bg-surface-muted border border-border-subtle bg-surface-raised/60 transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => StepForward(),
+                Children =
+                [
+                    ArcSpecialParts.Glyph(ArcIcons.ChevronRight, "size-3 shrink-0"),
+                    new UIText("Step"),
+                ],
+            };
+            stepBtn.Attributes["type"] = "button";
+            stepBtn.Attributes["data-slot"] = "arc-branch-graph-step";
+
+            footerChildren.Add(new Div
+            {
+                Class = "flex items-center gap-1.5 shrink-0",
+                Children = [playBtn, stepBtn],
+            });
+        }
+
+        var footer = new Div
+        {
+            Class = "flex flex-wrap items-center justify-between gap-2 min-h-[32px] px-4 pb-1",
+            Children = footerChildren,
+        };
+
+        string cardRadius = tokens.RadiusSurface <= 0.01 ? "0px" : "24px";
+        string baseStyle = FormattableString.Invariant($"border-radius:{cardRadius};padding:8px;");
+        string combinedStyle = string.IsNullOrWhiteSpace(Style) ? baseStyle : baseStyle + Style;
+
+        var root = new Div
+        {
+            Role = Role.Group,
+            AriaLabel = _model is { Source: { } src } && HeadingText.Length > 0
+                ? labels.GraphName(HeadingText, src, _model.Target)
+                : HeadingText,
+            Style = combinedStyle,
+            Children =
+            [
+                header,
+                new Div { Class = "mt-2 w-full", Children = [stageSurface] },
+                new Div { Class = "mt-2 w-full", Children = [footer] },
+            ],
+        };
+        root.Attributes["data-strategy"] = strat.ToString().ToLowerInvariant();
+        root.Attributes["data-playing"] = isPlaying ? "true" : "false";
+
+        return ArcSpecialParts.Style(
+            root,
+            "arc-branch-graph",
+            "relative flex w-full max-w-[920px] flex-col border border-border bg-surface text-foreground",
+            Class,
+            Rest);
+    }
+
+    private Node BuildStrategyBar(BranchGraphStrategy activeStrategy, BranchGraphLabels labels, bool narrow, bool fullMotion)
+    {
+        int activeIdx = (int)activeStrategy;
+        var segChildren = new NodeList(5);
+
+        // Gliding raised pill indicator (official BranchGraphStrategyBar: SurfaceRaised, BorderSubtle, ShadowResting, RadiusPill)
+        var indicator = new Span
+        {
+            Key = "__bg-strategy-pill",
+            Class = ArcSpecialParts.Cn(
+                "pointer-events-none absolute top-0 bottom-0 z-0 rounded-pill border border-border-subtle bg-surface-raised shadow-resting",
+                fullMotion ? "transition-all duration-300" : null),
+            Style = FormattableString.Invariant($"left:{activeIdx * 25}%;width:25%;"),
+        };
+        segChildren.Add(indicator);
+
+        for (int i = 0; i < s_strategies.Length; i++)
+        {
+            var s = s_strategies[i];
+            bool active = s == activeStrategy;
+            string label = s switch
+            {
+                BranchGraphStrategy.Before => labels.Before,
+                BranchGraphStrategy.Merge => labels.Merge,
+                BranchGraphStrategy.Rebase => labels.Rebase,
+                _ => labels.Squash,
+            };
             var btn = new UIButton
             {
+                Key = label,
+                Role = Role.Radio,
                 Class = ArcSpecialParts.Cn(
-                    "rounded-pill px-2.5 py-1 text-xs font-medium border-0 cursor-pointer transition-colors",
-                    active ? "bg-surface text-foreground shadow-resting" : "bg-transparent text-secondary hover:text-foreground"),
-                OnClick = _ => ApplyStrategy(s, fromUser: true),
+                    "relative z-10 inline-flex items-center justify-center rounded-pill min-h-[32px] min-w-[64px] px-3 text-[13px] font-normal whitespace-nowrap border-0 bg-transparent cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    fullMotion ? "transition-colors duration-150" : null,
+                    active ? "text-foreground" : "text-secondary hover:text-foreground"),
+                OnClick = _ => SelectStrategy(s, fromUser: true),
                 Children = [new UIText(label)],
             };
             btn.Attributes["type"] = "button";
+            btn.Attributes["aria-checked"] = active ? "true" : "false";
+            btn.Attributes["data-state"] = active ? "active" : "inactive";
             btn.Attributes["data-slot"] = s switch
             {
                 BranchGraphStrategy.Before => "arc-branch-graph-strategy-before",
@@ -263,270 +810,25 @@ public sealed partial class BranchGraph : Component
                 BranchGraphStrategy.Rebase => "arc-branch-graph-strategy-rebase",
                 _ => "arc-branch-graph-strategy-squash",
             };
-            stratBar.Children.Add(btn);
+            segChildren.Add(btn);
         }
 
-        var header = new Div
+        var track = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2 min-w-0",
-                    Children =
-                    [
-                        ArcSpecialParts.Glyph(ArcIcons.GitBranch, "size-4 text-accent shrink-0"),
-                        new UIText(FormattableString.Invariant($"#{PullRequestNumber} {PullRequestTitle}"))
-                        {
-                            Class = "text-sm font-semibold text-foreground truncate",
-                        },
-                        new Span(FormattableString.Invariant($"{SourceBranch} → {TargetBranch}"))
-                        {
-                            Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] font-mono text-secondary shrink-0",
-                        },
-                    ],
-                },
-                stratBar,
-            ],
+            Class = "relative grid grid-cols-4 items-center w-full",
+            Children = segChildren,
         };
 
-        const float rowH = 44f;
-        float canvasH = MathF.Max(140f, rows.Count * rowH);
-        var graphSurface = new DrawingSurface(ctx => DrawLanes(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, rows, strat, (float)Math.Clamp(_morphProgress, 0.0, 1.0), _selectedId.Peek()))
+        var bar = new Div
         {
-            Ref = _graphRef,
-            Width = 76f,
-            Height = canvasH,
-            Style = FormattableString.Invariant($"width: 76px; height: {canvasH:0}px;"),
-            Class = "block shrink-0",
+            AriaLabel = labels.StrategyGroup,
+            Class = ArcSpecialParts.Cn(
+                "inline-flex items-center rounded-pill border border-border-subtle bg-surface-muted p-[3px] shrink-0",
+                narrow ? "w-full mt-2" : "ml-4"),
+            Children = [track],
         };
-
-        var rowList = new Div { Class = "flex flex-1 min-w-0 flex-col" };
-        BranchGraphCommit? selectedCommit = null;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            var (commit, lane, isSynth) = rows[i];
-            bool selected = string.Equals(selectedId, commit.Id, StringComparison.Ordinal);
-            if (selected) selectedCommit = commit;
-            Color laneCol = lane == 0 ? tokens.Series1 : tokens.Series2;
-            var captured = commit;
-            var rowBtn = new UIButton
-            {
-                Style = FormattableString.Invariant($"height: {rowH:0}px;"),
-                Class = ArcSpecialParts.Cn(
-                    "flex w-full items-center justify-between gap-3 rounded-control px-2.5 text-left border transition-colors cursor-pointer",
-                    selected
-                        ? "border-accent/50 bg-accent-subtle/60"
-                        : isSynth
-                            ? "border-border-subtle bg-surface-raised hover:bg-surface-muted/70"
-                            : "border-transparent bg-transparent hover:bg-surface-muted/60"),
-                OnClick = _ =>
-                {
-                    _selectedId.Value = string.Equals(_selectedId.Peek(), captured.Id, StringComparison.Ordinal) ? null : captured.Id;
-                    OnSelectCommit?.Invoke(captured);
-                },
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-2 min-w-0 flex-1",
-                        Children =
-                        [
-                            new UIText(commit.Message) { Class = "text-xs font-medium text-foreground truncate" },
-                            new Span(commit.Branch)
-                            {
-                                Class = "rounded-pill px-1.5 py-0.5 text-[10px] font-medium shrink-0",
-                                Style = FormattableString.Invariant($"background-color: {ArcSpecialParts.CssColor(laneCol, 0.14f)}; color: {ArcSpecialParts.CssColor(laneCol)};"),
-                            },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex items-center gap-2 shrink-0 text-[11px] tabular-nums",
-                        Children =
-                        [
-                            new Span(FormattableString.Invariant($"+{commit.Additions}")) { Class = "text-success font-mono" },
-                            new Span(FormattableString.Invariant($"-{commit.Deletions}")) { Class = "text-danger font-mono" },
-                            new Span(commit.Hash) { Class = "rounded bg-surface-muted px-1.5 py-0.5 font-mono text-secondary" },
-                        ],
-                    },
-                ],
-            };
-            rowBtn.Attributes["type"] = "button";
-            rowBtn.Attributes["data-slot"] = "arc-branch-graph-row";
-            rowList.Children.Add(rowBtn);
-        }
-
-        string stratNote = strat switch
-        {
-            BranchGraphStrategy.Merge => "Creates a two-parent merge commit preserving full branch history.",
-            BranchGraphStrategy.Rebase => "Replays PR commits linearly onto target tip with fresh commit hashes.",
-            BranchGraphStrategy.Squash => "Folds all pull request commits into one clean commit on target.",
-            _ => "Diverged feature branch ready to land onto target.",
-        };
-
-        var playBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => TogglePlay(),
-            Children = [ArcSpecialParts.Glyph(isPlaying ? ArcIcons.Pause : ArcIcons.Play, "size-3.5"), new UIText(isPlaying ? "Pause" : "Cycle")],
-        };
-        playBtn.Attributes["type"] = "button";
-        playBtn.Attributes["data-slot"] = "arc-branch-graph-play";
-
-        var stepBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => ApplyStrategy(Strategies[((int)strat + 1) % Strategies.Length], fromUser: true),
-            Children = [ArcSpecialParts.Glyph(ArcIcons.ChevronRight, "size-3.5"), new UIText("Next")],
-        };
-        stepBtn.Attributes["type"] = "button";
-        stepBtn.Attributes["data-slot"] = "arc-branch-graph-step";
-
-        var footerText = selectedCommit is not null
-            ? FormattableString.Invariant($"{selectedCommit.Author} · {selectedCommit.Date} · {selectedCommit.Hash} (+{selectedCommit.Additions} -{selectedCommit.Deletions})")
-            : stratNote;
-
-        var root = new Div
-        {
-            Children =
-            [
-                header,
-                new Div
-                {
-                    Class = "flex items-start gap-2 rounded-panel border border-border-subtle bg-surface-muted/35 p-2.5",
-                    Children = [graphSurface, rowList],
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3",
-                    Children =
-                    [
-                        new UIText(footerText) { Class = "text-xs text-secondary flex-1 min-w-[180px]" },
-                        new Div { Class = "flex items-center gap-1.5", Children = [playBtn, stepBtn] },
-                    ],
-                },
-            ],
-        };
-
-        return ArcSpecialParts.Style(
-            root,
-            "arc-branch-graph",
-            "flex flex-col gap-4 rounded-surface border border-border bg-surface p-5 shadow-resting",
-            Class,
-            Rest);
-    }
-
-    private static void DrawLanes(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        List<(BranchGraphCommit Commit, int Lane, bool IsSynthetic)> rows,
-        BranchGraphStrategy strat,
-        float morph,
-        string? selectedId)
-    {
-        if (rows.Count == 0) return;
-        float rowH = bounds.Height / rows.Count;
-        float lane0X = 24f;
-        float lane1X = 54f;
-        Color mainCol = tokens.Series1;
-        Color featCol = tokens.Series2;
-
-        // Draw vertical trunk for main lane
-        int firstMain = -1;
-        int lastMain = -1;
-        int firstFeat = -1;
-        int lastFeat = -1;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (rows[i].Lane == 0)
-            {
-                if (firstMain < 0) firstMain = i;
-                lastMain = i;
-            }
-            else
-            {
-                if (firstFeat < 0) firstFeat = i;
-                lastFeat = i;
-            }
-        }
-
-        if (firstMain >= 0 && lastMain > firstMain)
-        {
-            float y0 = firstMain * rowH + rowH * 0.5f;
-            float y1 = lastMain * rowH + rowH * 0.5f;
-            dc.DrawLine(new Point(lane0X, y0), new Point(lane0X, y1), mainCol, new Stroke(2.5f, StrokeCap.Round));
-        }
-
-        if (firstFeat >= 0)
-        {
-            float y0 = firstFeat * rowH + rowH * 0.5f;
-            float y1 = lastFeat * rowH + rowH * 0.5f;
-            if (lastFeat > firstFeat)
-            {
-                dc.DrawLine(new Point(lane1X, y0), new Point(lane1X, y1), featCol, new Stroke(2.5f, StrokeCap.Round));
-            }
-            // Branch-out curve from oldest main commit
-            if (lastMain > lastFeat)
-            {
-                float py = lastMain * rowH + rowH * 0.5f;
-                var pb = new PathBuilder();
-                pb.MoveTo(lane0X, py);
-                pb.CubicTo(new Point(lane0X, (py + y1) * 0.5f), new Point(lane1X, (py + y1) * 0.5f), new Point(lane1X, y1));
-                dc.StrokePath(pb.ToPath(), featCol, new Stroke(2.2f, StrokeCap.Round));
-            }
-            // Merge-in curve into top merge commit
-            if (strat == BranchGraphStrategy.Merge && firstMain == 0)
-            {
-                float my = rowH * 0.5f;
-                var pb = new PathBuilder();
-                pb.MoveTo(lane1X, y0);
-                pb.CubicTo(new Point(lane1X, (my + y0) * 0.5f), new Point(lane0X, (my + y0) * 0.5f), new Point(lane0X, my));
-                dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(featCol, 0.35f + 0.65f * morph), new Stroke(2.2f, StrokeCap.Round));
-            }
-        }
-
-        // Dashed ghost replay arc for Rebase/Squash
-        if (strat is BranchGraphStrategy.Rebase or BranchGraphStrategy.Squash)
-        {
-            float yTop = rowH * 0.5f;
-            float yBot = (rows.Count - 1) * rowH + rowH * 0.5f;
-            var ghost = new PathBuilder();
-            ghost.MoveTo(lane1X, yBot - rowH * 0.5f);
-            ghost.CubicTo(new Point(lane1X + 8f, (yTop + yBot) * 0.5f), new Point(lane1X, yTop + 6f), new Point(lane0X + 8f, yTop));
-            dc.StrokePath(ghost.ToPath(), ArcSpecialParts.WithAlpha(featCol, 0.45f), new Stroke(1.5f, StrokeCap.Round, StrokeJoin.Round, 4f, DashPattern));
-        }
-
-        // Draw commit nodes
-        for (int i = 0; i < rows.Count; i++)
-        {
-            var (commit, lane, isSynth) = rows[i];
-            float x = lane == 0 ? lane0X : lane1X;
-            if (isSynth && strat != BranchGraphStrategy.Merge)
-            {
-                x = lane1X + (lane0X - lane1X) * morph;
-            }
-            float y = i * rowH + rowH * 0.5f;
-            Color col = lane == 0 ? mainCol : featCol;
-            bool selected = string.Equals(selectedId, commit.Id, StringComparison.Ordinal);
-
-            if (selected || isSynth)
-            {
-                ArcSpecialParts.DrawCircle(dc, x, y, 11f, ArcSpecialParts.WithAlpha(col, 0.2f));
-            }
-            if (commit.Kind == BranchGraphCommitKind.Merge)
-            {
-                ArcSpecialParts.DrawCircle(dc, x, y, 7.5f, tokens.Surface);
-                ArcSpecialParts.StrokeCircle(dc, x, y, 7.5f, col, new Stroke(2.6f));
-                ArcSpecialParts.DrawCircle(dc, x, y, 2.8f, col);
-            }
-            else
-            {
-                ArcSpecialParts.DrawCircle(dc, x, y, 6.2f, tokens.Surface);
-                ArcSpecialParts.DrawCircle(dc, x, y, 4.6f, col);
-            }
-        }
+        bar.Attributes["role"] = "radiogroup";
+        bar.Attributes["data-slot"] = "arc-branch-graph-strategy-bar";
+        return bar;
     }
 }

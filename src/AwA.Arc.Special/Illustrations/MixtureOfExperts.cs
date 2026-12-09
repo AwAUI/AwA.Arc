@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
@@ -10,78 +9,341 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Specialist sub-network inside <see cref="MixtureOfExperts"/>.</summary>
-public sealed record MixtureOfExpertsExpert(string Name, string Description);
-
-/// <summary>Token with per-expert gating scores for <see cref="MixtureOfExperts"/>.</summary>
-public sealed record MixtureOfExpertsToken(string Text, IReadOnlyList<double> Scores);
-
-/// <summary>Single routed edge between a token and an expert.</summary>
-public sealed record MixtureOfExpertsRoute(int TokenIndex, int ExpertIndex, double Weight, int Rank, bool Dropped);
-
 /// <summary>
-/// Interactive Mixture-of-Experts routing illustration: tokens flow through a gating router to their Top-K
-/// specialist experts with glowing Bezier probability ribbons, particle streams, capacity load bars,
-/// and zero DOM rebuilds during token-flight frames via <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/>.
+/// Animated explainer of a sparse Mixture-of-Experts layer ported 1:1 from official <c>TKCode.Arc</c>.
+/// Tokens enter one at a time; a router scores every expert with animated bars and percentages; packets with
+/// two-part arc-length trails travel to the Top-K experts (stopping 5 px short of full experts); active tiles
+/// light in first/second choice colors and roll their counters; outputs curve along cubic Béziers to a merge
+/// joint and slide into the output chip. Hovering or pinning any token or expert holds the story on its route
+/// or load. Rendered natively via <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/>
+/// with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class MixtureOfExperts : Component
 {
-    private static readonly IReadOnlyList<MixtureOfExpertsExpert> DefaultExperts =
-    [
-        new("Syntax", "Brackets, identifiers and language names."),
-        new("Digits", "Whole numbers and digits inside dates."),
-        new("Marks", "Commas, parentheses and sentence ends."),
-        new("People", "Names of people, places and products."),
-        new("Glue", "Short function words that join a sentence."),
-        new("Actions", "Verbs and things someone does."),
-        new("Time", "Months, weekdays and relative times."),
-        new("Math", "Operators, variables and equations."),
-    ];
+    public const double WideMinCardWidth = 568.0;
+    public const double CompactMaxCardWidth = 480.0;
+    internal const double HoverGrace = 0.06;
 
-    private static readonly IReadOnlyList<MixtureOfExpertsToken> DefaultTokens =
-    [
-        new("Ada", [24, 6, 3, 58, 7, 3, 5, 4]),
-        new("wrote", [5, 3, 6, 4, 17, 61, 4, 5]),
-        new("f", [47, 5, 4, 6, 5, 4, 7, 29]),
-        new("(", [18, 4, 55, 3, 4, 6, 3, 5]),
-        new("x", [31, 6, 3, 5, 7, 3, 5, 44]),
-        new(")", [5, 3, 57, 4, 3, 7, 4, 21]),
-        new("=", [3, 5, 23, 6, 5, 4, 7, 52]),
-        new("7", [6, 63, 5, 3, 4, 6, 3, 20]),
-        new("on", [4, 6, 3, 5, 46, 3, 27, 4]),
-        new("Jan", [5, 3, 6, 22, 3, 7, 56, 5]),
-        new("3", [3, 41, 4, 6, 5, 4, 36, 3]),
-        new("in", [6, 4, 5, 3, 50, 19, 3, 5]),
-        new("Rust", [38, 6, 3, 45, 7, 3, 5, 4]),
-        new("today", [5, 3, 6, 4, 3, 26, 48, 5]),
-        new(".", [3, 5, 60, 6, 18, 4, 7, 3]),
-    ];
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _tokenIndex = new(0);
-    private readonly State<int> _topK = new(2);
-    private readonly State<bool> _playing = new(true);
+    private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _sequenceRef = new();
+    private readonly Ref<Element> _footerRef = new();
+    private readonly Ref<Element> _paramsRef = new();
+
+    private readonly MixtureOfExpertsVisualEngine _engine = new();
+
+    // Discrete UI chrome state (never mutated during Build() or per-frame ticks!)
+    private readonly State<int?> _topKOverride = new((int?)null);
+    private readonly State<int> _playButtonMode = new(1); // 0 = Play, 1 = Pause, 2 = Replay
+    private readonly State<bool?> _narrowOverride = new((bool?)null);
+    private readonly State<bool?> _compactOverride = new((bool?)null);
+    private readonly State<float?> _sequenceHeightOverride = new((float?)null);
+    private readonly State<float?> _footerHeightOverride = new((float?)null);
+    private bool _buildInitialized;
+
+    // Core data & routing plan
+    private IReadOnlyList<MixtureOfExpertsExpert> _effectiveExperts = MixtureOfExpertsSamples.CreateExperts();
+    private IReadOnlyList<MixtureOfExpertsToken> _effectiveTokens = MixtureOfExpertsSamples.CreateTokens();
+    private MixtureOfExpertsPlan _plan = MixtureOfExpertsPlanner.Plan(MixtureOfExpertsSamples.CreateTokens(), 8, 2, 1.0);
+    private int _planVersion;
+    private int _dataSignature;
+    private int _appliedTopKProp = -1;
+    private double _appliedCapacityProp = double.NaN;
+    private MixtureOfExpertsParameters? _appliedParamsProp;
+    private double _appliedTotalBProp = double.NaN;
+    private ArcMotionLevel _appliedMotionLevel = ArcMotionLevel.Full;
+
+    // Story & wall clocks (seconds)
+    private double _wallTime;
+    private double _storyTime;
+    private double _storyLength;
+    private double _loopWait = -1.0;
+    private bool _reducedRun;
+    private bool _isPlaying;
+    private bool _isFinished;
+    private bool _sceneApplied;
+    private int _nextRouted;
+    private int _runs;
+
+    // Inspection state
+    private MixtureOfExpertsInspectKind _hoverKind;
+    private int _hoverIndex = -1;
+    private double _hoverReleaseAt = -1.0;
+    private MixtureOfExpertsInspectKind _pinKind;
+    private int _pinIndex = -1;
+    private bool _resumeOnUnpin;
+    private MixtureOfExpertsInspectKind _inspectKind;
+    private int _inspectIndex = -1;
+
+    private (int Token, MixtureOfExpertsPhase Phase, MixtureOfExpertsInspectKind Kind, int Index, int Plan) _sceneKey =
+        (-2, default, default, -1, -1);
+
     private IDisposable? _timer;
-    private double _pulseT = 0.45;
-    private bool _userToggled;
+    private TimeSpan _lastClockNow;
+    private bool _hasClockNow;
+    private bool _readyFired;
+    private bool _sizeSyncQueued;
 
-    public string Title { get; set; } = "Mixture of experts";
+    // ------------------------------------------------------------------ Public Properties (Backwards-Compatible + Official 1:1)
+
+    /// <summary>Accessible title of the illustration card.</summary>
+    public string Title { get; set; } = "Mixture of experts routing";
+
+    /// <summary>Experts (2..12); null or fewer than 2 falls back to the 8 official default experts.</summary>
     public IReadOnlyList<MixtureOfExpertsExpert>? Experts { get; set; }
+
+    /// <summary>Tokens to route in order; null or empty falls back to the 15 official default tokens.</summary>
     public IReadOnlyList<MixtureOfExpertsToken>? Tokens { get; set; }
+
+    /// <summary>Number of experts activated per token: 1 or 2 (default 2).</summary>
     public int TopK { get; set; } = 2;
+
+    /// <summary>
+    /// Capacity factor scaling <c>ceil(factor * tokens * k / experts)</c> (default 1.0).
+    /// Pass <see cref="double.PositiveInfinity"/> to never drop tokens.
+    /// </summary>
     public double CapacityFactor { get; set; } = 1.0;
-    public double TotalParametersB { get; set; } = 47.0;
+
+    /// <summary>Legacy total parameter count in billions (used only when <see cref="Parameters"/> is null).</summary>
+    public double TotalParametersB { get; set; } = 480.0;
+
+    /// <summary>Full model parameter breakdown (Total, Shared, PerExpert in billions); defaults to (480, 6, 12).</summary>
+    public MixtureOfExpertsParameters? Parameters { get; set; }
+
+    /// <summary>Starts the story automatically in full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
+
+    /// <summary>Restarts automatically after the summary hold in full motion (default true).</summary>
+    public bool IsLooping { get; set; } = true;
+
+    /// <summary>Story playback speed multiplier (0..4, default 1.0).</summary>
+    public double Speed { get; set; } = 1.0;
+
+    /// <summary>Shows the Play / Pause / Route again control button in the header (default true).</summary>
+    public bool AreControlsVisible { get; set; } = true;
+
+    /// <summary>Optional override color for the first-choice expert (defaults to <c>Series1</c>).</summary>
+    public Color? FirstChoiceColor { get; set; }
+
+    /// <summary>Optional override color for the second-choice expert (defaults to <c>Series2</c>).</summary>
+    public Color? SecondChoiceColor { get; set; }
+
+    /// <summary>Optional localized or customized labels.</summary>
+    public MixtureOfExpertsLabels? Labels { get; set; }
+
+    /// <summary>Optional motion level override (used by the Reduced motion showcase tab).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Optional initial card width hint (e.g. 360 for narrow previews) to avoid initial-frame breakpoint jump.</summary>
+    public float? CardWidthHint { get; set; }
+
+    /// <summary>Backwards-compatible callback fired when a token leaves the router with its edge records.</summary>
     public Action<int, IReadOnlyList<MixtureOfExpertsRoute>>? OnTokenRouted { get; set; }
+
+    /// <summary>Official callback fired when a token leaves the router with its full <see cref="MixtureOfExpertsTokenRoute"/>.</summary>
+    public Action<MixtureOfExpertsTokenRoute>? OnRouted { get; set; }
+
+    /// <summary>Callback fired when the user switches between Top 1 and Top 2.</summary>
+    public Action<int>? OnTopKChanged { get; set; }
+
+    /// <summary>Callback fired once mounted so host demos can call <see cref="Restart"/> or inspect readouts.</summary>
+    public Action<MixtureOfExperts>? OnReady { get; set; }
+
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ------------------------------------------------------------------ Public Read-Only State & Commands
+
+    public IReadOnlyList<MixtureOfExpertsTokenRoute> PlannedRoutes => _plan.Routes;
+    public int? Capacity => _plan.IsUnlimited ? null : _plan.Capacity;
+    public double ActiveParameters => EffectiveParameters.Active(_plan.K);
+    public int CurrentTokenIndex => CurrentMoment.IsSummary ? -1 : CurrentMoment.Token;
+    public double? LoadBalance => _plan.BalanceAfter(CurrentCountedTokens());
+    public int InspectedTokenIndex => _inspectKind == MixtureOfExpertsInspectKind.Token ? _inspectIndex : -1;
+    public int InspectedExpertIndex => _inspectKind == MixtureOfExpertsInspectKind.Expert ? _inspectIndex : -1;
+    public bool IsPlaying => _isPlaying;
+    public bool IsFinished => _isFinished;
+    public bool IsReducedRun => _reducedRun;
+    public string FooterLineText => _engine.FooterLineText;
+    public string FooterNoteText => _engine.FooterNoteText;
+    public string LastAnnouncement { get; private set; } = "";
+
+    internal bool IsHeld => _inspectKind != MixtureOfExpertsInspectKind.None;
+    internal MixtureOfExpertsMoment CurrentMoment => MixtureOfExpertsTimeline.At(_storyTime, _plan.Routes.Length, _reducedRun);
+    internal MixtureOfExpertsLabels EffectiveLabels => Labels ?? MixtureOfExpertsLabels.Default;
+    internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+    internal bool IsTravelEnabled => EffectiveMotionLevel == ArcMotionLevel.Full;
+    internal bool IsTravelShown => !_reducedRun && IsTravelEnabled;
+
+    internal MixtureOfExpertsParameters EffectiveParameters
+    {
+        get
+        {
+            if (Parameters.HasValue) return Parameters.Value;
+            if (Math.Abs(TotalParametersB - 480.0) > 1e-6)
+            {
+                double shared = Math.Round(TotalParametersB * 0.14, 1);
+                double perExpert = Math.Round((TotalParametersB - shared) / Math.Max(1, _effectiveExperts.Count), 1);
+                return new MixtureOfExpertsParameters(TotalParametersB, shared, perExpert);
+            }
+            return MixtureOfExpertsParameters.Default;
+        }
+    }
+
+    /// <summary>Starts or resumes playback (restarts from token 0 if already finished).</summary>
+    public void Play()
+    {
+        ReleasePin(announce: false, allowResume: false);
+        if (_isFinished)
+        {
+            Restart();
+            return;
+        }
+        _isPlaying = true;
+        _loopWait = -1.0;
+        SyncPlayButtonState();
+        LastAnnouncement = EffectiveLabels.Resumed;
+        EnsureTickScheduled();
+        InvalidateAllSurfaces();
+    }
+
+    /// <summary>Pauses playback at the current story time.</summary>
+    public void Pause()
+    {
+        _isPlaying = false;
+        _loopWait = -1.0;
+        SyncPlayButtonState();
+        LastAnnouncement = EffectiveLabels.Paused;
+        InvalidateAllSurfaces();
+    }
+
+    /// <summary>Restarts routing from token 0 and plays through the sequence.</summary>
+    public void Restart()
+    {
+        ReleasePin(announce: false, allowResume: false);
+        _runs++;
+        _reducedRun = !IsTravelEnabled;
+        _storyLength = MixtureOfExpertsTimeline.Length(_plan.Routes.Length, _reducedRun);
+        _storyTime = 0.0;
+        _nextRouted = 0;
+        _isFinished = false;
+        _loopWait = -1.0;
+        _isPlaying = true;
+        SyncPlayButtonState();
+        LastAnnouncement = EffectiveLabels.Restarted;
+        RefreshScene(force: true);
+        EnsureTickScheduled();
+    }
+
+    /// <summary>Switches Top-K (1 or 2), re-planning every route in place without restarting the story.</summary>
+    public void SetTopK(int k)
+    {
+        int clamped = Math.Clamp(k, 1, 2);
+        if (CurrentTopK() == clamped && _plan.K == clamped)
+        {
+            return;
+        }
+        _topKOverride.Value = clamped;
+        Replan();
+        var p = EffectiveParameters;
+        _engine.SetActiveParameters(p.Active(clamped), p.Total, _wallTime, animate: IsTravelEnabled);
+        LastAnnouncement = EffectiveLabels.TopKChanged(
+            clamped,
+            MixtureOfExpertsParameters.FormatBillions(p.Active(clamped)),
+            MixtureOfExpertsParameters.FormatBillions(p.Total));
+        OnTopKChanged?.Invoke(clamped);
+        RefreshScene(force: true);
+        EnsureTickScheduled();
+    }
+
+    private int CurrentTopK() => _topKOverride.Peek() ?? Math.Clamp(TopK, 1, 2);
+    private bool CurrentNarrow() => _narrowOverride.Peek() ?? (CardWidthHint is { } h && h < WideMinCardWidth);
+    private bool CurrentCompact() => _compactOverride.Peek() ?? (CardWidthHint is { } h && h < CompactMaxCardWidth);
+    private float CurrentSequenceHeight() => _sequenceHeightOverride.Peek() ?? (CurrentNarrow() ? 92f : 28f);
+    private float CurrentFooterHeight() => _footerHeightOverride.Peek() ?? (CardWidthHint is { } h && h < 640f ? 136f : 76f);
+
+    /// <summary>Pins a token by index, pausing the story on its complete route until unpinned.</summary>
+    public void PinToken(int index)
+    {
+        if (index >= 0 && index < _effectiveTokens.Count)
+        {
+            Pin(MixtureOfExpertsInspectKind.Token, index);
+        }
+    }
+
+    /// <summary>Pins an expert by index, pausing the story on its load and routed tokens until unpinned.</summary>
+    public void PinExpert(int index)
+    {
+        if (index >= 0 && index < _effectiveExperts.Count)
+        {
+            Pin(MixtureOfExpertsInspectKind.Expert, index);
+        }
+    }
+
+    /// <summary>Releases any pinned token or expert and resumes playback if pinning paused it.</summary>
+    public void Unpin() => ReleasePin(announce: true, allowResume: true);
+
+    /// <summary>Seeks directly to <paramref name="seconds"/> in story time (snaps fades by default for deterministic inspection/tests).</summary>
+    public void SeekStoryTime(double seconds, bool snapFades = true)
+    {
+        _storyTime = Math.Clamp(seconds, 0.0, _storyLength + 0.01);
+        _isFinished = _storyTime >= _storyLength - 1e-9;
+        var moment = CurrentMoment;
+        _engine.SetPacketTime(moment.IsSummary ? -1 : moment.Token, moment.Local);
+        RefreshScene(force: true, animateOverride: snapFades ? false : null);
+        SyncPlayButtonState();
+    }
+
+    // ------------------------------------------------------------------ Lifecycle
 
     protected override void OnMount()
     {
-        _topK.Value = Math.Clamp(TopK, 1, 2);
-        bool play = AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        _playing.Value = play;
-        if (play) ScheduleTick();
+        _appliedTopKProp = Math.Clamp(TopK, 1, 2);
+        _appliedCapacityProp = CapacityFactor;
+        _appliedParamsProp = Parameters;
+        _appliedTotalBProp = TotalParametersB;
+        _appliedMotionLevel = EffectiveMotionLevel;
+
+        SyncDataAndPlan(resetStory: true);
+        _runs = 1;
+
+        var p = EffectiveParameters;
+        _engine.SetActiveParameters(p.Active(_plan.K), p.Total, _wallTime, animate: false);
+
+        if (!IsTravelEnabled)
+        {
+            // Reduced / Off motion opens on the finished summary; clicking Route again steps cleanly with no travel.
+            _reducedRun = true;
+            _storyLength = MixtureOfExpertsTimeline.Length(_plan.Routes.Length, reduced: true);
+            _storyTime = _storyLength;
+            _nextRouted = _plan.Routes.Length;
+            _isFinished = true;
+            _isPlaying = false;
+        }
+        else
+        {
+            _reducedRun = false;
+            _storyLength = MixtureOfExpertsTimeline.Length(_plan.Routes.Length, reduced: false);
+            _storyTime = 0.0;
+            _nextRouted = 0;
+            _isFinished = _plan.Routes.Length == 0;
+            _isPlaying = AutoPlay && !_isFinished;
+        }
+
+        SyncPlayButtonState();
+        RefreshScene(force: true);
+        _sceneApplied = true;
+        _hasClockNow = false;
+
+        if (!_readyFired)
+        {
+            _readyFired = true;
+            OnReady?.Invoke(this);
+        }
+
+        EnsureTickScheduled();
     }
 
     protected override void OnUnmount()
@@ -90,375 +352,813 @@ public sealed partial class MixtureOfExperts : Component
         _timer = null;
     }
 
-    private IReadOnlyList<MixtureOfExpertsExpert> GetExperts() => Experts is { Count: > 0 } e ? e : DefaultExperts;
-    private IReadOnlyList<MixtureOfExpertsToken> GetTokens() => Tokens is { Count: > 0 } t ? t : DefaultTokens;
+    // ------------------------------------------------------------------ Clock & Frame Loop (Zero DOM Rebuilds)
 
-    private void ScheduleTick()
+    private void EnsureTickScheduled()
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(28), OnTick);
+        if (!IsMounted || _timer is not null || Root?.Clock is null)
+        {
+            return;
+        }
+        bool needClock = _isPlaying
+            || _loopWait >= 0.0
+            || _hoverReleaseAt >= 0.0
+            || _engine.IsAnimating(_wallTime);
+        if (!needClock)
+        {
+            return;
+        }
+        if (!_hasClockNow)
+        {
+            _lastClockNow = Root.Clock.Now;
+            _hasClockNow = true;
+        }
+        _timer = Root.Clock.Schedule(s_frameStep, OnTick);
     }
 
     private void OnTick()
     {
         _timer = null;
-        if (!IsMounted || !_playing.Peek() || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
-
-        _pulseT += 0.028 * 1.15;
-        if (_pulseT >= 1.0)
+        if (!IsMounted || Root?.Clock is null)
         {
-            _pulseT = 0.0;
-            var toks = GetTokens();
-            int next = (_tokenIndex.Peek() + 1) % toks.Count;
-            _tokenIndex.Value = next;
-            var routes = ComputeRoutes(toks, GetExperts().Count, _topK.Peek(), CapacityFactor, out _);
-            var forToken = new List<MixtureOfExpertsRoute>();
-            for (int i = 0; i < routes.Count; i++)
-            {
-                if (routes[i].TokenIndex == next) forToken.Add(routes[i]);
-            }
-            OnTokenRouted?.Invoke(next, forToken);
+            return;
         }
 
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        ScheduleTick();
-    }
+        TimeSpan now = Root.Clock.Now;
+        double dt = _hasClockNow ? Math.Clamp((now - _lastClockNow).TotalSeconds, 0.0, 0.1) : 0.016;
+        _lastClockNow = now;
+        _hasClockNow = true;
+        _wallTime += dt;
 
-    private static List<MixtureOfExpertsRoute> ComputeRoutes(
-        IReadOnlyList<MixtureOfExpertsToken> toks,
-        int expertCount,
-        int k,
-        double capacityFactor,
-        out int[] loads)
-    {
-        int cap = Math.Max(2, (int)Math.Ceiling(toks.Count * k / (double)Math.Max(1, expertCount) * Math.Max(0.5, capacityFactor)));
-        loads = new int[expertCount];
-        var routes = new List<MixtureOfExpertsRoute>(toks.Count * k);
-
-        for (int ti = 0; ti < toks.Count; ti++)
+        // Release expired hover grace
+        if (_hoverReleaseAt >= 0.0 && _wallTime >= _hoverReleaseAt)
         {
-            var scores = toks[ti].Scores;
-            int n = Math.Min(expertCount, scores.Count);
-            var indices = new int[n];
-            for (int j = 0; j < n; j++) indices[j] = j;
-            Array.Sort(indices, (a, b) => scores[b].CompareTo(scores[a]));
+            _hoverReleaseAt = -1.0;
+            _hoverKind = MixtureOfExpertsInspectKind.None;
+            _hoverIndex = -1;
+            UpdateInspect();
+        }
 
-            int take = Math.Min(k, n);
-            double sum = 0;
-            for (int r = 0; r < take; r++) sum += Math.Max(0.01, scores[indices[r]]);
-            for (int r = 0; r < take; r++)
+        double speed = Math.Clamp(double.IsFinite(Speed) ? Speed : 1.0, 0.0, 4.0);
+        if (_isPlaying && !IsHeld && speed > 0.0)
+        {
+            if (_isFinished)
             {
-                int ei = indices[r];
-                bool dropped = loads[ei] >= cap;
-                if (!dropped) loads[ei]++;
-                routes.Add(new MixtureOfExpertsRoute(ti, ei, Math.Max(0.01, scores[ei]) / sum, r, dropped));
+                if (_loopWait >= 0.0)
+                {
+                    _loopWait -= dt * speed;
+                    if (_loopWait <= 0.0)
+                    {
+                        _loopWait = -1.0;
+                        _runs++;
+                        _storyTime = 0.0;
+                        _nextRouted = 0;
+                        _isFinished = false;
+                        SyncPlayButtonState();
+                        RefreshScene(force: true);
+                    }
+                }
+            }
+            else
+            {
+                _storyTime += dt * speed;
+                RaiseRoutes();
+                if (_storyTime >= _storyLength - 1e-9)
+                {
+                    _storyTime = _storyLength;
+                    _isFinished = true;
+                    if (IsLooping && !_reducedRun)
+                    {
+                        _loopWait = MixtureOfExpertsTimeline.SummaryHold;
+                    }
+                    else
+                    {
+                        _isPlaying = false;
+                        _loopWait = -1.0;
+                    }
+                    SyncPlayButtonState();
+                }
             }
         }
-        return routes;
+
+        RefreshScene(force: false);
+        var moment = CurrentMoment;
+        _engine.SetPacketTime(moment.IsSummary ? -1 : moment.Token, moment.Local);
+
+        InvalidateAllSurfaces();
+        EnsureTickScheduled();
     }
 
-    private void SelectToken(int idx)
+    private void RaiseRoutes()
     {
-        _userToggled = true;
-        _playing.Value = false;
-        _timer?.Dispose();
-        _timer = null;
-        _tokenIndex.Value = idx;
-        _pulseT = 0.65;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        var routes = _plan.Routes;
+        double period = MixtureOfExpertsTimeline.PeriodOf(_reducedRun);
+        double send = MixtureOfExpertsTimeline.SendTime(_reducedRun);
+        while (_nextRouted < routes.Length && _storyTime >= _nextRouted * period + send - 1e-9)
+        {
+            var route = routes[_nextRouted++];
+            if (_isPlaying)
+            {
+                OnRouted?.Invoke(route);
+                OnTokenRouted?.Invoke(route.Index, route.ToLegacyEdges());
+            }
+        }
     }
 
-    private void TogglePlay()
+    private void RefreshScene(bool force, bool? animateOverride = null)
     {
-        _userToggled = true;
-        bool next = !_playing.Peek();
-        _playing.Value = next;
-        if (next) ScheduleTick();
+        var moment = CurrentMoment;
+        var key = (moment.Token, moment.Phase, _inspectKind, _inspectIndex, _planVersion);
+        if (!force && key == _sceneKey)
+        {
+            return;
+        }
+        _sceneKey = key;
+
+        var scene = MixtureOfExpertsScene.Compute(_plan, moment, _reducedRun, _inspectKind, _inspectIndex);
+        bool animate = animateOverride ?? (_sceneApplied && IsTravelEnabled);
+        _engine.ApplyScene(
+            _plan,
+            scene,
+            _effectiveExperts,
+            EffectiveParameters,
+            EffectiveLabels,
+            _planVersion,
+            CurrentCompact(),
+            _wallTime,
+            animate);
+        _engine.SetPacketTime(moment.IsSummary ? -1 : moment.Token, moment.Local);
+        InvalidateAllSurfaces();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_sequenceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_footerRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_paramsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void SyncPlayButtonState()
+    {
+        int mode = _isPlaying ? 1 : (_isFinished ? 2 : 0);
+        if (_playButtonMode.Peek() != mode)
+        {
+            _playButtonMode.Value = mode;
+        }
+    }
+
+    private int CurrentCountedTokens()
+    {
+        if (_inspectKind == MixtureOfExpertsInspectKind.Token && _inspectIndex >= 0 && _inspectIndex < _plan.Routes.Length)
+        {
+            return _inspectIndex + 1;
+        }
+        return MixtureOfExpertsTimeline.CountedTokens(CurrentMoment);
+    }
+
+    // ------------------------------------------------------------------ Data & Plan Synchronization
+
+    private void SyncPropsIfChanged()
+    {
+        int sig = ComputeDataSignature();
+        bool dataChanged = sig != _dataSignature;
+        int clampedTopK = Math.Clamp(TopK, 1, 2);
+        bool topKPropChanged = clampedTopK != _appliedTopKProp;
+        bool capChanged = !SameDouble(CapacityFactor, _appliedCapacityProp);
+        bool paramsChanged = Parameters != _appliedParamsProp || !SameDouble(TotalParametersB, _appliedTotalBProp);
+        var motion = EffectiveMotionLevel;
+        bool motionChanged = motion != _appliedMotionLevel;
+
+        if (!dataChanged && !topKPropChanged && !capChanged && !paramsChanged && !motionChanged)
+        {
+            return;
+        }
+
+        if (topKPropChanged)
+        {
+            _appliedTopKProp = clampedTopK;
+            _topKOverride.Value = null;
+        }
+        _appliedCapacityProp = CapacityFactor;
+        _appliedParamsProp = Parameters;
+        _appliedTotalBProp = TotalParametersB;
+        _appliedMotionLevel = motion;
+
+        if (dataChanged)
+        {
+            SyncDataAndPlan(resetStory: true);
+        }
+        else if (topKPropChanged || capChanged)
+        {
+            Replan();
+        }
+
+        if (paramsChanged || topKPropChanged || dataChanged)
+        {
+            var p = EffectiveParameters;
+            _engine.SetActiveParameters(p.Active(_plan.K), p.Total, _wallTime, animate: _sceneApplied && IsTravelEnabled);
+        }
+
+        if (motionChanged)
+        {
+            _reducedRun = !IsTravelEnabled;
+            _storyLength = MixtureOfExpertsTimeline.Length(_plan.Routes.Length, _reducedRun);
+            if (_reducedRun)
+            {
+                _storyTime = _storyLength;
+                _isFinished = true;
+                _isPlaying = false;
+                _loopWait = -1.0;
+            }
+            SyncPlayButtonState();
+        }
+
+        RefreshScene(force: true);
+    }
+
+    private void SyncDataAndPlan(bool resetStory)
+    {
+        _effectiveExperts = Experts is { Count: >= MixtureOfExpertsPlanner.MinExperts } ex
+            ? (ex.Count > MixtureOfExpertsPlanner.MaxExperts ? SliceExperts(ex, MixtureOfExpertsPlanner.MaxExperts) : ex)
+            : MixtureOfExpertsSamples.CreateExperts();
+        _effectiveTokens = Tokens is { Count: > 0 } tk
+            ? tk
+            : MixtureOfExpertsSamples.CreateTokens();
+        _dataSignature = ComputeDataSignature();
+        Replan();
+        if (resetStory)
+        {
+            _storyLength = MixtureOfExpertsTimeline.Length(_plan.Routes.Length, _reducedRun);
+            _storyTime = _reducedRun ? _storyLength : 0.0;
+            _nextRouted = _reducedRun ? _plan.Routes.Length : 0;
+        }
+    }
+
+    private void Replan()
+    {
+        int k = CurrentTopK();
+        _plan = MixtureOfExpertsPlanner.Plan(_effectiveTokens, _effectiveExperts.Count, k, CapacityFactor);
+        _planVersion++;
+        _engine.EnsureCapacity(_plan.ExpertCount, _plan.Routes.Length);
+    }
+
+    private int ComputeDataSignature()
+    {
+        var hc = new HashCode();
+        hc.Add(Experts?.Count ?? -1);
+        if (Experts is not null)
+        {
+            int n = Math.Min(Experts.Count, MixtureOfExpertsPlanner.MaxExperts);
+            for (int i = 0; i < n; i++) hc.Add(Experts[i].Name);
+        }
+        hc.Add(Tokens?.Count ?? -1);
+        if (Tokens is not null)
+        {
+            for (int i = 0; i < Tokens.Count; i++)
+            {
+                hc.Add(Tokens[i].Text);
+                hc.Add(Tokens[i].Scores?.Count ?? -1);
+            }
+        }
+        return hc.ToHashCode();
+    }
+
+    private static IReadOnlyList<MixtureOfExpertsExpert> SliceExperts(IReadOnlyList<MixtureOfExpertsExpert> source, int count)
+    {
+        var arr = new MixtureOfExpertsExpert[count];
+        for (int i = 0; i < count; i++) arr[i] = source[i];
+        return arr;
+    }
+
+    private static bool SameDouble(double a, double b)
+        => (double.IsNaN(a) && double.IsNaN(b))
+            || (double.IsPositiveInfinity(a) && double.IsPositiveInfinity(b))
+            || Math.Abs(a - b) < 1e-9;
+
+    // ------------------------------------------------------------------ Inspection & Pointer Interaction
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        if (_stageRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        Point local = new(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        int tile = _engine.HitTestTile(local);
+        if (tile >= 0)
+        {
+            SetHover(MixtureOfExpertsInspectKind.Expert, tile);
+        }
+        else if (_hoverKind == MixtureOfExpertsInspectKind.Expert)
+        {
+            ScheduleHoverRelease();
+        }
+    }
+
+    private void OnStagePointerLeave()
+    {
+        if (_hoverKind == MixtureOfExpertsInspectKind.Expert)
+        {
+            ScheduleHoverRelease();
+        }
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        if (_stageRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        Point local = new(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        int tile = _engine.HitTestTile(local);
+        if (tile >= 0)
+        {
+            TogglePin(MixtureOfExpertsInspectKind.Expert, tile);
+        }
+    }
+
+    private void OnSequencePointerMove(PointerEvent e)
+    {
+        if (_sequenceRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        Point local = new(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        int token = _engine.HitTestSequenceToken(local);
+        if (token >= 0)
+        {
+            SetHover(MixtureOfExpertsInspectKind.Token, token);
+        }
+        else if (_hoverKind == MixtureOfExpertsInspectKind.Token)
+        {
+            ScheduleHoverRelease();
+        }
+    }
+
+    private void OnSequencePointerLeave()
+    {
+        if (_hoverKind == MixtureOfExpertsInspectKind.Token)
+        {
+            ScheduleHoverRelease();
+        }
+    }
+
+    private void OnSequencePointerDown(PointerEvent e)
+    {
+        if (_sequenceRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        Point local = new(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        int token = _engine.HitTestSequenceToken(local);
+        if (token >= 0)
+        {
+            TogglePin(MixtureOfExpertsInspectKind.Token, token);
+        }
+    }
+
+    private void OnCardKeyDown(KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.Ordinal) && _pinKind != MixtureOfExpertsInspectKind.None)
+        {
+            ReleasePin(announce: true, allowResume: true);
+        }
+    }
+
+    private void SetHover(MixtureOfExpertsInspectKind kind, int index)
+    {
+        _hoverKind = kind;
+        _hoverIndex = index;
+        _hoverReleaseAt = -1.0;
+        UpdateInspect();
+    }
+
+    private void ScheduleHoverRelease()
+    {
+        if (_hoverReleaseAt < 0.0)
+        {
+            _hoverReleaseAt = _wallTime + HoverGrace;
+            EnsureTickScheduled();
+        }
+    }
+
+    private void TogglePin(MixtureOfExpertsInspectKind kind, int index)
+    {
+        if (_pinKind == kind && _pinIndex == index)
+        {
+            ReleasePin(announce: true, allowResume: true);
+        }
         else
         {
-            _timer?.Dispose();
-            _timer = null;
+            Pin(kind, index);
         }
     }
+
+    private void Pin(MixtureOfExpertsInspectKind kind, int index)
+    {
+        bool wasPinned = _pinKind != MixtureOfExpertsInspectKind.None;
+        _pinKind = kind;
+        _pinIndex = index;
+        if (!wasPinned && _isPlaying && !_isFinished)
+        {
+            _resumeOnUnpin = true;
+            _isPlaying = false;
+            SyncPlayButtonState();
+        }
+        UpdateInspect();
+        string name = kind == MixtureOfExpertsInspectKind.Token
+            ? SpokenToken(index)
+            : _effectiveExperts[index].Name;
+        LastAnnouncement = EffectiveLabels.Pinned(name);
+    }
+
+    private void ReleasePin(bool announce, bool allowResume)
+    {
+        if (_pinKind == MixtureOfExpertsInspectKind.None)
+        {
+            return;
+        }
+        _pinKind = MixtureOfExpertsInspectKind.None;
+        _pinIndex = -1;
+        bool resume = allowResume && _resumeOnUnpin;
+        _resumeOnUnpin = false;
+        UpdateInspect();
+        if (resume && !_isPlaying)
+        {
+            _isPlaying = true;
+            SyncPlayButtonState();
+            EnsureTickScheduled();
+        }
+        if (announce)
+        {
+            LastAnnouncement = resume ? EffectiveLabels.UnpinnedResumed : EffectiveLabels.Unpinned;
+        }
+    }
+
+    private void UpdateInspect()
+    {
+        var (kind, index) = _pinKind != MixtureOfExpertsInspectKind.None
+            ? (_pinKind, _pinIndex)
+            : (_hoverKind, _hoverIndex);
+
+        if (kind == _inspectKind && index == _inspectIndex)
+        {
+            InvalidateAllSurfaces();
+            return;
+        }
+        _inspectKind = kind;
+        _inspectIndex = index;
+        RefreshScene(force: true);
+        EnsureTickScheduled();
+    }
+
+    private string SpokenToken(int index)
+    {
+        string text = index >= 0 && index < _effectiveTokens.Count ? (_effectiveTokens[index].Text ?? "") : "";
+        string trimmed = text.Trim();
+        return trimmed.Length > 0 ? trimmed : text;
+    }
+
+    private void OnPlayButtonClick()
+    {
+        if (_isPlaying)
+        {
+            Pause();
+        }
+        else if (_isFinished)
+        {
+            Restart();
+        }
+        else
+        {
+            Play();
+        }
+    }
+
+    private void SyncLayoutSizes()
+    {
+        if (!IsMounted) return;
+        float stageWidth = _stageRef.Current is { IsAttached: true } stEl && stEl.BoundingRect.IsFinite
+            ? stEl.BoundingRect.Width
+            : 0f;
+
+        if (stageWidth > 4f)
+        {
+            bool nextNarrow = stageWidth < MixtureOfExpertsLayout.WideMinWidth;
+            bool nextCompact = stageWidth < (CompactMaxCardWidth - 50.0);
+            if (nextNarrow != CurrentNarrow())
+            {
+                _narrowOverride.Value = nextNarrow;
+            }
+            if (nextCompact != CurrentCompact())
+            {
+                _compactOverride.Value = nextCompact;
+                RefreshScene(force: true, animateOverride: false);
+            }
+        }
+
+        float nextSeqH = MathF.Max(28f, MathF.Ceiling(_engine.SequenceMeasuredHeight));
+        float nextFootH = MathF.Max(68f, MathF.Ceiling(_engine.FooterMeasuredHeight));
+        if (MathF.Abs(nextSeqH - CurrentSequenceHeight()) > 2f)
+        {
+            _sequenceHeightOverride.Value = nextSeqH;
+        }
+        if (MathF.Abs(nextFootH - CurrentFooterHeight()) > 2f)
+        {
+            _footerHeightOverride.Value = nextFootH;
+        }
+    }
+
+    private void QueueSizeSync(float stageWidth)
+    {
+        if (_sizeSyncQueued || Root is not { } root) return;
+        bool nextNarrow = stageWidth > 4f && stageWidth < MixtureOfExpertsLayout.WideMinWidth;
+        bool nextCompact = stageWidth > 4f && stageWidth < (CompactMaxCardWidth - 50.0);
+        float nextSeqH = MathF.Max(28f, MathF.Ceiling(_engine.SequenceMeasuredHeight));
+        float nextFootH = MathF.Max(68f, MathF.Ceiling(_engine.FooterMeasuredHeight));
+
+        bool changed = (stageWidth > 4f && (nextNarrow != CurrentNarrow() || nextCompact != CurrentCompact()))
+            || MathF.Abs(nextSeqH - CurrentSequenceHeight()) > 2f
+            || MathF.Abs(nextFootH - CurrentFooterHeight()) > 2f;
+        if (!changed) return;
+
+        _sizeSyncQueued = true;
+        root.RequestAfterLayout(() =>
+        {
+            _sizeSyncQueued = false;
+            SyncLayoutSizes();
+        });
+    }
+
+    // ------------------------------------------------------------------ Build (Static Chrome + 4 DrawingSurfaces)
 
     protected override Node Build()
     {
-        var experts = GetExperts();
-        var toks = GetTokens();
-        int k = _topK.Value;
-        int curTok = Math.Clamp(_tokenIndex.Value, 0, toks.Count - 1);
-        bool isPlaying = _userToggled ? _playing.Value : (AutoPlay && _playing.Value);
+        // Subscribe to theme changes so Light/Dark switches repaint surfaces cleanly
+        _ = ArcThemeManager.Tokens;
 
-        var routes = ComputeRoutes(toks, experts.Count, k, CapacityFactor, out var loads);
-        int cap = Math.Max(2, (int)Math.Ceiling(toks.Count * k / (double)Math.Max(1, experts.Count) * Math.Max(0.5, CapacityFactor)));
-        double activeB = TotalParametersB * (0.14 + 0.86 * (k / (double)Math.Max(1, experts.Count)));
-
-        var activeRoutes = new List<MixtureOfExpertsRoute>(k);
-        for (int i = 0; i < routes.Count; i++)
+        if (!_buildInitialized)
         {
-            if (routes[i].TokenIndex == curTok) activeRoutes.Add(routes[i]);
+            _buildInitialized = true;
+            SyncDataAndPlan(resetStory: false);
         }
 
-        var topKBar = new Div { Class = "inline-flex items-center rounded-pill border border-border bg-surface-muted p-0.5 gap-0.5" };
+        UseEffect(() =>
+        {
+            if (_sceneApplied)
+            {
+                SyncPropsIfChanged();
+            }
+            return null;
+        }, TopK, CapacityFactor, TotalParametersB, Parameters, Experts?.Count ?? -1, Tokens?.Count ?? -1, MotionLevelOverride);
+
+        UseEffect(() =>
+        {
+            if (Root is { } root)
+            {
+                Action<UIRoot> onLayout = _ => SyncLayoutSizes();
+                root.LayoutCompleted += onLayout;
+                root.RequestAfterLayout(SyncLayoutSizes);
+                SyncLayoutSizes();
+                return () => root.LayoutCompleted -= onLayout;
+            }
+            return null;
+        }, _effectiveExperts.Count, _effectiveTokens.Count, CardWidthHint);
+
+        int k = _topKOverride.Value ?? Math.Clamp(TopK, 1, 2);
+        int playMode = _playButtonMode.Value;
+        bool isNarrow = _narrowOverride.Value ?? (CardWidthHint is { } h && h < WideMinCardWidth);
+        bool isCompact = _compactOverride.Value ?? (CardWidthHint is { } hc && hc < CompactMaxCardWidth);
+        float seqHeight = _sequenceHeightOverride.Value ?? (isNarrow ? 92f : 28f);
+        float footHeight = _footerHeightOverride.Value ?? (CardWidthHint is { } hf && hf < 640f ? 136f : 76f);
+
+        var labels = EffectiveLabels;
+        var parameters = EffectiveParameters;
+        float stageHeight = MixtureOfExpertsLayout.HeightFor(!isNarrow, _effectiveExperts.Count);
+
+        // 1. Top-K segmented switch (matching official Arc SegmentedControl look)
+        var topKSwitch = new Div
+        {
+            Class = "inline-flex items-center rounded-[12px] bg-surface-muted p-[3px] gap-[2px] border border-border-subtle shrink-0",
+            AriaLabel = labels.TopKGroup,
+        };
+        topKSwitch.Attributes["role"] = "radiogroup";
         for (int opt = 1; opt <= 2; opt++)
         {
             int val = opt;
-            bool active = k == val;
+            bool selected = k == val;
             var btn = new UIButton
             {
                 Class = ArcSpecialParts.Cn(
-                    "rounded-pill px-2.5 py-0.5 text-xs font-medium border-0 cursor-pointer",
-                    active ? "bg-surface text-foreground shadow-resting" : "bg-transparent text-secondary hover:text-foreground"),
-                OnClick = _ => { _topK.Value = val; },
-                Children = [new UIText(FormattableString.Invariant($"Top-{val}"))],
+                    "inline-flex items-center justify-center rounded-[9px] px-3 h-[28px] text-[13px] font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    selected
+                        ? "bg-surface text-foreground border border-border shadow-resting"
+                        : "bg-transparent text-secondary border border-transparent hover:text-foreground"),
+                OnClick = _ => SetTopK(val),
+                Children = [new UIText(val == 1 ? labels.TopOne : labels.TopTwo)],
             };
             btn.Attributes["type"] = "button";
+            btn.Attributes["role"] = "radio";
+            btn.Attributes["aria-checked"] = selected ? "true" : "false";
             btn.Attributes["data-slot"] = FormattableString.Invariant($"arc-mixture-of-experts-top-{val}");
-            topKBar.Children.Add(btn);
+            topKSwitch.Children.Add(btn);
+        }
+
+        // 2. Active parameters readout rendered cleanly with exact 6px gaps and rolling digits
+        var paramsSurface = new DrawingSurface(ctx =>
+            _engine.RenderActiveParametersReadout(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                ArcThemeManager.PeekTokens(),
+                FirstChoiceColor,
+                SecondChoiceColor,
+                EffectiveLabels,
+                EffectiveParameters,
+                _wallTime))
+        {
+            Ref = _paramsRef,
+            Width = 240f,
+            Height = 20f,
+            Style = "width:100%;height:20px;",
+            Class = "block",
+        };
+        paramsSurface.Attributes["data-slot"] = "arc-mixture-of-experts-params";
+
+        var paramsReadout = new Div
+        {
+            Class = isCompact
+                ? "flex items-center w-full mt-3"
+                : "flex items-center flex-1 min-w-0 ml-4 mr-3",
+            AriaLabel = labels.ParametersSpoken(
+                MixtureOfExpertsParameters.FormatBillions(parameters.Active(k)),
+                MixtureOfExpertsParameters.FormatBillions(parameters.Total)),
+            Children = [paramsSurface],
+        };
+
+        // 3. Play / Pause / Route again icon button (matching ExplainerIconButton)
+        var playIcon = playMode switch
+        {
+            1 => ArcIcons.Pause,
+            2 => ArcIcons.RotateCcw,
+            _ => ArcIcons.Play,
+        };
+        string playAria = playMode switch
+        {
+            1 => labels.Pause,
+            2 => labels.Replay,
+            _ => labels.Play,
+        };
+
+        var headerChildren = new NodeList();
+        headerChildren.Add(topKSwitch);
+        if (!isCompact)
+        {
+            headerChildren.Add(paramsReadout);
+        }
+        if (AreControlsVisible)
+        {
+            var playBtn = new UIButton
+            {
+                AriaLabel = playAria,
+                Class = "inline-flex items-center justify-center size-8 rounded-full border border-border bg-surface text-foreground hover:bg-surface-muted transition-colors cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => OnPlayButtonClick(),
+                Children = [ArcSpecialParts.Glyph(playIcon, "size-3.5 pointer-events-none")],
+            };
+            playBtn.Attributes["type"] = "button";
+            playBtn.Attributes["data-slot"] = "arc-mixture-of-experts-play";
+            if (isCompact)
+            {
+                playBtn.Class = ArcSpecialParts.Cn(playBtn.Class.Text, "ml-auto");
+            }
+            headerChildren.Add(playBtn);
+        }
+        if (isCompact)
+        {
+            headerChildren.Add(paramsReadout);
         }
 
         var header = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2",
-                    Children =
-                    [
-                        ArcSpecialParts.Glyph(ArcIcons.Cpu, "size-4 text-accent"),
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                        new Span(FormattableString.Invariant($"{activeB:0.0}B / {TotalParametersB:0}B active"))
-                        {
-                            Class = "rounded-pill bg-accent-subtle px-2 py-0.5 text-[11px] font-semibold tabular-nums text-accent",
-                        },
-                    ],
-                },
-                topKBar,
-            ],
+            Class = isCompact
+                ? "flex flex-wrap items-center justify-between w-full"
+                : "flex items-center w-full",
+            Children = headerChildren,
         };
 
-        var tokenStrip = new Div { Class = "flex flex-wrap items-center gap-1" };
-        for (int i = 0; i < toks.Count; i++)
+        // 4. Stage DrawingSurface (labels, lines, router, chips, expert tiles, packets)
+        var stageSurface = new DrawingSurface(ctx =>
         {
-            int idx = i;
-            bool active = i == curTok;
-            var chip = new UIButton
-            {
-                Class = ArcSpecialParts.Cn(
-                    "rounded-control border px-2 py-0.5 text-xs font-mono cursor-pointer transition-colors",
-                    active
-                        ? "border-accent bg-accent text-accent-foreground font-semibold"
-                        : "border-border-subtle bg-surface-muted/60 text-foreground hover:bg-surface-muted"),
-                OnClick = _ => SelectToken(idx),
-                Children = [new UIText(toks[i].Text)],
-            };
-            chip.Attributes["type"] = "button";
-            chip.Attributes["data-slot"] = "arc-mixture-of-experts-token";
-            tokenStrip.Children.Add(chip);
-        }
+            _engine.RenderStage(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                ArcThemeManager.PeekTokens(),
+                FirstChoiceColor,
+                SecondChoiceColor,
+                _plan,
+                _effectiveExperts,
+                EffectiveLabels,
+                _wallTime,
+                IsTravelShown,
+                _pinKind == MixtureOfExpertsInspectKind.Expert ? _pinIndex : -1);
+            QueueSizeSync(ctx.ContentBox.Width);
+        })
+        {
+            Ref = _stageRef,
+            ClipToBounds = false,
+            Width = isNarrow ? 326f : 694f,
+            Height = stageHeight,
+            Style = FormattableString.Invariant($"width:100%;height:{stageHeight:0.#}px;"),
+            Class = "block cursor-pointer",
+            OnPointerMove = OnStagePointerMove,
+            OnPointerLeave = _ => OnStagePointerLeave(),
+            OnPointerDown = OnStagePointerDown,
+        };
+        stageSurface.Attributes["data-slot"] = "arc-mixture-of-experts-stage";
 
-        var surface = new DrawingSurface(ctx =>
-            DrawRouting(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, experts.Count, activeRoutes, loads, cap, (float)_pulseT))
+        // 5. Sequence DrawingSurface (under 1px top border with 16px top padding)
+        var sequenceSurface = new DrawingSurface(ctx =>
         {
-            Ref = _surfaceRef,
-            Width = 540f,
-            Height = 180f,
-            Style = "width: 100%; height: 180px;",
+            _engine.RenderSequence(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                ArcThemeManager.PeekTokens(),
+                FirstChoiceColor,
+                SecondChoiceColor,
+                _effectiveTokens,
+                _wallTime,
+                _pinKind == MixtureOfExpertsInspectKind.Token ? _pinIndex : -1);
+            if (_stageRef.Current is { } stEl)
+            {
+                QueueSizeSync(stEl.GetBoundingClientRect().Width);
+            }
+        })
+        {
+            Ref = _sequenceRef,
+            ClipToBounds = false,
+            Width = isNarrow ? 326f : 694f,
+            Height = seqHeight,
+            Style = FormattableString.Invariant($"width:100%;height:{seqHeight:0.#}px;"),
+            Class = "block cursor-pointer",
+            OnPointerMove = OnSequencePointerMove,
+            OnPointerLeave = _ => OnSequencePointerLeave(),
+            OnPointerDown = OnSequencePointerDown,
+        };
+        sequenceSurface.Attributes["data-slot"] = "arc-mixture-of-experts-sequence";
+
+        var sequenceFrame = new Div
+        {
+            Class = "w-full border-t border-border pt-4",
+            Children = [sequenceSurface],
+        };
+
+        // 6. Footer DrawingSurface (Inspector route line & note + Load balance readout & bar)
+        var footerSurface = new DrawingSurface(ctx =>
+        {
+            _engine.RenderFooter(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                ArcThemeManager.PeekTokens(),
+                FirstChoiceColor,
+                SecondChoiceColor,
+                _effectiveExperts,
+                EffectiveLabels,
+                CurrentCompact(),
+                _wallTime);
+            if (_stageRef.Current is { } stEl)
+            {
+                QueueSizeSync(stEl.GetBoundingClientRect().Width);
+            }
+        })
+        {
+            Ref = _footerRef,
+            ClipToBounds = false,
+            Width = isNarrow ? 326f : 694f,
+            Height = footHeight,
+            Style = FormattableString.Invariant($"width:100%;height:{footHeight:0.#}px;"),
             Class = "block",
         };
-
-        var expertRow = new Div { Class = "grid grid-cols-4 sm:grid-cols-8 gap-1.5" };
-        for (int ei = 0; ei < experts.Count; ei++)
-        {
-            int rank = -1;
-            bool dropped = false;
-            double weight = 0;
-            for (int r = 0; r < activeRoutes.Count; r++)
-            {
-                if (activeRoutes[r].ExpertIndex == ei)
-                {
-                    rank = activeRoutes[r].Rank;
-                    dropped = activeRoutes[r].Dropped;
-                    weight = activeRoutes[r].Weight;
-                }
-            }
-            string tileClass = rank == 0
-                ? "border-accent bg-accent-subtle text-accent"
-                : rank > 0
-                    ? (dropped ? "border-warning/60 bg-warning-subtle text-warning" : "border-series-2/60 bg-surface-raised text-foreground")
-                    : "border-border-subtle bg-surface-muted/40 text-muted";
-
-            expertRow.Children.Add(new Div
-            {
-                Class = ArcSpecialParts.Cn("flex flex-col items-center rounded-control border px-1.5 py-1.5 text-center", tileClass),
-                Children =
-                [
-                    new UIText(experts[ei].Name) { Class = "text-[11px] font-semibold truncate w-full" },
-                    new UIText(rank >= 0 ? FormattableString.Invariant($"{weight * 100:0}%") : FormattableString.Invariant($"{loads[ei]}/{cap}"))
-                    {
-                        Class = "text-[10px] tabular-nums opacity-80",
-                    },
-                ],
-            });
-        }
-
-        string routeDesc = activeRoutes.Count > 0
-            ? FormattableString.Invariant($"\"{toks[curTok].Text}\" → {experts[activeRoutes[0].ExpertIndex].Name} ({activeRoutes[0].Weight * 100:0}%)")
-                + (activeRoutes.Count > 1
-                    ? FormattableString.Invariant($" + {experts[activeRoutes[1].ExpertIndex].Name} ({activeRoutes[1].Weight * 100:0}%{(activeRoutes[1].Dropped ? ", capped" : "")})")
-                    : "")
-            : toks[curTok].Text;
-
-        var playBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => TogglePlay(),
-            Children = [ArcSpecialParts.Glyph(isPlaying ? ArcIcons.Pause : ArcIcons.Play, "size-3.5"), new UIText(isPlaying ? "Pause" : "Play")],
-        };
-        playBtn.Attributes["type"] = "button";
-        playBtn.Attributes["data-slot"] = "arc-mixture-of-experts-play";
-
-        var stepBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => SelectToken((curTok + 1) % toks.Count),
-            Children = [ArcSpecialParts.Glyph(ArcIcons.ChevronRight, "size-3.5"), new UIText("Next token")],
-        };
-        stepBtn.Attributes["type"] = "button";
-        stepBtn.Attributes["data-slot"] = "arc-mixture-of-experts-step";
+        footerSurface.Attributes["data-slot"] = "arc-mixture-of-experts-footer";
 
         var root = new Div
         {
+            AriaLabel = Title,
+            OnKeyDown = OnCardKeyDown,
             Children =
             [
                 header,
-                tokenStrip,
-                new Div
-                {
-                    Class = "rounded-panel border border-border-subtle bg-surface-muted/35 p-3 flex flex-col gap-2",
-                    Children = [surface, expertRow],
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3",
-                    Children =
-                    [
-                        new UIText(routeDesc) { Class = "text-xs font-medium text-secondary flex-1 min-w-[180px]" },
-                        new Div { Class = "flex items-center gap-1.5", Children = [playBtn, stepBtn] },
-                    ],
-                },
+                stageSurface,
+                sequenceFrame,
+                footerSurface,
             ],
         };
+        root.Attributes["role"] = "group";
+
+        string cardClasses = isCompact
+            ? "flex flex-col gap-4 rounded-surface border border-border bg-surface p-4 text-foreground w-full"
+            : "flex flex-col gap-5 rounded-surface border border-border bg-surface p-6 text-foreground w-full";
 
         return ArcSpecialParts.Style(
             root,
             "arc-mixture-of-experts",
-            "flex flex-col gap-4 rounded-surface border border-border bg-surface p-5 shadow-resting",
+            cardClasses,
             Class,
             Rest);
-    }
-
-    private static void DrawRouting(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        int expertCount,
-        List<MixtureOfExpertsRoute> activeRoutes,
-        int[] loads,
-        int cap,
-        float pulse)
-    {
-        float w = bounds.Width;
-        float h = bounds.Height;
-        Point router = new(w * 0.5f, 28f);
-        float bottomY = h - 24f;
-
-        // Ambient glow behind router
-        var hubAura = new RadialGradientBrush(
-            router,
-            78f,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(tokens.Accent, tokens.IsDark ? 0.22f : 0.14f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(tokens.Accent, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 78f, new Paint(hubAura));
-
-        // Inactive expert channels & capacity load bars
-        for (int i = 0; i < expertCount; i++)
-        {
-            float ex = (i + 0.5f) * (w / Math.Max(1, expertCount));
-            var pb = new PathBuilder();
-            pb.MoveTo(router);
-            pb.CubicTo(new Point(router.X, h * 0.48f), new Point(ex, h * 0.52f), new Point(ex, bottomY));
-            dc.StrokePath(pb.ToPath(), ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.34f), new Stroke(1.2f));
-
-            // Expert docking socket
-            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 4.2f, tokens.SurfaceRaised);
-            ArcSpecialParts.StrokeCircle(dc, ex, bottomY, 4.2f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.7f), new Stroke(1.2f));
-
-            // Mini capacity meter at bottom
-            float fillRatio = Math.Clamp(loads[i] / (float)Math.Max(1, cap), 0f, 1f);
-            float bw = MathF.Min(32f, (w / Math.Max(1, expertCount)) * 0.58f);
-            var barBg = new Rect(ex - bw * 0.5f, bottomY + 10f, bw, 5.5f);
-            dc.FillRoundRect(new RoundRect(barBg, 2.75f), tokens.ControlTrack);
-            if (fillRatio > 0.01f)
-            {
-                var barFill = new Rect(ex - bw * 0.5f, bottomY + 10f, bw * fillRatio, 5.5f);
-                dc.FillRoundRect(new RoundRect(barFill, 2.75f), fillRatio >= 1f ? tokens.Warning : tokens.Series1);
-            }
-        }
-
-        // Active Top-K routed Bezier ribbons + multi-bead luminous photon streams
-        for (int r = 0; r < activeRoutes.Count; r++)
-        {
-            var rt = activeRoutes[r];
-            float ex = (rt.ExpertIndex + 0.5f) * (w / Math.Max(1, expertCount));
-            Color c = rt.Dropped ? tokens.Warning : (rt.Rank == 0 ? tokens.Accent : tokens.Series2);
-            Point c1 = new(router.X, h * 0.48f);
-            Point c2 = new(ex, h * 0.52f);
-            Point end = new(ex, bottomY);
-
-            var pb = new PathBuilder();
-            pb.MoveTo(router);
-            pb.CubicTo(c1, c2, end);
-            var path = pb.ToPath();
-
-            // Outer soft glow ribbon + crisp core stroke
-            float coreW = (float)(2.2 + rt.Weight * 3.4);
-            dc.StrokePath(path, ArcSpecialParts.WithAlpha(c, 0.22f), new Stroke(coreW + 5f, StrokeCap.Round));
-            dc.StrokePath(path, c, new Stroke(coreW, StrokeCap.Round));
-
-            // Lit expert docking port
-            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 9f, ArcSpecialParts.WithAlpha(c, 0.24f));
-            ArcSpecialParts.DrawCircle(dc, ex, bottomY, 4.8f, c);
-
-            // Multi-bead token trail along cubic Bezier
-            for (int trail = 2; trail >= 0; trail--)
-            {
-                float t = Math.Clamp(pulse - trail * 0.075f, 0f, 1f);
-                float u = 1f - t;
-                float bx = u * u * u * router.X + 3f * u * u * t * c1.X + 3f * u * t * t * c2.X + t * t * t * end.X;
-                float by = u * u * u * router.Y + 3f * u * u * t * c1.Y + 3f * u * t * t * c2.Y + t * t * t * end.Y;
-                float fade = 1f - trail * 0.30f;
-                if (trail == 0)
-                {
-                    ArcSpecialParts.DrawCircle(dc, bx, by, 9.5f, ArcSpecialParts.WithAlpha(c, 0.32f));
-                    ArcSpecialParts.DrawCircle(dc, bx, by, 4.5f, c);
-                    ArcSpecialParts.DrawCircle(dc, bx, by, 2.0f, new Color(1f, 1f, 1f, 0.95f));
-                }
-                else
-                {
-                    ArcSpecialParts.DrawCircle(dc, bx, by, 3.2f * fade, ArcSpecialParts.WithAlpha(c, 0.65f * fade));
-                }
-            }
-        }
-
-        // Gating router hub
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 21f, ArcSpecialParts.WithAlpha(tokens.Accent, 0.16f));
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 13.5f, tokens.SurfaceRaised);
-        ArcSpecialParts.StrokeCircle(dc, router.X, router.Y, 13.5f, tokens.Accent, new Stroke(2.4f));
-        ArcSpecialParts.DrawCircle(dc, router.X, router.Y, 4.6f, tokens.Accent);
     }
 }

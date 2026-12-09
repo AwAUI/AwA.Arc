@@ -5,189 +5,579 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
+using ArcSegmentedControl = AwA.Arc.SegmentedControl;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Station along the <see cref="AgentLoop"/> orbital cycle.</summary>
-public enum AgentLoopStation
-{
-    GatherContext,
-    TakeAction,
-    Verify,
-}
-
-/// <summary>Outcome of a single tool call inside <see cref="AgentLoop"/>.</summary>
-public enum AgentLoopCallStatus
-{
-    Pending,
-    Ok,
-    Error,
-}
-
-/// <summary>Lifecycle phase of an <see cref="AgentLoop"/> run.</summary>
-public enum AgentLoopPhase
-{
-    Running,
-    Done,
-    Stopped,
-}
-
-/// <summary>Single tool invocation performed during an <see cref="AgentLoop"/> iteration.</summary>
-public sealed record AgentLoopCall(string Tool, string Action, string Result, AgentLoopCallStatus Status = AgentLoopCallStatus.Ok);
-
-/// <summary>One Gather → Act → Verify iteration in an <see cref="AgentLoop"/> run.</summary>
-public sealed record AgentLoopIteration(
-    string ContextTitle,
-    string ContextDetail,
-    int Tokens,
-    IReadOnlyList<AgentLoopCall> Calls,
-    bool CheckPassed,
-    string CheckNote);
-
 /// <summary>
-/// Animated explainer of the agent loop: an orbiting head with a luminous comet trail cycles around
-/// Gather context, Take action, and Verify stations while context tokens accumulate, tool calls resolve,
-/// and verification checks run — continuous orbital frames paint via <see cref="DrawingSurface"/> +
-/// <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero DOM rebuilds per frame.
+/// Animated explainer of the agent loop matching official <c>TKCode.Arc.AgentLoop</c> 1:1:
+/// a luminous head with a gradient comet trail circles a ring past three stations (Gather context,
+/// Take action, Verify) around the model. At Gather a context block joins the stack and tokens count up;
+/// at Take action tool calls drop out of the ring on a live pin and resolve; at Verify a check passes or
+/// sends the loop round again. Continuous 60fps animations paint via <see cref="DrawingSurface"/> +
+/// <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class AgentLoop : Component
 {
-    private static readonly IReadOnlyList<AgentLoopIteration> DefaultIterations =
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+    private static readonly AgentLoopLabels s_defaultLabels = new();
+    private static readonly AgentLoopPlaybackLabels s_defaultPlaybackLabels = new();
+    private static readonly AgentLoopModel s_sampleModel = AgentLoopDefaults.CreateModel();
+    private static readonly IReadOnlyList<AgentLoopIteration> s_sampleRun = AgentLoopDefaults.CreateIterations();
+    private static readonly SegmentedOption[] s_speedOptions =
     [
-        new(
-            "Request from Lena",
-            "Nightly export short on rows",
-            1400,
-            [new("Tracker", "Open ticket #418", "Rows missing since Mar 3")],
-            false,
-            "Cause not found yet"),
-        new(
-            "Ticket #418",
-            "9 comments, opened Mar 3",
-            5800,
-            [
-                new("Warehouse", "Count exported rows", "Query timed out after 30s", AgentLoopCallStatus.Error),
-                new("Warehouse", "Check last 7 days", "41,920 rows, one table short"),
-            ],
-            true,
-            "Largest table times out"),
-        new(
-            "Query output",
-            "41,920 exported rows",
-            8600,
-            [
-                new("Tracker", "Update status", "DATA-204 now in progress"),
-                new("Chat", "Post update", "Posted in #data-team"),
-            ],
-            true,
-            "Ticket and team updated"),
+        new("0.5", "0.5×"),
+        new("1", "1×"),
+        new("2", "2×"),
     ];
 
-    private static readonly double[] SpeedChoices = [0.5, 1.0, 2.0];
-    private static readonly string[] StationNames = ["Gather context", "Take action", "Verify"];
-    private static readonly float[] StationAngles = [210f * MathF.PI / 180f, 330f * MathF.PI / 180f, 90f * MathF.PI / 180f];
-    private static readonly float[] OrbitDash = [3f, 5f];
+    private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _statusRef = new();
+    private readonly State<int> _chromeRev = new(0);
 
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _stationKey = new(0);
-    private readonly State<bool> _playing = new(true);
-    private readonly State<double> _speed = new(1.0);
-    private IDisposable? _timer;
+    private readonly AgentLoopScene _scene = new();
+    private readonly AgentLoopStageVisualState _visual = new();
+    private readonly AgentLoopScript _script = new();
+    private readonly AgentLoopPainter _painter = new();
+
+    private IReadOnlyList<AgentLoopIteration> _run = Array.Empty<AgentLoopIteration>();
+    private AgentLoopTimeline _timeline = AgentLoopTimeline.Build(Array.Empty<AgentLoopShape>());
+    private bool _isSample;
+    private bool _built;
+    private bool _isPlaying;
+    private bool _isStepping;
+    private bool _isFinished;
+    private bool _canStep;
     private double _storyTime;
-    private int _lastStationKey = -1;
-    private bool _userToggledPlay;
+    private double _wallTime;
+    private double _framesUntil;
+    private double? _stepTarget;
+    private double _loopWait = -1.0;
+    private double _speed = 1.0;
+    private bool _userSetSpeed;
+    private double _measuredContentWidth = 694.0;
+    private double _stageHeight = 326.0;
+    private bool _resizeScheduled;
+    private IDisposable? _timer;
+    private IDisposable? _resizeTimer;
 
+    // Chrome snapshot to avoid unnecessary DOM updates
+    private bool _lastChromePlaying;
+    private bool _lastChromeFinished;
+    private bool _lastChromeCanStep;
+    private string _lastChromeCaption = string.Empty;
+    private double _lastChromeSpeed = 1.0;
+
+    /// <summary>Card title (default "Agent loop").</summary>
     public string Title { get; set; } = "Agent loop";
-    public string ModelName { get; set; } = "Nimbus Pro 3";
-    public string Task { get; set; } = "Find out why the nightly export is missing rows, then tell the data team.";
-    public string Summary { get; set; } = "The export job timed out on the largest table. Batch size fixed, DATA-204 opened, team notified.";
+
+    /// <summary>Model name shown at the center of the ring when <see cref="Model"/> is not set.</summary>
+    public string ModelName { get; set; } = AgentLoopDefaults.ModelName;
+
+    /// <summary>Structured model descriptor (name, custom glyph, and optional tint). Overrides <see cref="ModelName"/>.</summary>
+    public AgentLoopModel? Model { get; set; }
+
+    /// <summary>When true, hides the model mark and name inside the ring (only the loop counter / status shows).</summary>
+    public bool HideModel { get; set; }
+
+    /// <summary>Caption shown while ready, running, or paused. Null shows the sample task for the built-in sample run.</summary>
+    public string? Task { get; set; }
+
+    /// <summary>Caption shown once the run ends. Null shows the sample summary or a generated Done/Stopped summary.</summary>
+    public string? Summary { get; set; }
+
+    /// <summary>Custom loop iterations. Null plays the built-in 3-loop sample run; an empty list shows an empty resting card.</summary>
     public IReadOnlyList<AgentLoopIteration>? Iterations { get; set; }
+
+    /// <summary>Starts playback automatically on mount in Full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
+
+    /// <summary>Restarts automatically 4 seconds after finishing (default false, matching official Arc).</summary>
+    public bool IsLooping { get; set; }
+
+    /// <summary>Story playback speed multiplier (0 to 4, default 1.0).</summary>
     public double Speed { get; set; } = 1.0;
+
+    /// <summary>Whether the playback and speed footer is shown (default true).</summary>
+    public bool AreControlsVisible { get; set; } = true;
+
+    /// <summary>Optional fixed card width in pixels (e.g., 340 for narrow layout). Default responsive up to 744px.</summary>
+    public float? Width { get; set; }
+
+    /// <summary>Optional localized or customized copy.</summary>
+    public AgentLoopLabels? Labels { get; set; }
+
+    /// <summary>Optional localized or customized playback button labels.</summary>
+    public AgentLoopPlaybackLabels? PlaybackLabels { get; set; }
+
+    /// <summary>Optional per-instance motion level override (e.g., <see cref="ArcMotionLevel.Reduced"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Invoked whenever the head arrives at a station with (zero-based loop index, station).</summary>
     public Action<int, AgentLoopStation>? OnStationChanged { get; set; }
+
+    /// <summary>Invoked whenever the run reaches its end (Done or Stopped).</summary>
+    public Action<AgentLoopPhase>? OnFinished { get; set; }
+
+    /// <summary>Invoked whenever <see cref="IsPlaying"/> changes.</summary>
+    public Action<bool>? OnPlayingChanged { get; set; }
+
+    /// <summary>Invoked on mount with this live <see cref="AgentLoop"/> instance for imperative playback control.</summary>
+    public Action<AgentLoop>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ------------------------------------------------------------------ Public live state
+
+    public AgentLoopPhase Phase => ComputePhase();
+    public bool IsPlaying => _isPlaying;
+    public bool IsStepping => _isStepping;
+    public bool IsFinished => _isFinished;
+    public bool CanStep => _canStep;
+    public double StoryTime => _storyTime;
+    public AgentLoopStation? ActiveStation => _scene.ActiveStation;
+    public int CurrentLoop => _scene.Loop;
+    public long TotalTokens => _scene.Tokens;
+    public AgentLoopStation? HoveredStation => _visual.HoveredStation;
+
+    internal AgentLoopTimeline Timeline => _timeline;
+    internal AgentLoopScene Scene => _scene;
+    internal AgentLoopGeometry? LastGeometry => _painter.LastGeometry;
+    internal AgentLoopArrangement LastArrangement => _painter.LastArrangement;
+
+    private AgentLoopLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private AgentLoopPlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+    private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
+    private bool Animates => IsTravelEnabled && IsMounted;
+    private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);
+    private double StepSpeed => 2.5 * Math.Max(1.0, EffectiveSpeed);
+
+    private AgentLoopModel? EffectiveModel
+    {
+        get
+        {
+            if (HideModel) return null;
+            if (Model is not null) return Model;
+            if (string.IsNullOrEmpty(ModelName)) return _isSample ? s_sampleModel : null;
+            return string.Equals(ModelName, s_sampleModel.Name, StringComparison.Ordinal)
+                ? s_sampleModel
+                : new AgentLoopModel(ModelName, ArcIcons.Sparkles);
+        }
+    }
+
+    internal string TaskText => Task ?? (_isSample ? AgentLoopDefaults.Task : string.Empty);
+
+    internal string SummaryText
+    {
+        get
+        {
+            if (Summary is not null) return Summary;
+            if (_isSample) return AgentLoopDefaults.Summary;
+            int calls = 0;
+            for (int i = 0; i < _run.Count; i++)
+            {
+                calls += Math.Min(_run[i].Calls.Count, AgentLoopTimeline.MaxCalls);
+            }
+            return _timeline.IsStopped
+                ? EffectiveLabels.StoppedSummary(_run.Count, calls)
+                : EffectiveLabels.DoneSummary(_run.Count, calls);
+        }
+    }
+
+    internal string CaptionText => _scene.Ending != AgentLoopEnding.None ? SummaryText : TaskText;
+
+    // ------------------------------------------------------------------ Lifecycle
+
     protected override void OnMount()
     {
-        _speed.Value = Speed > 0 ? Speed : 1.0;
-        if (!AutoPlay || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        _speed = ClampSpeed(Speed);
+        if (Width is { } explicitW && explicitW > 0f)
         {
-            _playing.Value = false;
-            var list = GetIterations();
-            _storyTime = list.Count * 3.0;
-            SyncDiscreteState(list, invokeCallback: false);
-            return;
+            double pad = AgentLoopGeometry.CardPadding(explicitW);
+            _measuredContentWidth = Math.Max(160.0, explicitW - 2.0 * pad - 2.0);
         }
-        _playing.Value = true;
-        ScheduleTick();
+
+        EnsureBuilt();
+        _stageHeight = _painter.MeasureStageHeight(null, _measuredContentWidth, Math.Max(1, _run.Count), EffectiveLabels);
+
+        if (_timeline.Count > 0)
+        {
+            if (!IsTravelEnabled)
+            {
+                // Reduced / Off motion opens directly on the finished run (exact official Explainer behavior)
+                JumpToEnd();
+            }
+            else if (AutoPlay)
+            {
+                SetPlayingCore(true, notify: false);
+            }
+        }
+
+        SyncChromeSnapshot();
+        OnReady?.Invoke(this);
+        UpdateLoop();
     }
 
     protected override void OnUnmount()
     {
         _timer?.Dispose();
         _timer = null;
+        _resizeTimer?.Dispose();
+        _resizeTimer = null;
+        _resizeScheduled = false;
     }
 
-    private IReadOnlyList<AgentLoopIteration> GetIterations()
-        => Iterations is { Count: > 0 } custom ? custom : DefaultIterations;
+    // ------------------------------------------------------------------ Public imperative API
 
-    private void ScheduleTick()
+    /// <summary>Plays the story from its current time (or restarts from the beginning if finished).</summary>
+    public void Play()
     {
-        if (_timer is not null || Root?.Clock is null) return;
-        _timer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(28), OnTick);
-    }
-
-    private void OnTick()
-    {
-        _timer = null;
-        if (!IsMounted || !_playing.Peek() || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
-
-        var list = GetIterations();
-        double total = list.Count * 3.0;
-        double spd = Math.Clamp(_speed.Peek(), 0.25, 4.0);
-        _storyTime += 0.028 * spd * 0.72;
-        if (_storyTime >= total + 1.8)
+        EnsureBuilt();
+        if (_timeline.Count == 0) return;
+        if (_isFinished)
         {
-            _storyTime = 0.0;
+            RestartCore(play: true);
+            return;
+        }
+        _stepTarget = null;
+        _isStepping = false;
+        SetPlayingCore(true, notify: true);
+        SyncChromeIfNeeded();
+        UpdateLoop();
+    }
+
+    /// <summary>Freezes the story clock at its current position.</summary>
+    public void Pause()
+    {
+        if (!_isPlaying && !_isStepping) return;
+        _stepTarget = null;
+        _isStepping = false;
+        SetPlayingCore(false, notify: true);
+        SyncChromeIfNeeded();
+        UpdateLoop();
+    }
+
+    /// <summary>Plays smoothly at 2.5× speed to the next stop beat (or applies immediately under Reduced/Off motion).</summary>
+    public void StepForward()
+    {
+        EnsureBuilt();
+        if (_timeline.Count == 0 || _isFinished) return;
+
+        double target = _script.NextStopTime() ?? _script.Length;
+        SetPlayingCore(false, notify: true);
+
+        if (!IsTravelEnabled)
+        {
+            AdvanceTo(target);
+            _stepTarget = null;
+            _isStepping = false;
+            CheckFinished();
+            SyncVisualStatus();
+            InvalidateSurfaces();
+            SyncChromeIfNeeded();
+            UpdateLoop();
+            return;
         }
 
-        SyncDiscreteState(list, invokeCallback: true);
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        ScheduleTick();
+        _stepTarget = target;
+        _isStepping = true;
+        SyncVisualStatus();
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+        UpdateLoop();
     }
 
-    private void SyncDiscreteState(IReadOnlyList<AgentLoopIteration> list, bool invokeCallback)
+    /// <summary>Rewinds to the start and resumes playing.</summary>
+    public void Restart()
     {
-        double total = list.Count * 3.0;
-        bool isFinished = _storyTime >= total;
-        double clamped = Math.Min(_storyTime, Math.Max(0, total - 0.001));
-        int iterIdx = Math.Clamp((int)(clamped / 3.0), 0, list.Count - 1);
-        int stIdx = isFinished ? 3 : Math.Clamp((int)(clamped - iterIdx * 3.0), 0, 2);
-        int key = iterIdx * 10 + stIdx;
-        if (key != _lastStationKey)
+        EnsureBuilt();
+        if (_timeline.Count == 0) return;
+        RestartCore(play: true);
+    }
+
+    /// <summary>Updates the playback speed multiplier (0..4).</summary>
+    public void SetSpeed(double speed)
+    {
+        _userSetSpeed = true;
+        _speed = ClampSpeed(speed);
+        SyncChromeIfNeeded();
+        UpdateLoop();
+    }
+
+    /// <summary>Jumps immediately to the finished state (used by Reduced motion and visual tests).</summary>
+    public void JumpToEnd()
+    {
+        EnsureBuilt();
+        if (_timeline.Count == 0) return;
+        SetPlayingCore(false, notify: false);
+        _stepTarget = null;
+        _isStepping = false;
+        AdvanceTo(_script.Length, animateBeats: false);
+        _visual.SyncImmediate(_scene, _run, _wallTime);
+        CheckFinished(invokeCallback: false);
+        SyncVisualStatus(animate: false);
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+        UpdateLoop();
+    }
+
+    /// <summary>Deterministically advances story &amp; wall time by <paramref name="seconds"/> (useful for tests and snapshots).</summary>
+    public void AdvanceStory(double seconds, bool animateBeats = true)
+    {
+        EnsureBuilt();
+        if (_timeline.Count == 0 || seconds < 0) return;
+        _wallTime += seconds;
+        AdvanceTo(Math.Min(_storyTime + seconds, _script.Length), animateBeats: animateBeats && IsTravelEnabled);
+        CheckFinished(invokeCallback: true);
+        _visual.Prune(_wallTime);
+        SyncVisualStatus(animate: animateBeats && IsTravelEnabled);
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+    }
+
+    /// <summary>Programmatically highlights a station node for interactive inspection (or null to clear).</summary>
+    public void SetHoveredStation(AgentLoopStation? station)
+    {
+        _visual.SetHoveredStation(station, _wallTime, Animates);
+        RequestFrames(0.25);
+        InvalidateSurfaces();
+    }
+
+    // ------------------------------------------------------------------ Story script & beats
+
+    private void EnsureBuilt()
+    {
+        if (_built) return;
+        _built = true;
+        RebuildStoryCore();
+    }
+
+    private void RebuildStoryCore()
+    {
+        _script.Clear();
+        if (Iterations is not null)
         {
-            _lastStationKey = key;
-            _stationKey.Value = key;
-            if (invokeCallback && stIdx < 3)
+            _isSample = false;
+            _run = Iterations;
+        }
+        else
+        {
+            _isSample = true;
+            _run = s_sampleRun;
+        }
+
+        var shapes = new AgentLoopShape[_run.Count];
+        for (int i = 0; i < _run.Count; i++)
+        {
+            shapes[i] = new AgentLoopShape(_run[i].Calls.Count, _run[i].CheckPassed);
+        }
+        _timeline = AgentLoopTimeline.Build(shapes);
+
+        for (int i = 0; i < _timeline.Count; i++)
+        {
+            int loop = i;
+            var times = _timeline.Loops[i];
+            _script.At(times.GatherAt, () => ArriveAtGather(loop));
+            _script.At(times.BlockAt, () => AddBlock(loop));
+            _script.At(times.GatherStop, static () => { }, isStop: true);
+            _script.At(times.LeaveGather, () => LeaveStation(AgentLoopStation.Gather));
+            _script.At(times.ActAt, () => ArriveStation(AgentLoopStation.Act, loop));
+            for (int k = 0; k < times.CallIn.Length; k++)
             {
-                OnStationChanged?.Invoke(iterIdx, (AgentLoopStation)stIdx);
+                int callIdx = k;
+                _script.At(times.CallIn[k], () => DropCall(loop, callIdx));
+                _script.At(times.Result[k], () => ResolveCall(loop, callIdx));
+                _script.At(times.ResultStop(k), static () => { }, isStop: true);
             }
+            _script.At(times.LeaveAct, () => LeaveStation(AgentLoopStation.Act));
+            _script.At(times.VerifyAt, () => ArriveStation(AgentLoopStation.Verify, loop));
+            _script.At(times.CheckIn, () => DropCheck(loop));
+            _script.At(times.VerifyStop, static () => { }, isStop: true);
+            _script.At(times.LeaveVerify, () => LeaveStation(AgentLoopStation.Verify));
+        }
+
+        if (_timeline.Count > 0)
+        {
+            _script.At(_timeline.End, FinishRun, isStop: true);
+            _script.Length = _timeline.End;
+        }
+
+        ResetSceneCore(animate: false);
+        _storyTime = 0;
+        _canStep = _timeline.Count > 0;
+    }
+
+    private bool _beatAnimateOverride = true;
+
+    private void ResetSceneCore(bool animate)
+    {
+        bool hadContent = _scene.HasStarted || _scene.Ending != AgentLoopEnding.None;
+        _scene.Reset();
+        _visual.Reset(_scene, _wallTime, animate && hadContent);
+        if (animate && hadContent)
+        {
+            RequestFrames(0.6);
         }
     }
 
-    private void TogglePlay()
+    private void RestartCore(bool play)
     {
-        _userToggledPlay = true;
-        bool next = !_playing.Peek();
-        _playing.Value = next;
-        if (next)
+        bool wasPlaying = _isPlaying;
+        _script.Rewind();
+        ResetSceneCore(animate: Animates);
+        _storyTime = 0;
+        _stepTarget = null;
+        _loopWait = -1.0;
+        _isStepping = false;
+        _isFinished = false;
+        _canStep = _timeline.Count > 0;
+        _isPlaying = play && _timeline.Count > 0;
+        if (_isPlaying != wasPlaying)
         {
-            var list = GetIterations();
-            if (_storyTime >= list.Count * 3.0) _storyTime = 0.0;
-            ScheduleTick();
+            OnPlayingChanged?.Invoke(_isPlaying);
+        }
+        SyncVisualStatus();
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+        UpdateLoop();
+    }
+
+    private void ArriveAtGather(int loop)
+    {
+        bool anim = Animates && _beatAnimateOverride;
+        _scene.Loop = loop;
+        _scene[AgentLoopStation.Gather] = AgentLoopNodeState.Active;
+        if (loop > 0)
+        {
+            _scene[AgentLoopStation.Act] = AgentLoopNodeState.Idle;
+            _scene[AgentLoopStation.Verify] = AgentLoopNodeState.Idle;
+        }
+        _scene.HeadVisible = true;
+        _visual.SetNodes(_scene, _wallTime, anim);
+        _visual.OnLoop(loop + 1, _wallTime, anim);
+        _visual.SetHead(true, _wallTime, anim);
+        Beat(anim);
+        OnStationChanged?.Invoke(loop, AgentLoopStation.Gather);
+    }
+
+    private void AddBlock(int loop)
+    {
+        if (loop >= _run.Count) return;
+        bool anim = Animates && _beatAnimateOverride;
+        var ctx = _run[loop].Gather;
+        _scene.Blocks = loop + 1;
+        _scene.FreshBlock = loop;
+        _scene.Tokens += Math.Max(0, ctx.Tokens);
+        _visual.AddBlock(loop, ctx, _scene, _wallTime, anim);
+        Beat(anim);
+    }
+
+    private void ArriveStation(AgentLoopStation station, int loop)
+    {
+        bool anim = Animates && _beatAnimateOverride;
+        _scene[station] = AgentLoopNodeState.Active;
+        _visual.SetNodes(_scene, _wallTime, anim);
+        Beat(anim);
+        OnStationChanged?.Invoke(loop, station);
+    }
+
+    private void LeaveStation(AgentLoopStation station)
+    {
+        bool anim = Animates && _beatAnimateOverride;
+        _scene[station] = AgentLoopNodeState.Visited;
+        if (station == AgentLoopStation.Gather)
+        {
+            _scene.FreshBlock = -1;
+        }
+        _visual.SetNodes(_scene, _wallTime, anim);
+        Beat(anim);
+    }
+
+    private void DropCall(int loop, int index)
+    {
+        if (loop >= _run.Count || index >= _run[loop].Calls.Count) return;
+        bool anim = Animates && _beatAnimateOverride;
+        var call = _run[loop].Calls[index];
+        var chip = AgentLoopChipState.ForCall(call, _scene.NextSerial());
+        _scene.CallChip = chip;
+        _scene.LatestChip = chip;
+        _visual.OnChip(chip, _scene, _wallTime, anim);
+        Beat(anim);
+    }
+
+    private void ResolveCall(int loop, int index)
+    {
+        if (loop >= _run.Count || index >= _run[loop].Calls.Count) return;
+        bool anim = Animates && _beatAnimateOverride;
+        var call = _run[loop].Calls[index];
+        if (_scene.CallChip is { } chip && ReferenceEquals(chip.Call, call))
+        {
+            chip.IsResolved = true;
+            _visual.OnResolved(chip, _scene, _wallTime, anim);
+        }
+        Beat(anim);
+    }
+
+    private void DropCheck(int loop)
+    {
+        if (loop >= _run.Count) return;
+        bool anim = Animates && _beatAnimateOverride;
+        var check = _run[loop].Verify;
+        var chip = AgentLoopChipState.ForCheck(check, _scene.NextSerial());
+        _scene.CheckChip = chip;
+        _scene.LatestChip = chip;
+        _visual.OnChip(chip, _scene, _wallTime, anim);
+        Beat(anim);
+    }
+
+    private void FinishRun()
+    {
+        bool anim = Animates && _beatAnimateOverride;
+        _scene.Ending = _timeline.IsStopped ? AgentLoopEnding.Stopped : AgentLoopEnding.Done;
+        _scene.HeadVisible = false;
+        _scene.FreshBlock = -1;
+        _visual.SetNodes(_scene, _wallTime, anim);
+        _visual.SetHead(false, _wallTime, anim);
+        _visual.SetDone(_scene.Ending == AgentLoopEnding.Done, _wallTime, anim);
+        _visual.OnCenterEnding(_scene.Ending, _wallTime, anim);
+        Beat(anim);
+    }
+
+    private void Beat(bool anim)
+    {
+        if (anim)
+        {
+            RequestFrames(1.0);
+        }
+    }
+
+    private void RequestFrames(double seconds)
+    {
+        _framesUntil = Math.Max(_framesUntil, _wallTime + seconds);
+        UpdateLoop();
+    }
+
+    // ------------------------------------------------------------------ Frame tick loop (ZERO DOM rebuilds)
+
+    private bool WantsFrames()
+    {
+        if (!IsMounted) return false;
+        if (_loopWait >= 0) return true;
+        if (_stepTarget is not null) return true;
+        if (_wallTime < _framesUntil) return true;
+        if (_visual.IsAnimating(_wallTime)) return true;
+        return _isPlaying && EffectiveSpeed > 0 && !_isFinished;
+    }
+
+    private void UpdateLoop()
+    {
+        if (WantsFrames())
+        {
+            ScheduleNextFrame();
         }
         else
         {
@@ -196,409 +586,444 @@ public sealed partial class AgentLoop : Component
         }
     }
 
-    private void StepForward()
+    private void ScheduleNextFrame()
     {
-        _userToggledPlay = true;
-        _playing.Value = false;
-        _timer?.Dispose();
-        _timer = null;
-        var list = GetIterations();
-        double total = list.Count * 3.0;
-        double next = Math.Floor(_storyTime + 0.001) + 1.0;
-        _storyTime = next > total ? 0.0 : next;
-        SyncDiscreteState(list, invokeCallback: true);
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (_timer is not null || Root?.Clock is null || !IsMounted) return;
+        _timer = Root.Clock.Schedule(s_frameStep, OnFrameTick);
     }
 
-    private void Restart()
+    private void OnFrameTick()
     {
-        _userToggledPlay = true;
-        _storyTime = 0.0;
-        _lastStationKey = -1;
-        _playing.Value = true;
-        SyncDiscreteState(GetIterations(), invokeCallback: true);
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        ScheduleTick();
+        _timer = null;
+        if (!IsMounted) return;
+
+        double dt = s_frameStep.TotalSeconds;
+        _wallTime += dt;
+
+        if (_loopWait >= 0)
+        {
+            _loopWait -= dt * Math.Max(EffectiveSpeed, 0.25);
+            if (_loopWait < 0)
+            {
+                RestartCore(play: true);
+                return;
+            }
+        }
+        else if (_isPlaying || _stepTarget is not null)
+        {
+            double pace = _stepTarget is not null ? StepSpeed : EffectiveSpeed;
+            double target = _storyTime + dt * pace;
+            if (_stepTarget is { } step && target >= step)
+            {
+                target = step;
+            }
+            AdvanceTo(target, animateBeats: IsTravelEnabled);
+            if (_stepTarget is { } reached && _storyTime >= reached)
+            {
+                _stepTarget = null;
+                _isStepping = false;
+            }
+            CheckFinished(invokeCallback: true);
+        }
+
+        _visual.Prune(_wallTime);
+        SyncVisualStatus();
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+
+        if (WantsFrames())
+        {
+            ScheduleNextFrame();
+        }
     }
+
+    private void AdvanceTo(double time, bool animateBeats = true)
+    {
+        if (time < _storyTime) return;
+        _storyTime = time;
+        bool prev = _beatAnimateOverride;
+        _beatAnimateOverride = animateBeats;
+        try
+        {
+            _script.RunTo(time);
+        }
+        finally
+        {
+            _beatAnimateOverride = prev;
+        }
+        _canStep = !_script.IsFinished || _storyTime < _script.Length;
+    }
+
+    private void CheckFinished(bool invokeCallback = true)
+    {
+        if (_isFinished || !_script.IsFinished || _storyTime < _script.Length || _timeline.Count == 0)
+        {
+            return;
+        }
+        _isFinished = true;
+        _stepTarget = null;
+        _isStepping = false;
+        _canStep = false;
+
+        if (IsLooping && _isPlaying)
+        {
+            _loopWait = 4.0;
+        }
+        else
+        {
+            SetPlayingCore(false, notify: invokeCallback);
+        }
+        SyncVisualStatus();
+        if (invokeCallback)
+        {
+            OnFinished?.Invoke(Phase);
+        }
+    }
+
+    private void SetPlayingCore(bool playing, bool notify)
+    {
+        bool next = playing && _timeline.Count > 0;
+        if (_isPlaying == next) return;
+        _isPlaying = next;
+        SyncVisualStatus();
+        if (notify)
+        {
+            OnPlayingChanged?.Invoke(_isPlaying);
+        }
+    }
+
+    private AgentLoopPhase ComputePhase()
+    {
+        if (_scene.Ending == AgentLoopEnding.Done) return AgentLoopPhase.Done;
+        if (_scene.Ending == AgentLoopEnding.Stopped) return AgentLoopPhase.Stopped;
+        if (_timeline.Count > 0 && (_isPlaying || _isStepping)) return AgentLoopPhase.Running;
+        return _scene.HasStarted ? AgentLoopPhase.Paused : AgentLoopPhase.Ready;
+    }
+
+    private void SyncVisualStatus(bool? animate = null)
+    {
+        _visual.SetStatusPhase(ComputePhase(), _wallTime, animate ?? Animates);
+    }
+
+    private void InvalidateSurfaces()
+    {
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_statusRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void SyncChromeSnapshot()
+    {
+        _lastChromePlaying = _isPlaying && !_isFinished;
+        _lastChromeFinished = _isFinished;
+        _lastChromeCanStep = _canStep;
+        _lastChromeCaption = CaptionText;
+        _lastChromeSpeed = EffectiveSpeed;
+    }
+
+    private void SyncChromeIfNeeded()
+    {
+        bool curPlaying = _isPlaying && !_isFinished;
+        string curCaption = CaptionText;
+        double curSpeed = EffectiveSpeed;
+        if (curPlaying != _lastChromePlaying
+            || _isFinished != _lastChromeFinished
+            || _canStep != _lastChromeCanStep
+            || !string.Equals(curCaption, _lastChromeCaption, StringComparison.Ordinal)
+            || Math.Abs(curSpeed - _lastChromeSpeed) > 0.001)
+        {
+            SyncChromeSnapshot();
+            _chromeRev.Update(static v => v + 1);
+        }
+    }
+
+    private void ScheduleResizeSync(double actualWidth, double requiredHeight)
+    {
+        if (_resizeScheduled || Root?.Clock is null || !IsMounted) return;
+        if (Math.Abs(actualWidth - _measuredContentWidth) <= 1.5 && Math.Abs(requiredHeight - _stageHeight) <= 1.5)
+        {
+            return;
+        }
+        _resizeScheduled = true;
+        _resizeTimer = Root.Clock.Schedule(TimeSpan.Zero, () =>
+        {
+            _resizeTimer = null;
+            _resizeScheduled = false;
+            if (!IsMounted) return;
+            _measuredContentWidth = actualWidth;
+            _stageHeight = requiredHeight;
+            _chromeRev.Update(static v => v + 1);
+        });
+    }
+
+    private void HandleStagePointerMove(PointerEvent e)
+    {
+        if (_stageRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        float lx = e.Position.X - rect.X;
+        float ly = e.Position.Y - rect.Y;
+        var local = new Point(lx, ly);
+
+        AgentLoopStation? hit = null;
+        for (int i = 0; i < 3; i++)
+        {
+            if (_painter.LastStationHitBoxes[i].Contains(local))
+            {
+                hit = (AgentLoopStation)i;
+                break;
+            }
+        }
+        if (hit != _visual.HoveredStation)
+        {
+            _visual.SetHoveredStation(hit, _wallTime, Animates);
+            RequestFrames(0.25);
+            InvalidateSurfaces();
+        }
+    }
+
+    private void HandleStagePointerLeave(PointerEvent _)
+    {
+        if (_visual.HoveredStation is null) return;
+        _visual.SetHoveredStation(null, _wallTime, Animates);
+        RequestFrames(0.25);
+        InvalidateSurfaces();
+    }
+
+    private static double ClampSpeed(double value) => double.IsFinite(value) ? Math.Clamp(value, 0.0, 4.0) : 1.0;
+
+    // ------------------------------------------------------------------ Build
 
     protected override Node Build()
     {
-        _ = _stationKey.Value;
-        var list = GetIterations();
-        bool isPlaying = _userToggledPlay ? _playing.Value : (AutoPlay && _playing.Value);
-        double speed = _speed.Value;
+        _ = _chromeRev.Value;
+        EnsureBuilt();
 
-        double total = list.Count * 3.0;
-        bool isFinished = _storyTime >= total;
-        int iterIdx = isFinished ? list.Count - 1 : Math.Clamp((int)(_storyTime / 3.0), 0, list.Count - 1);
-        double localT = isFinished ? 3.0 : (_storyTime - iterIdx * 3.0);
-        int stIdx = isFinished ? 2 : Math.Clamp((int)localT, 0, 2);
-        var currentIter = list[iterIdx];
-        var phase = !isFinished
-            ? AgentLoopPhase.Running
-            : (currentIter.CheckPassed ? AgentLoopPhase.Done : AgentLoopPhase.Stopped);
+        var labels = EffectiveLabels;
+        var playbackLabels = EffectivePlaybackLabels;
+        bool isEmpty = _timeline.Count == 0;
+        double effectiveCardWidth = Width is { } w && w > 0f ? w : (_measuredContentWidth + 50.0);
+        double padding = AgentLoopGeometry.CardPadding(effectiveCardWidth);
+        double contentW = Width is { } ew && ew > 0f ? Math.Max(160.0, ew - 2.0 * padding - 2.0) : _measuredContentWidth;
+        bool showSpeedLabel = AgentLoopGeometry.ShowsSpeedLabel(contentW);
 
-        int totalTokens = 0;
-        for (int i = 0; i <= iterIdx; i++)
+        // Header: Title + Status DrawingSurface (non-pill) + two-line Caption
+        var statusSurface = new DrawingSurface(ctx =>
         {
-            totalTokens += list[i].Tokens;
-        }
-
-        string statusLabel = phase switch
-        {
-            AgentLoopPhase.Done => "Done",
-            AgentLoopPhase.Stopped => "Stopped",
-            _ => FormattableString.Invariant($"Loop {iterIdx + 1}/{list.Count} · {StationNames[stIdx]}"),
-        };
-        string statusPillClass = phase switch
-        {
-            AgentLoopPhase.Done => "bg-success-subtle text-success border-success/30",
-            AgentLoopPhase.Stopped => "bg-danger-subtle text-danger border-danger/30",
-            _ => "bg-accent-subtle text-accent border-accent/30",
-        };
-
-        var header = new Div
-        {
-            Class = "flex flex-wrap items-center justify-between gap-2",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2",
-                    Children =
-                    [
-                        ArcSpecialParts.Glyph(ArcIcons.Sparkles, "size-4 text-accent"),
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                        new Span(ModelName) { Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary" },
-                    ],
-                },
-                new Span(statusLabel)
-                {
-                    Class = ArcSpecialParts.Cn("rounded-pill border px-2.5 py-0.5 text-xs font-medium tabular-nums", statusPillClass),
-                },
-            ],
-        };
-
-        var surface = new DrawingSurface(ctx =>
-        {
-            var curList = GetIterations();
-            double tot = curList.Count * 3.0;
-            bool fin = _storyTime >= tot;
-            int ii = fin ? curList.Count - 1 : Math.Clamp((int)(_storyTime / 3.0), 0, curList.Count - 1);
-            double lt = fin ? 3.0 : (_storyTime - ii * 3.0);
-            int si = fin ? 2 : Math.Clamp((int)lt, 0, 2);
-            var ci = curList[ii];
-            var ph = !fin ? AgentLoopPhase.Running : (ci.CheckPassed ? AgentLoopPhase.Done : AgentLoopPhase.Stopped);
-            DrawOrbit(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, fin ? 1.0 : lt / 3.0, si, ii, curList.Count, ph, ci.Calls.Count, _storyTime);
+            _painter.PaintStatus(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                _visual,
+                EffectiveLabels,
+                ArcThemeManager.PeekTokens(),
+                _wallTime,
+                IsTravelEnabled);
         })
         {
-            Ref = _surfaceRef,
-            Width = 264f,
-            Height = 220f,
-            Style = "width: 264px; height: 220px;",
+            Ref = _statusRef,
+            Width = 116f,
+            Height = 22.4f,
+            ClipToBounds = false,
+            Style = "width: 116px; height: 22.4px;",
             Class = "block shrink-0",
         };
+        statusSurface.Attributes["data-slot"] = "arc-agent-loop-status";
 
-        var callsNodes = new NodeList(currentIter.Calls.Count);
-        for (int ci = 0; ci < currentIter.Calls.Count; ci++)
+        var headerTopRow = new Div
         {
-            var call = currentIter.Calls[ci];
-            bool activeCall = isFinished || stIdx >= 1;
-            var icon = call.Status == AgentLoopCallStatus.Error ? ArcIcons.CircleX : ArcIcons.CircleCheck;
-            string iconColor = call.Status == AgentLoopCallStatus.Error ? "text-danger" : "text-success";
-            callsNodes.Add(new Div
+            Class = "flex items-center justify-between gap-3",
+            Style = "min-height: 22.4px;",
+            Children =
+            [
+                new UIText(Title)
+                {
+                    Class = "text-base font-medium text-foreground truncate",
+                    Style = "line-height: 17.6px; letter-spacing: -0.16px; padding: 2px 0;",
+                },
+                statusSurface,
+            ],
+        };
+
+        var caption = new Div
+        {
+            Class = "text-sm text-secondary",
+            Style = "margin-top: 4px; min-height: 39.2px; line-height: 19.6px;",
+            Children = [new UIText(CaptionText)],
+        };
+        caption.Attributes["data-slot"] = "arc-agent-loop-caption";
+
+        // Unified Stage DrawingSurface (zero per-frame DOM rebuilds!)
+        float stageH = MathF.Max(220f, MathF.Ceiling((float)_stageHeight));
+        var stageSurface = new DrawingSurface(ctx =>
+        {
+            double reqH = _painter.PaintStage(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                _scene,
+                _visual,
+                _timeline,
+                _run,
+                EffectiveModel,
+                EffectiveLabels,
+                ArcThemeManager.PeekTokens(),
+                _storyTime,
+                _wallTime,
+                IsTravelEnabled);
+            if (ctx.ContentBox.Width > 32f)
             {
-                Class = ArcSpecialParts.Cn(
-                    "flex items-start justify-between gap-2 rounded-control border px-2.5 py-1.5 text-xs transition-opacity",
-                    activeCall ? "border-border bg-surface-raised opacity-100" : "border-border-subtle bg-surface-muted/50 opacity-50"),
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-col min-w-0",
-                        Children =
-                        [
-                            new UIText(FormattableString.Invariant($"{call.Tool} · {call.Action}"))
-                            {
-                                Class = "font-medium text-foreground truncate",
-                            },
-                            new UIText(call.Result) { Class = "text-[11px] text-secondary truncate" },
-                        ],
-                    },
-                    ArcSpecialParts.Glyph(icon, ArcSpecialParts.Cn("size-3.5 mt-0.5 shrink-0", iconColor)),
-                ],
+                ScheduleResizeSync(ctx.ContentBox.Width, reqH);
+            }
+        })
+        {
+            Ref = _stageRef,
+            Height = stageH,
+            ClipToBounds = false,
+            Style = FormattableString.Invariant($"width: 100%; height: {stageH:0.##}px;"),
+            Class = "block w-full",
+            OnPointerMove = HandleStagePointerMove,
+            OnPointerLeave = HandleStagePointerLeave,
+        };
+        stageSurface.Attributes["data-slot"] = "arc-agent-loop-stage";
+
+        var bodyStyle = FormattableString.Invariant(
+            $"padding: {padding:0.##}px {padding:0.##}px {(AreControlsVisible ? 0.0 : padding):0.##}px {padding:0.##}px;");
+
+        var bodyChildren = new NodeList(2)
+        {
+            new Div
+            {
+                Class = "flex flex-col",
+                Children = [headerTopRow, caption],
+            },
+            new Div
+            {
+                Style = "margin-top: 20px; width: 100%;",
+                Children = [stageSurface],
+            },
+        };
+
+        var cardChildren = new NodeList(2)
+        {
+            new Div
+            {
+                Class = "flex flex-col w-full",
+                Style = bodyStyle,
+                Children = bodyChildren,
+            },
+        };
+
+        // Footer: 3 round 36px icon buttons (Play/Pause, Step, Restart) + Speed SegmentedControl
+        if (AreControlsVisible)
+        {
+            bool playingNow = _isPlaying && !_isFinished;
+            var playGlyph = playingNow ? ArcIcons.Pause : ArcIcons.Play;
+            string playAria = playingNow ? playbackLabels.Pause : (_isFinished ? playbackLabels.Replay : playbackLabels.Play);
+
+            var playBtn = MakeRoundIconButton(playGlyph, playAria, "arc-agent-loop-play", disabled: isEmpty, onClick: () =>
+            {
+                if (_isPlaying && !_isFinished) Pause();
+                else Play();
             });
-        }
+            var stepBtn = MakeRoundIconButton(AgentLoopIcons.StepForward, playbackLabels.Step, "arc-agent-loop-step", disabled: isEmpty || !_canStep, onClick: StepForward);
+            var restartBtn = MakeRoundIconButton(ArcIcons.RotateCcw, playbackLabels.Restart, "arc-agent-loop-restart", disabled: isEmpty, onClick: Restart);
 
-        var detailCol = new Div
-        {
-            Class = "flex flex-1 min-w-[200px] flex-col gap-2.5",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center justify-between rounded-control border border-border-subtle bg-surface-muted/60 px-3 py-2",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new UIText(currentIter.ContextTitle) { Class = "text-xs font-semibold text-foreground truncate" },
-                                new UIText(currentIter.ContextDetail) { Class = "text-[11px] text-secondary truncate" },
-                            ],
-                        },
-                        new Span(FormattableString.Invariant($"{totalTokens:N0} tok"))
-                        {
-                            Class = "rounded-pill bg-surface px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground border border-border-subtle shrink-0",
-                        },
-                    ],
-                },
-                new Div { Class = "flex flex-col gap-1.5", Children = callsNodes },
-                new Div
-                {
-                    Class = ArcSpecialParts.Cn(
-                        "flex items-center gap-2 rounded-control border px-2.5 py-1.5 text-xs",
-                        (isFinished || stIdx >= 2)
-                            ? (currentIter.CheckPassed
-                                ? "border-success/35 bg-success-subtle text-success"
-                                : "border-warning/40 bg-warning-subtle text-warning")
-                            : "border-border-subtle bg-surface-muted/40 text-muted"),
-                    Children =
-                    [
-                        ArcSpecialParts.Glyph(
-                            currentIter.CheckPassed ? ArcIcons.Check : ArcIcons.TriangleAlert,
-                            "size-3.5 shrink-0"),
-                        new UIText(currentIter.CheckNote) { Class = "font-medium truncate" },
-                    ],
-                },
-            ],
-        };
-
-        var speedRow = new Div { Class = "inline-flex items-center rounded-pill border border-border bg-surface-muted p-0.5 gap-0.5" };
-        for (int i = 0; i < SpeedChoices.Length; i++)
-        {
-            double s = SpeedChoices[i];
-            bool active = Math.Abs(speed - s) < 0.05;
-            var btn = new UIButton
+            var btnGroup = new Div
             {
-                Class = ArcSpecialParts.Cn(
-                    "rounded-pill px-2 py-0.5 text-[11px] font-medium cursor-pointer border-0 transition-colors",
-                    active ? "bg-surface text-foreground shadow-resting" : "bg-transparent text-secondary hover:text-foreground"),
-                OnClick = _ => { _speed.Value = s; },
-                Children = [new UIText(FormattableString.Invariant($"{s:0.#}×"))],
+                Class = "flex items-center shrink-0",
+                Style = "gap: 6px;",
+                Children = [playBtn, stepBtn, restartBtn],
             };
-            btn.Attributes["type"] = "button";
-            speedRow.Children.Add(btn);
+
+            string speedVal = Math.Abs(EffectiveSpeed - 0.5) < 0.05
+                ? "0.5"
+                : Math.Abs(EffectiveSpeed - 2.0) < 0.05
+                    ? "2"
+                    : Math.Abs(EffectiveSpeed - 1.0) < 0.05 ? "1" : string.Empty;
+
+            var speedControl = new ArcSegmentedControl
+            {
+                Options = s_speedOptions,
+                Value = speedVal,
+                Size = ControlSize.Small,
+                Disabled = isEmpty,
+                ValueChanged = val =>
+                {
+                    if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out double s))
+                    {
+                        SetSpeed(s);
+                    }
+                },
+            };
+
+            var speedChildren = new NodeList(2);
+            if (showSpeedLabel)
+            {
+                speedChildren.Add(new UIText(labels.Speed)
+                {
+                    Class = "text-sm text-secondary select-none",
+                    Style = "line-height: 19.6px;",
+                });
+            }
+            speedChildren.Add(speedControl);
+
+            var speedGroup = new Div
+            {
+                Class = "flex items-center shrink-0",
+                Style = "gap: 12px;",
+                Children = speedChildren,
+            };
+
+            var footerStyle = FormattableString.Invariant(
+                $"margin-top: 20px; padding: 16px {padding:0.##}px {padding:0.##}px {padding:0.##}px;");
+
+            var footer = new Div
+            {
+                Class = "flex flex-wrap items-center justify-between gap-3 border-t border-border",
+                Style = footerStyle,
+                Children = [btnGroup, speedGroup],
+            };
+            footer.Attributes["data-slot"] = "arc-agent-loop-footer";
+            cardChildren.Add(footer);
         }
 
-        var playBtn = MakeIconBtn(isPlaying ? ArcIcons.Pause : ArcIcons.Play, isPlaying ? "Pause" : "Play", "arc-agent-loop-play", TogglePlay);
-        var stepBtn = MakeIconBtn(ArcIcons.ChevronRight, "Step", "arc-agent-loop-step", StepForward);
-        var restartBtn = MakeIconBtn(ArcIcons.RotateCcw, "Restart", "arc-agent-loop-restart", Restart);
-
-        var footer = new Div
-        {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3",
-            Children =
-            [
-                new UIText(isFinished ? Summary : Task)
-                {
-                    Class = "text-xs text-secondary flex-1 min-w-[180px]",
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-1.5 shrink-0",
-                    Children = [playBtn, stepBtn, restartBtn, speedRow],
-                },
-            ],
-        };
+        string widthStyle = Width is { } fixedW && fixedW > 0f
+            ? FormattableString.Invariant($"width: {fixedW:0.##}px; max-width: {fixedW:0.##}px;")
+            : "width: 100%; max-width: 744px;";
 
         var root = new Div
         {
-            Children =
-            [
-                header,
-                new Div
-                {
-                    Class = "flex flex-wrap items-center gap-4",
-                    Children = [surface, detailCol],
-                },
-                footer,
-            ],
+            Style = widthStyle,
+            Children = cardChildren,
         };
 
         return ArcSpecialParts.Style(
             root,
             "arc-agent-loop",
-            "flex flex-col gap-4 rounded-surface border border-border bg-surface p-5 shadow-resting",
+            "flex flex-col rounded-surface border border-border bg-surface text-foreground",
             Class,
             Rest);
     }
 
-    private static UIButton MakeIconBtn(AwAUI.Svg.SvgDocument glyph, string label, string slot, Action onClick)
+    private static UIButton MakeRoundIconButton(AwAUI.Svg.SvgDocument glyph, string ariaLabel, string slot, bool disabled, Action onClick)
     {
         var btn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer transition-colors",
-            OnClick = _ => onClick(),
-            Children = [ArcSpecialParts.Glyph(glyph, "size-3.5"), new UIText(label)],
+            AriaLabel = ariaLabel,
+            Disabled = disabled,
+            Class = ArcSpecialParts.Cn(
+                "inline-flex items-center justify-center rounded-pill border border-border bg-surface text-foreground transition-colors outline-none select-none",
+                "hover:bg-surface-muted hover:shadow-resting focus-visible:ring-2 focus-visible:ring-focus-ring",
+                disabled ? "opacity-45 pointer-events-none" : "cursor-pointer"),
+            Style = "width: 36px; height: 36px; min-width: 36px; padding: 0;",
+            OnClick = _ =>
+            {
+                if (!disabled) onClick();
+            },
+            Children = [ArcSpecialParts.Glyph(glyph, "size-4 shrink-0 pointer-events-none")],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["title"] = ariaLabel;
         btn.Attributes["data-slot"] = slot;
         return btn;
-    }
-
-    private static void DrawOrbit(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        double orbitProgress,
-        int activeStation,
-        int iterIndex,
-        int iterCount,
-        AgentLoopPhase phase,
-        int callCount,
-        double storyTime)
-    {
-        float cx = bounds.Center.X;
-        float cy = bounds.Center.Y;
-        float r = MathF.Min(bounds.Width, bounds.Height) * 0.34f;
-
-        Color ringAccent = phase == AgentLoopPhase.Done
-            ? tokens.Success
-            : phase == AgentLoopPhase.Stopped
-                ? tokens.Danger
-                : tokens.Accent;
-
-        // Ambient radial backdrop halo
-        var bgAura = new RadialGradientBrush(
-            new Point(cx, cy),
-            r * 1.48f,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(ringAccent, tokens.IsDark ? 0.16f : 0.10f)),
-                new GradientStop(0.65f, ArcSpecialParts.WithAlpha(tokens.Series2, 0.04f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, cx, cy, r * 1.48f, new Paint(bgAura));
-
-        // Concentric precision guide tracks
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r + 11f, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.35f), new Stroke(1f, StrokeCap.Round, StrokeJoin.Round, 4f, OrbitDash));
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, ArcSpecialParts.WithAlpha(tokens.BorderStrong, 0.75f), new Stroke(2.4f));
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r - 11f, ArcSpecialParts.WithAlpha(tokens.BorderSubtle, 0.55f), new Stroke(1f));
-
-        // Central reasoning core with spoke connections to stations
-        for (int i = 0; i < 3; i++)
-        {
-            float a = StationAngles[i];
-            float sx = cx + MathF.Cos(a) * (r - 12f);
-            float sy = cy + MathF.Sin(a) * (r - 12f);
-            float ix = cx + MathF.Cos(a) * 20f;
-            float iy = cy + MathF.Sin(a) * 20f;
-            bool isActive = i == activeStation || phase == AgentLoopPhase.Done;
-            dc.DrawLine(new Point(ix, iy), new Point(sx, sy), ArcSpecialParts.WithAlpha(isActive ? ringAccent : tokens.BorderStrong, isActive ? 0.45f : 0.22f), new Stroke(isActive ? 1.5f : 1f, StrokeCap.Round));
-        }
-
-        float pulse = phase == AgentLoopPhase.Running ? 1f + 0.08f * MathF.Sin((float)(storyTime * 4.2)) : 1f;
-        var coreHalo = new RadialGradientBrush(
-            new Point(cx, cy),
-            30f * pulse,
-            [
-                new GradientStop(0f, ArcSpecialParts.WithAlpha(ringAccent, 0.34f)),
-                new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
-            ]);
-        ArcSpecialParts.DrawCircle(dc, cx, cy, 30f * pulse, new Paint(coreHalo));
-        ArcSpecialParts.DrawCircle(dc, cx, cy, 19f, tokens.SurfaceRaised);
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, 19f, ringAccent, new Stroke(2.2f));
-
-        // Iteration progress pips inside core
-        float dotSpan = (iterCount - 1) * 7.5f;
-        for (int i = 0; i < iterCount; i++)
-        {
-            float dx = cx - dotSpan * 0.5f + i * 7.5f;
-            Color c = i <= iterIndex ? ringAccent : tokens.BorderStrong;
-            ArcSpecialParts.DrawCircle(dc, dx, cy, i == iterIndex ? 2.8f : 2.1f, c);
-        }
-
-        // Luminous orbital comet trail & head
-        double startRad = StationAngles[0];
-        double headRad = startRad + orbitProgress * Math.PI * 2.0;
-        double trailSweep = Math.Min(Math.PI * 0.95, Math.Max(0.32, orbitProgress * Math.PI * 2.0));
-        if (phase == AgentLoopPhase.Done)
-        {
-            ArcSpecialParts.StrokeCircle(dc, cx, cy, r, tokens.Success, new Stroke(3.6f));
-        }
-        else
-        {
-            const int segs = 12;
-            for (int seg = 0; seg < segs; seg++)
-            {
-                double f0 = seg / (double)segs;
-                double f1 = (seg + 1) / (double)segs;
-                double a0 = headRad - trailSweep * (1.0 - f0);
-                double sweep = trailSweep / segs;
-                var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, a0, sweep, 10);
-                Color segCol = ArcSpecialParts.LerpColor(tokens.Series2, ringAccent, (float)f1);
-                dc.StrokePath(
-                    arc,
-                    ArcSpecialParts.WithAlpha(segCol, (float)(0.08 + 0.90 * f1 * f1)),
-                    new Stroke((float)(1.4 + 3.2 * f1), StrokeCap.Round));
-            }
-
-            float hx = cx + (float)Math.Cos(headRad) * r;
-            float hy = cy + (float)Math.Sin(headRad) * r;
-            var headGlow = new RadialGradientBrush(
-                new Point(hx, hy),
-                14f,
-                [
-                    new GradientStop(0f, ArcSpecialParts.WithAlpha(new Color(1f, 1f, 1f, 1f), 0.9f)),
-                    new GradientStop(0.45f, ArcSpecialParts.WithAlpha(ringAccent, 0.55f)),
-                    new GradientStop(1f, ArcSpecialParts.WithAlpha(ringAccent, 0f)),
-                ]);
-            ArcSpecialParts.DrawCircle(dc, hx, hy, 14f, new Paint(headGlow, tokens.IsDark ? BlendMode.Plus : BlendMode.SrcOver));
-            ArcSpecialParts.DrawCircle(dc, hx, hy, 4.4f, ringAccent);
-            ArcSpecialParts.DrawCircle(dc, hx, hy, 2.0f, new Color(1f, 1f, 1f, 0.95f));
-        }
-
-        // Three station nodes (Gather, Act, Verify)
-        for (int i = 0; i < 3; i++)
-        {
-            float a = StationAngles[i];
-            float sx = cx + MathF.Cos(a) * r;
-            float sy = cy + MathF.Sin(a) * r;
-            bool isActive = i == activeStation || phase == AgentLoopPhase.Done;
-            Color nodeColor = i == 0 ? tokens.Series1 : i == 1 ? tokens.Series2 : (phase == AgentLoopPhase.Stopped ? tokens.Danger : tokens.Success);
-
-            if (isActive)
-            {
-                float haloR = 16f + 3f * MathF.Sin((float)storyTime * 5f + i);
-                ArcSpecialParts.DrawCircle(dc, sx, sy, haloR, ArcSpecialParts.WithAlpha(nodeColor, 0.22f));
-                ArcSpecialParts.StrokeCircle(dc, sx, sy, haloR, ArcSpecialParts.WithAlpha(nodeColor, 0.35f), new Stroke(1.1f));
-            }
-            ArcSpecialParts.DrawCircle(dc, sx, sy, 10.5f, tokens.SurfaceRaised);
-            ArcSpecialParts.StrokeCircle(dc, sx, sy, 10.5f, isActive ? nodeColor : tokens.BorderStrong, new Stroke(isActive ? 2.5f : 1.5f));
-            ArcSpecialParts.DrawCircle(dc, sx, sy, 3.8f, isActive ? nodeColor : tokens.TextMuted);
-
-            // Tool call telemetry pins branching off TakeAction station
-            if (i == 1 && activeStation >= 1)
-            {
-                int pins = Math.Clamp(callCount, 1, 3);
-                for (int p = 0; p < pins; p++)
-                {
-                    float pa = a + (p - (pins - 1) * 0.5f) * 0.38f;
-                    float px = sx + MathF.Cos(pa) * 28f;
-                    float py = sy + MathF.Sin(pa) * 28f;
-                    var p0 = new Point(sx + MathF.Cos(pa) * 11f, sy + MathF.Sin(pa) * 11f);
-                    var p1 = new Point(px, py);
-                    dc.DrawLine(p0, p1, ArcSpecialParts.WithAlpha(tokens.Series2, 0.72f), new Stroke(1.8f, StrokeCap.Round));
-                    float pulseT = (float)((storyTime * 1.8 + p * 0.33) % 1.0);
-                    float bx = p0.X + (p1.X - p0.X) * pulseT;
-                    float by = p0.Y + (p1.Y - p0.Y) * pulseT;
-                    ArcSpecialParts.DrawCircle(dc, bx, by, 2.4f, new Color(1f, 1f, 1f, 0.85f));
-                    ArcSpecialParts.DrawCircle(dc, px, py, 4.4f, tokens.SurfaceRaised);
-                    ArcSpecialParts.StrokeCircle(dc, px, py, 4.4f, tokens.Series2, new Stroke(1.8f));
-                }
-            }
-        }
     }
 }
