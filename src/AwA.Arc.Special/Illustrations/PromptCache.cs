@@ -4,414 +4,776 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special;
 
-/// <summary>Cache evaluation outcome for a request in <see cref="PromptCache"/>.</summary>
-public enum PromptCacheState
-{
-    Cold,
-    Warm,
-    Hit,
-    Invalidated,
-    Expired,
-}
-
-/// <summary>Named prefix segment inside <see cref="PromptCache"/>.</summary>
-public sealed record PromptCacheSegment(string Id, string Label, int Tokens);
-
-/// <summary>Turn sent against the shared prompt prefix in <see cref="PromptCache"/>.</summary>
-public sealed record PromptCacheRequest(string Prompt, int Tokens, double DelaySeconds = 35);
-
 /// <summary>
-/// Interactive prompt caching illustration: shows proportional prefix token segments, cache writes vs cache hits,
-/// mid-prefix invalidation toggling, live TTL countdown, and token cost/latency savings.
+/// Animated explainer of prompt caching matching official <c>TKCode.Arc.PromptCache</c> 1:1.
+/// Up to four requests share a prompt prefix (tool schemas, instructions, knowledge base, chat history)
+/// and add a new message each. The first processes every segment in one steady sweep and carries the
+/// prefix into the cache panel where a time-to-live ring fills; later requests read the prefix back
+/// under one passing band and only process their message while tokens, cost and first-token time roll down.
+/// Toggling the edit button breaks the prefix match at that segment on the next request, raising a warning
+/// break marker and re-storing the changed suffix. Continuous 60fps animations paint via
+/// <see cref="DrawingSurface"/> + <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class PromptCache : Component
 {
-    private static readonly IReadOnlyList<PromptCacheSegment> DefaultSegments =
-    [
-        new("tools", "Tool schemas", 4_100),
-        new("rules", "Instructions", 2_200),
-        new("kb", "Knowledge base", 33_800),
-        new("history", "Chat history", 5_400),
-    ];
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+    private static readonly PromptCacheLabels s_defaultLabels = new();
+    private static readonly PromptCachePlaybackLabels s_defaultPlaybackLabels = new();
+    private static readonly IReadOnlyList<PromptCacheSegment> s_defaultSegments = PromptCacheDefaults.CreateSegments();
+    private static readonly IReadOnlyList<PromptCacheRequest> s_defaultRequests = PromptCacheDefaults.CreateRequests();
+    private static readonly PromptCacheModel s_defaultModel = PromptCacheDefaults.CreateModel();
 
-    private static readonly IReadOnlyList<PromptCacheRequest> DefaultRequests =
-    [
-        new("List the parcels held at customs today", 190, 0),
-        new("Draft a delay notice for the Pinewood order", 260, 38),
-        new("Compare the two freight quotes in the sheet", 420, 33),
-        new("Which depots are short on pallet wrap?", 160, 54),
-    ];
+    private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _statsRef = new();
+    private readonly State<int> _chromeRev = new(0);
 
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<int> _requestIndex = new(0);
-    private readonly State<bool> _changeArmed = new(false);
-    private readonly State<bool> _playing = new(true);
+    private readonly PromptCacheEngine _engine = new();
+    private readonly PromptCachePainter _painter = new();
+
+    private bool _configured;
+    private double _speed = 1.0;
+    private bool _userSetSpeed;
+    private double _measuredContentWidth = 694.0;
+    private float _stageHeight = 382f;
+    private float _statsHeight = 68f;
+    private bool _resizeScheduled;
     private IDisposable? _timer;
-    private double _scanProgress;
-    private bool _userControlled;
+    private IDisposable? _resizeTimer;
 
+    // Chrome snapshot so DOM rebuilds only on discrete control changes
+    private bool _lastChromePlaying;
+    private bool _lastChromeFinished;
+    private bool _lastChromeCanStep;
+    private bool _lastChromeArmed;
+
+    // ------------------------------------------------------------------ Public Props (Official + Backwards-Compatible)
+
+    /// <summary>Card title (default "Prompt cache").</summary>
     public string Title { get; set; } = "Prompt cache";
-    public string ModelName { get; set; } = "Nimbus 4 Pro";
+
+    /// <summary>Model name shown in the header when <see cref="Model"/> is not set (default "Nimbus 4 Pro").</summary>
+    public string ModelName { get; set; } = PromptCacheDefaults.ModelName;
+
+    /// <summary>Structured model descriptor (name, custom mark, mark color). Overrides <see cref="ModelName"/>.</summary>
+    public PromptCacheModel? Model { get; set; }
+
+    /// <summary>When true, hides the model mark and name from the header.</summary>
+    public bool HideModel { get; set; }
+
+    /// <summary>The stable prefix segments in prompt order. Null or empty uses the built-in 4-segment story.</summary>
     public IReadOnlyList<PromptCacheSegment>? Segments { get; set; }
+
+    /// <summary>Up to four requests per round. Null or empty uses the built-in 4-question story.</summary>
     public IReadOnlyList<PromptCacheRequest>? Requests { get; set; }
-    public double TtlSeconds { get; set; } = 300;
-    public string ChangeSegmentId { get; set; } = "rules";
+
+    /// <summary>Dollars per million tokens (input / cache write / cache read). Null uses $3.00 / $3.75 / $0.30.</summary>
+    public PromptCachePricing? Pricing { get; set; }
+
+    /// <summary>Simulated seconds the cache lives after its last use (default 300).</summary>
+    public double TtlSeconds { get; set; } = PromptCacheDefaults.Ttl;
+
+    /// <summary>Optional alias for <see cref="TtlSeconds"/> matching official <c>TKCode.Arc.PromptCache.Ttl</c>.</summary>
+    public double? Ttl { get; set; }
+
+    /// <summary>Id of the segment the edit toggle invalidates (default "rules"). Null or unmatched hides the toggle.</summary>
+    public string? ChangeSegmentId { get; set; } = PromptCacheDefaults.ChangeSegmentId;
+
+    /// <summary>Optional initial/controlled armed state for the prefix edit toggle.</summary>
+    public bool IsChangeArmed { get; set; }
+
+    /// <summary>Custom TTFT estimator (seconds from processed and cached tokens). Null uses the built-in model.</summary>
+    public PromptCacheFirstTokenEstimator? FirstTokenEstimator { get; set; }
+
+    /// <summary>Localized or customized copy.</summary>
+    public PromptCacheLabels? Labels { get; set; }
+
+    /// <summary>Localized or customized playback button labels.</summary>
+    public PromptCachePlaybackLabels? PlaybackLabels { get; set; }
+
+    /// <summary>Starts playback automatically on mount in Full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
+
+    /// <summary>Loops into a new round after the cache expires (default true, matching official Arc).</summary>
+    public bool IsLooping { get; set; } = true;
+
+    /// <summary>Story playback speed multiplier (0..4, default 1.0).</summary>
+    public double Speed { get; set; } = 1.0;
+
+    /// <summary>Whether header playback buttons (Play/Pause, Step, Restart) are shown (default true).</summary>
+    public bool AreControlsVisible { get; set; } = true;
+
+    /// <summary>Optional fixed card width in pixels (e.g. 420 for narrow layout). Default responsive up to 744px.</summary>
+    public float? Width { get; set; }
+
+    /// <summary>Optional per-instance motion level override (e.g. <see cref="ArcMotionLevel.Reduced"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Backwards-compatible request completion callback: (requestIndex, state, costDollars).</summary>
     public Action<int, PromptCacheState, double>? OnRequestCompleted { get; set; }
+
+    /// <summary>Rich official request completion callback with the full <see cref="PromptCacheResult"/>.</summary>
+    public Action<PromptCacheResult>? OnRequestResult { get; set; }
+
+    /// <summary>Raised when the cache expires.</summary>
+    public Action? OnExpired { get; set; }
+
+    /// <summary>Raised whenever the armed state of the edit toggle changes (including automatic reset when consumed).</summary>
+    public Action<bool>? OnChangeArmedChanged { get; set; }
+
+    /// <summary>Raised whenever <see cref="IsPlaying"/> changes.</summary>
+    public Action<bool>? OnPlayingChanged { get; set; }
+
+    /// <summary>Raised on mount with this live <see cref="PromptCache"/> instance for imperative playback control.</summary>
+    public Action<PromptCache>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ------------------------------------------------------------------ Live State & Imperative API
+
+    public PromptCacheState CacheState => _engine.CacheState;
+    public IReadOnlyList<PromptCacheResult> Results => _engine.Results;
+    public bool IsPlaying => _engine.IsPlaying;
+    public bool IsStepping => _engine.IsStepping;
+    public bool IsFinished => _engine.IsFinished;
+    public bool CanStep => _engine.CanStep;
+    public bool ChangeArmed => _engine.IsChangeArmed;
+    public double StoryTime => _engine.StoryTime;
+    public double SimulatedTime => _engine.SimulatedTime;
+    public double RingShown => _engine.RingShown;
+    public bool IsLow => _engine.IsLow;
+    public string Caption => _engine.Caption;
+    public int HoveredRow => _engine.HoveredRow;
+    public int HoveredSegment => _engine.HoveredSegment;
+    public PromptCacheWidthMode WidthMode => _painter.LastMode;
+
+    internal PromptCacheEngine Engine => _engine;
+
+    private PromptCacheLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private PromptCachePlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+    private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
+    private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);
+
+    private PromptCacheModel? EffectiveModel
+    {
+        get
+        {
+            if (HideModel) return null;
+            if (Model is not null) return Model;
+            if (string.IsNullOrEmpty(ModelName)) return null;
+            return string.Equals(ModelName, s_defaultModel.Name, StringComparison.Ordinal)
+                ? s_defaultModel
+                : new PromptCacheModel(ModelName, ArcIcons.Sparkles);
+        }
+    }
+
+    public PromptCache()
+    {
+        _engine.RequestCompleted = HandleEngineRequestCompleted;
+        _engine.Expired = HandleEngineExpired;
+        _engine.ChangeArmedChanged = HandleEngineArmedChanged;
+        _engine.PlayingChanged = p => OnPlayingChanged?.Invoke(p);
+        _engine.ChromeChanged = SyncChromeIfNeeded;
+    }
+
     protected override void OnMount()
     {
-        bool play = AutoPlay && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        _playing.Value = play;
-        if (play) ScheduleTick();
+        _speed = ClampSpeed(Speed);
+        if (Width is { } w && w > 0f)
+        {
+            _measuredContentWidth = Math.Max(160.0, w - 50.0);
+        }
+
+        EnsureConfigured();
+        if (IsChangeArmed && !_engine.IsChangeArmed)
+        {
+            _engine.SetChangeArmed(true, notify: false);
+        }
+
+        var mode = PromptCacheMath.ModeForContentWidth(_measuredContentWidth);
+        _stageHeight = _painter.MeasureStageHeight(null, (float)_measuredContentWidth, _engine);
+        _statsHeight = PromptCachePainter.EstimateStatsHeight(mode);
+
+        if (_engine.Rows.Length > 0 && _engine.Segments.Length > 0)
+        {
+            if (!IsTravelEnabled)
+            {
+                // Official Explainer behavior: Reduced/Off motion opens directly on the finished round
+                _engine.JumpToEnd();
+            }
+            else if (AutoPlay)
+            {
+                _engine.Play(notify: false);
+            }
+        }
+
+        SyncChromeSnapshot();
+        OnReady?.Invoke(this);
+        UpdateLoop();
     }
 
     protected override void OnUnmount()
     {
         _timer?.Dispose();
         _timer = null;
+        _resizeTimer?.Dispose();
+        _resizeTimer = null;
+        _resizeScheduled = false;
     }
 
-    private IReadOnlyList<PromptCacheSegment> GetSegments() => Segments is { Count: > 0 } s ? s : DefaultSegments;
-    private IReadOnlyList<PromptCacheRequest> GetRequests() => Requests is { Count: > 0 } r ? r : DefaultRequests;
-
-    private void ScheduleTick()
+    /// <summary>Plays the story from its current time (or restarts if finished).</summary>
+    public void Play()
     {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
+        EnsureConfigured();
+        _engine.Play(notify: true);
+        InvalidateSurfaces();
+        UpdateLoop();
     }
 
-    private void OnTick()
+    /// <summary>Pauses the story clock where it is.</summary>
+    public void Pause()
     {
-        _timer = null;
-        if (!IsMounted || !_playing.Peek()) return;
+        EnsureConfigured();
+        _engine.Pause(notify: true);
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
 
-        _scanProgress += 0.033 * 0.55;
-        if (_scanProgress >= 1.35)
+    /// <summary>Sends the next request and pauses once its numbers finish rolling.</summary>
+    public void StepForward()
+    {
+        EnsureConfigured();
+        _engine.StepForward();
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
+
+    /// <summary>Restarts the round from an empty cache (keeps playing state if paused).</summary>
+    public void Restart()
+    {
+        EnsureConfigured();
+        _engine.Restart(notify: true);
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
+
+    /// <summary>Sets the playback speed multiplier (0..4).</summary>
+    public void SetSpeed(double speed)
+    {
+        _userSetSpeed = true;
+        _speed = ClampSpeed(speed);
+        UpdateLoop();
+    }
+
+    /// <summary>Arms or clears the prefix edit for the next request.</summary>
+    public void SetChangeArmed(bool armed)
+    {
+        EnsureConfigured();
+        _engine.SetChangeArmed(armed, notify: true);
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
+
+    /// <summary>Advances the story clock deterministically by <paramref name="seconds"/> (tests &amp; visual snapshots).</summary>
+    public void AdvanceStory(double seconds)
+    {
+        EnsureConfigured();
+        _engine.Advance(seconds);
+        SyncChromeIfNeeded();
+        InvalidateSurfaces();
+    }
+
+    /// <summary>Jumps directly to the end of the current round.</summary>
+    public void JumpToEnd()
+    {
+        EnsureConfigured();
+        _engine.JumpToEnd();
+        SyncChromeIfNeeded();
+        InvalidateSurfaces();
+    }
+
+    /// <summary>Sets the hovered row and segment programmatically (tests &amp; visual snapshots).</summary>
+    public void SetHoveredSegment(int row, int segment, bool instant = false)
+    {
+        EnsureConfigured();
+        _engine.SetHover(row, segment, instant);
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
+
+    // ------------------------------------------------------------------ Internal Engine & Loop Wiring
+
+    private void EnsureConfigured()
+    {
+        if (_configured)
         {
-            _scanProgress = 0.0;
-            var reqs = GetRequests();
-            int next = (_requestIndex.Peek() + 1) % reqs.Count;
-            _requestIndex.Value = next;
-            var state = ComputeState(next, _changeArmed.Peek());
-            OnRequestCompleted?.Invoke(next, state, ComputeCostDollars(GetSegments(), reqs[next], next, _changeArmed.Peek(), ChangeSegmentId));
+            _engine.SetLooping(IsLooping);
+            _engine.SetMotionLevel(IsTravelEnabled);
+            return;
         }
-
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        ScheduleTick();
-    }
-
-    private static PromptCacheState ComputeState(int reqIdx, bool invalidated)
-    {
-        if (reqIdx == 0) return PromptCacheState.Warm;
-        if (invalidated && reqIdx == 2) return PromptCacheState.Invalidated;
-        return PromptCacheState.Hit;
-    }
-
-    private static double ComputeCostDollars(
-        IReadOnlyList<PromptCacheSegment> segs,
-        PromptCacheRequest req,
-        int reqIdx,
-        bool invalidated,
-        string changeId)
-    {
-        const double inputPerM = 3.00;
-        const double writePerM = 3.75;
-        const double readPerM = 0.30;
-
-        int hitTokens = 0;
-        int writeTokens = 0;
-        bool broken = reqIdx == 0;
-        for (int i = 0; i < segs.Count; i++)
+        _configured = true;
+        if (Width is { } w && w > 0f)
         {
-            if (invalidated && reqIdx == 2 && string.Equals(segs[i].Id, changeId, StringComparison.Ordinal))
+            _measuredContentWidth = Math.Max(160.0, w - 50.0);
+        }
+        var segs = Segments is { Count: > 0 } s ? s : s_defaultSegments;
+        var reqs = Requests is { Count: > 0 } r ? r : s_defaultRequests;
+        var pricing = Pricing ?? PromptCacheDefaults.CreatePricing();
+        var estimator = FirstTokenEstimator ?? PromptCacheMath.DefaultFirstToken;
+        _engine.Configure(
+            segs,
+            reqs,
+            pricing,
+            estimator,
+            Ttl ?? TtlSeconds,
+            ChangeSegmentId,
+            EffectiveLabels,
+            IsTravelEnabled,
+            IsLooping);
+        var mode = PromptCacheMath.ModeForContentWidth(_measuredContentWidth);
+        _stageHeight = _painter.MeasureStageHeight(null, (float)_measuredContentWidth, _engine);
+        _statsHeight = PromptCachePainter.EstimateStatsHeight(mode);
+    }
+
+    private void HandleEngineRequestCompleted(PromptCacheResult result)
+    {
+        OnRequestResult?.Invoke(result);
+        if (OnRequestCompleted is not null)
+        {
+            var legacyState = result.Kind switch
             {
-                broken = true;
-            }
-            if (broken) writeTokens += segs[i].Tokens;
-            else hitTokens += segs[i].Tokens;
+                PromptCacheRequestKind.Hit => PromptCacheState.Hit,
+                PromptCacheRequestKind.Partial => PromptCacheState.Invalidated,
+                _ => result.IsCold ? PromptCacheState.Warm : PromptCacheState.Writing,
+            };
+            OnRequestCompleted.Invoke(result.Index, legacyState, result.Cost);
         }
-        return (hitTokens * readPerM + writeTokens * writePerM + req.Tokens * inputPerM) / 1_000_000.0;
     }
 
-    private void SelectRequest(int idx)
+    private void HandleEngineExpired()
     {
-        _userControlled = true;
-        _playing.Value = false;
-        _timer?.Dispose();
+        OnExpired?.Invoke();
+    }
+
+    private void HandleEngineArmedChanged(bool armed)
+    {
+        OnChangeArmedChanged?.Invoke(armed);
+    }
+
+    private void UpdateLoop()
+    {
+        if (!IsMounted) return;
+        if (_engine.WantsFrames(EffectiveSpeed))
+        {
+            if (_timer is null && Root?.Clock is { } clock)
+            {
+                _timer = clock.Schedule(s_frameStep, OnFrameTick);
+            }
+        }
+        else
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
+    }
+
+    private void OnFrameTick()
+    {
         _timer = null;
-        _requestIndex.Value = idx;
-        _scanProgress = 1.0;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (!IsMounted) return;
+
+        bool keepGoing = _engine.Tick(s_frameStep.TotalSeconds, EffectiveSpeed);
+        InvalidateSurfaces();
+        SyncChromeIfNeeded();
+
+        if (keepGoing && Root?.Clock is { } clock)
+        {
+            _timer = clock.Schedule(s_frameStep, OnFrameTick);
+        }
     }
 
-    private void TogglePlay()
+    private void InvalidateSurfaces()
     {
-        _userControlled = true;
-        bool next = !_playing.Peek();
-        _playing.Value = next;
-        if (next) ScheduleTick();
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_statsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
+
+    private void SyncChromeSnapshot()
+    {
+        _lastChromePlaying = _engine.IsPlaying;
+        _lastChromeFinished = _engine.IsFinished;
+        _lastChromeCanStep = _engine.CanStep;
+        _lastChromeArmed = _engine.IsChangeArmed;
+    }
+
+    private void SyncChromeIfNeeded()
+    {
+        if (!IsMounted) return;
+        bool playing = _engine.IsPlaying;
+        bool finished = _engine.IsFinished;
+        bool canStep = _engine.CanStep;
+        bool armed = _engine.IsChangeArmed;
+        if (playing == _lastChromePlaying
+            && finished == _lastChromeFinished
+            && canStep == _lastChromeCanStep
+            && armed == _lastChromeArmed)
+        {
+            return;
+        }
+        _lastChromePlaying = playing;
+        _lastChromeFinished = finished;
+        _lastChromeCanStep = canStep;
+        _lastChromeArmed = armed;
+        _chromeRev.Update(static v => v + 1);
+    }
+
+    private void ScheduleResizeSync(double contentWidth, float requiredStageHeight, float requiredStatsHeight)
+    {
+        bool widthChanged = Math.Abs(contentWidth - _measuredContentWidth) > 2.0;
+        bool stageChanged = MathF.Abs(requiredStageHeight - _stageHeight) > 1.5f;
+        bool statsChanged = MathF.Abs(requiredStatsHeight - _statsHeight) > 1.5f;
+        if (!widthChanged && !stageChanged && !statsChanged) return;
+
+        _measuredContentWidth = contentWidth;
+        _stageHeight = requiredStageHeight;
+        _statsHeight = requiredStatsHeight;
+
+        if (_resizeScheduled || !IsMounted || Root?.Clock is null) return;
+        _resizeScheduled = true;
+        _resizeTimer?.Dispose();
+        _resizeTimer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(1), () =>
+        {
+            _resizeTimer = null;
+            _resizeScheduled = false;
+            if (IsMounted)
+            {
+                _chromeRev.Update(static v => v + 1);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ Pointer Hover
+
+    private void HandleStagePointerMove(PointerEvent e)
+    {
+        if (_stageRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
+
+        int hitRow = -1;
+        int hitSeg = -1;
+        var boxes = _painter.HitBoxes;
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            if (boxes[i].Bounds.Contains(local))
+            {
+                hitRow = boxes[i].RowIndex;
+                hitSeg = boxes[i].SegmentIndex;
+                break;
+            }
+        }
+        if (hitRow != _engine.HoveredRow || hitSeg != _engine.HoveredSegment)
+        {
+            _engine.SetHover(hitRow, hitSeg);
+            InvalidateSurfaces();
+            UpdateLoop();
+        }
+    }
+
+    private void HandleStagePointerLeave(PointerEvent _)
+    {
+        if (_engine.HoveredRow == -1) return;
+        _engine.SetHover(-1, -1);
+        InvalidateSurfaces();
+        UpdateLoop();
+    }
+
+    private static double ClampSpeed(double value) => double.IsFinite(value) ? Math.Clamp(value, 0.0, 4.0) : 1.0;
+
+    // ------------------------------------------------------------------ Build
 
     protected override Node Build()
     {
-        var segs = GetSegments();
-        var reqs = GetRequests();
-        int reqIdx = Math.Clamp(_requestIndex.Value, 0, reqs.Count - 1);
-        var currentReq = reqs[reqIdx];
-        bool changeArmed = _changeArmed.Value;
-        bool isPlaying = _userControlled ? _playing.Value : (AutoPlay && _playing.Value);
+        _ = _chromeRev.Value;
+        EnsureConfigured();
 
-        var state = ComputeState(reqIdx, changeArmed);
-        int changeIndex = -1;
-        int totalPrefix = 0;
-        for (int i = 0; i < segs.Count; i++)
-        {
-            totalPrefix += segs[i].Tokens;
-            if (string.Equals(segs[i].Id, ChangeSegmentId, StringComparison.Ordinal)) changeIndex = i;
-        }
+        var labels = EffectiveLabels;
+        var playbackLabels = EffectivePlaybackLabels;
+        var model = EffectiveModel;
+        bool hasData = _engine.Rows.Length > 0 && _engine.Segments.Length > 0;
+        double contentW = Width is { } ew && ew > 0f ? Math.Max(160.0, ew - 50.0) : _measuredContentWidth;
+        var mode = PromptCacheMath.ModeForContentWidth(contentW);
+        bool isCompact = mode == PromptCacheWidthMode.Compact;
+        bool isTiny = contentW < 260.0;
 
-        int cachedTokens = 0;
-        if (state == PromptCacheState.Hit)
+        // 1. Header: Title + Model line (left) and 36px circular playback buttons (right)
+        var titleBlock = new UIText(Title)
         {
-            cachedTokens = totalPrefix;
-        }
-        else if (state == PromptCacheState.Invalidated && changeIndex > 0)
-        {
-            for (int i = 0; i < changeIndex; i++) cachedTokens += segs[i].Tokens;
-        }
-
-        double cost = ComputeCostDollars(segs, currentReq, reqIdx, changeArmed, ChangeSegmentId);
-        double uncachedCost = (totalPrefix + currentReq.Tokens) * 3.00 / 1_000_000.0;
-        double savingsPct = uncachedCost > 0 ? Math.Max(0, (1.0 - cost / uncachedCost) * 100.0) : 0;
-        int ttftMs = state == PromptCacheState.Hit ? 310 : state == PromptCacheState.Invalidated ? 1180 : 1420;
-        double ttlLeft = Math.Max(0, TtlSeconds - reqIdx * 42.0);
-
-        string badgeText = state switch
-        {
-            PromptCacheState.Hit => FormattableString.Invariant($"Cache HIT · {savingsPct:0}% saved"),
-            PromptCacheState.Invalidated => "Prefix invalidated",
-            _ => "Cache WRITE (cold)",
+            Class = "text-base font-medium text-foreground truncate",
+            Style = "line-height: 17.6px; letter-spacing: -0.16px;",
         };
-        string badgeClass = state switch
+
+        var modelLineChildren = new NodeList();
+        if (model is not null)
         {
-            PromptCacheState.Hit => "border-success/35 bg-success-subtle text-success",
-            PromptCacheState.Invalidated => "border-warning/40 bg-warning-subtle text-warning",
-            _ => "border-accent/35 bg-accent-subtle text-accent",
+            var markGlyph = ArcSpecialParts.Glyph(model.Mark ?? ArcIcons.Sparkles, "size-3.5 shrink-0");
+            if (model.MarkColor is { } mc)
+            {
+                markGlyph.Style = $"color: {Oklch.ToCssHex(mc)};";
+            }
+            else
+            {
+                markGlyph.Class = "size-3.5 shrink-0 text-series-1";
+            }
+            modelLineChildren.Add(new Div
+            {
+                Class = "inline-flex items-center",
+                Style = "gap: 6px;",
+                Children =
+                [
+                    markGlyph,
+                    new UIText(model.Name) { Class = "text-sm text-secondary", Style = "line-height: 19.6px;" },
+                ],
+            });
+            if (!isCompact)
+            {
+                modelLineChildren.Add(new Div
+                {
+                    Class = "rounded-pill bg-muted shrink-0",
+                    Style = "width: 3px; height: 3px;",
+                });
+            }
+        }
+        modelLineChildren.Add(new UIText(labels.TtlNote(_engine.Ttl))
+        {
+            Class = "text-sm text-secondary",
+            Style = "line-height: 19.6px;",
+        });
+
+        var modelLine = new Div
+        {
+            Class = isCompact ? "flex flex-col items-start" : "flex flex-wrap items-center",
+            Style = isCompact ? "gap: 0px;" : "gap: 8px;",
+            Children = modelLineChildren,
         };
+
+        var headerLeft = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col",
+            Style = "gap: 4px;",
+            Children = [titleBlock, modelLine],
+        };
+
+        var headerChildren = new NodeList { headerLeft };
+        if (AreControlsVisible)
+        {
+            string playAria = _engine.IsPlaying
+                ? playbackLabels.Pause
+                : _engine.IsFinished ? playbackLabels.Replay : playbackLabels.Play;
+            var playBtn = BuildIconButton(
+                _engine.IsPlaying ? ArcIcons.Pause : ArcIcons.Play,
+                playAria,
+                "arc-prompt-cache-play",
+                disabled: !hasData,
+                onClick: () =>
+                {
+                    if (_engine.IsPlaying) Pause();
+                    else Play();
+                });
+
+            var stepBtn = BuildIconButton(
+                PromptCacheIcons.StepForward,
+                playbackLabels.Step,
+                "arc-prompt-cache-step",
+                disabled: !hasData || !_engine.CanStep,
+                onClick: StepForward);
+
+            var restartBtn = BuildIconButton(
+                ArcIcons.RotateCcw,
+                playbackLabels.Restart,
+                "arc-prompt-cache-restart",
+                disabled: !hasData,
+                onClick: Restart);
+
+            headerChildren.Add(new Div
+            {
+                Class = "flex items-center shrink-0",
+                Style = isTiny ? "gap: 8px; margin-top: 12px;" : "gap: 8px;",
+                Children = [playBtn, stepBtn, restartBtn],
+            });
+        }
 
         var header = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2",
-                    Children =
-                    [
-                        ArcSpecialParts.Glyph(ArcIcons.Database, "size-4 text-accent"),
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                        new Span(ModelName) { Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] text-secondary" },
-                    ],
-                },
-                new Span(badgeText)
-                {
-                    Class = ArcSpecialParts.Cn("rounded-pill border px-2.5 py-0.5 text-xs font-semibold tabular-nums", badgeClass),
-                },
-            ],
+            Class = isTiny ? "flex flex-col items-start" : "flex items-start justify-between",
+            Style = isTiny ? "" : "gap: 16px;",
+            Children = headerChildren,
         };
 
-        var surface = new DrawingSurface(ctx =>
-            DrawPrefixBlocks(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens, segs, currentReq.Tokens, state, changeIndex, (float)Math.Clamp(_scanProgress, 0.0, 1.0), (float)(ttlLeft / Math.Max(1.0, TtlSeconds))))
+        // 2. Unified Stage DrawingSurface (Legend + Split Table & Cache Panel + Caption + Flight Overlay + Hover)
+        float stageH = MathF.Max(220f, MathF.Ceiling(_stageHeight));
+        var stageSurface = new DrawingSurface(ctx =>
         {
-            Ref = _surfaceRef,
-            Width = 520f,
-            Height = 108f,
-            Style = "width: 100%; height: 108px;",
-            Class = "block",
-        };
-
-        // Request selector pills
-        var reqList = new Div { Class = "grid grid-cols-1 sm:grid-cols-2 gap-1.5" };
-        for (int i = 0; i < reqs.Count; i++)
-        {
-            int idx = i;
-            bool active = i == reqIdx;
-            var st = ComputeState(i, changeArmed);
-            var btn = new UIButton
+            float reqH = _painter.PaintStage(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                _engine,
+                ArcThemeManager.PeekTokens());
+            if (ctx.ContentBox.Width > 32f)
             {
+                var nextMode = PromptCacheMath.ModeForContentWidth(ctx.ContentBox.Width);
+                ScheduleResizeSync(ctx.ContentBox.Width, reqH, PromptCachePainter.EstimateStatsHeight(nextMode));
+            }
+        })
+        {
+            Ref = _stageRef,
+            Height = stageH,
+            ClipToBounds = false,
+            Style = FormattableString.Invariant($"width: 100%; height: {stageH:0.##}px;"),
+            Class = "block w-full",
+            OnPointerMove = HandleStagePointerMove,
+            OnPointerLeave = HandleStagePointerLeave,
+        };
+        stageSurface.Attributes["data-slot"] = "arc-prompt-cache-stage";
+
+        // 3. Hairline divider
+        var divider = new Div
+        {
+            Class = "w-full bg-border-subtle",
+            Style = "height: 1px;",
+        };
+
+        // 4. Footer: Rolling Statistics DrawingSurface + Edit segment toggle button
+        float statsH = MathF.Max(66f, MathF.Ceiling(_statsHeight));
+        float statsW = isCompact ? (float)contentW : MathF.Min(408f, (float)contentW);
+        var statsSurface = new DrawingSurface(ctx =>
+        {
+            var curMode = PromptCacheMath.ModeForContentWidth(contentW);
+            float reqStatsH = _painter.PaintStats(
+                ctx.DrawingContext,
+                ctx.ContentBox,
+                ctx.TextEngine,
+                _engine,
+                ArcThemeManager.PeekTokens(),
+                curMode);
+            if (MathF.Abs(reqStatsH - _statsHeight) > 1.5f)
+            {
+                ScheduleResizeSync(_measuredContentWidth, _stageHeight, reqStatsH);
+            }
+        })
+        {
+            Ref = _statsRef,
+            Width = statsW,
+            Height = statsH,
+            ClipToBounds = false,
+            Style = isCompact
+                ? FormattableString.Invariant($"width: 100%; height: {statsH:0.##}px;")
+                : FormattableString.Invariant($"width: {statsW:0.##}px; height: {statsH:0.##}px;"),
+            Class = "block shrink-0",
+        };
+        statsSurface.Attributes["data-slot"] = "arc-prompt-cache-stats";
+
+        var footerChildren = new NodeList { statsSurface };
+        bool showToggle = _engine.ChangeIndex >= 0 && _engine.ChangeIndex < _engine.Segments.Length;
+        if (showToggle)
+        {
+            bool armed = _engine.IsChangeArmed;
+            var tokens = ArcThemeManager.PeekTokens();
+            string toggleLabel = labels.ChangeToggle(_engine.Segments[_engine.ChangeIndex].Label);
+            var toggleIcon = ArcSpecialParts.Glyph(ArcIcons.PenLine, "shrink-0 pointer-events-none");
+            toggleIcon.Style = FormattableString.Invariant(
+                $"width: 15px; height: 15px; color: {Oklch.ToCssHex(armed ? tokens.AccentStrong : tokens.TextSecondary)};");
+            string armedStyle = armed
+                ? FormattableString.Invariant(
+                    $"height: 36px; padding: 0 12px; gap: 8px; line-height: 19.6px; background-color: {Oklch.ToCssHex(tokens.AccentSubtle)}; border-color: {Oklch.ToCssHex(tokens.AccentStrong)}; color: {Oklch.ToCssHex(tokens.AccentStrong)};")
+                : "height: 36px; padding: 0 12px; gap: 8px; line-height: 19.6px;";
+            var toggleBtn = new UIButton
+            {
+                AriaLabel = toggleLabel,
                 Class = ArcSpecialParts.Cn(
-                    "flex items-center justify-between gap-2 rounded-control border px-2.5 py-1.5 text-left text-xs cursor-pointer transition-colors",
-                    active ? "border-accent bg-accent-subtle/60 text-foreground" : "border-border-subtle bg-surface-muted/40 text-secondary hover:bg-surface-muted"),
-                OnClick = _ => SelectRequest(idx),
+                    "inline-flex items-center justify-center rounded-control border text-sm font-medium cursor-pointer select-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    armed
+                        ? "hover:bg-surface-muted"
+                        : "bg-surface border-border text-secondary hover:bg-surface-muted",
+                    isCompact ? "w-full" : "shrink-0"),
+                Style = armedStyle,
+                OnClick = _ => SetChangeArmed(!_engine.IsChangeArmed),
                 Children =
                 [
-                    new UIText(FormattableString.Invariant($"#{i + 1} {reqs[i].Prompt}")) { Class = "truncate font-medium" },
-                    new Span(st == PromptCacheState.Hit ? "HIT" : st == PromptCacheState.Invalidated ? "BUST" : "WRITE")
-                    {
-                        Class = ArcSpecialParts.Cn(
-                            "rounded-pill px-1.5 py-0.5 text-[10px] font-semibold shrink-0",
-                            st == PromptCacheState.Hit ? "bg-success-subtle text-success" : st == PromptCacheState.Invalidated ? "bg-warning-subtle text-warning" : "bg-accent-subtle text-accent"),
-                    },
+                    toggleIcon,
+                    new UIText(toggleLabel) { Class = "text-foreground font-medium", Style = "line-height: 19.6px;" },
                 ],
             };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["data-slot"] = "arc-prompt-cache-request";
-            reqList.Children.Add(btn);
+            toggleBtn.Attributes["type"] = "button";
+            toggleBtn.Attributes["aria-pressed"] = armed ? "true" : "false";
+            toggleBtn.Attributes["data-slot"] = "arc-prompt-cache-invalidate";
+            footerChildren.Add(toggleBtn);
         }
 
-        var metrics = new Div
+        bool footerBeside = mode == PromptCacheWidthMode.Wide;
+        var footer = new Div
         {
-            Class = "grid grid-cols-3 gap-2",
-            Children =
-            [
-                MakeMetric("Cached prefix", FormattableString.Invariant($"{cachedTokens:N0} / {totalPrefix:N0}")),
-                MakeMetric("Request cost", FormattableString.Invariant($"${cost:0.0000}")),
-                MakeMetric("TTFT", FormattableString.Invariant($"{ttftMs} ms")),
-            ],
+            Class = footerBeside
+                ? "flex flex-wrap items-end justify-between"
+                : "flex flex-col items-start",
+            Style = footerBeside ? "gap: 16px 24px;" : "gap: 16px;",
+            Children = footerChildren,
         };
-
-        var invalidateBtn = new UIButton
-        {
-            Class = ArcSpecialParts.Cn(
-                "inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors",
-                changeArmed ? "border-warning bg-warning-subtle text-warning" : "border-border bg-surface-raised text-secondary hover:text-foreground"),
-            OnClick = _ => { _changeArmed.Value = !_changeArmed.Peek(); },
-            Children =
-            [
-                ArcSpecialParts.Glyph(ArcIcons.TriangleAlert, "size-3.5"),
-                new UIText(changeArmed ? "Prefix edit armed (turn #3)" : "Simulate prefix edit"),
-            ],
-        };
-        invalidateBtn.Attributes["type"] = "button";
-        invalidateBtn.Attributes["data-slot"] = "arc-prompt-cache-invalidate";
-
-        var playBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => TogglePlay(),
-            Children = [ArcSpecialParts.Glyph(isPlaying ? ArcIcons.Pause : ArcIcons.Play, "size-3.5"), new UIText(isPlaying ? "Pause" : "Play")],
-        };
-        playBtn.Attributes["type"] = "button";
-        playBtn.Attributes["data-slot"] = "arc-prompt-cache-play";
 
         var root = new Div
         {
+            Style = Width is { } fixedW && fixedW > 0f
+                ? FormattableString.Invariant($"width: {fixedW:0.##}px; padding: 24px; gap: 20px;")
+                : "width: 100%; max-width: 744px; padding: 24px; gap: 20px;",
             Children =
             [
                 header,
-                new Div
-                {
-                    Class = "rounded-panel border border-border-subtle bg-surface-muted/35 p-3",
-                    Children = [surface],
-                },
-                reqList,
-                metrics,
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3",
-                    Children =
-                    [
-                        invalidateBtn,
-                        playBtn,
-                    ],
-                },
+                stageSurface,
+                divider,
+                footer,
             ],
         };
+        root.Attributes["aria-label"] = labels.CardName(Title);
 
         return ArcSpecialParts.Style(
             root,
             "arc-prompt-cache",
-            "flex flex-col gap-4 rounded-surface border border-border bg-surface p-5 shadow-resting",
+            "flex flex-col rounded-surface border border-border bg-surface",
             Class,
             Rest);
     }
 
-    private static Div MakeMetric(string label, string val)
-        => new()
-        {
-            Class = "flex flex-col rounded-control border border-border-subtle bg-surface-muted/50 px-3 py-2",
-            Children =
-            [
-                new UIText(label) { Class = "text-[11px] text-muted" },
-                new UIText(val) { Class = "text-xs font-semibold tabular-nums text-foreground" },
-            ],
-        };
-
-    private static void DrawPrefixBlocks(
-        DrawingContext dc,
-        Rect bounds,
-        ArcDesignTokens tokens,
-        IReadOnlyList<PromptCacheSegment> segs,
-        int queryTokens,
-        PromptCacheState state,
-        int changeIndex,
-        float scan,
-        float ttlFraction)
+    private static UIButton BuildIconButton(
+        SvgDocument icon,
+        string ariaLabel,
+        string slot,
+        bool disabled,
+        Action onClick)
     {
-        float w = bounds.Width;
-        float barY = 16f;
-        float barH = 44f;
-        float gap = 5f;
-        int totalBlocks = segs.Count + 1;
-        float usableW = MathF.Max(60f, w - gap * (totalBlocks - 1));
-
-        // Give readable minimum widths using sqrt weights so huge KB segment doesn't crush smaller segments
-        double weightSum = Math.Sqrt(Math.Max(100, queryTokens));
-        var weights = new double[segs.Count];
-        for (int i = 0; i < segs.Count; i++)
+        var glyph = ArcSpecialParts.Glyph(icon, "size-4 shrink-0 pointer-events-none");
+        var btn = new UIButton
         {
-            weights[i] = Math.Sqrt(Math.Max(200, segs[i].Tokens));
-            weightSum += weights[i];
-        }
-
-        float x = 0f;
-        float scanX = scan * w;
-        for (int i = 0; i < segs.Count; i++)
-        {
-            float bw = (float)(usableW * (weights[i] / weightSum));
-            bool isHit = state == PromptCacheState.Hit || (state == PromptCacheState.Invalidated && changeIndex >= 0 && i < changeIndex);
-            bool isBroken = state == PromptCacheState.Invalidated && changeIndex >= 0 && i >= changeIndex;
-            Color col = isHit ? tokens.Success : isBroken ? tokens.Warning : tokens.Accent;
-            float fillRatio = Math.Clamp((scanX - x) / MathF.Max(1f, bw), 0f, 1f);
-
-            var rect = new Rect(x, barY, bw, barH);
-            dc.FillRoundRect(new RoundRect(rect, 9f), ArcSpecialParts.WithAlpha(col, 0.14f));
-            if (fillRatio > 0.01f)
-            {
-                var fillRect = new Rect(x, barY, bw * fillRatio, barH);
-                dc.FillRoundRect(new RoundRect(fillRect, 9f), ArcSpecialParts.WithAlpha(col, 0.34f));
-            }
-            dc.StrokeRoundRect(new RoundRect(rect, 9f), col, new Stroke(1.6f));
-            x += bw + gap;
-        }
-
-        // Trailing user query block
-        float qw = MathF.Max(18f, w - x);
-        var qRect = new Rect(x, barY, qw, barH);
-        dc.FillRoundRect(new RoundRect(qRect, 9f), ArcSpecialParts.WithAlpha(tokens.Series2, 0.2f));
-        dc.StrokeRoundRect(new RoundRect(qRect, 9f), tokens.Series2, new Stroke(1.6f));
-
-        // Scan cursor beam
-        if (scan > 0.02f && scan < 0.98f)
-        {
-            dc.DrawLine(new Point(scanX, barY - 6f), new Point(scanX, barY + barH + 6f), tokens.Foreground, new Stroke(2f, StrokeCap.Round));
-        }
-
-        // TTL countdown track below
-        float ttlY = barY + barH + 22f;
-        var ttlBg = new Rect(0f, ttlY, w, 7f);
-        dc.FillRoundRect(new RoundRect(ttlBg, 3.5f), tokens.ControlTrack);
-        float ttlW = w * Math.Clamp(ttlFraction, 0.05f, 1f);
-        dc.FillRoundRect(new RoundRect(new Rect(0f, ttlY, ttlW, 7f), 3.5f), state == PromptCacheState.Invalidated ? tokens.Warning : tokens.Success);
+            AriaLabel = ariaLabel,
+            Disabled = disabled,
+            Class = ArcSpecialParts.Cn(
+                "inline-flex items-center justify-center rounded-pill border border-border bg-surface text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                disabled ? "opacity-40 cursor-default" : "hover:bg-surface-muted cursor-pointer"),
+            Style = "width: 36px; height: 36px; padding: 0;",
+            OnClick = _ => { if (!disabled) onClick(); },
+            Children = [glyph],
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["title"] = ariaLabel;
+        btn.Attributes["data-slot"] = slot;
+        return btn;
     }
 }
