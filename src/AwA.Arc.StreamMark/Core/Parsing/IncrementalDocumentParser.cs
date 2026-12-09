@@ -308,10 +308,11 @@ internal sealed class IncrementalDocumentParser
     private void TryAdvanceFrozenPrefix(RemendOptions options, LineSpan? trailingPartial)
     {
         var children = _blockParser.Document.Children;
+        var consumed = 0;
 
-        while (children.Count >= 2)
+        while (children.Count - consumed >= 2)
         {
-            var first = children[0];
+            var first = children[consumed];
             if (first.IsOpen)
             {
                 break;
@@ -325,14 +326,19 @@ internal sealed class IncrementalDocumentParser
                 {
                     _unresolvedFootnoteDefs[fn.StartOffset] = fn;
                 }
-                var nextBoundary = children[1].StartOffset;
-                children.RemoveAt(0);
+                var nextBoundary = children[consumed + 1].StartOffset;
+                consumed++;
                 _frozenEnd = Math.Max(_frozenEnd, nextBoundary);
                 continue;
             }
             // 若是 HTML 块，必须确认它所属的 HtmlGroup 已全部闭合（不含未闭合的 <div> 等容器标签）
             if (first is HtmlBlockNode)
             {
+                if (consumed > 0)
+                {
+                    children.RemoveRange(0, consumed);
+                    consumed = 0;
+                }
                 var stitchCount = CountClosedHtmlGroupPrefix(children);
                 if (stitchCount <= 0 || stitchCount >= children.Count)
                 {
@@ -349,15 +355,15 @@ internal sealed class IncrementalDocumentParser
                 continue;
             }
             // 如果定义列表后面紧跟一个可能即将成为下一术语的段落，暂不冻结定义列表（等待确认是否续接 ": "）
-            if (first is DefinitionListNode && children[1] is ParagraphNode && _profile.EnableDefinitionLists)
+            if (first is DefinitionListNode && children[consumed + 1] is ParagraphNode && _profile.EnableDefinitionLists)
             {
                 break;
             }
 
-            // 此时 first 已闭合且后面至少有一个已开始的新完整块（children[1]），安全冻结！
+            // 此时 first 已闭合且后面至少有一个已开始的新完整块（children[consumed + 1]），安全冻结！
             var frozenStartBefore = _frozen.Count;
             var block = _materializer.MaterializeNode(first, _source, _source.Length, _references, _blockParser, SettledOptions, isStreaming: false, activeTailLeaf: null, affectedTopKeys: _affectedTopKeys, topKey: first.StartOffset);
-            var boundary = children[1].StartOffset;
+            var boundary = children[consumed + 1].StartOffset;
             if (block is not null)
             {
                 // 如果这个块内有未解析的 '[' 引用候选，在 _unresolvedFrozen 中保留其节点句柄供 Finish 定向刷新
@@ -367,8 +373,13 @@ internal sealed class IncrementalDocumentParser
                 }
                 _frozen.Add(block);
             }
-            children.RemoveAt(0);
+            consumed++;
             _frozenEnd = Math.Max(_frozenEnd, boundary);
+        }
+
+        if (consumed > 0)
+        {
+            children.RemoveRange(0, consumed);
         }
 
         // 若只剩 1 个已闭合顶层块，且当前末尾半行已明确开启一个不会回头改变该块的新块，也可安全提前冻结

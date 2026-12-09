@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 
 namespace AwA.Arc;
@@ -26,6 +27,7 @@ internal static class CodeSyntaxSpans
 {
     // Arc's punctuation class: [{}[\]();,.<>:=+*/!?|&-]
     private const string PunctuationCharacters = "{}[]();,.<>:=+*/!?|&-";
+    private static readonly SearchValues<char> s_punctuation = SearchValues.Create(PunctuationCharacters);
 
     private static readonly FrozenDictionary<string, CodeBlockLanguageFamily> s_families = BuildFamilies();
 
@@ -116,11 +118,20 @@ internal static class CodeSyntaxSpans
             Add(output, start, end - start, kind);
             return;
         }
+        var span = code.AsSpan(start, end - start);
         var runStart = start;
-        for (var p = start; p < end; p++)
+        var p = start;
+        while (p < end)
         {
-            if (!IsPunctuation(code, p))
+            var rel = code.AsSpan(p, end - p).IndexOfAny(s_punctuation);
+            if (rel < 0)
             {
+                break;
+            }
+            p += rel;
+            if (code[p] == '-' && p > 0 && p + 1 < code.Length && char.IsLetterOrDigit(code[p - 1]) && char.IsLetterOrDigit(code[p + 1]))
+            {
+                p++;
                 continue;
             }
             if (p > runStart && kind != CodeBlockSyntaxKind.None)
@@ -128,7 +139,8 @@ internal static class CodeSyntaxSpans
                 Add(output, runStart, p - runStart, kind);
             }
             Add(output, p, 1, CodeBlockSyntaxKind.Punctuation);
-            runStart = p + 1;
+            p++;
+            runStart = p;
         }
         if (end > runStart && kind != CodeBlockSyntaxKind.None)
         {

@@ -174,8 +174,9 @@ internal sealed class SourceBuffer
         {
             return;
         }
-        // 若上一条是未结束半行，从该行起点继续扫描，避免拆断
+        // 若上一条是未结束半行，保留该行起点，但从 indexedPos 开始扫描换行符（[lineStart, indexedPos) 已确认无 \n），避免长行流式 O(L²)
         var lineStart = indexedPos;
+        var searchFrom = indexedPos;
         if (lines.Count > 0 && !lines[^1].IsComplete)
         {
             lineStart = lines[^1].Start;
@@ -184,7 +185,7 @@ internal sealed class SourceBuffer
         var pos = lineStart;
         while (pos < limit)
         {
-            var nl = IndexOfNewline(pos, limit);
+            var nl = IndexOfNewline(searchFrom, limit);
             if (nl < 0)
             {
                 // 末尾半行（尚未收到 \n）：注意若以单个 \r 结尾，先保留原长待下一字符确认是否为 \r\n
@@ -202,6 +203,7 @@ internal sealed class SourceBuffer
             }
             lines.Add(new LineSpan(pos, contentEnd - pos, nlLen));
             pos = nl + 1;
+            searchFrom = pos;
         }
         indexedPos = limit;
     }

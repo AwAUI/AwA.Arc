@@ -50,6 +50,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     {
         _editor = editor;
         _visibleKey = HoverVisibleKey.BindTo(editor.ContextKeyService);
+        _editor.MouseDown += OnMouseDown;
         _editor.MouseMove += OnMouseMove;
         _editor.MouseLeave += OnMouseLeave;
         _editor.DidScrollChange += OnScroll;
@@ -145,6 +146,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         }
     }
 
+    private void OnMouseDown(CodeEditorMouseEvent _) => Hide();
     private void OnMouseLeave(PointerEvent _) => Hide();
     private void OnScroll(AwA.Arc.Editor.ViewModel.ScrollChangedEvent _) => Hide();
     private void OnContentChanged(AwA.Arc.Editor.Model.ModelContentChangedEvent _) => Hide();
@@ -195,6 +197,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _editor.MouseDown -= OnMouseDown;
         _editor.MouseMove -= OnMouseMove;
         _editor.MouseLeave -= OnMouseLeave;
         _editor.DidScrollChange -= OnScroll;

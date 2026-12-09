@@ -15,6 +15,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace AwA.Arc.Editor.Standalone.Monarch;
@@ -51,8 +52,12 @@ internal static class MonarchCompile
     /// set. Also replaces <c>@\w+</c> sequences with the content of the specified attribute; <c>@@</c> stands for a
     /// literal <c>@</c>. With <paramref name="handleSn"/>, a pattern with <c>$Sn</c> becomes a function of the state.
     /// </summary>
-    internal static (Regex? Regex, Func<string, Regex>? Dynamic) CompileRegExp(CompiledLexer lexer, string str, bool handleSn)
+    internal static (Regex? Regex, Func<string, Regex>? Dynamic) CompileRegExp(CompiledLexer lexer, string str, bool handleSn) =>
+        CompileRegExp(lexer, str, handleSn, out _);
+
+    internal static (Regex? Regex, Func<string, Regex>? Dynamic) CompileRegExp(CompiledLexer lexer, string str, bool handleSn, out string? expandedStaticPattern)
     {
+        expandedStaticPattern = null;
         // @@ must be interpreted as a literal @, so we replace all occurences of @@ with a placeholder character
         str = str.Replace("@@", "\x01", StringComparison.Ordinal);
 
@@ -124,6 +129,7 @@ internal static class MonarchCompile
             });
         }
 
+        expandedStaticPattern = str;
         return (CreateRegex(lexer, str, cache: true), null);
     }
 
@@ -135,6 +141,10 @@ internal static class MonarchCompile
         }
 
         var options = RegexOptions.ECMAScript | RegexOptions.CultureInvariant;
+        if (RuntimeFeature.IsDynamicCodeCompiled)
+        {
+            options |= RegexOptions.Compiled;
+        }
         if (lexer.IgnoreCase)
         {
             options |= RegexOptions.IgnoreCase;
@@ -390,41 +400,39 @@ internal static class MonarchCompile
         var suffix = tokenTemplate[afterMarker..] + lexer.TokenPostfix;
         var ignoreCase = lexer.IgnoreCase;
         var comparer = ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var cache = new Dictionary<string, string>(comparer);
-        var gate = new SyncLock();
+        var cache = new ConcurrentDictionary<string, string>(comparer);
+        var cacheCount = 0;
+        var emptyResolved = MonarchCommon.Sanitize(prefix + suffix);
 
         return matched =>
         {
             if (matched.IsEmpty)
             {
-                return MonarchCommon.Sanitize(prefix + suffix);
+                return emptyResolved;
             }
 
-            lock (gate)
-            {
 #if NET9_0_OR_GREATER
-                if (cache.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(matched, out var cached))
-                {
-                    return cached;
-                }
-#else
-                var keyLookup = matched.ToString();
-                if (cache.TryGetValue(keyLookup, out var cached))
-                {
-                    return cached;
-                }
-#endif
-                var key = matched.ToString();
-                var middle = ignoreCase ? key.ToLowerInvariant() : key;
-                var resolved = MonarchCommon.Sanitize(prefix + middle + suffix);
-                // Keep bounded for arbitrary identifiers if ever used outside keyword guards.
-                if (cache.Count < 1024)
-                {
-                    cache[key] = resolved;
-                }
-
-                return resolved;
+            if (cache.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(matched, out var cached))
+            {
+                return cached;
             }
+#else
+            var keyLookup = matched.ToString();
+            if (cache.TryGetValue(keyLookup, out var cached))
+            {
+                return cached;
+            }
+#endif
+            var key = matched.ToString();
+            var middle = ignoreCase ? key.ToLowerInvariant() : key;
+            var resolved = MonarchCommon.Sanitize(prefix + middle + suffix);
+            // Keep bounded for arbitrary identifiers if ever used outside keyword guards.
+            if (Volatile.Read(ref cacheCount) < 1024 && cache.TryAdd(key, resolved))
+            {
+                Interlocked.Increment(ref cacheCount);
+            }
+
+            return resolved;
         };
     }
 
@@ -612,15 +620,441 @@ internal static class MonarchCompile
         rule.MatchOnlyAtLineStart = sregex.Length > 0 && sregex[0] == '^';
         rule.Name = rule.Name + ": " + sregex;
         var body = rule.MatchOnlyAtLineStart ? sregex[1..] : sregex;
-        var (regex, dynamic) = CompileRegExp(lexer, "^(?:" + body + ")", true);
+        var (regex, dynamic) = CompileRegExp(lexer, "^(?:" + body + ")", true, out var expanded);
         rule.SetSearchRegexFactory(() => CompileRegExp(lexer, body, true));
         if (regex is not null)
         {
             rule.SetRegex(regex);
+            if (expanded is not null && TryComputeFirstAsciiMask(expanded, lexer.IgnoreCase, out var lo, out var hi))
+            {
+                rule.FirstAsciiLow = lo;
+                rule.FirstAsciiHigh = hi;
+            }
         }
         else
         {
             rule.SetDynamicRegex(dynamic!);
+        }
+    }
+
+    private static StateRuleDispatch BuildStateDispatch(IReadOnlyList<CompiledRule> rules)
+    {
+        if (rules.Count <= 64)
+        {
+            var masks = new ulong[128];
+            for (var r = 0; r < rules.Count; r++)
+            {
+                var bit = 1UL << r;
+                var lo = rules[r].FirstAsciiLow;
+                var hi = rules[r].FirstAsciiHigh;
+                for (var c = 0; c < 64; c++)
+                {
+                    if ((lo & (1UL << c)) != 0) masks[c] |= bit;
+                    if ((hi & (1UL << c)) != 0) masks[64 + c] |= bit;
+                }
+            }
+            return new StateRuleDispatch { AsciiMasks = masks };
+        }
+
+        var indices = new int[128][];
+        var scratch = new List<int>(rules.Count);
+        for (var ch = 0; ch < 128; ch++)
+        {
+            scratch.Clear();
+            var isHigh = ch >= 64;
+            var charBit = 1UL << (ch & 63);
+            for (var r = 0; r < rules.Count; r++)
+            {
+                var ruleMask = isHigh ? rules[r].FirstAsciiHigh : rules[r].FirstAsciiLow;
+                if ((ruleMask & charBit) != 0)
+                {
+                    scratch.Add(r);
+                }
+            }
+            indices[ch] = scratch.ToArray();
+        }
+        return new StateRuleDispatch { AsciiIndices = indices };
+    }
+
+    /// <summary>
+    /// Conservative static analyzer computing the set of ASCII characters (0..127) that may start a match of an
+    /// expanded Monarch regex pattern <c>^(?:...)</c>. Returns false on any complex/nullable pattern so callers fall
+    /// back to matching all ASCII characters (zero false negatives).
+    /// </summary>
+    private static bool TryComputeFirstAsciiMask(string pattern, bool ignoreCase, out ulong lo, out ulong hi)
+    {
+        lo = ulong.MaxValue;
+        hi = ulong.MaxValue;
+        var span = pattern.AsSpan();
+        var pos = 0;
+        if (!ParseAlt(span, ref pos, ignoreCase, out var rLo, out var rHi, out var nullable) || pos != span.Length || nullable)
+        {
+            return false;
+        }
+        lo = rLo;
+        hi = rHi;
+        return true;
+
+        static void SetChar(ref ulong mLo, ref ulong mHi, int ch, bool ic)
+        {
+            if ((uint)ch >= 128u) return;
+            if (ch < 64) mLo |= 1UL << ch;
+            else mHi |= 1UL << (ch - 64);
+            if (ic)
+            {
+                if (ch is >= 'A' and <= 'Z')
+                {
+                    var l = ch + 32;
+                    mHi |= 1UL << (l - 64);
+                }
+                else if (ch is >= 'a' and <= 'z')
+                {
+                    var u = ch - 32;
+                    mHi |= 1UL << (u - 64);
+                }
+            }
+        }
+
+        static void SetRange(ref ulong mLo, ref ulong mHi, int from, int to, bool ic)
+        {
+            var clampedEnd = Math.Min(to, 127);
+            for (var c = Math.Max(0, from); c <= clampedEnd; c++)
+            {
+                SetChar(ref mLo, ref mHi, c, ic);
+            }
+        }
+
+        static void SetEscapeClass(ref ulong mLo, ref ulong mHi, char esc)
+        {
+            // ECMAScript ASCII classes
+            const ulong digitsLo = 0x03FF_0000_0000_0000UL; // '0'..'9' (48..57)
+            const ulong wordHi = 0x07FF_FFFE_87FF_FFFEUL;   // 'A'..'Z' (65..90), '_' (95), 'a'..'z' (97..122)
+            const ulong spaceLo = (1UL << '\t') | (1UL << '\n') | (1UL << '\v') | (1UL << '\f') | (1UL << '\r') | (1UL << ' ');
+            switch (esc)
+            {
+                case 'd': mLo |= digitsLo; break;
+                case 'D': mLo |= ~digitsLo; mHi |= ulong.MaxValue; break;
+                case 'w': mLo |= digitsLo; mHi |= wordHi; break;
+                case 'W': mLo |= ~digitsLo; mHi |= ~wordHi; break;
+                case 's': mLo |= spaceLo; break;
+                case 'S': mLo |= ~spaceLo; mHi |= ulong.MaxValue; break;
+            }
+        }
+
+        static bool TryReadEscapeChar(ReadOnlySpan<char> s, ref int p, out int ch, out char classEsc)
+        {
+            ch = -1;
+            classEsc = '\0';
+            if (p >= s.Length) return false;
+            var e = s[p++];
+            switch (e)
+            {
+                case 'd': case 'D': case 'w': case 'W': case 's': case 'S':
+                    classEsc = e;
+                    return true;
+                case 't': ch = '\t'; return true;
+                case 'n': ch = '\n'; return true;
+                case 'r': ch = '\r'; return true;
+                case 'f': ch = '\f'; return true;
+                case 'v': ch = '\v'; return true;
+                case '0': ch = '\0'; return true;
+                case 'x':
+                    if (p + 2 <= s.Length && int.TryParse(s.Slice(p, 2), System.Globalization.NumberStyles.HexNumber, null, out var hx))
+                    {
+                        p += 2;
+                        ch = hx;
+                        return true;
+                    }
+                    return false;
+                case 'u':
+                    if (p < s.Length && s[p] == '{')
+                    {
+                        var endBrace = s[(p + 1)..].IndexOf('}');
+                        if (endBrace > 0 && int.TryParse(s.Slice(p + 1, endBrace), System.Globalization.NumberStyles.HexNumber, null, out var uc))
+                        {
+                            p += endBrace + 2;
+                            ch = uc;
+                            return true;
+                        }
+                        return false;
+                    }
+                    if (p + 4 <= s.Length && int.TryParse(s.Slice(p, 4), System.Globalization.NumberStyles.HexNumber, null, out var hu))
+                    {
+                        p += 4;
+                        ch = hu;
+                        return true;
+                    }
+                    return false;
+                case 'p': case 'P': case 'k': case 'c':
+                case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+                    return false;
+                default:
+                    ch = e;
+                    return true;
+            }
+        }
+
+        static bool ParseCharClass(ReadOnlySpan<char> s, ref int p, bool ic, out ulong mLo, out ulong mHi)
+        {
+            mLo = 0;
+            mHi = 0;
+            if (p >= s.Length) return false;
+            var negated = false;
+            if (s[p] == '^')
+            {
+                negated = true;
+                p++;
+            }
+
+            var first = true;
+            while (p < s.Length)
+            {
+                if (s[p] == ']' && !first)
+                {
+                    p++;
+                    if (negated)
+                    {
+                        mLo = ~mLo;
+                        mHi = ~mHi;
+                    }
+                    return true;
+                }
+                first = false;
+
+                int startCh;
+                if (s[p] == '\\')
+                {
+                    p++;
+                    if (!TryReadEscapeChar(s, ref p, out startCh, out var classEsc)) return false;
+                    if (classEsc != '\0')
+                    {
+                        SetEscapeClass(ref mLo, ref mHi, classEsc);
+                        continue;
+                    }
+                }
+                else
+                {
+                    startCh = s[p++];
+                }
+
+                if (ic && startCh >= 128) return false;
+
+                if (p + 1 < s.Length && s[p] == '-' && s[p + 1] != ']')
+                {
+                    p++; // consume '-'
+                    int endCh;
+                    if (s[p] == '\\')
+                    {
+                        p++;
+                        if (!TryReadEscapeChar(s, ref p, out endCh, out var endClassEsc) || endClassEsc != '\0') return false;
+                    }
+                    else
+                    {
+                        endCh = s[p++];
+                    }
+                    if (ic && endCh >= 128) return false;
+                    if (endCh < startCh) return false;
+                    SetRange(ref mLo, ref mHi, startCh, endCh, ic);
+                }
+                else
+                {
+                    SetChar(ref mLo, ref mHi, startCh, ic);
+                }
+            }
+            return false;
+        }
+
+        static bool TrySkipQuantifier(ReadOnlySpan<char> s, ref int p, out bool canBeZero)
+        {
+            canBeZero = false;
+            if (p >= s.Length) return true;
+            switch (s[p])
+            {
+                case '*':
+                    canBeZero = true;
+                    p++;
+                    if (p < s.Length && s[p] == '?') p++;
+                    return true;
+                case '?':
+                    canBeZero = true;
+                    p++;
+                    if (p < s.Length && s[p] == '?') p++;
+                    return true;
+                case '+':
+                    p++;
+                    if (p < s.Length && s[p] == '?') p++;
+                    return true;
+                case '{':
+                    var close = s[(p + 1)..].IndexOf('}');
+                    if (close <= 0) return true; // literal '{'
+                    var body = s.Slice(p + 1, close);
+                    var comma = body.IndexOf(',');
+                    var minSpan = comma >= 0 ? body[..comma] : body;
+                    if (int.TryParse(minSpan, out var minCount))
+                    {
+                        canBeZero = minCount == 0;
+                        p += close + 2;
+                        if (p < s.Length && s[p] == '?') p++;
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        static bool SkipBalancedGroup(ReadOnlySpan<char> s, ref int p)
+        {
+            var depth = 1;
+            var inClass = false;
+            while (p < s.Length && depth > 0)
+            {
+                var c = s[p++];
+                if (c == '\\')
+                {
+                    if (p < s.Length) p++;
+                    continue;
+                }
+                if (inClass)
+                {
+                    if (c == ']') inClass = false;
+                    continue;
+                }
+                if (c == '[') inClass = true;
+                else if (c == '(') depth++;
+                else if (c == ')') depth--;
+            }
+            return depth == 0;
+        }
+
+        static bool ParseAlt(ReadOnlySpan<char> s, ref int p, bool ic, out ulong mLo, out ulong mHi, out bool nullable)
+        {
+            mLo = 0;
+            mHi = 0;
+            nullable = false;
+            while (true)
+            {
+                if (!ParseSeq(s, ref p, ic, out var sLo, out var sHi, out var sNull)) return false;
+                mLo |= sLo;
+                mHi |= sHi;
+                nullable |= sNull;
+                if (p < s.Length && s[p] == '|')
+                {
+                    p++;
+                    continue;
+                }
+                return true;
+            }
+        }
+
+        static bool ParseSeq(ReadOnlySpan<char> s, ref int p, bool ic, out ulong mLo, out ulong mHi, out bool nullable)
+        {
+            mLo = 0;
+            mHi = 0;
+            nullable = true;
+            while (p < s.Length && s[p] != '|' && s[p] != ')')
+            {
+                if (!nullable)
+                {
+                    // Already found a mandatory leading atom; skip the rest of this branch quickly.
+                    var c = s[p++];
+                    if (c == '\\') { if (p < s.Length) p++; }
+                    else if (c == '[')
+                    {
+                        var first = true;
+                        while (p < s.Length)
+                        {
+                            var cc = s[p++];
+                            if (cc == '\\') { if (p < s.Length) p++; }
+                            else if (cc == ']' && !first) break;
+                            first = false;
+                        }
+                    }
+                    else if (c == '(')
+                    {
+                        if (!SkipBalancedGroup(s, ref p)) return false;
+                    }
+                    continue;
+                }
+
+                ulong aLo = 0, aHi = 0;
+                bool aNull = false;
+                var ch = s[p++];
+                switch (ch)
+                {
+                    case '^':
+                    case '$':
+                        aNull = true;
+                        break;
+                    case '.':
+                        aLo = ~((1UL << '\n') | (1UL << '\r'));
+                        aHi = ulong.MaxValue;
+                        break;
+                    case '[':
+                        if (!ParseCharClass(s, ref p, ic, out aLo, out aHi)) return false;
+                        break;
+                    case '\\':
+                        if (p >= s.Length) return false;
+                        if (s[p] is 'b' or 'B')
+                        {
+                            p++;
+                            aNull = true;
+                        }
+                        else
+                        {
+                            if (!TryReadEscapeChar(s, ref p, out var escCh, out var classEsc)) return false;
+                            if (classEsc != '\0') SetEscapeClass(ref aLo, ref aHi, classEsc);
+                            else
+                            {
+                                if (ic && escCh >= 128) return false;
+                                SetChar(ref aLo, ref aHi, escCh, ic);
+                            }
+                        }
+                        break;
+                    case '(':
+                        if (p < s.Length && s[p] == '?')
+                        {
+                            if (p + 1 >= s.Length) return false;
+                            var next = s[p + 1];
+                            if (next == ':')
+                            {
+                                p += 2;
+                                if (!ParseAlt(s, ref p, ic, out aLo, out aHi, out aNull)) return false;
+                                if (p >= s.Length || s[p] != ')') return false;
+                                p++;
+                            }
+                            else if (next is '=' or '!')
+                            {
+                                p += 2;
+                                if (!SkipBalancedGroup(s, ref p)) return false;
+                                aNull = true;
+                            }
+                            else
+                            {
+                                return false;
+                            }
+                        }
+                        else
+                        {
+                            if (!ParseAlt(s, ref p, ic, out aLo, out aHi, out aNull)) return false;
+                            if (p >= s.Length || s[p] != ')') return false;
+                            p++;
+                        }
+                        break;
+                    default:
+                        if (ic && ch >= 128) return false;
+                        SetChar(ref aLo, ref aHi, ch, ic);
+                        break;
+                }
+
+                if (!TrySkipQuantifier(s, ref p, out var canBeZero)) return false;
+                mLo |= aLo;
+                mHi |= aHi;
+                if (!aNull && !canBeZero)
+                {
+                    nullable = false;
+                }
+            }
+            return true;
         }
     }
 
@@ -733,6 +1167,7 @@ internal static class MonarchCompile
             var newrules = new List<CompiledRule>();
             AddRules("tokenizer." + key, newrules, rules);
             lexer.Tokenizer[key] = newrules;
+            lexer.StateDispatches[key] = BuildStateDispatch(newrules);
         }
 
         // Set simple brackets
@@ -745,6 +1180,7 @@ internal static class MonarchCompile
         ];
 
         var brackets = new List<CompiledBracket>();
+        var asciiBrackets = new (string SanitizedToken, string RawToken, MonarchBracket Kind)?[128];
         foreach (var desc in jsonBrackets)
         {
             if (desc.Open == desc.Close)
@@ -753,13 +1189,35 @@ internal static class MonarchCompile
                     "\n hint: use the 'bracket' attribute if matching on equal brackets is required.");
             }
 
-            brackets.Add(new CompiledBracket(
-                desc.Token + lexer.TokenPostfix,
-                MonarchCommon.FixCase(lexer, desc.Open),
-                MonarchCommon.FixCase(lexer, desc.Close)));
+            var rawToken = desc.Token + lexer.TokenPostfix;
+            var sanitizedToken = MonarchCommon.Sanitize(rawToken);
+            var open = MonarchCommon.FixCase(lexer, desc.Open);
+            var close = MonarchCommon.FixCase(lexer, desc.Close);
+            brackets.Add(new CompiledBracket(rawToken, open, close, sanitizedToken));
+
+            if (open.Length == 1 && open[0] < 128)
+            {
+                var ch = open[0];
+                asciiBrackets[ch] ??= (sanitizedToken, rawToken, MonarchBracket.Open);
+                if (lexer.IgnoreCase && char.IsAsciiLetter(ch))
+                {
+                    asciiBrackets[char.ToUpperInvariant(ch)] ??= (sanitizedToken, rawToken, MonarchBracket.Open);
+                }
+            }
+            if (close.Length == 1 && close[0] < 128)
+            {
+                var ch = close[0];
+                asciiBrackets[ch] ??= (sanitizedToken, rawToken, MonarchBracket.Close);
+                if (lexer.IgnoreCase && char.IsAsciiLetter(ch))
+                {
+                    asciiBrackets[char.ToUpperInvariant(ch)] ??= (sanitizedToken, rawToken, MonarchBracket.Close);
+                }
+            }
         }
 
         lexer.Brackets = brackets;
+        lexer.AsciiBrackets = asciiBrackets;
+        lexer.DefaultAction = CompiledAction.FromString(lexer.DefaultToken, ResolveStaticToken(lexer, lexer.DefaultToken));
 
         // Disable throw so the syntax highlighter goes, no matter what
         lexer.NoThrow = true;

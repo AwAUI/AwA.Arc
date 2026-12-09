@@ -38,6 +38,7 @@ internal sealed class DidChangeDecorationsEmitter
     private Dictionary<string, LineFontChangingDecoration>? _affectedFontLines;
     private bool _affectsGlyphMargin;
     private bool _affectsLineNumber;
+    private bool _affectsInlineText;
 
     /// <param name="handleBeforeFire">Called with what the batch affected, before the event.</param>
     /// <param name="fire">Raises the event.</param>
@@ -92,6 +93,7 @@ internal sealed class DidChangeDecorationsEmitter
         _affectsOverviewRuler |= options.OverviewRuler is { Color.IsEmpty: false };
         _affectsGlyphMargin |= options.GlyphMarginClassName is not null;
         _affectsLineNumber |= options.LineNumberClassName is not null;
+        _affectsInlineText |= !string.IsNullOrEmpty(options.InlineClassName) || options.Before is not null || options.After is not null;
         TryFire();
     }
 
@@ -100,6 +102,7 @@ internal sealed class DidChangeDecorationsEmitter
         _affectsMinimap = true;
         _affectsOverviewRuler = true;
         _affectsGlyphMargin = true;
+        _affectsInlineText = true;
         TryFire();
     }
 
@@ -122,11 +125,12 @@ internal sealed class DidChangeDecorationsEmitter
             _affectedLineHeights?.Values,
             _affectedFontLines?.Values);
 
-        var e = new ModelDecorationsChangedEvent(_affectsMinimap, _affectsOverviewRuler, _affectsGlyphMargin, _affectsLineNumber);
+        var e = new ModelDecorationsChangedEvent(_affectsMinimap, _affectsOverviewRuler, _affectsGlyphMargin, _affectsLineNumber, _affectsInlineText);
         _shouldFireDeferred = false;
         _affectsMinimap = false;
         _affectsOverviewRuler = false;
         _affectsGlyphMargin = false;
+        _affectsInlineText = false;
         // Upstream does not reset affectsLineNumber either.
         _fire(e);
     }

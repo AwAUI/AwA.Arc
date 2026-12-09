@@ -26,14 +26,15 @@ internal enum CodeEditorLayers
 {
     None = 0,
     Background = 1 << 0,
-    Text = 1 << 1,
-    Decorations = 1 << 2,
-    Cursors = 1 << 3,
-    Gutter = 1 << 4,
-    Minimap = 1 << 5,
-    OverviewRuler = 1 << 6,
-    ScrollBars = 1 << 7,
-    All = Background | Text | Decorations | Cursors | Gutter | Minimap | OverviewRuler | ScrollBars,
+    Selection = 1 << 1,
+    Text = 1 << 2,
+    Decorations = 1 << 3,
+    Cursors = 1 << 4,
+    Gutter = 1 << 5,
+    Minimap = 1 << 6,
+    OverviewRuler = 1 << 7,
+    ScrollBars = 1 << 8,
+    All = Background | Selection | Text | Decorations | Cursors | Gutter | Minimap | OverviewRuler | ScrollBars,
 }
 
 internal enum CodeEditorMouseTargetType
@@ -102,12 +103,16 @@ internal sealed class CodeEditorSurface : IDisposable
     private readonly Dictionary<int, CodeEditorShapedLine> _viewLineCache = new(64);
     private readonly Dictionary<int, GlyphRun> _lineNumberGlyphCache = new(128);
     private readonly List<Marker> _cachedMarkers = [];
-    private readonly List<(int Indent, int End)> _minimapBarCache = [];
+    private readonly Dictionary<int, (int Indent, int End)> _minimapBarCache = new(256);
     private int _minimapCacheVersion = -1;
     private int _minimapCacheLineCount = -1;
     private int _minimapCacheMaxCols = -1;
     private bool _markersCacheDirty = true;
     private Point _lastHoverLocal = new(float.NaN, float.NaN);
+    private double _maxObservedLineWidth;
+    private double _lastAppliedMaxLineWidth = -1;
+    private IDisposable? _stabilizeTimer;
+    private long _capturedPointerId = long.MinValue;
 
     [ThreadStatic]
     private static ushort[]? t_asciiGlyphBuf;
@@ -117,6 +122,7 @@ internal sealed class CodeEditorSurface : IDisposable
     private UIRoot? _root;
     private Element? _viewportEl;
     private DrawingSurfaceElement? _bgEl;
+    private DrawingSurfaceElement? _selEl;
     private DrawingSurfaceElement? _textEl;
     private DrawingSurfaceElement? _decoEl;
     private DrawingSurfaceElement? _cursorEl;
@@ -135,6 +141,7 @@ internal sealed class CodeEditorSurface : IDisposable
     private double _viewportWidth = 640;
     private double _viewportHeight = 400;
     private double _gutterWidth = 48;
+    private int _lastGutterDigits = 2;
     private double _minimapWidth;
     private double _overviewWidth = OverviewRulerWidthPx;
     private double _contentWidth = 580;
@@ -149,20 +156,33 @@ internal sealed class CodeEditorSurface : IDisposable
     private bool _draggingVScroll;
     private bool _draggingHScroll;
     private TextPosition _dragAnchor = new(1, 1);
+    private TextPosition _lastDragPos = new(-1, -1);
     private int _dragAnchorLine = 1;
+    private int _lastDragGutterLine = -1;
     private int _dragClickCount = 1;
     private long _lastClickTicks;
     private Point _lastClickPos;
     private double _scrollDragStartOffset;
     private double _scrollDragStartPointer;
+    private int _indentGuideCacheVersion = -1;
+    private int _indentGuideCacheStart = -1;
+    private int _indentGuideCacheEnd = -1;
+    private IReadOnlyList<int>? _indentGuidesCache;
+    private int _activeGuideCacheVersion = -1;
+    private int _activeGuideCacheStart = -1;
+    private int _activeGuideCacheEnd = -1;
+    private int _activeGuideCacheLine = -1;
+    private ActiveIndentGuideInfo _activeGuideCache;
     private KeybindingResolver? _keybindingResolver;
     private bool _disposed;
+
+    internal bool IsPointerDragging => _draggingSelection || _draggingGutter || _draggingColumn;
 
     public CodeEditorSurface(CodeEditor editor)
     {
         _editor = editor;
         _palette = CodeEditorPalette.FromTokens(ArcThemeManager.PeekTokens());
-        _metrics = CodeEditorTextMetrics.GetOrCreate(editor.EffectiveFontFamilies, editor.FontSize);
+        _metrics = CodeEditorTextMetrics.CreatePlaceholder(editor.EffectiveFontFamilies, editor.FontSize);
         _textCache = new CodeEditorTextCache(_metrics);
         _textInputClient = new CodeEditorTextInputClient(this);
         editor.MarkerService.MarkerChanged += OnMarkersChanged;
@@ -187,6 +207,65 @@ internal sealed class CodeEditorSurface : IDisposable
     internal void InvalidateLineCache()
     {
         _viewLineCache.Clear();
+    }
+
+    internal void InvalidateLineCacheForContentChange(ModelContentChangedEvent e)
+    {
+        if (_viewLineCache.Count == 0) return;
+        if (!e.IsFlush && !_editor.WordWrap && e.Changes.Count == 1)
+        {
+            var c = e.Changes[0];
+            if (c.Range.StartLineNumber == c.Range.EndLineNumber
+                && !c.Text.Contains('\n')
+                && !c.Text.Contains('\r')
+                && _editor.ViewModel is { } vm
+                && vm.GetLineCount() == _editor.Model.GetLineCount())
+            {
+                _viewLineCache.Remove(c.Range.StartLineNumber);
+                return;
+            }
+        }
+        _viewLineCache.Clear();
+    }
+
+    internal void InvalidateLineCacheForTokenRanges(IReadOnlyList<ModelTokensChangedRange> ranges)
+    {
+        if (_viewLineCache.Count == 0 || ranges.Count == 0) return;
+        if (!_editor.WordWrap && _editor.ViewModel is { } vm && vm.GetLineCount() == _editor.Model.GetLineCount())
+        {
+            for (var i = 0; i < ranges.Count; i++)
+            {
+                var r = ranges[i];
+                for (var ln = r.FromLineNumber; ln <= r.ToLineNumber; ln++)
+                {
+                    _viewLineCache.Remove(ln);
+                }
+            }
+            return;
+        }
+        _viewLineCache.Clear();
+    }
+
+    internal void ScheduleVisibleLinesStabilized()
+    {
+        _stabilizeTimer?.Dispose();
+        _stabilizeTimer = null;
+        if (_disposed || _editor.ViewModel is null) return;
+        if (_root?.Clock is { } clock)
+        {
+            _stabilizeTimer = clock.Schedule(TimeSpan.FromMilliseconds(32), () =>
+            {
+                _stabilizeTimer = null;
+                if (!_disposed && !_editor.Model.IsDisposed())
+                {
+                    _editor.ViewModel?.VisibleLinesStabilized();
+                }
+            });
+        }
+        else
+        {
+            _editor.ViewModel.VisibleLinesStabilized();
+        }
     }
 
     public CodeEditor Editor => _editor;
@@ -292,6 +371,7 @@ internal sealed class CodeEditorSurface : IDisposable
             _viewportEl.CustomTextInputClient = _textInputClient;
         }
         if (_root is not null) _root.LayoutCompleted += OnLayoutCompleted;
+        UpdateFont();
         SyncViewportSize();
         ResetBlinkTimer();
     }
@@ -299,16 +379,20 @@ internal sealed class CodeEditorSurface : IDisposable
     public void Detach()
     {
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
+        ReleasePointerCapture();
         if (_viewportEl is not null) _viewportEl.CustomTextInputClient = null;
         _blinkTimer?.Dispose();
         _blinkTimer = null;
+        _stabilizeTimer?.Dispose();
+        _stabilizeTimer = null;
         _root = null;
         _viewportEl = null;
-        _bgEl = _textEl = _decoEl = _cursorEl = _gutterEl = _minimapEl = _overviewEl = _scrollEl = null;
+        _bgEl = _selEl = _textEl = _decoEl = _cursorEl = _gutterEl = _minimapEl = _overviewEl = _scrollEl = null;
     }
 
     public void BindLayerRefs(
         DrawingSurfaceElement? bg,
+        DrawingSurfaceElement? sel,
         DrawingSurfaceElement? text,
         DrawingSurfaceElement? deco,
         DrawingSurfaceElement? cursor,
@@ -318,6 +402,7 @@ internal sealed class CodeEditorSurface : IDisposable
         DrawingSurfaceElement? scroll)
     {
         _bgEl = bg;
+        _selEl = sel;
         _textEl = text;
         _decoEl = deco;
         _cursorEl = cursor;
@@ -334,15 +419,29 @@ internal sealed class CodeEditorSurface : IDisposable
         InvalidateLayers(CodeEditorLayers.All);
     }
 
-    public void UpdateFont()
+    public void UpdateFont(TextEngine? explicitEngine = null)
     {
         var families = _editor.EffectiveFontFamilies;
         var size = _editor.FontSize;
-        var targetEngine = _root?.TextEngine;
-        if (Math.Abs(_metrics.FontSize - size) < 0.01
+        var targetEngine = explicitEngine ?? _root?.TextEngine;
+        if (!_metrics.IsPlaceholder
+            && Math.Abs(_metrics.FontSize - size) < 0.01
             && _metrics.FontFamilies.SequenceEqual(families)
             && (targetEngine is null || ReferenceEquals(_metrics.Engine, targetEngine)))
         {
+            return;
+        }
+        if (targetEngine is null && _metrics.IsPlaceholder && _root is null)
+        {
+            // Defer font resolution until Attach() provides UIRoot.TextEngine (avoids duplicate SystemFonts scan)
+            if (Math.Abs(_metrics.FontSize - size) >= 0.01 || !_metrics.FontFamilies.SequenceEqual(families))
+            {
+                _metrics = CodeEditorTextMetrics.CreatePlaceholder(families, size);
+                _textCache.Dispose();
+                _textCache = new CodeEditorTextCache(_metrics);
+                _textCache.SetPalette(_tokenPalette);
+                _viewLineCache.Clear();
+            }
             return;
         }
         _metrics = CodeEditorTextMetrics.GetOrCreate(families, size, 1.35, targetEngine);
@@ -386,7 +485,7 @@ internal sealed class CodeEditorSurface : IDisposable
         }
 
         _tokenPalette = [.. list];
-        _textCache.SetPalette(_tokenPalette);
+        _textCache.SetPalette(_tokenPalette, _palette.Foreground);
         _viewLineCache.Clear();
     }
 
@@ -395,6 +494,7 @@ internal sealed class CodeEditorSurface : IDisposable
     public void InvalidateLayers(CodeEditorLayers layers)
     {
         if ((layers & CodeEditorLayers.Background) != 0) _bgEl?.InvalidatePaint();
+        if ((layers & CodeEditorLayers.Selection) != 0) _selEl?.InvalidatePaint();
         if ((layers & CodeEditorLayers.Text) != 0) _textEl?.InvalidatePaint();
         if ((layers & CodeEditorLayers.Decorations) != 0) _decoEl?.InvalidatePaint();
         if ((layers & CodeEditorLayers.Cursors) != 0) _cursorEl?.InvalidatePaint();
@@ -467,15 +567,37 @@ internal sealed class CodeEditorSurface : IDisposable
         };
 
         _editor.ApplyViewModelOptions(vmOpts);
-        UpdateMaxLineWidth();
+        if (_editor.WordWrap) _viewLineCache.Clear();
+        UpdateMaxLineWidth(reset: true);
         InvalidateLayers(CodeEditorLayers.All);
     }
+
+    internal bool SyncGutterWidthIfNeeded()
+    {
+        if (_editor.Model.IsDisposed() || !_editor.ShowLineNumbers) return false;
+        var digits = Math.Max(2, CountDigits(Math.Max(1, _editor.Model.GetLineCount())));
+        if (digits == _lastGutterDigits) return false;
+        UpdateConfiguration();
+        return true;
+    }
+
+    private static int CountDigits(int value) =>
+        value < 10 ? 1 :
+        value < 100 ? 2 :
+        value < 1_000 ? 3 :
+        value < 10_000 ? 4 :
+        value < 100_000 ? 5 :
+        value < 1_000_000 ? 6 :
+        value < 10_000_000 ? 7 :
+        value < 100_000_000 ? 8 :
+        value < 1_000_000_000 ? 9 : 10;
 
     private void ComputeLayoutMetrics()
     {
         if (_editor.Model.IsDisposed()) return;
         var lineCount = Math.Max(1, _editor.Model.GetLineCount());
-        var digits = Math.Max(2, (int)Math.Floor(Math.Log10(lineCount)) + 1);
+        var digits = Math.Max(2, CountDigits(lineCount));
+        _lastGutterDigits = digits;
         double beforeCols = 0, afterCols = 0;
         foreach (var col in _editor.Gutter.Columns)
         {
@@ -511,18 +633,23 @@ internal sealed class CodeEditorSurface : IDisposable
         return new EditorTextRange(start, 1, end, vm.GetLineMaxColumn(end));
     }
 
-    internal void UpdateMaxLineWidth()
+    internal void UpdateMaxLineWidth(bool reset = false)
     {
         if (_editor.ViewModel is not { } vm) return;
         var vp = vm.ViewLayout.GetLinesViewportData();
         var visibleRange = VisibleRangeOf(vm, vp);
-        double maxW = _contentWidth;
+        double maxW = reset ? 0 : _maxObservedLineWidth;
         for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
         {
-            var w = GetShapedLine(line, visibleRange).Width + 32;
+            var w = GetShapedLine(line, visibleRange).Width;
             if (w > maxW) maxW = w;
         }
-        vm.ViewLayout.SetMaxLineWidth(maxW);
+        _maxObservedLineWidth = maxW;
+        if (reset || Math.Abs(maxW - _lastAppliedMaxLineWidth) > 0.5)
+        {
+            _lastAppliedMaxLineWidth = maxW;
+            vm.ViewLayout.SetMaxLineWidth(maxW);
+        }
     }
 
     // ---- Coordinate Helpers ----
@@ -631,7 +758,6 @@ internal sealed class CodeEditorSurface : IDisposable
         var visibleRange = VisibleRangeOf(vm, vp);
         var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
         var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
-        var selections = vm.GetSelections();
         var primaryViewLine = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(vm.GetPosition()).LineNumber;
 
         dc.Save();
@@ -706,8 +832,92 @@ internal sealed class CodeEditorSurface : IDisposable
                 }
             }
 
-            // 3. Selections
-            var selColor = _focused ? _palette.SelectionBackground : _palette.InactiveSelectionBackground;
+            // 3. Indent guides (cached per modelVersion + viewport range so selection/cursor movement never rescans the model)
+            if (_editor.ShowIndentGuides)
+            {
+                var modelVersion = _editor.Model.GetVersionId();
+                var tabSize = _editor.Model.GetOptions().TabSize;
+                var indentStep = tabSize * _metrics.CharWidth;
+                if (_indentGuidesCache is null || _indentGuideCacheVersion != modelVersion
+                    || _indentGuideCacheStart != vp.StartLineNumber || _indentGuideCacheEnd != vp.EndLineNumber)
+                {
+                    _indentGuidesCache = vm.GetLinesIndentGuides(vp.StartLineNumber, vp.EndLineNumber);
+                    _indentGuideCacheVersion = modelVersion;
+                    _indentGuideCacheStart = vp.StartLineNumber;
+                    _indentGuideCacheEnd = vp.EndLineNumber;
+                }
+                if (_activeGuideCacheVersion != modelVersion || _activeGuideCacheStart != vp.StartLineNumber
+                    || _activeGuideCacheEnd != vp.EndLineNumber || _activeGuideCacheLine != primaryViewLine)
+                {
+                    _activeGuideCache = vm.GetActiveIndentGuide(primaryViewLine, vp.StartLineNumber, vp.EndLineNumber);
+                    _activeGuideCacheVersion = modelVersion;
+                    _activeGuideCacheStart = vp.StartLineNumber;
+                    _activeGuideCacheEnd = vp.EndLineNumber;
+                    _activeGuideCacheLine = primaryViewLine;
+                }
+                var guides = _indentGuidesCache;
+                var active = _activeGuideCache;
+                for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
+                {
+                    var idx = line - vp.StartLineNumber;
+                    if (idx < 0 || idx >= guides.Count) continue;
+                    var level = guides[idx];
+                    if (level <= 0) continue;
+                    var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
+                    var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
+                    for (var g = 1; g <= level; g++)
+                    {
+                        var x = _gutterWidth + (g - 1) * indentStep - scrollLeft + 0.5;
+                        if (x < _gutterWidth || x > _gutterWidth + _contentWidth) continue;
+                        var isActive = active.Indent == g && line >= active.StartLineNumber && line <= active.EndLineNumber;
+                        dc.FillRect(new Rect((float)x, (float)y, 1f, (float)h), isActive ? _palette.ActiveIndentGuide : _palette.IndentGuide);
+                    }
+                }
+            }
+
+            // 4. Custom ViewZone backgrounds/draw callbacks
+            if (_viewZones.Count > 0)
+            {
+                foreach (var ws in vm.ViewLayout.GetWhitespaceViewportData())
+                {
+                    if (_viewZones.TryGetValue(ws.Id, out var zone) && zone.Draw is not null)
+                    {
+                        var y = ws.VerticalOffset - scrollTop;
+                        var rect = new Rect((float)_gutterWidth, (float)y, (float)_contentWidth, (float)ws.Height);
+                        zone.Draw(dc, rect, _palette);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            dc.Restore();
+        }
+    }
+
+    public void RenderSelection(DrawingSurfacePaintContext paint)
+    {
+        if (_editor.ViewModel is not { } vm) return;
+        var selections = vm.GetSelections();
+        var hasSelection = false;
+        for (var i = 0; i < selections.Count; i++)
+        {
+            if (!selections[i].IsEmpty) { hasSelection = true; break; }
+        }
+        if (!hasSelection) return;
+
+        var dc = paint.DrawingContext;
+        var size = paint.ContentBox.Size;
+        var vp = vm.ViewLayout.GetLinesViewportData();
+        var visibleRange = VisibleRangeOf(vm, vp);
+        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var selColor = _focused ? _palette.SelectionBackground : _palette.InactiveSelectionBackground;
+
+        dc.Save();
+        dc.ClipRect(new Rect((float)_gutterWidth, 0, (float)_contentWidth, size.Height));
+        try
+        {
             for (var s = 0; s < selections.Count; s++)
             {
                 var sel = selections[s];
@@ -729,45 +939,6 @@ internal sealed class CodeEditorSurface : IDisposable
                     dc.FillRoundRect(new RoundRect(new Rect((float)x1, (float)y, (float)(x2 - x1), (float)h), 2f), selColor);
                 }
             }
-
-            // 4. Indent guides
-            if (_editor.ShowIndentGuides)
-            {
-                var tabSize = _editor.Model.GetOptions().TabSize;
-                var indentStep = tabSize * _metrics.CharWidth;
-                var guides = vm.GetLinesIndentGuides(vp.StartLineNumber, vp.EndLineNumber);
-                var active = vm.GetActiveIndentGuide(primaryViewLine, vp.StartLineNumber, vp.EndLineNumber);
-                for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
-                {
-                    var idx = line - vp.StartLineNumber;
-                    if (idx < 0 || idx >= guides.Count) continue;
-                    var level = guides[idx];
-                    if (level <= 0) continue;
-                    var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
-                    var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
-                    for (var g = 1; g <= level; g++)
-                    {
-                        var x = _gutterWidth + (g - 1) * indentStep - scrollLeft + 0.5;
-                        if (x < _gutterWidth || x > _gutterWidth + _contentWidth) continue;
-                        var isActive = active.Indent == g && line >= active.StartLineNumber && line <= active.EndLineNumber;
-                        dc.FillRect(new Rect((float)x, (float)y, 1f, (float)h), isActive ? _palette.ActiveIndentGuide : _palette.IndentGuide);
-                    }
-                }
-            }
-
-            // 5. Custom ViewZone backgrounds/draw callbacks
-            if (_viewZones.Count > 0)
-            {
-                foreach (var ws in vm.ViewLayout.GetWhitespaceViewportData())
-                {
-                    if (_viewZones.TryGetValue(ws.Id, out var zone) && zone.Draw is not null)
-                    {
-                        var y = ws.VerticalOffset - scrollTop;
-                        var rect = new Rect((float)_gutterWidth, (float)y, (float)_contentWidth, (float)ws.Height);
-                        zone.Draw(dc, rect, _palette);
-                    }
-                }
-            }
         }
         finally
         {
@@ -777,6 +948,10 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderText(DrawingSurfacePaintContext paint)
     {
+        if (_metrics.IsPlaceholder)
+        {
+            UpdateFont(paint.TextEngine);
+        }
         if (_editor.ViewModel is not { } vm) return;
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
@@ -821,6 +996,7 @@ internal sealed class CodeEditorSurface : IDisposable
             for (var i = 0; i < decorations.Count; i++)
             {
                 var d = decorations[i];
+                if (string.IsNullOrEmpty(d.Options.AfterContentClassName)) continue;
                 var afterStyles = _editor.DecorationStyles.GetAll(d.Options.AfterContentClassName);
                 for (var s = 0; s < afterStyles.Count; s++)
                 {
@@ -1018,7 +1194,7 @@ internal sealed class CodeEditorSurface : IDisposable
             if (_editor.ShowLineNumbers && isFirst)
             {
                 var lineNum = modelPos.LineNumber;
-                var digits = lineNum < 10 ? 1 : lineNum < 100 ? 2 : lineNum < 1000 ? 3 : lineNum < 10000 ? 4 : lineNum < 100000 ? 5 : 6;
+                var digits = CountDigits(lineNum);
                 var numW = digits * _metrics.CharWidth;
                 var numColor = hasCursor ? _palette.ActiveLineNumber : _palette.LineNumber;
                 DrawLineNumber(dc, lineNum, lineNumRight - numW, y, numColor);
@@ -1071,22 +1247,12 @@ internal sealed class CodeEditorSurface : IDisposable
         var sliderH = MathF.Max(18f, (float)((vp.EndLineNumber - vp.StartLineNumber + 1) * pxPerLine));
         dc.FillRect(new Rect(left + 1f, sliderTop, (float)_minimapWidth - 1f, sliderH), _palette.MinimapSlider);
 
-        // Sampled miniature code bars per line (cached per model version + line count to avoid GetLineContent allocs during scroll)
+        // Sampled miniature code bars per visible line (sparse per-version cache — O(visible lines), never scans 20k lines on keystroke)
         var maxCols = Math.Max(10, (int)((_minimapWidth - 8) / 1.1));
         var ver = _editor.Model.GetVersionId();
         if (_minimapCacheVersion != ver || _minimapCacheLineCount != lineCount || _minimapCacheMaxCols != maxCols)
         {
             _minimapBarCache.Clear();
-            if (_minimapBarCache.Capacity < lineCount) _minimapBarCache.Capacity = Math.Min(lineCount, 20000);
-            var scanMax = Math.Min(lineCount, 20000);
-            for (var ln = 1; ln <= scanMax; ln++)
-            {
-                var text = vm.GetLineContent(ln);
-                var indent = 0;
-                while (indent < text.Length && (text[indent] == ' ' || text[indent] == '\t')) indent++;
-                var endCol = indent >= text.Length ? 0 : Math.Min(text.Length, maxCols);
-                _minimapBarCache.Add((indent, endCol));
-            }
             _minimapCacheVersion = ver;
             _minimapCacheLineCount = lineCount;
             _minimapCacheMaxCols = maxCols;
@@ -1095,18 +1261,16 @@ internal sealed class CodeEditorSurface : IDisposable
         var barColor = CodeEditorPalette.WithAlpha(_palette.Foreground, 0.28f);
         for (var line = startLine; line <= endLine; line++)
         {
-            int indent, endCol;
-            if (line - 1 < _minimapBarCache.Count)
-            {
-                (indent, endCol) = _minimapBarCache[line - 1];
-            }
-            else
+            if (!_minimapBarCache.TryGetValue(line, out var bar))
             {
                 var text = vm.GetLineContent(line);
-                indent = 0;
-                while (indent < text.Length && (text[indent] == ' ' || text[indent] == '\t')) indent++;
-                endCol = indent >= text.Length ? 0 : Math.Min(text.Length, maxCols);
+                var ind = 0;
+                while (ind < text.Length && (text[ind] == ' ' || text[ind] == '\t')) ind++;
+                var end = ind >= text.Length ? 0 : Math.Min(text.Length, maxCols);
+                bar = (ind, end);
+                if (_minimapBarCache.Count < 4096) _minimapBarCache[line] = bar;
             }
+            var (indent, endCol) = bar;
             if (endCol <= indent) continue;
 
             var y = (float)((line - startLine) * pxPerLine);
@@ -1348,11 +1512,47 @@ internal sealed class CodeEditorSurface : IDisposable
         };
     }
 
+    /// <summary>
+    /// Allocation-free coordinate hit test for mouse-drag selection: clamps across gutter/minimap/scrollbar edges
+    /// so dragging past the left or right edge cleanly extends to column 1 or end-of-line.
+    /// </summary>
+    private TextPosition HitTestDragPosition(EditorViewModel vm, Point local)
+    {
+        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var absY = Math.Max(0, local.Y + scrollTop);
+        var viewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(absY), 1, vm.GetLineCount());
+        if (local.X < _gutterWidth)
+        {
+            return vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, 1));
+        }
+        var vp = vm.ViewLayout.GetLinesViewportData();
+        var shaped = GetShapedLine(viewLine, VisibleRangeOf(vm, vp));
+        var relX = Math.Max(0, local.X - _gutterWidth + scrollLeft);
+        var viewCol = Math.Clamp(shaped.GetColumn(relX), 1, vm.GetLineMaxColumn(viewLine));
+        return vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, viewCol));
+    }
+
     private Point ToLocal(Point client)
     {
         if (_viewportEl is null) return client;
         var r = _viewportEl.GetBoundingClientRect();
         return new Point(client.X - r.X, client.Y - r.Y);
+    }
+
+    private void CapturePointer(long pointerId)
+    {
+        if (_viewportEl is null) return;
+        _capturedPointerId = pointerId;
+        _viewportEl.SetPointerCapture(pointerId);
+    }
+
+    private void ReleasePointerCapture()
+    {
+        if (_capturedPointerId == long.MinValue) return;
+        var id = _capturedPointerId;
+        _capturedPointerId = long.MinValue;
+        _viewportEl?.ReleasePointerCapture(id);
     }
 
     public void HandlePointerDown(PointerEvent e)
@@ -1362,27 +1562,50 @@ internal sealed class CodeEditorSurface : IDisposable
         _textInputClient.ClearPreedit();
         _viewportEl?.ResetTextInputComposition();
 
+        if (e.PointerType == PointerType.Mouse && e.Button != PointerButtons.None && e.Button != PointerButtons.Left) return;
         if (_editor.ViewModel is not { } vm) return;
         var local = ToLocal(e.Position);
 
         // Vertical scrollbar click / drag
-        if (local.X >= _viewportWidth - ScrollBarSizePx && vm.ViewLayout.GetScrollHeight() > _viewportHeight)
+        var scrollH = vm.ViewLayout.GetScrollHeight();
+        if (local.X >= _viewportWidth - ScrollBarSizePx && scrollH > _viewportHeight + 1)
         {
             _draggingVScroll = true;
+            CapturePointer(e.PointerId);
+            var thumbH = Math.Max(24, _viewportHeight * (_viewportHeight / scrollH));
+            var maxScroll = scrollH - _viewportHeight;
+            var currentTop = vm.ViewLayout.GetCurrentScrollTop();
+            var thumbY = (currentTop / maxScroll) * (_viewportHeight - thumbH);
+            if (local.Y < thumbY || local.Y > thumbY + thumbH)
+            {
+                var ratio = Math.Clamp((local.Y - thumbH * 0.5) / Math.Max(1, _viewportHeight - thumbH), 0, 1);
+                currentTop = ratio * maxScroll;
+                vm.ViewLayout.SetScrollPosition(new NewScrollPosition { ScrollTop = currentTop }, ScrollType.Immediate);
+            }
             _scrollDragStartPointer = local.Y;
-            _scrollDragStartOffset = vm.ViewLayout.GetCurrentScrollTop();
-            var ratio = Math.Clamp(local.Y / Math.Max(1, _viewportHeight), 0, 1);
-            vm.ViewLayout.SetScrollPosition(new NewScrollPosition { ScrollTop = ratio * (vm.ViewLayout.GetScrollHeight() - _viewportHeight) }, ScrollType.Immediate);
+            _scrollDragStartOffset = currentTop;
             e.StopPropagation();
             return;
         }
 
         // Horizontal scrollbar click / drag
-        if (local.Y >= _viewportHeight - ScrollBarSizePx && local.X >= _gutterWidth && vm.ViewLayout.GetScrollWidth() > _contentWidth)
+        var scrollW = vm.ViewLayout.GetScrollWidth();
+        if (local.Y >= _viewportHeight - ScrollBarSizePx && local.X >= _gutterWidth && scrollW > _contentWidth + 1)
         {
             _draggingHScroll = true;
+            CapturePointer(e.PointerId);
+            var thumbW = Math.Max(24, _contentWidth * (_contentWidth / scrollW));
+            var maxScroll = scrollW - _contentWidth;
+            var currentLeft = vm.ViewLayout.GetCurrentScrollLeft();
+            var thumbX = _gutterWidth + (currentLeft / maxScroll) * (_contentWidth - thumbW);
+            if (local.X < thumbX || local.X > thumbX + thumbW)
+            {
+                var ratio = Math.Clamp((local.X - _gutterWidth - thumbW * 0.5) / Math.Max(1, _contentWidth - thumbW), 0, 1);
+                currentLeft = ratio * maxScroll;
+                vm.ViewLayout.SetScrollPosition(new NewScrollPosition { ScrollLeft = currentLeft }, ScrollType.Immediate);
+            }
             _scrollDragStartPointer = local.X;
-            _scrollDragStartOffset = vm.ViewLayout.GetCurrentScrollLeft();
+            _scrollDragStartOffset = currentLeft;
             e.StopPropagation();
             return;
         }
@@ -1391,18 +1614,11 @@ internal sealed class CodeEditorSurface : IDisposable
         if (_minimapWidth > 0 && local.X >= _viewportWidth - _overviewWidth - _minimapWidth && local.X < _viewportWidth - _overviewWidth)
         {
             _draggingMinimap = true;
+            CapturePointer(e.PointerId);
             ScrollFromMinimapY(local.Y);
             e.StopPropagation();
             return;
         }
-
-        if (!_draggingGutter && !_draggingColumn && !_draggingSelection
-            && MathF.Abs(local.X - _lastHoverLocal.X) < 1.5f
-            && MathF.Abs(local.Y - _lastHoverLocal.Y) < 1.5f)
-        {
-            return;
-        }
-        _lastHoverLocal = local;
 
         var target = HitTest(local);
         var mouseEvt = new CodeEditorMouseEvent(e, target);
@@ -1415,11 +1631,17 @@ internal sealed class CodeEditorSurface : IDisposable
             var viewLine = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(gPos).LineNumber;
             var y = GetY(viewLine);
             var h = vm.ViewLayout.GetLineHeightForLineNumber(viewLine);
-            var afterWidth = _editor.Gutter.Columns.Where(c => !c.IsBeforeLineNumbers).Sum(c => c.EffectiveWidth);
+            double afterWidth = 0;
+            var cols = _editor.Gutter.Columns;
+            for (var i = 0; i < cols.Count; i++)
+            {
+                if (!cols[i].IsBeforeLineNumbers) afterWidth += cols[i].EffectiveWidth;
+            }
             var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
             double beforeX = GutterLeadingPadding, afterX = lineNumRight + 4;
-            foreach (var col in _editor.Gutter.Columns)
+            for (var i = 0; i < cols.Count; i++)
             {
+                var col = cols[i];
                 var w = col.EffectiveWidth;
                 if (w <= 0) continue;
                 var x = col.IsBeforeLineNumbers ? beforeX : afterX;
@@ -1437,6 +1659,8 @@ internal sealed class CodeEditorSurface : IDisposable
 
             // Line number click selects whole line
             _draggingGutter = true;
+            _lastDragGutterLine = gPos.LineNumber;
+            CapturePointer(e.PointerId);
             _dragAnchorLine = gPos.LineNumber;
             var maxCol = _editor.Model.GetLineMaxColumn(gPos.LineNumber);
             vm.SetSelections("mouse", [new TextSelection(gPos.LineNumber, 1, gPos.LineNumber, maxCol)]);
@@ -1467,6 +1691,8 @@ internal sealed class CodeEditorSurface : IDisposable
         {
             // Column / box selection
             _draggingColumn = true;
+            _lastDragPos = pos;
+            CapturePointer(e.PointerId);
             _dragAnchor = vm.GetSelection().SelectionStart;
             ApplyColumnSelection(_dragAnchor, pos);
         }
@@ -1482,27 +1708,35 @@ internal sealed class CodeEditorSurface : IDisposable
         {
             var anchor = vm.GetSelection().SelectionStart;
             _dragAnchor = anchor;
+            _lastDragPos = pos;
             _draggingSelection = true;
+            CapturePointer(e.PointerId);
             vm.SetSelections("mouse", [new TextSelection(anchor.LineNumber, anchor.Column, pos.LineNumber, pos.Column)]);
         }
         else if (_dragClickCount == 2)
         {
             var word = SelectWordAt(pos);
             _dragAnchor = word.SelectionStart;
+            _lastDragPos = word.Position;
             _draggingSelection = true;
+            CapturePointer(e.PointerId);
             vm.SetSelections("mouse", [word]);
         }
         else if (_dragClickCount == 3)
         {
             var maxCol = _editor.Model.GetLineMaxColumn(pos.LineNumber);
             _dragAnchor = new TextPosition(pos.LineNumber, 1);
+            _lastDragPos = new TextPosition(pos.LineNumber, maxCol);
             _draggingSelection = true;
+            CapturePointer(e.PointerId);
             vm.SetSelections("mouse", [new TextSelection(pos.LineNumber, 1, pos.LineNumber, maxCol)]);
         }
         else
         {
             _dragAnchor = pos;
+            _lastDragPos = pos;
             _draggingSelection = true;
+            CapturePointer(e.PointerId);
             vm.SetSelections("mouse", [new TextSelection(pos.LineNumber, pos.Column, pos.LineNumber, pos.Column)]);
         }
 
@@ -1510,22 +1744,47 @@ internal sealed class CodeEditorSurface : IDisposable
         e.StopPropagation();
     }
 
+    private void FinishPointerDrag()
+    {
+        var wasSelecting = _draggingSelection || _draggingGutter || _draggingColumn;
+        _draggingSelection = _draggingGutter = _draggingColumn = _draggingMinimap = _draggingVScroll = _draggingHScroll = false;
+        _lastDragPos = new TextPosition(-1, -1);
+        _lastDragGutterLine = -1;
+        ReleasePointerCapture();
+        if (wasSelecting)
+        {
+            NotifyImeStateChanged();
+            _editor.RaisePointerDragEnded();
+        }
+    }
+
     public void HandlePointerMove(PointerEvent e)
     {
         if (_editor.ViewModel is not { } vm) return;
+        if (e.PointerType == PointerType.Mouse && e.Buttons == PointerButtons.None
+            && (_draggingSelection || _draggingGutter || _draggingColumn || _draggingMinimap || _draggingVScroll || _draggingHScroll))
+        {
+            FinishPointerDrag();
+        }
         var local = ToLocal(e.Position);
 
         if (_draggingVScroll)
         {
-            var maxScroll = Math.Max(1, vm.ViewLayout.GetScrollHeight() - _viewportHeight);
-            var delta = (local.Y - _scrollDragStartPointer) / Math.Max(1, _viewportHeight) * vm.ViewLayout.GetScrollHeight();
+            var scrollH = vm.ViewLayout.GetScrollHeight();
+            var thumbH = Math.Max(24, _viewportHeight * (_viewportHeight / Math.Max(1, scrollH)));
+            var track = Math.Max(1, _viewportHeight - thumbH);
+            var maxScroll = Math.Max(1, scrollH - _viewportHeight);
+            var delta = (local.Y - _scrollDragStartPointer) / track * maxScroll;
             vm.ViewLayout.SetScrollPosition(new NewScrollPosition { ScrollTop = Math.Clamp(_scrollDragStartOffset + delta, 0, maxScroll) }, ScrollType.Immediate);
             return;
         }
         if (_draggingHScroll)
         {
-            var maxScroll = Math.Max(1, vm.ViewLayout.GetScrollWidth() - _contentWidth);
-            var delta = (local.X - _scrollDragStartPointer) / Math.Max(1, _contentWidth) * vm.ViewLayout.GetScrollWidth();
+            var scrollW = vm.ViewLayout.GetScrollWidth();
+            var thumbW = Math.Max(24, _contentWidth * (_contentWidth / Math.Max(1, scrollW)));
+            var track = Math.Max(1, _contentWidth - thumbW);
+            var maxScroll = Math.Max(1, scrollW - _contentWidth);
+            var delta = (local.X - _scrollDragStartPointer) / track * maxScroll;
             vm.ViewLayout.SetScrollPosition(new NewScrollPosition { ScrollLeft = Math.Clamp(_scrollDragStartOffset + delta, 0, maxScroll) }, ScrollType.Immediate);
             return;
         }
@@ -1535,8 +1794,42 @@ internal sealed class CodeEditorSurface : IDisposable
             return;
         }
 
-        if (!_draggingGutter && !_draggingColumn && !_draggingSelection
-            && MathF.Abs(local.X - _lastHoverLocal.X) < 1.5f
+        // Fast allocation-free selection drag path: deduplicate identical character cells and suppress hover churn
+        if (_draggingSelection)
+        {
+            var pos = HitTestDragPosition(vm, local);
+            if (pos != _lastDragPos)
+            {
+                _lastDragPos = pos;
+                vm.SetSelections("mouse", [new TextSelection(_dragAnchor.LineNumber, _dragAnchor.Column, pos.LineNumber, pos.Column)]);
+            }
+            return;
+        }
+        if (_draggingGutter)
+        {
+            var gp = HitTestDragPosition(vm, local);
+            if (gp.LineNumber != _lastDragGutterLine)
+            {
+                _lastDragGutterLine = gp.LineNumber;
+                var startLine = Math.Min(_dragAnchorLine, gp.LineNumber);
+                var endLine = Math.Max(_dragAnchorLine, gp.LineNumber);
+                var maxCol = _editor.Model.GetLineMaxColumn(endLine);
+                vm.SetSelections("mouse", [new TextSelection(startLine, 1, endLine, maxCol)]);
+            }
+            return;
+        }
+        if (_draggingColumn)
+        {
+            var cp = HitTestDragPosition(vm, local);
+            if (cp != _lastDragPos)
+            {
+                _lastDragPos = cp;
+                ApplyColumnSelection(_dragAnchor, cp);
+            }
+            return;
+        }
+
+        if (MathF.Abs(local.X - _lastHoverLocal.X) < 1.5f
             && MathF.Abs(local.Y - _lastHoverLocal.Y) < 1.5f)
         {
             return;
@@ -1545,31 +1838,11 @@ internal sealed class CodeEditorSurface : IDisposable
 
         var target = HitTest(local);
         _editor.RaiseMouseMove(new CodeEditorMouseEvent(e, target));
-
-        if (_draggingGutter && target.Position is { } gp)
-        {
-            var startLine = Math.Min(_dragAnchorLine, gp.LineNumber);
-            var endLine = Math.Max(_dragAnchorLine, gp.LineNumber);
-            var maxCol = _editor.Model.GetLineMaxColumn(endLine);
-            vm.SetSelections("mouse", [new TextSelection(startLine, 1, endLine, maxCol)]);
-            return;
-        }
-
-        if (_draggingColumn && target.Position is { } cp)
-        {
-            ApplyColumnSelection(_dragAnchor, cp);
-            return;
-        }
-
-        if (_draggingSelection && target.Position is { } pos)
-        {
-            vm.SetSelections("mouse", [new TextSelection(_dragAnchor.LineNumber, _dragAnchor.Column, pos.LineNumber, pos.Column)]);
-        }
     }
 
     public void HandlePointerUp(PointerEvent e)
     {
-        _draggingSelection = _draggingGutter = _draggingColumn = _draggingMinimap = _draggingVScroll = _draggingHScroll = false;
+        FinishPointerDrag();
         var target = HitTest(ToLocal(e.Position));
         _editor.RaiseMouseUp(new CodeEditorMouseEvent(e, target));
     }
@@ -1596,7 +1869,7 @@ internal sealed class CodeEditorSurface : IDisposable
         _focused = true;
         _editor.SetTextFocused(true);
         ResetBlinkTimer();
-        InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Cursors);
+        InvalidateLayers(CodeEditorLayers.Selection | CodeEditorLayers.Cursors);
     }
 
     public void HandleBlur()
@@ -1605,7 +1878,7 @@ internal sealed class CodeEditorSurface : IDisposable
         _editor.SetTextFocused(false);
         _blinkTimer?.Dispose();
         _blinkTimer = null;
-        InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Cursors);
+        InvalidateLayers(CodeEditorLayers.Selection | CodeEditorLayers.Cursors);
     }
 
     private KeybindingResolver CreateKeybindingResolver()
@@ -1626,6 +1899,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void HandleKeyDown(KeyEvent e)
     {
+        if (e.Target is not null && _viewportEl is not null && !ReferenceEquals(e.Target, _viewportEl)) return;
         _editor.OnBeforeInteractionEvent();
         _editor.RaiseKeyDown(e);
         if (e.DefaultPrevented) return;

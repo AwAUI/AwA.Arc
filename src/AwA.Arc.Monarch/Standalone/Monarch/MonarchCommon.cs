@@ -23,8 +23,18 @@ internal enum MonarchBracket
     Close = -1,
 }
 
-/// <summary>A bracket pair of the lexer, with the postfixed token class.</summary>
-internal sealed record CompiledBracket(string Token, string Open, string Close);
+/// <summary>A bracket pair of the lexer, with the postfixed token class (and pre-sanitized CSS token).</summary>
+internal sealed record CompiledBracket(string Token, string Open, string Close, string SanitizedToken);
+
+/// <summary>Per-state ASCII first-character dispatch table built statically from compiled rules.</summary>
+internal sealed class StateRuleDispatch
+{
+    /// <summary>Non-null when <c>rules.Count &lt;= 64</c>: bit <c>r</c> of <c>AsciiMasks[ch]</c> is 1 iff rule <c>r</c> may match starting with ASCII char <c>ch</c>.</summary>
+    public ulong[]? AsciiMasks { get; init; }
+
+    /// <summary>Non-null when <c>rules.Count &gt; 64</c>: sorted candidate rule indices for each ASCII char <c>ch</c>.</summary>
+    public int[][]? AsciiIndices { get; init; }
+}
 
 /// <summary>A compiled language definition (upstream's ILexerMin and ILexer).</summary>
 internal sealed class CompiledLexer
@@ -43,6 +53,8 @@ internal sealed class CompiledLexer
 
     public required string DefaultToken { get; init; }
 
+    public CompiledAction? DefaultAction { get; set; }
+
     public int MaxStack { get; init; } = 100;
 
     public string? Start { get; set; }
@@ -55,7 +67,13 @@ internal sealed class CompiledLexer
     /// <summary>The compiled rules of each state, includes expanded.</summary>
     public Dictionary<string, IReadOnlyList<CompiledRule>> Tokenizer { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Per-state ASCII first-character dispatch table, keyed by the same state name as <see cref="Tokenizer"/>.</summary>
+    public Dictionary<string, StateRuleDispatch> StateDispatches { get; } = new(StringComparer.Ordinal);
+
     public IReadOnlyList<CompiledBracket> Brackets { get; set; } = [];
+
+    /// <summary>O(1) single-char ASCII bracket lookup populated at compile time.</summary>
+    public (string SanitizedToken, string RawToken, MonarchBracket Kind)?[]? AsciiBrackets { get; set; }
 
     /// <summary>The definition's other keys, which <c>@attr</c> refers to.</summary>
     public required MonarchAttributes Attributes { get; init; }
@@ -174,6 +192,12 @@ internal sealed class CompiledRule
     public bool MatchOnlyAtLineStart { get; set; }
 
     public string Name { get; set; }
+
+    /// <summary>Conservative bitmask of ASCII characters 0..63 that can start a match of this rule.</summary>
+    public ulong FirstAsciiLow { get; set; } = ulong.MaxValue;
+
+    /// <summary>Conservative bitmask of ASCII characters 64..127 that can start a match of this rule.</summary>
+    public ulong FirstAsciiHigh { get; set; } = ulong.MaxValue;
 
     private Func<(Regex? Regex, Func<string, Regex>? Dynamic)>? _searchFactory;
     private (Regex? Regex, Func<string, Regex>? Dynamic)? _search;

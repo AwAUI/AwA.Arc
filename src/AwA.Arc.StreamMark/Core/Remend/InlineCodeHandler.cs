@@ -11,6 +11,11 @@ internal static class InlineCodeHandler
     // appended.
     public static string HandleIncompleteInlineCode(string text)
     {
+        if (text.IndexOf('`') < 0)
+        {
+            return text;
+        }
+
         var scan = ScanCache.Get(text);
 
         // Inside an unterminated fenced code block, backticks are content and the

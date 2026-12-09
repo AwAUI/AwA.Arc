@@ -37,8 +37,11 @@ internal sealed class InlineParser
     private readonly List<InlineComponent> _pendingComponents = [];
     private readonly List<(string Name, int OpenNodeIndex)> _openComponentTags = [];
 
-    // 反引号 O(N) 防退化缓存：记录本段中已确认无匹配的关闭反引号长度（最多缓存 1..32）
+    // 反引号及反斜杠公式 O(N) 防退化缓存
     private uint _unmatchedBacktickMask;
+    private HashSet<int>? _unmatchedLongBackticks;
+    private int _noClosingParenMathEnd;
+    private bool _noClosingBracketMath;
 
     // 输出直出构建器（复用 StringBuilder 与列表）
     private readonly StringBuilder _outText = new();
@@ -86,12 +89,14 @@ internal sealed class InlineParser
         _pendingComponents.Clear();
         _openComponentTags.Clear();
         _unmatchedBacktickMask = 0;
+        _unmatchedLongBackticks?.Clear();
+        _noClosingParenMathEnd = -1;
+        _noClosingBracketMath = false;
 
         var hasWwwAutolink = profile.EnableAutoLinks
             && trimmed.Contains("www.", StringComparison.OrdinalIgnoreCase);
-        var hasSchemeAutolink = profile.EnableAutoLinks
-            && (trimmed.Contains("://", StringComparison.OrdinalIgnoreCase)
-                || trimmed.Contains("mailto:", StringComparison.OrdinalIgnoreCase));
+        // ':' 已在 s_baseTriggers 中，跳过整段两次 Contains("://") / Contains("mailto:") 预扫
+        var hasSchemeAutolink = profile.EnableAutoLinks;
 
         var triggers = profile.GetInlineTriggers(hasWwwAutolink, s_baseTriggers, s_wwwTriggers);
 
@@ -395,32 +400,40 @@ internal sealed class InlineParser
         }
         var next = input[pos + 1];
 
-        // 反斜杠数学定界符 \(...\) 与 \[...\]（排在转义之前，与 BackslashMathInlineParser 一致）
+        // 反斜杠数学定界符 \(...\) 与 \[...\]（带 O(N) 防退化哨兵）
         if (profile.EnableMathematics && next is '(' or '[')
         {
-            var closeChar = next == '(' ? ')' : ']';
-            var contentStart = pos + 2;
-            var closePos = -1;
-            for (var i = contentStart; i + 1 < input.Length; i++)
+            var isBracket = next == '[';
+            if ((isBracket && !_noClosingBracketMath) || (!isBracket && pos >= _noClosingParenMathEnd))
             {
-                var c = input[i];
-                if (c is '\r' or '\n' && closeChar == ')')
+                var closeChar = isBracket ? ']' : ')';
+                var contentStart = pos + 2;
+                var closePos = -1;
+                var scanEnd = input.Length;
+                for (var i = contentStart; i + 1 < input.Length; i++)
                 {
-                    break;
+                    var c = input[i];
+                    if (c is '\r' or '\n' && !isBracket)
+                    {
+                        scanEnd = i;
+                        break;
+                    }
+                    if (c == '\\' && input[i + 1] == closeChar)
+                    {
+                        closePos = i;
+                        break;
+                    }
                 }
-                if (c == '\\' && input[i + 1] == closeChar)
+                if (closePos >= 0)
                 {
-                    closePos = i;
-                    break;
+                    var content = input.Slice(contentStart, closePos - contentStart);
+                    var (s, l) = _tape.StoreText(content);
+                    _tape.Append(new InlineNode { Kind = InlineNodeKind.Math, Start = s, Length = l, Flag = isBracket });
+                    pos = closePos + 2;
+                    return;
                 }
-            }
-            if (closePos >= 0)
-            {
-                var content = input.Slice(contentStart, closePos - contentStart);
-                var (s, l) = _tape.StoreText(content);
-                _tape.Append(new InlineNode { Kind = InlineNodeKind.Math, Start = s, Length = l, Flag = closeChar == ']' });
-                pos = closePos + 2;
-                return;
+                if (isBracket) _noClosingBracketMath = true;
+                else _noClosingParenMathEnd = scanEnd;
             }
         }
 
@@ -458,7 +471,9 @@ internal sealed class InlineParser
         var tickCount = pos - start;
 
         // 已知此长度无匹配关闭反引号，直接按字面输出
-        if (tickCount <= 32 && (_unmatchedBacktickMask & (1u << (tickCount - 1))) != 0)
+        if (tickCount <= 32
+            ? (_unmatchedBacktickMask & (1u << (tickCount - 1))) != 0
+            : (_unmatchedLongBackticks is not null && _unmatchedLongBackticks.Contains(tickCount)))
         {
             _tape.AppendText(input.Slice(start, tickCount));
             return;
@@ -491,6 +506,10 @@ internal sealed class InlineParser
         if (tickCount <= 32)
         {
             _unmatchedBacktickMask |= 1u << (tickCount - 1);
+        }
+        else
+        {
+            (_unmatchedLongBackticks ??= []).Add(tickCount);
         }
         _tape.AppendText(input.Slice(start, tickCount));
     }
@@ -769,11 +788,12 @@ internal sealed class InlineParser
             }
             _tape.Append(new InlineNode { Kind = InlineNodeKind.LinkClose });
 
-            // CommonMark §6.5: 链接内部不允许再嵌套链接，使所有更早的非图片 '[' 失效
-            for (var b = 0; b < _bracketCount; b++)
+            // CommonMark §6.5: 链接内部不允许再嵌套链接，反向遍历至首个已失效的非图片 '[' 即止（O(1) 均摊）
+            for (var b = _bracketCount - 1; b >= 0; b--)
             {
                 if (!_brackets[b].IsImage)
                 {
+                    if (!_brackets[b].Active) break;
                     _brackets[b].Active = false;
                 }
             }
@@ -936,11 +956,12 @@ internal sealed class InlineParser
             _pendingLinks.Add(new LinkTarget(finalUrl, null, IsAutoLink: true));
             var (s, l) = _tape.StoreText(autoUrl.AsSpan());
             _tape.Append(new InlineNode { Kind = InlineNodeKind.Autolink, Start = s, Length = l, Extra = linkIdx, Flag = false });
-            // CommonMark §6.5: 显式尖括号自动链接属于链接，使外层尚未闭合的非图片 '[' 失效，避免嵌套链接
-            for (var b = 0; b < _bracketCount; b++)
+            // CommonMark §6.5: 显式尖括号自动链接属于链接，反向遍历至首个已失效的非图片 '[' 即止（O(1) 均摊）
+            for (var b = _bracketCount - 1; b >= 0; b--)
             {
                 if (!_brackets[b].IsImage)
                 {
+                    if (!_brackets[b].Active) break;
                     _brackets[b].Active = false;
                 }
             }
@@ -972,7 +993,10 @@ internal sealed class InlineParser
         }
         if (count > 2)
         {
-            return false;
+            // 一次性消费整段连续 '$'，避免 O(M²) 逐字符重扫
+            _tape.AppendText(input.Slice(start, count));
+            pos = start + count;
+            return true;
         }
 
         var contentStart = start + count;

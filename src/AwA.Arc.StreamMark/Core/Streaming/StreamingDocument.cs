@@ -96,6 +96,7 @@ public sealed class StreamingDocument
             {
                 throw new InvalidOperationException("The document has been completed; call Reset() before appending.");
             }
+            MaterializeStaticSourceLocked();
             _source.Append(text);
             _version++;
         }
@@ -119,6 +120,7 @@ public sealed class StreamingDocument
 
     private const int SourceShrinkThreshold = 64 * 1024;
     private const int SourceShrinkTarget = 4096;
+    private string? _staticSource;
 
     /// <summary>清空文档（例如重新生成回答），可选地以新文本开始。</summary>
     public void Reset(string? text = null)
@@ -136,12 +138,13 @@ public sealed class StreamingDocument
     /// <summary>
     /// 一次性加载完整文本（非流式消息）。清空、写入和标记完成在同一次加锁里完成，工作线程不会取到
     /// "已清空但还没完成"的中间状态，所以不会为这段文本产生一个未完成的快照。
+    /// 零拷贝保留原始字符串引用，避免大文档双倍 StringBuilder 复制。
     /// </summary>
     public void Load(string markdown)
     {
         lock (_sourceLock)
         {
-            ReplaceSourceLocked(markdown);
+            SetStaticSourceLocked(markdown);
             _completeRequested = true;
             _sourceGeneration++;
             _version++;
@@ -168,7 +171,7 @@ public sealed class StreamingDocument
         {
             lock (_sourceLock)
             {
-                ReplaceSourceLocked(markdown);
+                SetStaticSourceLocked(markdown);
                 _completeRequested = true;
                 _sourceGeneration++;
                 _version++;
@@ -188,8 +191,31 @@ public sealed class StreamingDocument
         }
     }
 
+    private void SetStaticSourceLocked(string? text)
+    {
+        _source.Clear();
+        if (_source.Capacity > SourceShrinkThreshold)
+        {
+            _source.Capacity = SourceShrinkTarget;
+        }
+        _staticSource = text ?? string.Empty;
+    }
+
+    private void MaterializeStaticSourceLocked()
+    {
+        if (_staticSource is { } s)
+        {
+            _staticSource = null;
+            if (s.Length > 0)
+            {
+                _source.Append(s);
+            }
+        }
+    }
+
     private void ReplaceSourceLocked(string? text)
     {
+        _staticSource = null;
         _source.Clear();
         var nextLength = text?.Length ?? 0;
         // 大文档替换为小文档时释放高水位 StringBuilder 缓冲，避免长期占用数 MB 内存
@@ -210,7 +236,7 @@ public sealed class StreamingDocument
         {
             lock (_sourceLock)
             {
-                return _source.Length;
+                return _staticSource?.Length ?? _source.Length;
             }
         }
     }
@@ -220,6 +246,12 @@ public sealed class StreamingDocument
     {
         lock (_sourceLock)
         {
+            if (_staticSource is { } s)
+            {
+                start = Math.Clamp(start, 0, s.Length);
+                length = Math.Clamp(length, 0, s.Length - start);
+                return start == 0 && length == s.Length ? s : s.Substring(start, length);
+            }
             start = Math.Clamp(start, 0, _source.Length);
             length = Math.Clamp(length, 0, _source.Length - start);
             return _source.ToString(start, length);
@@ -319,10 +351,20 @@ public sealed class StreamingDocument
             }
             complete = _completeRequested;
             isFullLoad = complete && _sentLength == 0;
-            var takeFrom = _sentLength;
-            var takeLen = _source.Length - takeFrom;
-            delta = takeLen > 0 ? _source.ToString(takeFrom, takeLen) : string.Empty;
-            _sentLength = _source.Length;
+            if (_staticSource is { } staticText)
+            {
+                var takeFrom = _sentLength;
+                var takeLen = staticText.Length - takeFrom;
+                delta = takeFrom == 0 ? staticText : (takeLen > 0 ? staticText.Substring(takeFrom, takeLen) : string.Empty);
+                _sentLength = staticText.Length;
+            }
+            else
+            {
+                var takeFrom = _sentLength;
+                var takeLen = _source.Length - takeFrom;
+                delta = takeLen > 0 ? _source.ToString(takeFrom, takeLen) : string.Empty;
+                _sentLength = _source.Length;
+            }
         }
 
         _processedVersion = version;

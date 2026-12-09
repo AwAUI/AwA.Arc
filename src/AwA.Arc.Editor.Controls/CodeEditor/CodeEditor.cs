@@ -3,6 +3,7 @@ using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Commands;
 using AwA.Arc.Editor.Config;
+using AwA.Arc.Editor.Contrib;
 using AwA.Arc.Editor.Cursor;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Languages.BuiltIn;
@@ -26,7 +27,7 @@ namespace AwA.Arc;
 /// <c>GlyphRun</c> fast path, Wave 0 IME composition, minimap, overview ruler, sticky scroll, folding, find/replace,
 /// snippets, language feature overlays, and LSP integration.
 /// </summary>
-public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, IContextKeyServiceProvider, ICodeEditorService, IServicesAccessor
+public sealed partial class CodeEditor : Component, IEditorActionHost, IContextKeyServiceProvider, ICodeEditorService, IServicesAccessor
 {
     private static readonly MonospaceLineBreaksComputerFactory s_sharedLineBreaksFactory = new(
         WrappingOptions.WordWrapBreakBeforeCharacters,
@@ -58,6 +59,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private readonly State<int> _overlayVersion = new(0);
     private readonly Ref<Element> _viewportRef = new();
     private readonly Ref<Element> _bgRef = new();
+    private readonly Ref<Element> _selRef = new();
     private readonly Ref<Element> _textRef = new();
     private readonly Ref<Element> _decoRef = new();
     private readonly Ref<Element> _cursorRef = new();
@@ -94,16 +96,20 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private readonly Emitter<CodeEditorMouseEvent> _onMouseMove = new();
     private readonly Emitter<PointerEvent> _onMouseLeave = new();
     private readonly Emitter<KeyEvent> _onKeyDown = new();
+    private readonly Emitter<object?> _onPointerDragEnded = new();
 
     private readonly IDisposable _markerDecorationsRegistration;
     private readonly CodeEditorModeContext _modeContext;
     private readonly CodeEditorSurface _surface;
     private readonly IContextKey<bool> _editorTextFocusKey;
+    private readonly IContextKey<bool> _textInputFocusKey;
+    private readonly IContextKey<bool> _editorFocusKey;
     private readonly IContextKey<bool> _editorReadOnlyKey;
     private readonly IContextKey<bool> _editorHasSelectionKey;
     private readonly IContextKey<bool> _editorHasMultipleSelectionsKey;
 
     private readonly HashSet<string> _registeredBuiltInLanguages = new(StringComparer.OrdinalIgnoreCase);
+    private IAttachedView? _attachedView;
     private CommandService? _commandService;
     private bool _syncingText;
     private bool _textDirty;
@@ -113,6 +119,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private bool _textFocused;
     private bool _canUndo;
     private bool _canRedo;
+    private int _lastPrimaryLine = -1;
     private string _lastPropText = string.Empty;
     private string _lastPropLang = LanguageIds.PlaintextLanguageId;
     private bool _lastPropReadOnly;
@@ -137,12 +144,17 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         ContextKeyService = new ContextKeyService();
 
         _editorTextFocusKey = EditorContextKeys.EditorTextFocus.BindTo(ContextKeyService);
+        _textInputFocusKey = EditorContextKeys.TextInputFocus.BindTo(ContextKeyService);
+        _editorFocusKey = EditorContextKeys.Focus.BindTo(ContextKeyService);
         _editorReadOnlyKey = EditorContextKeys.ReadOnly.BindTo(ContextKeyService);
         _editorHasSelectionKey = EditorContextKeys.HasNonEmptySelection.BindTo(ContextKeyService);
         _editorHasMultipleSelectionsKey = EditorContextKeys.HasMultipleSelections.BindTo(ContextKeyService);
 
         var undoRedo = new UndoRedoService(new NoDialogs(), new NoNotifications());
         var resource = new Uri($"inmemory://model/{_editorId}");
+        var idleScheduler = new IdleScheduler(
+            runWhenIdle: callback => ScheduleIdleCallback(TimeSpan.FromMilliseconds(1), callback),
+            runAfter: ScheduleIdleCallback);
         Model = new TextModel(
             string.Empty,
             LanguageIds.PlaintextLanguageId,
@@ -150,7 +162,8 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
             undoRedo,
             associatedResource: resource,
             languageIdCodec: LanguageServices.LanguageService.Codec,
-            tokenizationRegistry: LanguageServices.TokenizationRegistry);
+            tokenizationRegistry: LanguageServices.TokenizationRegistry,
+            scheduler: idleScheduler);
 
         Model.DidChangeContent += OnModelContentChanged;
         Model.DidChangeLanguage += OnModelLanguageChanged;
@@ -242,6 +255,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     internal CodeEditorGutter Gutter { get; } = new();
     internal CommandService CommandService => _commandService ??= new CommandService(CommandsRegistry, this);
     internal bool IsTextFocused => _textFocused;
+    internal bool IsPointerDragging => _surface.IsPointerDragging;
 
     // ---- Internal Events for Contributions ----
 
@@ -266,6 +280,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     internal event Action<CodeEditorMouseEvent>? MouseMove { add => _onMouseMove.Add(value!); remove => _onMouseMove.Remove(value); }
     internal event Action<PointerEvent>? MouseLeave { add => _onMouseLeave.Add(value!); remove => _onMouseLeave.Remove(value); }
     internal event Action<KeyEvent>? EditorKeyDown { add => _onKeyDown.Add(value!); remove => _onKeyDown.Remove(value); }
+    internal event Action<object?>? PointerDragEnded { add => _onPointerDragEnded.Add(value!); remove => _onPointerDragEnded.Remove(value); }
 
     internal void RaiseMouseDown(CodeEditorMouseEvent e) => _onMouseDown.Fire(e);
     internal void RaiseMouseUp(CodeEditorMouseEvent e) => _onMouseUp.Fire(e);
@@ -273,12 +288,16 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     internal void RaiseMouseLeave(PointerEvent e) => _onMouseLeave.Fire(e);
     internal void RaiseKeyDown(KeyEvent e) => _onKeyDown.Fire(e);
     internal void RaiseLayoutChange(Size size) => _onDidLayoutChange.Fire(size);
+    internal void RaisePointerDragEnded() => _onPointerDragEnded.Fire(null);
 
     internal void SetTextFocused(bool focused)
     {
         if (_textFocused == focused) return;
         _textFocused = focused;
         _editorTextFocusKey.Set(focused);
+        _textInputFocusKey.Set(focused);
+        _editorFocusKey.Set(focused);
+        ViewModel?.SetHasFocus(focused);
         _onDidChangeTextFocus.Fire(focused);
     }
 
@@ -479,6 +498,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         if (Configuration is null)
         {
             Configuration = new ViewModelConfiguration(options);
+            _attachedView = Model.OnBeforeAttached();
             ViewModel = new EditorViewModel(
                 _editorId,
                 Configuration,
@@ -486,8 +506,10 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
                 s_sharedLineBreaksFactory,
                 s_sharedLineBreaksFactory,
                 ScheduleAnimationFrame,
-                LanguageConfigurationService);
+                LanguageConfigurationService,
+                attachedView: _attachedView);
             ViewModel.OutgoingEvent += OnOutgoingViewModelEvent;
+            ViewModel.SetHasFocus(_textFocused);
             _onDidChangeViewModel.Fire(ViewModel);
         }
         else
@@ -508,6 +530,36 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         return RegistrationDisposable.ToDisposable(static () => { });
     }
 
+    private IDisposable ScheduleIdleCallback(TimeSpan delay, Action callback)
+    {
+        var cancelled = false;
+        if (_attached && Root?.Clock is { } clock)
+        {
+            var ms = Math.Max(1.0, delay.TotalMilliseconds);
+            var handle = clock.Schedule(TimeSpan.FromMilliseconds(ms), () =>
+            {
+                if (!cancelled && !Model.IsDisposed()) callback();
+            });
+            return RegistrationDisposable.ToDisposable(() =>
+            {
+                cancelled = true;
+                handle.Dispose();
+            });
+        }
+
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is not null)
+        {
+            dispatcher.Post(() =>
+            {
+                if (!cancelled && !Model.IsDisposed()) callback();
+            });
+            return RegistrationDisposable.ToDisposable(() => cancelled = true);
+        }
+
+        return RegistrationDisposable.ToDisposable(static () => { });
+    }
+
     private void OnOutgoingViewModelEvent(OutgoingViewModelEvent e)
     {
         switch (e)
@@ -515,13 +567,34 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
             case CursorStateChangedEvent cursor:
                 UpdateSelectionContextKeys(cursor.Selections);
                 _onDidChangeCursorSelection.Fire(cursor);
-                _surface.NotifyImeStateChanged();
-                _surface.InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Cursors | CodeEditorLayers.Gutter | CodeEditorLayers.OverviewRuler);
+                if (!_surface.IsPointerDragging) _surface.NotifyImeStateChanged();
+                var primaryLine = cursor.Selections.Count > 0 ? cursor.Selections[0].PositionLineNumber : -1;
+                var cursorLayers = CodeEditorLayers.Selection | CodeEditorLayers.Cursors;
+                if (primaryLine != _lastPrimaryLine)
+                {
+                    _lastPrimaryLine = primaryLine;
+                    cursorLayers |= CodeEditorLayers.Background | CodeEditorLayers.Gutter | CodeEditorLayers.OverviewRuler;
+                }
+                _surface.InvalidateLayers(cursorLayers);
                 break;
             case ScrollChangedEvent scroll:
                 _onDidScrollChange.Fire(scroll);
-                _surface.UpdateMaxLineWidth();
-                _surface.InvalidateLayers(CodeEditorLayers.All);
+                if (scroll.ScrollTopChanged)
+                {
+                    _surface.UpdateMaxLineWidth(reset: false);
+                    _surface.ScheduleVisibleLinesStabilized();
+                    _surface.InvalidateLayers(CodeEditorLayers.All);
+                }
+                else if (scroll.ScrollLeftChanged)
+                {
+                    _surface.InvalidateLayers(
+                        CodeEditorLayers.Background | CodeEditorLayers.Selection | CodeEditorLayers.Text |
+                        CodeEditorLayers.Decorations | CodeEditorLayers.Cursors | CodeEditorLayers.ScrollBars);
+                }
+                else
+                {
+                    _surface.InvalidateLayers(CodeEditorLayers.ScrollBars);
+                }
                 break;
             case ContentSizeChangedEvent size:
                 _onDidContentSizeChange.Fire(size);
@@ -529,23 +602,46 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
                 break;
             case OutgoingModelContentChangedEvent content:
                 _onDidChangeModelContent.Fire(content.Event);
-                _surface.InvalidateLineCache();
-                _surface.UpdateMaxLineWidth();
+                if (content.Event.IsFlush)
+                {
+                    _surface.InvalidateLineCache();
+                    if (!_surface.SyncGutterWidthIfNeeded())
+                    {
+                        _surface.UpdateMaxLineWidth(reset: true);
+                    }
+                    ViewModel?.VisibleLinesStabilized();
+                }
+                else
+                {
+                    _surface.InvalidateLineCacheForContentChange(content.Event);
+                    if (!_surface.SyncGutterWidthIfNeeded())
+                    {
+                        _surface.UpdateMaxLineWidth(reset: false);
+                    }
+                }
                 _surface.InvalidateLayers(CodeEditorLayers.All);
                 break;
             case OutgoingModelDecorationsChangedEvent dec:
                 _onDidChangeModelDecorations.Fire(dec.Event);
-                _surface.InvalidateLineCache();
-                _surface.InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Text | CodeEditorLayers.Decorations | CodeEditorLayers.Gutter | CodeEditorLayers.OverviewRuler);
+                var decoLayers = CodeEditorLayers.Background | CodeEditorLayers.Decorations;
+                if (dec.Event.AffectsInlineText)
+                {
+                    _surface.InvalidateLineCache();
+                    decoLayers |= CodeEditorLayers.Text;
+                }
+                if (dec.Event.AffectsGlyphMargin || dec.Event.AffectsLineNumber) decoLayers |= CodeEditorLayers.Gutter;
+                if (dec.Event.AffectsOverviewRuler) decoLayers |= CodeEditorLayers.OverviewRuler;
+                if (dec.Event.AffectsMinimap) decoLayers |= CodeEditorLayers.Minimap;
+                _surface.InvalidateLayers(decoLayers);
                 break;
             case OutgoingModelOptionsChangedEvent opts:
                 _onDidChangeModelOptions.Fire(opts.Event);
                 _surface.InvalidateLineCache();
-                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Background | CodeEditorLayers.Cursors);
+                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Background | CodeEditorLayers.Selection | CodeEditorLayers.Cursors);
                 break;
             case OutgoingModelTokensChangedEvent tokens:
                 _onDidChangeModelTokens.Fire(tokens.Event);
-                _surface.InvalidateLineCache();
+                _surface.InvalidateLineCacheForTokenRanges(tokens.Event.Ranges);
                 _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
                 break;
             case OutgoingViewZonesChangedEvent:
@@ -598,7 +694,9 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     private void OnModelLanguageChanged(ModelLanguageChangedEvent e)
     {
         _onDidChangeModelLanguage.Fire(e);
-        _surface.InvalidateLayers(CodeEditorLayers.Text);
+        _surface.InvalidateLineCache();
+        ViewModel?.VisibleLinesStabilized();
+        _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
     }
 
     private void UpdateUndoRedoState()
@@ -893,9 +991,9 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     protected override void OnMount()
     {
         _attached = true;
-        SyncProps(initial: true);
         _surface.BindLayerRefs(
             _bgRef.Current as DrawingSurfaceElement,
+            _selRef.Current as DrawingSurfaceElement,
             _textRef.Current as DrawingSurfaceElement,
             _decoRef.Current as DrawingSurfaceElement,
             _cursorRef.Current as DrawingSurfaceElement,
@@ -904,6 +1002,8 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
             _overviewRef.Current as DrawingSurfaceElement,
             _scrollRef.Current as DrawingSurfaceElement);
         _surface.Attach(Root, _viewportRef.Current);
+        SyncProps(initial: true);
+        ViewModel?.VisibleLinesStabilized();
         InitializeContributions();
         OnReady?.Invoke(this);
     }
@@ -920,6 +1020,11 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
             ViewModel.OutgoingEvent -= OnOutgoingViewModelEvent;
             ViewModel.Dispose();
             ViewModel = null;
+        }
+        if (_attachedView is not null)
+        {
+            Model.OnBeforeDetached(_attachedView);
+            _attachedView = null;
         }
         Model.DidChangeContent -= OnModelContentChanged;
         Model.DidChangeLanguage -= OnModelLanguageChanged;
@@ -941,9 +1046,10 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
 
         const string layerStyle = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
 
-        var children = new NodeList(10 + _overlaySlots.Count)
+        var children = new NodeList(11 + _overlaySlots.Count)
         {
             new DrawingSurface { Key = "bg", Ref = _bgRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderBackground },
+            new DrawingSurface { Key = "sel", Ref = _selRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderSelection },
             new DrawingSurface { Key = "text", Ref = _textRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderText },
             new DrawingSurface { Key = "deco", Ref = _decoRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderDecorations },
             new DrawingSurface { Key = "cursor", Ref = _cursorRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderCursors },
@@ -984,7 +1090,7 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
         return root;
     }
 
-    // ---- ICoreCommandsCodeEditor / IContextKeyServiceProvider / ICodeEditorService / IServicesAccessor ----
+    // ---- IEditorActionHost / ICoreCommandsCodeEditor / IContextKeyServiceProvider / ICodeEditorService / IServicesAccessor ----
 
     IContextKeyService IContextKeyServiceProvider.ContextKeyService => ContextKeyService;
     bool ICoreCommandsCodeEditor.IsReadOnly => IsReadOnly;
@@ -992,6 +1098,10 @@ public sealed partial class CodeEditor : Component, ICoreCommandsCodeEditor, ICo
     TextModel? ICoreCommandsCodeEditor.GetModel() => Model;
     bool ICoreCommandsCodeEditor.PushUndoStop() => PushUndoStop();
     void ICoreCommandsCodeEditor.ExecuteCommands(string? source, IReadOnlyList<EditCommand?> commands) => ViewModel?.ExecuteCommands(commands, source);
+    bool IEditorActionHost.ExecuteEdits(string? source, IReadOnlyList<SingleEditOperation> edits, IReadOnlyList<TextSelection>? endCursorState) =>
+        ExecuteEdits(source, edits, endCursorState);
+    LanguageConfigurationService IEditorActionHost.LanguageConfigurationService => LanguageConfigurationService;
+    LanguageFeatures? IEditorActionHost.LanguageFeatures => LanguageFeatures;
     ICoreCommandsCodeEditor? ICodeEditorService.GetFocusedCodeEditor() => this;
     ICoreCommandsCodeEditor? ICodeEditorService.GetActiveCodeEditor() => this;
     T IServicesAccessor.Get<T>() => this as T ?? throw new InvalidOperationException($"Unknown service '{typeof(T).Name}'.");

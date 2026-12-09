@@ -23,6 +23,8 @@ internal sealed class CodeBlockState : IDisposable
     private CancellationTokenSource? _throttleCts;
     private long _lastHighlightTimestamp;
     private UIRoot? _root;
+    private bool _tokensIsPrefixOfCode;
+    private int _validTokenPrefixLines;
 
     private CodeBlockState(string? language, ISyntaxHighlighter? highlighter, HighlightThemeKind theme)
     {
@@ -69,18 +71,28 @@ internal sealed class CodeBlockState : IDisposable
         }
         var span = code.AsSpan();
         var from = 0;
+        var isAppend = false;
         if (code.Length >= Code.Length && span[..Code.Length].SequenceEqual(Code.AsSpan()) && _lineStarts.Count > 0)
         {
+            isAppend = true;
             var lastLine = _lineStarts.Count - 1;
             from = _lineStarts[lastLine];
             if (_lineTexts.Count > lastLine) _lineTexts.RemoveRange(lastLine, _lineTexts.Count - lastLine);
+            if (_tokensIsPrefixOfCode)
+            {
+                // All complete lines strictly before the previously-last line remain identical
+                _validTokenPrefixLines = Math.Min(_validTokenPrefixLines, lastLine);
+            }
         }
         else
         {
             _lineStarts.Clear();
             _lineStarts.Add(0);
             _lineTexts.Clear();
+            _tokensIsPrefixOfCode = false;
+            _validTokenPrefixLines = 0;
         }
+        _ = isAppend;
         var rest = span[from..];
         int nl;
         while ((nl = rest.IndexOf('\n')) >= 0)
@@ -216,6 +228,22 @@ internal sealed class CodeBlockState : IDisposable
                 if (!ReferenceEquals(session, _session)) return;
                 Tokens = tokens;
                 TokensCode = code;
+                if (ReferenceEquals(code, Code))
+                {
+                    _tokensIsPrefixOfCode = true;
+                    _validTokenPrefixLines = tokens.Count;
+                }
+                else if (Code.Length >= code.Length && Code.AsSpan(0, code.Length).SequenceEqual(code.AsSpan()))
+                {
+                    _tokensIsPrefixOfCode = true;
+                    // Every line before the last line of `code` is guaranteed identical in `Code`
+                    _validTokenPrefixLines = Math.Max(0, tokens.Count - 1);
+                }
+                else
+                {
+                    _tokensIsPrefixOfCode = false;
+                    _validTokenPrefixLines = 0;
+                }
                 HighlightUpdated?.Invoke();
             });
         }
@@ -225,6 +253,7 @@ internal sealed class CodeBlockState : IDisposable
     {
         if (line >= Tokens.Count) return default;
         if (ReferenceEquals(TokensCode, Code)) return Tokens[line];
+        if (_tokensIsPrefixOfCode && line < _validTokenPrefixLines) return Tokens[line];
         if (line >= _lineStarts.Count) return default;
         var start = _lineStarts[line];
         if (start > TokensCode.Length) return default;

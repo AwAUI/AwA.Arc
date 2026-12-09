@@ -30,14 +30,21 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
         return ed.Model.GetLineContent(pos.LineNumber);
     }
 
-    private int ActiveColumnOffset()
+    private int ActiveLineLength()
     {
-        if (surface.Editor?.ViewModel is not { } vm) return 0;
-        var line = ActiveLineText();
-        return Math.Clamp(vm.GetPosition().Column - 1, 0, line.Length);
+        if (surface.Editor is not { ViewModel: { } vm } ed) return 0;
+        var pos = vm.GetPosition();
+        return ed.Model.GetLineLength(pos.LineNumber);
     }
 
-    public int Length => ActiveLineText().Length + _preedit.Length;
+    private int ActiveColumnOffset()
+    {
+        if (surface.Editor is not { ViewModel: { } vm } ed) return 0;
+        var pos = vm.GetPosition();
+        return Math.Clamp(pos.Column - 1, 0, ed.Model.GetLineLength(pos.LineNumber));
+    }
+
+    public int Length => ActiveLineLength() + _preedit.Length;
 
     public TextInputRange Selection
     {
@@ -48,12 +55,12 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
             {
                 return new TextInputRange(col + _preeditSelection.Start, col + _preeditSelection.End);
             }
-            if (surface.Editor?.ViewModel is { } vm)
+            if (surface.Editor is { ViewModel: { } vm } ed)
             {
                 var sel = vm.GetSelection();
                 if (sel.StartLineNumber == sel.EndLineNumber)
                 {
-                    var lineLen = ActiveLineText().Length;
+                    var lineLen = ed.Model.GetLineLength(sel.StartLineNumber);
                     return new TextInputRange(
                         Math.Clamp(sel.StartColumn - 1, 0, lineLen),
                         Math.Clamp(sel.EndColumn - 1, 0, lineLen));
@@ -63,9 +70,9 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
         }
         set
         {
-            if (surface.Editor?.ViewModel is not { } vm) return;
+            if (surface.Editor is not { ViewModel: { } vm } ed) return;
             var pos = vm.GetPosition();
-            var lineLen = ActiveLineText().Length;
+            var lineLen = ed.Model.GetLineLength(pos.LineNumber);
             var start = Math.Clamp(value.Start, 0, lineLen) + 1;
             var end = Math.Clamp(value.End, 0, lineLen) + 1;
             vm.SetSelections("ime", [new TextSelection(pos.LineNumber, start, pos.LineNumber, end)]);
@@ -120,7 +127,7 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
             var e = Math.Clamp(selection.End, 0, text.Length);
             _preeditSelection = new TextInputRange(s, e);
         }
-        surface.InvalidateLayers(CodeEditorLayers.Cursors);
+        surface.ResetBlinkTimer();
     }
 
     public void Commit(string text)
@@ -136,7 +143,7 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
         {
             surface.Editor?.Trigger("keyboard", EditorHandler.CompositionEnd, null);
         }
-        surface.InvalidateLayers(CodeEditorLayers.Cursors);
+        surface.ResetBlinkTimer();
     }
 
     public void ReplaceRange(TextInputRange range, string text)

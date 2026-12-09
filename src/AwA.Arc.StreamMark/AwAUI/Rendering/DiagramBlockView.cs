@@ -20,7 +20,18 @@ public sealed class DiagramBlockView : BlockView
     private const string ShowCodeState = "diagram.code";
     internal const double MaxDiagramHeight = 6000;
 
-    private static readonly BlockResultCache<DiagramResult> DiagramCache = new(64);
+    private readonly record struct DiagramRenderKey(
+        IDiagramRenderer? Renderer,
+        string? Language,
+        bool IsDark,
+        Color Foreground,
+        Color Background,
+        Color Accent,
+        string? FontFamily,
+        double FontSize,
+        string Code);
+
+    private static readonly BlockResultCache<DiagramRenderKey, DiagramResult> DiagramCache = new(64);
 
     private readonly CodeTextView _code = new();
     private DiagramResult? _diagram;
@@ -28,7 +39,8 @@ public sealed class DiagramBlockView : BlockView
     private bool _showCode;
     private bool _copied;
     private IDisposable? _copiedTimer;
-    private string _renderKey = "";
+    private DiagramRenderKey _renderKey;
+    private bool _hasRenderKey;
     private string _titleText = "diagram";
     private CancellationTokenSource? _cts;
 
@@ -39,18 +51,26 @@ public sealed class DiagramBlockView : BlockView
         var shared = CodeBlockState.For(context, topKey, code.Language, segmentKey.Segment, Root);
         shared.Update(code.Code);
         _code.Set(context, segmentKey, shared, 0, int.MaxValue, wrap: false, showLineNumbers: false, firstLineNumber: 1);
-        _showCode = context.State.Get(topKey, StateKey(ShowCodeState, segmentKey.Segment), false);
-        _titleText = code.Language ?? "diagram";
+        var showCode = context.State.Get(topKey, StateKey(ShowCodeState, segmentKey.Segment), false);
+        var titleText = code.Language ?? "diagram";
+        var structureChanged = contextChanged || previous is null || showCode != _showCode || !string.Equals(titleText, _titleText, StringComparison.Ordinal);
+        _showCode = showCode;
+        _titleText = titleText;
 
         var env = ResolveEnvironment(context.Style);
         var renderer = context.Services.FindDiagramRenderer(code.Language);
-        var key = RenderKey(code, env, renderer);
-        if (key != _renderKey)
+        var key = new DiagramRenderKey(renderer, code.Language, env.IsDark, env.Foreground, env.Background, env.Accent, env.FontFamily, env.FontSize, code.Code);
+        if (!_hasRenderKey || key != _renderKey)
         {
             _renderKey = key;
+            _hasRenderKey = true;
             StartRender(code, env, renderer);
+            structureChanged = true;
         }
-        InvalidateStructure();
+        if (structureChanged)
+        {
+            InvalidateStructure();
+        }
     }
 
     private static DiagramRenderContext ResolveEnvironment(MarkdownStyle style)
@@ -65,9 +85,6 @@ public sealed class DiagramBlockView : BlockView
             style.FontFamilies.Count > 0 ? style.FontFamilies[0] : null,
             style.FontSize);
     }
-
-    private static string RenderKey(CodeBlock code, DiagramRenderContext env, IDiagramRenderer? renderer) => FormattableString.Invariant(
-        $"{RuntimeHelpers.GetHashCode(renderer)}\n{code.Language}\n{env.IsDark}\n{env.Foreground}\n{env.Background}\n{env.Accent}\n{env.FontFamily}\n{env.FontSize}\n{code.Code}");
 
     private void StartRender(CodeBlock code, DiagramRenderContext renderContext, IDiagramRenderer? renderer)
     {
@@ -143,13 +160,24 @@ public sealed class DiagramBlockView : BlockView
         var style = Context.Style;
         var surface = new DrawingSurface
         {
-            Style = "flex:1;width:100%;height:76vh;",
-            AlwaysRepaint = true,
+            Style = "display:block;width:100%;height:72vh;",
+            Measure = ctx =>
+            {
+                var nat = diagram.Size;
+                var w = float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : MathF.Max(320f, nat.Width);
+                var h = float.IsFinite(ctx.AvailableHeight) && ctx.AvailableHeight > 0
+                    ? ctx.AvailableHeight
+                    : (nat.Width > 0 && nat.Height > 0 ? Math.Clamp(w * (nat.Height / nat.Width), 240f, 720f) : 420f);
+                return new Size(w, h);
+            },
             Draw = ctx =>
             {
                 var nat = diagram.Size;
                 if (nat.Width <= 0 || nat.Height <= 0) return;
-                var scale = MathF.Min(ctx.ContentBox.Width / nat.Width, ctx.ContentBox.Height / nat.Height);
+                var pad = 16f;
+                var availW = MathF.Max(1f, ctx.ContentBox.Width - pad * 2f);
+                var availH = MathF.Max(1f, ctx.ContentBox.Height - pad * 2f);
+                var scale = MathF.Min(availW / nat.Width, availH / nat.Height);
                 var w = nat.Width * scale;
                 var h = nat.Height * scale;
                 var dst = new Rect(ctx.ContentBox.X + (ctx.ContentBox.Width - w) * 0.5f, ctx.ContentBox.Y + (ctx.ContentBox.Height - h) * 0.5f, w, h);
@@ -201,7 +229,6 @@ public sealed class DiagramBlockView : BlockView
             body = new DrawingSurface
             {
                 Style = "display:block;width:100%;",
-                AlwaysRepaint = true,
                 Measure = ctx =>
                 {
                     var nat = diagram.Size;

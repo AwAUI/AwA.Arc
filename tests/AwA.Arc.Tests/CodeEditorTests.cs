@@ -222,4 +222,199 @@ public sealed class CodeEditorTests
         Assert.Equal("line1\nline3", editor.GetText());
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public void CodeEditor_PointerHoverClickDrag_KeyboardNavDelete_And_OverlayIsolation()
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 900f, height: 420f);
+        host.Mount(new CodeEditor
+        {
+            Text = SampleCSharp,
+            LanguageId = "csharp",
+            ShowLineNumbers = true,
+            ShowMinimap = true,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+        var editorEl = host.FindBySlot("arc-code-editor");
+        Assert.NotNull(editorEl);
+        var rect = editorEl!.GetBoundingClientRect();
+
+        // 1. Hover then click at exact same point (regression: previously swallowed by <1.5px hover filter)
+        var line3Y = (float)(rect.Y + editor!.Surface.GetY(3) + editor.Surface.LineHeight * 0.5);
+        var colX = (float)(rect.X + editor.Surface.GetX(3, 8));
+        host.ClickAt(new Point(colX, line3Y));
+        Assert.True(editor.IsTextFocused);
+        var clickedPos = editor.GetPosition();
+        Assert.NotNull(clickedPos);
+        Assert.Equal(3, clickedPos!.Value.LineNumber);
+        Assert.True(clickedPos.Value.Column > 1, $"Expected cursor column > 1 after clicking line 3, got {clickedPos.Value}");
+
+        // 2. Drag selection across line 3
+        var dragStartX = (float)(rect.X + editor.Surface.GetX(3, 1));
+        var dragEndX = (float)(rect.X + editor.Surface.GetX(3, 7));
+        host.PointerDown(new Point(dragStartX, line3Y));
+        host.PointerMove(new Point(dragEndX, line3Y));
+        host.PointerUp(new Point(dragEndX, line3Y));
+        var dragSel = editor.GetSelection();
+        Assert.NotNull(dragSel);
+        Assert.False(dragSel!.Value.IsEmpty, "Expected non-empty drag selection");
+        Assert.Equal("public", editor.Model.GetValueInRange(dragSel.Value.Range));
+
+        // 3. Escape cancels selection (requires textInputFocus context key)
+        host.KeyDown(editorEl, PhysicalKey.Escape);
+        Assert.True(editor.GetSelection()!.Value.IsEmpty, "Escape should clear selection");
+
+        // 4. Arrow keys, Home/End, Backspace, Delete, Enter, Tab, and TypeText via InputManager
+        editor.SetPosition(new EditorPosition(1, 1));
+        host.KeyDown(editorEl, PhysicalKey.ArrowRight);
+        Assert.Equal(new EditorPosition(1, 2), editor.GetPosition());
+        host.KeyDown(editorEl, PhysicalKey.ArrowDown);
+        Assert.Equal(2, editor.GetPosition()!.Value.LineNumber);
+        host.KeyDown(editorEl, PhysicalKey.ArrowUp);
+        Assert.Equal(1, editor.GetPosition()!.Value.LineNumber);
+        host.KeyDown(editorEl, PhysicalKey.End);
+        var line1MaxCol = editor.Model.GetLineMaxColumn(1);
+        Assert.Equal(new EditorPosition(1, line1MaxCol), editor.GetPosition());
+
+        // Type text + Backspace + Delete
+        host.TypeText(" // hi");
+        Assert.StartsWith("namespace Demo; // hi", editor.Model.GetLineContent(1), StringComparison.Ordinal);
+        host.KeyDown(editorEl, PhysicalKey.Backspace);
+        host.KeyDown(editorEl, PhysicalKey.Backspace);
+        Assert.StartsWith("namespace Demo; // ", editor.Model.GetLineContent(1), StringComparison.Ordinal);
+
+        host.KeyDown(editorEl, PhysicalKey.ArrowLeft);
+        host.KeyDown(editorEl, PhysicalKey.Delete);
+        Assert.StartsWith("namespace Demo; //", editor.Model.GetLineContent(1), StringComparison.Ordinal);
+
+        // Word navigation (Alt+Left on macOS, Ctrl+Left on Win/Linux)
+        var wordMod = OperatingSystem.IsMacOS() ? KeyModifiers.Alt : KeyModifiers.Control;
+        var beforeWordLeft = editor.GetPosition()!.Value.Column;
+        host.KeyDown(editorEl, PhysicalKey.ArrowLeft, "ArrowLeft", wordMod);
+        Assert.True(editor.GetPosition()!.Value.Column < beforeWordLeft, "Word-left should move cursor left by a word");
+
+        // 5. Overlay isolation: opening Find and pressing Cmd/Ctrl+A in Find input must NOT select editor text
+        var find = editor.GetContribution<FindController>(FindController.Id)!;
+        find.Open(replace: false);
+        host.Frame();
+        var findInput = host.FindAll(static e => e.Tag == "input").FirstOrDefault();
+        Assert.NotNull(findInput);
+        findInput!.Focus();
+        host.Frame();
+        editor.SetPosition(new EditorPosition(1, 1));
+        var primaryMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        host.KeyDown(findInput, PhysicalKey.KeyA, "a", primaryMod);
+        Assert.True(editor.GetSelection()!.Value.IsEmpty, "Cmd/Ctrl+A inside Find overlay must not select CodeEditor text");
+
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void CodeEditor_SyntaxHighlighting_NoBogusHorizontalScrollbar_And_SharedTextEngine()
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 900f, height: 420f);
+        host.Mount(new CodeEditor
+        {
+            Text = SampleCSharp,
+            LanguageId = "csharp",
+            ShowLineNumbers = true,
+            ShowMinimap = true,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+
+        // 1. Shared TextEngine from UIRoot (no duplicate SystemFonts collection)
+        Assert.False(editor!.Surface.Metrics.IsPlaceholder);
+        Assert.Same(host.Root.TextEngine, editor.Surface.Metrics.Engine);
+
+        // 2. Monarch syntax highlighting actually produces multiple distinct token foreground colors
+        var line1Tokens = editor.Model.Tokenization.GetLineTokens(1); // "namespace Demo;"
+        var line3Tokens = editor.Model.Tokenization.GetLineTokens(3); // "public sealed class Calculator"
+        var fgColors = new HashSet<int>();
+        for (var i = 0; i < line1Tokens.GetCount(); i++) fgColors.Add((int)line1Tokens.GetForeground(i));
+        for (var i = 0; i < line3Tokens.GetCount(); i++) fgColors.Add((int)line3Tokens.GetForeground(i));
+        Assert.True(fgColors.Count >= 2,
+            $"Expected >=2 distinct foreground colors, got {fgColors.Count}: hasTokens={editor.Model.Tokenization.HasTokens}, " +
+            $"support={editor.TokenizationRegistry.Get("csharp")?.GetType().Name ?? "null"}, " +
+            $"l1Count={line1Tokens.GetCount()}, l3Count={line3Tokens.GetCount()}, " +
+            $"fgs=[{string.Join(',', fgColors)}], lang={editor.Model.GetLanguageId()}");
+
+        // 3. No bogus horizontal scrollbar on short lines
+        Assert.True(
+            editor.ViewModel!.ViewLayout.GetScrollWidth() <= editor.Surface.ContentWidth + 1,
+            $"Short lines should not trigger horizontal scrollbar: scrollWidth={editor.ViewModel.ViewLayout.GetScrollWidth():F1}, contentWidth={editor.Surface.ContentWidth:F1}");
+
+        // 4. Long line DOES trigger horizontal scrollbar
+        editor.SetText(new string('x', 220));
+        host.Frame();
+        Assert.True(
+            editor.ViewModel.ViewLayout.GetScrollWidth() > editor.Surface.ContentWidth + 1,
+            "Long line should enable horizontal scrollbar");
+
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void CodeEditor_GutterWidth_ResizesDynamicallyWithLineCount()
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 900f, height: 420f);
+        host.Mount(new CodeEditor
+        {
+            Text = SampleCSharp,
+            LanguageId = "csharp",
+            ShowLineNumbers = true,
+            ShowMinimap = true,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+        var initialGutter = editor!.Surface.GutterWidth;
+        var initialContent = editor.Surface.ContentWidth;
+        var charW = editor.Surface.CharWidth;
+
+        // Grow document past 15,000 lines via edit (5 digits vs initial 2 digits)
+        var extraLines = string.Concat(Enumerable.Repeat("\nvar x = 1;", 15_100));
+        var lastLine = editor.Model.GetLineCount();
+        var lastCol = editor.Model.GetLineMaxColumn(lastLine);
+        editor.PushUndoStop();
+        editor.ExecuteEdits("paste", [new SingleEditOperation(new EditorRange(lastLine, lastCol, lastLine, lastCol), extraLines)]);
+        editor.PushUndoStop();
+
+        Assert.True(editor.Model.GetLineCount() > 15_000);
+        var expandedGutter = editor.Surface.GutterWidth;
+        var expectedDelta = Math.Floor(3 * charW);
+        Assert.True(
+            expandedGutter >= initialGutter + expectedDelta,
+            $"Expected gutter width to grow by at least ~3 char widths ({expectedDelta:F1}px) for 5-digit lines, was {initialGutter:F1} -> {expandedGutter:F1}");
+        Assert.True(
+            editor.Surface.ContentWidth < initialContent,
+            $"Expected content width to shrink when gutter expands: {initialContent:F1} -> {editor.Surface.ContentWidth:F1}");
+
+        // Scroll to 5-digit lines and render without diagnostics
+        editor.RevealLine(15_097);
+        host.Frame();
+        using (var bmp = host.RenderBitmap(Color.Black))
+        {
+            Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.Black) > 2000);
+        }
+
+        // Undo back to 2-digit line count: gutter should shrink back to original width
+        Assert.True(editor.Undo());
+        Assert.Equal(initialGutter, editor.Surface.GutterWidth);
+        Assert.Equal(initialContent, editor.Surface.ContentWidth);
+
+        // Flush / SetValue with 4-digit line count also updates gutter width
+        editor.Model.SetValue(string.Join('\n', Enumerable.Range(1, 1_500).Select(static i => $"line {i}")));
+        Assert.True(
+            editor.Surface.GutterWidth >= initialGutter + Math.Floor(2 * charW),
+            $"Expected gutter width to grow for 4-digit SetValue: {initialGutter:F1} -> {editor.Surface.GutterWidth:F1}");
+
+        Assert.Empty(host.Diagnostics);
+    }
 }

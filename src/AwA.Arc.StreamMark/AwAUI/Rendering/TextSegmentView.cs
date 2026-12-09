@@ -35,9 +35,14 @@ public sealed class TextSegmentView : ISelectableSegment
     private float _layoutWidth = float.NaN;
     private float _builtWidth = float.NaN;
     private bool _layoutDirty = true;
+    private bool _hasWidthDependentPlaceholder;
     private bool _isDocumentTail;
     private int _hoverLink = -1;
+    private int _hoverLinkStart;
+    private int _hoverLinkEnd;
     private int _hoverCitation = -1;
+    private bool[]? _linkAllowedCache;
+    private InlineContent? _linkAllowedContent;
 
     private readonly List<InlineBoxRecord> _inlineBoxes = [];
     private readonly List<PlaceholderRecord> _placeholders = [];
@@ -46,6 +51,9 @@ public sealed class TextSegmentView : ISelectableSegment
     private readonly List<Rect> _rectScratch = [];
     private readonly List<int> _boundaryScratch = [];
     private readonly List<(long FromEnd, int Length, TimeSpan Time)> _fadeBatches = [];
+    private readonly List<int> _fadeBreakScratch = new(8);
+    private readonly List<float> _fadeOpacityScratch = new(8);
+    private int[]? _lastFadeBreaks;
     private IDisposable? _fadeTimer;
     private StreamingState? _subscribedStreaming;
 
@@ -74,8 +82,8 @@ public sealed class TextSegmentView : ISelectableSegment
         _surface = surface;
         if (_context is not null)
         {
-            _context.Selection.Changed -= OnSelectionChanged;
-            if (surface is not null) _context.Selection.Changed += OnSelectionChanged;
+            _context.Selection.ScopedChanged -= OnSelectionChanged;
+            if (surface is not null) _context.Selection.ScopedChanged += OnSelectionChanged;
         }
         SyncStreamingSubscription();
         if (surface is not null) ScheduleFadeIfNeeded();
@@ -83,7 +91,7 @@ public sealed class TextSegmentView : ISelectableSegment
 
     internal void Detach()
     {
-        if (_context is not null) _context.Selection.Changed -= OnSelectionChanged;
+        if (_context is not null) _context.Selection.ScopedChanged -= OnSelectionChanged;
         if (_subscribedStreaming is not null)
         {
             _subscribedStreaming.CaretVisibilityChanged -= OnCaretVisibilityChanged;
@@ -150,12 +158,12 @@ public sealed class TextSegmentView : ISelectableSegment
         }
         if (_context is not null && !ReferenceEquals(_context.Selection, context.Selection))
         {
-            _context.Selection.Changed -= OnSelectionChanged;
-            if (_surface is not null) context.Selection.Changed += OnSelectionChanged;
+            _context.Selection.ScopedChanged -= OnSelectionChanged;
+            if (_surface is not null) context.Selection.ScopedChanged += OnSelectionChanged;
         }
         else if (_context is null && _surface is not null)
         {
-            context.Selection.Changed += OnSelectionChanged;
+            context.Selection.ScopedChanged += OnSelectionChanged;
         }
         _context = context;
         _content = content;
@@ -179,7 +187,10 @@ public sealed class TextSegmentView : ISelectableSegment
         _surface?.InvalidateLayout();
     }
 
-    private void OnSelectionChanged() => InvalidateVisual();
+    private void OnSelectionChanged(SelectionChange change)
+    {
+        if (change.Affects(Key)) InvalidateVisual();
+    }
     private void OnCaretVisibilityChanged() => InvalidateVisual();
 
     private void SyncStreamingSubscription()
@@ -296,6 +307,20 @@ public sealed class TextSegmentView : ISelectableSegment
         // 4. 绘制文字（若为流式尾部且有渐显批次，使用 TextLayout.Paint 断点分段按批次透明度绘制）
         PaintTextWithTailFade(dc, origin);
 
+        // 4b. 绘制悬停链接下划线（零重排、零重新整形）
+        if (_hoverLink >= 0 && _hoverLinkEnd > _hoverLinkStart)
+        {
+            _rectScratch.Clear();
+            _layout.GetSelectionRects(new TextRange(_hoverLinkStart, _hoverLinkEnd), _rectScratch);
+            var underlineColor = style.LinkForegroundColor;
+            for (var i = 0; i < _rectScratch.Count; i++)
+            {
+                var r = _rectScratch[i];
+                var y = origin.Y + r.Bottom - 1.5f;
+                dc.FillRect(new Rect(origin.X + r.X, y, r.Width, 1f), underlineColor);
+            }
+        }
+
         // 5. 绘制内嵌占位对象（行内公式、图片、复选框、Citation 标签等）
         for (var i = 0; i < _placeholders.Count; i++)
         {
@@ -340,9 +365,12 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
 
-        // 合并为最多 6 个严格递增断点
-        var breakList = new List<int>(8);
-        var opacityList = new List<float>(8) { 1f }; // 第 0 段是已完全显示的前缀
+        // 合并为最多 6 个严格递增断点（复用 scratch 缓冲区并缓存 breaks 数组引用，避免每帧击穿 TextLayout.SegmentPaintData）
+        var breakList = _fadeBreakScratch;
+        var opacityList = _fadeOpacityScratch;
+        breakList.Clear();
+        opacityList.Clear();
+        opacityList.Add(1f); // 第 0 段是已完全显示的前缀
         var maxBuckets = Math.Min(6, _fadeBatches.Count);
         var step = Math.Max(1, (_fadeBatches.Count + maxBuckets - 1) / maxBuckets);
         var lastBreak = -1;
@@ -362,8 +390,25 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
 
-        var breaks = breakList.ToArray();
-        var segCount = breaks.Length + 1;
+        var breaks = _lastFadeBreaks;
+        var sameBreaks = breaks is not null && breaks.Length == breakList.Count;
+        if (sameBreaks)
+        {
+            for (var i = 0; i < breaks!.Length; i++)
+            {
+                if (breaks[i] != breakList[i])
+                {
+                    sameBreaks = false;
+                    break;
+                }
+            }
+        }
+        if (!sameBreaks)
+        {
+            breaks = breakList.ToArray();
+            _lastFadeBreaks = breaks;
+        }
+        var segCount = breaks!.Length + 1;
         Span<int> labels = segCount <= 16 ? stackalloc int[segCount] : new int[segCount];
         for (var i = 0; i < segCount; i++) labels[i] = i;
 
@@ -388,12 +433,16 @@ public sealed class TextSegmentView : ISelectableSegment
 
     private void EnsureLayout(TextEngine engine, float maxWidth)
     {
-        if (!_layoutDirty && _layout is not null && MathF.Abs(_layoutWidth - maxWidth) < 0.5f)
+        var sameWidth = (float.IsPositiveInfinity(_layoutWidth) && float.IsPositiveInfinity(maxWidth))
+            || MathF.Abs(_layoutWidth - maxWidth) < 0.5f;
+        if (!_layoutDirty && _layout is not null && sameWidth)
         {
             return;
         }
-        var style = _context!.Style;
-        var needRebuild = _layoutDirty || _layout is null || (_placeholders.Count > 0 && MathF.Abs(_builtWidth - maxWidth) > 2f);
+        var widthDelta = (float.IsPositiveInfinity(_builtWidth) && float.IsPositiveInfinity(maxWidth))
+            ? 0f
+            : MathF.Abs(_builtWidth - maxWidth);
+        var needRebuild = _layoutDirty || _layout is null || (_hasWidthDependentPlaceholder && float.IsFinite(maxWidth) && widthDelta > 2f);
         if (needRebuild)
         {
             BuildParagraph(engine, maxWidth);
@@ -431,6 +480,7 @@ public sealed class TextSegmentView : ISelectableSegment
 
         _inlineBoxes.Clear();
         _placeholders.Clear();
+        _hasWidthDependentPlaceholder = false;
 
         var text = _content.Text;
         var len = text.Length;
@@ -450,19 +500,25 @@ public sealed class TextSegmentView : ISelectableSegment
         var builder = new ParagraphBuilder(pStyle, engine);
 
         // 收集并排序去重所有边界点（复用 _boundaryScratch，零 SortedSet / ToArray 分配）
+        var spans = _content.Spans;
+        var objects = _content.Objects;
+        var spansSorted = true;
+        var objectsSorted = true;
         var points = _boundaryScratch;
         points.Clear();
         points.Add(0);
         points.Add(len);
-        for (var i = 0; i < _content.Spans.Length; i++)
+        for (var i = 0; i < spans.Length; i++)
         {
-            var s = _content.Spans[i];
+            var s = spans[i];
+            if (i > 0 && s.Start < spans[i - 1].Start) spansSorted = false;
             points.Add(Math.Clamp(s.Start, 0, len));
             points.Add(Math.Clamp(s.End, 0, len));
         }
-        for (var i = 0; i < _content.Objects.Length; i++)
+        for (var i = 0; i < objects.Length; i++)
         {
-            var o = _content.Objects[i];
+            var o = objects[i];
+            if (i > 0 && o.Offset < objects[i - 1].Offset) objectsSorted = false;
             if (o.Offset >= 0 && o.Offset < len)
             {
                 points.Add(o.Offset);
@@ -479,7 +535,9 @@ public sealed class TextSegmentView : ISelectableSegment
             }
         }
 
-        var isStandaloneImage = _content.Objects.Length == 1 && len == 1 && _content.Objects[0].Kind == InlineObjectKind.Image;
+        var isStandaloneImage = objects.Length == 1 && len == 1 && objects[0].Kind == InlineObjectKind.Image;
+        var spanCursor = 0;
+        var objCursor = 0;
 
         for (var p = 0; p < uniqueCount - 1; p++)
         {
@@ -487,15 +545,32 @@ public sealed class TextSegmentView : ISelectableSegment
             var end = points[p + 1];
             if (end <= start) continue;
 
-            if (end == start + 1 && text[start] == InlineObject.Placeholder && FindObject(start) is { } obj)
+            if (end == start + 1 && text[start] == InlineObject.Placeholder)
             {
-                var drawable = CreateDrawable(obj, ctx, engine, maxWidth, isStandaloneImage);
-                if (drawable is not null)
+                InlineObject? obj = null;
+                if (objectsSorted)
                 {
-                    var phIndex = builder.PlaceholderCount;
-                    builder.AddPlaceholder(new PlaceholderStyle(drawable.Size.Width, drawable.Size.Height, PlaceholderAlignment.Baseline, drawable.Baseline));
-                    _placeholders.Add(new PlaceholderRecord(phIndex, start, obj, drawable));
-                    continue;
+                    while (objCursor < objects.Length && objects[objCursor].Offset < start) objCursor++;
+                    if (objCursor < objects.Length && objects[objCursor].Offset == start) obj = objects[objCursor];
+                }
+                else
+                {
+                    obj = FindObject(start);
+                }
+                if (obj is not null)
+                {
+                    var drawable = CreateDrawable(obj, ctx, engine, maxWidth, isStandaloneImage);
+                    if (drawable is not null)
+                    {
+                        if (obj.Kind is InlineObjectKind.Image or InlineObjectKind.Component)
+                        {
+                            _hasWidthDependentPlaceholder = true;
+                        }
+                        var phIndex = builder.PlaceholderCount;
+                        builder.AddPlaceholder(new PlaceholderStyle(drawable.Size.Width, drawable.Size.Height, PlaceholderAlignment.Baseline, drawable.Baseline));
+                        _placeholders.Add(new PlaceholderRecord(phIndex, start, obj, drawable));
+                        continue;
+                    }
                 }
             }
 
@@ -504,16 +579,42 @@ public sealed class TextSegmentView : ISelectableSegment
             int linkStart = start, linkEnd = end;
             int compIndex = -1;
             int textStyleIndex = -1;
-            for (var i = 0; i < _content.Spans.Length; i++)
+            if (spansSorted)
             {
-                var sp = _content.Spans[i];
-                if (sp.Start <= start && sp.End >= end)
+                while (spanCursor < spans.Length && spans[spanCursor].End <= start) spanCursor++;
+                for (var i = spanCursor; i < spans.Length; i++)
                 {
-                    flags |= sp.Style;
-                    if (sp.LinkIndex >= 0) { linkIndex = sp.LinkIndex; linkStart = sp.Start; linkEnd = sp.End; }
-                    if (sp.ComponentIndex >= 0) compIndex = sp.ComponentIndex;
-                    if (sp.TextStyleIndex >= 0) textStyleIndex = sp.TextStyleIndex;
+                    var sp = spans[i];
+                    if (sp.Start >= end) break;
+                    if (sp.Start <= start && sp.End >= end)
+                    {
+                        flags |= sp.Style;
+                        if (sp.LinkIndex >= 0) { linkIndex = sp.LinkIndex; linkStart = sp.Start; linkEnd = sp.End; }
+                        if (sp.ComponentIndex >= 0) compIndex = sp.ComponentIndex;
+                        if (sp.TextStyleIndex >= 0) textStyleIndex = sp.TextStyleIndex;
+                    }
                 }
+            }
+            else
+            {
+                for (var i = 0; i < spans.Length; i++)
+                {
+                    var sp = spans[i];
+                    if (sp.Start <= start && sp.End >= end)
+                    {
+                        flags |= sp.Style;
+                        if (sp.LinkIndex >= 0) { linkIndex = sp.LinkIndex; linkStart = sp.Start; linkEnd = sp.End; }
+                        if (sp.ComponentIndex >= 0) compIndex = sp.ComponentIndex;
+                        if (sp.TextStyleIndex >= 0) textStyleIndex = sp.TextStyleIndex;
+                    }
+                }
+            }
+
+            // Fast path: unstyled plain run uses baseTextStyle directly (zero TextStyle allocation)
+            if (flags == InlineStyle.None && linkIndex < 0 && compIndex < 0 && textStyleIndex < 0)
+            {
+                builder.AddText(text.AsSpan(start, end - start));
+                continue;
             }
 
             CssColor? htmlFg = null, htmlBg = null;
@@ -533,10 +634,7 @@ public sealed class TextSegmentView : ISelectableSegment
             var isAllowedLink = false;
             if (linkIndex >= 0 && linkIndex < _content.Links.Length && (flags & InlineStyle.IncompleteLink) == 0)
             {
-                var link = _content.Links[linkIndex];
-                var s0 = Math.Clamp(linkStart, 0, len);
-                var e0 = Math.Clamp(linkEnd, s0, len);
-                isAllowedLink = ctx.Services.Links.Evaluate(link.Url, text[s0..e0]) != LinkDecision.Block;
+                isAllowedLink = IsLinkAllowed(ctx, linkIndex, linkStart, linkEnd);
             }
 
             InlineComponentStyle? compStyle = null;
@@ -574,7 +672,7 @@ public sealed class TextSegmentView : ISelectableSegment
 
             var deco = TextDecorationLine.None;
             if ((flags & InlineStyle.Strikethrough) != 0) deco |= TextDecorationLine.LineThrough;
-            if ((flags & InlineStyle.Underline) != 0 || (isAllowedLink && linkIndex == _hoverLink) || (compStyle?.Underline == true))
+            if ((flags & InlineStyle.Underline) != 0 || (compStyle?.Underline == true))
             {
                 deco |= TextDecorationLine.Underline;
             }
@@ -724,6 +822,35 @@ public sealed class TextSegmentView : ISelectableSegment
         }
     }
 
+    private bool IsLinkAllowed(RenderContext ctx, int linkIndex, int linkStart, int linkEnd)
+    {
+        if (!ReferenceEquals(_linkAllowedContent, _content) || _linkAllowedCache is null || _linkAllowedCache.Length != _content.Links.Length)
+        {
+            _linkAllowedContent = _content;
+            _linkAllowedCache = new bool[_content.Links.Length];
+            var text = _content.Text;
+            var len = text.Length;
+            for (var i = 0; i < _content.Links.Length; i++)
+            {
+                var l = _content.Links[i];
+                var s0 = 0;
+                var e0 = 0;
+                for (var s = 0; s < _content.Spans.Length; s++)
+                {
+                    var sp = _content.Spans[s];
+                    if (sp.LinkIndex == i)
+                    {
+                        s0 = Math.Clamp(sp.Start, 0, len);
+                        e0 = Math.Clamp(sp.End, s0, len);
+                        break;
+                    }
+                }
+                _linkAllowedCache[i] = ctx.Services.Links.Evaluate(l.Url, text[s0..e0]) != LinkDecision.Block;
+            }
+        }
+        return (uint)linkIndex < (uint)_linkAllowedCache.Length && _linkAllowedCache[linkIndex];
+    }
+
     internal void HandlePointerMove(PointerEvent e)
     {
         if (_context is null || _layout is null || _surface is null) return;
@@ -731,21 +858,20 @@ public sealed class TextSegmentView : ISelectableSegment
         var pos = _layout.HitTest(local).Offset;
 
         var (linkIdx, linkStart, linkEnd) = FindLinkSpan(pos);
-        if (linkIdx >= 0)
+        if (linkIdx >= 0 && !IsLinkAllowed(_context, linkIdx, linkStart, linkEnd))
         {
-            var l = _content.Links[linkIdx];
-            var linkText = _content.Text[Math.Clamp(linkStart, 0, _content.Text.Length)..Math.Clamp(linkEnd, 0, _content.Text.Length)];
-            if (_context.Services.Links.Evaluate(l.Url, linkText) == LinkDecision.Block) linkIdx = -1;
+            linkIdx = -1;
         }
         if (linkIdx != _hoverLink)
         {
             _hoverLink = linkIdx;
-            _layoutDirty = true;
+            _hoverLinkStart = linkIdx >= 0 ? Math.Clamp(linkStart, 0, _content.Text.Length) : 0;
+            _hoverLinkEnd = linkIdx >= 0 ? Math.Clamp(linkEnd, _hoverLinkStart, _content.Text.Length) : 0;
             InvalidateVisual();
             if (linkIdx >= 0)
             {
                 var l = _content.Links[linkIdx];
-                var linkText = _content.Text[Math.Clamp(linkStart, 0, _content.Text.Length)..Math.Clamp(linkEnd, 0, _content.Text.Length)];
+                var linkText = _content.Text[_hoverLinkStart.._hoverLinkEnd];
                 _context.OnLinkHovered?.Invoke(new LinkHoveredEventArgs(l.Url, linkText));
             }
             else
@@ -778,7 +904,8 @@ public sealed class TextSegmentView : ISelectableSegment
         if (_hoverLink >= 0)
         {
             _hoverLink = -1;
-            _layoutDirty = true;
+            _hoverLinkStart = 0;
+            _hoverLinkEnd = 0;
             InvalidateVisual();
             _context?.OnLinkHovered?.Invoke(new LinkHoveredEventArgs(null));
         }

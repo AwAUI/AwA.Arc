@@ -30,15 +30,33 @@ internal sealed class CodeEditorTextMetrics
         return created;
     }
 
+    public static CodeEditorTextMetrics CreatePlaceholder(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35) =>
+        new(fontFamilies, fontSize, lineHeightRatio);
+
+    private readonly TextEngine? _engine;
+
+    private CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio)
+    {
+        _engine = null;
+        IsPlaceholder = true;
+        FontFamilies = fontFamilies;
+        FontSize = Math.Max(8, fontSize);
+        LineHeight = Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
+        CharWidth = FontSize * 0.6;
+        FullwidthCharWidth = CharWidth * 2;
+        Baseline = LineHeight * 0.78;
+    }
+
     public CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35, TextEngine? engine = null)
     {
-        Engine = engine ?? DefaultEngine;
+        _engine = engine ?? DefaultEngine;
+        IsPlaceholder = false;
         FontFamilies = fontFamilies;
         FontSize = Math.Max(8, fontSize);
         LineHeight = Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
 
         var query = new FontQuery(fontFamilies, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal);
-        Face = Engine.Fonts.Match(query);
+        Face = _engine.Fonts.Match(query);
 
         if (Face is not null)
         {
@@ -84,7 +102,8 @@ internal sealed class CodeEditorTextMetrics
         FullwidthCharWidth = CharWidth * 2;
     }
 
-    public TextEngine Engine { get; }
+    public TextEngine Engine => _engine ?? DefaultEngine;
+    public bool IsPlaceholder { get; }
     public IReadOnlyList<string> FontFamilies { get; }
     public double FontSize { get; }
     public double LineHeight { get; }
@@ -117,10 +136,12 @@ internal sealed class CodeEditorTextCache : IDisposable
 
     public CodeEditorTextMetrics Metrics { get; }
     public Color[]? Palette => _palette;
+    public Color DefaultForeground { get; set; } = Color.White;
 
-    public void SetPalette(Color[]? palette)
+    public void SetPalette(Color[]? palette, Color defaultForeground = default)
     {
         _palette = palette;
+        if (defaultForeground != default) DefaultForeground = defaultForeground;
         Clear();
     }
 

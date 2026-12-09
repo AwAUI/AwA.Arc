@@ -690,7 +690,28 @@ internal sealed class ColorPickerController : ICodeEditorContribution
         }
         else
         {
-            found.AddRange(DefaultDocumentColorsComputer.ComputeDefaultDocumentColors(model));
+            var scanCount = Math.Min(model.GetLineCount(), 4000);
+            var hasCandidates = false;
+            var lines = new string[scanCount];
+            for (var i = 0; i < scanCount; i++)
+            {
+                var text = model.GetLineContent(i + 1);
+                if (text.Contains('#')
+                    || text.Contains("rgb", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("hsl", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines[i] = text;
+                    hasCandidates = true;
+                }
+                else
+                {
+                    lines[i] = string.Empty;
+                }
+            }
+            if (hasCandidates)
+            {
+                found.AddRange(DefaultDocumentColorsComputer.ComputeDefaultDocumentColors(lines));
+            }
         }
 
         RunOnUi(() =>
@@ -1041,12 +1062,18 @@ internal sealed class SmartSelectController : ICodeEditorContribution
     public static EditorAction ExpandAction { get; } = EditorAction.Create(
         "editor.action.smartSelect.expand", "Expand Selection", null,
         static (e, _) => e.GetContribution<SmartSelectController>(Id)?.ExpandAsync() ?? Task.CompletedTask,
-        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.RightArrow));
+        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.RightArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.WinCtrl | KeyMod.Shift | KeyMod.CtrlCmd | (int)KeyCode.RightArrow },
+        });
 
     public static EditorAction ShrinkAction { get; } = EditorAction.Create(
         "editor.action.smartSelect.shrink", "Shrink Selection", null,
         static (e, _) => e.GetContribution<SmartSelectController>(Id)?.Shrink(),
-        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.LeftArrow));
+        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.LeftArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.WinCtrl | KeyMod.Shift | KeyMod.CtrlCmd | (int)KeyCode.LeftArrow },
+        });
 
     private readonly CodeEditor _editor;
     private readonly Stack<TextSelection> _history = new();

@@ -1,13 +1,15 @@
 namespace StreamMark.AwAUI.Rendering;
 
 /// <summary>进程级有界 LRU 结果缓存（图表等慢速块渲染结果跨视图回收复用）。</summary>
-internal sealed class BlockResultCache<TValue>(int capacity = 64) where TValue : class
+internal sealed class BlockResultCache<TKey, TValue>(int capacity = 64, IEqualityComparer<TKey>? comparer = null)
+    where TKey : notnull
+    where TValue : class
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, LinkedListNode<(string Key, TValue Value)>> _map = new(StringComparer.Ordinal);
-    private readonly LinkedList<(string Key, TValue Value)> _lru = new();
+    private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>> _map = new(comparer);
+    private readonly LinkedList<(TKey Key, TValue Value)> _lru = new();
 
-    public bool TryGet(string key, out TValue value)
+    public bool TryGet(TKey key, out TValue value)
     {
         lock (_gate)
         {
@@ -26,7 +28,7 @@ internal sealed class BlockResultCache<TValue>(int capacity = 64) where TValue :
         return false;
     }
 
-    public void Set(string key, TValue value)
+    public void Set(TKey key, TValue value)
     {
         lock (_gate)
         {

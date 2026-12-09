@@ -311,14 +311,14 @@ internal sealed class CodeTextView : ISelectableSegment
         _surface = surface;
         if (_context is not null)
         {
-            _context.Selection.Changed -= OnSelectionChanged;
-            if (surface is not null) _context.Selection.Changed += OnSelectionChanged;
+            _context.Selection.ScopedChanged -= OnSelectionChanged;
+            if (surface is not null) _context.Selection.ScopedChanged += OnSelectionChanged;
         }
     }
 
     internal void Detach()
     {
-        if (_context is not null) _context.Selection.Changed -= OnSelectionChanged;
+        if (_context is not null) _context.Selection.ScopedChanged -= OnSelectionChanged;
         if (_state is not null) _state.HighlightUpdated -= OnHighlightUpdated;
         _surface = null;
     }
@@ -333,12 +333,12 @@ internal sealed class CodeTextView : ISelectableSegment
 
         if (_context is not null && !ReferenceEquals(_context.Selection, context.Selection))
         {
-            _context.Selection.Changed -= OnSelectionChanged;
-            if (_surface is not null) context.Selection.Changed += OnSelectionChanged;
+            _context.Selection.ScopedChanged -= OnSelectionChanged;
+            if (_surface is not null) context.Selection.ScopedChanged += OnSelectionChanged;
         }
         else if (_context is null && _surface is not null)
         {
-            context.Selection.Changed += OnSelectionChanged;
+            context.Selection.ScopedChanged += OnSelectionChanged;
         }
         if (!ReferenceEquals(_state, state))
         {
@@ -370,7 +370,10 @@ internal sealed class CodeTextView : ISelectableSegment
         return changed;
     }
 
-    private void OnSelectionChanged() => InvalidateVisual();
+    private void OnSelectionChanged(SelectionChange change)
+    {
+        if (change.Affects(Key)) InvalidateVisual();
+    }
 
     private void OnHighlightUpdated()
     {
@@ -433,7 +436,7 @@ internal sealed class CodeTextView : ISelectableSegment
         var gutterChanged = MathF.Abs(newGutterW - _gutterWidth) > 0.5f;
         _gutterWidth = newGutterW;
 
-        var canReuse = !_forceRebuildAll && !widthChanged && !gutterChanged && _lines.Count > 0;
+        var canReuse = !_forceRebuildAll && _lines.Count > 0;
         _prevLines.Clear();
         if (canReuse)
         {
@@ -483,13 +486,25 @@ internal sealed class CodeTextView : ISelectableSegment
             var tokens = _state.TokensFor(lineIdx, lineText);
             var tokSig = ComputeTokenSignature(tokens);
 
-            // Incremental reuse: unchanged prefix lines during streaming skip ParagraphBuilder & shaping completely
+            // Incremental reuse: unchanged lines skip ParagraphBuilder & HarfBuzz shaping completely;
+            // on wrap/gutter width change, only re-layout line breaking on the already-shaped TextLayout.
             if (canReuse && i < _prevLines.Count)
             {
                 var prev = _prevLines[i];
                 if (prev.LineIndex == lineIdx && prev.TokenSig == tokSig && string.Equals(prev.LineText, lineText, StringComparison.Ordinal))
                 {
-                    var reused = prev with { DocOffset = docOffset, Top = y };
+                    var reusedH = prev.Height;
+                    if (widthChanged || gutterChanged)
+                    {
+                        prev.Layout.Layout(codeMaxW);
+                        reusedH = MathF.Max(lineHeight, MathF.Ceiling(prev.Layout.Height));
+                    }
+                    var reusedNum = gutterChanged
+                        ? (numStyle is not null
+                            ? engine.CreateLayout((_firstLineNumber + lineIdx).ToString(CultureInfo.InvariantCulture), numStyle, MathF.Max(16f, _gutterWidth - 12f))
+                            : null)
+                        : prev.LineNumberLayout;
+                    var reused = prev with { DocOffset = docOffset, Top = y, Height = reusedH, LineNumberLayout = reusedNum };
                     _lines.Add(reused);
                     maxW = MathF.Max(maxW, MathF.Ceiling(reused.Layout.Width));
                     y += reused.Height;
@@ -567,7 +582,9 @@ internal sealed class CodeTextView : ISelectableSegment
         var codeX = box.X + _gutterWidth;
 
         var selRange = _context.Selection.GetSegmentRange(Key, _state.Code.Length);
-        var hasHighlights = _context.Selection.HasHighlights;
+        var highlights = _context.Selection.GetRawHighlights(Key, out var currentHighlightIndex);
+        var codeLen = _state.Code.Length;
+        var hlStartIdx = 0;
 
         for (var i = 0; i < _lines.Count; i++)
         {
@@ -579,16 +596,25 @@ internal sealed class CodeTextView : ISelectableSegment
                 line.LineNumberLayout.Paint(dc, new Point(box.X, lineY));
             }
 
-            if (hasHighlights && line.Length > 0)
+            if (highlights is not null && line.Length > 0)
             {
-                foreach (var (s, e, current) in _context.Selection.GetHighlights(Key, _state.Code.Length))
+                var lineEnd = line.DocOffset + line.Length;
+                while (hlStartIdx < highlights.Count && highlights[hlStartIdx].End <= line.DocOffset)
                 {
+                    hlStartIdx++;
+                }
+                for (var h = hlStartIdx; h < highlights.Count; h++)
+                {
+                    var (hs, he, hIdx) = highlights[h];
+                    if (hs >= lineEnd) break;
+                    var s = Math.Clamp(hs, 0, codeLen);
+                    var e = Math.Clamp(he, 0, codeLen);
                     var ls = Math.Max(0, s - line.DocOffset);
                     var le = Math.Min(line.Length, e - line.DocOffset);
                     if (le <= ls) continue;
                     _rectScratch.Clear();
                     line.Layout.GetSelectionRects(new TextRange(ls, le), _rectScratch);
-                    var bg = current ? style.SearchCurrentBackgroundColor : style.SearchHighlightBackgroundColor;
+                    var bg = hIdx == currentHighlightIndex ? style.SearchCurrentBackgroundColor : style.SearchHighlightBackgroundColor;
                     for (var r = 0; r < _rectScratch.Count; r++) dc.FillRoundRect(new RoundRect(_rectScratch[r].Offset(codeX, lineY), 2f), bg);
                 }
             }
@@ -619,12 +645,15 @@ internal sealed class CodeTextView : ISelectableSegment
     public int HitTest(Point point)
     {
         if (_lines.Count == 0) return 0;
-        var idx = _lines.Count - 1;
-        for (var i = 0; i < _lines.Count; i++)
+        var lo = 0;
+        var hi = _lines.Count - 1;
+        while (lo < hi)
         {
-            if (point.Y < _lines[i].Top + _lines[i].Height) { idx = i; break; }
+            var mid = lo + ((hi - lo) >> 1);
+            if (point.Y < _lines[mid].Top + _lines[mid].Height) hi = mid;
+            else lo = mid + 1;
         }
-        var line = _lines[idx];
+        var line = _lines[lo];
         if (line.Length == 0) return line.DocOffset;
         var local = new Point(MathF.Max(0f, point.X - _gutterWidth), MathF.Max(0f, point.Y - line.Top));
         var rel = Math.Clamp(line.Layout.HitTest(local).Offset, 0, line.Length);
@@ -634,11 +663,15 @@ internal sealed class CodeTextView : ISelectableSegment
     public Rect GetCharacterBounds(int offset)
     {
         if (_lines.Count == 0) return new Rect(_gutterWidth, 0, 1, (float)(_context?.Style.CodeLineHeight ?? 20));
-        var target = _lines[^1];
-        for (var i = 0; i < _lines.Count; i++)
+        var lo = 0;
+        var hi = _lines.Count - 1;
+        while (lo < hi)
         {
-            if (offset <= _lines[i].DocOffset + _lines[i].Length) { target = _lines[i]; break; }
+            var mid = lo + ((hi - lo) >> 1);
+            if (offset <= _lines[mid].DocOffset + _lines[mid].Length) hi = mid;
+            else lo = mid + 1;
         }
+        var target = _lines[lo];
         var rel = Math.Clamp(offset - target.DocOffset, 0, target.Length);
         var caret = target.Length == 0 ? new Rect(0, 0, 1, target.Height) : target.Layout.GetCaretRect(new TextPosition(rel));
         return new Rect(_gutterWidth + caret.X, target.Top + caret.Y, MathF.Max(1f, caret.Width), MathF.Max(target.Height, caret.Height));

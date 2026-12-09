@@ -20,13 +20,43 @@ public static class MarkdownArcStyle
 
     private static readonly ConditionalWeakTable<ArcDesignTokens, ConcurrentDictionary<StyleKey, MarkdownStyle>> s_cache = new();
 
+    internal readonly struct FontListKey : IEquatable<FontListKey>
+    {
+        public readonly IReadOnlyList<string> Items;
+        private readonly int _hash;
+
+        public FontListKey(IReadOnlyList<string> items)
+        {
+            Items = items;
+            var hc = new HashCode();
+            hc.Add(items.Count);
+            for (var i = 0; i < items.Count; i++) hc.Add(items[i], StringComparer.Ordinal);
+            _hash = hc.ToHashCode();
+        }
+
+        public bool Equals(FontListKey other) => SequenceEquals(Items, other.Items);
+        public override bool Equals(object? obj) => obj is FontListKey other && Equals(other);
+        public override int GetHashCode() => _hash;
+
+        public static bool SequenceEquals(IReadOnlyList<string>? a, IReadOnlyList<string>? b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a is null || b is null || a.Count != b.Count) return false;
+            for (var i = 0; i < a.Count; i++)
+            {
+                if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+            }
+            return true;
+        }
+    }
+
     private readonly record struct StyleKey(
         double FontSize,
         double ResolvedLineHeight,
         double BlockSpacing,
         Color Foreground,
-        IReadOnlyList<string> FontFamilies,
-        IReadOnlyList<string> MonospaceFontFamilies);
+        FontListKey FontFamilies,
+        FontListKey MonospaceFontFamilies);
 
     public static MarkdownStyle FromTokens(
         ArcDesignTokens tokens,
@@ -45,7 +75,7 @@ public static class MarkdownArcStyle
         var mono = monospaceFontFamilies ?? s_defaultMono;
 
         var table = s_cache.GetOrCreateValue(tokens);
-        var key = new StyleKey(fontSize, resolvedLineHeight, blockSpacing, fg, sans, mono);
+        var key = new StyleKey(fontSize, resolvedLineHeight, blockSpacing, fg, new FontListKey(sans), new FontListKey(mono));
         if (table.TryGetValue(key, out var cached))
         {
             return cached;

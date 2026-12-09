@@ -361,7 +361,7 @@ public sealed class BlockOverlay : Component
                 },
                 new Div
                 {
-                    Style = "flex:1;min-height:0;width:100%;overflow:auto;",
+                    Style = "flex:1 1 auto;min-height:0;width:100%;overflow:auto;",
                     Children = [bodyNode],
                 },
             ],

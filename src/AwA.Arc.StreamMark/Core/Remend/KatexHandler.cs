@@ -12,6 +12,11 @@ internal static class KatexHandler
     // Excludes $$ pairs and any $ inside code regions.
     private static int CountSingleDollars(string text)
     {
+        if (text.IndexOf('$') < 0)
+        {
+            return 0;
+        }
+
         var scan = ScanCache.Get(text);
         var count = 0;
 

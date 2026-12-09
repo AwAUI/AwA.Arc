@@ -39,10 +39,12 @@ internal struct InlineNode
     public bool Flag;
 }
 
-/// <summary>CommonMark §6.2 强调/删除线分隔符栈条目（值类型，零堆分配）。</summary>
+/// <summary>CommonMark §6.2 强调/删除线分隔符栈条目（值类型，侵入式双向链表 O(1) 摘链，零堆分配）。</summary>
 internal struct DelimiterEntry
 {
     public int NodeIndex;
+    public int Prev;
+    public int Next;
     public char Char;
     public int Count;
     public int OriginalCount;
@@ -131,17 +133,58 @@ internal static class InlineDelimiterProcessor
         ref int delimCount,
         int stackBottom)
     {
+        if (stackBottom >= delimCount)
+        {
+            return;
+        }
+
+        // 构建 [stackBottom..delimCount) 侵入式双向链表，已消耗/失效节点 O(1) 摘链，确保最坏情况严格 O(D)
+        var head = -1;
+        var prevActive = -1;
+        for (var i = stackBottom; i < delimCount; i++)
+        {
+            if (!delims[i].Active || delims[i].Count == 0)
+            {
+                delims[i].Prev = -1;
+                delims[i].Next = -1;
+                delims[i].Active = false;
+                continue;
+            }
+            delims[i].Prev = prevActive;
+            delims[i].Next = -1;
+            if (prevActive >= 0) delims[prevActive].Next = i;
+            else head = i;
+            prevActive = i;
+        }
+        if (head < 0)
+        {
+            delimCount = stackBottom;
+            return;
+        }
+
+        static void Unlink(DelimiterEntry[] arr, int idx)
+        {
+            ref var node = ref arr[idx];
+            var p = node.Prev;
+            var n = node.Next;
+            if (p >= 0) arr[p].Next = n;
+            if (n >= 0) arr[n].Prev = p;
+            node.Prev = -1;
+            node.Next = -1;
+            node.Active = false;
+        }
+
         // openers_bottom 按 (分隔符类别, closer.OriginalCount % 3, closer.CanOpen) 缓存，确保最坏情况 O(N)
         // 0..5: '*' (mod 0..2 x canOpen 0..1), 6..11: '_', 12..13: '~'
         Span<int> openersBottom = stackalloc int[14];
         openersBottom.Fill(stackBottom);
 
-        var closerIdx = stackBottom;
-        while (closerIdx < delimCount)
+        var closerIdx = head;
+        while (closerIdx >= 0)
         {
             if (!delims[closerIdx].Active || !delims[closerIdx].CanClose || delims[closerIdx].Count == 0)
             {
-                closerIdx++;
+                closerIdx = delims[closerIdx].Next;
                 continue;
             }
 
@@ -154,7 +197,7 @@ internal static class InlineDelimiterProcessor
             };
             var bottom = openersBottom[bottomKey];
 
-            var openerIdx = closerIdx - 1;
+            var openerIdx = delims[closerIdx].Prev;
             var found = false;
             while (openerIdx >= bottom)
             {
@@ -172,17 +215,18 @@ internal static class InlineDelimiterProcessor
                         break;
                     }
                 }
-                openerIdx--;
+                openerIdx = op.Prev;
             }
 
             if (!found)
             {
                 openersBottom[bottomKey] = closerIdx;
+                var nextCloser = delims[closerIdx].Next;
                 if (!delims[closerIdx].CanOpen)
                 {
-                    delims[closerIdx].Active = false;
+                    Unlink(delims, closerIdx);
                 }
-                closerIdx++;
+                closerIdx = nextCloser;
                 continue;
             }
 
@@ -225,22 +269,25 @@ internal static class InlineDelimiterProcessor
                 Style = style,
             });
 
-            // 使两者之间的所有分隔符失效（CommonMark 禁止交叉嵌套）
-            for (var k = openerIdx + 1; k < closerIdx; k++)
+            // O(1) 逐个摘除两者之间的所有活跃分隔符（CommonMark 禁止交叉嵌套，每个节点最多摘除一次）
+            for (var k = delims[openerIdx].Next; k >= 0 && k < closerIdx;)
             {
-                delims[k].Active = false;
+                var nextK = delims[k].Next;
+                Unlink(delims, k);
+                k = nextK;
             }
 
             if (opener.Count == 0)
             {
                 tape.Remove(opener.NodeIndex);
-                opener.Active = false;
+                Unlink(delims, openerIdx);
             }
             if (closer.Count == 0)
             {
+                var nextCloser = closer.Next;
                 tape.Remove(closer.NodeIndex);
-                closer.Active = false;
-                closerIdx++;
+                Unlink(delims, closerIdx);
+                closerIdx = nextCloser;
             }
         }
 

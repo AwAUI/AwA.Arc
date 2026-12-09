@@ -19,14 +19,21 @@ internal sealed class DocumentPresenter
     public DocumentSnapshot? Applied { get; private set; }
     public RenderContext? Context { get; private set; }
 
-    public bool Apply(DocumentSnapshot snapshot, RenderContext context) =>
-        Apply(SnapshotDiff.Compute(Applied, snapshot), snapshot, context);
+    public bool Apply(DocumentSnapshot snapshot, RenderContext context)
+    {
+        if (ReferenceEquals(Applied, snapshot) && ReferenceEquals(Context, context))
+        {
+            return false;
+        }
+        return Apply(SnapshotDiff.Compute(Applied, snapshot), snapshot, context);
+    }
 
     public bool ApplyEdit(SnapshotEdit edit, RenderContext context) =>
         Apply(edit.Ops, edit.Next, context);
 
     private bool Apply(IReadOnlyList<DiffOp> ops, DocumentSnapshot snapshot, RenderContext context)
     {
+        var previousApplied = Applied;
         var contextChanged = !ReferenceEquals(Context, context);
         Context = context;
         var listChanged = false;
@@ -67,11 +74,12 @@ internal sealed class DocumentPresenter
                     break;
             }
         }
-        if (contextChanged)
+        // Avoid double-updating all N views on initial load (previousApplied is null) or views already updated with this context
+        if (contextChanged && previousApplied is not null)
         {
             if (Restyle(snapshot, context)) listChanged = true;
         }
-        var previousComplete = Applied?.IsComplete ?? false;
+        var previousComplete = previousApplied?.IsComplete ?? false;
         Applied = snapshot;
         var changed = ops.Count > 0 || contextChanged;
         UpdateTail(context, changed || previousComplete != snapshot.IsComplete);
@@ -84,6 +92,10 @@ internal sealed class DocumentPresenter
         var listChanged = false;
         for (var i = 0; i < _views.Count && i < snapshot.Count; i++)
         {
+            if (ReferenceEquals(_views[i].CurrentContext, context))
+            {
+                continue;
+            }
             var block = snapshot[i];
             var segment = 0;
             if (BlockViewFactory.CanReuse(_views[i], block, context))

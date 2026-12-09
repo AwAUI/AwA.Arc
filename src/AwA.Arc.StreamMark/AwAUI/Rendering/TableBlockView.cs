@@ -20,19 +20,23 @@ public sealed class TableBlockView : BlockView
     {
         public readonly List<TextSegmentView> Cells = [];
         public bool IsHeader;
+        public TableRow? CachedRow;
+        public int CachedFirstSegment;
+        public int CachedSegmentCount;
     }
 
     private readonly List<RowEntry> _rows = [];
     private ImmutableArray<TableAlignment> _columns = [];
-    private bool _hovered;
-    private bool _copied;
+    private readonly State<bool> _hoveredState = new(false);
+    private readonly State<bool> _copiedState = new(false);
     private IDisposable? _copiedTimer;
 
     protected override void OnUpdate(RenderContext context, MarkdownBlock? previous, MarkdownBlock block, int topKey, ref int segment, bool contextChanged)
     {
         var table = (TableBlock)block;
+        var columnsChanged = !_columns.SequenceEqual(table.Columns);
         _columns = table.Columns;
-        var structureChanged = contextChanged || previous is null || _rows.Count != table.Rows.Length;
+        var structureChanged = contextChanged || columnsChanged || previous is null || _rows.Count != table.Rows.Length;
 
         for (var r = 0; r < table.Rows.Length; r++)
         {
@@ -43,6 +47,13 @@ public sealed class TableBlockView : BlockView
             }
             var row = table.Rows[r];
             var entry = _rows[r];
+            if (!contextChanged && !columnsChanged && entry.CachedRow is not null && ReferenceEquals(entry.CachedRow, row) && entry.CachedFirstSegment == segment)
+            {
+                segment += entry.CachedSegmentCount;
+                continue;
+            }
+
+            var firstSeg = segment;
             entry.IsHeader = row.IsHeader;
             var cols = Math.Max(row.Cells.Length, table.Columns.Length);
             while (entry.Cells.Count < cols)
@@ -67,6 +78,9 @@ public sealed class TableBlockView : BlockView
                 entry.Cells[c].SetTracked(context, KeyFor(context, topKey, ref segment), content, context.Style.FontSize,
                     row.IsHeader ? FontWeight.SemiBold : FontWeight.Normal, alignment: align);
             }
+            entry.CachedRow = row;
+            entry.CachedFirstSegment = firstSeg;
+            entry.CachedSegmentCount = segment - firstSeg;
         }
         while (_rows.Count > table.Rows.Length)
         {
@@ -115,14 +129,12 @@ public sealed class TableBlockView : BlockView
     {
         if (Root?.Input.Clipboard is not { } clipboard || Block is not TableBlock table) return;
         await clipboard.SetTextAsync(ToMarkdown(table));
-        _copied = true;
-        InvalidateStructure();
+        _copiedState.Value = true;
         _copiedTimer?.Dispose();
         _copiedTimer = Root.Clock?.Schedule(TimeSpan.FromSeconds(1.5), () =>
         {
-            _copied = false;
+            _copiedState.Value = false;
             _copiedTimer = null;
-            InvalidateStructure();
         });
     }
 
@@ -148,22 +160,23 @@ public sealed class TableBlockView : BlockView
     {
         if (Context is null || Block is not TableBlock table) return new Div();
         var style = Context.Style;
-        var actions = new NodeList(4);
-        MarkdownActionButton.AddPluginActions(actions, Context, BlockActionTargets.Table, table, this);
-        actions.Add(MarkdownActionButton.Build(MarkdownIcons.Expand, "Fullscreen", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, OpenFullscreen));
-        actions.Add(MarkdownActionButton.Build(_copied ? MarkdownIcons.Check : MarkdownIcons.Copy, _copied ? "Copied" : "Copy as Markdown", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, () => _ = CopyMarkdownAsync()));
 
         return new Div
         {
             Style = "display:flex;flex-direction:column;width:100%;",
-            OnPointerEnter = _ => { if (!_hovered) { _hovered = true; InvalidateStructure(); } },
-            OnPointerLeave = _ => { if (_hovered) { _hovered = false; InvalidateStructure(); } },
+            OnPointerEnter = _ => { if (!_hoveredState.Peek()) _hoveredState.Value = true; },
+            OnPointerLeave = _ => { if (_hoveredState.Peek()) _hoveredState.Value = false; },
             Children =
             [
-                new Div
+                new TableActionBar
                 {
-                    Style = FormattableString.Invariant($"display:flex;justify-content:flex-end;align-items:center;gap:2px;height:{ActionBarHeight:F0}px;opacity:{(_hovered || _copied ? "1" : "0")};"),
-                    Children = actions,
+                    Owner = this,
+                    Context = Context,
+                    Table = table,
+                    Hovered = _hoveredState,
+                    Copied = _copiedState,
+                    OnFullscreen = OpenFullscreen,
+                    OnCopy = () => _ = CopyMarkdownAsync(),
                 },
                 new Div
                 {
@@ -172,6 +185,53 @@ public sealed class TableBlockView : BlockView
                 },
             ],
         };
+    }
+
+    private sealed class TableActionBar : Component
+    {
+        public required TableBlockView Owner { get; set; }
+        public required RenderContext Context { get; set; }
+        public required TableBlock Table { get; set; }
+        public required State<bool> Hovered { get; set; }
+        public required State<bool> Copied { get; set; }
+        public required Action OnFullscreen { get; set; }
+        public required Action OnCopy { get; set; }
+
+        protected override bool PropsEqual(Component other) =>
+            other is TableActionBar o
+            && ReferenceEquals(Owner, o.Owner)
+            && ReferenceEquals(Context, o.Context)
+            && ReferenceEquals(Table, o.Table)
+            && ReferenceEquals(Hovered, o.Hovered)
+            && ReferenceEquals(Copied, o.Copied);
+
+        protected override void AdoptProps(Component other)
+        {
+            var o = (TableActionBar)other;
+            Owner = o.Owner;
+            Context = o.Context;
+            Table = o.Table;
+            Hovered = o.Hovered;
+            Copied = o.Copied;
+            OnFullscreen = o.OnFullscreen;
+            OnCopy = o.OnCopy;
+        }
+
+        protected override Node Build()
+        {
+            var style = Context.Style;
+            var visible = Hovered.Value || Copied.Value;
+            var copied = Copied.Value;
+            var actions = new NodeList(4);
+            MarkdownActionButton.AddPluginActions(actions, Context, BlockActionTargets.Table, Table, Owner);
+            actions.Add(MarkdownActionButton.Build(MarkdownIcons.Expand, "Fullscreen", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, OnFullscreen));
+            actions.Add(MarkdownActionButton.Build(copied ? MarkdownIcons.Check : MarkdownIcons.Copy, copied ? "Copied" : "Copy as Markdown", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, OnCopy));
+            return new Div
+            {
+                Style = FormattableString.Invariant($"display:flex;justify-content:flex-end;align-items:center;gap:2px;height:{ActionBarHeight:F0}px;opacity:{(visible ? "1" : "0")};"),
+                Children = actions,
+            };
+        }
     }
 
     private Node BuildGridNode(MarkdownStyle style)

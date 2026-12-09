@@ -158,57 +158,91 @@ public sealed class SnapshotEdit
         position += newCount;
     }
 
-    // 配对的上限：中间区域的块数乘积超过它就不做内容配对（整篇都改了，位置替换已经够用），避免二次方的开销
-    private const int MaxMatchCells = 1_000_000;
-
-    // 最长公共子序列：内容（类型 + 指纹 + 源码长度）相同的块配对，返回升序的 (旧下标, 新下标)
+    // 最长公共子序列：基于 Hunt-Szymanski / Patience LIS，O((N + M) log N) 时间与 O(N + M) 空间（无 4MB DP 表）
     private static List<(int Old, int New)> Match(MarkdownBlock[] old, MarkdownBlock[] cur, int start, int oldCount, int newCount)
     {
         var matches = new List<(int Old, int New)>();
-        if (oldCount == 0 || newCount == 0 || (long)oldCount * newCount > MaxMatchCells)
+        if (oldCount == 0 || newCount == 0)
         {
             return matches;
         }
-        var oldPrint = new ulong[oldCount];
-        var newPrint = new ulong[newCount];
-        for (var i = 0; i < oldCount; i++)
-        {
-            oldPrint[i] = old[start + i].ComputeFingerprint();
-        }
+
+        // 1. 按 (Type, Range.Length, Fingerprint) 建新快照位置倒排表
+        var positions = new Dictionary<(Type Type, int Length, ulong Fingerprint), List<int>>(newCount);
         for (var j = 0; j < newCount; j++)
         {
-            newPrint[j] = cur[start + j].ComputeFingerprint();
+            var block = cur[start + j];
+            var key = (block.GetType(), block.Range.Length, block.ComputeFingerprint());
+            if (!positions.TryGetValue(key, out var list))
+            {
+                positions[key] = list = new List<int>(1);
+            }
+            list.Add(j);
         }
-        bool Equal(int i, int j) =>
-            oldPrint[i] == newPrint[j] && old[start + i].GetType() == cur[start + j].GetType() && old[start + i].Range.Length == cur[start + j].Range.Length;
 
-        var width = newCount + 1;
-        var table = new int[(oldCount + 1) * width];
-        for (var i = oldCount - 1; i >= 0; i--)
+        // 2. Hunt-Szymanski LIS：对每个 old[i]，逆序遍历其匹配的 cur 位置，二分维护严格递增尾数组
+        var tails = new List<int>(Math.Min(oldCount, newCount));
+        var tailNodes = new List<int>(Math.Min(oldCount, newCount));
+        var nodes = new List<(int Old, int New, int Prev)>(Math.Min(oldCount, newCount));
+        const int MaxTotalPairs = 2_000_000;
+        long processedPairs = 0;
+
+        for (var i = 0; i < oldCount; i++)
         {
-            for (var j = newCount - 1; j >= 0; j--)
+            var block = old[start + i];
+            var key = (block.GetType(), block.Range.Length, block.ComputeFingerprint());
+            if (!positions.TryGetValue(key, out var list))
             {
-                table[i * width + j] = Equal(i, j) ? table[(i + 1) * width + j + 1] + 1 : Math.Max(table[(i + 1) * width + j], table[i * width + j + 1]);
+                continue;
+            }
+            processedPairs += list.Count;
+            if (processedPairs > MaxTotalPairs)
+            {
+                // 极端病态全相同块输入下提前终止匹配，退化为位置替换
+                return [];
+            }
+
+            // 逆序保证同一个 old[i] 不会在同一轮扩展两次 LIS
+            for (var k = list.Count - 1; k >= 0; k--)
+            {
+                var j = list[k];
+                var lo = 0;
+                var hi = tails.Count;
+                while (lo < hi)
+                {
+                    var mid = lo + ((hi - lo) >> 1);
+                    if (tails[mid] < j) lo = mid + 1;
+                    else hi = mid;
+                }
+                var prevNode = lo > 0 ? tailNodes[lo - 1] : -1;
+                var nodeIdx = nodes.Count;
+                nodes.Add((start + i, start + j, prevNode));
+                if (lo == tails.Count)
+                {
+                    tails.Add(j);
+                    tailNodes.Add(nodeIdx);
+                }
+                else
+                {
+                    tails[lo] = j;
+                    tailNodes[lo] = nodeIdx;
+                }
             }
         }
-        int a = 0, b = 0;
-        while (a < oldCount && b < newCount)
+
+        if (tailNodes.Count == 0)
         {
-            if (Equal(a, b))
-            {
-                matches.Add((start + a, start + b));
-                a++;
-                b++;
-            }
-            else if (table[(a + 1) * width + b] >= table[a * width + b + 1])
-            {
-                a++;
-            }
-            else
-            {
-                b++;
-            }
+            return matches;
         }
+
+        // 3. 回溯构造升序 (Old, New) 匹配列表
+        matches.Capacity = tailNodes.Count;
+        for (var curNode = tailNodes[^1]; curNode >= 0; curNode = nodes[curNode].Prev)
+        {
+            var n = nodes[curNode];
+            matches.Add((n.Old, n.New));
+        }
+        matches.Reverse();
         return matches;
     }
 

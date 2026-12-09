@@ -23,6 +23,7 @@ public sealed class SearchModel
         {
             var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             var transcript = _host as Transcript.TranscriptPanel;
+            var segScratch = new List<BlockText.Segment>(8);
             for (var entry = 0; entry < _host.EntryCount; entry++)
             {
                 if (transcript is not null && !transcript.MightContainForSearch(entry, query, comparison))
@@ -35,10 +36,11 @@ public sealed class SearchModel
                 }
                 foreach (var block in snapshot.Blocks)
                 {
-                    var segments = BlockText.Segments(block, _host.Plugins);
-                    for (var s = 0; s < segments.Count; s++)
+                    segScratch.Clear();
+                    BlockText.CollectInto(block, segScratch, _host.Plugins);
+                    for (var s = 0; s < segScratch.Count; s++)
                     {
-                        var text = segments[s].Content?.Text ?? segments[s].Raw ?? "";
+                        var text = segScratch[s].Content?.Text ?? segScratch[s].Raw ?? "";
                         for (var i = text.IndexOf(query, comparison); i >= 0; i = text.IndexOf(query, i + query.Length, comparison))
                         {
                             _matches.Add((new TextPoint(entry, block.Key, s, i), new TextPoint(entry, block.Key, s, i + query.Length)));
@@ -59,7 +61,8 @@ public sealed class SearchModel
     {
         if (index < 0 || index >= _matches.Count) return;
         CurrentIndex = index;
-        Publish();
+        _host.Selection.SetCurrentHighlight(CurrentIndex);
+        Changed?.Invoke();
         _host.ScrollToPoint(_matches[index].Start);
     }
 

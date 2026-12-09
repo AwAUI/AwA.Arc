@@ -25,7 +25,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
         string? FontFamily,
         double FontSize);
 
-    private sealed record CachedDiagram(CacheKey Key, SvgDocument Document, Size Size, string Svg, string? Warning);
+    private sealed record CachedDiagram(CacheKey Key, SvgDiagramResult Result);
 
     private readonly object _cacheGate = new();
     private readonly Dictionary<CacheKey, LinkedListNode<CachedDiagram>> _cacheMap = new();
@@ -67,8 +67,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
                 {
                     _cacheLru.Remove(node);
                     _cacheLru.AddFirst(node);
-                    var hit = node.Value;
-                    return new SvgDiagramResult(hit.Document, hit.Size, hit.Svg, hit.Warning);
+                    return node.Value.Result;
                 }
             }
         }
@@ -96,7 +95,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
             var resolved = ResolveSvg(svg);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var doc = SvgDocument.Parse(resolved);
+            var doc = SvgDocument.Parse(resolved, SvgDiagramResult.SharedParseOptions);
             var size = doc.IntrinsicSize;
             if (size.Width <= 0 || size.Height <= 0)
             {
@@ -109,23 +108,25 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
             }
 
             var warning = violations.Count > 0 ? "Sanitized: " + string.Join("; ", violations) : null;
+            var diagramResult = new SvgDiagramResult(doc, size, resolved, warning);
             if (canCache)
             {
                 lock (_cacheGate)
                 {
-                    if (!_cacheMap.ContainsKey(cacheKey))
+                    if (_cacheMap.TryGetValue(cacheKey, out var existing))
                     {
-                        var node = _cacheLru.AddFirst(new CachedDiagram(cacheKey, doc, size, resolved, warning));
-                        _cacheMap[cacheKey] = node;
-                        while (_cacheMap.Count > CacheCapacity && _cacheLru.Last is { } last)
-                        {
-                            _cacheLru.RemoveLast();
-                            _cacheMap.Remove(last.Value.Key);
-                        }
+                        return existing.Value.Result;
+                    }
+                    var node = _cacheLru.AddFirst(new CachedDiagram(cacheKey, diagramResult));
+                    _cacheMap[cacheKey] = node;
+                    while (_cacheMap.Count > CacheCapacity && _cacheLru.Last is { } last)
+                    {
+                        _cacheLru.RemoveLast();
+                        _cacheMap.Remove(last.Value.Key);
                     }
                 }
             }
-            return new SvgDiagramResult(doc, size, resolved, warning);
+            return diagramResult;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

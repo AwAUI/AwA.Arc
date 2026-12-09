@@ -17,24 +17,117 @@ public enum DiffLineKind : byte
 /// </summary>
 public sealed record DiffLine(DiffLineKind Kind, int? OldNumber, int? NewNumber, string Text, int RawLine, int TextStart);
 
-public sealed record DiffHunk(string Header, int OldStart, int NewStart, string? Section, ImmutableArray<DiffLine> Lines, int RawLine);
+public sealed record DiffHunk(string Header, int OldStart, int NewStart, string? Section, ImmutableArray<DiffLine> Lines, int RawLine)
+{
+    private int _additions = -1;
+    private int _deletions = -1;
+
+    public int Additions
+    {
+        get
+        {
+            if (_additions < 0) ComputeCounts();
+            return _additions;
+        }
+    }
+
+    public int Deletions
+    {
+        get
+        {
+            if (_deletions < 0) ComputeCounts();
+            return _deletions;
+        }
+    }
+
+    private void ComputeCounts()
+    {
+        int a = 0, d = 0;
+        for (var i = 0; i < Lines.Length; i++)
+        {
+            var kind = Lines[i].Kind;
+            if (kind == DiffLineKind.Added) a++;
+            else if (kind == DiffLineKind.Deleted) d++;
+        }
+        _additions = a;
+        _deletions = d;
+    }
+}
 
 public sealed record DiffFile(string? OldPath, string? NewPath, ImmutableArray<DiffHunk> Hunks, int RawLine)
 {
+    private int _additions = -1;
+    private int _deletions = -1;
+
     /// <summary>显示用路径：新路径（删除文件时取旧路径），重命名时为 "旧 → 新"。</summary>
     public string? DisplayPath =>
         OldPath is not null && NewPath is not null && OldPath != NewPath ? $"{OldPath} → {NewPath}" : NewPath ?? OldPath;
 
-    public int Additions => Hunks.Sum(h => h.Lines.Count(l => l.Kind == DiffLineKind.Added));
+    public int Additions
+    {
+        get
+        {
+            if (_additions < 0) ComputeCounts();
+            return _additions;
+        }
+    }
 
-    public int Deletions => Hunks.Sum(h => h.Lines.Count(l => l.Kind == DiffLineKind.Deleted));
+    public int Deletions
+    {
+        get
+        {
+            if (_deletions < 0) ComputeCounts();
+            return _deletions;
+        }
+    }
+
+    private void ComputeCounts()
+    {
+        int a = 0, d = 0;
+        for (var i = 0; i < Hunks.Length; i++)
+        {
+            a += Hunks[i].Additions;
+            d += Hunks[i].Deletions;
+        }
+        _additions = a;
+        _deletions = d;
+    }
 }
 
 public sealed record DiffDocument(ImmutableArray<DiffFile> Files)
 {
-    public int Additions => Files.Sum(f => f.Additions);
+    private int _additions = -1;
+    private int _deletions = -1;
 
-    public int Deletions => Files.Sum(f => f.Deletions);
+    public int Additions
+    {
+        get
+        {
+            if (_additions < 0) ComputeCounts();
+            return _additions;
+        }
+    }
+
+    public int Deletions
+    {
+        get
+        {
+            if (_deletions < 0) ComputeCounts();
+            return _deletions;
+        }
+    }
+
+    private void ComputeCounts()
+    {
+        int a = 0, d = 0;
+        for (var i = 0; i < Files.Length; i++)
+        {
+            a += Files[i].Additions;
+            d += Files[i].Deletions;
+        }
+        _additions = a;
+        _deletions = d;
+    }
 }
 
 /// <summary>

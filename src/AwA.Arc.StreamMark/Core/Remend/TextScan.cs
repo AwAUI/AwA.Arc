@@ -485,7 +485,6 @@ internal sealed partial class TextScan
     /// <summary>统计正文中不重叠的双字符对（**、~~、$$）。</summary>
     public static int CountDoublePairs(string text, char ch)
     {
-        var scan = ScanCache.Get(text);
         var pair = ch switch
         {
             '*' => "**",
@@ -493,9 +492,15 @@ internal sealed partial class TextScan
             '$' => "$$",
             _ => new string(ch, 2),
         };
+        var first = JsText.IndexOf(text, pair);
+        if (first < 0)
+        {
+            return 0;
+        }
+        var scan = ScanCache.Get(text);
         var count = 0;
 
-        for (var i = JsText.IndexOf(text, pair); i != -1; i = JsText.IndexOf(text, pair, i))
+        for (var i = first; i != -1; i = JsText.IndexOf(text, pair, i))
         {
             if (scan.Regions[i] == Region.Prose)
             {

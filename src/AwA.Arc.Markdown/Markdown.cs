@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AwAUI;
 using AwAUI.UI;
 using StreamMark.AwAUI;
@@ -20,6 +21,8 @@ public class Markdown : Component
 {
     private static readonly TimeSpan s_standardFade = TimeSpan.FromMilliseconds(260);
     private static readonly TimeSpan s_fastFade = TimeSpan.FromMilliseconds(140);
+    private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> s_monarchAugmentedServices = new();
+    private static readonly MarkdownHighlightPlugin s_highlightPlugin = new();
 
     private readonly State<int> _stateVersion = new(0);
     private MarkdownView? _view;
@@ -62,6 +65,7 @@ public class Markdown : Component
     public double BlockSpacing { get; set; } = 12;
 
     public bool OpensLinks { get; set; } = true;
+    public bool UseMonarchHighlighting { get; set; } = true;
     public bool IsTaskInteractionEnabled { get; set; }
     public TimeSpan? RevealFadeDuration { get; set; }
     public bool RevealFadeInReducedMotion { get; set; } = true;
@@ -201,12 +205,13 @@ public class Markdown : Component
         && string.Equals(ImageBaseUri, o.ImageBaseUri, StringComparison.Ordinal)
         && ImageMaxSize == o.ImageMaxSize
         && FontSize.Equals(o.FontSize)
-        && ReferenceEquals(FontFamily, o.FontFamily)
-        && ReferenceEquals(MonospaceFontFamily, o.MonospaceFontFamily)
+        && MarkdownArcStyle.FontListKey.SequenceEquals(FontFamily, o.FontFamily)
+        && MarkdownArcStyle.FontListKey.SequenceEquals(MonospaceFontFamily, o.MonospaceFontFamily)
         && LineHeight.Equals(o.LineHeight)
         && Leading.Equals(o.Leading)
         && BlockSpacing.Equals(o.BlockSpacing)
         && OpensLinks == o.OpensLinks
+        && UseMonarchHighlighting == o.UseMonarchHighlighting
         && IsTaskInteractionEnabled == o.IsTaskInteractionEnabled
         && RevealFadeDuration == o.RevealFadeDuration
         && RevealFadeInReducedMotion == o.RevealFadeInReducedMotion
@@ -230,6 +235,7 @@ public class Markdown : Component
         Leading = o.Leading;
         BlockSpacing = o.BlockSpacing;
         OpensLinks = o.OpensLinks;
+        UseMonarchHighlighting = o.UseMonarchHighlighting;
         IsTaskInteractionEnabled = o.IsTaskInteractionEnabled;
         RevealFadeDuration = o.RevealFadeDuration;
         RevealFadeInReducedMotion = o.RevealFadeInReducedMotion;
@@ -269,12 +275,39 @@ public class Markdown : Component
 
     private MarkdownServices EffectiveServices()
     {
-        if (Services is { } explicitServices) return explicitServices;
-        if (TryUse<MarkdownServices>(out var inherited) && !ReferenceEquals(inherited, MarkdownServices.Default))
+        MarkdownServices baseServices;
+        if (Services is { } explicitServices)
         {
-            return inherited;
+            baseServices = explicitServices;
         }
-        return DefaultServices;
+        else if (TryUse<MarkdownServices>(out var inherited) && !ReferenceEquals(inherited, MarkdownServices.Default))
+        {
+            baseServices = inherited;
+        }
+        else
+        {
+            return UseMonarchHighlighting ? DefaultServices : MarkdownServices.Default;
+        }
+
+        if (!UseMonarchHighlighting || baseServices.Registry.Highlighter is not null)
+        {
+            return baseServices;
+        }
+
+        return s_monarchAugmentedServices.GetValue(baseServices, static s => new MarkdownServices
+        {
+            Plugins = [.. s.Plugins, s_highlightPlugin],
+            Math = s.Math,
+            Highlighter = s.Highlighter,
+            Diagrams = s.Diagrams,
+            HtmlColors = s.HtmlColors,
+            Links = s.Links,
+            Sources = s.Sources,
+            ContextMenu = s.ContextMenu,
+            MenuText = s.MenuText,
+            CodeBlocks = s.CodeBlocks,
+            Images = s.Images,
+        });
     }
 
     private TimeSpan ResolveFadeDuration() => ArcThemeManager.Peek().MotionLevel switch

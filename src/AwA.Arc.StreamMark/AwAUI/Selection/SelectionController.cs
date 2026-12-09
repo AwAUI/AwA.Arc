@@ -14,6 +14,7 @@ public interface ISelectionHost
     UIRoot? Root { get; }
     SelectionModel Selection { get; }
     IEnumerable<ISelectableSegment> RealizedSegments();
+    IEnumerable<ISelectableSegment> RealizedSegmentsNearY(float clientY) => RealizedSegments();
     int EntryCount { get; }
     DocumentSnapshot? GetSnapshot(int entry);
     string GetSource(int entry, int start, int length);
@@ -365,7 +366,7 @@ public sealed class SelectionController
         ISelectableSegment? best = null;
         var bestDistance = float.MaxValue;
         Rect bestRect = default;
-        foreach (var segment in _host.RealizedSegments())
+        foreach (var segment in _host.RealizedSegmentsNearY(clientPoint.Y))
         {
             if (segment.Element is not { } el) continue;
             var rect = el.GetBoundingClientRect();

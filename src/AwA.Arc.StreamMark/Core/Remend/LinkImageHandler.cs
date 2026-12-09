@@ -50,41 +50,59 @@ internal static class LinkImageHandler
         return string.Concat(beforeLink, "[", altOrLinkText, LinkSuffix);
     }
 
-    // Helper to find the first incomplete [ (for text-only mode)
+    // Helper to find the first incomplete [ (for text-only mode) in O(N) using a stack
     // Always returns a valid index since callers guarantee text[maxPos] is an incomplete [
     private static int FindFirstIncompleteBracket(string text, int maxPos)
     {
+        var scan = ScanCache.Get(text);
+        var openStack = new List<int>(8);
+        var imageDepth = 0;
+
         for (var j = 0; j < maxPos; j++)
         {
-            if (text[j] != '[' || RemendUtils.IsInsideCodeBlock(text, j))
+            if (scan.Regions[j] != Region.Prose)
             {
                 continue;
             }
-            // Skip if it's an image
-            if (j > 0 && text[j - 1] == '!')
+            var c = text[j];
+            if (c == '[')
             {
-                continue;
-            }
-            // Check if this [ has a matching ]
-            var closingIdx = RemendUtils.FindMatchingClosingBracket(text, j);
-            if (closingIdx == -1)
-            {
-                // This is an incomplete [
-                return j;
-            }
-            // This [ is complete, check if it's a full link [text](url)
-            if (closingIdx + 1 < text.Length && text[closingIdx + 1] == '(')
-            {
-                var urlEnd = IndexOf(text, ')', closingIdx + 2);
-                if (urlEnd != -1)
+                if (j > 0 && text[j - 1] == '!' && openStack.Count == 0)
                 {
-                    // Skip past this complete link
-                    j = urlEnd;
+                    imageDepth++;
+                }
+                else if (imageDepth > 0)
+                {
+                    imageDepth++;
+                }
+                else
+                {
+                    openStack.Add(j);
+                }
+            }
+            else if (c == ']')
+            {
+                if (imageDepth > 0)
+                {
+                    imageDepth--;
+                }
+                else if (openStack.Count > 0)
+                {
+                    openStack.RemoveAt(openStack.Count - 1);
+                    if (openStack.Count == 0 && j + 1 < text.Length && text[j + 1] == '(')
+                    {
+                        var urlEnd = IndexOf(text, ')', j + 2);
+                        if (urlEnd != -1 && urlEnd < maxPos)
+                        {
+                            j = urlEnd;
+                        }
+                    }
                 }
             }
         }
-        // Fallback: the bracket at maxPos is always incomplete by contract
-        return maxPos;
+
+        // First remaining unclosed '[' on the stack, else maxPos
+        return openStack.Count > 0 ? openStack[0] : maxPos;
     }
 
     // Shared tail of handleIncompleteText for an unclosed [ (or ![) at i

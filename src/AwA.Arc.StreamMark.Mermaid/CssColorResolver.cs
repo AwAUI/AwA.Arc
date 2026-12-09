@@ -32,10 +32,15 @@ internal static partial class CssColorResolver
     {
         var vars = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        var root = RootStyleRegex().Match(svg);
-        if (root.Success)
+        // Restrict root <svg ...> style attribute search to the opening tag only.
+        var svgTagEnd = svg.IndexOf('>');
+        if (svgTagEnd > 0)
         {
-            CollectDeclarations(root.Groups[1].Value, vars);
+            var root = RootStyleRegex().Match(svg, 0, svgTagEnd + 1);
+            if (root.Success)
+            {
+                CollectDeclarations(root.Groups[1].Value, vars);
+            }
         }
 
         foreach (Match style in StyleBlockRegex().Matches(svg))
@@ -54,7 +59,8 @@ internal static partial class CssColorResolver
             }
         }
 
-        return Substitute(svg, vars, 0);
+        var memo = new Dictionary<string, string>(vars.Count, StringComparer.Ordinal);
+        return Substitute(svg, vars, memo, 0);
     }
 
     private static void CollectDeclarations(string text, Dictionary<string, string> vars)
@@ -65,9 +71,16 @@ internal static partial class CssColorResolver
         }
     }
 
-    internal static string Substitute(string text, IReadOnlyDictionary<string, string> vars, int depth)
+    internal static string Substitute(string text, IReadOnlyDictionary<string, string> vars, int depth) =>
+        Substitute(text, vars, null, depth);
+
+    private static string Substitute(string text, IReadOnlyDictionary<string, string> vars, Dictionary<string, string>? memo, int depth)
     {
-        if (depth > MaxDepth || (text.IndexOf("var(", StringComparison.Ordinal) < 0 && text.IndexOf("color-mix(", StringComparison.Ordinal) < 0))
+        if (depth > MaxDepth) return text;
+
+        var nextVar = IndexOfFunction(text, "var(", 0);
+        var nextMix = IndexOfFunction(text, "color-mix(", 0);
+        if (nextVar < 0 && nextMix < 0)
         {
             return text;
         }
@@ -76,15 +89,27 @@ internal static partial class CssColorResolver
         var i = 0;
         while (i < text.Length)
         {
-            var fn = FindFunction(text, i, out var start);
-            if (fn is null)
+            if (nextVar >= 0 && nextVar < i)
+            {
+                nextVar = IndexOfFunction(text, "var(", i);
+            }
+            if (nextMix >= 0 && nextMix < i)
+            {
+                nextMix = IndexOfFunction(text, "color-mix(", i);
+            }
+
+            if (nextVar < 0 && nextMix < 0)
             {
                 sb.Append(text, i, text.Length - i);
                 break;
             }
 
+            bool isVar = nextMix < 0 || (nextVar >= 0 && nextVar < nextMix);
+            var start = isVar ? nextVar : nextMix;
+            var fnLen = isVar ? 4 : 10;
+
             sb.Append(text, i, start - i);
-            var open = start + fn.Length;
+            var open = start + fnLen;
             var close = FindClosingParen(text, open);
             if (close < 0)
             {
@@ -92,30 +117,12 @@ internal static partial class CssColorResolver
                 break;
             }
 
-            var inner = text.AsSpan(open, close - open).ToString();
-            sb.Append(fn == "var(" ? EvaluateVar(inner, vars, depth + 1) : EvaluateColorMix(inner, vars, depth + 1));
+            var inner = text.AsSpan(open, close - open);
+            sb.Append(isVar ? EvaluateVar(inner, vars, memo, depth + 1) : EvaluateColorMix(inner.ToString(), vars, memo, depth + 1));
             i = close + 1;
         }
 
         return sb.ToString();
-    }
-
-    private static string? FindFunction(string text, int from, out int start)
-    {
-        var v = IndexOfFunction(text, "var(", from);
-        var c = IndexOfFunction(text, "color-mix(", from);
-        if (v < 0 && c < 0)
-        {
-            start = -1;
-            return null;
-        }
-        if (c < 0 || (v >= 0 && v < c))
-        {
-            start = v;
-            return "var(";
-        }
-        start = c;
-        return "color-mix(";
     }
 
     private static int IndexOfFunction(string text, string name, int from)
@@ -171,34 +178,65 @@ internal static partial class CssColorResolver
         return parts;
     }
 
-    private static string EvaluateVar(string inner, IReadOnlyDictionary<string, string> vars, int depth)
+    private const string CycleSentinel = "\0__cycle__";
+
+    private static string EvaluateVar(ReadOnlySpan<char> inner, IReadOnlyDictionary<string, string> vars, Dictionary<string, string>? memo, int depth)
     {
         var comma = IndexOfTopLevelComma(inner);
-        var name = (comma < 0 ? inner : inner[..comma]).Trim();
-        if (name.StartsWith("--", StringComparison.Ordinal)) name = name[2..];
+        var nameSpan = (comma < 0 ? inner : inner[..comma]).Trim();
+        if (nameSpan.StartsWith("--", StringComparison.Ordinal)) nameSpan = nameSpan[2..];
+
+#if NET9_0_OR_GREATER
+        if (memo is not null && memo.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(nameSpan, out var fastCached))
+        {
+            if (!ReferenceEquals(fastCached, CycleSentinel))
+            {
+                return fastCached;
+            }
+        }
+#endif
+        var name = nameSpan.ToString();
 
         string? value = null;
-        if (vars.TryGetValue(name, out var raw) && depth <= MaxDepth)
+        if (memo is not null && memo.TryGetValue(name, out var cached))
         {
-            value = Substitute(raw, vars, depth).Trim();
+            if (!ReferenceEquals(cached, CycleSentinel))
+            {
+                return cached;
+            }
         }
-        else if (comma >= 0)
+        else if (vars.TryGetValue(name, out var raw) && depth <= MaxDepth)
         {
-            value = Substitute(inner[(comma + 1)..], vars, depth).Trim();
+            if (memo is not null) memo[name] = CycleSentinel;
+            var resolved = FormatRelativeLength(Substitute(raw, vars, memo, depth).Trim());
+            if (string.IsNullOrEmpty(resolved)) resolved = "none";
+            if (memo is not null) memo[name] = resolved;
+            return resolved;
+        }
+
+        if (comma >= 0)
+        {
+            value = Substitute(inner[(comma + 1)..].ToString(), vars, memo, depth).Trim();
         }
 
         if (string.IsNullOrEmpty(value)) return "none";
+        return FormatRelativeLength(value);
+    }
 
-        var rel = RelativeLengthRegex().Match(value);
-        if (rel.Success && double.TryParse(rel.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var em))
+    private static string FormatRelativeLength(string value)
+    {
+        if (value.EndsWith("em", StringComparison.Ordinal))
         {
-            return FormatNumber(em * 16);
+            var rel = RelativeLengthRegex().Match(value);
+            if (rel.Success && double.TryParse(rel.Groups[1].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture, out var em))
+            {
+                return FormatNumber(em * 16);
+            }
         }
-
         return value;
     }
 
-    private static int IndexOfTopLevelComma(string text)
+    private static int IndexOfTopLevelComma(ReadOnlySpan<char> text)
     {
         var level = 0;
         for (var i = 0; i < text.Length; i++)
@@ -213,13 +251,13 @@ internal static partial class CssColorResolver
         return -1;
     }
 
-    private static string EvaluateColorMix(string inner, IReadOnlyDictionary<string, string> vars, int depth)
+    private static string EvaluateColorMix(string inner, IReadOnlyDictionary<string, string> vars, Dictionary<string, string>? memo, int depth)
     {
         var args = SplitTopLevel(inner);
         if (args.Count != 3) return "none";
 
-        if (!TryParseMixArgument(Substitute(args[1], vars, depth), out var c1, out var p1) ||
-            !TryParseMixArgument(Substitute(args[2], vars, depth), out var c2, out var p2))
+        if (!TryParseMixArgument(Substitute(args[1], vars, memo, depth), out var c1, out var p1) ||
+            !TryParseMixArgument(Substitute(args[2], vars, memo, depth), out var c2, out var p2))
         {
             return "none";
         }
@@ -324,17 +362,25 @@ internal static partial class CssColorResolver
             var open = text.IndexOf('(');
             var close = text.LastIndexOf(')');
             if (open < 0 || close < open) return false;
-            var parts = text[(open + 1)..close].Split([',', ' ', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length is < 3 or > 4) return false;
-            var c = new double[4];
+            var body = text.AsSpan(open + 1, close - open - 1);
+            Span<double> c = stackalloc double[4];
             c[3] = 1;
-            for (var i = 0; i < parts.Length; i++)
+            var count = 0;
+            var pos = 0;
+            while (pos < body.Length)
             {
-                var p = parts[i];
-                var isPercent = p.EndsWith('%');
+                while (pos < body.Length && body[pos] is ',' or ' ' or '/' or '\t') pos++;
+                if (pos >= body.Length) break;
+                var segStart = pos;
+                while (pos < body.Length && body[pos] is not (',' or ' ' or '/' or '\t')) pos++;
+                if (count >= 4) return false;
+                var p = body[segStart..pos];
+                var isPercent = p.EndsWith("%");
                 if (!double.TryParse(isPercent ? p[..^1] : p, NumberStyles.Float, CultureInfo.InvariantCulture, out var n)) return false;
-                c[i] = isPercent ? n / 100 : i < 3 ? n / 255 : n;
+                c[count] = isPercent ? n / 100 : count < 3 ? n / 255 : n;
+                count++;
             }
+            if (count < 3) return false;
             color = new RgbaColor(Math.Clamp(c[0], 0, 1), Math.Clamp(c[1], 0, 1), Math.Clamp(c[2], 0, 1), Math.Clamp(c[3], 0, 1));
             return true;
         }

@@ -129,7 +129,10 @@ internal sealed class TokenTheme
             var rule = MatchRule(token);
             var standardToken = TokenThemeParser.ToStandardTokenType(token);
             result = rule.Metadata | ((uint)standardToken << MetadataConsts.TokenTypeOffset);
-            _cache[token] = result;
+            if (_cache.Count < 4096)
+            {
+                _cache[token] = result;
+            }
         }
 
         return result | ((uint)languageId << MetadataConsts.LanguageIdOffset);

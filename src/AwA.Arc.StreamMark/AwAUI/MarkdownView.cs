@@ -279,15 +279,18 @@ public class MarkdownView : Component, ISelectionHost
         if (target is not null) target.SnapshotReady += OnSnapshotReady;
     }
 
+    private Action? _applySnapshotAction;
+
     private void OnSnapshotReady(DocumentSnapshot snapshot)
     {
         if (Interlocked.Exchange(ref _snapshotPostPending, 1) == 0)
         {
-            StreamUiDispatch.Post(Root, () =>
+            _applySnapshotAction ??= () =>
             {
                 Volatile.Write(ref _snapshotPostPending, 0);
                 ApplyLatest();
-            });
+            };
+            StreamUiDispatch.Post(Root, _applySnapshotAction);
         }
     }
 
@@ -572,6 +575,60 @@ public class MarkdownView : Component, ISelectionHost
     Element? ISelectionHost.HostElement => _hostRef.Current;
     UIRoot? ISelectionHost.Root => Root;
     IEnumerable<ISelectableSegment> ISelectionHost.RealizedSegments() => _presenter.Views.SelectMany(v => v.Segments());
+    IEnumerable<ISelectableSegment> ISelectionHost.RealizedSegmentsNearY(float clientY) => RealizedSegmentsNearY(clientY);
+
+    private IEnumerable<ISelectableSegment> RealizedSegmentsNearY(float clientY)
+    {
+        var views = _presenter.Views;
+        if (views.Count <= 8)
+        {
+            for (var i = 0; i < views.Count; i++)
+            {
+                foreach (var seg in views[i].Segments()) yield return seg;
+            }
+            yield break;
+        }
+
+        // Binary-search top-level blocks by monotonic Y bounds (O(log B) instead of O(N))
+        var lo = 0;
+        var hi = views.Count - 1;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            var el = views[mid].HostElement;
+            if (el is null)
+            {
+                // Fallback if layout isn't mounted on mid
+                for (var i = 0; i < views.Count; i++)
+                {
+                    foreach (var seg in views[i].Segments()) yield return seg;
+                }
+                yield break;
+            }
+            var rect = el.GetBoundingClientRect();
+            if (clientY <= rect.Bottom) hi = mid;
+            else lo = mid + 1;
+        }
+
+        var start = Math.Max(0, lo - 1);
+        var end = Math.Min(views.Count - 1, lo + 1);
+        var yielded = false;
+        for (var i = start; i <= end; i++)
+        {
+            foreach (var seg in views[i].Segments())
+            {
+                yielded = true;
+                yield return seg;
+            }
+        }
+        if (!yielded)
+        {
+            for (var i = 0; i < views.Count; i++)
+            {
+                foreach (var seg in views[i].Segments()) yield return seg;
+            }
+        }
+    }
     int ISelectionHost.EntryCount => 1;
     PluginRegistry? ISelectionHost.Plugins => EffectiveServices.Registry;
     DocumentSnapshot? ISelectionHost.GetSnapshot(int entry) => entry == 0 ? _presenter.Applied : null;

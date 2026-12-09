@@ -162,7 +162,6 @@ internal static class MarkdownActionButton
             Width = 16,
             Height = 16,
             Style = "width:16px;height:16px;flex-shrink:0;",
-            AlwaysRepaint = true,
             Draw = ctx =>
             {
                 ctx.DrawingContext.StrokePath(icon, foreground, new Stroke(1.35f, StrokeCap.Round, StrokeJoin.Round));

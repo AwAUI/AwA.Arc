@@ -273,7 +273,7 @@ internal sealed class BlockMaterializer
             {
                 continue;
             }
-            var itemContainsActiveLeaf = isStreaming && activeTailLeaf is not null && IsDescendantOrSelf(activeTailLeaf, item);
+            var itemContainsActiveLeaf = i == list.Children.Count - 1 && isStreaming && activeTailLeaf is not null && IsDescendantOrSelf(activeTailLeaf, item);
             if (!item.IsOpen && !item.Dirty && !itemContainsActiveLeaf && item.CachedItem is { } cachedItem)
             {
                 items.Add(cachedItem);
@@ -494,6 +494,9 @@ internal sealed class BlockMaterializer
         return custom.Rule.Build(in custom.State, [], custom.RawBuffer.GetString(), isOpen, range);
     }
 
+    private static readonly System.Buffers.SearchValues<char> s_remendMarkers =
+        System.Buffers.SearchValues.Create("*_`~$[<-=>");
+
     private InlineContent ParseInline(
         ReadOnlySpan<char> span,
         ReferenceRegistry references,
@@ -507,6 +510,16 @@ internal sealed class BlockMaterializer
         }
         if (healActiveLeaf && HasAnyInlineHealing(remendOptions))
         {
+            // Fast path: plain prose with no markdown healing trigger characters skips string allocation & Remend completely
+            if ((remendOptions.Handlers is null || remendOptions.Handlers.Count == 0)
+                && span.IndexOfAny(s_remendMarkers) < 0)
+            {
+                if (span.Length > 0 && span[^1] == ' ' && !(span.Length > 1 && span[^2] == ' '))
+                {
+                    span = span[..^1];
+                }
+                return _inlineParser.Parse(span, _profile, references, topKey);
+            }
             var raw = span.ToString();
             var healed = RemendHealer.Complete(raw, remendOptions);
             return _inlineParser.Parse(healed.AsSpan(), _profile, references, topKey);

@@ -5,6 +5,7 @@ using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Contrib.Comment;
 using AwA.Arc.Editor.Contrib.LinesOperations;
+using AwA.Arc.Editor.Contrib.WordOperations;
 using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Platform;
 using AwA.Arc.Editor.Platform.Markers;
@@ -42,6 +43,7 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
         });
         _editor.DidChangeCursorSelection += OnCursorChanged;
         _editor.DidChangeModelContent += OnContentChanged;
+        _editor.PointerDragEnded += OnDragEnded;
         Update();
     }
 
@@ -53,13 +55,20 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
         _editor.RevealPosition(target);
     }
 
-    private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent _) => Update();
+    private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent _)
+    {
+        if (_editor.IsPointerDragging) return;
+        Update();
+    }
+
+    private void OnDragEnded(object? _) => Update();
     private void OnContentChanged(ModelContentChangedEvent _) => Update();
 
     private void Update()
     {
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
-        var pair = FindBracketPair(_editor.Model, pos);
+        var pair = _editor.Model.GetBracketPairs(_editor.LanguageConfigurationService).MatchBracket(pos, TimeSpan.FromMilliseconds(5))
+            ?? FindBracketPairFallback(_editor.Model, pos);
         if (pair == _lastPair && (pair is null ? _decorationIds.Length == 0 : _decorationIds.Length == 2))
         {
             return;
@@ -79,8 +88,10 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
             [new ModelDeltaDecoration(pair.Value.Open, opts), new ModelDeltaDecoration(pair.Value.Close, opts)])];
     }
 
-    private static (TextRange Open, TextRange Close)? FindBracketPair(TextModel model, TextPosition pos)
+    private static (TextRange Open, TextRange Close)? FindBracketPairFallback(TextModel model, TextPosition pos)
     {
+        // Only needed when the model language has no configured bracket pairs (e.g. plaintext)
+        if (model.GetLanguageId() != AwA.Arc.Editor.Languages.LanguageIds.PlaintextLanguageId) return null;
         var line = model.GetLineContent(pos.LineNumber);
         int col = pos.Column - 1;
         int checkCol = -1;
@@ -142,6 +153,7 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
     {
         _editor.DidChangeCursorSelection -= OnCursorChanged;
         _editor.DidChangeModelContent -= OnContentChanged;
+        _editor.PointerDragEnded -= OnDragEnded;
         if (!_editor.Model.IsDisposed() && _decorationIds.Length > 0) _editor.Model.DeltaDecorations(_decorationIds, []);
         _styleReg.Dispose();
     }
@@ -172,9 +184,20 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
             Background = CodeEditorThemeColor.WordHighlight,
         });
         _editor.DidChangeCursorSelection += OnCursorChanged;
+        _editor.PointerDragEnded += OnDragEnded;
     }
 
     private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent _)
+    {
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (_editor.IsPointerDragging) return;
+        ScheduleRefresh();
+    }
+
+    private void OnDragEnded(object? _) => ScheduleRefresh();
+
+    private void ScheduleRefresh()
     {
         _debounceTimer?.Dispose();
         _debounceTimer = null;
@@ -267,6 +290,7 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
         _debounceTimer?.Dispose();
         _debounceTimer = null;
         _editor.DidChangeCursorSelection -= OnCursorChanged;
+        _editor.PointerDragEnded -= OnDragEnded;
         Clear();
         _styleReg.Dispose();
     }
@@ -373,19 +397,36 @@ internal sealed class CursorUndoRedoController : ICodeEditorContribution
     private const int MaxHistory = 100;
     private readonly CodeEditor _editor;
     private readonly LinkedList<IReadOnlyList<TextSelection>> _undo = new();
+    private IReadOnlyList<TextSelection>? _dragInitialSelections;
     private bool _applying;
 
     private CursorUndoRedoController(CodeEditor editor)
     {
         _editor = editor;
         _editor.DidChangeCursorSelection += OnCursorChanged;
+        _editor.PointerDragEnded += OnDragEnded;
     }
 
     private void OnCursorChanged(AwA.Arc.Editor.ViewModel.CursorStateChangedEvent e)
     {
         if (_applying || e.OldSelections is null || e.OldSelections.Count == 0) return;
+        if (_editor.IsPointerDragging)
+        {
+            _dragInitialSelections ??= e.OldSelections;
+            return;
+        }
         _undo.AddLast(e.OldSelections);
         while (_undo.Count > MaxHistory) _undo.RemoveFirst();
+    }
+
+    private void OnDragEnded(object? _)
+    {
+        if (_dragInitialSelections is { } initial)
+        {
+            _dragInitialSelections = null;
+            _undo.AddLast(initial);
+            while (_undo.Count > MaxHistory) _undo.RemoveFirst();
+        }
     }
 
     public void UndoCursor()
@@ -398,7 +439,11 @@ internal sealed class CursorUndoRedoController : ICodeEditorContribution
         finally { _applying = false; }
     }
 
-    public void Dispose() => _editor.DidChangeCursorSelection -= OnCursorChanged;
+    public void Dispose()
+    {
+        _editor.DidChangeCursorSelection -= OnCursorChanged;
+        _editor.PointerDragEnded -= OnDragEnded;
+    }
 }
 
 /// <summary>Clipboard integration via AwAUI <c>Root.Clipboard</c> (Ctrl/Cmd+C, Ctrl/Cmd+X, Ctrl/Cmd+V).</summary>
@@ -443,16 +488,35 @@ internal sealed class ClipboardController : ICodeEditorContribution
     public async Task CutAsync()
     {
         if (_editor.IsReadOnly) return;
-        await CopyAsync();
-        _editor.Trigger("keyboard", EditorHandler.Cut, null);
+        await CopyAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            if (!_editor.Model.IsDisposed() && !_editor.IsReadOnly)
+            {
+                _editor.Trigger("keyboard", EditorHandler.Cut, null);
+            }
+        });
     }
 
     public async Task PasteAsync()
     {
         if (_editor.IsReadOnly || _editor.Root?.Input.Clipboard is not { } clip) return;
-        var text = await clip.GetTextAsync();
+        var text = await clip.GetTextAsync().ConfigureAwait(false);
         if (string.IsNullOrEmpty(text)) return;
-        _editor.PasteText("keyboard", text, pasteOnNewLine: false, multicursorText: null);
+        RunOnUi(() =>
+        {
+            if (!_editor.Model.IsDisposed() && !_editor.IsReadOnly)
+            {
+                _editor.PasteText("keyboard", text, pasteOnNewLine: false, multicursorText: null);
+            }
+        });
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        var disp = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is not null) disp.Post(action);
+        else action();
     }
 
     public void Dispose() { }
@@ -574,6 +638,64 @@ internal static class CoreEditingActions
         editor.PushUndoStop();
     }
 
+    public static EditorCommand CursorWordLeftCommand { get; } = CreateWordCommand(
+        "cursorWordLeft", writable: false,
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.LeftArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | (int)KeyCode.LeftArrow },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    public static EditorCommand CursorWordLeftSelectCommand { get; } = CreateWordCommand(
+        "cursorWordLeftSelect", writable: false,
+        new EditorKeybinding(KeyMod.CtrlCmd | KeyMod.Shift | (int)KeyCode.LeftArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | KeyMod.Shift | (int)KeyCode.LeftArrow },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    public static EditorCommand CursorWordRightCommand { get; } = CreateWordCommand(
+        "cursorWordRight", writable: false,
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.RightArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | (int)KeyCode.RightArrow },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    public static EditorCommand CursorWordRightSelectCommand { get; } = CreateWordCommand(
+        "cursorWordRightSelect", writable: false,
+        new EditorKeybinding(KeyMod.CtrlCmd | KeyMod.Shift | (int)KeyCode.RightArrow)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | KeyMod.Shift | (int)KeyCode.RightArrow },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    public static EditorCommand DeleteWordLeftCommand { get; } = CreateWordCommand(
+        "deleteWordLeft", writable: true,
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Backspace)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | (int)KeyCode.Backspace },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    public static EditorCommand DeleteWordRightCommand { get; } = CreateWordCommand(
+        "deleteWordRight", writable: true,
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Delete)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.Alt | (int)KeyCode.Delete },
+            When = EditorContextKeys.TextInputFocus,
+        });
+
+    private static EditorCommand CreateWordCommand(string id, bool writable, EditorKeybinding keybinding)
+    {
+        var def = WordCommands.Get(id)!;
+        return EditorCommand.Create(
+            id,
+            writable ? EditorContextKeys.Writable : null,
+            (e, _) => def.Run(e),
+            keybinding);
+    }
+
     public static IReadOnlyList<EditorCommand> All { get; } =
     [
         UndoCommand,
@@ -584,6 +706,12 @@ internal static class CoreEditingActions
         MoveLinesUpAction,
         MoveLinesDownAction,
         InsertLineAfterAction,
+        CursorWordLeftCommand,
+        CursorWordLeftSelectCommand,
+        CursorWordRightCommand,
+        CursorWordRightSelectCommand,
+        DeleteWordLeftCommand,
+        DeleteWordRightCommand,
     ];
 }
 
@@ -598,6 +726,8 @@ internal sealed class StickyScrollController : ICodeEditorContribution
     private readonly List<(int LineNumber, string Text)> _stickyLines = [];
     private readonly List<(int LineNumber, string Text)> _nextLines = [];
     private bool _overlayActive;
+    private int _lastTopModelLine = -1;
+    private int _lastModelVersion = -1;
 
     private StickyScrollController(CodeEditor editor)
     {
@@ -617,9 +747,11 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     private void Recompute()
     {
-        _nextLines.Clear();
         if (!_editor.StickyScroll || _editor.ViewModel is not { } vm)
         {
+            _lastTopModelLine = -1;
+            _lastModelVersion = -1;
+            _nextLines.Clear();
             ApplyNextLines();
             return;
         }
@@ -627,6 +759,9 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
         if (scrollTop < _editor.Surface.LineHeight)
         {
+            _lastTopModelLine = 0;
+            _lastModelVersion = _editor.Model.GetVersionId();
+            _nextLines.Clear();
             ApplyNextLines();
             return;
         }
@@ -634,6 +769,14 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         var topViewLine = vm.ViewLayout.GetLineNumberAtVerticalOffset(scrollTop);
         var topModelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(topViewLine, 1)).LineNumber;
         var model = _editor.Model;
+        var ver = model.GetVersionId();
+        if (topModelLine == _lastTopModelLine && ver == _lastModelVersion)
+        {
+            return;
+        }
+        _lastTopModelLine = topModelLine;
+        _lastModelVersion = ver;
+        _nextLines.Clear();
         var tabSize = model.GetOptions().TabSize;
         var maxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
 
@@ -712,7 +855,7 @@ internal sealed class StickyScrollController : ICodeEditorContribution
                 OnClick = _ => { _editor.SetPosition(new TextPosition(targetLine, 1), "stickyScroll"); _editor.RevealLine(targetLine); },
                 Children =
                 [
-                    new UIText(ln.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Class = "w-7 text-right text-muted tabular-nums select-none" },
+                    new UIText(ln.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Class = "min-w-[28px] shrink-0 text-right text-muted tabular-nums select-none" },
                     new UIText(text) { Class = "truncate whitespace-pre" },
                 ],
             });

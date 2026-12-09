@@ -14,18 +14,36 @@ public readonly record struct SourceRange(int Start, int Length)
 /// </summary>
 public abstract record MarkdownBlock
 {
+    private ulong _cachedFingerprint;
+
+    protected MarkdownBlock() { }
+
+    // Reset cached fingerprint on record `with` clones so mutated copies never serve stale hashes.
+    protected MarkdownBlock(MarkdownBlock original)
+    {
+        Range = original.Range;
+    }
+
     /// <summary>块在源码中的起始偏移，同时作为差异比对和界面状态的 key。</summary>
     public int Key => Range.Start;
 
     public SourceRange Range { get; init; }
 
-    /// <summary>渲染内容指纹（不含 <see cref="Range"/>）：相同指纹的两个块渲染结果相同。每次调用重新计算。</summary>
+    /// <summary>渲染内容指纹（不含 <see cref="Range"/>）：相同指纹的两个块渲染结果相同。结果惰性缓存于不可变块实例上。</summary>
     public ulong ComputeFingerprint()
     {
+        var cached = Volatile.Read(ref _cachedFingerprint);
+        if (cached != 0)
+        {
+            return cached;
+        }
         var fp = Model.Fingerprint.Create();
         fp.Add(GetType().Name);
         AddContent(ref fp);
-        return fp.Value;
+        var hash = fp.Value;
+        if (hash == 0) hash = 1;
+        Volatile.Write(ref _cachedFingerprint, hash);
+        return hash;
     }
 
     internal abstract void AddContent(ref Fingerprint fp);
@@ -35,8 +53,7 @@ public abstract record MarkdownBlock
         fp.Add(children.Length);
         foreach (var child in children)
         {
-            fp.Add(child.GetType().Name);
-            child.AddContent(ref fp);
+            fp.Add(child.ComputeFingerprint());
         }
     }
 }

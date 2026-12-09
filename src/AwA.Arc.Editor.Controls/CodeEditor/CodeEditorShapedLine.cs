@@ -61,7 +61,7 @@ internal sealed class CodeEditorShapedLine : IDisposable
             return index * _metrics.CharWidth;
         }
         var piece = _pieces[FindPieceByIndex(index)];
-        var layout = GetLayout(piece, Color.White);
+        var layout = piece.Layout ?? GetLayout(piece, _cache.DefaultForeground);
         var local = Math.Clamp(index - piece.Start, 0, piece.Length);
         return piece.Origin + layout.GetCaretRect(new AwAUI.Text.TextPosition(local)).X;
     }
@@ -76,7 +76,7 @@ internal sealed class CodeEditorShapedLine : IDisposable
         else
         {
             var piece = _pieces[FindPieceByX(x)];
-            var layout = GetLayout(piece, Color.White);
+            var layout = piece.Layout ?? GetLayout(piece, _cache.DefaultForeground);
             var hit = layout.HitTest(new Point((float)Math.Max(0, x - piece.Origin), (float)(_metrics.LineHeight * 0.5)));
             index = piece.Start + hit.Offset;
         }
@@ -238,20 +238,27 @@ internal sealed class CodeEditorShapedLine : IDisposable
 
                 var color = _cache.ResolveColor(_colors.GetForeground(t), defaultForeground);
                 var fs = _colors.GetFontStyle(t);
-                var deco = TextDecorationLine.None;
-                if ((fs & TokenFontStyle.Underline) != 0) deco |= TextDecorationLine.Underline;
-                if ((fs & TokenFontStyle.Strikethrough) != 0) deco |= TextDecorationLine.LineThrough;
-
-                pb.PushStyle(new TextStyle
+                if (color == defaultForeground && fs == TokenFontStyle.None)
                 {
-                    FontFamilies = _metrics.FontFamilies,
-                    FontSize = (float)_metrics.FontSize,
-                    LineHeight = lineHeight,
-                    Color = color,
-                    FontWeight = (fs & TokenFontStyle.Bold) != 0 ? FontWeight.Bold : FontWeight.Normal,
-                    FontStyle = (fs & TokenFontStyle.Italic) != 0 ? FontStyle.Italic : FontStyle.Normal,
-                    Decoration = deco,
-                });
+                    pb.PushStyle(baseStyle);
+                }
+                else
+                {
+                    var deco = TextDecorationLine.None;
+                    if ((fs & TokenFontStyle.Underline) != 0) deco |= TextDecorationLine.Underline;
+                    if ((fs & TokenFontStyle.Strikethrough) != 0) deco |= TextDecorationLine.LineThrough;
+
+                    pb.PushStyle(new TextStyle
+                    {
+                        FontFamilies = _metrics.FontFamilies,
+                        FontSize = (float)_metrics.FontSize,
+                        LineHeight = lineHeight,
+                        Color = color,
+                        FontWeight = (fs & TokenFontStyle.Bold) != 0 ? FontWeight.Bold : FontWeight.Normal,
+                        FontStyle = (fs & TokenFontStyle.Italic) != 0 ? FontStyle.Italic : FontStyle.Normal,
+                        Decoration = deco,
+                    });
+                }
                 pb.AddText(Text.AsSpan(cursor, tokenEndIdx - cursor));
                 pb.Pop();
                 cursor = tokenEndIdx;

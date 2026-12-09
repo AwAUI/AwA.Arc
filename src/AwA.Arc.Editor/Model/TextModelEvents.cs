@@ -65,7 +65,8 @@ internal readonly record struct ModelDecorationsChangedEvent(
     bool AffectsMinimap,
     bool AffectsOverviewRuler,
     bool AffectsGlyphMargin,
-    bool AffectsLineNumber);
+    bool AffectsLineNumber,
+    bool AffectsInlineText = true);
 
 /// <summary>The options of a model changed; each flag says whether that option did.</summary>
 internal readonly record struct ModelOptionsChangedEvent(bool TabSize, bool IndentSize, bool InsertSpaces, bool TrimAutoWhitespace);

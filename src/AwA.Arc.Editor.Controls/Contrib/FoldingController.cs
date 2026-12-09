@@ -150,6 +150,8 @@ internal sealed class FoldingController : ICodeEditorContribution
         }
     }
 
+    private const int MaxFoldScanLines = 10_000;
+
     private void RecomputeRanges()
     {
         _debounceTimer = null;
@@ -159,9 +161,10 @@ internal sealed class FoldingController : ICodeEditorContribution
         _byStartLine.Clear();
 
         var model = _editor.Model;
-        var lineCount = model.GetLineCount();
+        var lineCount = Math.Min(model.GetLineCount(), MaxFoldScanLines);
         var tabSize = model.GetOptions().TabSize;
         var stack = new Stack<(int Line, int Indent)>();
+        var lastNonEmptyLine = 0;
 
         for (var line = 1; line <= lineCount; line++)
         {
@@ -172,21 +175,20 @@ internal sealed class FoldingController : ICodeEditorContribution
             while (stack.Count > 0 && stack.Peek().Indent >= indent)
             {
                 var top = stack.Pop();
-                var end = line - 1;
-                while (end > top.Line && string.IsNullOrWhiteSpace(model.GetLineContent(end))) end--;
+                var end = lastNonEmptyLine;
                 if (end > top.Line)
                 {
                     _byStartLine[top.Line] = new FoldRange(top.Line, end) { IsCollapsed = prevCollapsed.Contains(top.Line) };
                 }
             }
             stack.Push((line, indent));
+            lastNonEmptyLine = line;
         }
 
         while (stack.Count > 0)
         {
             var top = stack.Pop();
-            var end = lineCount;
-            while (end > top.Line && string.IsNullOrWhiteSpace(model.GetLineContent(end))) end--;
+            var end = lastNonEmptyLine;
             if (end > top.Line)
             {
                 _byStartLine[top.Line] = new FoldRange(top.Line, end) { IsCollapsed = prevCollapsed.Contains(top.Line) };

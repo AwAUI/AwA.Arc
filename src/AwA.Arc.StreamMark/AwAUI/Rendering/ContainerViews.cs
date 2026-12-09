@@ -165,7 +165,7 @@ public sealed class ListBlockView : BlockView
         var nodes = new NodeList(_items.Count);
         for (var i = 0; i < _items.Count; i++)
         {
-            nodes.Add(new BlockViewHost { Key = _items[i].ViewId, View = _items[i] });
+            nodes.Add(new BlockViewHost { Key = _items[i].ViewId, View = _items[i], Generation = _items[i].StructureGeneration });
         }
         return new Div
         {
@@ -187,6 +187,10 @@ public sealed class ListItemBlockView(int childListDepth = 1) : StackBlockView
     internal ListItemBlock? CachedItem;
     internal int CachedFirstSegment;
     internal int CachedSegmentCount;
+    private string? _renderedMarker;
+    private bool? _renderedTask;
+    private bool _renderedTight;
+    private bool _renderedInteractive;
 
     protected override double ChildSpacing => Tight ? 4 : base.ChildSpacing;
 
@@ -198,7 +202,19 @@ public sealed class ListItemBlockView(int childListDepth = 1) : StackBlockView
         {
             if (ChildViews[i] is ListBlockView nested) nested.SetDepth(childListDepth);
         }
-        InvalidateStructure();
+        var interactive = Task.HasValue && context.TaskToggle is not null && item.TaskMarker.Length > 0;
+        if (contextChanged || previous is null
+            || !string.Equals(_renderedMarker, Marker, StringComparison.Ordinal)
+            || _renderedTask != Task
+            || _renderedTight != Tight
+            || _renderedInteractive != interactive)
+        {
+            _renderedMarker = Marker;
+            _renderedTask = Task;
+            _renderedTight = Tight;
+            _renderedInteractive = interactive;
+            InvalidateStructure();
+        }
     }
 
     public override Node BuildNode()
@@ -221,7 +237,6 @@ public sealed class ListItemBlockView(int childListDepth = 1) : StackBlockView
                 Role = Role.CheckBox,
                 AriaLabel = isChecked ? "Checked task" : "Unchecked task",
                 Style = FormattableString.Invariant($"width:{markerW:F0}px;height:{lineH:F1}px;flex-shrink:0;cursor:{(interactive ? "pointer" : "default")};"),
-                AlwaysRepaint = true,
                 Draw = ctx =>
                 {
                     var y = (ctx.ContentBox.Height - boxSize) * 0.5f;
@@ -306,7 +321,7 @@ public sealed class FootnotesBlockView : BlockView
         var style = Context?.Style ?? MarkdownStyle.DefaultLight;
         var border = MarkdownStyle.ToCss(style.TableBorderColor);
         var nodes = new NodeList(_items.Count);
-        for (var i = 0; i < _items.Count; i++) nodes.Add(new BlockViewHost { Key = _items[i].ViewId, View = _items[i] });
+        for (var i = 0; i < _items.Count; i++) nodes.Add(new BlockViewHost { Key = _items[i].ViewId, View = _items[i], Generation = _items[i].StructureGeneration });
         return new Div
         {
             Style = $"display:flex;flex-direction:column;gap:6px;width:100%;padding-top:10px;border-top:1px solid {border};",
@@ -321,6 +336,9 @@ public sealed class FootnotesBlockView : BlockView
     {
         private readonly DefinitionBodyView _body = new() { Indent = 0 };
 
+        private int _renderedOrder = -1;
+        private RenderContext? _renderedContext;
+
         public int Order { get; set; }
         public DefinitionBodyView Body => _body;
 
@@ -328,7 +346,12 @@ public sealed class FootnotesBlockView : BlockView
         {
             Order = fn.Order;
             _body.UpdateBlocks(context, fn.Children, topKey, ref segment);
-            InvalidateStructure();
+            if (_renderedOrder != Order || !ReferenceEquals(_renderedContext, context))
+            {
+                _renderedOrder = Order;
+                _renderedContext = context;
+                InvalidateStructure();
+            }
         }
 
         protected override void OnUpdate(RenderContext context, MarkdownBlock? previous, MarkdownBlock block, int topKey, ref int segment, bool contextChanged) { }

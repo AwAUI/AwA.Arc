@@ -13,6 +13,7 @@
 //   (GetOrCreateAsync), whose change event retokenizes the model as upstream's does.
 
 using System.Collections.Concurrent;
+using System.Numerics;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Tokens;
 
@@ -750,9 +751,10 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
         // Evaluate rules at least once for an empty line
         var forceEvaluation = true;
 
-        // Cache the resolved rule list for the current state to avoid a dictionary lookup per token.
+        // Cache the resolved rule list and ASCII dispatch table for the current state to avoid a dictionary lookup per token.
         string? cachedState = null;
         IReadOnlyList<CompiledRule>? cachedRules = null;
+        StateRuleDispatch? cachedDispatch = null;
 
         while (forceEvaluation || pos < lineLength)
         {
@@ -818,10 +820,15 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
                 // get the rules for this state
                 if (!ReferenceEquals(state, cachedState))
                 {
-                    if (!_lexer.Tokenizer.TryGetValue(state, out cachedRules))
+                    if (_lexer.Tokenizer.TryGetValue(state, out cachedRules))
+                    {
+                        _lexer.StateDispatches.TryGetValue(state, out cachedDispatch);
+                    }
+                    else
                     {
                         cachedRules = MonarchCommon.FindRules(_lexer, state) // do parent matching
                             ?? throw MonarchCommon.CreateError(_lexer, "tokenizer state is not defined: " + state);
+                        cachedDispatch = null;
                     }
 
                     cachedState = state;
@@ -829,45 +836,147 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
 
                 var rules = cachedRules!;
 
-                // try each rule until we match
-                for (var r = 0; r < rules.Count; r++)
+                // Fast ASCII first-char dispatch: only test candidate rules whose static first-char set includes line[pos].
+                if (pos < lineLength && line[pos] < 128 && cachedDispatch is not null)
                 {
-                    var candidate = rules[r];
-                    if (pos == 0 || !candidate.MatchOnlyAtLineStart)
+                    var ch = line[pos];
+                    if (cachedDispatch.AsciiMasks is { } masks)
                     {
-                        if (!candidate.Action.NeedsMatches)
+                        var mask = masks[ch];
+                        while (mask != 0)
                         {
-                            var len = MatchLengthAt(candidate.ResolveRegex(state), line, pos);
-                            if (len >= 0)
+                            var r = BitOperations.TrailingZeroCount(mask);
+                            mask &= mask - 1;
+                            var candidate = rules[r];
+                            if (pos == 0 || !candidate.MatchOnlyAtLineStart)
                             {
-                                matchedLength = len;
-                                action = candidate.Action;
-                                rule = candidate;
-                                break;
+                                if (!candidate.Action.NeedsMatches)
+                                {
+                                    var len = MatchLengthAt(candidate.ResolveRegex(state), line, pos);
+                                    if (len >= 0)
+                                    {
+                                        matchedLength = len;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
+                                else if (candidate.Action.GroupUsesSpan)
+                                {
+                                    var m = candidate.ResolveRegex(state).Match(line, pos, line.Length - pos);
+                                    if (m.Success)
+                                    {
+                                        regexMatch = m;
+                                        matchedLength = m.Length;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
+                                else
+                                {
+                                    matches = MatchAt(candidate.ResolveRegex(state), line, pos);
+                                    if (matches is not null)
+                                    {
+                                        matched = matches[0];
+                                        matchedLength = matched.Length;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
                             }
                         }
-                        else if (candidate.Action.GroupUsesSpan)
+                    }
+                    else if (cachedDispatch.AsciiIndices is { } indices)
+                    {
+                        var candidates = indices[ch];
+                        for (var cIdx = 0; cIdx < candidates.Length; cIdx++)
                         {
-                            var m = candidate.ResolveRegex(state).Match(line, pos, line.Length - pos);
-                            if (m.Success)
+                            var candidate = rules[candidates[cIdx]];
+                            if (pos == 0 || !candidate.MatchOnlyAtLineStart)
                             {
-                                regexMatch = m;
-                                matchedLength = m.Length;
-                                action = candidate.Action;
-                                rule = candidate;
-                                break;
+                                if (!candidate.Action.NeedsMatches)
+                                {
+                                    var len = MatchLengthAt(candidate.ResolveRegex(state), line, pos);
+                                    if (len >= 0)
+                                    {
+                                        matchedLength = len;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
+                                else if (candidate.Action.GroupUsesSpan)
+                                {
+                                    var m = candidate.ResolveRegex(state).Match(line, pos, line.Length - pos);
+                                    if (m.Success)
+                                    {
+                                        regexMatch = m;
+                                        matchedLength = m.Length;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
+                                else
+                                {
+                                    matches = MatchAt(candidate.ResolveRegex(state), line, pos);
+                                    if (matches is not null)
+                                    {
+                                        matched = matches[0];
+                                        matchedLength = matched.Length;
+                                        action = candidate.Action;
+                                        rule = candidate;
+                                        break;
+                                    }
+                                }
                             }
                         }
-                        else
+                    }
+                }
+                else
+                {
+                    // Fallback linear scan for non-ASCII characters, EOL forceEvaluation, or parent-matched states.
+                    for (var r = 0; r < rules.Count; r++)
+                    {
+                        var candidate = rules[r];
+                        if (pos == 0 || !candidate.MatchOnlyAtLineStart)
                         {
-                            matches = MatchAt(candidate.ResolveRegex(state), line, pos);
-                            if (matches is not null)
+                            if (!candidate.Action.NeedsMatches)
                             {
-                                matched = matches[0];
-                                matchedLength = matched.Length;
-                                action = candidate.Action;
-                                rule = candidate;
-                                break;
+                                var len = MatchLengthAt(candidate.ResolveRegex(state), line, pos);
+                                if (len >= 0)
+                                {
+                                    matchedLength = len;
+                                    action = candidate.Action;
+                                    rule = candidate;
+                                    break;
+                                }
+                            }
+                            else if (candidate.Action.GroupUsesSpan)
+                            {
+                                var m = candidate.ResolveRegex(state).Match(line, pos, line.Length - pos);
+                                if (m.Success)
+                                {
+                                    regexMatch = m;
+                                    matchedLength = m.Length;
+                                    action = candidate.Action;
+                                    rule = candidate;
+                                    break;
+                                }
+                            }
+                            else
+                            {
+                                matches = MatchAt(candidate.ResolveRegex(state), line, pos);
+                                if (matches is not null)
+                                {
+                                    matched = matches[0];
+                                    matchedLength = matched.Length;
+                                    action = candidate.Action;
+                                    rule = candidate;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -880,7 +989,7 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
                 // bad: we didn't match anything, and there is no action to take
                 // we need to advance the stream or we get progress trouble
                 matchedLength = pos < lineLength ? 1 : 0;
-                action = CompiledAction.FromString(_lexer.DefaultToken);
+                action = _lexer.DefaultAction ?? CompiledAction.FromString(_lexer.DefaultToken);
             }
 
             // advance stream
@@ -1196,11 +1305,11 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
                     ?? throw MonarchCommon.CreateError(_lexer, "@brackets token returned but no bracket defined as: " + matchedSpan.ToString());
                 if (result.Length == "@brackets".Length)
                 {
-                    tokenType = MonarchCommon.Sanitize(bracket.Token);
+                    tokenType = bracket.SanitizedToken;
                 }
                 else
                 {
-                    tokenType = MonarchCommon.Sanitize(bracket.Token + result["@brackets".Length..]);
+                    tokenType = MonarchCommon.Sanitize(bracket.RawToken + result["@brackets".Length..]);
                 }
             }
             else
@@ -1257,11 +1366,19 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
     }
 
     /// <summary>Searches for a bracket in the 'brackets' attribute that matches the input.</summary>
-    private static (string Token, MonarchBracket BracketType)? FindBracket(CompiledLexer lexer, ReadOnlySpan<char> matched)
+    private static (string SanitizedToken, string RawToken, MonarchBracket BracketType)? FindBracket(CompiledLexer lexer, ReadOnlySpan<char> matched)
     {
         if (matched.IsEmpty)
         {
             return null;
+        }
+
+        if (matched.Length == 1 && matched[0] < 128 && lexer.AsciiBrackets is { } ascii)
+        {
+            if (ascii[matched[0]] is { } hit)
+            {
+                return hit;
+            }
         }
 
         var comparison = lexer.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -1271,12 +1388,12 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
             var bracket = brackets[i];
             if (matched.Equals(bracket.Open, comparison))
             {
-                return (bracket.Token, MonarchBracket.Open);
+                return (bracket.SanitizedToken, bracket.Token, MonarchBracket.Open);
             }
 
             if (matched.Equals(bracket.Close, comparison))
             {
-                return (bracket.Token, MonarchBracket.Close);
+                return (bracket.SanitizedToken, bracket.Token, MonarchBracket.Close);
             }
         }
 

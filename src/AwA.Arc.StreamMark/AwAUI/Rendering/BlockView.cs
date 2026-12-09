@@ -237,6 +237,7 @@ internal sealed class BlockViewHost : Component
 public abstract class StackBlockView : BlockView
 {
     private readonly List<BlockView> _children = [];
+    private readonly List<(MarkdownBlock? Block, int FirstSegment, int SegmentCount)> _childCache = [];
     private RenderContext? _childrenContext;
 
     protected IReadOnlyList<BlockView> ChildViews => _children;
@@ -244,32 +245,43 @@ public abstract class StackBlockView : BlockView
 
     protected void UpdateChildren(RenderContext context, IReadOnlyList<MarkdownBlock> blocks, int topKey, ref int segment)
     {
-        var structureChanged = !ReferenceEquals(_childrenContext, context);
+        var contextChanged = !ReferenceEquals(_childrenContext, context);
+        var structureChanged = contextChanged;
         _childrenContext = context;
         for (var i = 0; i < blocks.Count; i++)
         {
             var block = blocks[i];
+            if (!contextChanged && i < _children.Count && i < _childCache.Count
+                && ReferenceEquals(_childCache[i].Block, block) && _childCache[i].FirstSegment == segment)
+            {
+                segment += _childCache[i].SegmentCount;
+                continue;
+            }
+            var firstSeg = segment;
             if (i < _children.Count && BlockViewFactory.CanReuse(_children[i], block, context))
             {
                 _children[i].Update(context, block, topKey, ref segment);
-                continue;
-            }
-            var view = BlockViewFactory.Create(block, context);
-            view.Update(context, block, topKey, ref segment);
-            if (i < _children.Count)
-            {
-                _children[i] = view;
             }
             else
             {
-                _children.Add(view);
+                var view = BlockViewFactory.Create(block, context);
+                view.Update(context, block, topKey, ref segment);
+                if (i < _children.Count) _children[i] = view;
+                else _children.Add(view);
+                structureChanged = true;
             }
-            structureChanged = true;
+            var entry = (block, firstSeg, segment - firstSeg);
+            if (i < _childCache.Count) _childCache[i] = entry;
+            else _childCache.Add(entry);
         }
         while (_children.Count > blocks.Count)
         {
             _children.RemoveAt(_children.Count - 1);
             structureChanged = true;
+        }
+        while (_childCache.Count > blocks.Count)
+        {
+            _childCache.RemoveAt(_childCache.Count - 1);
         }
         if (structureChanged)
         {

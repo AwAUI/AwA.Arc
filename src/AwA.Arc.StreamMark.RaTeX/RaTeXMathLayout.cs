@@ -1,3 +1,4 @@
+using System.Numerics;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -14,9 +15,13 @@ public sealed class RaTeXMathLayout : MathLayout
     /// <summary>传给 RaTeX 的默认颜色哨兵：带此颜色的条目在绘制时使用 foreground 画刷。</summary>
     internal static readonly DisplayColor DefaultColorSentinel = new(0.0123f, 0.0456f, 0.0789f, 1f);
 
-    private const int MaxCachedSizes = 4;
+    private const int MaxCachedSizes = 6;
 
-    private readonly List<(double FontSize, DrawOp[] Ops)> _plans = new(MaxCachedSizes);
+    private sealed record CachedPlan(double FontSize, DrawOp[] Ops);
+
+    private readonly Lock _plansGate = new();
+    private readonly List<CachedPlan> _plans = new(MaxCachedSizes);
+    private volatile CachedPlan? _lastPlan;
 
     public RaTeXMathLayout(DisplayList displayList)
     {
@@ -34,15 +39,22 @@ public sealed class RaTeXMathLayout : MathLayout
         ArgumentNullException.ThrowIfNull(context);
         if (fontSize <= 0 || DisplayList.Items.Count == 0) return;
 
-        var ops = GetPlan(fontSize);
+        // Quantize to 0.5px buckets so responsive window resize hits cache instead of rebuilding plans every pixel.
+        var quantized = Math.Max(0.5, Math.Round(fontSize * 2.0) * 0.5);
+        var ops = GetPlan(quantized);
         var defaultPaint = new Paint(foreground);
         context.Save();
         context.Translate(origin.X, origin.Y);
+        var scaleRatio = (float)(fontSize / quantized);
+        if (MathF.Abs(scaleRatio - 1f) > 1e-4f)
+        {
+            context.Transform(Matrix3x2.CreateScale(scaleRatio));
+        }
         try
         {
-            foreach (var op in ops)
+            for (var i = 0; i < ops.Length; i++)
             {
-                switch (op)
+                switch (ops[i])
                 {
                     case GlyphOp g:
                         context.DrawGlyphRun(g.Run, Point.Zero, g.Paint ?? defaultPaint);
@@ -67,26 +79,44 @@ public sealed class RaTeXMathLayout : MathLayout
 
     private DrawOp[] GetPlan(double fontSize)
     {
-        lock (_plans)
+        // Lock-free fast path for steady-state paint frames
+        var last = _lastPlan;
+        if (last is not null && last.FontSize == fontSize)
         {
-            foreach (var (size, cached) in _plans)
+            return last.Ops;
+        }
+
+        lock (_plansGate)
+        {
+            for (var i = _plans.Count - 1; i >= 0; i--)
             {
-                if (size == fontSize) return cached;
+                var entry = _plans[i];
+                if (entry.FontSize == fontSize)
+                {
+                    if (i != _plans.Count - 1)
+                    {
+                        _plans.RemoveAt(i);
+                        _plans.Add(entry);
+                    }
+                    _lastPlan = entry;
+                    return entry.Ops;
+                }
             }
-            var ops = BuildPlan(fontSize);
+            var created = new CachedPlan(fontSize, BuildPlan(fontSize));
             if (_plans.Count == MaxCachedSizes)
             {
                 _plans.RemoveAt(0);
             }
-            _plans.Add((fontSize, ops));
-            return ops;
+            _plans.Add(created);
+            _lastPlan = created;
+            return created.Ops;
         }
     }
 
     private DrawOp[] BuildPlan(double em)
     {
         var ops = new List<DrawOp>(DisplayList.Items.Count);
-        var batch = new GlyphBatch();
+        var batcher = new GlyphBatcher();
         foreach (var item in DisplayList.Items)
         {
             switch (item.Type)
@@ -97,18 +127,14 @@ public sealed class RaTeXMathLayout : MathLayout
                     var color = ColorFor(item.Color);
                     var x = (float)(item.X * em);
                     var y = (float)(item.Y * em);
-                    if (!batch.TryAppend(glyph, size, color, x, y))
-                    {
-                        batch.Flush(ops);
-                        batch.Start(glyph, size, color, x, y);
-                    }
+                    batcher.Add(glyph, size, color, x, y, ops);
                     break;
                 case "Line":
-                    batch.Flush(ops);
+                    batcher.FlushAll(ops);
                     AddLine(ops, item, em);
                     break;
                 case "Rect":
-                    batch.Flush(ops);
+                    batcher.FlushAll(ops);
                     if (item.Width > 0 && item.Height > 0)
                     {
                         ops.Add(new RectOp(PaintFor(item.Color),
@@ -116,12 +142,12 @@ public sealed class RaTeXMathLayout : MathLayout
                     }
                     break;
                 case "Path":
-                    batch.Flush(ops);
+                    batcher.FlushAll(ops);
                     AddPath(ops, item, em);
                     break;
             }
         }
-        batch.Flush(ops);
+        batcher.FlushAll(ops);
         return ops.ToArray();
     }
 
@@ -246,49 +272,63 @@ public sealed class RaTeXMathLayout : MathLayout
         public Stroke? Stroke { get; } = stroke;
     }
 
-    /// <summary>把同字体、同字号、同颜色的连续字形合并成一个 AwAUI <see cref="GlyphRun"/>。</summary>
-    private sealed class GlyphBatch
+    /// <summary>
+    /// 在非字形屏障（Line/Rect/Path）之间按 (FontFace, Size, Color) 分桶合批，将公式中交错的
+    /// Math-Italic / Main-Regular / 下标字形合并为少量 <see cref="GlyphRun"/>，大幅减少绘制调用。
+    /// </summary>
+    private sealed class GlyphBatcher
     {
-        private readonly List<ushort> _glyphs = [];
-        private readonly List<Point> _positions = [];
-        private FontFace? _face;
-        private float _size;
-        private Color? _color;
-
-        public bool TryAppend(ResolvedGlyph glyph, float size, Color? color, float x, float y)
+        private sealed class Bucket(FontFace face, float size, Color? color)
         {
-            if (_face is null || !ReferenceEquals(_face, glyph.Face) || _size != size || _color != color)
-            {
-                return false;
-            }
-            _glyphs.Add(glyph.GlyphIndex);
-            _positions.Add(new Point(x, y));
-            return true;
+            public readonly FontFace Face = face;
+            public readonly float Size = size;
+            public readonly Color? Color = color;
+            public readonly List<ushort> Glyphs = new(8);
+            public readonly List<Point> Positions = new(8);
         }
 
-        public void Start(ResolvedGlyph glyph, float size, Color? color, float x, float y)
+        private readonly List<Bucket> _buckets = new(6);
+        private Color? _activeColor;
+        private bool _hasActiveColor;
+
+        public void Add(ResolvedGlyph glyph, float size, Color? color, float x, float y, List<DrawOp> ops)
         {
-            _face = glyph.Face;
-            _size = size;
-            _color = color;
-            _glyphs.Add(glyph.GlyphIndex);
-            _positions.Add(new Point(x, y));
+            // Preserve z-order when switching between distinct explicit colors
+            if (_hasActiveColor && _activeColor != color)
+            {
+                FlushAll(ops);
+            }
+            _activeColor = color;
+            _hasActiveColor = true;
+
+            for (var i = 0; i < _buckets.Count; i++)
+            {
+                var b = _buckets[i];
+                if (ReferenceEquals(b.Face, glyph.Face) && b.Size == size && b.Color == color)
+                {
+                    b.Glyphs.Add(glyph.GlyphIndex);
+                    b.Positions.Add(new Point(x, y));
+                    return;
+                }
+            }
+
+            var created = new Bucket(glyph.Face, size, color);
+            created.Glyphs.Add(glyph.GlyphIndex);
+            created.Positions.Add(new Point(x, y));
+            _buckets.Add(created);
         }
 
-        public void Flush(List<DrawOp> ops)
+        public void FlushAll(List<DrawOp> ops)
         {
-            if (_face is null || _glyphs.Count == 0)
+            for (var i = 0; i < _buckets.Count; i++)
             {
-                _face = null;
-                _glyphs.Clear();
-                _positions.Clear();
-                return;
+                var b = _buckets[i];
+                if (b.Glyphs.Count == 0) continue;
+                var run = new GlyphRun(b.Face, b.Size, b.Glyphs.ToArray(), b.Positions.ToArray());
+                ops.Add(new GlyphOp(b.Color is { } c ? new Paint(c) : (Paint?)null, run));
             }
-            var run = new GlyphRun(_face, _size, _glyphs.ToArray(), _positions.ToArray());
-            ops.Add(new GlyphOp(_color is { } c ? new Paint(c) : (Paint?)null, run));
-            _face = null;
-            _glyphs.Clear();
-            _positions.Clear();
+            _buckets.Clear();
+            _hasActiveColor = false;
         }
     }
 }

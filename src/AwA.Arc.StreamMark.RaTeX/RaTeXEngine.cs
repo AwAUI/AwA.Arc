@@ -11,11 +11,18 @@ public readonly record struct MathLayoutResult(DisplayList? DisplayList, string?
 /// <summary>RaTeX 排版入口。线程安全：原生库的错误状态是线程局部的。</summary>
 public static class RaTeXEngine
 {
+    private static volatile string? s_nativeLoadError;
+
     public static MathLayoutResult Layout(string latex, bool displayMode) => Layout(latex, displayMode, null);
 
     public static unsafe MathLayoutResult Layout(string latex, bool displayMode, DisplayColor? defaultColor)
     {
         ArgumentNullException.ThrowIfNull(latex);
+        if (s_nativeLoadError is { } loadError)
+        {
+            return new MathLayoutResult(null, loadError);
+        }
+
         RaTeXNative.RatexColor color = default;
         if (defaultColor is { } c)
         {
@@ -27,7 +34,16 @@ public static class RaTeXEngine
             DisplayMode = displayMode ? 1 : 0,
             Color = defaultColor is null ? null : &color,
         };
-        var result = RaTeXNative.ParseAndLayout(latex, &options);
+        RaTeXNative.RatexResult result;
+        try
+        {
+            result = RaTeXNative.ParseAndLayout(latex, &options);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            s_nativeLoadError = ex.Message;
+            return new MathLayoutResult(null, ex.Message);
+        }
         if (result.ErrorCode != 0 || result.Data is null)
         {
             var error = Marshal.PtrToStringUTF8((nint)RaTeXNative.GetLastError());
