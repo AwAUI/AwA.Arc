@@ -197,6 +197,7 @@ public sealed class SimulatedVideoPlayer : VideoPlayerBase, IVideoTimelineSync
                 row[i + 3] = 255;
             }
         }
+        bmp.Invalidate();
     }
 
     protected override void Dispose(bool disposing)

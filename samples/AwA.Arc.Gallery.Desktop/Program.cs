@@ -1,7 +1,12 @@
 using System;
+using AwA.Arc.Audio;
 using AwA.Arc.Gallery;
+using AwA.Arc.Video;
 using AwAUI.Desktop;
 using AwAUI.DevTools;
+
+ArcAudio.UseNativeBackend();
+ArcVideo.UseNativeBackend();
 
 bool preferGpu = Array.IndexOf(args, "--software") < 0;
 bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;

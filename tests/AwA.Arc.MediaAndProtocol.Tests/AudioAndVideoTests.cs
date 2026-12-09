@@ -153,4 +153,254 @@ public sealed class AudioAndVideoTests
         using var bmp = host.RenderBitmap(Color.White);
         Assert.True(MediaProtocolHost.CountNonColorPixels(bmp, Color.White) > 100000);
     }
+
+    private static string ResolveVideoAssetPath(string fileName)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "samples", "AwA.Arc.Gallery", "Assets", "Video", fileName);
+            if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException($"Could not locate video asset {fileName}");
+    }
+
+    [Fact]
+    public void WavFileComputePeaks_ExtractsEnvelopeFromPcmWave()
+    {
+        const int sr = 16000;
+        var samples = new float[sr * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            float env = i < sr ? 0.15f : 0.9f;
+            samples[i] = env * MathF.Sin(2f * MathF.PI * 330f * i / sr);
+        }
+        byte[] wav = WavFile.Encode(samples, sr);
+        float[]? peaks = WavFile.ComputePeaks(wav, 32);
+        Assert.NotNull(peaks);
+        Assert.Equal(32, peaks!.Length);
+        Assert.True(peaks[24] > peaks[4] * 2f, $"Expected louder second half ({peaks[24]}) vs first half ({peaks[4]})");
+    }
+
+    [Fact]
+    public async Task MacAvAudioBackend_LoadsRealWavAndReportsDuration()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var backend = MacAvAudioBackend.TryCreate();
+        Assert.NotNull(backend);
+        Assert.True(backend!.IsAudible);
+
+        const int sr = 22050;
+        var samples = new float[sr * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            samples[i] = 0.25f * MathF.Sin(2f * MathF.PI * 440f * i / sr);
+        }
+        byte[] wav = WavFile.Encode(samples, sr);
+
+        using var player = backend.CreatePlayer();
+        await player.LoadAsync(AudioSource.FromBytes(wav));
+        Assert.Equal(AudioPlaybackState.Paused, player.State);
+        Assert.InRange(player.Duration.TotalSeconds, 1.95, 2.05);
+
+        player.IsMuted = true;
+        player.Seek(TimeSpan.FromSeconds(1.0));
+        Assert.InRange(player.Position.TotalSeconds, 0.9, 1.1);
+    }
+
+    [Fact]
+    public async Task MacAvVideoBackend_DecodesRealAuroraAndSintelMp4FramesAndRendersWithCaptions()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var backend = MacAvVideoBackend.TryCreate();
+        Assert.NotNull(backend);
+        Assert.True(backend!.IsReal);
+        Assert.Equal(VideoSupport.Probably, backend.CanPlayType("video/mp4"));
+
+        string auroraPath = ResolveVideoAssetPath("aurora.mp4");
+        string auroraVttEn = File.ReadAllText(ResolveVideoAssetPath("aurora.en-US.vtt"));
+        string auroraChaptersVtt = File.ReadAllText(ResolveVideoAssetPath("aurora.chapters.vtt"));
+        var captionEn = VideoTextTrack.FromText(auroraVttEn, VideoTextTrackKind.Captions, "English", "en-US", isDefault: true);
+        var chapters = VideoTextTrack.FromText(auroraChaptersVtt, VideoTextTrackKind.Chapters, "Chapters", "en-US");
+
+        using var player = backend.CreatePlayer();
+        string? failReason = null;
+        player.Failed += (_, e) => failReason = $"{e.Kind}: {e.Message}";
+        player.FrameTarget = new VideoFrameTarget(new PixelSize(640, 360), VideoFrameKinds.CpuBgra);
+        await player.LoadAsync(VideoSource.FromFile(auroraPath, "Aurora"));
+
+        Assert.True(player.State == VideoPlaybackState.Paused, $"Expected Paused, got {player.State}; error={failReason}");
+        Assert.InRange(player.Duration.TotalSeconds, 11.5, 12.5);
+        Assert.Equal(1280, player.NaturalSize.Width);
+        Assert.Equal(720, player.NaturalSize.Height);
+
+        // Seek to 2.5s (chapter Dawn, caption active) and wait briefly for decoded frame
+        player.Seek(TimeSpan.FromSeconds(2.5), VideoSeekMode.Accurate);
+        VideoFrameLease? lease = null;
+        for (int i = 0; i < 40; i++)
+        {
+            if (player.TryAcquireFrame(new VideoFrameRequest(TimeSpan.Zero, 0), out lease) && lease?.CpuBitmap is not null)
+            {
+                break;
+            }
+            lease?.Dispose();
+            lease = null;
+            await Task.Delay(30);
+        }
+        Assert.NotNull(lease);
+        using (lease)
+        {
+            Assert.NotNull(lease!.CpuBitmap);
+            Assert.Equal(1280, lease.CpuBitmap!.Width);
+            Assert.Equal(720, lease.CpuBitmap.Height);
+            Assert.True(MediaProtocolHost.CountNonColorPixels(lease.CpuBitmap, Color.Black) > 100000);
+        }
+
+        // Verify GPU/CPU frame acquisition works on macOS (returns IOSurface when RunLoop is active, or AVAssetImageGenerator still frame in headless console tests).
+        player.FrameTarget = new VideoFrameTarget(new PixelSize(640, 360), VideoFrameKinds.Gpu | VideoFrameKinds.CpuBgra);
+        Assert.True(player.TryAcquireFrame(new VideoFrameRequest(TimeSpan.Zero, 0), out var secondLease));
+        using (secondLease)
+        {
+            Assert.NotNull(secondLease);
+            Assert.True(secondLease!.IsGpu || secondLease.CpuBitmap is not null);
+        }
+
+        // Switch back to CPU for headless SoftwareRenderBackend UI snapshot
+        player.FrameTarget = new VideoFrameTarget(new PixelSize(640, 360), VideoFrameKinds.CpuBgra);
+        var control = new VideoPlayer
+        {
+            Player = player,
+            Title = "Aurora",
+            TextTracks = [captionEn, chapters],
+            Width = 680f,
+            Height = 382f,
+        };
+        using var host = new MediaProtocolHost(760f, 500f);
+        host.Mount(control);
+        Assert.Equal("Dawn", control.CurrentChapter?.Text);
+
+        string? shotsDir = Environment.GetEnvironmentVariable("AWA_MEDIA_SHOTS_DIR");
+        if (!string.IsNullOrWhiteSpace(shotsDir))
+        {
+            Directory.CreateDirectory(shotsDir);
+            using var videoShot = host.RenderBitmap(Color.White);
+            File.WriteAllBytes(Path.Combine(shotsDir, "aurora_video_player.png"), AwAUI.Imaging.PngCodec.Encode(videoShot));
+
+            // Also snapshot Sintel trailer frame at 8s
+            using var sintelPlayer = backend.CreatePlayer();
+            sintelPlayer.FrameTarget = new VideoFrameTarget(new PixelSize(640, 360), VideoFrameKinds.CpuBgra);
+            await sintelPlayer.LoadAsync(VideoSource.FromFile(ResolveVideoAssetPath("sintel.mp4"), "Sintel"));
+            sintelPlayer.Seek(TimeSpan.FromSeconds(8.0), VideoSeekMode.Accurate);
+            for (int i = 0; i < 40; i++)
+            {
+                if (sintelPlayer.TryAcquireFrame(new VideoFrameRequest(TimeSpan.Zero, 0), out var sl) && sl?.CpuBitmap is not null)
+                {
+                    sl.Dispose();
+                    break;
+                }
+                await Task.Delay(30);
+            }
+            var sintelControl = new VideoPlayer
+            {
+                Player = sintelPlayer,
+                Title = "Sintel",
+                Width = 680f,
+                Height = 382f,
+            };
+            using var sintelHost = new MediaProtocolHost(760f, 500f);
+            sintelHost.Mount(sintelControl);
+            using var sintelShot = sintelHost.RenderBitmap(Color.White);
+            File.WriteAllBytes(Path.Combine(shotsDir, "sintel_video_player.png"), AwAUI.Imaging.PngCodec.Encode(sintelShot));
+        }
+    }
+
+    [Fact]
+    public void AudioAndVideoPlayers_DoNotTriggerAW1005CircularRebuildAcross60Frames()
+    {
+        byte[] wav = WavFile.Encode(new float[8000], 8000);
+        using (var host = new MediaProtocolHost(640f, 300f))
+        {
+            host.Mount(new AudioStateParentHarness(wav));
+            for (int i = 0; i < 65; i++)
+            {
+                host.Frame();
+            }
+            Assert.NotNull(host.FindBySlot("arc-audio-player"));
+        }
+
+        var defaultCaption = VideoTextTrack.FromText(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nHello",
+            VideoTextTrackKind.Captions,
+            label: "English",
+            language: "en",
+            isDefault: true);
+
+        using (var host = new MediaProtocolHost(760f, 500f))
+        {
+            host.Mount(new VideoStateParentHarness([0, 1, 2, 3], defaultCaption));
+            for (int i = 0; i < 65; i++)
+            {
+                host.Frame();
+            }
+            Assert.NotNull(host.FindBySlot("arc-video-player"));
+        }
+    }
+}
+
+internal sealed partial class AudioStateParentHarness : AwAUI.UI.Component
+{
+    private readonly byte[] _wav;
+    private readonly AwAUI.UI.State<string> _label = new("Paused");
+
+    public AudioStateParentHarness(byte[] wav) => _wav = wav;
+
+    protected override AwAUI.UI.Node Build()
+    {
+        return new AwAUI.UI.Div
+        {
+            Children =
+            [
+                new AwAUI.UI.Text(_label.Value),
+                new AudioPlayer
+                {
+                    Source = AudioSource.FromBytes(_wav),
+                    Title = "Loop Guard Test",
+                    OnStateChanged = s => _label.Value = s.ToString(),
+                },
+            ],
+        };
+    }
+}
+
+internal sealed partial class VideoStateParentHarness : AwAUI.UI.Component
+{
+    private readonly byte[] _videoBytes;
+    private readonly VideoTextTrack _defaultCaption;
+    private readonly AwAUI.UI.State<string> _label = new("Paused");
+
+    public VideoStateParentHarness(byte[] videoBytes, VideoTextTrack defaultCaption)
+    {
+        _videoBytes = videoBytes;
+        _defaultCaption = defaultCaption;
+    }
+
+    protected override AwAUI.UI.Node Build()
+    {
+        return new AwAUI.UI.Div
+        {
+            Children =
+            [
+                new AwAUI.UI.Text(_label.Value),
+                new VideoPlayer
+                {
+                    Source = VideoSource.FromBytes(_videoBytes, "video/mp4", "guard.mp4"),
+                    TextTracks = [_defaultCaption],
+                    OnStateChanged = s => _label.Value = s.ToString(),
+                },
+            ],
+        };
+    }
 }

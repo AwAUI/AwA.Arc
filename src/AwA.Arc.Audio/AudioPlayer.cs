@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Tailwind;
@@ -10,23 +11,39 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Audio;
 
 /// <summary>
-/// Compact AwAUI audio player component bridged to any <see cref="IAudioPlayer"/> (defaulting to
-/// <see cref="ArcAudio.CreatePlayer"/>). Renders play/pause, timeline progress bar, waveform bars,
-/// elapsed/duration readout, mute toggle, and loop toggle.
+/// Full-featured AwAUI audio player component bridged to any <see cref="IAudioPlayer"/> (defaulting to
+/// <see cref="ArcAudio.CreatePlayer"/>). Renders optional cover art, track title/subtitle, prev/next
+/// playlist navigation, play/pause, authentic PCM WAV peak waveform drag-scrubber, elapsed/duration readout,
+/// interactive volume bar, mute toggle, loop toggle, and keyboard shortcuts.
 /// </summary>
 public sealed partial class AudioPlayer : Component
 {
+    private const int WaveformBars = 48;
+
     private readonly State<int> _revision = new(0);
+    private readonly Ref<Element> _waveRef = new();
+    private readonly Ref<Element> _volumeRef = new();
+
     private IAudioPlayer? _ownedPlayer;
     private IAudioPlayer? _subscribedPlayer;
     private AudioSource? _loadedSource;
+    private float[]? _peaks;
+    private bool _scrubbingWave;
+    private bool _scrubbingVolume;
+    private bool _loopInitialized;
+    private bool _inBuild;
 
     public IAudioPlayer? Player { get; set; }
     public AudioSource? Source { get; set; }
     public string? Title { get; set; }
     public string? Subtitle { get; set; }
+    public Action<DrawingContext, Rect>? DrawCover { get; set; }
+    public Bitmap? Cover { get; set; }
     public bool ShowWaveform { get; set; } = true;
-    public float Width { get; set; } = 420f;
+    public bool DefaultLoop { get; set; }
+    public float Width { get; set; } = 460f;
+    public Action? OnPrevious { get; set; }
+    public Action? OnNext { get; set; }
     public Action<AudioPlaybackState>? OnStateChanged { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -51,11 +68,35 @@ public sealed partial class AudioPlayer : Component
             player.DurationChanged += OnPlayerTick;
         }
 
-        if (Source is not null && !ReferenceEquals(_loadedSource, Source))
+        if (!_loopInitialized && DefaultLoop)
+        {
+            _loopInitialized = true;
+            player.IsLooping = true;
+        }
+
+        if (Source is not null && !SourcesEqual(_loadedSource, Source))
         {
             _loadedSource = Source;
+            _peaks = Source is BytesAudioSource bytes ? WavFile.ComputePeaks(bytes.Data.Span, WaveformBars) : null;
             _ = player.LoadAsync(Source);
         }
+    }
+
+    private static bool SourcesEqual(AudioSource? a, AudioSource? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.GetType() != b.GetType()) return false;
+        return (a, b) switch
+        {
+            (UriAudioSource ua, UriAudioSource ub) => ua.Uri == ub.Uri,
+            (BytesAudioSource ba, BytesAudioSource bb) =>
+                string.Equals(ba.MediaType, bb.MediaType, StringComparison.OrdinalIgnoreCase) &&
+                ba.Data.Length == bb.Data.Length &&
+                MemoryMarshal.TryGetArray(ba.Data, out var sa) &&
+                MemoryMarshal.TryGetArray(bb.Data, out var sb) &&
+                ReferenceEquals(sa.Array, sb.Array) && sa.Offset == sb.Offset && sa.Count == sb.Count,
+            _ => false,
+        };
     }
 
     private void Unsubscribe()
@@ -71,6 +112,7 @@ public sealed partial class AudioPlayer : Component
 
     private void OnPlayerStateChanged(object? sender, EventArgs e)
     {
+        if (_inBuild) return;
         if (_subscribedPlayer is not null)
         {
             OnStateChanged?.Invoke(_subscribedPlayer.State);
@@ -80,6 +122,46 @@ public sealed partial class AudioPlayer : Component
 
     private void OnPlayerTick(object? sender, EventArgs e)
     {
+        if (_inBuild) return;
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    private void SeekFromClientX(IAudioPlayer player, float clientX, float fallbackWidth, double durationSec)
+    {
+        if (durationSec <= 0) return;
+        float localX = clientX;
+        float width = fallbackWidth;
+        if (_waveRef.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+            if (rect.IsFinite && rect.Width > 1f)
+            {
+                localX -= rect.Left;
+                width = rect.Width;
+            }
+        }
+        double frac = Math.Clamp(localX / MathF.Max(1f, width), 0.0, 1.0);
+        player.Seek(TimeSpan.FromSeconds(frac * durationSec));
+    }
+
+    private void VolumeFromClientX(IAudioPlayer player, float clientX, float fallbackWidth)
+    {
+        float localX = clientX;
+        float width = fallbackWidth;
+        if (_volumeRef.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+            if (rect.IsFinite && rect.Width > 1f)
+            {
+                localX -= rect.Left;
+                width = rect.Width;
+            }
+        }
+        double vol = Math.Clamp(localX / MathF.Max(1f, width), 0.0, 1.0);
+        player.IsMuted = vol < 0.01;
+        player.Volume = vol;
         _revision.Value = _revision.Peek() + 1;
     }
 
@@ -87,14 +169,36 @@ public sealed partial class AudioPlayer : Component
     {
         _ = _revision.Value;
         var player = ActivePlayer;
-        SyncPlayer(player);
+        _inBuild = true;
+        try
+        {
+            SyncPlayer(player);
+        }
+        finally
+        {
+            _inBuild = false;
+        }
 
         var tokens = ArcThemeManager.Tokens;
         bool playing = player.State == AudioPlaybackState.Playing;
         double durationSec = Math.Max(0.0, player.Duration.TotalSeconds);
         double positionSec = Math.Clamp(player.Position.TotalSeconds, 0.0, durationSec > 0 ? durationSec : 0.0);
         double progress = durationSec > 0 ? positionSec / durationSec : 0.0;
-        float w = Math.Clamp(Width, 240f, 1200f);
+        float w = Math.Clamp(Width, 260f, 1200f);
+
+        var transportChildren = new NodeList(4);
+        if (OnPrevious is not null)
+        {
+            var prevBtn = new UIButton
+            {
+                Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border border-border bg-surface text-xs text-foreground hover:bg-surface-muted cursor-pointer",
+                OnClick = _ => OnPrevious(),
+                Children = [new UIText("⏮")],
+            };
+            prevBtn.Attributes["type"] = "button";
+            prevBtn.Attributes["data-slot"] = "arc-audio-prev";
+            transportChildren.Add(prevBtn);
+        }
 
         var playBtn = new UIButton
         {
@@ -109,10 +213,26 @@ public sealed partial class AudioPlayer : Component
         playBtn.Attributes["type"] = "button";
         playBtn.Attributes["data-slot"] = "arc-audio-play";
         playBtn.Attributes["aria-label"] = playing ? "Pause" : "Play";
+        transportChildren.Add(playBtn);
+
+        if (OnNext is not null)
+        {
+            var nextBtn = new UIButton
+            {
+                Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border border-border bg-surface text-xs text-foreground hover:bg-surface-muted cursor-pointer",
+                OnClick = _ => OnNext(),
+                Children = [new UIText("⏭")],
+            };
+            nextBtn.Attributes["type"] = "button";
+            nextBtn.Attributes["data-slot"] = "arc-audio-next";
+            transportChildren.Add(nextBtn);
+        }
 
         var muteBtn = new UIButton
         {
-            Class = "rounded-control border border-border bg-surface px-2 py-1 text-xs text-foreground hover:bg-surface-muted cursor-pointer",
+            Class = player.IsMuted
+                ? "rounded-control border border-accent bg-accent px-2 py-1 text-xs text-accent-foreground cursor-pointer"
+                : "rounded-control border border-border bg-surface px-2 py-1 text-xs text-foreground hover:bg-surface-muted cursor-pointer",
             OnClick = _ =>
             {
                 player.IsMuted = !player.IsMuted;
@@ -138,42 +258,117 @@ public sealed partial class AudioPlayer : Component
         loopBtn.Attributes["type"] = "button";
         loopBtn.Attributes["data-slot"] = "arc-audio-loop";
 
-        float waveW = MathF.Max(120f, w - 32f);
-        var waveform = new PaintSurface((dc, bounds) => DrawWaveform(dc, bounds, (float)progress, tokens.Accent, tokens.BorderStrong))
+        float volLevel = player.IsMuted ? 0f : (float)Math.Clamp(player.Volume, 0.0, 1.0);
+        const float volW = 54f;
+        var volumeBar = new PaintSurface((dc, bounds) => DrawVolumeBar(dc, bounds, volLevel, tokens.Accent, tokens.BorderStrong))
         {
-            Width = waveW,
-            Height = ShowWaveform ? 34f : 10f,
-            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", waveW, ShowWaveform ? 34f : 10f),
-            Class = "block cursor-pointer",
+            Ref = _volumeRef,
+            Width = volW,
+            Height = 14f,
+            Style = "width: 54px; height: 14px;",
+            Class = "block cursor-pointer select-none",
             OnPointerDown = e =>
             {
-                if (durationSec <= 0) return;
-                double frac = Math.Clamp(e.Position.X / MathF.Max(1f, waveW), 0.0, 1.0);
-                player.Seek(TimeSpan.FromSeconds(frac * durationSec));
+                _scrubbingVolume = true;
+                _volumeRef.Current?.SetPointerCapture(e.PointerId);
+                VolumeFromClientX(player, e.Position.X, volW);
+            },
+            OnPointerMove = e =>
+            {
+                if (!_scrubbingVolume) return;
+                VolumeFromClientX(player, e.Position.X, volW);
+            },
+            OnPointerUp = e =>
+            {
+                _scrubbingVolume = false;
+                _volumeRef.Current?.ReleasePointerCapture(e.PointerId);
             },
         };
 
+        float waveW = MathF.Max(120f, w - 32f);
+        float waveH = ShowWaveform ? 40f : 12f;
+        var peaks = _peaks;
+        var waveform = new PaintSurface((dc, bounds) => DrawWaveform(dc, bounds, (float)progress, peaks, ShowWaveform, tokens.Accent, tokens.BorderStrong))
+        {
+            Ref = _waveRef,
+            Width = waveW,
+            Height = waveH,
+            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", waveW, waveH),
+            Class = "block cursor-pointer select-none",
+            OnPointerDown = e =>
+            {
+                _scrubbingWave = true;
+                _waveRef.Current?.SetPointerCapture(e.PointerId);
+                SeekFromClientX(player, e.Position.X, waveW, durationSec);
+            },
+            OnPointerMove = e =>
+            {
+                if (!_scrubbingWave) return;
+                SeekFromClientX(player, e.Position.X, waveW, durationSec);
+            },
+            OnPointerUp = e =>
+            {
+                _scrubbingWave = false;
+                _waveRef.Current?.ReleasePointerCapture(e.PointerId);
+            },
+            OnPointerCancel = e =>
+            {
+                _scrubbingWave = false;
+                _waveRef.Current?.ReleasePointerCapture(e.PointerId);
+            },
+        };
+
+        var leftHeader = new NodeList(3);
+        if (DrawCover is not null || Cover is { IsDisposed: false })
+        {
+            var coverDraw = DrawCover;
+            var coverBmp = Cover;
+            leftHeader.Add(new Div
+            {
+                Class = "overflow-hidden rounded-control border border-border shrink-0",
+                Style = "width: 48px; height: 48px;",
+                Children =
+                [
+                    new PaintSurface((dc, bounds) =>
+                    {
+                        if (coverDraw is not null) coverDraw(dc, bounds);
+                        else if (coverBmp is { IsDisposed: false }) dc.DrawImage(coverBmp, bounds);
+                    })
+                    {
+                        Width = 48f,
+                        Height = 48f,
+                        Style = "width: 48px; height: 48px;",
+                        Class = "block",
+                    },
+                ],
+            });
+        }
+
+        leftHeader.Add(new Div
+        {
+            Class = "flex items-center gap-1.5 shrink-0",
+            Children = transportChildren,
+        });
+
+        leftHeader.Add(new Div
+        {
+            Class = "flex flex-col min-w-0",
+            Children =
+            [
+                new Span { Class = "text-sm font-medium text-foreground truncate", Children = [new UIText(Title ?? "Audio Track")] },
+                new Span { Class = "text-xs text-secondary truncate", Children = [new UIText(Subtitle ?? player.State.ToString())] },
+            ],
+        });
+
         var header = new Div
         {
-            Class = "flex items-center justify-between gap-2",
+            Class = "flex flex-wrap items-center justify-between gap-2",
             Children =
             [
                 new Div
                 {
                     Class = "flex items-center gap-2.5 min-w-0",
-                    Children =
-                    [
-                        playBtn,
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new Span { Class = "text-sm font-medium text-foreground truncate", Children = [new UIText(Title ?? "Audio Track")] },
-                                new Span { Class = "text-xs text-secondary truncate", Children = [new UIText(Subtitle ?? player.State.ToString())] },
-                            ],
-                        },
-                    ],
+                    Children = leftHeader,
                 },
                 new Div
                 {
@@ -182,6 +377,7 @@ public sealed partial class AudioPlayer : Component
                     [
                         new Span { Class = "font-mono text-xs text-secondary", Children = [new UIText($"{FormatTime(player.Position)} / {FormatTime(player.Duration)}")] },
                         muteBtn,
+                        volumeBar,
                         loopBtn,
                     ],
                 },
@@ -191,12 +387,32 @@ public sealed partial class AudioPlayer : Component
         var root = new Div
         {
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px;", w),
+            TabIndex = 0,
+            OnKeyDown = e =>
+            {
+                if (e.Key == " ")
+                {
+                    e.PreventDefault();
+                    if (player.State == AudioPlaybackState.Playing) player.Pause();
+                    else player.Play();
+                }
+                else if (e.Key == "ArrowLeft")
+                {
+                    e.PreventDefault();
+                    player.Seek(player.Position - TimeSpan.FromSeconds(5));
+                }
+                else if (e.Key == "ArrowRight")
+                {
+                    e.PreventDefault();
+                    player.Seek(player.Position + TimeSpan.FromSeconds(5));
+                }
+            },
             Children = [header, waveform],
         };
         root.Attributes["data-slot"] = "arc-audio-player";
         root.Attributes["data-state"] = player.State.ToString().ToLowerInvariant();
         if (Rest is { Count: > 0 }) root.MergeAttributes(Rest);
-        root.Class = TailwindMerge.Cn("flex flex-col gap-2.5 rounded-panel border border-border bg-surface p-3.5 text-foreground shadow-resting", root.Class.Text, Class);
+        root.Class = TailwindMerge.Cn("flex flex-col gap-3 rounded-panel border border-border bg-surface p-3.5 text-foreground shadow-resting outline-none", root.Class.Text, Class);
         return root;
     }
 
@@ -208,20 +424,52 @@ public sealed partial class AudioPlayer : Component
             : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
     }
 
-    private static void DrawWaveform(DrawingContext dc, Rect bounds, float progress, Color activeColor, Color idleColor)
+    private static void DrawWaveform(
+        DrawingContext dc,
+        Rect bounds,
+        float progress,
+        float[]? peaks,
+        bool showWaveform,
+        Color activeColor,
+        Color idleColor)
     {
-        int bars = 40;
+        float clamped = Math.Clamp(progress, 0f, 1f);
+        if (!showWaveform)
+        {
+            float y = bounds.Top + (bounds.Height - 4f) * 0.5f;
+            dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, y, bounds.Width, 4f), 2f), idleColor);
+            float fillW = bounds.Width * clamped;
+            if (fillW > 0.5f) dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, y, fillW, 4f), 2f), activeColor);
+            float thumbX = Math.Clamp(bounds.Left + fillW, bounds.Left + 5f, bounds.Right - 5f);
+            dc.FillCircle(new Point(thumbX, bounds.Top + bounds.Height * 0.5f), 5f, activeColor);
+            return;
+        }
+
+        int bars = peaks?.Length ?? WaveformBars;
         float gap = 2f;
         float barW = MathF.Max(2f, (bounds.Width - (bars - 1) * gap) / bars);
-        int filledBars = (int)MathF.Round(bars * Math.Clamp(progress, 0f, 1f));
+        float playheadX = bounds.Left + bounds.Width * clamped;
 
         for (int i = 0; i < bars; i++)
         {
-            float amp = 0.25f + 0.7f * MathF.Abs(MathF.Sin(i * 0.48f + 0.7f) * MathF.Cos(i * 0.21f));
-            float h = MathF.Max(3f, bounds.Height * amp);
+            float amp = peaks is not null
+                ? peaks[i]
+                : 0.25f + 0.7f * MathF.Abs(MathF.Sin(i * 0.48f + 0.7f) * MathF.Cos(i * 0.21f));
+            float h = MathF.Max(4f, bounds.Height * amp);
             float x = bounds.Left + i * (barW + gap);
             float y = bounds.Top + (bounds.Height - h) * 0.5f;
-            dc.FillRect(new Rect(x, y, barW, h), i < filledBars ? activeColor : idleColor);
+            bool filled = x + barW * 0.5f <= playheadX;
+            dc.FillRoundRect(new RoundRect(new Rect(x, y, barW, h), MathF.Min(2f, barW * 0.5f)), filled ? activeColor : idleColor);
         }
+    }
+
+    private static void DrawVolumeBar(DrawingContext dc, Rect bounds, float level, Color accent, Color trackColor)
+    {
+        float y = bounds.Top + (bounds.Height - 4f) * 0.5f;
+        dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, y, bounds.Width, 4f), 2f), trackColor);
+        float fillW = bounds.Width * Math.Clamp(level, 0f, 1f);
+        if (fillW > 0.5f) dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, y, fillW, 4f), 2f), accent);
+        float thumbX = Math.Clamp(bounds.Left + fillW, bounds.Left + 4f, bounds.Right - 4f);
+        dc.FillCircle(new Point(thumbX, bounds.Top + bounds.Height * 0.5f), 4f, accent);
     }
 }

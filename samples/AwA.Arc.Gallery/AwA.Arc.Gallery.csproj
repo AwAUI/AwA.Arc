@@ -45,6 +45,7 @@
     <ProjectReference Include="../../src/AwA.Arc.Video/AwA.Arc.Video.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Graphics3D/AwA.Arc.Graphics3D.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -77,7 +78,14 @@
     <AwAUITailwindSource Include="../../src/AwA.Arc.Pdf/Viewer/**/*.cs" />
     <AwAUITailwindSource Include="../../src/AwA.Arc.Audio/**/*.cs" />
     <AwAUITailwindSource Include="../../src/AwA.Arc.Video/Controls/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Video/Captions/**/*.cs" />
     <AwAUITailwindSource Include="../../src/AwA.Arc.Graphics3D/UI/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/Graphics3D/Dafeiyu.glb" LogicalName="AwA.Arc.Gallery.Assets.Graphics3D.Dafeiyu.glb" />
+    <EmbeddedResource Include="Assets/Video/*.webp" LogicalName="AwA.Arc.Gallery.Assets.Video.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/Video/*.vtt" LogicalName="AwA.Arc.Gallery.Assets.Video.%(Filename)%(Extension)" />
+    <Content Include="Assets/Video/*.mp4" CopyToOutputDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
   </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
-    <Description>Video playback abstractions (IVideoPlayer, VideoPlayerBase, SimulatedVideoBackend, IVideoTimelineSync), SRT/WebVTT caption parser and VideoCaptionLayer, VideoChapters, VideoSurface, and VideoPlayer controls for AwA.Arc.</Description>
+    <Description>Video playback abstractions (IVideoPlayer, VideoPlayerBase, SimulatedVideoBackend, MacAvVideoBackend, IVideoTimelineSync), SRT/WebVTT caption parser and VideoCaptionLayer, VideoChapters, VideoSurface, and VideoPlayer controls for AwA.Arc.</Description>
     <RootNamespace>AwA.Arc.Video</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>

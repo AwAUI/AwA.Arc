@@ -130,4 +130,18 @@ public static class ArcVideo
     public static event EventHandler? BackendChanged;
 
     public static IVideoPlayer CreatePlayer() => s_backend.CreatePlayer();
+
+    /// <summary>
+    /// Installs the best native hardware-decoded video backend available on the current OS (e.g. AVFoundation on macOS).
+    /// Returns true if a real video backend was installed; otherwise keeps the current backend.
+    /// </summary>
+    public static bool UseNativeBackend()
+    {
+        if (OperatingSystem.IsMacOS() && MacAvVideoBackend.TryCreate() is { } mac)
+        {
+            Backend = mac;
+            return true;
+        }
+        return s_backend.IsReal;
+    }
 }

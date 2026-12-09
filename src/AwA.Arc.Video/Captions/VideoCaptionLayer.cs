@@ -11,6 +11,7 @@ public sealed partial class VideoCaptionLayer : Component
 {
     public IReadOnlyList<VideoCue>? ActiveCues { get; set; }
     public double FontScale { get; set; } = 1.0;
+    public double BackgroundOpacity { get; set; } = 0.78;
     public string? Class { get; set; }
 
     protected override Node Build()
@@ -24,6 +25,7 @@ public sealed partial class VideoCaptionLayer : Component
         }
 
         double scale = Math.Clamp(FontScale, 0.7, 2.0);
+        double bgOpacity = Math.Clamp(BackgroundOpacity, 0.0, 1.0);
         double fontPx = Math.Round(14.0 * scale);
         var boxes = new NodeList(cues.Count);
 
@@ -55,8 +57,11 @@ public sealed partial class VideoCaptionLayer : Component
 
             var cueBox = new Div
             {
-                Class = "max-w-[85%] rounded-control bg-black/75 px-3 py-1.5 text-white shadow-sm " + alignClass,
-                Style = string.Format(CultureInfo.InvariantCulture, "font-size: {0:0}px; line-height: 1.35;", fontPx),
+                Class = "max-w-[85%] rounded-control px-3 py-1.5 text-white shadow-sm " + alignClass,
+                Style = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "font-size: {0:0}px; line-height: 1.35; background-color: rgba(0, 0, 0, {1:0.##});",
+                    fontPx, bgOpacity),
                 Children = runNodes,
             };
             cueBox.Attributes["data-slot"] = "arc-video-cue";

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using AwA.Arc.Graphics3D.Rhi;
 using AwAUI;
 using AwAUI.Graphics;
 
@@ -15,19 +16,26 @@ public readonly record struct SoftwareRenderStats(
 
 /// <summary>
 /// Pure-managed CPU PBR software rasterizer rendering a <see cref="Scene"/> through a <see cref="Camera"/>
-/// into an AwAUI <see cref="Bitmap"/> (RGBA8888) with Z-buffering, barycentric interpolation,
-/// metallic-roughness direct lighting (Ambient, Hemisphere, Directional, Point, Spot), ACES tone mapping,
-/// and optional wireframe overlay. Works reliably in headless CI environments without GPU drivers.
+/// into an AwAUI <see cref="Bitmap"/> (RGBA8888 / BGRA8888) with Z-buffering, perspective-correct UV and
+/// texture sampling, barycentric interpolation, metallic-roughness direct lighting (Ambient, Hemisphere,
+/// Directional, Point, Spot), selectable tone mapping, and optional wireframe overlay.
+/// Works reliably in headless CI environments without GPU drivers.
 /// </summary>
 public sealed class SoftwareRenderer3D
 {
+    private const int LinearLutSize = 1024;
+    private static readonly float[] s_srgbToLinear = BuildSrgbToLinearLut();
+    private static readonly byte[] s_linearToSrgb = BuildLinearToSrgbLut();
+
     private float[] _depthBuffer = [];
     private readonly List<Mesh> _meshes = new();
     private readonly List<Light> _lights = new();
 
     public bool Wireframe { get; set; }
     public float Exposure { get; set; } = 1.0f;
+    public ToneMapping ToneMapping { get; set; } = ToneMapping.AcesFilmic;
     public ColorF ClearColor { get; set; } = new(0.08f, 0.09f, 0.12f);
+    public float ClearAlpha { get; set; } = 1.0f;
 
     public SoftwareRenderStats Render(Scene scene, Camera camera, Bitmap target)
     {
@@ -50,7 +58,9 @@ public sealed class SoftwareRenderer3D
         Array.Fill(_depthBuffer, float.PositiveInfinity, 0, pixelCount);
 
         var bg = scene.Background ?? ClearColor;
-        ClearTarget(target, bg);
+        float bgAlpha = scene.Background.HasValue ? 1f : Math.Clamp(ClearAlpha, 0f, 1f);
+        bool isBgra = target.Format == PixelFormat.Bgra8888;
+        ClearTarget(target, bg, bgAlpha, isBgra);
 
         _meshes.Clear();
         _lights.Clear();
@@ -58,6 +68,7 @@ public sealed class SoftwareRenderer3D
 
         var viewProj = camera.ViewProjectionMatrix;
         var camPos = camera.WorldPosition;
+        var toneMapping = ToneMapping;
 
         int trianglesDrawn = 0;
         int pixelsShaded = 0;
@@ -69,10 +80,36 @@ public sealed class SoftwareRenderer3D
             var posAttr = geom?.GetAttribute(BufferGeometry.Position);
             if (geom is null || posAttr is null || posAttr.Count < 3) continue;
 
-            var normAttr = geom.GetAttribute(BufferGeometry.Normal);
-            var colAttr = geom.GetAttribute(BufferGeometry.Color);
             var mat = scene.OverrideMaterial ?? mesh.Material;
-            ExtractMaterial(mat, out var baseColor, out var emissive, out float metalness, out float roughness, out bool unlit, out var side);
+            if (mat is { Visible: false } || mat is ShadowMaterial) continue;
+
+            ExtractMaterial(
+                mat,
+                out var baseColor,
+                out var emissive,
+                out float metalness,
+                out float roughness,
+                out bool unlit,
+                out var side,
+                out var mapTex,
+                out float alphaTest);
+
+            var normAttr = geom.GetAttribute(BufferGeometry.Normal);
+            var colAttr = mat is { VertexColors: true } ? geom.GetAttribute(BufferGeometry.Color) : null;
+            var uvAttr = mapTex is not null
+                ? geom.GetAttribute(mapTex.Channel == 1 ? BufferGeometry.Uv1 : BufferGeometry.Uv)
+                : null;
+            byte[]? mapBytes = mapTex?.Image is { Format: TextureFormat.RGBA8, Data: byte[] texBytes } ? texBytes : null;
+            int mapW = mapTex?.Image?.Width ?? 0;
+            int mapH = mapTex?.Image?.Height ?? 0;
+            bool hasMap = mapBytes is not null && mapW > 0 && mapH > 0 && uvAttr is not null;
+            bool mapSrgb = mapTex?.ColorSpace == TextureColorSpace.Srgb;
+            bool mapFlipY = mapTex?.FlipY ?? true;
+            var mapWrapU = mapTex?.WrapU ?? TextureWrap.Repeat;
+            var mapWrapV = mapTex?.WrapV ?? TextureWrap.Repeat;
+            var mapOffset = mapTex?.Offset ?? Vector2.Zero;
+            var mapRepeat = mapTex?.Repeat ?? Vector2.One;
+
             bool drawWire = Wireframe;
 
             var worldMat = mesh.WorldMatrix;
@@ -137,33 +174,46 @@ public sealed class SoftwareRenderer3D
                 if (side == Side.Front && !frontFace) continue;
                 if (side == Side.Back && frontFace) continue;
 
-                Vector3 faceN = Vector3.Cross(p1 - p0, p2 - p0);
-                float faceLen = faceN.Length();
-                faceN = faceLen > 1e-6f ? faceN / faceLen : Vector3.UnitY;
-
-                Vector3 n0 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i0), normalMat), faceN) : faceN;
-                Vector3 n1 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i1), normalMat), faceN) : faceN;
-                Vector3 n2 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i2), normalMat), faceN) : faceN;
-
-                if (!frontFace)
+                if (drawWire)
                 {
-                    n0 = -n0; n1 = -n1; n2 = -n2;
+                    var wireCol = ToneMapToBytes(baseColor * 1.1f + emissive, toneMapping);
+                    DrawLine(target, (int)sx0, (int)sy0, (int)sx1, (int)sy1, wireCol, isBgra);
+                    DrawLine(target, (int)sx1, (int)sy1, (int)sx2, (int)sy2, wireCol, isBgra);
+                    DrawLine(target, (int)sx2, (int)sy2, (int)sx0, (int)sy0, wireCol, isBgra);
+                    trianglesDrawn++;
+                    pixelsShaded += 16;
+                    meshHadTris = true;
+                    continue;
+                }
+
+                Vector3 faceN = default;
+                Vector3 n0 = default, n1 = default, n2 = default;
+                if (!unlit)
+                {
+                    faceN = Vector3.Cross(p1 - p0, p2 - p0);
+                    float faceLen = faceN.Length();
+                    faceN = faceLen > 1e-6f ? faceN / faceLen : Vector3.UnitY;
+
+                    n0 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i0), normalMat), faceN) : faceN;
+                    n1 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i1), normalMat), faceN) : faceN;
+                    n2 = normAttr is not null ? SafeNormalize(Vector3.TransformNormal(normAttr.GetVector3(i2), normalMat), faceN) : faceN;
+
+                    if (!frontFace)
+                    {
+                        n0 = -n0; n1 = -n1; n2 = -n2;
+                    }
                 }
 
                 Vector3 vc0 = colAttr is not null ? colAttr.GetVector3(i0) : Vector3.One;
                 Vector3 vc1 = colAttr is not null ? colAttr.GetVector3(i1) : Vector3.One;
                 Vector3 vc2 = colAttr is not null ? colAttr.GetVector3(i2) : Vector3.One;
 
-                if (drawWire)
+                Vector2 uv0 = default, uv1 = default, uv2 = default;
+                if (hasMap)
                 {
-                    var wireCol = ToneMapToBytes(baseColor * 1.1f + emissive);
-                    DrawLine(target, (int)sx0, (int)sy0, (int)sx1, (int)sy1, wireCol);
-                    DrawLine(target, (int)sx1, (int)sy1, (int)sx2, (int)sy2, wireCol);
-                    DrawLine(target, (int)sx2, (int)sy2, (int)sx0, (int)sy0, wireCol);
-                    trianglesDrawn++;
-                    pixelsShaded += 16;
-                    meshHadTris = true;
-                    continue;
+                    uv0 = uvAttr!.GetVector2(i0) * invW0;
+                    uv1 = uvAttr.GetVector2(i1) * invW1;
+                    uv2 = uvAttr.GetVector2(i2) * invW2;
                 }
 
                 int minX = Math.Clamp((int)MathF.Floor(MathF.Min(sx0, MathF.Min(sx1, sx2))), 0, width - 1);
@@ -189,10 +239,31 @@ public sealed class SoftwareRenderer3D
                         if (depth < 0f || depth > 1f) continue;
                         int idx = rowOffset + px;
                         if (depth >= _depthBuffer[idx]) continue;
+
+                        Vector3 albedo = baseColor;
+                        if (colAttr is not null)
+                        {
+                            albedo *= vc0 * w0 + vc1 * w1 + vc2 * w2;
+                        }
+
+                        if (hasMap)
+                        {
+                            float invW = w0 * invW0 + w1 * invW1 + w2 * invW2;
+                            if (invW > 1e-8f)
+                            {
+                                float rec = 1f / invW;
+                                float u = ((uv0.X * w0 + uv1.X * w1 + uv2.X * w2) * rec) * mapRepeat.X + mapOffset.X;
+                                float v = ((uv0.Y * w0 + uv1.Y * w1 + uv2.Y * w2) * rec) * mapRepeat.Y + mapOffset.Y;
+                                if (mapFlipY) v = 1f - v;
+
+                                var texColor = SampleRgba8(mapBytes!, mapW, mapH, u, v, mapWrapU, mapWrapV, mapSrgb, out float texAlpha);
+                                if (alphaTest > 0f && texAlpha < alphaTest) continue;
+                                albedo *= texColor;
+                            }
+                        }
+
                         _depthBuffer[idx] = depth;
 
-                        Vector3 vColor = vc0 * w0 + vc1 * w1 + vc2 * w2;
-                        Vector3 albedo = baseColor * vColor;
                         Vector3 shaded;
                         if (unlit)
                         {
@@ -205,11 +276,20 @@ public sealed class SoftwareRenderer3D
                             shaded = ShadePbr(worldPos, normal, camPos, albedo, emissive, metalness, roughness);
                         }
 
-                        var (r, g, b) = ToneMapToBytes(shaded);
+                        var (r, g, b) = ToneMapToBytes(shaded, toneMapping);
                         int off = px * 4;
-                        row[off] = r;
-                        row[off + 1] = g;
-                        row[off + 2] = b;
+                        if (!isBgra)
+                        {
+                            row[off] = r;
+                            row[off + 1] = g;
+                            row[off + 2] = b;
+                        }
+                        else
+                        {
+                            row[off] = b;
+                            row[off + 1] = g;
+                            row[off + 2] = r;
+                        }
                         row[off + 3] = 255;
                         pixelsShaded++;
                     }
@@ -223,8 +303,41 @@ public sealed class SoftwareRenderer3D
         }
 
         scene.AcknowledgeChanges();
+        target.Invalidate();
         return new SoftwareRenderStats(width, height, meshesDrawn, trianglesDrawn, pixelsShaded);
     }
+
+    private static Vector3 SampleRgba8(
+        byte[] data,
+        int w,
+        int h,
+        float u,
+        float v,
+        TextureWrap wrapU,
+        TextureWrap wrapV,
+        bool srgb,
+        out float alpha)
+    {
+        u = WrapCoord(u, wrapU);
+        v = WrapCoord(v, wrapV);
+        int x = Math.Clamp((int)(u * w), 0, w - 1);
+        int y = Math.Clamp((int)(v * h), 0, h - 1);
+        int o = ((y * w) + x) * 4;
+        alpha = data[o + 3] * (1f / 255f);
+        if (srgb)
+        {
+            return new Vector3(s_srgbToLinear[data[o]], s_srgbToLinear[data[o + 1]], s_srgbToLinear[data[o + 2]]);
+        }
+        const float inv255 = 1f / 255f;
+        return new Vector3(data[o] * inv255, data[o + 1] * inv255, data[o + 2] * inv255);
+    }
+
+    private static float WrapCoord(float t, TextureWrap wrap) => wrap switch
+    {
+        TextureWrap.ClampToEdge => Math.Clamp(t, 0f, 0.999999f),
+        TextureWrap.MirroredRepeat => MathF.Abs(((t % 2f) + 2f) % 2f - 1f) is var m ? 1f - m : 0f,
+        _ => t - MathF.Floor(t),
+    };
 
     private Vector3 ShadePbr(
         Vector3 worldPos,
@@ -246,7 +359,6 @@ public sealed class SoftwareRenderer3D
 
         if (!hasAnyLight)
         {
-            // Default subtle studio fallback so unlit-scene previews still show form
             Vector3 keyDir = Vector3.Normalize(new Vector3(0.55f, 0.8f, 0.65f));
             float ndl = MathF.Max(0f, Vector3.Dot(n, keyDir));
             total += diffuseBase * (0.28f + 0.72f * ndl);
@@ -320,21 +432,58 @@ public sealed class SoftwareRenderer3D
         Vector3 h = SafeNormalize(l + v, n);
         float ndh = MathF.Max(0f, Vector3.Dot(n, h));
         float vdh = MathF.Max(0f, Vector3.Dot(v, h));
-        float fresnelFactor = MathF.Pow(1f - vdh, 5f);
+        float oneMinusVdh = 1f - vdh;
+        float oneMinusVdh2 = oneMinusVdh * oneMinusVdh;
+        float fresnelFactor = oneMinusVdh2 * oneMinusVdh2 * oneMinusVdh;
         Vector3 fresnel = f0 + (Vector3.One - f0) * fresnelFactor;
         float spec = MathF.Pow(ndh, shininess) * (1.2f - roughness * 0.8f);
         return (diffuseBase + fresnel * spec) * radiance * ndl;
     }
 
-    private (byte R, byte G, byte B) ToneMapToBytes(Vector3 hdr)
+    private (byte R, byte G, byte B) ToneMapToBytes(Vector3 hdr, ToneMapping mode)
     {
         Vector3 c = hdr * Exposure;
-        // ACES Filmic curve
-        c = (c * (2.51f * c + new Vector3(0.03f))) / (c * (2.43f * c + new Vector3(0.59f)) + new Vector3(0.14f));
-        float r = MathF.Pow(Math.Clamp(c.X, 0f, 1f), 1f / 2.2f);
-        float g = MathF.Pow(Math.Clamp(c.Y, 0f, 1f), 1f / 2.2f);
-        float b = MathF.Pow(Math.Clamp(c.Z, 0f, 1f), 1f / 2.2f);
-        return ((byte)(r * 255f + 0.5f), (byte)(g * 255f + 0.5f), (byte)(b * 255f + 0.5f));
+        switch (mode)
+        {
+            case ToneMapping.None:
+            case ToneMapping.Linear:
+                break;
+            case ToneMapping.Reinhard:
+                c = c / (Vector3.One + c);
+                break;
+            case ToneMapping.Neutral:
+            {
+                // Khronos PBR Neutral approximation
+                const float startCompression = 0.8f - 0.04f;
+                const float desaturation = 0.15f;
+                float x = MathF.Min(c.X, MathF.Min(c.Y, c.Z));
+                float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
+                c -= new Vector3(offset);
+                float peak = MathF.Max(c.X, MathF.Max(c.Y, c.Z));
+                if (peak >= startCompression)
+                {
+                    float d = 1f - startCompression;
+                    float newPeak = 1f - d * d / (peak + d - startCompression);
+                    c *= newPeak / peak;
+                    float g = 1f - 1f / (desaturation * (peak - newPeak) + 1f);
+                    c = Vector3.Lerp(c, new Vector3(newPeak), g);
+                }
+                break;
+            }
+            default:
+                // ACES Filmic curve
+                c = (c * (2.51f * c + new Vector3(0.03f))) / (c * (2.43f * c + new Vector3(0.59f)) + new Vector3(0.14f));
+                break;
+        }
+
+        return (LinearToSrgbByte(c.X), LinearToSrgbByte(c.Y), LinearToSrgbByte(c.Z));
+    }
+
+    private static byte LinearToSrgbByte(float v)
+    {
+        if (v <= 0f) return 0;
+        if (v >= 1f) return 255;
+        return s_linearToSrgb[(int)(v * (LinearLutSize - 1) + 0.5f)];
     }
 
     private void CollectScene(Object3D node)
@@ -355,7 +504,9 @@ public sealed class SoftwareRenderer3D
         out float metalness,
         out float roughness,
         out bool unlit,
-        out Side side)
+        out Side side,
+        out Texture? map,
+        out float alphaTest)
     {
         baseColor = new Vector3(0.75f, 0.78f, 0.84f);
         emissive = Vector3.Zero;
@@ -363,24 +514,38 @@ public sealed class SoftwareRenderer3D
         roughness = 0.5f;
         unlit = false;
         side = Side.Front;
+        map = null;
+        alphaTest = 0f;
 
         if (mat is null) return;
         side = mat.Side;
+        alphaTest = mat.AlphaTest;
 
         switch (mat)
         {
+            case NodeMaterial nodeMat:
+                baseColor = new Vector3(nodeMat.Color.R, nodeMat.Color.G, nodeMat.Color.B);
+                emissive = new Vector3(nodeMat.Emissive.R, nodeMat.Emissive.G, nodeMat.Emissive.B) * nodeMat.EmissiveIntensity;
+                metalness = nodeMat.Metalness;
+                roughness = nodeMat.Roughness;
+                map = nodeMat.Map;
+                unlit = !nodeMat.Lit;
+                break;
             case StandardMaterial std:
                 baseColor = new Vector3(std.Color.R, std.Color.G, std.Color.B);
                 emissive = new Vector3(std.Emissive.R, std.Emissive.G, std.Emissive.B) * std.EmissiveIntensity;
                 metalness = std.Metalness;
                 roughness = std.Roughness;
+                map = std.Map;
                 break;
             case LitMaterial lit:
                 baseColor = new Vector3(lit.Color.R, lit.Color.G, lit.Color.B);
                 emissive = new Vector3(lit.Emissive.R, lit.Emissive.G, lit.Emissive.B) * lit.EmissiveIntensity;
+                map = lit.Map;
                 break;
             case BasicMaterial basic:
                 baseColor = new Vector3(basic.Color.R, basic.Color.G, basic.Color.B);
+                map = basic.Map;
                 unlit = true;
                 break;
         }
@@ -405,42 +570,47 @@ public sealed class SoftwareRenderer3D
         return lenSq > 1e-8f ? v / MathF.Sqrt(lenSq) : fallback;
     }
 
-    private static void ClearTarget(Bitmap bmp, ColorF bg)
+    private static void ClearTarget(Bitmap bmp, ColorF bg, float alpha, bool isBgra)
     {
-        byte r = (byte)Math.Clamp((int)(bg.R * 255f + 0.5f), 0, 255);
-        byte g = (byte)Math.Clamp((int)(bg.G * 255f + 0.5f), 0, 255);
-        byte b = (byte)Math.Clamp((int)(bg.B * 255f + 0.5f), 0, 255);
-        const byte a = 255;
+        var srgb = bg.ToSrgb();
+        byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+        byte r = (byte)Math.Clamp((int)(srgb.X * alpha * 255f + 0.5f), 0, 255);
+        byte g = (byte)Math.Clamp((int)(srgb.Y * alpha * 255f + 0.5f), 0, 255);
+        byte b = (byte)Math.Clamp((int)(srgb.Z * alpha * 255f + 0.5f), 0, 255);
+        byte c0 = isBgra ? b : r;
+        byte c2 = isBgra ? r : b;
         for (int y = 0; y < bmp.Height; y++)
         {
             var row = bmp.GetRow(y);
             for (int x = 0; x < bmp.Width; x++)
             {
                 int i = x * 4;
-                row[i] = r;
+                row[i] = c0;
                 row[i + 1] = g;
-                row[i + 2] = b;
+                row[i + 2] = c2;
                 row[i + 3] = a;
             }
         }
     }
 
-    private static void DrawLine(Bitmap bmp, int x0, int y0, int x1, int y1, (byte R, byte G, byte B) col)
+    private static void DrawLine(Bitmap bmp, int x0, int y0, int x1, int y1, (byte R, byte G, byte B) col, bool isBgra)
     {
         int dx = Math.Abs(x1 - x0);
         int dy = -Math.Abs(y1 - y0);
         int sx = x0 < x1 ? 1 : -1;
         int sy = y0 < y1 ? 1 : -1;
         int err = dx + dy;
+        byte c0 = isBgra ? col.B : col.R;
+        byte c2 = isBgra ? col.R : col.B;
         for (int steps = 0; steps < 4096; steps++)
         {
             if ((uint)x0 < (uint)bmp.Width && (uint)y0 < (uint)bmp.Height)
             {
                 var row = bmp.GetRow(y0);
                 int off = x0 * 4;
-                row[off] = col.R;
+                row[off] = c0;
                 row[off + 1] = col.G;
-                row[off + 2] = col.B;
+                row[off + 2] = c2;
                 row[off + 3] = 255;
             }
             if (x0 == x1 && y0 == y1) break;
@@ -448,5 +618,28 @@ public sealed class SoftwareRenderer3D
             if (e2 >= dy) { err += dy; x0 += sx; }
             if (e2 <= dx) { err += dx; y0 += sy; }
         }
+    }
+
+    private static float[] BuildSrgbToLinearLut()
+    {
+        var lut = new float[256];
+        for (int i = 0; i < 256; i++)
+        {
+            float s = i / 255f;
+            lut[i] = s <= 0.04045f ? s / 12.92f : MathF.Pow((s + 0.055f) / 1.055f, 2.4f);
+        }
+        return lut;
+    }
+
+    private static byte[] BuildLinearToSrgbLut()
+    {
+        var lut = new byte[LinearLutSize];
+        for (int i = 0; i < LinearLutSize; i++)
+        {
+            float c = (float)i / (LinearLutSize - 1);
+            float srgb = c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(c, 1f / 2.4f) - 0.055f;
+            lut[i] = (byte)Math.Clamp((int)MathF.Round(srgb * 255f), 0, 255);
+        }
+        return lut;
     }
 }

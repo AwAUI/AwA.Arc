@@ -1,6 +1,7 @@
 using System;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Interop;
 
 namespace AwA.Arc.Video;
 
@@ -23,12 +24,22 @@ public sealed class VideoFrameLease : IDisposable
         TimeSpan presentationTime,
         Bitmap? cpuBitmap,
         long gpuImageId = 0,
-        Action? onDispose = null)
+        Action? onDispose = null,
+        ExternalGpuHandleKind gpuHandleKind = ExternalGpuHandleKind.None,
+        nint gpuHandle = 0,
+        PixelSize gpuSize = default,
+        ExternalGpuPixelFormat gpuFormat = ExternalGpuPixelFormat.Bgra8Unorm,
+        bool topLeftOrigin = true)
     {
         Sequence = sequence;
         PresentationTime = presentationTime;
         CpuBitmap = cpuBitmap;
-        GpuImageId = gpuImageId;
+        GpuImageId = gpuImageId != 0 ? gpuImageId : (long)gpuHandle;
+        GpuHandleKind = gpuHandleKind;
+        GpuHandle = gpuHandle;
+        GpuSize = gpuSize;
+        GpuFormat = gpuFormat;
+        TopLeftOrigin = topLeftOrigin;
         _onDispose = onDispose;
     }
 
@@ -36,7 +47,12 @@ public sealed class VideoFrameLease : IDisposable
     public TimeSpan PresentationTime { get; }
     public Bitmap? CpuBitmap { get; }
     public long GpuImageId { get; }
-    public bool IsGpu => GpuImageId != 0;
+    public ExternalGpuHandleKind GpuHandleKind { get; }
+    public nint GpuHandle { get; }
+    public PixelSize GpuSize { get; }
+    public ExternalGpuPixelFormat GpuFormat { get; }
+    public bool TopLeftOrigin { get; }
+    public bool IsGpu => GpuImageId != 0 || (GpuHandle != 0 && GpuHandleKind != ExternalGpuHandleKind.None);
 
     public void Dispose()
     {

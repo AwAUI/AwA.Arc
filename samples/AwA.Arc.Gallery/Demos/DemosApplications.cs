@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -298,88 +299,178 @@ public static partial class ComponentDemoRegistry
         map["audio-player"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Synthesized PCM / WAV Audio Player",
-                    "Audio player preloaded with 3 procedural in-memory PCM WAV tracks, featuring interactive waveform scrubbing, play/pause, mute, loop and real-time state badges.",
+                    "Night Ferry Playlist — Audible AudioPlayer",
+                    "Three 24-second synthesized loops from TKCode Arc ('Harbor lights', 'Paper kites', 'Slow orbit') with custom vector album covers, real PCM WAV waveform peak scrubbing, prev/next navigation, volume bar, mute, loop and native AVFoundation audio playback.",
                     toasts => new AudioPlayerGalleryDemo { Toasts = toasts },
                     """
-                    byte[] wav = WavFile.Encode(samples, sampleRate: 16000, channels: 1);
                     new AudioPlayer
                     {
-                        Source = AudioSource.FromBytes(wav),
-                        Title = "Arc Ambient Pad (A4)",
-                        Subtitle = "16 kHz · 16-bit PCM WAV",
-                        Width = 560f,
+                        Source = AudioSource.FromBytes(track.WavBytes),
+                        Title = "Harbor lights",
+                        Subtitle = "Low Static · Night ferry",
+                        DrawCover = track.DrawCover,
+                        OnPrevious = PrevTrack,
+                        OnNext = NextTrack,
+                        Width = 580f,
                     };
                     """,
                     IsHero: true),
+                new ComponentDemoSection(
+                    "Compact Scrubber Bar",
+                    "Minimal audio player with ShowWaveform = false and DefaultLoop = true for compact inline playback rows.",
+                    _ => new CompactAudioPlayerGalleryDemo(),
+                    """
+                    new AudioPlayer
+                    {
+                        Source = AudioSource.FromBytes(wavBytes),
+                        Title = "Slow orbit",
+                        Subtitle = "Low Static · Compact bar",
+                        ShowWaveform = false,
+                        DefaultLoop = true,
+                        Width = 520f,
+                    };
+                    """),
             ],
             [
-                new("Source", "AudioSource?", "null", "Audio source loaded from memory bytes, stream or URI."),
-                new("Title", "string?", "null", "Primary track title shown in the player header."),
-                new("Subtitle", "string?", "null", "Secondary metadata line (codec, artist, sample rate)."),
-                new("ShowWaveform", "bool", "true", "Renders the interactive waveform scrubber bar."),
-                new("ActivePlayer", "IAudioPlayer", "—", "Underlying playback controller exposing Play, Pause, Seek and Volume."),
+                new("Source", "AudioSource?", "null", "Audio source loaded from memory bytes, local file or URI."),
+                new("Title / Subtitle", "string?", "null", "Track title and artist/album metadata shown in the header."),
+                new("DrawCover / Cover", "Action / Bitmap?", "null", "Optional vector callback or bitmap rendered as the 48×48 cover tile."),
+                new("ShowWaveform", "bool", "true", "Renders real PCM WAV amplitude peak bars with drag-to-scrub support."),
+                new("OnPrevious / OnNext", "Action?", "null", "Optional playlist navigation callbacks showing previous/next transport buttons."),
+                new("ActivePlayer", "IAudioPlayer", "—", "Underlying playback engine (AVFoundation on macOS, SimulatedAudioBackend in CI)."),
             ]);
 
-        // 10. AwA.Arc.Video — VideoPlayer
+        // 10. AwA.Arc.Video — VideoPlayer & VideoSurface
         map["video-player"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Video Player with WebVTT Captions & SRT Chapters",
-                    "Video player backed by DrawingSurface VideoSurface with multi-language WebVTT captions (English / 中文), SRT chapter markers, interactive chapter jump pills and aspect stretch controls.",
+                    "Aurora — VideoPlayer with Captions & Chapters",
+                    "Real 1280×720 H.264 clip (aurora.mp4) with WebP poster, three-language WebVTT captions (English / 简体中文 / 繁體中文), chapter markers (Dawn, Ember, Tide), drag-scrubbable timeline, zero-copy macOS IOSurface video compositing, and keyboard shortcuts (Space/K, J/L, ←/→, M, C).",
                     toasts => new VideoPlayerGalleryDemo { Toasts = toasts },
                     """
                     new VideoPlayer
                     {
-                        Player = videoPlayer,
-                        TextTracks = [captionEn, captionZh, chapterTrack],
-                        Stretch = VideoStretchMode.Contain,
-                        Width = 680f,
-                        Height = 380f,
+                        Title = "Aurora",
+                        Source = MediaDemoAssets.Aurora,
+                        Poster = MediaDemoAssets.AuroraPoster,
+                        TextTracks = [captionEn, captionZhCn, captionZhTw, chapterTrack],
+                        Width = 700f,
+                        Height = 394f,
                     };
                     """,
                     IsHero: true),
+                new ComponentDemoSection(
+                    "Real Animated Films — Sintel & Big Buck Bunny",
+                    "Switch between two Blender Foundation open movie trailers (CC BY 3.0) with real sound, posters, and seamless source switching.",
+                    _ => new VideoPlayerFilmsGalleryDemo(),
+                    """
+                    new VideoPlayer
+                    {
+                        Title = "Sintel",
+                        Source = MediaDemoAssets.Sintel,
+                        Poster = MediaDemoAssets.SintelPoster,
+                        Width = 700f,
+                        Height = 394f,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Caption Styling — Text Size & Box Opacity",
+                    "English captions enabled by default with live sliders controlling CaptionFontScale (0.75x–2.0x) and CaptionBackgroundOpacity (0–1).",
+                    _ => new VideoPlayerCaptionsGalleryDemo(),
+                    """
+                    new VideoPlayer
+                    {
+                        Title = "Aurora",
+                        Source = MediaDemoAssets.Aurora,
+                        Poster = MediaDemoAssets.AuroraPoster,
+                        TextTracks = [captionEnDefault, captionZhCn, captionZhTw],
+                        CaptionFontScale = 1.15,
+                        CaptionBackgroundOpacity = 0.8,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Direct VideoSurface & Custom Chrome",
+                    "Bare VideoSurface driven directly by IVideoPlayer with custom transport buttons and live playback backend / render-path diagnostics.",
+                    _ => new VideoSurfaceCustomChromeGalleryDemo(),
+                    """
+                    new VideoSurface
+                    {
+                        Player = player,
+                        Poster = MediaDemoAssets.AuroraPoster,
+                        Width = 600f,
+                        Height = 338f,
+                    };
+                    """),
             ],
             [
-                new("Player", "IVideoPlayer?", "null", "External video playback backend; auto-creates one when omitted."),
-                new("Source", "VideoSource?", "null", "Video media source loaded automatically when set."),
+                new("Source", "VideoSource?", "null", "Video media source (file, URI or bytes) loaded automatically when set."),
+                new("Poster", "Bitmap?", "null", "Still frame shown before the first decoded video frame arrives."),
+                new("Title", "string?", "null", "Optional title badge overlaid in the top-left corner of the video stage."),
                 new("TextTracks", "IReadOnlyList<VideoTextTrack>?", "null", "WebVTT/SRT captions, subtitles and chapter tracks."),
-                new("Stretch", "VideoStretchMode", "Contain", "Aspect ratio fitting mode inside the video surface."),
+                new("CaptionFontScale", "double", "1.0", "Multiplier for caption text size (0.7–2.0)."),
+                new("CaptionBackgroundOpacity", "double", "0.78", "Opacity of the dark backdrop box behind rendered captions (0–1)."),
+                new("Stretch", "VideoStretchMode", "Contain", "Aspect ratio fitting mode: Contain, Cover or Fill."),
             ]);
 
         // 11. AwA.Arc.Graphics3D — ModelViewer & Viewport3D
         map["graphics-3d"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Interactive 3D PBR ModelViewer",
-                    "Real-time software PBR 3D viewport backed by DrawingSurface.InvalidatePaint() with preset models, PBR materials, wireframe inspection, camera viewpoints, studio lighting and raycaster picking.",
+                    "Interactive 3D ModelViewer — Dafeiyu",
+                    "Real glTF 2.0 (.glb) character model with painted textures and three looping animations (Idle, Swim, Wave), rendered through GPU OpenGL with zero-copy Metal presentation on macOS and automatic CPU fallback. Drag to orbit, scroll to zoom, right-drag to pan, or click any part to inspect via Raycaster.",
                     toasts => new Graphics3DGalleryDemo { Toasts = toasts },
                     """
                     new ModelViewer
                     {
-                        Model = sceneGroup,
-                        DefaultPreset = ModelViewerEnvironmentPreset.Studio,
+                        GltfBytes = dafeiyuGlbBytes,
+                        DefaultPreset = ModelViewerEnvironmentPreset.None,
+                        ToneMapping = ToneMapping.None,
+                        DefaultAnimation = "Idle",
                         Width = 700f,
-                        Height = 390f,
+                        Height = 480f,
                     };
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
+                    "Lighting, PBR Materials & Ground Shadows",
+                    "Polished gold metal, clearcoat red paint, and matte white ceramic demonstrate computed studio/outdoor IBL reflections, auto-rotation, and soft ground shadows.",
+                    _ => new ModelViewerLightingGalleryDemo(),
+                    """
+                    new ModelViewer
+                    {
+                        Model = materialsGroup,
+                        DefaultPreset = ModelViewerEnvironmentPreset.Studio,
+                        ShadowIntensity = 0.35f,
+                        AutoRotate = true,
+                        Width = 700f,
+                        Height = 360f,
+                    };
+                    """),
+                new ComponentDemoSection(
                     "Direct Viewport3D & OrbitControls",
-                    "Low-level Viewport3D mounted directly onto a custom Scene, PerspectiveCamera and OrbitControls for custom 3D tools and CAD viewports.",
+                    "Low-level Viewport3D mounted directly onto a custom Scene, PerspectiveCamera, shadows, OrbitControls, and OnFrameRendering animation loop.",
                     _ => new RawViewport3DGalleryDemo(),
                     """
-                    var scene = new Scene { Background = new ColorF(0.06f, 0.08f, 0.12f) };
-                    var camera = new PerspectiveCamera(45f, 16f / 9f, 0.1f, 100f) { Position = new Vector3(0f, 1.4f, 3.6f) };
-                    new Viewport3D { Scene = scene, Camera = camera, Orbit = new OrbitControls(camera), Width = 620f, Height = 300f };
+                    var scene = new Scene();
+                    var camera = new PerspectiveCamera(45f, 2f, 0.1f, 100f) { Position = new Vector3(3.2f, 2.6f, 4.2f) };
+                    new Viewport3D
+                    {
+                        Scene = scene,
+                        Camera = camera,
+                        Orbit = new OrbitControls(camera) { EnableDamping = true },
+                        OnFrameRendering = e => { box.RotateY((float)e.Elapsed.TotalSeconds * 1.2f); e.RequestNextFrame = true; },
+                    };
                     """),
             ],
             [
+                new("GltfBytes / Source", "ReadOnlyMemory<byte> / string?", "Empty", "Binary .glb or glTF 2.0 asset loaded via GltfLoader with textures and animations."),
                 new("Model", "Object3D?", "null", "Procedural or loaded 3D object hierarchy to frame and render."),
-                new("GltfBytes", "ReadOnlyMemory<byte>", "Empty", "Binary .glb / glTF 2.0 payload parsed via GltfLoader."),
-                new("DefaultPreset", "ModelViewerEnvironmentPreset", "Studio", "Environment lighting preset: Studio, Sunset, Neutral or Night."),
-                new("SetCameraView", "void", "—", "Positions the camera and orbit target to a preset angle."),
-                new("OnPick", "Action<RayHit?>?", "null", "Invoked when clicking a mesh via Raycaster."),
+                new("DefaultPreset", "ModelViewerEnvironmentPreset", "Studio", "Environment lighting preset: Studio, Outdoor, Sunset, Neutral, Night or None."),
+                new("ToneMapping", "ToneMapping", "Neutral", "Tone mapping curve (Neutral, AcesFilmic, None, etc.) applied to the rendered image."),
+                new("ShadowIntensity", "float", "0.35", "Darkness of the soft ground shadow catcher under the model (0..1)."),
+                new("AutoRotate", "bool", "false", "Continuously orbits the model while the pointer is not dragging."),
+                new("PlayAnimation / StopAnimation", "void", "—", "Plays a named or indexed glTF animation clip in a loop via AnimationMixer."),
+                new("OnPick", "Action<RayHit?>?", "null", "Invoked when clicking a mesh via BVH-accelerated Raycaster."),
             ]);
     }
 }
@@ -2175,42 +2266,24 @@ internal sealed partial class PdfViewerGalleryDemo : Component
 
 internal sealed partial class AudioPlayerGalleryDemo : Component
 {
-    private static readonly byte[] s_chordWav = BuildToneWav(440f, 554.37f, 659.25f, seconds: 4, pulseHz: 0f);
-    private static readonly byte[] s_chimeWav = BuildToneWav(523.25f, 659.25f, 783.99f, seconds: 3, pulseHz: 2.5f);
-    private static readonly byte[] s_bassWav = BuildToneWav(146.83f, 220f, 293.66f, seconds: 5, pulseHz: 4.0f);
-
-    private readonly State<string> _track = new("a-major");
+    private readonly AudioDemoTrack[] _tracks = MediaDemoAssets.CreateAudioPlaylist();
+    private readonly State<int> _trackIndex = new(0);
     private readonly State<bool> _showWaveform = new(true);
-    private readonly State<string> _stateLabel = new("Stopped");
+    private readonly State<string> _stateLabel = new("Paused");
 
     public ToastStore? Toasts { get; set; }
 
-    private static byte[] BuildToneWav(float f1, float f2, float f3, int seconds, float pulseHz)
+    private void SelectTrack(int index)
     {
-        const int sampleRate = 16000;
-        var samples = new float[sampleRate * seconds];
-        for (int i = 0; i < samples.Length; i++)
-        {
-            float t = (float)i / sampleRate;
-            float env = MathF.Min(1f, t * 4f) * MathF.Min(1f, (seconds - t) * 4f);
-            float pulse = pulseHz > 0f ? 0.65f + 0.35f * MathF.Sin(2f * MathF.PI * pulseHz * t) : 1f;
-            samples[i] = env * pulse * 0.25f * (
-                MathF.Sin(2f * MathF.PI * f1 * t) +
-                MathF.Sin(2f * MathF.PI * f2 * t) * 0.7f +
-                MathF.Sin(2f * MathF.PI * f3 * t) * 0.5f);
-        }
-        return WavFile.Encode(samples, sampleRate, channels: 1);
+        int next = ((index % _tracks.Length) + _tracks.Length) % _tracks.Length;
+        _trackIndex.Value = next;
     }
 
     protected override Node Build()
     {
-        string key = _track.Value;
-        (byte[] wav, string title, string subtitle) = key switch
-        {
-            "c-chime" => (s_chimeWav, "Arc Harmonic Chime (C5)", "16 kHz · 16-bit PCM WAV · 00:03"),
-            "d-pulse" => (s_bassWav, "Lo-Fi Pulse Synth (D3)", "16 kHz · 16-bit PCM WAV · 00:05"),
-            _ => (s_chordWav, "Arc Ambient Pad (A4)", "16 kHz · 16-bit PCM WAV · 00:04"),
-        };
+        int idx = _trackIndex.Value;
+        var track = _tracks[idx];
+        var backend = ArcAudio.Backend;
 
         return new Div
         {
@@ -2227,12 +2300,12 @@ internal sealed partial class AudioPlayerGalleryDemo : Component
                             Size = ControlSize.Small,
                             Options =
                             [
-                                new("a-major", "Ambient Pad (4s)"),
-                                new("c-chime", "Harmonic Chime (3s)"),
-                                new("d-pulse", "Pulse Synth (5s)"),
+                                new("0", "Harbor lights"),
+                                new("1", "Paper kites"),
+                                new("2", "Slow orbit"),
                             ],
-                            Value = key,
-                            ValueChanged = v => _track.Value = v,
+                            Value = idx.ToString(CultureInfo.InvariantCulture),
+                            ValueChanged = v => SelectTrack(int.Parse(v, CultureInfo.InvariantCulture)),
                         },
                         new Switch
                         {
@@ -2240,18 +2313,53 @@ internal sealed partial class AudioPlayerGalleryDemo : Component
                             CheckedChanged = v => _showWaveform.Value = v,
                             Label = "Waveform",
                         },
-                        new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText(_stateLabel.Value)] },
+                        new Badge
+                        {
+                            Variant = backend.IsAudible ? BadgeVariant.Default : BadgeVariant.Secondary,
+                            Children = [new UIText($"{backend.Name} · {_stateLabel.Value}")],
+                        },
                     ],
                 },
                 new AudioPlayer
                 {
-                    Key = key,
-                    Source = AudioSource.FromBytes(wav),
-                    Title = title,
-                    Subtitle = subtitle,
+                    Key = track.Id,
+                    Source = track.Source,
+                    Title = track.Title,
+                    Subtitle = $"{track.Artist} · {track.Album}",
+                    DrawCover = track.DrawCover,
                     ShowWaveform = _showWaveform.Value,
-                    Width = 560f,
+                    DefaultLoop = true,
+                    Width = 600f,
+                    OnPrevious = () => SelectTrack(idx - 1),
+                    OnNext = () => SelectTrack(idx + 1),
                     OnStateChanged = s => _stateLabel.Value = s.ToString(),
+                },
+                new UIText(track.Description) { Class = "text-xs text-muted" },
+            ],
+        };
+    }
+}
+
+internal sealed partial class CompactAudioPlayerGalleryDemo : Component
+{
+    private readonly AudioDemoTrack _track = MediaDemoAssets.CreateAudioPlaylist()[2];
+
+    protected override Node Build()
+    {
+        return new Div
+        {
+            Class = "flex w-full justify-center",
+            Children =
+            [
+                new AudioPlayer
+                {
+                    Source = _track.Source,
+                    Title = _track.Title,
+                    Subtitle = $"{_track.Artist} · Compact bar",
+                    DrawCover = _track.DrawCover,
+                    ShowWaveform = false,
+                    DefaultLoop = true,
+                    Width = 540f,
                 },
             ],
         };
@@ -2260,35 +2368,6 @@ internal sealed partial class AudioPlayerGalleryDemo : Component
 
 internal sealed partial class VideoPlayerGalleryDemo : Component
 {
-    private static readonly VideoTextTrack s_captionEn = VideoTextTrack.FromText(
-        "WEBVTT\n\n" +
-        "00:00:00.000 --> 00:00:18.000\n<b>Welcome</b> to <i>AwA.Arc.Video</i> — DrawingSurface playback\n\n" +
-        "00:00:18.000 --> 00:00:38.000\nWebVTT styling, multi-language captions and SRT chapters.\n\n" +
-        "00:00:38.000 --> 00:00:52.000\nAdaptive timeline scrubbing with speed and stretch controls.\n\n" +
-        "00:00:52.000 --> 00:01:00.000\nNativeAOT cross-platform video pipeline on AwAUI.",
-        VideoTextTrackKind.Captions,
-        label: "English",
-        language: "en",
-        isDefault: true);
-
-    private static readonly VideoTextTrack s_captionZh = VideoTextTrack.FromText(
-        "WEBVTT\n\n" +
-        "00:00:00.000 --> 00:00:18.000\n<b>欢迎体验</b> <i>AwA.Arc.Video</i> — 高性能 DrawingSurface 渲染\n\n" +
-        "00:00:18.000 --> 00:00:38.000\n支持 WebVTT 富文本字幕、多语言切换与 SRT 章节标记。\n\n" +
-        "00:00:38.000 --> 00:00:52.000\n支持倍速播放、进度条章节吸附与画面缩放模式。\n\n" +
-        "00:00:52.000 --> 00:01:00.000\n基于 AwAUI 跨平台媒体架构，零外部依赖。",
-        VideoTextTrackKind.Subtitles,
-        label: "中文",
-        language: "zh-CN");
-
-    private static readonly VideoTextTrack s_chapterTrack = VideoTextTrack.FromText(
-        "1\n00:00:00,000 --> 00:00:18,000\nOpening Overview\n\n" +
-        "2\n00:00:18,000 --> 00:00:38,000\nCaption Pipeline\n\n" +
-        "3\n00:00:38,000 --> 00:00:52,000\nAdaptive Playback\n\n" +
-        "4\n00:00:52,000 --> 00:01:00,000\nWrap-up",
-        VideoTextTrackKind.Chapters,
-        label: "Chapters");
-
     private readonly IVideoPlayer _player = ArcVideo.CreatePlayer();
     private readonly State<VideoStretchMode> _stretch = new(VideoStretchMode.Contain);
     private readonly State<int> _rev = new(0);
@@ -2297,24 +2376,33 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
 
     public VideoPlayerGalleryDemo()
     {
-        _ = _player.LoadAsync(VideoSource.FromBytes(new byte[] { 0, 1, 2, 3 }, "video/mp4", "awa-arc-reel.mp4"));
-        _player.Seek(TimeSpan.FromSeconds(4));
+        _player.PositionChanged += OnPlayerChanged;
+        _player.StateChanged += OnPlayerChanged;
+        _ = _player.LoadAsync(MediaDemoAssets.Aurora);
+    }
+
+    private void OnPlayerChanged(object? sender, EventArgs e)
+    {
+        _rev.Value = _rev.Peek() + 1;
     }
 
     protected override void OnUnmount()
     {
+        _player.PositionChanged -= OnPlayerChanged;
+        _player.StateChanged -= OnPlayerChanged;
         _player.Dispose();
     }
 
     protected override Node Build()
     {
         _ = _rev.Value;
-        var currentChapter = VideoChapters.At(s_chapterTrack.Cues, _player.Position);
+        var chapters = MediaDemoAssets.AuroraChapters.Cues;
+        var currentChapter = VideoChapters.At(chapters, _player.Position);
 
         var chapterPills = new NodeList();
-        for (int i = 0; i < s_chapterTrack.Cues.Count; i++)
+        for (int i = 0; i < chapters.Count; i++)
         {
-            var cue = s_chapterTrack.Cues[i];
+            var cue = chapters[i];
             bool active = ReferenceEquals(cue, currentChapter);
             chapterPills.Add(new ArcButton
             {
@@ -2322,7 +2410,7 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
                 Variant = active ? ButtonVariant.Primary : ButtonVariant.Secondary,
                 OnClick = _ =>
                 {
-                    _player.Seek(cue.Start + TimeSpan.FromMilliseconds(250));
+                    _player.Seek(cue.Start + TimeSpan.FromMilliseconds(150));
                     _rev.Value = _rev.Peek() + 1;
                     Toasts?.Show(new ToastOptions { Title = $"Chapter {i + 1}", Description = cue.Text, DurationMs = 1500 });
                 },
@@ -2337,10 +2425,10 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
             [
                 new Div
                 {
-                    Class = "flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2",
+                    Class = "flex w-full max-w-[700px] flex-wrap items-center justify-between gap-2",
                     Children =
                     [
-                        new UIText("WebVTT (EN / 中文) + SRT Chapters") { Class = "text-xs font-medium text-secondary" },
+                        new UIText("Aurora (1280×720 · 12s) · WebVTT Captions & Chapters") { Class = "text-xs font-medium text-secondary" },
                         new SegmentedControl
                         {
                             Size = ControlSize.Small,
@@ -2358,10 +2446,18 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
                         new VideoPlayer
                         {
                             Player = _player,
-                            TextTracks = [s_captionEn, s_captionZh, s_chapterTrack],
+                            Title = "Aurora",
+                            Poster = MediaDemoAssets.AuroraPoster,
+                            TextTracks =
+                            [
+                                MediaDemoAssets.AuroraCaptionsEn,
+                                MediaDemoAssets.AuroraCaptionsZhCn,
+                                MediaDemoAssets.AuroraCaptionsZhTw,
+                                MediaDemoAssets.AuroraChapters,
+                            ],
                             Stretch = _stretch.Value,
-                            Width = 680f,
-                            Height = 360f,
+                            Width = 700f,
+                            Height = 394f,
                         },
                     ],
                 },
@@ -2375,119 +2471,274 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
     }
 }
 
+internal sealed partial class VideoPlayerFilmsGalleryDemo : Component
+{
+    private readonly State<string> _film = new("sintel");
+
+    protected override Node Build()
+    {
+        string key = _film.Value;
+        bool bunny = string.Equals(key, "bunny", StringComparison.Ordinal);
+
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center gap-3",
+            Children =
+            [
+                new SegmentedControl
+                {
+                    Size = ControlSize.Small,
+                    Options =
+                    [
+                        new("sintel", "Sintel (52s)"),
+                        new("bunny", "Big Buck Bunny (33s)"),
+                    ],
+                    Value = key,
+                    ValueChanged = v => _film.Value = v,
+                },
+                new Div
+                {
+                    Class = "w-full overflow-x-auto flex justify-center",
+                    Children =
+                    [
+                        new VideoPlayer
+                        {
+                            Key = key,
+                            Title = bunny ? "Big Buck Bunny" : "Sintel",
+                            Source = bunny ? MediaDemoAssets.BigBuckBunny : MediaDemoAssets.Sintel,
+                            Poster = bunny ? MediaDemoAssets.BigBuckBunnyPoster : MediaDemoAssets.SintelPoster,
+                            Width = 700f,
+                            Height = 394f,
+                        },
+                    ],
+                },
+                new UIText(bunny
+                    ? "Big Buck Bunny trailer © Blender Foundation, peach.blender.org, CC BY 3.0"
+                    : "Sintel trailer © Blender Foundation, durian.blender.org, CC BY 3.0")
+                {
+                    Class = "text-xs text-muted",
+                },
+            ],
+        };
+    }
+}
+
+internal sealed partial class VideoPlayerCaptionsGalleryDemo : Component
+{
+    private readonly State<double> _scale = new(1.0);
+    private readonly State<double> _opacity = new(0.8);
+
+    protected override Node Build()
+    {
+        double scale = _scale.Value;
+        double opacity = _opacity.Value;
+
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center gap-3",
+            Children =
+            [
+                new Div
+                {
+                    Class = "w-full overflow-x-auto flex justify-center",
+                    Children =
+                    [
+                        new VideoPlayer
+                        {
+                            Title = "Aurora · Captions",
+                            Source = MediaDemoAssets.Aurora,
+                            Poster = MediaDemoAssets.AuroraPoster,
+                            TextTracks =
+                            [
+                                MediaDemoAssets.AuroraCaptionsEnDefault,
+                                MediaDemoAssets.AuroraCaptionsZhCn,
+                                MediaDemoAssets.AuroraCaptionsZhTw,
+                            ],
+                            CaptionFontScale = scale,
+                            CaptionBackgroundOpacity = opacity,
+                            Width = 700f,
+                            Height = 394f,
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "flex w-full max-w-[700px] flex-wrap items-center justify-between gap-4",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex items-center gap-2",
+                            Children =
+                            [
+                                new UIText($"Text size {scale:0.00}x") { Class = "text-xs text-muted min-w-[96px]" },
+                                new Slider
+                                {
+                                    Min = 0.75,
+                                    Max = 2.0,
+                                    Step = 0.05,
+                                    Value = scale,
+                                    ValueChanged = v => _scale.Value = v,
+                                    Class = "w-[180px]",
+                                },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "flex items-center gap-2",
+                            Children =
+                            [
+                                new UIText($"Box opacity {opacity * 100:0}%") { Class = "text-xs text-muted min-w-[104px]" },
+                                new Slider
+                                {
+                                    Min = 0.0,
+                                    Max = 1.0,
+                                    Step = 0.05,
+                                    Value = opacity,
+                                    ValueChanged = v => _opacity.Value = v,
+                                    Class = "w-[180px]",
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+}
+
+internal sealed partial class VideoSurfaceCustomChromeGalleryDemo : Component
+{
+    private readonly IVideoPlayer _player = ArcVideo.CreatePlayer();
+    private readonly State<int> _rev = new(0);
+
+    public VideoSurfaceCustomChromeGalleryDemo()
+    {
+        _player.StateChanged += OnUpdated;
+        _player.PositionChanged += OnUpdated;
+        _player.DurationChanged += OnUpdated;
+        _ = _player.LoadAsync(MediaDemoAssets.Aurora);
+    }
+
+    private void OnUpdated(object? sender, EventArgs e)
+    {
+        _rev.Value = _rev.Peek() + 1;
+    }
+
+    protected override void OnUnmount()
+    {
+        _player.StateChanged -= OnUpdated;
+        _player.PositionChanged -= OnUpdated;
+        _player.DurationChanged -= OnUpdated;
+        _player.Dispose();
+    }
+
+    protected override Node Build()
+    {
+        _ = _rev.Value;
+        var backend = ArcVideo.Backend;
+        bool playing = _player.State == VideoPlaybackState.Playing;
+
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center gap-3",
+            Children =
+            [
+                new Div
+                {
+                    Class = "overflow-hidden rounded-panel border border-border shadow-resting",
+                    Children =
+                    [
+                        new VideoSurface
+                        {
+                            Player = _player,
+                            Poster = MediaDemoAssets.AuroraPoster,
+                            Width = 600f,
+                            Height = 338f,
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-center gap-2",
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Size = ControlSize.Small,
+                            Variant = ButtonVariant.Primary,
+                            OnClick = _ => { if (playing) _player.Pause(); else _player.Play(); },
+                            Children = [new UIText(playing ? "Pause" : "Play")],
+                        },
+                        new ArcButton
+                        {
+                            Size = ControlSize.Small,
+                            Variant = ButtonVariant.Secondary,
+                            OnClick = _ => _player.Seek(_player.Position - TimeSpan.FromSeconds(5)),
+                            Children = [new UIText("Back 5 s")],
+                        },
+                        new ArcButton
+                        {
+                            Size = ControlSize.Small,
+                            Variant = ButtonVariant.Secondary,
+                            OnClick = _ => _player.Seek(_player.Position + TimeSpan.FromSeconds(5)),
+                            Children = [new UIText("Forward 5 s")],
+                        },
+                        new Span
+                        {
+                            Class = "font-mono text-xs text-secondary px-2",
+                            Children = [new UIText($"{_player.Position:mm\\:ss} / {_player.Duration:mm\\:ss}")],
+                        },
+                        new Badge
+                        {
+                            Variant = backend.IsReal ? BadgeVariant.Default : BadgeVariant.Secondary,
+                            Children = [new UIText($"Backend: {backend.Name} · {backend.SupportedFrames} · mp4={backend.CanPlayType("video/mp4")}")],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+}
+
 internal sealed partial class Graphics3DGalleryDemo : Component
 {
-    private readonly State<string> _modelPreset = new("assembly");
-    private readonly State<string> _materialPreset = new("pbr");
-    private readonly State<string> _cameraPreset = new("hero");
-    private readonly State<string> _picked = new("Orbit by dragging, scroll to zoom, or click any mesh to test Raycaster picking.");
+    private static readonly Lazy<byte[]> s_dafeiyuGlb = new(LoadDafeiyuGlb);
 
-    private Group _currentModel;
-    private string _builtKey = string.Empty;
+    private readonly State<string> _clip = new("Idle");
+    private readonly State<string> _cameraPreset = new("hero");
+    private readonly State<string> _picked = new("Drag to orbit, scroll to zoom, right-drag to pan, or click any part of Dafeiyu to test Raycaster picking.");
+
     private ModelViewer? _viewer;
 
     public ToastStore? Toasts { get; set; }
 
-    public Graphics3DGalleryDemo()
+    private static byte[] LoadDafeiyuGlb()
     {
-        _currentModel = BuildModel("assembly", "pbr");
-        _builtKey = "assembly|pbr";
+        var asm = typeof(Graphics3DGalleryDemo).Assembly;
+        using var stream = asm.GetManifestResourceStream("AwA.Arc.Gallery.Assets.Graphics3D.Dafeiyu.glb");
+        if (stream is null)
+        {
+            return [];
+        }
+
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
     }
 
-    private static StandardMaterial CreateMaterial(ColorF baseColor, string materialPreset) => materialPreset switch
+    private void ApplyAnimation(string clip)
     {
-        "chrome" => new StandardMaterial { Color = baseColor, Metalness = 0.88f, Roughness = 0.14f },
-        "clay" => new StandardMaterial { Color = baseColor, Metalness = 0.04f, Roughness = 0.84f },
-        _ => new StandardMaterial { Color = baseColor, Metalness = 0.35f, Roughness = 0.28f },
-    };
-
-    private static Group BuildModel(string modelPreset, string materialPreset)
-    {
-        var group = new Group { Name = $"Arc3D_{modelPreset}" };
-
-        if (modelPreset == "knot")
+        _clip.Value = clip;
+        if (_viewer is null) return;
+        if (string.Equals(clip, "Still", StringComparison.Ordinal))
         {
-            group.Add(new Mesh(
-                new TorusGeometry(0.95f, 0.26f, 16, 32),
-                CreateMaterial(new ColorF(0.32f, 0.56f, 0.98f), materialPreset))
-            {
-                Name = "OuterTorus",
-                Rotation = Quaternion.CreateFromYawPitchRoll(0.45f, 0.55f, 0.2f),
-            });
-            group.Add(new Mesh(
-                new TorusGeometry(0.55f, 0.16f, 14, 24),
-                CreateMaterial(new ColorF(0.95f, 0.52f, 0.22f), materialPreset))
-            {
-                Name = "InnerRing",
-                Rotation = Quaternion.CreateFromYawPitchRoll(-0.6f, 1.15f, 0.3f),
-            });
-            group.Add(new Mesh(
-                new SphereGeometry(0.32f, 20, 14),
-                CreateMaterial(new ColorF(0.20f, 0.82f, 0.58f), materialPreset))
-            {
-                Name = "CoreOrb",
-            });
-            return group;
+            _viewer.StopAnimation();
         }
-
-        if (modelPreset == "pillars")
+        else
         {
-            group.Add(new Mesh(
-                new BoxGeometry(2.8f, 0.18f, 1.8f),
-                CreateMaterial(new ColorF(0.42f, 0.46f, 0.54f), materialPreset))
-            {
-                Name = "BasePlinth",
-                Position = new Vector3(0f, -0.78f, 0f),
-            });
-            group.Add(new Mesh(
-                new BoxGeometry(0.52f, 1.55f, 0.52f),
-                CreateMaterial(new ColorF(0.24f, 0.58f, 0.96f), materialPreset))
-            {
-                Name = "PillarLeft",
-                Position = new Vector3(-0.85f, 0.08f, 0f),
-            });
-            group.Add(new Mesh(
-                new BoxGeometry(0.56f, 1.95f, 0.56f),
-                CreateMaterial(new ColorF(0.94f, 0.44f, 0.26f), materialPreset))
-            {
-                Name = "PillarCenter",
-                Position = new Vector3(0f, 0.28f, -0.1f),
-            });
-            group.Add(new Mesh(
-                new BoxGeometry(0.52f, 1.25f, 0.52f),
-                CreateMaterial(new ColorF(0.18f, 0.78f, 0.54f), materialPreset))
-            {
-                Name = "PillarRight",
-                Position = new Vector3(0.85f, -0.07f, 0.1f),
-            });
-            return group;
+            _viewer.PlayAnimation(clip);
         }
-
-        // Default: Solar Assembly
-        group.Add(new Mesh(
-            new SphereGeometry(0.85f, 24, 16),
-            CreateMaterial(new ColorF(0.24f, 0.56f, 0.96f), materialPreset))
-        {
-            Name = "CobaltSphere",
-            Position = new Vector3(-0.75f, 0.25f, 0f),
-        });
-        group.Add(new Mesh(
-            new BoxGeometry(1.12f, 1.12f, 1.12f),
-            CreateMaterial(new ColorF(0.95f, 0.42f, 0.24f), materialPreset))
-        {
-            Name = "CoralCube",
-            Position = new Vector3(0.85f, 0.05f, 0.2f),
-            Rotation = Quaternion.CreateFromYawPitchRoll(0.65f, 0.35f, 0.15f),
-        });
-        group.Add(new Mesh(
-            new TorusGeometry(0.65f, 0.2f, 12, 24),
-            CreateMaterial(new ColorF(0.18f, 0.80f, 0.55f), materialPreset))
-        {
-            Name = "EmeraldTorus",
-            Position = new Vector3(0f, -0.75f, 0.4f),
-            Rotation = Quaternion.CreateFromYawPitchRoll(0.2f, 1.1f, 0f),
-        });
-        return group;
     }
 
     private void ApplyCameraPreset(string preset)
@@ -2497,44 +2748,44 @@ internal sealed partial class Graphics3DGalleryDemo : Component
         switch (preset)
         {
             case "front":
-                _viewer.SetCameraView(new Vector3(0f, 0.15f, 4.4f), Vector3.Zero);
+                _viewer.FrameFromDirection(new Vector3(0f, 0.05f, 1f), padding: 1.25f, saveAsDefault: false);
                 break;
-            case "top":
-                _viewer.SetCameraView(new Vector3(0.01f, 4.8f, 0.45f), Vector3.Zero);
+            case "side":
+                _viewer.FrameFromDirection(new Vector3(1f, 0.08f, 0.15f), padding: 1.25f, saveAsDefault: false);
                 break;
-            case "iso":
-                _viewer.SetCameraView(new Vector3(3.1f, 2.6f, 3.1f), Vector3.Zero);
+            case "back":
+                _viewer.FrameFromDirection(new Vector3(0f, 0.08f, -1f), padding: 1.25f, saveAsDefault: false);
                 break;
             default:
-                _viewer.ResetCamera();
+                _viewer.ResetView();
                 break;
         }
     }
 
     protected override Node Build()
     {
-        string mPreset = _modelPreset.Value;
-        string matPreset = _materialPreset.Value;
-        string key = $"{mPreset}|{matPreset}";
-        if (!string.Equals(_builtKey, key, StringComparison.Ordinal))
-        {
-            _builtKey = key;
-            _currentModel = BuildModel(mPreset, matPreset);
-        }
-
         _viewer ??= new ModelViewer
         {
-            DefaultPreset = ModelViewerEnvironmentPreset.Studio,
+            GltfBytes = s_dafeiyuGlb.Value,
+            DefaultPreset = ModelViewerEnvironmentPreset.None,
+            ToneMapping = ToneMapping.None,
+            ShadowIntensity = 0.3f,
+            DefaultAnimation = "Idle",
+            ShowEnvironmentPresets = false,
             Width = 700f,
-            Height = 390f,
+            Height = 480f,
+            OnModelLoaded = () =>
+            {
+                // Match ArcGallery's hero framing for Dafeiyu: slightly angled front 3/4 view.
+                _viewer?.FrameFromDirection(new Vector3(0.18f, 0.06f, 1f), padding: 1.08f, saveAsDefault: true);
+            },
             OnPick = hit =>
             {
                 _picked.Value = hit is { } h && h.Object is { } obj
-                    ? $"Raycaster hit: {obj.Name} (distance {h.Distance:F2})"
+                    ? $"Raycaster hit: {(string.IsNullOrWhiteSpace(obj.Name) ? "Mesh" : obj.Name)} (distance {h.Distance:F2})"
                     : "Raycaster: background clicked";
             },
         };
-        _viewer.Model = _currentModel;
 
         return new Div
         {
@@ -2551,24 +2802,13 @@ internal sealed partial class Graphics3DGalleryDemo : Component
                             Size = ControlSize.Small,
                             Options =
                             [
-                                new("assembly", "Assembly"),
-                                new("knot", "Torus Cluster"),
-                                new("pillars", "Pillars"),
+                                new("Idle", "Idle"),
+                                new("Swim", "Swim"),
+                                new("Wave", "Wave"),
+                                new("Still", "Still"),
                             ],
-                            Value = mPreset,
-                            ValueChanged = v => _modelPreset.Value = v,
-                        },
-                        new SegmentedControl
-                        {
-                            Size = ControlSize.Small,
-                            Options =
-                            [
-                                new("pbr", "Studio PBR"),
-                                new("chrome", "Chrome"),
-                                new("clay", "Matte Clay"),
-                            ],
-                            Value = matPreset,
-                            ValueChanged = v => _materialPreset.Value = v,
+                            Value = _clip.Value,
+                            ValueChanged = ApplyAnimation,
                         },
                         new SegmentedControl
                         {
@@ -2577,8 +2817,8 @@ internal sealed partial class Graphics3DGalleryDemo : Component
                             [
                                 new("hero", "Hero"),
                                 new("front", "Front"),
-                                new("top", "Top"),
-                                new("iso", "Isometric"),
+                                new("side", "Side"),
+                                new("back", "Back"),
                             ],
                             Value = _cameraPreset.Value,
                             ValueChanged = ApplyCameraPreset,
@@ -2596,42 +2836,252 @@ internal sealed partial class Graphics3DGalleryDemo : Component
     }
 }
 
-internal sealed partial class RawViewport3DGalleryDemo : Component
+internal sealed partial class ModelViewerLightingGalleryDemo : Component
 {
-    private readonly Scene _scene = new();
-    private readonly PerspectiveCamera _camera = new(45f, 620f / 280f, 0.1f, 100f);
-    private readonly OrbitControls _orbit;
-    private readonly State<bool> _wireframe = new(false);
+    private readonly State<string> _environment = new("Studio");
+    private readonly State<bool> _autoRotate = new(false);
+    private readonly State<double> _shadow = new(35d);
+    private readonly Group _model;
+    private ModelViewer? _viewer;
 
-    public RawViewport3DGalleryDemo()
+    public ModelViewerLightingGalleryDemo()
     {
-        _scene.Background = new ColorF(0.06f, 0.08f, 0.13f);
-        _scene.Add(new HemisphereLight(new ColorF(0.92f, 0.96f, 1f), new ColorF(0.14f, 0.16f, 0.24f), 0.85f));
-        _scene.Add(new DirectionalLight(new ColorF(1f, 0.94f, 0.86f), 1.9f) { Position = new Vector3(3.5f, 5f, 4f) });
-        _scene.Add(new Mesh(
-            new TorusGeometry(0.85f, 0.28f, 16, 28),
-            new StandardMaterial { Color = new ColorF(0.38f, 0.62f, 0.98f), Metalness = 0.55f, Roughness = 0.22f })
+        // Polished gold metal, coated red box, and matte white cone (from ArcGallery ModelViewer/Lighting).
+        _model = new Group { Name = "LightingShowcase" };
+        _model.Add(new Mesh(
+            new SphereGeometry(0.55f, 64, 32),
+            new StandardMaterial { Color = ColorF.FromHex(0xf5c451), Roughness = 0.18f, Metalness = 1f })
         {
-            Name = "DirectTorus",
-            Rotation = Quaternion.CreateFromYawPitchRoll(0.55f, 0.65f, 0f),
+            Name = "GoldSphere",
+            Position = new Vector3(-1.3f, 0.55f, 0f),
         });
-        _camera.Position = new Vector3(0f, 1.2f, 3.4f);
-        _orbit = new OrbitControls(_camera) { EnableDamping = false };
-        _orbit.Update(1f / 60f);
+        _model.Add(new Mesh(
+            new RoundedBoxGeometry(0.9f, 0.9f, 0.9f, 4, 0.12f),
+            new PhysicalMaterial
+            {
+                Color = ColorF.FromHex(0xb91c1c),
+                Roughness = 0.45f,
+                Clearcoat = 1f,
+                ClearcoatRoughness = 0.05f,
+            })
+        {
+            Name = "ClearcoatBox",
+            Position = new Vector3(0f, 0.45f, 0f),
+        });
+        _model.Add(new Mesh(
+            new ConeGeometry(0.5f, 1.1f, 64),
+            new StandardMaterial { Color = ColorF.FromHex(0xf4f4f5), Roughness = 0.85f })
+        {
+            Name = "MatteCone",
+            Position = new Vector3(1.3f, 0.55f, 0f),
+        });
     }
 
     protected override Node Build()
     {
+        string env = _environment.Value;
+        bool autoRotate = _autoRotate.Value;
+        double shadowPct = _shadow.Value;
+
+        var preset = env switch
+        {
+            "Outdoor" => ModelViewerEnvironmentPreset.Outdoor,
+            "Sunset" => ModelViewerEnvironmentPreset.Sunset,
+            "None" => ModelViewerEnvironmentPreset.None,
+            _ => ModelViewerEnvironmentPreset.Studio,
+        };
+
+        _viewer ??= new ModelViewer
+        {
+            Model = _model,
+            ShowEnvironmentPresets = false,
+            Width = 700f,
+            Height = 340f,
+            OnAutoRotateChanged = v => _autoRotate.Value = v,
+        };
+        _viewer.DefaultPreset = preset;
+        _viewer.ShadowIntensity = (float)(shadowPct / 100d);
+
         return new Div
         {
             Class = "flex w-full flex-col items-center gap-3",
             Children =
             [
-                new Switch
+                new Div
                 {
-                    Checked = _wireframe.Value,
-                    CheckedChanged = v => _wireframe.Value = v,
-                    Label = "Wireframe mode",
+                    Class = "w-full overflow-x-auto flex justify-center",
+                    Children = [_viewer],
+                },
+                new Div
+                {
+                    Class = "flex w-full max-w-[700px] flex-wrap items-center justify-between gap-4",
+                    Children =
+                    [
+                        new SegmentedControl
+                        {
+                            Size = ControlSize.Small,
+                            Options =
+                            [
+                                new("Studio", "Studio"),
+                                new("Outdoor", "Outdoor"),
+                                new("Sunset", "Sunset"),
+                                new("None", "None"),
+                            ],
+                            Value = env,
+                            ValueChanged = v =>
+                            {
+                                _environment.Value = v;
+                                _viewer?.SetPreset(v switch
+                                {
+                                    "Outdoor" => ModelViewerEnvironmentPreset.Outdoor,
+                                    "Sunset" => ModelViewerEnvironmentPreset.Sunset,
+                                    "None" => ModelViewerEnvironmentPreset.None,
+                                    _ => ModelViewerEnvironmentPreset.Studio,
+                                });
+                            },
+                        },
+                        new Switch
+                        {
+                            Checked = autoRotate,
+                            CheckedChanged = v =>
+                            {
+                                _autoRotate.Value = v;
+                                _viewer?.SetAutoRotate(v);
+                            },
+                            Label = "Auto-rotate",
+                        },
+                        new Div
+                        {
+                            Class = "flex items-center gap-2",
+                            Children =
+                            [
+                                new UIText($"Shadow {shadowPct:0}%") { Class = "text-xs text-muted min-w-[68px]" },
+                                new Slider
+                                {
+                                    Min = 0,
+                                    Max = 100,
+                                    Step = 5,
+                                    Value = shadowPct,
+                                    ValueChanged = v =>
+                                    {
+                                        _shadow.Value = v;
+                                        if (_viewer is not null)
+                                        {
+                                            _viewer.ShadowIntensity = (float)(v / 100d);
+                                            _viewer.RequestRender();
+                                        }
+                                    },
+                                    Class = "w-[160px]",
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+}
+
+internal sealed partial class RawViewport3DGalleryDemo : Component
+{
+    private readonly Scene _scene = new();
+    private readonly PerspectiveCamera _camera = new(45f, 660f / 320f, 0.1f, 100f);
+    private readonly OrbitControls _orbit;
+    private readonly Mesh _box;
+    private readonly State<bool> _spin = new(true);
+    private readonly State<bool> _wireframe = new(false);
+
+    public RawViewport3DGalleryDemo()
+    {
+        // Lit scene with shadows on a floor plane (from ArcGallery Viewport3D/Preview).
+        _scene.Background = ColorF.FromHex(0x14171f);
+        var floor = new Mesh(
+            new PlaneGeometry(12f, 12f),
+            new StandardMaterial { Color = ColorF.FromHex(0x8a8f98), Roughness = 0.9f })
+        {
+            Name = "Floor",
+            ReceiveShadow = true,
+        };
+        floor.RotateX(-MathF.PI / 2f);
+
+        _box = new Mesh(
+            new BoxGeometry(1f, 1f, 1f),
+            new StandardMaterial { Color = ColorF.FromHex(0xe5484d), Roughness = 0.4f })
+        {
+            Name = "RedBox",
+            Position = new Vector3(-1.2f, 0.5f, 0f),
+            CastShadow = true,
+            ReceiveShadow = true,
+        };
+        var sphere = new Mesh(
+            new SphereGeometry(0.6f, 48, 24),
+            new StandardMaterial { Color = ColorF.FromHex(0x3e63dd), Roughness = 0.25f, Metalness = 0.1f })
+        {
+            Name = "BlueSphere",
+            Position = new Vector3(0.9f, 0.6f, 0.3f),
+            CastShadow = true,
+            ReceiveShadow = true,
+        };
+        var sun = new DirectionalLight(3f) { Position = new Vector3(3f, 5f, 2f), CastShadow = true };
+        sun.Shadow.AutoFit = true;
+        sun.Shadow.Radius = 2f;
+
+        _scene.Add(floor, _box, sphere, sun, new AmbientLight(0.4f),
+            new HemisphereLight(ColorF.FromHex(0xbfd4ff), ColorF.FromHex(0x30281c), 0.6f));
+
+        var target = new Vector3(0f, 0.4f, 0f);
+        _camera.Position = new Vector3(3.2f, 2.6f, 4.2f);
+        _camera.LookAt(target);
+
+        _orbit = new OrbitControls(_camera)
+        {
+            Target = target,
+            EnableDamping = true,
+            DampingFactor = 0.08f,
+            MinDistance = 2f,
+            MaxDistance = 12f,
+            MaxPolarAngle = (MathF.PI / 2f) - 0.05f,
+        };
+        _orbit.Update(0f);
+    }
+
+    private void OnFrameRendering(Viewport3DFrameEventArgs e)
+    {
+        if (_spin.Peek())
+        {
+            _box.RotateY((float)e.Elapsed.TotalSeconds * 1.2f);
+            e.RequestNextFrame = true;
+        }
+    }
+
+    protected override Node Build()
+    {
+        bool spin = _spin.Value;
+        bool wire = _wireframe.Value;
+
+        return new Div
+        {
+            Class = "flex w-full flex-col items-center gap-3",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-wrap items-center gap-5",
+                    Children =
+                    [
+                        new Switch
+                        {
+                            Checked = spin,
+                            CheckedChanged = v => _spin.Value = v,
+                            Label = "Spin the box",
+                        },
+                        new Switch
+                        {
+                            Checked = wire,
+                            CheckedChanged = v => _wireframe.Value = v,
+                            Label = "Wireframe mode",
+                        },
+                    ],
                 },
                 new Div
                 {
@@ -2643,9 +3093,12 @@ internal sealed partial class RawViewport3DGalleryDemo : Component
                             Scene = _scene,
                             Camera = _camera,
                             Orbit = _orbit,
-                            Wireframe = _wireframe.Value,
-                            Width = 620f,
-                            Height = 280f,
+                            Wireframe = wire,
+                            Shadows = true,
+                            RenderMode = spin ? Viewport3DRenderMode.Continuous : Viewport3DRenderMode.OnDemand,
+                            OnFrameRendering = OnFrameRendering,
+                            Width = 660f,
+                            Height = 320f,
                         },
                     ],
                 },

@@ -117,4 +117,18 @@ public static class ArcAudio
 
     /// <summary>Creates a player from <see cref="Backend"/>.</summary>
     public static IAudioPlayer CreatePlayer() => s_backend.CreatePlayer();
+
+    /// <summary>
+    /// Installs the best native audible audio backend available on the current OS (e.g. AVFoundation on macOS).
+    /// Returns true if a real audible backend was installed; otherwise keeps the current backend.
+    /// </summary>
+    public static bool UseNativeBackend()
+    {
+        if (OperatingSystem.IsMacOS() && MacAvAudioBackend.TryCreate() is { } mac)
+        {
+            Backend = mac;
+            return true;
+        }
+        return s_backend.IsAudible;
+    }
 }

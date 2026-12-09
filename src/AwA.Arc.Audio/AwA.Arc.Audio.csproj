@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
-    <Description>Audio playback abstractions (IAudioPlayer, AudioPlayerBase, AudioSource, WavFile, SimulatedAudioBackend) and AwAUI AudioPlayer control for AwA.Arc.</Description>
+    <Description>Audio playback abstractions (IAudioPlayer, AudioPlayerBase, AudioSource, WavFile, SimulatedAudioBackend, MacAvAudioBackend) and AwAUI AudioPlayer control for AwA.Arc.</Description>
     <RootNamespace>AwA.Arc.Audio</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>

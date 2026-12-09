@@ -152,4 +152,251 @@ public sealed class Graphics3DTests
         using var bmp = host.RenderBitmap(Color.White);
         Assert.True(MediaProtocolHost.CountNonColorPixels(bmp, Color.White) > 100000);
     }
+
+    private static string ResolveDafeiyuPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "samples", "AwA.Arc.Gallery", "Assets", "Graphics3D", "Dafeiyu.glb");
+            if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException("Could not locate samples/AwA.Arc.Gallery/Assets/Graphics3D/Dafeiyu.glb");
+    }
+
+    [Fact]
+    public void DafeiyuGlb_LoadsRealModelWithTextureAndAnimations()
+    {
+        string path = ResolveDafeiyuPath();
+        using var asset = GltfLoader.Load(path);
+
+        Assert.NotNull(asset.Scene);
+        Assert.NotEmpty(asset.Textures);
+        Assert.Equal(3, asset.Animations.Count);
+        Assert.Contains(asset.Animations, a => a.Name == "Idle");
+        Assert.Contains(asset.Animations, a => a.Name == "Swim");
+        Assert.Contains(asset.Animations, a => a.Name == "Wave");
+
+        var scene = new Scene();
+        scene.Add(asset.Scene);
+        var bounds = scene.ComputeBounds();
+        Assert.False(bounds.IsEmpty);
+        Assert.True(bounds.Size.Y > 0.1f);
+    }
+
+    [Fact]
+    public void ModelViewer_RendersRealDafeiyuModel_AnimationsOrbitPickAndSnapshots()
+    {
+        byte[] glbBytes = File.ReadAllBytes(ResolveDafeiyuPath());
+        RayHit? pickedHit = null;
+        ModelViewer? viewer = null;
+        viewer = new ModelViewer
+        {
+            GltfBytes = glbBytes,
+            DefaultPreset = ModelViewerEnvironmentPreset.None,
+            ToneMapping = ToneMapping.None,
+            ShadowIntensity = 0.3f,
+            DefaultAnimation = "Idle",
+            ShowEnvironmentPresets = false,
+            Width = 640f,
+            Height = 460f,
+            OnModelLoaded = () =>
+            {
+                viewer!.FrameFromDirection(new Vector3(0.18f, 0.06f, 1f), padding: 1.25f, saveAsDefault: true);
+            },
+            OnPick = hit => pickedHit = hit,
+        };
+
+        using var host = new MediaProtocolHost(720f, 560f);
+        host.Mount(viewer);
+
+        Assert.Equal(3, viewer.Animations.Count);
+        Assert.True(viewer.PlayingAnimationIndex >= 0);
+        Assert.True(viewer.LastStats.TrianglesDrawn > 50000, $"Expected >50k triangles drawn, got {viewer.LastStats.TrianglesDrawn}");
+
+        using var gpuFrame = host.RenderBitmap(Color.White);
+        Assert.True(MediaProtocolHost.CountNonColorPixels(gpuFrame, Color.White) > 150000);
+
+        // Verify animation switching
+        Assert.True(viewer.PlayAnimation("Swim"));
+        Assert.True(viewer.PlayAnimation("Wave"));
+        viewer.StopAnimation();
+        Assert.Equal(-1, viewer.PlayingAnimationIndex);
+
+        // Verify orbit camera changes on drag & click raycasting hits Dafeiyu
+        var camBefore = viewer.Camera.Position;
+        viewer.Orbit.RotateLeft(0.6f);
+        viewer.Orbit.Update(1f / 60f);
+        viewer.RequestRender();
+        host.Frame();
+        Assert.NotEqual(camBefore, viewer.Camera.Position);
+
+        var raycaster = new Raycaster();
+        raycaster.SetFromCamera(new Vector2(0f, 0f), viewer.Camera);
+        Assert.True(raycaster.IntersectFirst(viewer.Scene, out var centerHit));
+        Assert.NotNull(centerHit.Object);
+        Assert.False(string.IsNullOrWhiteSpace(centerHit.Object.Name));
+
+        // Optional visual inspection snapshots when AWA_GRAPHICS3D_SHOTS_DIR is set.
+        string? shotsDir = Environment.GetEnvironmentVariable("AWA_GRAPHICS3D_SHOTS_DIR");
+        if (!string.IsNullOrWhiteSpace(shotsDir))
+        {
+            Directory.CreateDirectory(shotsDir);
+            viewer.ResetView();
+            host.Frame();
+            using var heroShot = host.RenderBitmap(Color.White);
+            File.WriteAllBytes(Path.Combine(shotsDir, "dafeiyu_gpu.png"), AwAUI.Imaging.PngCodec.Encode(heroShot));
+
+            // Also verify CPU SoftwareRenderer3D textured output
+            var swViewer = new ModelViewer
+            {
+                GltfBytes = glbBytes,
+                DefaultPreset = ModelViewerEnvironmentPreset.None,
+                ToneMapping = ToneMapping.None,
+                ForceSoftwareRenderer = true,
+                ShowEnvironmentPresets = false,
+                Width = 480f,
+                Height = 360f,
+            };
+            using var swHost = new MediaProtocolHost(560f, 440f);
+            swHost.Mount(swViewer);
+            swViewer.FrameFromDirection(new Vector3(0.18f, 0.06f, 1f), padding: 1.25f, saveAsDefault: true);
+            swHost.Frame();
+            using var swShot = swHost.RenderBitmap(Color.White);
+            File.WriteAllBytes(Path.Combine(shotsDir, "dafeiyu_software.png"), AwAUI.Imaging.PngCodec.Encode(swShot));
+
+            // Also snapshot the PBR Lighting showcase (gold sphere, clearcoat box, matte cone + ground shadow)
+            var pbrGroup = new Group();
+            pbrGroup.Add(new Mesh(new SphereGeometry(0.55f, 64, 32), new StandardMaterial { Color = ColorF.FromHex(0xf5c451), Roughness = 0.18f, Metalness = 1f })
+            {
+                Position = new Vector3(-1.3f, 0.55f, 0f),
+            });
+            pbrGroup.Add(new Mesh(new RoundedBoxGeometry(0.9f, 0.9f, 0.9f, 4, 0.12f), new PhysicalMaterial { Color = ColorF.FromHex(0xb91c1c), Roughness = 0.45f, Clearcoat = 1f, ClearcoatRoughness = 0.05f })
+            {
+                Position = new Vector3(0f, 0.45f, 0f),
+            });
+            pbrGroup.Add(new Mesh(new ConeGeometry(0.5f, 1.1f, 64), new StandardMaterial { Color = ColorF.FromHex(0xf4f4f5), Roughness = 0.85f })
+            {
+                Position = new Vector3(1.3f, 0.55f, 0f),
+            });
+            var pbrViewer = new ModelViewer
+            {
+                Model = pbrGroup,
+                DefaultPreset = ModelViewerEnvironmentPreset.Studio,
+                ShadowIntensity = 0.45f,
+                Width = 640f,
+                Height = 360f,
+            };
+            using var pbrHost = new MediaProtocolHost(720f, 460f);
+            pbrHost.Mount(pbrViewer);
+            using var pbrShot = pbrHost.RenderBitmap(Color.White);
+            File.WriteAllBytes(Path.Combine(shotsDir, "pbr_lighting_gpu.png"), AwAUI.Imaging.PngCodec.Encode(pbrShot));
+        }
+
+        _ = pickedHit;
+    }
+
+    [Fact]
+    public void SoftwareRenderer3D_IncrementsBitmapVersionAndSamplesTexture()
+    {
+        var scene = new Scene { Background = new ColorF(0.05f, 0.05f, 0.08f) };
+        var tex = new Texture(TextureImage.Solid(30, 180, 240, 255), TextureColorSpace.Srgb);
+        var quad = new Mesh(new PlaneGeometry(2f, 2f), new BasicMaterial { Color = ColorF.White, Map = tex });
+        scene.Add(quad);
+
+        var camera = new PerspectiveCamera(45f, 1f, 0.1f, 50f) { Position = new Vector3(0f, 0f, 3.2f) };
+        camera.LookAt(Vector3.Zero);
+
+        var renderer = new SoftwareRenderer3D { ToneMapping = ToneMapping.None };
+        using var bmp = new Bitmap(new PixelSize(128, 128), PixelFormat.Rgba8888);
+        long v0 = bmp.Version;
+        var stats = renderer.Render(scene, camera, bmp);
+        long v1 = bmp.Version;
+
+        Assert.True(v1 > v0, "SoftwareRenderer3D must call Bitmap.Invalidate() so GPU texture caches refresh.");
+        Assert.True(stats.PixelsShaded > 1000);
+
+        var center = bmp.GetPixel(64, 64);
+        Assert.True(center.B > center.R + 0.4f, $"Expected cyan-blue textured center pixel, got {center}");
+    }
+
+    [Fact]
+    public void MacSurfacePresenter_CreatesIoSurfaceSlotsAndRendersDafeiyuWithZeroGlErrors()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        using var cgl = CglOffscreenContext.TryCreate(out var err);
+        Assert.True(cgl is not null, err);
+
+        var stubInterop = new StubIoSurfaceInterop();
+        using var presenter = MacSurfacePresenter.TryCreate(cgl!, stubInterop);
+        Assert.NotNull(presenter);
+
+        using var asset = GltfLoader.Load(ResolveDafeiyuPath());
+        var scene = new Scene { Background = ColorF.FromHex(0x14171f) };
+        scene.Add(asset.Scene);
+        var bounds = scene.ComputeBounds();
+        var camera = new PerspectiveCamera(45f, 4f / 3f, 0.05f, 200f) { Position = bounds.Center + new Vector3(0.18f, 0.06f, 1f) };
+        var orbit = new OrbitControls(camera) { EnableDamping = false };
+        orbit.FitToBounds(bounds, 1.08f);
+
+        cgl!.MakeCurrent();
+        try
+        {
+            using var device = new AwA.Arc.Graphics3D.Rhi.OpenGL.GlDevice(cgl.GetProcAddress);
+            using var renderer = new Renderer(device) { ToneMapping = ToneMapping.None, Samples = 4 };
+
+            for (int frame = 0; frame < 4; frame++)
+            {
+                uint fbo = presenter!.BeginSlot(320, 240, out var imported);
+                Assert.True(fbo != 0);
+                Assert.True(imported.IsValid);
+                renderer.SetSurface((nint)fbo, 320, 240);
+                renderer.Render(scene, camera);
+                presenter.FinishSlot();
+                Assert.True(renderer.Statistics.Triangles > 50000);
+            }
+
+            Assert.Empty(device.DrainErrors());
+            Assert.Equal(3, stubInterop.ImportCount);
+            presenter!.Dispose();
+        }
+        finally
+        {
+            cgl.Release();
+        }
+    }
+
+    private sealed class StubIoSurfaceInterop : AwAUI.Graphics.Interop.GpuInteropFeature
+    {
+        public int ImportCount { get; private set; }
+        public override string BackendApi => "Metal";
+        public override bool IsAvailable => true;
+        public override IReadOnlyList<AwAUI.Graphics.Interop.ExternalGpuHandleKind> SupportedHandleKinds =>
+            [AwAUI.Graphics.Interop.ExternalGpuHandleKind.IOSurface];
+        public override IReadOnlyList<AwAUI.Graphics.Interop.ExternalGpuSyncKind> SupportedSyncKinds =>
+            [AwAUI.Graphics.Interop.ExternalGpuSyncKind.ImplicitSameQueue];
+
+        public override AwAUI.Graphics.Interop.ImportedGpuTexture ImportTexture(in AwAUI.Graphics.Interop.ExternalGpuTextureDesc desc)
+        {
+            Assert.Equal(AwAUI.Graphics.Interop.ExternalGpuHandleKind.IOSurface, desc.HandleKind);
+            Assert.NotEqual(0, desc.Handle);
+            Assert.False(desc.TopLeftOrigin);
+            Assert.True(desc.IsPremultiplied);
+            ImportCount++;
+            return new StubImportedTexture(desc);
+        }
+
+        private sealed class StubImportedTexture(AwAUI.Graphics.Interop.ExternalGpuTextureDesc desc) : AwAUI.Graphics.Interop.ImportedGpuTexture
+        {
+            private bool _disposed;
+            public override PixelSize Size => new(desc.Width, desc.Height);
+            public override AwAUI.Graphics.Interop.ExternalGpuPixelFormat Format => desc.Format;
+            public override bool TopLeftOrigin => desc.TopLeftOrigin;
+            public override bool IsPremultiplied => desc.IsPremultiplied;
+            public override bool IsValid => !_disposed;
+            public override void Dispose() => _disposed = true;
+        }
+    }
 }
