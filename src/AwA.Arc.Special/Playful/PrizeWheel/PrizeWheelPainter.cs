@@ -118,9 +118,9 @@ internal sealed class PrizeWheelPainter
 
         // 2b. Stationary brushed metallic rim with fixed diagonal sheen + inner/outer hairlines
         dc.StrokePath(s_sliceEdgeCircle, palette.Edge, s_edgeStroke);
-        if (_rimPaint is not null && _rimAnnulusPath is not null)
+        if (_rimPaint is { } rimPaint && _rimAnnulusPath is not null)
         {
-            dc.FillPath(_rimAnnulusPath, _rimPaint);
+            dc.FillPath(_rimAnnulusPath, rimPaint);
         }
         dc.StrokePath(s_hairlineCircle, palette.OuterHairline, s_hairlineStroke);
 

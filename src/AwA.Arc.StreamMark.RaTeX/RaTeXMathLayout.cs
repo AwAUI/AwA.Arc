@@ -217,7 +217,7 @@ public sealed class RaTeXMathLayout : MathLayout
     }
 
     private static Paint? PaintFor(DisplayColor? color) =>
-        ColorFor(color) is { } c ? new Paint(c) : null;
+        ColorFor(color) is { } c ? new Paint(c) : (Paint?)null;
 
     private static bool IsSentinel(DisplayColor c)
     {
@@ -285,7 +285,7 @@ public sealed class RaTeXMathLayout : MathLayout
                 return;
             }
             var run = new GlyphRun(_face, _size, _glyphs.ToArray(), _positions.ToArray());
-            ops.Add(new GlyphOp(_color is { } c ? new Paint(c) : null, run));
+            ops.Add(new GlyphOp(_color is { } c ? new Paint(c) : (Paint?)null, run));
             _face = null;
             _glyphs.Clear();
             _positions.Clear();

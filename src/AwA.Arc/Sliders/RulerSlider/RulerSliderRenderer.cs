@@ -202,15 +202,16 @@ internal sealed class RulerTapeRenderer
 
     private Paint EnsureFadePaint(float left, float right)
     {
-        if (_cachedFadePaint is not null && MathF.Abs(_cachedFadeLeft - left) < 0.01f && MathF.Abs(_cachedFadeRight - right) < 0.01f)
+        if (_cachedFadePaint is { } cached && MathF.Abs(_cachedFadeLeft - left) < 0.01f && MathF.Abs(_cachedFadeRight - right) < 0.01f)
         {
-            return _cachedFadePaint;
+            return cached;
         }
         _cachedFadeLeft = left;
         _cachedFadeRight = right;
         var brush = new LinearGradientBrush(new Point(left, 0f), new Point(right, 0f), s_fadeStops);
-        _cachedFadePaint = new Paint(brush, BlendMode.DstIn);
-        return _cachedFadePaint;
+        var created = new Paint(brush, BlendMode.DstIn);
+        _cachedFadePaint = created;
+        return created;
     }
 }
 
