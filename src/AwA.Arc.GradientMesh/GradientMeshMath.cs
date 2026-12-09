@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using AwAUI;
 using AwAUI.Graphics;
 
@@ -30,18 +31,23 @@ public readonly record struct GradientMeshRenderPoint(
 }
 
 /// <summary>
-/// Pure-managed linear-light elliptical smoothstep radial rasterizer, seamless 20-second Lissajous orbit evaluator,
-/// and deterministic triangular-PDF film grain synthesizer.
+/// Pure-managed linear-light elliptical smoothstep radial rasterizer, critically-damped spring integrator,
+/// seamless 20-second Lissajous orbit evaluator, and deterministic triangular-PDF film grain synthesizer.
 /// </summary>
 public static class GradientMeshMath
 {
     private const int SrgbLutSize = 4096;
     private const int SrgbLutMax = SrgbLutSize - 1;
+    public const int GrainTileSize = 128;
 
     private static readonly float[] s_toLinear = BuildLinearLut();
     private static readonly byte[] s_toSrgb = BuildSrgbLut();
     private static readonly float[] s_grainMidtoneScale255 = BuildGrainMidtoneScaleLut();
     private static readonly float[] s_laneOffsets = BuildLaneOffsets();
+    private static readonly Lazy<Bitmap> s_grainTileBitmap = new(BuildGrainTileBitmap, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>Shared immutable 128×128 premultiplied RGBA8888 triangular-PDF film grain tile for 1:1 display-pixel overlay.</summary>
+    public static Bitmap GrainTileBitmap => s_grainTileBitmap.Value;
 
     internal readonly record struct OrbitSpec(
         int Fx, int Fy, int Fs,
@@ -71,6 +77,7 @@ public static class GradientMeshMath
         return s_toSrgb[(int)(linear * SrgbLutMax + 0.5f)];
     }
 
+    /// <summary>Evaluates the periodic Lissajous offset and breathing scale at normalized loop <paramref name="phase"/> (0..1).</summary>
     public static void EvaluateOrbit(int orbitIndex, double phase, double driftWeight, out double ox, out double oy, out double scale)
     {
         if (driftWeight <= 1e-6)
@@ -85,12 +92,49 @@ public static class GradientMeshMath
         scale = 1.0 + spec.AmpS * Math.Sin(spec.Fs * theta + spec.PhaseS) * driftWeight;
     }
 
+    /// <summary>
+    /// Exact closed-form critically-damped oscillator step (ζ = 1), unconditionally stable at any timestep with zero allocations.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void CriticallyDampedStep(ref double value, ref double velocity, double target, double omega, double dt)
+    {
+        double e = Math.Exp(-omega * dt);
+        double x0 = value - target;
+        double c2 = velocity + omega * x0;
+        double next = x0 + c2 * dt;
+        value = target + e * next;
+        velocity = e * (c2 - omega * next);
+    }
+
+    /// <summary>Deterministic triangular-PDF noise in [-1, 1] for analog film grain without grid artifacts.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float HashGrain(int x, int y)
+    {
+        uint h = unchecked((uint)(x * 374761393 + y * 668265263));
+        h = unchecked((h ^ (h >> 13)) * 1274126177u);
+        h ^= h >> 16;
+        float a = (h & 0xFFFFu) * (1f / 65535f);
+        float b = (h >> 16) * (1f / 65535f);
+        return (a + b) - 1f;
+    }
+
     /// <summary>Renders the multi-point linear-light mesh gradient directly into an <see cref="AwAUI.Graphics.Bitmap"/>.</summary>
     public static void RenderToBitmap(
         Bitmap bitmap,
         Color baseColor,
         ReadOnlySpan<GradientMeshRenderPoint> points,
         float grain)
+        => RenderToBitmap(bitmap, baseColor, points, grain, rowScratch: null);
+
+    /// <summary>
+    /// Zero-allocation bitmap rasterizer reusing caller-owned <paramref name="rowScratch"/> (at least <c>bitmap.Width * 3</c> bytes).
+    /// </summary>
+    public static void RenderToBitmap(
+        Bitmap bitmap,
+        Color baseColor,
+        ReadOnlySpan<GradientMeshRenderPoint> points,
+        float grain,
+        byte[]? rowScratch)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
         int width = bitmap.Width;
@@ -101,13 +145,16 @@ public static class GradientMeshMath
         float baseG = ToLinear(GradientMeshDefaults.ChannelByte(baseColor.G));
         float baseB = ToLinear(GradientMeshDefaults.ChannelByte(baseColor.B));
         int count = points.Length;
-        var invSpreads = count <= 32 ? stackalloc float[count] : new float[count];
+        Span<float> invSpreads = count <= 32 ? stackalloc float[count] : new float[count];
         for (int i = 0; i < count; i++)
         {
             invSpreads[i] = 1f / MathF.Max(0.001f, points[i].Spread);
         }
 
-        var rowRgb = new byte[width * 3];
+        byte[] rowRgb = rowScratch is not null && rowScratch.Length >= width * 3
+            ? rowScratch
+            : new byte[width * 3];
+
         bool isBgra = bitmap.Format == PixelFormat.Bgra8888;
         for (int y = 0; y < height; y++)
         {
@@ -115,23 +162,26 @@ public static class GradientMeshMath
             var dst = bitmap.GetRow(y);
             int srcIdx = 0;
             int dstIdx = 0;
-            for (int x = 0; x < width; x++)
+            if (isBgra)
             {
-                byte r = rowRgb[srcIdx++];
-                byte g = rowRgb[srcIdx++];
-                byte b = rowRgb[srcIdx++];
-                if (isBgra)
+                for (int x = 0; x < width; x++)
                 {
+                    byte r = rowRgb[srcIdx++];
+                    byte g = rowRgb[srcIdx++];
+                    byte b = rowRgb[srcIdx++];
                     dst[dstIdx++] = b;
                     dst[dstIdx++] = g;
                     dst[dstIdx++] = r;
                     dst[dstIdx++] = 255;
                 }
-                else
+            }
+            else
+            {
+                for (int x = 0; x < width; x++)
                 {
-                    dst[dstIdx++] = r;
-                    dst[dstIdx++] = g;
-                    dst[dstIdx++] = b;
+                    dst[dstIdx++] = rowRgb[srcIdx++];
+                    dst[dstIdx++] = rowRgb[srcIdx++];
+                    dst[dstIdx++] = rowRgb[srcIdx++];
                     dst[dstIdx++] = 255;
                 }
             }
@@ -370,5 +420,28 @@ public static class GradientMeshMath
             lut[i] = (byte)Math.Clamp(Math.Round(s * 255.0), 0, 255);
         }
         return lut;
+    }
+
+    private static Bitmap BuildGrainTileBitmap()
+    {
+        var bmp = new Bitmap(new PixelSize(GrainTileSize, GrainTileSize), PixelFormat.Rgba8888);
+        for (int y = 0; y < GrainTileSize; y++)
+        {
+            var row = bmp.GetRow(y);
+            int dst = 0;
+            for (int x = 0; x < GrainTileSize; x++)
+            {
+                float n = HashGrain(x + 1013, y + 2029);
+                float abs = MathF.Abs(n);
+                byte alpha = (byte)Math.Clamp((int)(abs * 255f + 0.5f), 0, 255);
+                byte premul = n >= 0f ? alpha : (byte)0;
+                row[dst++] = premul;
+                row[dst++] = premul;
+                row[dst++] = premul;
+                row[dst++] = alpha;
+            }
+        }
+        bmp.Invalidate();
+        return bmp;
     }
 }
