@@ -919,21 +919,38 @@ public static partial class ComponentDemoRegistry
                     IsHero: true),
                 new ComponentDemoSection(
                     "Viewport mode container",
-                    "Use FullScreenMode.Viewport when embedding inside an application shell pane.",
+                    "Use FullScreenMode.Viewport to expand inside a framed viewport overlay with backdrop scrim.",
                     _ => new FullScreenPanel
                     {
                         Title = "SQL Query Inspector",
                         Mode = FullScreenMode.Viewport,
-                        Class = "w-full max-w-[540px]",
+                        Class = "w-full max-w-[560px]",
                         Children =
                         [
                             new Div
                             {
-                                Class = "flex flex-col gap-2 font-mono text-xs text-secondary",
+                                Class = "flex flex-col gap-3",
                                 Children =
                                 [
-                                    new UIText("SELECT region, percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms)"),
-                                    new UIText("FROM edge_requests WHERE created_at > now() - interval '1 hour' GROUP BY 1;"),
+                                    new Div
+                                    {
+                                        Class = "rounded-control border border-border-subtle bg-surface-muted/60 p-3 font-mono text-xs leading-relaxed text-foreground",
+                                        Children =
+                                        [
+                                            new UIText("SELECT region, percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms) AS p99_ms"),
+                                            new UIText("FROM edge_requests WHERE created_at > now() - interval '1 hour'"),
+                                            new UIText("GROUP BY region ORDER BY p99_ms DESC;"),
+                                        ],
+                                    },
+                                    new Div
+                                    {
+                                        Class = "flex flex-wrap items-center justify-between gap-2 text-[11px] text-secondary",
+                                        Children =
+                                        [
+                                            new UIText("3 regions · 412,840 rows scanned"),
+                                            new UIText("Execution time: 18.4 ms") { Class = "font-mono text-muted" },
+                                        ],
+                                    },
                                 ],
                             },
                         ],
@@ -3274,12 +3291,20 @@ public static partial class ComponentDemoRegistry
     private sealed partial class Track2FullScreenPanelHeroDemo : Component
     {
         private readonly State<bool> _full = new(false);
+        private readonly State<string> _range = new("1h");
 
         protected override Node Build()
         {
+            (string rps, string p99, string nodes, string delta) = _range.Value switch
+            {
+                "15m" => ("15.8k req/s", "21.2 ms", "12 / 12", "+4.8% vs prev 15m"),
+                "24h" => ("12.9k req/s", "27.4 ms", "12 / 12", "+11.2% vs yesterday"),
+                _ => ("14.2k req/s", "24.6 ms", "12 / 12", "+6.1% vs prev hour"),
+            };
+
             return new Div
             {
-                Class = "flex w-full max-w-[560px] flex-col gap-3",
+                Class = "flex w-full max-w-[580px] flex-col gap-3",
                 Children =
                 [
                     new FullScreenPanel
@@ -3292,12 +3317,43 @@ public static partial class ComponentDemoRegistry
                         [
                             new Div
                             {
-                                Class = "grid grid-cols-3 gap-3 py-2",
+                                Class = "flex flex-col gap-3.5",
                                 Children =
                                 [
-                                    MakeDemoTile("Throughput", "14.2k req/s"),
-                                    MakeDemoTile("P99 Latency", "24.6 ms"),
-                                    MakeDemoTile("Active Nodes", "12 / 12"),
+                                    new Div
+                                    {
+                                        Class = "flex flex-wrap items-center justify-between gap-2",
+                                        Children =
+                                        [
+                                            new UIText(delta) { Class = "text-xs font-medium text-secondary" },
+                                            new SegmentedControl
+                                            {
+                                                Size = ControlSize.Small,
+                                                Value = _range.Value,
+                                                ValueChanged = v => _range.Value = v,
+                                                Options = [new("15m", "15m"), new("1h", "1h"), new("24h", "24h")],
+                                            },
+                                        ],
+                                    },
+                                    new Div
+                                    {
+                                        Class = "grid grid-cols-3 gap-3",
+                                        Children =
+                                        [
+                                            MakeDemoTile("Throughput", rps),
+                                            MakeDemoTile("P99 Latency", p99),
+                                            MakeDemoTile("Active Nodes", nodes),
+                                        ],
+                                    },
+                                    new Div
+                                    {
+                                        Class = "flex items-center justify-between rounded-control border border-border-subtle bg-surface-muted/50 px-3 py-2 text-xs text-secondary",
+                                        Children =
+                                        [
+                                            new UIText("State is preserved when toggling full screen."),
+                                            new UIText($"Window: {_range.Value}") { Class = "font-mono text-[11px] text-muted" },
+                                        ],
+                                    },
                                 ],
                             },
                         ],

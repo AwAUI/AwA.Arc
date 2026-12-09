@@ -121,26 +121,77 @@ public static partial class ComponentDemoRegistry
         map["rich-text-editor"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Block Rich Text Editor & Live Export",
-                    "Structured rich text editor with formatting toolbar, syntax-highlighted code blocks, task checklists, tables and live side-by-side Markdown / HTML export switcher.",
+                    "WYSIWYG Canvas Rich Text Editor",
+                    "Direct-drawing Writing Surface with live inline formatting, floating selection toolbar, slash commands ('/'), left-gutter block handles, Monarch syntax-highlighted editable code blocks, resizable interactive tables, and live Markdown / HTML export.",
                     toasts => new RichTextEditorGalleryDemo { Toasts = toasts },
                     """
                     new RichTextEditor
                     {
                         Markdown = "# Release Notes\n\nBuilt with **AwAUI** and *Arc* tokens.",
                         ShowToolbar = true,
+                        ShowFloatingToolbar = true,
+                        ShowBlockHandles = true,
                         ShowStatusBar = true,
-                        OnContentChanged = _ => SyncExport(),
+                        OnContentChanged = args => SyncExport(args.Markdown),
                     };
                     """,
                     IsHero: true),
+                new ComponentDemoSection(
+                    "Docs-style minimal surface (floating toolbar + slash commands)",
+                    "Hide the top toolbar for a clean Notion/Arc Docs surface: select text for the floating bubble bar, hover any block for the left-gutter handle, or type '/' and Markdown prefixes (# , - , [] , > , ```).",
+                    _ => new ArcRichTextEditor
+                    {
+                        Class = "w-full max-w-[680px]",
+                        ShowToolbar = false,
+                        ShowStatusBar = false,
+                        ShowFloatingToolbar = true,
+                        ShowBlockHandles = true,
+                        Placeholder = "Type '/' for commands, or start writing...",
+                        Html =
+                            "<h2>Launch checklist</h2>" +
+                            "<p>Select text for <strong>bold</strong>, <u>underline</u>, <span style=\"color:#dc2626\">text color</span>, <mark>highlight</mark>, or x<sup>2</sup> and H<sub>2</sub>O.</p>" +
+                            "<ul><li>Freeze the release branch</li><li>Write the announcement</li><li>Notify support</li></ul>" +
+                            "<pre><code class=\"language-bash\">git tag v1.0.0 && git push --tags</code></pre>",
+                    },
+                    """
+                    new RichTextEditor
+                    {
+                        ShowToolbar = false,
+                        ShowStatusBar = false,
+                        ShowFloatingToolbar = true,
+                        ShowBlockHandles = true,
+                        Html = "<h2>Launch checklist</h2><p>Select text for <strong>bold</strong> and <mark>highlight</mark>.</p>",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Read-only rendered document",
+                    "Set ReadOnly = true to display rich formatted documents, syntax-highlighted code blocks, and tables without editing chrome.",
+                    _ => new ArcRichTextEditor
+                    {
+                        Class = "w-full max-w-[680px]",
+                        ReadOnly = true,
+                        ShowToolbar = false,
+                        ShowStatusBar = true,
+                        Markdown =
+                            "### Architecture Summary\n\n" +
+                            "All blocks render on a single `DrawingSurface` with **zero per-frame DOM rebuilds**, native IME, and immutable Undo/Redo.\n\n" +
+                            "> Tip: Switch between light and dark themes in the top bar to see Arc semantic tokens adapt live.",
+                    },
+                    """
+                    new RichTextEditor { ReadOnly = true, Markdown = sampleMarkdown };
+                    """),
             ],
             [
+                new("Document", "RichTextDocument?", "null", "Controlled or initial immutable structured document."),
                 new("Markdown", "string?", "null", "Initial or synced Markdown document converted via RichTextMarkdownConverter."),
-                new("ShowToolbar", "bool", "true", "Shows the inline formatting and block-type toolbar."),
-                new("ShowStatusBar", "bool", "true", "Displays word/character counts and active block status."),
+                new("Html", "string?", "null", "Initial or synced HTML document converted via RichTextHtmlConverter."),
+                new("ReadOnly", "bool", "false", "Disables editing interactions and hides editing chrome."),
+                new("ShowToolbar", "bool", "true", "Shows the top formatting, color, alignment, and block-type toolbar."),
+                new("ShowFloatingToolbar", "bool", "true", "Shows the selection-anchored floating bubble formatting toolbar."),
+                new("ShowBlockHandles", "bool", "true", "Shows the left-gutter hover handle for turning, reordering, or deleting blocks."),
+                new("ShowStatusBar", "bool", "true", "Displays active block kind and tabular word/character/block counts."),
                 new("OnContentChanged", "Action<RichTextContentChangedEventArgs>?", "null", "Raised on every document mutation for live Markdown/HTML preview sync."),
-                new("Engine", "RichTextEditorEngine", "—", "Underlying editing engine with undo/redo, find/replace, clipboard and table mutations."),
+                new("Engine", "RichTextEditorEngine", "—", "Underlying headless editing engine with undo/redo, find/replace, clipboard, and table mutations."),
             ]);
 
         // 5. AwA.Arc.DataGrid — DataGrid (Spreadsheet edition)
@@ -1303,21 +1354,21 @@ internal sealed partial class RichTextEditorGalleryDemo : Component
 {
     private const string SampleMarkdown =
         "# AwA.Arc v1.0 Release Notes\n\n" +
-        "Build native cross-platform rich documents with **bold**, *italic*, `inline code`, and [AwAUI docs](https://awaui.com).\n\n" +
+        "Build native cross-platform rich documents with **bold**, *italic*, ~~strikethrough~~, `inline code`, and [AwAUI docs](https://awaui.com). Select any text to reveal the floating toolbar, or type `/` on an empty line.\n\n" +
         "> All editing mutations are immutable, undoable, and serialize cleanly to Markdown or sanitized HTML.\n\n" +
         "## Release Checklist\n\n" +
-        "- [x] Block-based immutable document model with Undo/Redo\n" +
-        "- [x] Monarch syntax highlighting for fenced code blocks\n" +
-        "- [x] Editable tables, slash commands and find/replace\n" +
+        "- [x] Direct-drawing WYSIWYG canvas with multi-block selection & caret\n" +
+        "- [x] Live Monarch syntax highlighting inside editable code blocks\n" +
+        "- [x] Interactive tables with direct cell editing & column resize\n" +
         "- [ ] Publish desktop & web live playground\n\n" +
-        "```csharp\npublic static decimal ComputeArr(int seats, decimal unitPrice) => seats * unitPrice * 12m;\n```\n\n" +
+        "```csharp\npublic static decimal ComputeArr(int seats, decimal unitPrice)\n{\n    return seats * unitPrice * 12m;\n}\n```\n\n" +
         "| Package | Capability | Runtime |\n" +
         "| --- | --- | --- |\n" +
-        "| AwA.Arc.RichTextEditor | Block Editor & Converters | NativeAOT |\n" +
+        "| AwA.Arc.RichTextEditor | WYSIWYG Canvas & Converters | NativeAOT |\n" +
         "| AwA.Arc.DataGrid | Virtualized Spreadsheet | NativeAOT |\n" +
         "| AwA.Arc.Workflow | DAG Node Graph Canvas | NativeAOT |\n";
 
-    private readonly State<string> _exportMode = new("markdown");
+    private readonly State<string> _exportMode = new("editor");
     private readonly State<int> _docVersion = new(0);
     private ArcRichTextEditor? _editor;
 

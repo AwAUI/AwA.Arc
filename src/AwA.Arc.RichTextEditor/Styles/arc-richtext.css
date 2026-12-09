@@ -59,6 +59,10 @@
     transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   }
 
+  [data-arc-motion=off] .arc-rte-toolbar-btn {
+    transition: none !important;
+  }
+
   .arc-rte-highlight {
     background-color: var(--arc-warning-subtle);
     color: var(--arc-foreground);

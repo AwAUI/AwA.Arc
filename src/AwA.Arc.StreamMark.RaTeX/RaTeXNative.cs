@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -97,6 +98,8 @@ internal static unsafe partial class RaTeXNative
         return list;
     }
 
+    [UnconditionalSuppressMessage("SingleFile", "IL3000:Avoid accessing Assembly file path when publishing as a single file",
+        Justification = "Assembly.Location is only used as an optional fallback and empty values are skipped.")]
     private static IReadOnlyList<string> GetCandidateBaseDirectories(Assembly assembly)
     {
         var list = new List<string>(2);

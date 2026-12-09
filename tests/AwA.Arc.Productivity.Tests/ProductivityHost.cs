@@ -125,6 +125,12 @@ internal sealed class ProductivityHost : IDisposable
         Frame();
     }
 
+    public void MovePointer(Point pt)
+    {
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Move, pt, PointerButtons.None, PointerButtons.None));
+        Frame();
+    }
+
     private RawPointerEvent Pointer(RawPointerEventType type, Point p, PointerButtons changed, PointerButtons buttons)
     {
         _inputTime += TimeSpan.FromMilliseconds(16);

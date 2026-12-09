@@ -22,6 +22,7 @@
     <InternalsVisibleTo Include="AwA.Arc.Markdown" />
     <InternalsVisibleTo Include="AwA.Arc.Chat" />
     <InternalsVisibleTo Include="AwA.Arc.Editor.Controls" />
+    <InternalsVisibleTo Include="AwA.Arc.RichTextEditor" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />

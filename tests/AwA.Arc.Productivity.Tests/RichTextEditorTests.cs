@@ -1,5 +1,6 @@
 using AwA.Arc.RichTextEditor;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Productivity.Tests;
@@ -75,6 +76,27 @@ public sealed class RichTextEditorTests
     }
 
     [Fact]
+    public void Engine_MarkdownInputShortcutsAndNavigation()
+    {
+        var engine = new RichTextEditorEngine();
+        engine.InsertText("##");
+        Assert.True(engine.TryApplyMarkdownShortcut(" "));
+        Assert.Equal(RichTextBlockKind.Heading2, engine.Blocks[0].Kind);
+        Assert.Equal(string.Empty, engine.Blocks[0].PlainText);
+
+        engine.InsertText("Hello brave world");
+        engine.MoveHorizontal(-1, extendSelection: false, byWord: true);
+        Assert.Equal(12, engine.Selection.Focus.Offset);
+
+        engine.SelectWordAt(0, 7);
+        Assert.Equal(6, engine.Selection.Start.Offset);
+        Assert.Equal(11, engine.Selection.End.Offset);
+
+        engine.DeleteWordBackward();
+        Assert.Equal("Hello  world", engine.Blocks[0].PlainText);
+    }
+
+    [Fact]
     public void MarkdownAndHtml_Converters_RoundTripRichContent()
     {
         string md =
@@ -127,9 +149,151 @@ public sealed class RichTextEditorTests
         };
         host.Mount(new Div { Class = "w-[1000px] p-4", Children = [editor] });
 
+        var surface = host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-surface").FirstOrDefault();
+        Assert.NotNull(surface);
+        Assert.True(surface!.BoundingRect.Height >= 260f, $"Expected WYSIWYG DrawingSurface height >= 260px, got {surface.BoundingRect.Height:0.0}px.");
+
         Assert.True(editor.Engine.Blocks.Length >= 4);
         using var bmp = host.RenderBitmap(Color.White);
         int painted = ProductivityHost.CountNonColorPixels(bmp, Color.White);
-        Assert.True(painted > 5000, $"Expected RichTextEditor to render toolbar + blocks + highlighted CodeBlock, got {painted} pixels.");
+        Assert.True(painted > 5000, $"Expected RichTextEditor to render toolbar + WYSIWYG canvas + highlighted CodeBlock, got {painted} pixels.");
+    }
+
+    [Fact]
+    public void RichTextEditor_DirectCanvasTypingSelectionAndSlashCommand()
+    {
+        using var host = new ProductivityHost(960, 680);
+        var editor = new AwA.Arc.RichTextEditor.RichTextEditor
+        {
+            Markdown = string.Empty,
+            ShowToolbar = true,
+            ShowFloatingToolbar = true,
+            ShowStatusBar = true,
+        };
+        host.Mount(new Div { Class = "w-[960px] p-4", Children = [editor] });
+
+        var surface = host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-surface").Single();
+        surface.Focus();
+        host.Frame();
+
+        // Type "# " Markdown shortcut directly into the canvas -> converts to Heading 1
+        host.Root.Input.DispatchTextInput("#");
+        host.Root.Input.DispatchTextInput(" ");
+        host.Frame();
+        Assert.Equal(RichTextBlockKind.Heading1, editor.Engine.Blocks[0].Kind);
+
+        host.Root.Input.DispatchTextInput("Direct Canvas");
+        host.Frame();
+        Assert.Equal("Direct Canvas", editor.Engine.Blocks[0].PlainText);
+
+        // Select "Canvas" -> floating selection toolbar appears without inserting into block flow
+        editor.Engine.SetSelection(RichTextSelection.Range(0, 7, 13));
+        host.Frame();
+        var floatingBar = host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-floating-bar").FirstOrDefault();
+        Assert.NotNull(floatingBar);
+
+        // Press Ctrl+B -> bolds selected word in place while keeping selection
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.KeyB, KeyModifiers.Control, false, 0, TimeSpan.FromMilliseconds(32), "b"));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.KeyB, KeyModifiers.Control, false, 0, TimeSpan.FromMilliseconds(48), "b"));
+        host.Frame();
+        Assert.Equal(RichTextMarks.Bold, editor.Engine.Blocks[0].MarksAt(10));
+
+        // Press Enter at end -> creates empty paragraph, type "/quote" -> slash menu opens, Enter commits BlockQuote
+        editor.Engine.SetCaret(0, editor.Engine.Blocks[0].Length);
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(64), "Enter"));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(80), "Enter"));
+        host.Frame();
+        Assert.Equal(2, editor.Engine.Blocks.Length);
+
+        host.Root.Input.DispatchTextInput("/quote");
+        host.Frame();
+        Assert.NotNull(host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-slash-menu").FirstOrDefault());
+
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(96), "Enter"));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(112), "Enter"));
+        host.Frame();
+        Assert.Equal(RichTextBlockKind.BlockQuote, editor.Engine.Blocks[1].Kind);
+        Assert.Null(host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-slash-menu").FirstOrDefault());
+    }
+
+    [Fact]
+    public void RichTextEditor_BlockGutterHandle_GlidesSmoothlyWithSpringAndZeroRebuilds()
+    {
+        using var host = new ProductivityHost(960, 720);
+        string md =
+            "# Release Notes\n\n" +
+            "First paragraph introducing the editor.\n\n" +
+            "- [x] First checklist item\n" +
+            "- [x] Second checklist item\n" +
+            "- [ ] Third checklist item\n\n" +
+            "Closing paragraph at the bottom of the canvas.";
+
+        var editor = new AwA.Arc.RichTextEditor.RichTextEditor
+        {
+            Markdown = md,
+            ShowToolbar = true,
+            ShowBlockHandles = true,
+            ShowStatusBar = true,
+        };
+        host.Mount(new Div { Class = "w-[960px] p-4", Children = [editor] });
+
+        var surface = host.FindBySlot("arc-rte-surface");
+        var handle = host.FindBySlot("arc-rte-block-handle");
+        Assert.NotNull(surface);
+        Assert.NotNull(handle);
+
+        static double ReadStyleNumber(Element el, string prefix, string suffix)
+        {
+            string style = el.InlineStyle ?? string.Empty;
+            int idx = style.LastIndexOf(prefix, StringComparison.Ordinal);
+            Assert.True(idx >= 0, $"Expected '{prefix}' in effective style '{style}'.");
+            int start = idx + prefix.Length;
+            int end = style.IndexOf(suffix, start, StringComparison.Ordinal);
+            Assert.True(end > start, $"Expected '{suffix}' after '{prefix}' in '{style}'.");
+            return double.Parse(style[start..end], System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // Initially hidden in place
+        Assert.True(ReadStyleNumber(handle!, "opacity:", ";") <= 0.01);
+
+        var surfRect = surface!.BoundingRect;
+        // Hover over paragraph #1 (~95px inside surface)
+        host.MovePointer(new Point(surfRect.Left + 240f, surfRect.Top + 95f));
+        double firstY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+        Assert.True(firstY > 40.0, $"First appearance should snap directly to the hovered block (not fly from y=0), got y={firstY:0.##}.");
+
+        // Advance 260ms so fade-in settles to opacity 1.0
+        host.Clock.Advance(TimeSpan.FromMilliseconds(260));
+        host.Frame();
+        Assert.True(ReadStyleNumber(handle, "opacity:", ";") >= 0.98);
+        Assert.Same(handle, host.FindBySlot("arc-rte-block-handle"));
+
+        // Move pointer straight down to the closing paragraph near bottom (~245px inside surface)
+        host.MovePointer(new Point(surfRect.Left + 240f, surfRect.Top + 245f));
+
+        // Mid-flight at 36ms: spring must be smoothly in between firstY and final target
+        host.Clock.Advance(TimeSpan.FromMilliseconds(36));
+        host.Frame();
+        double midY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+
+        // Let spring fully settle (500ms)
+        host.Clock.Advance(TimeSpan.FromMilliseconds(500));
+        host.Frame();
+        double endY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+
+        Assert.True(endY > firstY + 60.0, $"Expected handle to move to lower block: firstY={firstY:0.##}, endY={endY:0.##}.");
+        Assert.True(midY > firstY + 4.0 && midY < endY - 4.0,
+            $"Expected smooth spring intermediate position at 36ms: firstY={firstY:0.##}, midY={midY:0.##}, endY={endY:0.##}.");
+        Assert.Same(handle, host.FindBySlot("arc-rte-block-handle"));
+
+        // Leave canvas -> stays visible during 300ms grace period, then fades out cleanly
+        host.MovePointer(new Point(surfRect.Left + 240f, MathF.Max(2f, surfRect.Top - 20f)));
+        host.Clock.Advance(TimeSpan.FromMilliseconds(140));
+        host.Frame();
+        Assert.True(ReadStyleNumber(handle, "opacity:", ";") >= 0.95, "Handle should stay visible during the hide grace period.");
+
+        host.Clock.Advance(TimeSpan.FromMilliseconds(700));
+        host.Frame();
+        Assert.True(ReadStyleNumber(handle, "opacity:", ";") <= 0.02, "Handle should fade out cleanly after leaving editor.");
     }
 }
