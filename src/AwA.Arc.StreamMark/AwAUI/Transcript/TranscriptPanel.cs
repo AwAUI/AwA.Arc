@@ -213,6 +213,10 @@ public sealed class TranscriptPanel : ISelectionHost
         }
     }
 
+    private int _lastBuiltFirst = int.MinValue;
+    private int _lastBuiltLast = int.MinValue;
+    private bool _lastBuiltPinned = true;
+
     private void OnScrolled(ScrollEvent e)
     {
         _viewportY = e.Offset.Y;
@@ -222,7 +226,50 @@ public sealed class TranscriptPanel : ISelectionHost
             var maxScroll = Math.Max(0, _scroll.ContentSize.Height - _scroll.ViewportSize.Height);
             _pinned = maxScroll <= 4 || e.Offset.Y >= maxScroll - 24;
         }
-        Changed?.Invoke();
+        // Only trigger a full TranscriptView rebuild when the virtualized row window, pin state, or dirty state changes.
+        if (_rowsDirty || _topsDirty || _pinned != _lastBuiltPinned)
+        {
+            Changed?.Invoke();
+            return;
+        }
+        var minY = Math.Max(0, _viewportY - Overscan);
+        var maxY = _viewportY + _viewportHeight + Overscan;
+        ComputeVisibleRange(minY, maxY, out var first, out var last);
+        if (first != _lastBuiltFirst || last != _lastBuiltLast)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    private void ComputeVisibleRange(double minY, double maxY, out int first, out int last)
+    {
+        first = -1;
+        last = -1;
+        var count = _rows.Count;
+        if (count == 0) return;
+
+        // Binary search for the first row whose bottom >= minY
+        int lo = 0, hi = count - 1, start = count;
+        while (lo <= hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            var row = _rows[mid];
+            if (row.Top + row.Height >= minY)
+            {
+                start = mid;
+                hi = mid - 1;
+            }
+            else
+            {
+                lo = mid + 1;
+            }
+        }
+        for (var i = start; i < count; i++)
+        {
+            if (_rows[i].Top > maxY) break;
+            if (first < 0) first = i;
+            last = i;
+        }
     }
 
     private void OnLayoutCompleted(UIRoot root)
@@ -489,15 +536,10 @@ public sealed class TranscriptPanel : ISelectionHost
         }
 
         // 查找可见区间 [first, last]
-        int first = -1, last = -1;
-        for (var i = 0; i < _rows.Count; i++)
-        {
-            var row = _rows[i];
-            if (row.Top + row.Height < minY) continue;
-            if (row.Top > maxY) break;
-            if (first < 0) first = i;
-            last = i;
-        }
+        ComputeVisibleRange(minY, maxY, out var first, out var last);
+        _lastBuiltFirst = first;
+        _lastBuiltLast = last;
+        _lastBuiltPinned = _pinned;
 
         // 更新尾部光标标记
         UpdateTailSegment();

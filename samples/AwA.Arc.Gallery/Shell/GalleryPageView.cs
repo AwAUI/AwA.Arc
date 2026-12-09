@@ -24,6 +24,8 @@ public sealed partial class GalleryPageView : Component
         new TableColumn("Description", "desc", Sortable: false),
     ];
 
+    private string? _cachedSpecSlug;
+    private ComponentPageSpec? _cachedSpec;
     private string? _cachedApiSlug;
     private IReadOnlyList<TableRow>? _cachedApiRows;
 
@@ -37,6 +39,8 @@ public sealed partial class GalleryPageView : Component
     protected override void OnUnmount()
     {
         _scroll.Stop();
+        _cachedSpec = null;
+        _cachedSpecSlug = null;
         _cachedApiRows = null;
         _cachedApiSlug = null;
     }
@@ -45,7 +49,17 @@ public sealed partial class GalleryPageView : Component
     {
         var entry = Entry ?? GalleryCatalog.AllComponents[0];
         var toasts = Toasts ?? new ToastStore();
-        var spec = ComponentDemoRegistry.Get(entry);
+        ComponentPageSpec spec;
+        if (string.Equals(_cachedSpecSlug, entry.Slug, StringComparison.Ordinal) && _cachedSpec is not null)
+        {
+            spec = _cachedSpec;
+        }
+        else
+        {
+            spec = ComponentDemoRegistry.Get(entry);
+            _cachedSpecSlug = entry.Slug;
+            _cachedSpec = spec;
+        }
 
         UseEffect(() =>
         {
@@ -267,7 +281,7 @@ public sealed partial class GalleryPageView : Component
         // Main scrollable document column (max-w 880px + px-8 lg:px-14 pt-9 pb-24 matching ArcGallery)
         var mainScroll = new Div
         {
-            Class = "flex-1 min-w-0 overflow-y-auto",
+            Class = "relative flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain",
             ScrollController = _scroll,
             Children =
             [

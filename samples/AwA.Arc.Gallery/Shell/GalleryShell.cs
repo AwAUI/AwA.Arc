@@ -103,7 +103,7 @@ public sealed partial class GalleryShell : Component
 
         return new Div
         {
-            Class = "flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground",
+            Class = "relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground",
             Children =
             [
                 new GalleryTopBar

@@ -68,6 +68,10 @@ public sealed partial class TabsList : Component
     private readonly Ref<Element> _listRef = new();
     private Dictionary<string, Ref<Element>>? _triggerRefs;
     private readonly State<(float Left, float Width, bool Ready)> _indicator = new((0f, 0f, false));
+    private float _lastListWidth = float.NaN;
+    private float _lastTriggerRelLeft = float.NaN;
+    private float _lastTriggerWidth = float.NaN;
+    private string? _lastMeasuredValue;
 
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
@@ -143,11 +147,25 @@ public sealed partial class TabsList : Component
                 var triggerRect = triggerEl.BoundingRect;
                 if (!listRect.IsFinite || !triggerRect.IsFinite || triggerRect.Width <= 0f) return;
 
+                float relLeft = triggerRect.Left - listRect.Left;
+                if (string.Equals(_lastMeasuredValue, activeValue, StringComparison.Ordinal)
+                    && _indicator.Peek().Ready
+                    && Math.Abs(_lastListWidth - listRect.Width) <= 0.25f
+                    && Math.Abs(_lastTriggerRelLeft - relLeft) <= 0.25f
+                    && Math.Abs(_lastTriggerWidth - triggerRect.Width) <= 0.25f)
+                {
+                    return;
+                }
+                _lastMeasuredValue = activeValue;
+                _lastListWidth = listRect.Width;
+                _lastTriggerRelLeft = relLeft;
+                _lastTriggerWidth = triggerRect.Width;
+
                 float borderLeft = listEl.ComputedStyle is { } cs
                     && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
                     ? cs.BorderLeftWidth
                     : 0f;
-                float left = triggerRect.Left - listRect.Left - borderLeft;
+                float left = relLeft - borderLeft;
                 float width = triggerRect.Width;
                 var prev = _indicator.Peek();
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)

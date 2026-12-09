@@ -36,6 +36,10 @@ public sealed partial class SegmentedControl : Component
     private readonly Ref<Element> _trackRef = new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
     private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+    private float _lastTrackWidth = float.NaN;
+    private float _lastItemRelLeft = float.NaN;
+    private float _lastItemWidth = float.NaN;
+    private string? _lastMeasuredKey;
 
     public IReadOnlyList<SegmentedOption>? Options { get; set; }
     public string? Value { get; set; }
@@ -183,11 +187,26 @@ public sealed partial class SegmentedControl : Component
                 var itemRect = itemEl.BoundingRect;
                 if (!trackRect.IsFinite || !itemRect.IsFinite || itemRect.Width <= 0f) return;
 
+                // Pure scroll translates both track and item identically; skip ComputedStyle reads when relative geometry is unchanged.
+                float relLeft = itemRect.Left - trackRect.Left;
+                if (string.Equals(_lastMeasuredKey, activeKey, StringComparison.Ordinal)
+                    && _thumb.Peek().Ready
+                    && Math.Abs(_lastTrackWidth - trackRect.Width) <= 0.25f
+                    && Math.Abs(_lastItemRelLeft - relLeft) <= 0.25f
+                    && Math.Abs(_lastItemWidth - itemRect.Width) <= 0.25f)
+                {
+                    return;
+                }
+                _lastMeasuredKey = activeKey;
+                _lastTrackWidth = trackRect.Width;
+                _lastItemRelLeft = relLeft;
+                _lastItemWidth = itemRect.Width;
+
                 float borderLeft = trackEl.ComputedStyle is { } cs
                     && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
                     ? cs.BorderLeftWidth
                     : 0f;
-                float left = itemRect.Left - trackRect.Left - borderLeft;
+                float left = relLeft - borderLeft;
                 float width = itemRect.Width;
                 var prev = _thumb.Peek();
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)

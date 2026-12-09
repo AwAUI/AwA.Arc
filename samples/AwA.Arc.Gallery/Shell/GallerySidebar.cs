@@ -58,12 +58,9 @@ public sealed partial class GallerySidebar : Component
                 _lastSelectedSlug = SelectedSlug;
                 if (selectedEntry is { IsDoc: false })
                 {
-                    var current = _expandedGroups.Peek();
-                    if (!current.Contains(selectedEntry.CategoryCode))
-                    {
-                        var next = new HashSet<string>(current, StringComparer.Ordinal) { selectedEntry.CategoryCode };
-                        _expandedGroups.Value = next;
-                    }
+                    // Remember the active group as expanded without triggering a redundant second Build():
+                    // line 189 already renders selectedEntry.CategoryCode open on this pass.
+                    _expandedGroups.Peek().Add(selectedEntry.CategoryCode);
                 }
             }
             return null;
@@ -236,7 +233,7 @@ public sealed partial class GallerySidebar : Component
 
         var scrollList = new Div
         {
-            Class = "flex-1 overflow-y-auto px-2 pt-1 pb-7",
+            Class = "relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pt-1 pb-7",
             Children = [new Div { Class = "flex flex-col", Children = listNodes }],
         };
 

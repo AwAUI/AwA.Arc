@@ -1550,12 +1550,23 @@ public sealed partial class DataGrid : Component
                 if (changedX)
                 {
                     _scrollLeft = e.Offset.X;
-                    _snapNextOverlay = true;
-                    _animTick.Value = _animTick.Peek() + 1;
+                    if (selMinR >= 0 && selMaxR >= selMinR && selMinC >= 0 && selMaxC >= selMinC)
+                    {
+                        _snapNextOverlay = true;
+                        _animTick.Value = _animTick.Peek() + 1;
+                    }
                 }
-                if (virtualize && MathF.Abs(e.Offset.Y - _scrollTop.Peek()) >= rowH * 0.5f)
+                if (virtualize)
                 {
-                    _scrollTop.Value = e.Offset.Y;
+                    float bufferPx = rowH * 2f;
+                    float renderedTop = visStart * rowH;
+                    float renderedBottom = visEnd * rowH;
+                    bool nearTop = visStart > 0 && e.Offset.Y < renderedTop + bufferPx;
+                    bool nearBottom = visEnd < displayItems.Count && (e.Offset.Y + viewH) > renderedBottom - bufferPx;
+                    if (nearTop || nearBottom)
+                    {
+                        _scrollTop.Value = e.Offset.Y;
+                    }
                 }
             },
             OnPointerUp = e => FinishPointerInteractions(e, displayItems, visibleCols, edits),

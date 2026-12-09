@@ -309,7 +309,7 @@ public sealed partial class GalleryHomeView : Component
 
         return new Div
         {
-            Class = "flex-1 w-full overflow-y-auto bg-background",
+            Class = "relative flex-1 min-h-0 w-full overflow-y-auto overscroll-contain bg-background",
             Children =
             [
                 new Div

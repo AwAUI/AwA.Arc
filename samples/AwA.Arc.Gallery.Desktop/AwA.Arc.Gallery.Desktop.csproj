@@ -12,9 +12,6 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="2" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop/AwAUI.Desktop.csproj" AdditionalProperties="AwAUIDesktopTargetOS=$(AwAUIDesktopTargetOS)" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.DevTools/AwAUI.DevTools.csproj" />

@@ -123,11 +123,19 @@ public sealed partial class DataGrid
             Style = FormattableString.Invariant($"max-height: {viewHeight:0}px;"),
             OnScroll = e =>
             {
-                if (MathF.Abs(e.Offset.X - _scrollLeft.Peek()) > 1f)
+                // Horizontal scrolling does not virtualize columns (viewportWidth is Infinity); avoid rebuilding the entire grid on X scroll.
+                // Vertical scrolling only needs to rebuild when approaching the edge of the already-rendered overscan window.
+                double rowH = layout.RowHeight;
+                if (rowH <= 0.0 || view.BodyLines.Count == 0)
                 {
-                    _scrollLeft.Value = e.Offset.X;
+                    return;
                 }
-                if (MathF.Abs(e.Offset.Y - _scrollTop.Peek()) >= (float)(layout.RowHeight * 0.5))
+                double bufferPx = rowH * 2.0;
+                double renderedTop = layout.FirstVisibleRow * rowH;
+                double renderedBottom = (layout.LastVisibleRow + 1) * rowH;
+                bool nearTop = layout.FirstVisibleRow > 0 && e.Offset.Y < renderedTop + bufferPx;
+                bool nearBottom = layout.LastVisibleRow < view.BodyLines.Count - 1 && (e.Offset.Y + viewHeight) > renderedBottom - bufferPx;
+                if (nearTop || nearBottom)
                 {
                     _scrollTop.Value = e.Offset.Y;
                 }

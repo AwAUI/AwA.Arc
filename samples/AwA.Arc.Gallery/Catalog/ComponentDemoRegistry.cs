@@ -15,6 +15,7 @@ public static partial class ComponentDemoRegistry
     // and inactive batches can be reclaimed by GC instead of pinning all specs forever.
     private static readonly object s_gate = new();
     private static readonly Dictionary<string, Func<ComponentPageSpec>> s_componentOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, WeakReference<ComponentPageSpec>> s_overrideCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, Dictionary<string, SpecialDemoItem>> s_specialItemOverrides = new(StringComparer.OrdinalIgnoreCase);
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchPro;
     private static WeakReference<Dictionary<string, ComponentPageSpec>>? s_batchEditors;
@@ -65,6 +66,7 @@ public static partial class ComponentDemoRegistry
         lock (s_gate)
         {
             s_componentOverrides[slug] = factory;
+            s_overrideCache.Remove(slug);
         }
     }
 
@@ -107,7 +109,43 @@ public static partial class ComponentDemoRegistry
         {
             if (s_componentOverrides.TryGetValue(entry.Slug, out var overrideFactory))
             {
-                return overrideFactory();
+                if (s_overrideCache.TryGetValue(entry.Slug, out var cachedRef) && cachedRef.TryGetTarget(out var cachedSpec))
+                {
+                    return cachedSpec;
+                }
+                var built = overrideFactory();
+                s_overrideCache[entry.Slug] = new WeakReference<ComponentPageSpec>(built);
+                return built;
+            }
+
+            // Fast path: Track 1 slugs (avoid falling through and building BatchA+B+C first)
+            if (entry.Slug is "field" or "search-box" or "expanding-search" or "toggle-group" or "enum-selector"
+                or "billing-price" or "date-range-picker" or "time-picker" or "multi-select" or "tree-select"
+                or "cascader" or "morph-select" or "transfer-box" or "money-input" or "phone-input"
+                or "mention-input" or "scrub-input" or "token-text-editor" or "on-screen-keyboard")
+            {
+                if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var t1Spec))
+                {
+                    return t1Spec;
+                }
+            }
+
+            // Fast path: Track 2 slugs (avoid falling through and building BatchA+B+C+Track1+Pro first)
+            if (entry.Slug is "tree-table" or "reorderable-list" or "filter-toolbar" or "text-filter-box"
+                or "number-filter-box" or "property-grid" or "progress-ring" or "onboarding-checklist"
+                or "lens-range" or "range-histogram-slider" or "ruler-slider" or "back-to-top"
+                or "cyclic-panel" or "full-screen-panel" or "sticky" or "tile-panel" or "waterfall-panel"
+                or "arc-window" or "title-bar" or "window-caption-buttons" or "metric-ticker"
+                or "expandable-content" or "swipe-actions" or "card-stack" or "page-viewer"
+                or "radial-menu" or "cookie-consent" or "toast-card" or "fluid-tab-control"
+                or "splash-screen" or "hover-card-profile" or "in-view-title" or "slot-text"
+                or "wave-text" or "illustration" or "data-flow" or "multi-region-failover"
+                or "payment-flow" or "vector-search")
+            {
+                if (GetOrBuildBatch(ref s_batchTrack2, RegisterTrack2).TryGetValue(entry.Slug, out var t2Spec))
+                {
+                    return t2Spec;
+                }
             }
 
             // Fast path: Applications & Media/3D batch (11 packages)
