@@ -1,530 +1,861 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.AdvancedCharts;
 
-/// <summary>What the length of a <see cref="WindRoseChart"/> petal measures.</summary>
-public enum WindRoseRadialAxis
-{
-    Percent,
-    Count,
-}
-
-/// <summary>One raw wind observation: direction (degrees clockwise from north) and speed.</summary>
-public readonly record struct WindObservation(double Direction, double Speed);
-
-/// <summary>One direction sector row with amounts per speed bin.</summary>
-public sealed record WindRoseRow(double Direction, IReadOnlyList<double> Values);
-
-/// <summary>One speed bin band in a <see cref="WindRoseChart"/>.</summary>
-public sealed record WindRoseBin(double Minimum, string? Label = null, Color? Color = null);
-
-/// <summary>Resolved sector summary reported by <see cref="WindRoseChart"/> selection and tooltips.</summary>
-public sealed record WindRoseSector(int Index, string Label, double Direction, double From, double To, IReadOnlyList<double> Values, double Total, double Share);
-
-/// <summary>Raw observations binned into sectors and speed bands by <see cref="WindRoseBinning"/>.</summary>
-public sealed record WindRoseData(IReadOnlyList<WindRoseRow> Rows, double Calm, int Total, int Skipped);
-
-/// <summary>Pure direction + speed binner matching meteorological wind-rose conventions.</summary>
-public static class WindRoseBinning
-{
-    public static IReadOnlyList<double> DefaultBinMinimums { get; } = [0.5, 2, 4, 6, 8, 10];
-    public const double DefaultCalmThreshold = 0.5;
-
-    public static int SectorOf(double degrees, int sectorCount)
-    {
-        if (!double.IsFinite(degrees) || sectorCount <= 0) return -1;
-        double width = 360.0 / sectorCount;
-        double turn = ((degrees % 360.0) + 360.0) % 360.0;
-        int index = (int)Math.Floor((turn + width * 0.5) / width);
-        return index % sectorCount;
-    }
-
-    public static int BinOf(double speed, IReadOnlyList<double> binMinimums)
-    {
-        if (!double.IsFinite(speed) || speed < 0 || binMinimums.Count == 0) return -1;
-        int bin = 0;
-        for (int i = 1; i < binMinimums.Count; i++)
-        {
-            if (speed >= binMinimums[i]) bin = i;
-        }
-        return bin;
-    }
-
-    public static WindRoseData Bin(
-        IEnumerable<WindObservation> observations,
-        int sectorCount = 16,
-        IReadOnlyList<double>? binMinimums = null,
-        double calmThreshold = DefaultCalmThreshold)
-    {
-        ArgumentNullException.ThrowIfNull(observations);
-        if (sectorCount <= 0) throw new ArgumentOutOfRangeException(nameof(sectorCount));
-        var mins = binMinimums is { Count: > 0 } ? binMinimums : DefaultBinMinimums;
-        var counts = new double[sectorCount, mins.Count];
-        int calm = 0, total = 0, skipped = 0;
-
-        foreach (var obs in observations)
-        {
-            if (!double.IsFinite(obs.Speed) || obs.Speed < 0) { skipped++; continue; }
-            if (obs.Speed < calmThreshold) { calm++; total++; continue; }
-            int s = SectorOf(obs.Direction, sectorCount);
-            if (s < 0) { skipped++; continue; }
-            int b = BinOf(obs.Speed, mins);
-            if (b < 0) { skipped++; continue; }
-            counts[s, b]++;
-            total++;
-        }
-
-        var rows = new WindRoseRow[sectorCount];
-        for (int i = 0; i < sectorCount; i++)
-        {
-            var vals = new double[mins.Count];
-            for (int b = 0; b < mins.Count; b++) vals[b] = counts[i, b];
-            rows[i] = new WindRoseRow(i * 360.0 / sectorCount, vals);
-        }
-        return new WindRoseData(rows, calm, total, skipped);
-    }
-}
-
-/// <summary>Pure radial-stacking and nice-ring-step model for <see cref="WindRoseChart"/>.</summary>
-public sealed class WindRoseModel
-{
-    public static readonly string[] CompassNames =
-    [
-        "N", "NbE", "NNE", "NEbN", "NE", "NEbE", "ENE", "EbN",
-        "E", "EbS", "ESE", "SEbE", "SE", "SEbS", "SSE", "SbE",
-        "S", "SbW", "SSW", "SWbS", "SW", "SWbW", "WSW", "WbS",
-        "W", "WbN", "WNW", "NWbW", "NW", "NWbN", "NNW", "NbW",
-    ];
-
-    private static readonly double[] s_mantissas = [1, 2, 2.5, 5];
-    private const int MaxAutoRings = 5;
-
-    public int SectorCount { get; }
-    public int BinCount { get; }
-    public double[] Raw { get; }
-    public double[] Display { get; }
-    public double[] Top { get; }
-    public double[] SectorTotals { get; }
-    public double[] SectorStacks { get; }
-    public double[] BinTotals { get; }
-    public double Calm { get; }
-    public double CalmDisplay { get; }
-    public double Total { get; }
-    public double MaxStack { get; }
-    public double Maximum { get; }
-    public double Step { get; }
-    public bool IsPercent { get; }
-    public bool IsEmpty => Total <= 0;
-
-    private WindRoseModel(
-        int sectors, int bins, double[] raw, double[] display, double[] top,
-        double[] sectorTotals, double[] sectorStacks, double[] binTotals,
-        double calm, double calmDisplay, double total, double maxStack, double maximum, double step, bool isPercent)
-    {
-        SectorCount = sectors;
-        BinCount = bins;
-        Raw = raw;
-        Display = display;
-        Top = top;
-        SectorTotals = sectorTotals;
-        SectorStacks = sectorStacks;
-        BinTotals = binTotals;
-        Calm = calm;
-        CalmDisplay = calmDisplay;
-        Total = total;
-        MaxStack = maxStack;
-        Maximum = maximum;
-        Step = step;
-        IsPercent = isPercent;
-    }
-
-    public static WindRoseModel Build(
-        IReadOnlyList<WindRoseRow>? rows,
-        int sectorCount,
-        int binCount,
-        double calm,
-        bool percent,
-        IReadOnlySet<int>? hiddenBins = null,
-        double fixedMaximum = double.NaN,
-        double fixedStep = double.NaN)
-    {
-        int sectors = Math.Max(4, sectorCount);
-        int bins = Math.Max(1, binCount);
-        var raw = new double[sectors * bins];
-        var binTotals = new double[bins];
-
-        if (rows is not null)
-        {
-            for (int i = 0; i < rows.Count; i++)
-            {
-                var row = rows[i];
-                int s = WindRoseBinning.SectorOf(row.Direction, sectors);
-                if (s < 0 || row.Values is null) continue;
-                for (int b = 0; b < bins && b < row.Values.Count; b++)
-                {
-                    if (hiddenBins is not null && hiddenBins.Contains(b)) continue;
-                    double v = double.IsFinite(row.Values[b]) && row.Values[b] > 0 ? row.Values[b] : 0;
-                    raw[s * bins + b] += v;
-                    binTotals[b] += v;
-                }
-            }
-        }
-
-        double sum = 0;
-        for (int i = 0; i < raw.Length; i++) sum += raw[i];
-        double cleanCalm = double.IsFinite(calm) && calm > 0 ? calm : 0;
-        double total = sum + cleanCalm;
-        double scale = percent ? (total > 0 ? 100.0 / total : 0.0) : 1.0;
-
-        var display = new double[sectors * bins];
-        var top = new double[sectors * bins];
-        var sectorTotals = new double[sectors];
-        var sectorStacks = new double[sectors];
-        double maxStack = 0;
-
-        for (int s = 0; s < sectors; s++)
-        {
-            double stack = 0;
-            double sTot = 0;
-            for (int b = 0; b < bins; b++)
-            {
-                int idx = s * bins + b;
-                double d = raw[idx] * scale;
-                display[idx] = d;
-                sTot += raw[idx];
-                stack += d;
-                top[idx] = stack;
-            }
-            sectorTotals[s] = sTot;
-            sectorStacks[s] = stack;
-            if (stack > maxStack) maxStack = stack;
-        }
-
-        var (maxVal, stepVal) = ComputeAxis(maxStack, fixedMaximum, fixedStep, !percent);
-        return new WindRoseModel(
-            sectors, bins, raw, display, top, sectorTotals, sectorStacks, binTotals,
-            cleanCalm, cleanCalm * scale, total, maxStack, maxVal, stepVal, percent);
-    }
-
-    public static (double Maximum, double Step) ComputeAxis(double maxStack, double fixedMaximum, double fixedStep, bool integers)
-    {
-        bool hasStep = double.IsFinite(fixedStep) && fixedStep > 0;
-        if (double.IsFinite(fixedMaximum) && fixedMaximum > 0)
-        {
-            double step = hasStep ? fixedStep : AutoStep(fixedMaximum, integers);
-            if (fixedMaximum / step > 50) step = AutoStep(fixedMaximum, integers);
-            return (fixedMaximum, step);
-        }
-        double span = maxStack > 0 && double.IsFinite(maxStack) ? maxStack : 1.0;
-        double auto = hasStep ? fixedStep : AutoStep(span, integers);
-        if (span / auto > 50) auto = AutoStep(span, integers);
-        double maxVal = Math.Ceiling(span / auto - 1e-9) * auto;
-        return (Math.Max(auto, maxVal), auto);
-    }
-
-    public static double AutoStep(double span, bool integers)
-    {
-        if (!(span > 0) || !double.IsFinite(span)) return 1.0;
-        int exp = (int)Math.Floor(Math.Log10(span / MaxAutoRings)) - 1;
-        for (int e = exp; e < exp + 4; e++)
-        {
-            double pow = Math.Pow(10.0, e);
-            for (int m = 0; m < s_mantissas.Length; m++)
-            {
-                double step = s_mantissas[m] * pow;
-                if (integers && (step < 1 || Math.Abs(step - Math.Round(step)) > 1e-9)) continue;
-                if (Math.Ceiling(span / step - 1e-9) <= MaxAutoRings) return step;
-            }
-        }
-        return Math.Pow(10.0, exp + 4);
-    }
-
-    public static string DirectionLabel(int sectorIndex, int sectorCount)
-    {
-        if (sectorCount is 4 or 8 or 16 or 32)
-        {
-            int idx = ((sectorIndex % sectorCount) + sectorCount) % sectorCount;
-            return CompassNames[idx * (32 / sectorCount)];
-        }
-        double deg = sectorIndex * 360.0 / sectorCount;
-        return deg.ToString("0.#", CultureInfo.InvariantCulture) + "°";
-    }
-
-    public WindRoseSector GetSector(int index)
-    {
-        double width = 360.0 / SectorCount;
-        double dir = index * width;
-        var vals = new double[BinCount];
-        for (int b = 0; b < BinCount; b++) vals[b] = Raw[index * BinCount + b];
-        double from = ((dir - width * 0.5) % 360.0 + 360.0) % 360.0;
-        double to = ((dir + width * 0.5) % 360.0 + 360.0) % 360.0;
-        double share = Total > 0 ? SectorTotals[index] / Total : 0;
-        return new WindRoseSector(index, DirectionLabel(index, SectorCount), dir, from, to, vals, SectorTotals[index], share);
-    }
-}
-
 /// <summary>
-/// Arc Pro Wind Rose polar frequency chart: stacked directional petals across 4/8/16/32 compass sectors,
-/// automatic nice radial rings (Percent or Count), calm center readout, interactive speed-bin legend toggles,
-/// sector hover spotlighting, and click selection.
+/// Official Arc Pro meteorological polar frequency rose: stacked directional petals across 4–72 sectors
+/// (with 4/8/16/32 compass point labels and automatic collision thinning), concentric nice-step Percent or Count
+/// frequency rings with surface-pill ring labels, central Calm disc with tabular readout, sequential OKLab speed
+/// ramp (or custom bin colors), hover sector &amp; speed-bin spotlighting with 8-candidate non-occluding breakdown
+/// tooltip, interactive legend hover highlight &amp; speed-bin filtering, spring bloom entrance &amp; sector-reshape
+/// morphing, keyboard navigation, and Full/Reduced/Off motion compliance — rendered natively on AwAUI's
+/// <see cref="DrawingSurface"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class WindRoseChart : Component
 {
-    private readonly State<int> _hoveredSector = new(-1);
-    private readonly State<int> _selectedSector = new(-1);
+    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+
+    // Discrete legend filter state (only mutates on explicit legend click — NEVER in timers or pointer hover!)
     private readonly State<HashSet<int>> _hiddenBins = new(() => new HashSet<int>());
     private readonly Ref<Element> _surfaceRef = new();
+    private readonly WindRoseChartRenderer _renderer = new();
+    private readonly WindRoseSpringArray _springs = new();
+    private readonly List<WindRoseTooltipRow> _tooltipRows = new();
+    private readonly List<string> _tooltipLines = new();
 
+    // Normalized model & cached labels/rings/colors
+    private WindRoseModel _model = WindRoseModel.Build(null, 16, 6, 0, true);
+    private WindRoseBin[] _resolvedBins = [];
+    private WindRoseSector[] _sectors = [];
+    private string[] _labels = [];
+    private Color[] _binColors = [];
+    private double[] _ringValues = [];
+    private string[] _ringTexts = [];
+    private bool _lastThemeDark;
+
+    // Zero-DOM-rebuild motion & interaction state (plain fields, never State<T>!)
+    private WindRoseScalarSpring _maximum = new(1.0);
+    private WindRoseEaseTween _revealFade = new(1.0);
+    private WindRoseEaseTween _dim = new(0.0);
+    private WindRoseEaseTween _binDim = new(0.0);
+    private WindRosePointSpring _tooltipPosition;
+    private WindRoseEaseTween _tooltipPresence = new(0.0);
+    private bool _tooltipOpen;
+    private Size _tooltipSize;
+    private Rect _tooltipRect;
+    private int _tooltipSector = -1;
+    private int _tooltipBin = -1;
+    private bool _tooltipStale = true;
+
+    // Active reading, selection, legend highlight, and pointer/focus tracking
+    private int _activeSector = -1;
+    private int _activeBin = -1;
+    private int _selectedSector = -1;
+    private int _lastPropActiveIndex = -1;
+    private int _lastPropSelectedIndex = -1;
+    private bool _propIndicesInitialized;
+    private int _highlightBin = -1;
+    private int _legendHoverBin = -1;
+    private int _legendFocusBin = -1;
+    private int _pressedSector = -1;
+    private int _pressedBin = -1;
+    private bool _isFocused;
+    private bool _focusVisible;
+
+    // Layout & surface tracking
+    private WindRoseChartRenderer.RoseLayout _layout = new()
+    {
+        Center = new Point(180f, 180f),
+        Radius = 120.0,
+        HoleRadius = 21.6,
+        RoseHeight = 320.0,
+        IsCompact = false,
+        Gap = 10.0,
+        LabelWidth = 24.0,
+        LabelHeight = 15.0,
+        LabelStep = 1,
+        LabelOrigins = [],
+        LabelBoxes = [],
+    };
+    private Rect _surfaceBox;
+    private Rect _lastPaintedBox;
+    private TextEngine? _lastTextEngine;
+    private bool _layoutDirty = true;
+
+    // Data change detection & telemetry
+    private bool _hasInitialData;
+    private int _lastDataFingerprint;
+    private int _buildCount;
+    private int _rebuildCount;
+
+    // UIClock-driven animation loop
+    private IDisposable? _loopTimer;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private Action<Rect, float>? _boxChangedDelegate;
+
+    // ---- public API (100% backwards-compatible + full TKCode.Arc parity) ---------------------------------------
+
+    /// <summary>Optional visible title rendered above the chart.</summary>
     public string? Title { get; set; }
+
+    /// <summary>Optional subtitle/description rendered below <see cref="Title"/>.</summary>
     public string? Description { get; set; }
+
+    /// <summary>Accessible name for the chart (falls back to <see cref="Title"/> or "Wind rose").</summary>
+    public string? Label { get; set; }
+
+    /// <summary>Wide-form directional data rows: one row per direction with amounts per speed bin.</summary>
     public IReadOnlyList<WindRoseRow> Rows { get; set; } = Array.Empty<WindRoseRow>();
+
+    /// <summary>Optional long-form directional records (direction, bin index, amount); combined with <see cref="Rows"/>.</summary>
+    public IReadOnlyList<WindRoseRecord>? Records { get; set; }
+
+    /// <summary>Speed bins inner to outer; null or empty uses <see cref="WindRoseBinning.DefaultBinMinimums"/>.</summary>
     public IReadOnlyList<WindRoseBin>? Bins { get; set; }
+
+    /// <summary>Number of compass sectors (default 16; clamped to 4..72; 4/8/16/32 get compass point labels).</summary>
     public int SectorCount { get; set; } = 16;
+
+    /// <summary>Optional custom labels per sector from sector 0; missing entries fall back to compass points or degrees.</summary>
+    public IReadOnlyList<string>? DirectionLabels { get; set; }
+
+    /// <summary>Screen angle in degrees clockwise from 12 o'clock where sector 0 (north) is centred (default 0).</summary>
+    public double StartAngle { get; set; }
+
+    /// <summary>Which way sectors sweep around the rose (default <see cref="WindRoseSweepDirection.Clockwise"/>).</summary>
+    public WindRoseSweepDirection SweepDirection { get; set; } = WindRoseSweepDirection.Clockwise;
+
+    /// <summary>Calm amount in the same unit as row values; displayed inside the central Calm disc.</summary>
     public double Calm { get; set; }
+
+    /// <summary>Speed unit appended to auto-generated bin labels (default <c>"m/s"</c>).</summary>
     public string Unit { get; set; } = "m/s";
+
+    /// <summary>Whether petals measure percent of all observations (calm included) or raw counts (default Percent).</summary>
     public WindRoseRadialAxis RadialAxis { get; set; } = WindRoseRadialAxis.Percent;
+
+    /// <summary>Fixed value at the outer ring; <see cref="double.NaN"/> (default) picks a nice multiple of the ring step.</summary>
+    public double RadialMaximum { get; set; } = double.NaN;
+
+    /// <summary>Fixed step between rings; <see cref="double.NaN"/> (default) picks 1, 2, 2.5, or 5 × 10ⁿ for at most 5 rings.</summary>
+    public double RadialStep { get; set; } = double.NaN;
+
+    /// <summary>Formats displayed values (percents 0..100 or raw amounts) in rings, center, tooltips, and readings.</summary>
+    public Func<double, string>? ValueFormatter { get; set; }
+
+    /// <summary>Controlled index of the active reading sector, or -1.</summary>
+    public int ActiveIndex { get; set; } = -1;
+
+    /// <summary>Controlled index of the selected sector (drawn with a 2px Foreground envelope), or -1.</summary>
+    public int SelectedIndex { get; set; } = -1;
+
+    /// <summary>Whether clicking/tapping or pressing Enter/Space selects a sector (also automatically active when <see cref="OnSectorSelected"/> is assigned).</summary>
+    public bool IsSelectionEnabled { get; set; }
+
+    /// <summary>Largest diameter of the rose in logical pixels (default 320); shrinks automatically to fit available space.</summary>
     public float Size { get; set; } = 320f;
+
+    /// <summary>Shows the interactive speed-bin legend below the rose (default true). Overridden by <see cref="IsLegendVisible"/> when set.</summary>
     public bool ShowLegend { get; set; } = true;
+
+    /// <summary>Official Arc alias for <see cref="ShowLegend"/>.</summary>
+    public bool? IsLegendVisible { get; set; }
+
+    /// <summary>Message centered inside the chart when there is no positive amount and no calm (default <c>"No data"</c>).</summary>
+    public string EmptyLabel { get; set; } = "No data";
+
+    /// <summary>When true, omits the default card border/background/shadow so the rose embeds cleanly inside custom containers.</summary>
+    public bool Frameless { get; set; }
+
+    /// <summary>Whether petals bloom smoothly outward from the calm disc on mount when motion is enabled (default true).</summary>
+    public bool AnimateOnMount { get; set; } = true;
+
+    // Design token overrides (defaults match TKCode.Arc WindRoseChartToken)
+    public double LabelGap { get; set; } = 10.0;
+    public double CompactLabelGap { get; set; } = 6.0;
+    public double HoleRatio { get; set; } = 0.18;
+    public double SectorFill { get; set; } = 0.84;
+    public double SegmentGap { get; set; } = 2.0;
+    public double SegmentCorner { get; set; } = 2.0;
+    public double LegendGap { get; set; } = 14.0;
+    public double TooltipGap { get; set; } = 12.0;
+
+    /// <summary>Backwards-compatible callback raised when a sector is selected or cleared.</summary>
     public Action<WindRoseSector?>? OnSectorSelected { get; set; }
+
+    /// <summary>Official Arc callback raised whenever <see cref="CurrentSelectedIndex"/> changes.</summary>
+    public Action<WindRoseSelectionChangedEventArgs>? OnSelectionChanged { get; set; }
+
+    /// <summary>Official Arc callback raised whenever the user chooses a sector (click, tap, Enter, or Space), even if already selected.</summary>
+    public Action<WindRoseItemInvokedEventArgs>? OnItemInvoked { get; set; }
+
+    /// <summary>Callback raised whenever pointer hover or keyboard navigation changes the active reading sector/bin.</summary>
+    public Action<int, int, WindRoseSector?>? OnActiveIndexChanged { get; set; }
+
+    /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ---- public inspection & imperative API --------------------------------------------------------------------
+
+    /// <summary>Computes the smallest divisor label thinning step that keeps direction labels from colliding.</summary>
+    public static int LabelStepFor(int count, double ringRadius, double labelWidth)
+        => WindRoseChartRenderer.LabelStepFor(count, ringRadius, labelWidth);
+
+    /// <summary>Computes the official OKLab sequential speed-bin ramp color for <paramref name="bin"/> of <paramref name="count"/>.</summary>
+    public static Color RampColor(ArcDesignTokens tokens, int bin, int count)
+        => WindRoseChartRenderer.RampColor(tokens, bin, count);
+
+    /// <summary>The sectors as resolved from sector 0: label, angles, bin values, total, and share.</summary>
+    public IReadOnlyList<WindRoseSector> Sectors => _sectors;
+
+    /// <summary>The underlying pure radial stacking model.</summary>
+    public WindRoseModel Model => _model;
+
+    /// <summary>True when no positive sector amount and no calm amount exist.</summary>
+    public bool IsEmpty => _model.IsEmpty;
+
+    public bool IsCompact => _layout.IsCompact;
+    public int LabelStep => _layout.LabelStep;
+    public Point RoseCenter => _layout.Center;
+    public double RoseRadius => _layout.Radius;
+    public double CalmRadius => _layout.HoleRadius;
+    public int CurrentActiveIndex => EffectiveActive;
+    public int CurrentActiveBin => EffectiveActive >= 0 ? _activeBin : -1;
+    public int CurrentSelectedIndex => EffectiveSelected;
+    public int HighlightedBin => _highlightBin;
+    public IReadOnlyList<double> RingValues => _ringValues;
+    public IReadOnlyList<string> Labels => _labels;
+    public IReadOnlyList<string> TooltipLines => _tooltipLines;
+    public bool IsTooltipOpen => _tooltipOpen;
+    public Rect TooltipRect => _tooltipRect;
+    public double TooltipPresence => _tooltipPresence.Value;
+    public double DimValue => _dim.Value;
+    public double BinDimValue => _binDim.Value;
+    public double RevealFadeValue => _revealFade.Value;
+    public double AnimatedMaximum => _maximum.Value;
+    public bool IsMorphing => _springs.IsAnimating;
+    public bool IsMotionRunning => _loopTimer is not null;
+    public int BuildCount => _buildCount;
+    public int RebuildCount => _rebuildCount;
+
+    /// <summary>Labels of the resolved speed bins in inner-to-outer order.</summary>
+    public IReadOnlyList<string> BinLabels
+    {
+        get
+        {
+            var list = new string[_resolvedBins.Length];
+            for (int i = 0; i < _resolvedBins.Length; i++) list[i] = _resolvedBins[i].Label ?? string.Empty;
+            return list;
+        }
+    }
+
+    /// <summary>The displayed stacked top of a segment as drawn now (lags the target while a spring runs).</summary>
+    public double CurrentTop(int sector, int bin)
+    {
+        int at = sector * _model.BinCount + bin;
+        return at >= 0 && at < _springs.Length ? _springs[at] : 0.0;
+    }
+
+    /// <summary>Color of a speed bin (its explicit color or its step along the OKLab sequential ramp).</summary>
+    public Color BinColor(int bin)
+        => bin >= 0 && bin < _binColors.Length ? _binColors[bin] : ArcThemeManager.Tokens.TextMuted;
+
+    /// <summary>Distance from rose center for a displayed value on an axis whose outer ring is <paramref name="maximum"/>.</summary>
+    public double RadiusOf(double value, double maximum)
+        => WindRoseChartRenderer.RadiusOf(value, maximum, _layout.HoleRadius, _layout.Radius);
+
+    /// <summary>A point in a sector at a fraction [0..1] between the calm disc and outer ring.</summary>
+    public Point PointIn(int sector, double fraction)
+    {
+        var (ux, uy) = WindRoseChartRenderer.Ray(sector, _model.SectorCount, StartAngle, DirectionSign);
+        double r = _layout.HoleRadius + (_layout.Radius - _layout.HoleRadius) * fraction;
+        return new Point((float)(_layout.Center.X + ux * r), (float)(_layout.Center.Y + uy * r));
+    }
+
+    /// <summary>Whether a sector's direction label is currently drawn (thinned labels pop in when active).</summary>
+    public bool IsLabelShown(int sector)
+        => sector >= 0 && sector < _labels.Length && (sector % Math.Max(1, _layout.LabelStep) == 0 || sector == EffectiveActive);
+
+    /// <summary>Laid-out bounding box of the specified direction label.</summary>
+    public Rect LabelBox(int sector)
+        => sector >= 0 && sector < _layout.LabelBoxes.Length ? _layout.LabelBoxes[sector] : default;
+
+    /// <summary>Accessible summary: the calm share and every sector's total (1:1 with TKCode.Arc).</summary>
+    public string Summary
+    {
+        get
+        {
+            if (IsEmpty) return $"{EffectiveTitle}. {EmptyLabel}.";
+            var sb = new StringBuilder();
+            sb.Append(EffectiveTitle).Append(". ").Append(_sectors.Length).Append(" directions, Calm ")
+              .Append(Format(_model.CalmDisplay)).Append(". ");
+            for (int i = 0; i < _sectors.Length; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append(_sectors[i].Label).Append(' ').Append(Format(_model.SectorStacks[i]));
+            }
+            sb.Append('.');
+            return sb.ToString();
+        }
+    }
+
+    /// <summary>Accessible reading for the currently active sector, or null.</summary>
+    public string? Reading
+    {
+        get
+        {
+            int idx = EffectiveActive;
+            if (idx < 0 || idx >= _sectors.Length) return null;
+            var sector = _sectors[idx];
+            int bins = _model.BinCount;
+            var parts = new List<string>();
+            for (int k = 0; k < bins; k++)
+            {
+                if (_model.Raw[idx * bins + k] > 0)
+                {
+                    parts.Add($"{_resolvedBins[k].Label} {Format(_model.Display[idx * bins + k])}");
+                }
+            }
+            string text = $"{sector.Label}: {Format(_model.SectorStacks[idx])}";
+            if (parts.Count > 0)
+            {
+                text += ". " + string.Join(", ", parts);
+            }
+            return idx == EffectiveSelected ? text + ", selected" : text;
+        }
+    }
+
+    /// <summary>Hit-tests a point in surface coordinates, returning (sector index, speed bin index) or (-1, -1).</summary>
+    public (int Sector, int Bin) HitTest(Point point)
+    {
+        if (IsEmpty || _layout.Radius <= 0 || _sectors.Length == 0)
+        {
+            return (-1, -1);
+        }
+        double dx = point.X - _layout.Center.X;
+        double dy = point.Y - _layout.Center.Y;
+        double distance = Math.Sqrt(dx * dx + dy * dy);
+        double hole = _layout.HoleRadius;
+        if (distance < hole || distance > _layout.Radius + _layout.Gap + _layout.LabelHeight + 2.0)
+        {
+            return (-1, -1);
+        }
+        int count = _sectors.Length;
+        double turn = (Math.Atan2(dy, dx) + Math.PI * 0.5) / (Math.PI * 2.0);
+        double relative = (turn - StartAngle / 360.0) * count * DirectionSign;
+        int sector = (int)Math.Floor(relative + 0.5);
+        sector = ((sector % count) + count) % count;
+
+        int bin = -1;
+        if (distance <= _layout.Radius)
+        {
+            int bins = _model.BinCount;
+            double max = Math.Max(1e-9, _maximum.Value);
+            double below = 0.0;
+            for (int k = 0; k < bins; k++)
+            {
+                double top = Math.Max(below, CurrentTop(sector, k));
+                if (top > below && distance >= RadiusOf(below, max) && distance < RadiusOf(top, max))
+                {
+                    bin = k;
+                    break;
+                }
+                below = top;
+            }
+        }
+        return (sector, bin);
+    }
+
+    /// <summary>Programmatically sets the active reading sector and optional highlighted bin (zero DOM rebuilds).</summary>
+    public void SetActiveSector(int sector, int bin = -1) => SetActiveInternal(sector, bin, notify: true);
+
+    /// <summary>Programmatically selects (or clears with -1) a sector (zero DOM rebuilds).</summary>
+    public void SetSelectedSector(int sector) => SetSelectedInternal(sector, notify: true);
+
+    /// <summary>Programmatically highlights a speed bin across every petal, or clears with -1 (zero DOM rebuilds).</summary>
+    public void SetHighlightedBin(int bin)
+    {
+        _legendHoverBin = bin;
+        _legendFocusBin = -1;
+        UpdateHighlightedBin();
+    }
+
+    /// <summary>Replays the first-view bloom outward from the calm circle respecting the active motion level.</summary>
+    public void PlayReveal(bool animate = true)
+    {
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        if (!animate || !IsMounted || Root?.Clock is null || IsEmpty || motion == ArcMotionLevel.Off)
+        {
+            _springs.Jump(_model.Top);
+            _maximum.Jump(_model.Maximum);
+            _revealFade.Jump(1.0);
+            InvalidateSurfacePaint();
+            return;
+        }
+        if (motion == ArcMotionLevel.Reduced)
+        {
+            _springs.Jump(_model.Top);
+            _maximum.Jump(_model.Maximum);
+            _revealFade.Jump(0.0);
+            _revealFade.AnimateTo(1.0, WindRoseMotionSpecs.FastTweenSeconds);
+            EnsureLoop();
+            InvalidateSurfacePaint();
+            return;
+        }
+        // Full motion: bloom outward from the calm circle on ChartsBMath.Physical(0.8, 0.06)
+        _revealFade.Jump(1.0);
+        _maximum.Jump(_model.Maximum);
+        _springs.JumpZero(_model.SectorCount * _model.BinCount);
+        _springs.AnimateTo(_model.Top, WindRoseMotionSpecs.RevealSpring, animate: true);
+        EnsureLoop();
+        InvalidateSurfacePaint();
+    }
+
+    // ---- lifecycle & Build -------------------------------------------------------------------------------------
+
+    private string EffectiveTitle => !string.IsNullOrEmpty(Label) ? Label : (!string.IsNullOrEmpty(Title) ? Title : "Wind rose");
+    private bool EffectiveShowLegend => IsLegendVisible ?? ShowLegend;
+    private bool EffectiveSelectionEnabled => IsSelectionEnabled || OnSectorSelected is not null || OnSelectionChanged is not null;
+    private int DirectionSign => SweepDirection == WindRoseSweepDirection.CounterClockwise ? -1 : 1;
+    private int EffectiveActive => !IsEmpty && _activeSector >= 0 && _activeSector < _sectors.Length ? _activeSector : -1;
+    private int EffectiveSelected => !IsEmpty && _selectedSector >= 0 && _selectedSector < _sectors.Length ? _selectedSector : -1;
+    private bool IsFullMotion => IsMounted && Root?.Clock is not null && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+
+    protected override void OnMount()
+    {
+        if (AnimateOnMount && !IsEmpty)
+        {
+            PlayReveal(animate: true);
+        }
+        else
+        {
+            _springs.Jump(_model.Top);
+            _maximum.Jump(_model.Maximum);
+            _revealFade.Jump(1.0);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopLoop();
+        _pressedSector = -1;
+        _pressedBin = -1;
+        _isFocused = false;
+        _focusVisible = false;
+        _legendHoverBin = -1;
+        _legendFocusBin = -1;
+    }
 
     protected override Node Build()
     {
+        _buildCount++;
         var tokens = ArcThemeManager.Tokens;
-        float size = Math.Clamp(Size, 200f, 640f);
-        int sectors = Math.Clamp(SectorCount, 4, 36);
-        var bins = ResolveBins(Bins, Rows, Unit);
-        var hiddenBins = _hiddenBins.Value;
-        bool isPercent = RadialAxis == WindRoseRadialAxis.Percent;
 
-        var model = WindRoseModel.Build(Rows, sectors, bins.Length, Calm, isPercent, hiddenBins);
+        // Subscribe ONLY to discrete legend filter clicks (NEVER to animation ticks or hover state!)
+        var hidden = _hiddenBins.Value;
 
-        int hovered = _hoveredSector.Value;
-        if (hovered >= sectors) hovered = -1;
-        int selected = _selectedSector.Value;
-        if (selected >= sectors) selected = -1;
-        int focus = hovered >= 0 ? hovered : selected;
+        SyncDataIfNeeded(tokens, hidden);
 
-        Color[] binColors = BuildBinColors(tokens, bins);
-        float maxR = size * 0.37f;
-        float calmR = model.Calm > 0 ? MathF.Max(14f, maxR * 0.14f) : 6f;
+        // Sync controlled ActiveIndex / SelectedIndex props if changed by parent
+        if (!_propIndicesInitialized)
+        {
+            _propIndicesInitialized = true;
+            _lastPropActiveIndex = ActiveIndex;
+            _lastPropSelectedIndex = SelectedIndex;
+            if (ActiveIndex >= 0) SetActiveInternal(ActiveIndex, -1, notify: false);
+            if (SelectedIndex >= 0) _selectedSector = SelectedIndex;
+        }
+        else
+        {
+            if (_lastPropActiveIndex != ActiveIndex)
+            {
+                _lastPropActiveIndex = ActiveIndex;
+                SetActiveInternal(ActiveIndex, -1, notify: false);
+            }
+            if (_lastPropSelectedIndex != SelectedIndex)
+            {
+                _lastPropSelectedIndex = SelectedIndex;
+                SetSelectedInternal(SelectedIndex, notify: false);
+            }
+        }
 
-        var surface = new PaintSurface((dc, bounds) => DrawWindRose(
-            dc, bounds, model, binColors, tokens, maxR, calmR, focus))
+        double maxDiameter = Math.Clamp(Size, 120f, 640f);
+        double probeWidth = _surfaceBox.Width > 1f
+            ? _surfaceBox.Width
+            : maxDiameter + 2.0 * (LabelGap + 28.0 + WindRoseChartRenderer.Inset);
+        double preferredH = IsEmpty
+            ? 160.0
+            : _renderer.ComputePreferredHeight(
+                _lastTextEngine,
+                tokens,
+                _labels,
+                probeWidth,
+                maxDiameter,
+                LabelGap,
+                CompactLabelGap);
+        float surfaceHeight = IsEmpty
+            ? 160f
+            : (float)Math.Max(140.0, preferredH);
+
+        if (_surfaceBox.Width <= 1f)
+        {
+            _surfaceBox = new Rect(0f, 0f, (float)probeWidth, surfaceHeight);
+        }
+
+        RefreshLayout(_lastTextEngine, tokens, _surfaceBox);
+        SyncTooltip(tokens, jumpIfClosed: true);
+
+        _paintDelegate ??= PaintSurface;
+        _boxChangedDelegate ??= OnSurfaceBoxChanged;
+
+        var surface = new DrawingSurface(_paintDelegate)
         {
             Ref = _surfaceRef,
-            Width = size,
-            Height = size,
-            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", size, size),
-            Class = "block cursor-pointer",
-            OnPointerMove = e => UpdateHover(e, sectors, size, maxR),
-            OnPointerLeave = _ => _hoveredSector.Value = -1,
-            OnPointerDown = e => SelectAt(e, model, sectors, size, maxR),
+            Height = surfaceHeight,
+            ClipToBounds = false,
+            TabIndex = IsEmpty ? null : 0,
+            OnContentBoxChanged = _boxChangedDelegate,
+            Style = string.Format(CultureInfo.InvariantCulture, "width: 100%; height: {0:0.##}px;", surfaceHeight),
+            Class = "block w-full select-none outline-none cursor-pointer",
+            OnPointerMove = OnSurfacePointerMove,
+            OnPointerDown = OnSurfacePointerDown,
+            OnPointerUp = OnSurfacePointerUp,
+            OnPointerCancel = OnSurfacePointerCancel,
+            OnPointerLeave = OnSurfacePointerLeave,
+            OnFocus = OnSurfaceFocus,
+            OnBlur = OnSurfaceBlur,
+            OnKeyDown = OnSurfaceKeyDown,
         };
+        surface.Attributes["data-slot"] = "arc-wind-rose-stage";
+        surface.Attributes["role"] = "group";
+        surface.Attributes["aria-label"] = IsEmpty
+            ? $"{EffectiveTitle}. {EmptyLabel}."
+            : (Reading ?? $"{EffectiveTitle}. Arrow keys move between the directions, Home and End go to the first and last, Enter chooses, Escape clears.");
 
-        // Cardinal compass labels overlay
-        var compassLayer = new Div { Class = "pointer-events-none absolute inset-0 select-none" };
-        float cx = size * 0.5f;
-        float cy = size * 0.5f;
-        float labelR = maxR + 15f;
-        int compassStep = sectors >= 16 ? sectors / 8 : Math.Max(1, sectors / 4);
-        for (int s = 0; s < sectors; s += compassStep)
-        {
-            double rad = (s * 360.0 / sectors - 90.0) * Math.PI / 180.0;
-            float lx = cx + labelR * (float)Math.Cos(rad);
-            float ly = cy + labelR * (float)Math.Sin(rad);
-            bool isCardinal = s == 0 || (sectors % 4 == 0 && s % (sectors / 4) == 0);
-            compassLayer.Children.Add(new UIText(WindRoseModel.DirectionLabel(s, sectors))
-            {
-                Class = AdvChartParts.Cn(
-                    "absolute text-center leading-none",
-                    isCardinal ? "text-[11px] font-semibold text-foreground" : "text-[10px] text-muted"),
-                Style = string.Format(CultureInfo.InvariantCulture, "left: {0:0.##}px; top: {1:0.##}px; width: 28px;", lx - 14f, ly - 6f),
-            });
-        }
-
-        // Hover / selection tooltip
-        Node? tipContent = null;
-        if (focus >= 0 && !model.IsEmpty)
-        {
-            var sec = model.GetSector(focus);
-            string totalText = isPercent
-                ? $"{sec.Share * 100:0.#}%"
-                : sec.Total.ToString("0.#", CultureInfo.CurrentCulture);
-            var lines = new NodeList
-            {
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-4 text-xs mb-0.5",
-                    Children =
-                    [
-                        new UIText($"{sec.Label} ({sec.Direction:0.#}°)") { Class = "font-semibold text-foreground" },
-                        new UIText(totalText) { Class = "font-semibold tabular-nums text-accent" },
-                    ],
-                },
-            };
-            for (int b = bins.Length - 1; b >= 0; b--)
-            {
-                double val = model.Display[focus * bins.Length + b];
-                if (val <= 0) continue;
-                string vStr = isPercent ? $"{val:0.#}%" : val.ToString("0.#", CultureInfo.CurrentCulture);
-                lines.Add(new Div
-                {
-                    Class = "flex items-center justify-between gap-3 text-[11px]",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-1.5",
-                            Children =
-                            [
-                                new Div { Class = "size-2 rounded-[2px] shrink-0", Style = "background-color: " + AdvChartParts.CssColor(binColors[b]) + ";" },
-                                new UIText(bins[b].Label ?? "") { Class = "text-muted" },
-                            ],
-                        },
-                        new UIText(vStr) { Class = "font-medium tabular-nums text-foreground" },
-                    ],
-                });
-            }
-            tipContent = new Div { Class = "flex flex-col gap-0.5 min-w-[132px]", Children = lines };
-        }
-
-        var children = new NodeList(2);
+        var rootChildren = new NodeList(3);
         if (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Description))
         {
-            var header = new Div { Class = "flex items-baseline justify-between gap-4 mb-2" };
-            var tb = new Div { Class = "flex flex-col gap-0.5" };
-            if (!string.IsNullOrEmpty(Title)) tb.Children.Add(new UIText(Title) { Class = "text-sm font-semibold text-foreground" });
-            if (!string.IsNullOrEmpty(Description)) tb.Children.Add(new UIText(Description) { Class = "text-xs text-muted" });
-            header.Children.Add(tb);
-            if (model.Calm > 0)
+            var header = new Div { Class = "flex flex-col gap-0.5" };
+            if (!string.IsNullOrEmpty(Title))
             {
-                string calmStr = isPercent ? $"Calm {model.CalmDisplay:0.#}%" : $"Calm {model.Calm:0.#}";
-                header.Children.Add(new UIText(calmStr) { Class = "text-xs text-muted tabular-nums" });
+                header.Children.Add(new UIText(Title) { Class = "text-sm font-semibold text-foreground" });
             }
-            children.Add(header);
+            if (!string.IsNullOrEmpty(Description))
+            {
+                header.Children.Add(new UIText(Description) { Class = "text-xs text-secondary" });
+            }
+            rootChildren.Add(header);
         }
 
-        var bodyRow = new Div { Class = "flex flex-wrap items-center gap-5" };
-        bodyRow.Children.Add(new Div
-        {
-            Class = "relative",
-            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", size, size),
-            Children =
-            [
-                surface,
-                compassLayer,
-                new ArcChartTooltip
-                {
-                    Open = tipContent is not null,
-                    TargetX = size * 0.5,
-                    TargetY = 6.0,
-                    CenterX = true,
-                    CenterY = false,
-                    Content = tipContent,
-                },
-            ],
-        });
+        rootChildren.Add(surface);
 
-        if (ShowLegend && bins.Length > 0)
+        if (EffectiveShowLegend && !IsEmpty && _resolvedBins.Length > 0)
         {
-            var legend = new Div { Class = "flex flex-col gap-1.5 min-w-[140px]" };
-            legend.Children.Add(new UIText($"Wind speed ({Unit})") { Class = "text-[11px] font-semibold uppercase tracking-wide text-muted mb-0.5" });
-            for (int b = 0; b < bins.Length; b++)
-            {
-                int captured = b;
-                bool isHidden = hiddenBins.Contains(b);
-                var pill = new UIButton
-                {
-                    Class = AdvChartParts.Cn(
-                        "flex items-center justify-between gap-3 rounded-control border px-2.5 py-1 text-xs transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        isHidden
-                            ? "border-border-subtle bg-transparent text-muted opacity-50"
-                            : "border-border bg-surface-muted/60 text-foreground hover:bg-surface-muted"),
-                    OnClick = _ => ToggleBin(captured),
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-2",
-                            Children =
-                            [
-                                new Div { Class = "size-2.5 rounded-[2px] shrink-0", Style = "background-color: " + AdvChartParts.CssColor(binColors[b]) + ";" },
-                                new UIText(bins[b].Label ?? "") { Class = "font-medium tabular-nums" },
-                            ],
-                        },
-                        new UIText(isPercent && model.Total > 0 ? $"{model.BinTotals[b] / model.Total * 100:0.#}%" : model.BinTotals[b].ToString("0.#", CultureInfo.CurrentCulture))
-                        {
-                            Class = "text-secondary tabular-nums",
-                        },
-                    ],
-                };
-                pill.Attributes["type"] = "button";
-                pill.Attributes["aria-pressed"] = isHidden ? "false" : "true";
-                legend.Children.Add(pill);
-            }
-            bodyRow.Children.Add(legend);
+            rootChildren.Add(BuildLegend(hidden));
         }
 
-        children.Add(bodyRow);
+        var rootDiv = new Div { Children = rootChildren };
+        rootDiv.Attributes["data-empty"] = IsEmpty ? "true" : "false";
+        rootDiv.Attributes["data-sectors"] = _model.SectorCount.ToString(CultureInfo.InvariantCulture);
+        rootDiv.Attributes["data-axis"] = RadialAxis == WindRoseRadialAxis.Count ? "count" : "percent";
 
-        return AdvChartParts.Style(
-            new Div { Children = children },
-            "arc-wind-rose-chart",
-            "inline-flex flex-col rounded-panel border border-border bg-surface p-4 shadow-resting",
-            Class,
-            Rest);
+        string defaultClasses = Frameless
+            ? "flex w-full flex-col gap-3 text-foreground"
+            : "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground";
+
+        return AdvChartParts.Style(rootDiv, "arc-wind-rose-chart", defaultClasses, Class, Rest);
+    }
+
+    private Node BuildLegend(HashSet<int> hidden)
+    {
+        var items = new NodeList(_resolvedBins.Length);
+        double unfilteredTotal = _model.Calm;
+        for (int k = 0; k < _model.UnfilteredBinTotals.Length; k++)
+        {
+            unfilteredTotal += _model.UnfilteredBinTotals[k];
+        }
+
+        for (int k = 0; k < _resolvedBins.Length; k++)
+        {
+            int binIndex = k;
+            bool isHidden = hidden.Contains(binIndex);
+            string binLabel = _resolvedBins[k].Label ?? string.Empty;
+            Color swatch = k < _binColors.Length ? _binColors[k] : ArcThemeManager.Tokens.Series1;
+            double share = unfilteredTotal > 0 && k < _model.UnfilteredBinTotals.Length
+                ? _model.UnfilteredBinTotals[k] / unfilteredTotal
+                : 0.0;
+
+            var btn = new UIButton
+            {
+                Key = "bin-" + binIndex.ToString(CultureInfo.InvariantCulture),
+                Class = AdvChartParts.Cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-1.5 text-xs transition-colors cursor-pointer outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    isHidden ? "text-muted opacity-45 line-through" : "text-secondary hover:text-foreground"),
+                OnPointerEnter = _ => SetLegendHover(binIndex, entered: true),
+                OnPointerLeave = _ => SetLegendHover(binIndex, entered: false),
+                OnFocus = _ => SetLegendFocus(binIndex, focused: true),
+                OnBlur = _ => SetLegendFocus(binIndex, focused: false),
+                OnClick = _ => ToggleBin(binIndex),
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "size-2.5 rounded-[3px] shrink-0 pointer-events-none",
+                        Style = "background-color: " + AdvChartParts.CssColor(swatch) + ";",
+                    },
+                    new UIText(binLabel) { Class = "whitespace-nowrap tabular-nums" },
+                ],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["data-slot"] = "arc-wind-rose-legend-item";
+            btn.Attributes["data-bin"] = binIndex.ToString(CultureInfo.InvariantCulture);
+            btn.Attributes["aria-pressed"] = isHidden ? "false" : "true";
+            btn.Attributes["aria-label"] = $"{binLabel}, {WindRoseChartRenderer.Percent(share, 1)} of observations";
+            items.Add(btn);
+        }
+
+        var row = new Div
+        {
+            Class = "flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5",
+            Style = string.Format(CultureInfo.InvariantCulture, "margin-top: {0:0.##}px;", Math.Max(0.0, LegendGap - 12.0)),
+            Children = items,
+        };
+        row.Attributes["data-slot"] = "arc-wind-rose-legend";
+        return row;
     }
 
     private void ToggleBin(int binIndex)
     {
         var next = new HashSet<int>(_hiddenBins.Peek());
-        if (!next.Add(binIndex)) next.Remove(binIndex);
+        if (!next.Add(binIndex))
+        {
+            next.Remove(binIndex);
+        }
         _hiddenBins.Value = next;
     }
 
-    private int HitSector(PointerEvent e, int sectors, float size, float maxR)
-    {
-        if (_surfaceRef.Current is not { } el) return -1;
-        var rect = el.BoundingRect;
-        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
-        float dx = (e.Position.X - rect.Left) - size * 0.5f;
-        float dy = (e.Position.Y - rect.Top) - size * 0.5f;
-        float dist = MathF.Sqrt(dx * dx + dy * dy);
-        if (dist > maxR + 12f || dist < 4f) return -1;
-        double deg = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 90.0 + 360.0) % 360.0;
-        return WindRoseBinning.SectorOf(deg, sectors);
-    }
+    // ---- data normalization, colors & spring retargeting -------------------------------------------------------
 
-    private void UpdateHover(PointerEvent e, int sectors, float size, float maxR)
+    private void SyncDataIfNeeded(ArcDesignTokens tokens, HashSet<int> hidden)
     {
-        _hoveredSector.Value = HitSector(e, sectors, size, maxR);
-    }
-
-    private void SelectAt(PointerEvent e, WindRoseModel model, int sectors, float size, float maxR)
-    {
-        int s = HitSector(e, sectors, size, maxR);
-        if (s < 0)
+        int fp = ComputeDataFingerprint(hidden);
+        bool themeChanged = _lastThemeDark != tokens.IsDark;
+        if (_hasInitialData && fp == _lastDataFingerprint)
         {
-            _selectedSector.Value = -1;
-            OnSectorSelected?.Invoke(null);
+            if (themeChanged)
+            {
+                _lastThemeDark = tokens.IsDark;
+                _binColors = WindRoseChartRenderer.BuildBinColors(tokens, _resolvedBins);
+                _tooltipStale = true;
+            }
             return;
         }
-        bool same = _selectedSector.Peek() == s;
-        _selectedSector.Value = same ? -1 : s;
-        OnSectorSelected?.Invoke(same ? null : model.GetSector(s));
+
+        bool hadInitial = _hasInitialData;
+        _hasInitialData = true;
+        _lastDataFingerprint = fp;
+        _lastThemeDark = tokens.IsDark;
+        _rebuildCount++;
+
+        int count = Math.Clamp(SectorCount, 4, 72);
+        _resolvedBins = ResolveBins(Bins, Rows, Unit);
+        int binCount = _resolvedBins.Length;
+        _labels = WindRoseModel.ResolveLabels(count, DirectionLabels);
+        _binColors = WindRoseChartRenderer.BuildBinColors(tokens, _resolvedBins);
+
+        var previous = _model;
+        _model = WindRoseModel.Build(
+            Rows,
+            Records,
+            DirectionLabels,
+            count,
+            binCount,
+            Calm,
+            RadialAxis == WindRoseRadialAxis.Percent,
+            hidden,
+            RadialMaximum,
+            RadialStep);
+
+        _sectors = new WindRoseSector[count];
+        for (int s = 0; s < count; s++)
+        {
+            _sectors[s] = _model.GetSector(s, _labels);
+        }
+
+        RebuildRingLabels();
+        RetargetSprings(previous, hadInitial);
+
+        if (_selectedSector >= count) _selectedSector = -1;
+        if (_activeSector >= count) SetActiveInternal(-1, -1, notify: false);
+        if (_highlightBin >= binCount)
+        {
+            _highlightBin = -1;
+            _legendHoverBin = -1;
+            _legendFocusBin = -1;
+            _binDim.Jump(0.0);
+        }
+
+        _layoutDirty = true;
+        _tooltipStale = true;
+    }
+
+    private void RebuildRingLabels()
+    {
+        _ringValues = _model.RingsOf(_model.Maximum);
+        _ringTexts = new string[_ringValues.Length];
+        int digits = WindRoseModel.Digits(_model.Step);
+        string fmt = digits > 0 ? "#,0." + new string('#', digits) : "#,0";
+        for (int i = 0; i < _ringValues.Length; i++)
+        {
+            double val = _ringValues[i];
+            _ringTexts[i] = ValueFormatter is { } vf
+                ? vf(val)
+                : val.ToString(fmt, s_enUs) + (_model.IsPercent ? "%" : string.Empty);
+        }
+    }
+
+    private void RetargetSprings(WindRoseModel previous, bool hadInitial)
+    {
+        int count = _model.SectorCount;
+        int bins = _model.BinCount;
+        int length = count * bins;
+
+        if (_springs.Length != length || previous.SectorCount != count || previous.BinCount != bins)
+        {
+            int oldCount = previous.SectorCount;
+            int oldBins = previous.BinCount;
+            bool valid = hadInitial && _springs.Length == oldCount * oldBins && oldBins > 0;
+            _springs.Reshape(length, (oldValues, oldVelocities, values, velocities) =>
+            {
+                if (!valid || oldValues.Length == 0) return;
+                for (int s = 0; s < count; s++)
+                {
+                    int from = oldCount == count ? s : WindRoseBinning.SectorOf(s * 360.0 / count, oldCount);
+                    for (int b = 0; b < bins; b++)
+                    {
+                        bool keep = b < oldBins;
+                        int source = from * oldBins + (keep ? b : oldBins - 1);
+                        values[s * bins + b] = oldValues[source];
+                        velocities[s * bins + b] = keep ? oldVelocities[source] : 0.0;
+                    }
+                }
+            });
+            _renderer.EnsureSegmentCapacity(length);
+        }
+
+        if (hadInitial && IsFullMotion)
+        {
+            _springs.AnimateTo(_model.Top, WindRoseMotionSpecs.MorphSpring, animate: true);
+            _maximum.AnimateTo(_model.Maximum);
+            EnsureLoop();
+        }
+        else if (!hadInitial && AnimateOnMount)
+        {
+            // Initial pre-mount build: populate targets at resting values until OnMount decides whether to bloom
+            _springs.Jump(_model.Top);
+            _maximum.Jump(_model.Maximum);
+        }
+        else
+        {
+            _springs.Jump(_model.Top);
+            _maximum.Jump(_model.Maximum);
+        }
+    }
+
+    private int ComputeDataFingerprint(HashSet<int> hidden)
+    {
+        var hc = new HashCode();
+        hc.Add(SectorCount);
+        hc.Add(BitConverter.DoubleToInt64Bits(double.IsNaN(Calm) ? 0.0 : Calm));
+        hc.Add((int)RadialAxis);
+        hc.Add(double.IsNaN(RadialMaximum) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(RadialMaximum));
+        hc.Add(double.IsNaN(RadialStep) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(RadialStep));
+        hc.Add(Unit);
+        hc.Add(StartAngle);
+        hc.Add((int)SweepDirection);
+
+        if (hidden.Count > 0)
+        {
+            int mask = 0;
+            foreach (int h in hidden) mask ^= (h + 1) * 397;
+            hc.Add(hidden.Count);
+            hc.Add(mask);
+        }
+
+        if (DirectionLabels is { Count: > 0 } dLabels)
+        {
+            hc.Add(dLabels.Count);
+            for (int i = 0; i < dLabels.Count; i++) hc.Add(dLabels[i]);
+        }
+
+        if (Bins is { Count: > 0 } bins)
+        {
+            hc.Add(bins.Count);
+            for (int i = 0; i < bins.Count; i++)
+            {
+                var b = bins[i];
+                hc.Add(BitConverter.DoubleToInt64Bits(b.Minimum));
+                hc.Add(b.Label);
+                hc.Add(b.Color);
+            }
+        }
+
+        if (Rows is { Count: > 0 } rows)
+        {
+            hc.Add(rows.Count);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                if (r is null) continue;
+                hc.Add(r.DirectionText);
+                hc.Add(double.IsNaN(r.Direction) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(r.Direction));
+                if (r.Values is { Count: > 0 } vals)
+                {
+                    hc.Add(vals.Count);
+                    for (int k = 0; k < vals.Count; k++)
+                    {
+                        double v = vals[k];
+                        hc.Add(double.IsNaN(v) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(v));
+                    }
+                }
+            }
+        }
+
+        if (Records is { Count: > 0 } recs)
+        {
+            hc.Add(recs.Count);
+            for (int i = 0; i < recs.Count; i++)
+            {
+                var rec = recs[i];
+                if (rec is null) continue;
+                hc.Add(rec.Direction);
+                hc.Add(rec.Bin);
+                hc.Add(double.IsNaN(rec.Value) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(rec.Value));
+            }
+        }
+
+        return hc.ToHashCode();
     }
 
     private static WindRoseBin[] ResolveBins(IReadOnlyList<WindRoseBin>? explicitBins, IReadOnlyList<WindRoseRow>? rows, string unit)
     {
+        string suffix = string.IsNullOrWhiteSpace(unit) ? string.Empty : " " + unit.Trim();
         if (explicitBins is { Count: > 0 })
         {
             var resolved = new WindRoseBin[explicitBins.Count];
@@ -534,8 +865,8 @@ public sealed partial class WindRoseChart : Component
                 string label = !string.IsNullOrEmpty(b.Label)
                     ? b.Label
                     : (i + 1 < explicitBins.Count
-                        ? $"{b.Minimum:0.#}–{explicitBins[i + 1].Minimum:0.#} {unit}"
-                        : $"≥{b.Minimum:0.#} {unit}");
+                        ? $"{WindRoseChartRenderer.Grouped(b.Minimum)}–{WindRoseChartRenderer.Grouped(explicitBins[i + 1].Minimum)}{suffix}"
+                        : $"≥{WindRoseChartRenderer.Grouped(b.Minimum)}{suffix}");
                 resolved[i] = b with { Label = label };
             }
             return resolved;
@@ -546,7 +877,10 @@ public sealed partial class WindRoseChart : Component
         {
             for (int i = 0; i < rows.Count; i++)
             {
-                if (rows[i].Values is { Count: > 0 } vals && vals.Count > inferred) inferred = vals.Count;
+                if (rows[i]?.Values is { Count: > 0 } vals && vals.Count > inferred)
+                {
+                    inferred = vals.Count;
+                }
             }
         }
         var mins = WindRoseBinning.DefaultBinMinimums;
@@ -554,131 +888,631 @@ public sealed partial class WindRoseChart : Component
         var result = new WindRoseBin[count];
         for (int i = 0; i < count; i++)
         {
-            double lo = i < mins.Count ? mins[i] : mins[^1] + (i - mins.Count + 1) * 2;
+            double lo = i < mins.Count ? mins[i] : mins[^1] + (i - mins.Count + 1) * 2.0;
+            double hi = i + 1 < mins.Count ? mins[i + 1] : lo + 2.0;
             string label = i + 1 < count
-                ? $"{lo:0.#}–{(i + 1 < mins.Count ? mins[i + 1] : lo + 2):0.#} {unit}"
-                : $"≥{lo:0.#} {unit}";
+                ? $"{WindRoseChartRenderer.Grouped(lo)}–{WindRoseChartRenderer.Grouped(hi)}{suffix}"
+                : $"≥{WindRoseChartRenderer.Grouped(lo)}{suffix}";
             result[i] = new WindRoseBin(lo, label);
         }
         return result;
     }
 
-    private static Color[] BuildBinColors(ArcDesignTokens tokens, WindRoseBin[] bins)
+    // ---- formatting, layout & painting -------------------------------------------------------------------------
+
+    internal string Format(double value)
     {
-        var colors = new Color[bins.Length];
-        for (int i = 0; i < bins.Length; i++)
-        {
-            if (bins[i].Color is { } explicitColor)
-            {
-                colors[i] = explicitColor;
-                continue;
-            }
-            double t = bins.Length <= 1 ? 0.8 : (double)i / (bins.Length - 1);
-            // Perceptual ramp from calm cool Series1 -> Series2 -> Series3 -> strong Series4
-            colors[i] = t < 0.34
-                ? ArcColor.LerpOklab(ArcColor.LerpOklab(tokens.SurfaceMuted, tokens.Series1, 0.45), tokens.Series1, t / 0.34)
-                : t < 0.67
-                    ? ArcColor.LerpOklab(tokens.Series1, tokens.Series2, (t - 0.34) / 0.33)
-                    : ArcColor.LerpOklab(tokens.Series3, tokens.Series4, (t - 0.67) / 0.33);
-        }
-        return colors;
+        if (ValueFormatter is { } vf) return vf(value);
+        return _model.IsPercent ? value.ToString("0.0", s_enUs) + "%" : WindRoseChartRenderer.Grouped(value);
     }
 
-    private static void DrawWindRose(
-        DrawingContext dc,
-        Rect bounds,
-        WindRoseModel model,
-        Color[] binColors,
-        ArcDesignTokens tokens,
-        float maxR,
-        float calmR,
-        int focusSector)
+    private void RefreshLayout(TextEngine? textEngine, ArcDesignTokens tokens, Rect box)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
-
-        float cx = bounds.Left + bounds.Width * 0.5f;
-        float cy = bounds.Top + bounds.Height * 0.5f;
-        var center = new Point(cx, cy);
-        float spanR = MathF.Max(1f, maxR - calmR);
-
-        // Concentric radial guide rings
-        var ringStroke = new Stroke(1f);
-        int ringCount = Math.Clamp((int)Math.Round(model.Maximum / Math.Max(1e-9, model.Step)), 1, 8);
-        for (int r = 1; r <= ringCount; r++)
+        if (IsEmpty || box.Width <= 1f || box.Height <= 1f)
         {
-            float rad = calmR + spanR * ((float)r / ringCount);
-            var pb = new PathBuilder();
-            pb.AddCircle(center, rad);
-            dc.StrokePath(pb.ToPath(), tokens.BorderSubtle, ringStroke);
+            return;
         }
-
-        // Direction spokes
-        int spokeStep = Math.Max(1, model.SectorCount / 8);
-        for (int s = 0; s < model.SectorCount; s += spokeStep)
-        {
-            double rad = (s * 360.0 / model.SectorCount - 90.0) * Math.PI / 180.0;
-            var outer = new Point(cx + maxR * (float)Math.Cos(rad), cy + maxR * (float)Math.Sin(rad));
-            var inner = new Point(cx + calmR * (float)Math.Cos(rad), cy + calmR * (float)Math.Sin(rad));
-            dc.DrawLine(inner, outer, tokens.BorderSubtle, ringStroke);
-        }
-
-        if (model.IsEmpty) return;
-
-        // Stacked petals per sector
-        double sectorRad = Math.PI * 2.0 / model.SectorCount;
-        double petalHalf = sectorRad * 0.42;
-
-        for (int s = 0; s < model.SectorCount; s++)
-        {
-            double mid = s * sectorRad - Math.PI * 0.5;
-            double a0 = mid - petalHalf;
-            double a1 = mid + petalHalf;
-            bool isFocused = focusSector == s;
-            bool dimmed = focusSector >= 0 && !isFocused;
-
-            double prevVal = 0;
-            for (int b = 0; b < model.BinCount; b++)
-            {
-                double topVal = model.Top[s * model.BinCount + b];
-                if (topVal - prevVal <= 1e-9) { prevVal = topVal; continue; }
-
-                float r0 = calmR + spanR * (float)Math.Clamp(prevVal / model.Maximum, 0.0, 1.0);
-                float r1 = calmR + spanR * (float)Math.Clamp(topVal / model.Maximum, 0.0, 1.0);
-                prevVal = topVal;
-
-                Color fill = dimmed ? AdvChartParts.WithAlpha(binColors[b], 0.25f) : binColors[b];
-                var wedge = BuildPetalBand(center, r0, r1, a0, a1);
-                dc.FillPath(wedge, fill);
-                dc.StrokePath(wedge, tokens.Surface, new Stroke(isFocused ? 1.25f : 0.75f));
-            }
-        }
-
-        // Center calm disc
-        dc.FillCircle(center, calmR, tokens.Surface);
-        var calmRing = new PathBuilder();
-        calmRing.AddCircle(center, calmR);
-        dc.StrokePath(calmRing.ToPath(), tokens.Border, ringStroke);
+        _layout = _renderer.ComputeLayout(
+            textEngine,
+            tokens,
+            _labels,
+            box.Width,
+            box.Height,
+            Math.Clamp(Size, 120f, 640f),
+            HoleRatio,
+            LabelGap,
+            CompactLabelGap,
+            StartAngle,
+            DirectionSign);
+        _layoutDirty = false;
+        _lastPaintedBox = box;
     }
 
-    private static VectorPath BuildPetalBand(Point center, float r0, float r1, double a0, double a1)
+    private void OnSurfaceBoxChanged(Rect box, float scale)
     {
-        const int segs = 8;
-        var pb = new PathBuilder();
-        for (int i = 0; i <= segs; i++)
+        if (box.Width <= 1f || box.Height <= 1f) return;
+        if (_surfaceBox != box)
         {
-            double a = a0 + (a1 - a0) * i / segs;
-            float x = center.X + r1 * (float)Math.Cos(a);
-            float y = center.Y + r1 * (float)Math.Sin(a);
-            if (i == 0) pb.MoveTo(x, y); else pb.LineTo(x, y);
+            _surfaceBox = box;
+            _layoutDirty = true;
+            var tokens = ArcThemeManager.Tokens;
+            RefreshLayout(_lastTextEngine, tokens, box);
+            SyncTooltip(tokens, jumpIfClosed: true);
+            InvalidateSurfacePaint();
         }
-        for (int i = segs; i >= 0; i--)
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        var tokens = ArcThemeManager.Tokens;
+        var box = ctx.ContentBox;
+
+        if (_lastThemeDark != tokens.IsDark)
         {
-            double a = a0 + (a1 - a0) * i / segs;
-            float x = center.X + r0 * (float)Math.Cos(a);
-            float y = center.Y + r0 * (float)Math.Sin(a);
-            pb.LineTo(x, y);
+            _lastThemeDark = tokens.IsDark;
+            _binColors = WindRoseChartRenderer.BuildBinColors(tokens, _resolvedBins);
+            _tooltipStale = true;
         }
-        pb.Close();
-        return pb.ToPath();
+
+        if (!ReferenceEquals(_lastTextEngine, ctx.TextEngine))
+        {
+            _lastTextEngine = ctx.TextEngine;
+            _layoutDirty = true;
+            _tooltipStale = true;
+        }
+
+        if (box.Width > 1f && box.Height > 1f && (_layoutDirty || _lastPaintedBox != box))
+        {
+            _surfaceBox = box;
+            RefreshLayout(ctx.TextEngine, tokens, box);
+            SyncTooltip(tokens, jumpIfClosed: true);
+        }
+
+        var state = new WindRoseChartRenderer.PaintState
+        {
+            Tokens = tokens,
+            Model = _model,
+            IsEmpty = IsEmpty,
+            EmptyLabel = EmptyLabel,
+            Layout = _layout,
+            Labels = _labels,
+            BinColors = _binColors,
+            RingValues = _ringValues,
+            RingTexts = _ringTexts,
+            CalmValueText = Format(_model.CalmDisplay),
+            StartAngle = StartAngle,
+            Direction = DirectionSign,
+            SectorFill = SectorFill,
+            SegmentGap = SegmentGap,
+            SegmentCorner = SegmentCorner,
+            SpringValues = _springs.ValuesMemory,
+            AnimatedMaximum = _maximum.Value,
+            RevealFade = _revealFade.Value,
+            Dim = _dim.Value,
+            BinDim = _binDim.Value,
+            ActiveSector = EffectiveActive,
+            ActiveBin = CurrentActiveBin,
+            SelectedSector = EffectiveSelected,
+            HighlightedBin = _highlightBin,
+            ShowFocusRing = _isFocused && _focusVisible && !IsEmpty,
+            TooltipRows = _tooltipRows,
+            TooltipOrigin = _tooltipPosition.Value,
+            TooltipSize = _tooltipSize,
+            TooltipPresence = _tooltipPresence.Value,
+        };
+
+        _renderer.Paint(ctx, in state);
+    }
+
+    private void InvalidateSurfacePaint()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidatePaint();
+        }
+    }
+
+    // ---- zero-DOM-rebuild UIClock animation loop ---------------------------------------------------------------
+
+    private void EnsureLoop()
+    {
+        if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        _loopTimer = clock.Schedule(WindRoseMotionSpecs.FrameInterval, OnMotionTick);
+    }
+
+    private void StopLoop()
+    {
+        _loopTimer?.Dispose();
+        _loopTimer = null;
+        _hasLastTickTime = false;
+    }
+
+    private void OnMotionTick()
+    {
+        _loopTimer = null;
+        if (!IsMounted) return;
+
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        if (motion == ArcMotionLevel.Off)
+        {
+            SnapMotionToTargets();
+            InvalidateSurfacePaint();
+            return;
+        }
+
+        double dt = WindRoseMotionSpecs.FrameInterval.TotalSeconds;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_hasLastTickTime)
+            {
+                double elapsed = (now - _lastTickTime).TotalSeconds;
+                if (elapsed > 1e-6) dt = elapsed;
+            }
+            _lastTickTime = now;
+            _hasLastTickTime = true;
+        }
+
+        double clampedDt = Math.Clamp(dt, 0.0, WindRoseMotionSpecs.MaxFrameDt);
+        bool moving = false;
+
+        if (motion == ArcMotionLevel.Reduced)
+        {
+            if (_springs.IsAnimating) _springs.SnapToTarget();
+            if (_maximum.IsAnimating) _maximum.Jump(_maximum.Target);
+            if (_dim.IsAnimating) _dim.Jump(_dim.Target);
+            if (_binDim.IsAnimating) _binDim.Jump(_binDim.Target);
+            if (_tooltipPosition.IsAnimating) _tooltipPosition.Jump(_tooltipPosition.Target);
+            if (_tooltipPresence.IsAnimating) _tooltipPresence.Jump(_tooltipPresence.Target);
+            moving |= _revealFade.Step(clampedDt);
+        }
+        else
+        {
+            moving |= _revealFade.Step(clampedDt);
+            moving |= _springs.Step(clampedDt);
+            moving |= _maximum.Step(WindRoseMotionSpecs.AxisSpring, clampedDt, posEps: 0.002, velEps: 0.01);
+            moving |= _dim.Step(clampedDt);
+            moving |= _binDim.Step(clampedDt);
+            moving |= _tooltipPosition.Step(WindRoseMotionSpecs.SnappySpring, clampedDt);
+            moving |= _tooltipPresence.Step(clampedDt);
+        }
+
+        InvalidateSurfacePaint();
+
+        if (moving && Root?.Clock is { } nextClock)
+        {
+            _loopTimer = nextClock.Schedule(WindRoseMotionSpecs.FrameInterval, OnMotionTick);
+        }
+        else
+        {
+            _hasLastTickTime = false;
+        }
+    }
+
+    private void SnapMotionToTargets()
+    {
+        _revealFade.Jump(_revealFade.Target);
+        _springs.SnapToTarget();
+        _maximum.Jump(_maximum.Target);
+        _dim.Jump(_dim.Target);
+        _binDim.Jump(_binDim.Target);
+        _tooltipPosition.Jump(_tooltipPosition.Target);
+        _tooltipPresence.Jump(_tooltipPresence.Target);
+    }
+
+    // ---- active sector reading, spotlighting, selection & 8-candidate tooltip ----------------------------------
+
+    private void SetActiveInternal(int sector, int bin, bool notify)
+    {
+        int clamped = !IsEmpty && sector >= 0 && sector < _sectors.Length ? sector : -1;
+        int clampedBin = clamped >= 0 && bin >= 0 && bin < _model.BinCount ? bin : -1;
+        if (_activeSector == clamped && _activeBin == clampedBin)
+        {
+            return;
+        }
+        _activeSector = clamped;
+        _activeBin = clampedBin;
+
+        FadeTween(ref _dim, clamped >= 0 ? 1.0 : 0.0);
+        SyncTooltip(ArcThemeManager.Tokens, jumpIfClosed: false);
+        InvalidateSurfacePaint();
+
+        if (notify)
+        {
+            OnActiveIndexChanged?.Invoke(clamped, clampedBin, clamped >= 0 ? _sectors[clamped] : null);
+        }
+    }
+
+    private void SetSelectedInternal(int sector, bool notify)
+    {
+        int clamped = !IsEmpty && sector >= 0 && sector < _sectors.Length ? sector : -1;
+        if (_selectedSector == clamped) return;
+        int oldIndex = _selectedSector;
+        var oldItem = oldIndex >= 0 && oldIndex < _sectors.Length ? _sectors[oldIndex] : null;
+        _selectedSector = clamped;
+        var newItem = clamped >= 0 && clamped < _sectors.Length ? _sectors[clamped] : null;
+
+        InvalidateSurfacePaint();
+
+        if (notify)
+        {
+            OnSelectionChanged?.Invoke(new WindRoseSelectionChangedEventArgs(oldIndex, clamped, oldItem, newItem));
+            OnSectorSelected?.Invoke(newItem);
+        }
+    }
+
+    private void InvokeSector(int sector, int bin)
+    {
+        if (sector < 0 || sector >= _sectors.Length) return;
+        OnItemInvoked?.Invoke(new WindRoseItemInvokedEventArgs(sector, _sectors[sector], bin));
+        if (EffectiveSelectionEnabled)
+        {
+            SetSelectedInternal(sector, notify: true);
+        }
+    }
+
+    private void SetLegendHover(int binIndex, bool entered)
+    {
+        if (entered)
+        {
+            _legendHoverBin = binIndex;
+        }
+        else if (_legendHoverBin == binIndex)
+        {
+            _legendHoverBin = -1;
+        }
+        UpdateHighlightedBin();
+    }
+
+    private void SetLegendFocus(int binIndex, bool focused)
+    {
+        if (focused)
+        {
+            _legendFocusBin = binIndex;
+        }
+        else if (_legendFocusBin == binIndex)
+        {
+            _legendFocusBin = -1;
+        }
+        UpdateHighlightedBin();
+    }
+
+    private void UpdateHighlightedBin()
+    {
+        int next = _legendHoverBin >= 0 ? _legendHoverBin : _legendFocusBin;
+        if (next >= _model.BinCount) next = -1;
+        if (_highlightBin == next && Math.Abs(_binDim.Target - (next >= 0 ? 1.0 : 0.0)) < 1e-6)
+        {
+            return;
+        }
+        _highlightBin = next;
+        FadeTween(ref _binDim, next >= 0 ? 1.0 : 0.0);
+        InvalidateSurfacePaint();
+    }
+
+    private void FadeTween(ref WindRoseEaseTween tween, double target)
+    {
+        if (IsFullMotion)
+        {
+            tween.AnimateTo(target, WindRoseMotionSpecs.FastTweenSeconds);
+            EnsureLoop();
+        }
+        else
+        {
+            tween.Jump(target);
+        }
+    }
+
+    private void SyncTooltip(ArcDesignTokens tokens, bool jumpIfClosed)
+    {
+        int index = EffectiveActive;
+        if (index < 0 || _surfaceBox.Width <= 1f || _layout.Radius <= 0)
+        {
+            if (_tooltipOpen)
+            {
+                _tooltipOpen = false;
+                FadeTween(ref _tooltipPresence, 0.0);
+            }
+            if (index < 0)
+            {
+                _tooltipLines.Clear();
+            }
+            _tooltipRect = default;
+            return;
+        }
+
+        if (_tooltipStale || _tooltipSector != index || _tooltipBin != _activeBin)
+        {
+            _tooltipStale = false;
+            _tooltipSector = index;
+            _tooltipBin = _activeBin;
+            BuildTooltipRows(tokens, index);
+        }
+
+        var origin = PlaceTooltip(index, _surfaceBox);
+        _tooltipRect = new Rect(origin.X, origin.Y, _tooltipSize.Width, _tooltipSize.Height);
+
+        bool wasClosed = !_tooltipOpen && _tooltipPresence.Value <= 0.001;
+        if (wasClosed || jumpIfClosed || !IsFullMotion)
+        {
+            _tooltipPosition.Jump(origin);
+        }
+        else if (_tooltipPosition.Target != origin)
+        {
+            _tooltipPosition.AnimateTo(origin);
+            EnsureLoop();
+        }
+
+        if (!_tooltipOpen)
+        {
+            _tooltipOpen = true;
+            FadeTween(ref _tooltipPresence, 1.0);
+        }
+    }
+
+    private void BuildTooltipRows(ArcDesignTokens tokens, int index)
+    {
+        int bins = _model.BinCount;
+        string label = _sectors[index].Label;
+        string total = Format(_model.SectorStacks[index]);
+        float sm = WindRoseChartRenderer.EffectiveTypeSM(tokens);
+        float xs = WindRoseChartRenderer.EffectiveTypeXS(tokens);
+
+        _tooltipRows.Clear();
+        _tooltipLines.Clear();
+
+        _tooltipRows.Add(new WindRoseTooltipRow
+        {
+            LeftText = label,
+            LeftSize = sm,
+            LeftWeight = FontWeight.Medium,
+            LeftColor = tokens.Foreground,
+            RightText = total,
+            RightSize = sm,
+            RightWeight = FontWeight.Medium,
+            RightColor = tokens.Foreground,
+            RightTabular = true,
+            MinHeight = sm * 1.5,
+        });
+        _tooltipLines.Add($"{label} {total}");
+
+        for (int k = 0; k < bins; k++)
+        {
+            int at = index * bins + k;
+            if (_model.Raw[at] <= 0) continue;
+            bool lit = k == _activeBin;
+            string value = Format(_model.Display[at]);
+            string binLabel = _resolvedBins[k].Label ?? string.Empty;
+            _tooltipRows.Add(new WindRoseTooltipRow
+            {
+                Swatch = k < _binColors.Length ? _binColors[k] : tokens.Series1,
+                MarginTop = 2.0,
+                MinHeight = xs * 1.5,
+                LeftText = binLabel,
+                LeftSize = xs,
+                LeftWeight = lit ? FontWeight.Medium : FontWeight.Normal,
+                LeftColor = lit ? tokens.Foreground : tokens.TextSecondary,
+                RightText = value,
+                RightSize = xs,
+                RightWeight = lit ? FontWeight.Medium : FontWeight.Normal,
+                RightColor = tokens.Foreground,
+                RightTabular = true,
+            });
+            _tooltipLines.Add($"{binLabel} {value}");
+        }
+
+        _tooltipSize = _renderer.MeasureTooltip(_lastTextEngine, _tooltipRows, _surfaceBox.Width);
+    }
+
+    /// <summary>
+    /// Exact 1:1 port of TKCode.Arc's 8-candidate non-occluding tooltip placement:
+    /// prefers the outward side the petal points to, samples 27 points across the petal's centerline and flanks
+    /// plus its direction label box, and picks the candidate clamped inside the surface with the lowest overlap.
+    /// </summary>
+    private Point PlaceTooltip(int index, Rect box)
+    {
+        var size = _tooltipSize;
+        var (ux, uy) = WindRoseChartRenderer.Ray(index, _model.SectorCount, StartAngle, DirectionSign);
+        double hole = _layout.HoleRadius;
+        double reach = Math.Max(
+            RadiusOf(_model.SectorStacks[index], _model.Maximum),
+            hole + (_layout.Radius - hole) * 0.3);
+        double anchorX = _layout.Center.X + ux * reach;
+        double anchorY = _layout.Center.Y + uy * reach;
+        double gap = TooltipGap;
+        int h = ux >= -0.05 ? 1 : -1;
+        int v = uy >= 0.0 ? 1 : -1;
+        double X(int side) => side > 0 ? anchorX + gap : anchorX - gap - size.Width;
+        double Y(int side) => side > 0 ? anchorY + gap : anchorY - gap - size.Height;
+        double midX = anchorX - size.Width * 0.5;
+        double midY = anchorY - size.Height * 0.5;
+
+        Span<Point> candidates =
+        [
+            new((float)X(h), (float)midY),
+            new((float)X(h), (float)Y(v)),
+            new((float)midX, (float)Y(v)),
+            new((float)X(h), (float)Y(-v)),
+            new((float)X(-h), (float)Y(v)),
+            new((float)X(-h), (float)midY),
+            new((float)midX, (float)Y(-v)),
+            new((float)X(-h), (float)Y(-v)),
+        ];
+
+        Point best = default;
+        int bestCover = int.MaxValue;
+        double turn = WindRoseChartRenderer.CenterTurn(index, _model.SectorCount, StartAngle, DirectionSign);
+        double spread = Math.Clamp(SectorFill, 0.05, 1.0) * 0.4 / Math.Max(1, _model.SectorCount);
+        float maxX = MathF.Max(box.Left, box.Right - size.Width);
+        float maxY = MathF.Max(box.Top, box.Bottom - size.Height);
+
+        for (int c = 0; c < candidates.Length; c++)
+        {
+            var place = new Point(
+                Math.Clamp(candidates[c].X, box.Left, maxX),
+                Math.Clamp(candidates[c].Y, box.Top, maxY));
+            var rect = new Rect(place.X, place.Y, size.Width, size.Height);
+            int cover = 0;
+            for (int side = -1; side <= 1; side++)
+            {
+                double angle = (turn + side * spread) * Math.PI * 2.0 - Math.PI * 0.5;
+                double cx = Math.Cos(angle);
+                double cy = Math.Sin(angle);
+                for (int i = 0; i <= 8; i++)
+                {
+                    double r = hole + (reach - hole) * i / 8.0;
+                    var pt = new Point((float)(_layout.Center.X + cx * r), (float)(_layout.Center.Y + cy * r));
+                    if (rect.Contains(pt)) cover++;
+                }
+            }
+            if (index < _layout.LabelBoxes.Length && RectIntersects(rect, _layout.LabelBoxes[index]))
+            {
+                cover += 2;
+            }
+            if (cover < bestCover)
+            {
+                best = place;
+                bestCover = cover;
+                if (cover == 0) break;
+            }
+        }
+        return best;
+    }
+
+    private static bool RectIntersects(Rect a, Rect b)
+        => a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
+
+    // ---- pointer & keyboard input handlers ---------------------------------------------------------------------
+
+    private Point ToSurfaceLocal(PointerEvent e)
+    {
+        if (_surfaceRef.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+            return new Point(e.Position.X - rect.Left, e.Position.Y - rect.Top);
+        }
+        return e.Position;
+    }
+
+    private void OnSurfacePointerMove(PointerEvent e)
+    {
+        if (IsEmpty) return;
+        var (sector, bin) = HitTest(ToSurfaceLocal(e));
+        SetActiveInternal(sector, bin, notify: true);
+    }
+
+    private void OnSurfacePointerDown(PointerEvent e)
+    {
+        if (IsEmpty) return;
+        _focusVisible = false;
+        var (sector, bin) = HitTest(ToSurfaceLocal(e));
+        _pressedSector = sector;
+        _pressedBin = bin;
+        SetActiveInternal(sector, bin, notify: true);
+    }
+
+    private void OnSurfacePointerUp(PointerEvent e)
+    {
+        int pressed = _pressedSector;
+        int pressedBin = _pressedBin;
+        _pressedSector = -1;
+        _pressedBin = -1;
+        if (pressed < 0 || IsEmpty) return;
+
+        var (sector, bin) = HitTest(ToSurfaceLocal(e));
+        if (sector == pressed)
+        {
+            e.PreventDefault();
+            InvokeSector(sector, bin == pressedBin ? bin : -1);
+        }
+    }
+
+    private void OnSurfacePointerCancel(PointerEvent e)
+    {
+        _pressedSector = -1;
+        _pressedBin = -1;
+    }
+
+    private void OnSurfacePointerLeave(PointerEvent e)
+    {
+        if (_pressedSector < 0)
+        {
+            SetActiveInternal(-1, -1, notify: true);
+        }
+    }
+
+    private void OnSurfaceFocus(FocusEvent e)
+    {
+        _isFocused = true;
+        _focusVisible = true;
+        if (!IsEmpty && EffectiveActive < 0)
+        {
+            SetActiveInternal(EffectiveSelected >= 0 ? EffectiveSelected : 0, -1, notify: true);
+        }
+        InvalidateSurfacePaint();
+    }
+
+    private void OnSurfaceBlur(FocusEvent e)
+    {
+        _isFocused = false;
+        _focusVisible = false;
+        SetActiveInternal(-1, -1, notify: true);
+        InvalidateSurfacePaint();
+    }
+
+    private void OnSurfaceKeyDown(KeyEvent e)
+    {
+        if (IsEmpty || _sectors.Length == 0) return;
+        int count = _sectors.Length;
+        int at = EffectiveActive;
+        int cw = DirectionSign;
+
+        switch (e.PhysicalKey)
+        {
+            case PhysicalKey.ArrowRight:
+            case PhysicalKey.ArrowDown:
+                _focusVisible = true;
+                SetActiveInternal(at < 0 ? 0 : (((at + cw) % count) + count) % count, -1, notify: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.ArrowLeft:
+            case PhysicalKey.ArrowUp:
+                _focusVisible = true;
+                SetActiveInternal(at < 0 ? 0 : (((at - cw) % count) + count) % count, -1, notify: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Home:
+                _focusVisible = true;
+                SetActiveInternal(0, -1, notify: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.End:
+                _focusVisible = true;
+                SetActiveInternal(count - 1, -1, notify: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Enter:
+            case PhysicalKey.Space:
+                if (at >= 0)
+                {
+                    InvokeSector(at, -1);
+                    e.PreventDefault();
+                }
+                break;
+            case PhysicalKey.Escape when at >= 0:
+                SetActiveInternal(-1, -1, notify: true);
+                e.PreventDefault();
+                break;
+            case PhysicalKey.Escape when EffectiveSelectionEnabled && EffectiveSelected >= 0:
+                SetSelectedInternal(-1, notify: true);
+                e.PreventDefault();
+                break;
+        }
     }
 }
