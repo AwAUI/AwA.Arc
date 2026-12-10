@@ -21,7 +21,7 @@ internal sealed partial class RichTextEditorSurface
 
         var local = ToLocal(e);
         EnsureLayout(_element?.TextEngine ?? _lastTextEngine, GetCurrentWidth());
-        _element?.Focus();
+        _element?.Focus(new FocusOptions { Origin = FocusOrigin.Pointer, PreventScroll = true });
         _isFocused = true;
         _preferredCaretX = null;
 

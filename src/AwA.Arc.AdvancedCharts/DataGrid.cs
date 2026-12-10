@@ -1370,6 +1370,7 @@ public sealed partial class DataGrid : Component
                         ? FormattableString.Invariant($"height: {rowH:0}px; transform: translateY({flipOffsetY:0.##}px);")
                         : FormattableString.Invariant($"height: {rowH:0}px;"));
 
+                bool isEditingRow = editingCell.HasValue && string.Equals(editingCell.Value.RowId, row.Id, StringComparison.Ordinal);
                 var rowEl = new Div
                 {
                     Key = row.Id,
@@ -1377,6 +1378,7 @@ public sealed partial class DataGrid : Component
                         virtualize
                             ? "group/row arc-grid-row absolute inset-x-0 top-0 flex items-stretch border-b border-border-subtle"
                             : "group/row arc-grid-row flex items-stretch border-b border-border-subtle last:border-b-0",
+                        isEditingRow ? (virtualize ? "z-40" : "relative z-40") : null,
                         isSel ? "bg-accent-subtle/35" : "hover:bg-surface-muted/35"),
                     Style = rowStyle,
                     OnClick = _ => OnRowClick?.Invoke(row),

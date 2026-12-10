@@ -98,6 +98,8 @@ public sealed partial class RichTextEditor : Component
     /// <summary>Exposes the underlying headless editing engine for programmatic inspection and commands.</summary>
     public RichTextEditorEngine Engine => _engine;
 
+    internal RichTextEditorSurface SurfaceForTesting => _surface;
+
     internal bool KeepSelectionVisible => _showLinkBar.Peek() || _showColorMenu.Peek() || _showBlockMenu.Peek();
     internal bool IsSlashMenuOpen => _showSlashMenu.Peek();
     internal bool IsBlockHandleMenuOpen => _blockHandleMenuBlock.Peek() >= 0;

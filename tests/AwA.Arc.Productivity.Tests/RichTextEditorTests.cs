@@ -217,6 +217,75 @@ public sealed class RichTextEditorTests
     }
 
     [Fact]
+    public void RichTextEditor_TableCellClick_DoesNotScrollAndMovesCaretBetweenRows()
+    {
+        using var host = new ProductivityHost(1000, 820);
+        var editor = new AwA.Arc.RichTextEditor.RichTextEditor
+        {
+            Markdown =
+                "# AwA.Arc v1.0 Release Notes\n\n" +
+                "Build native cross-platform rich documents with **bold**, *italic*, ~~strikethrough~~, `inline code`, and [AwAUI docs](https://awaui.com). Select any text to reveal the floating toolbar, or type `/` on an empty line.\n\n" +
+                "> All editing mutations are immutable, undoable, and serialize cleanly to Markdown or sanitized HTML.\n\n" +
+                "## Release Checklist\n\n" +
+                "- [x] Direct-drawing WYSIWYG canvas with multi-block selection & caret\n" +
+                "- [x] Interactive tables with direct cell editing & column resize\n" +
+                "- [x] Live Monarch syntax highlighting inside editable code blocks\n" +
+                "- [ ] Publish desktop & web live playground\n\n" +
+                "```csharp\npublic static decimal ComputeArr(int seats, decimal unitPrice)\n{\n    return seats * unitPrice * 12m;\n}\n```\n\n" +
+                "| Package | Capability | Runtime |\n" +
+                "| --- | --- | --- |\n" +
+                "| AwA.Arc.RichTextEditor | WYSIWYG Canvas & Converters | NativeAOT |\n" +
+                "| AwA.Arc.DataGrid | Virtualized Spreadsheet | NativeAOT |\n" +
+                "| AwA.Arc.Workflow | DAG Node Graph Canvas | NativeAOT |\n",
+            ShowToolbar = true,
+            ShowStatusBar = true,
+        };
+        host.Mount(new Div { Class = "w-[960px] p-4", Children = [editor] });
+
+        int tableIndex = Enumerable.Range(0, editor.Engine.Blocks.Length)
+            .First(i => editor.Engine.Blocks[i].Kind == RichTextBlockKind.Table);
+        var surfaceElement = host.FindBySlot("arc-rte-surface")!;
+        var surfaceBounds = surfaceElement.GetBoundingClientRect();
+        int inputMs = 0;
+        void SendPointer(RawPointerEventType type, Point point, PointerButtons changed, PointerButtons buttons)
+        {
+            inputMs += 16;
+            host.Root.Input.DispatchPointer(new RawPointerEvent(type, PointerType.Mouse, 1, point, changed, buttons, KeyModifiers.None, TimeSpan.FromMilliseconds(inputMs)));
+        }
+        void ClickPointWithInterleavedFrame(Point point)
+        {
+            SendPointer(RawPointerEventType.Move, point, PointerButtons.None, PointerButtons.None);
+            SendPointer(RawPointerEventType.Down, point, PointerButtons.Left, PointerButtons.Left);
+            host.Frame();
+            SendPointer(RawPointerEventType.Up, point, PointerButtons.Left, PointerButtons.None);
+            host.Frame();
+        }
+
+        Assert.True(editor.SurfaceForTesting.TryGetTableCellLocalRect(tableIndex, 1, 1, out var upperCell));
+        ClickPointWithInterleavedFrame(new Point(
+            surfaceBounds.X + upperCell.X + upperCell.Width * 0.5f,
+            surfaceBounds.Y + upperCell.Y + upperCell.Height * 0.5f));
+        Assert.Equal(1, editor.SurfaceForTesting.ActiveTableCell?.Row);
+        Assert.Equal(1, editor.SurfaceForTesting.ActiveTableCell?.Col);
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.KeyA, KeyModifiers.Control, false, 0, TimeSpan.FromMilliseconds(32), "a"));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.KeyA, KeyModifiers.Control, false, 0, TimeSpan.FromMilliseconds(48), "a"));
+        host.Frame();
+
+        var boundsAfterFirst = surfaceElement.GetBoundingClientRect();
+        Assert.True(MathF.Abs(boundsAfterFirst.Y - surfaceBounds.Y) < 0.01f, $"surface scrolled from Y={surfaceBounds.Y} to Y={boundsAfterFirst.Y}");
+        Assert.True(editor.SurfaceForTesting.TryGetTableCellLocalRect(tableIndex, 2, 2, out var lowerCell));
+        ClickPointWithInterleavedFrame(new Point(
+            boundsAfterFirst.X + lowerCell.X + lowerCell.Width * 0.5f,
+            boundsAfterFirst.Y + lowerCell.Y + lowerCell.Height * 0.5f));
+        Assert.Equal(2, editor.SurfaceForTesting.ActiveTableCell?.Row);
+        Assert.Equal(2, editor.SurfaceForTesting.ActiveTableCell?.Col);
+
+        host.Root.Input.DispatchTextInput("!");
+        host.Frame();
+        Assert.Equal("NativeAOT!", editor.Engine.Blocks[tableIndex].TableRows[2].Cells[2].PlainText);
+    }
+
+    [Fact]
     public void RichTextEditor_BlockGutterHandle_GlidesSmoothlyWithSpringAndZeroRebuilds()
     {
         using var host = new ProductivityHost(960, 720);

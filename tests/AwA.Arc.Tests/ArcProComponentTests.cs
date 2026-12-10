@@ -598,6 +598,25 @@ public sealed class ArcProComponentTests
         host.Click(undoBtn);
         Assert.DoesNotContain("99,910", host.FindAllBySlot("arc-datagrid-row")[0].TextContent, StringComparison.Ordinal);
 
+        var stageCell = host.FindAllBySlot("arc-datagrid-row")[0].Children
+            .Where(ch => ch.GetAttribute("data-slot") == "arc-datagrid-cell")
+            .ElementAt(1);
+        host.Click(stageCell);
+        stageCell = host.FindAllBySlot("arc-datagrid-row")[0].Children
+            .Where(ch => ch.GetAttribute("data-slot") == "arc-datagrid-cell")
+            .ElementAt(1);
+        host.Click(stageCell);
+        stageCell = host.FindAllBySlot("arc-datagrid-row")[0].Children
+            .Where(ch => ch.GetAttribute("data-slot") == "arc-datagrid-cell")
+            .ElementAt(1);
+        Assert.Contains(host.FindAll(e => e.Tag == "button" && stageCell.IsInclusiveAncestorOf(e)), b => b.TextContent == "Proposal");
+        var editingRow = host.FindAllBySlot("arc-datagrid-row")[0];
+        var editingRowStyle = editingRow.ComputedStyle;
+        Assert.NotNull(editingRowStyle);
+        Assert.False(editingRowStyle!.ZIndex.IsAuto);
+        Assert.True(editingRowStyle.ZIndex.Value >= 40);
+        host.KeyDown(null, "Escape");
+
         // Open per-column filter row and apply expression filter ">1950" on Seats (only 5 rows: 1960..2000)
         var filterToggle = host.FindBySlot("arc-datagrid-filter-toggle")!;
         host.Click(filterToggle);

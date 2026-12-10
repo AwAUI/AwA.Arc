@@ -1315,4 +1315,21 @@ internal sealed partial class RichTextEditorSurface
         rect = default;
         return false;
     }
+
+    internal bool TryGetTableCellLocalRect(int blockIndex, int row, int col, out Rect rect)
+    {
+        if (blockIndex >= 0 && blockIndex < _views.Count && _views[blockIndex].Table is { } tbl &&
+            row >= 0 && row < tbl.RowHeights.Length && col >= 0 && col < tbl.ColumnWidths.Length)
+        {
+            var v = _views[blockIndex];
+            rect = new Rect(
+                v.ContentX + tbl.ColumnOffsets[col],
+                v.Top + tbl.RowTops[row],
+                tbl.ColumnWidths[col],
+                tbl.RowHeights[row]);
+            return true;
+        }
+        rect = default;
+        return false;
+    }
 }
