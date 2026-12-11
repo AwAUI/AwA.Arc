@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -43,8 +44,13 @@ public sealed record TreeTableRow(
 public sealed partial class TreeTable : Component
 {
     private readonly TreeTableProjectionEngine _projection = new();
+    private readonly RowFlipAnimator _flipAnimator = new();
+    private readonly RowAccordionAnimator<TreeTableLine> _accordion = new();
+    private readonly Ref<Element> _rowsHostRef = new();
     private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
     private readonly State<int> _expandedVersion = new(0);
+    private readonly State<int> _exitCleanupVersion = new(0);
+    private string? _pendingExpandParent;
     private readonly State<HashSet<string>> _uncontrolledSelection = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<string?> _uncontrolledSortKey = new((string?)null);
     private readonly State<TreeTableSortDirection> _uncontrolledSortDir = new(TreeTableSortDirection.None);
@@ -58,6 +64,8 @@ public sealed partial class TreeTable : Component
     private TreeTablePalette? _lastPalette;
     private HashSet<string> _lastSelectedSet = new(StringComparer.Ordinal);
     private string? _lastActiveBranchId;
+    private string? _lastSortSignature;
+    private bool _hasSortSignature;
 
     /// <summary>Column schema rendered in the header and each row.</summary>
     public IReadOnlyList<TreeTableColumn> Columns { get; set; } = Array.Empty<TreeTableColumn>();
@@ -177,6 +185,11 @@ public sealed partial class TreeTable : Component
     /// <summary>Current focused row ID.</summary>
     public string? FocusedRowId => _focusedId.Peek();
 
+    /// <summary>True only during an active sort FLIP or expand/collapse accordion animation; always <c>false</c> when idle.</summary>
+    public bool HasActiveAnimationTimer => _flipAnimator.IsAnimating || _accordion.IsAnimating;
+
+    internal double GetRowFlipOffset(string rowId) => _flipAnimator.GetCurrentOffsetY(rowId);
+
     /// <summary>Current tri-state check status of <paramref name="rowId"/>.</summary>
     public TreeTableCheckState GetCheckState(string rowId)
         => _projection.GetRowCheckState(rowId, _lastSelectedSet);
@@ -186,6 +199,8 @@ public sealed partial class TreeTable : Component
     /// <summary>Expands all expandable rows in the tree.</summary>
     public void ExpandAll()
     {
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         var expandable = _projection.ExpandableIds;
         if (expandable.Count == 0) return;
 
@@ -208,6 +223,8 @@ public sealed partial class TreeTable : Component
     /// <summary>Collapses all rows in the tree.</summary>
     public void CollapseAll()
     {
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         if (ExpandedIds is not null)
         {
             ExpandedIdsChanged?.Invoke(Array.Empty<string>());
@@ -252,6 +269,8 @@ public sealed partial class TreeTable : Component
     /// <summary>Updates the active filter query (uncontrolled or invokes <see cref="FilterQueryChanged"/>).</summary>
     public void SetFilterQuery(string query)
     {
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         string normalized = query ?? "";
         if (FilterQuery is null)
         {
@@ -309,9 +328,14 @@ public sealed partial class TreeTable : Component
 
     protected override void OnUnmount()
     {
+        _flipAnimator.Dispose();
+        _accordion.Dispose();
+        _pendingExpandParent = null;
         _expandedOverrides.Peek().Clear();
         _uncontrolledSelection.Peek().Clear();
         _projection.InvalidateCache();
+        _hasSortSignature = false;
+        _lastSortSignature = null;
     }
 
     protected override Node Build()
@@ -329,6 +353,7 @@ public sealed partial class TreeTable : Component
         var roots = Rows ?? Array.Empty<TreeTableRow>();
         var overrides = _expandedOverrides.Value;
         int expandedVersion = _expandedVersion.Value;
+        _ = _exitCleanupVersion.Value;
         var selectedSet = ResolveSelection();
         string? activeSortKey = SortKey ?? _uncontrolledSortKey.Value;
         var activeSortDir = SortDirection ?? _uncontrolledSortDir.Value;
@@ -369,6 +394,39 @@ public sealed partial class TreeTable : Component
             Virtualized,
             VirtualizationThreshold);
         _lastWindow = window;
+
+        // Official Arc TreeTable layoutDependency: FLIP-glide rows on sort change (not expand/collapse)
+        string sortSignature = activeSortKey is not null && activeSortDir != TreeTableSortDirection.None
+            ? activeSortKey + ":" + activeSortDir
+            : "none";
+        if (_hasSortSignature && !string.Equals(sortSignature, _lastSortSignature, StringComparison.Ordinal) && motionLevel == ArcMotionLevel.Full)
+        {
+            _accordion.Cancel();
+            _pendingExpandParent = null;
+            _flipAnimator.CaptureBeforeReorder(_rowsHostRef.Current, fadeNewRows: window.IsVirtualized);
+        }
+        _lastSortSignature = sortSignature;
+        _hasSortSignature = true;
+
+        if (_pendingExpandParent is { } expandParent)
+        {
+            _pendingExpandParent = null;
+            if (!window.IsVirtualized && motionLevel == ArcMotionLevel.Full)
+            {
+                var revealed = CollectDescendantLineIds(lines, expandParent);
+                if (revealed.Count > 0)
+                {
+                    _accordion.BeginExpand(expandParent, revealed, palette.RowHeight, staggerSeconds: 0.018, maxStaggerIndex: 8, slideFromX: -4.0);
+                }
+            }
+        }
+        if (window.IsVirtualized && _accordion.ActiveCount > 0)
+        {
+            _accordion.Cancel();
+        }
+        _accordion.SyncLoop(Root, motionLevel, () => _exitCleanupVersion.Value = _exitCleanupVersion.Peek() + 1);
+
+        _flipAnimator.BeginBuild(isAbsolutePositioned: false);
 
         // 4. Optional ancestor-preserving search bar
         var tableChildren = new NodeList(3);
@@ -428,7 +486,9 @@ public sealed partial class TreeTable : Component
                 bool isFocused = string.Equals(focusedId, line.Row.Id, StringComparison.Ordinal);
                 bool isHovered = string.Equals(hoveredId, line.Row.Id, StringComparison.Ordinal);
 
-                bodyNodes.Add(TreeTableRowRenderer.BuildRow(
+                _flipAnimator.RegisterRow(line.Row.Id, i * palette.RowHeight);
+
+                var rowNode = TreeTableRowRenderer.BuildRow(
                     line: line,
                     columns: columns,
                     selectable: Selectable,
@@ -444,7 +504,36 @@ public sealed partial class TreeTable : Component
                     onToggleSelection: rowId => ToggleSelection(rowId, selectedSet),
                     onRowClick: clickedRow => HandleRowClick(clickedRow, selectedSet),
                     onRowHover: HandleRowHover,
-                    onRowKeyDown: (e, idx) => HandleRowKeyDown(e, idx, selectedSet)));
+                    onRowKeyDown: (e, idx) => HandleRowKeyDown(e, idx, selectedSet),
+                    rowRef: _flipAnimator.GetRowRef(line.Row.Id));
+                bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(line.Row.Id, rowNode));
+
+                if (!window.IsVirtualized && !line.Expanded && _accordion.TryGetExitingGroup(line.Row.Id, out var exitingLines))
+                {
+                    for (int ex = 0; ex < exitingLines.Count; ex++)
+                    {
+                        var exLine = exitingLines[ex].Row;
+                        var exNode = TreeTableRowRenderer.BuildRow(
+                            line: exLine,
+                            columns: columns,
+                            selectable: Selectable,
+                            checkState: TreeTableCheckState.Unchecked,
+                            isFocused: false,
+                            isHovered: false,
+                            striped: Striped,
+                            showGuides: ShowGuides,
+                            activeBranchId: null,
+                            palette: palette,
+                            motionLevel: motionLevel,
+                            onSetExpanded: SetExpanded,
+                            onToggleSelection: _ => { },
+                            onRowClick: _ => { },
+                            onRowHover: (_, _) => { },
+                            onRowKeyDown: (_, _) => { },
+                            isExiting: true);
+                        bodyNodes.Add(_accordion.WrapIfAnimating(exLine.Row.Id, exNode, isExiting: true));
+                    }
+                }
             }
 
             if (window.IsVirtualized && window.BottomSpacerHeight > 0.0)
@@ -460,9 +549,12 @@ public sealed partial class TreeTable : Component
             }
         }
 
+        _flipAnimator.EndBuild(Root, _rowsHostRef.Current, motionLevel);
+
         var rowsContainer = new Div
         {
-            Class = "flex flex-col w-full",
+            Ref = _rowsHostRef,
+            Class = "relative flex flex-col w-full",
             Children = bodyNodes,
         };
         rowsContainer.Attributes["data-slot"] = "arc-tree-table-body";
@@ -494,7 +586,14 @@ public sealed partial class TreeTable : Component
                         _scrollTop.Value = e.Offset.Y;
                     }
                 },
-                Children = [header, rowsContainer],
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex flex-col w-full min-w-[520px]",
+                        Children = [header, rowsContainer],
+                    },
+                ],
             };
             viewport.Attributes["data-slot"] = "arc-tree-table-viewport";
             viewport.Attributes["data-virtualized"] = "true";
@@ -503,8 +602,19 @@ public sealed partial class TreeTable : Component
         }
         else
         {
-            tableChildren.Add(header);
-            tableChildren.Add(rowsContainer);
+            var scroller = new Div
+            {
+                Class = "relative w-full overflow-x-auto overscroll-x-contain",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex flex-col w-full min-w-[520px]",
+                        Children = [header, rowsContainer],
+                    },
+                ],
+            };
+            tableChildren.Add(scroller);
         }
 
         var table = new Div
@@ -583,6 +693,23 @@ public sealed partial class TreeTable : Component
 
     private void SetExpanded(string id, bool expanded)
     {
+        if (!_lastWindow.IsVirtualized && (MotionLevelOverride ?? ArcThemeManager.MotionLevel) == ArcMotionLevel.Full && _lastPalette is { } pal)
+        {
+            if (expanded)
+            {
+                _pendingExpandParent = id;
+            }
+            else
+            {
+                _pendingExpandParent = null;
+                var collapsing = CollectDescendantLines(_projection.Lines, id);
+                if (collapsing.Count > 0)
+                {
+                    _accordion.BeginCollapse(id, collapsing, pal.RowHeight, slideToX: -3.0);
+                }
+            }
+        }
+
         if (ExpandedIds is not null)
         {
             var next = new List<string>(ExpandedIds.Count + 1);
@@ -879,5 +1006,67 @@ public sealed partial class TreeTable : Component
         {
             ExpandedIdsChanged.Invoke(_projection.CollectAllExpandedIds(null, DefaultExpandedIds, nextMap));
         }
+    }
+
+    private static TreeTableRow? FindRowById(IReadOnlyList<TreeTableRow>? rows, string id)
+    {
+        if (rows is null) return null;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            if (string.Equals(r.Id, id, StringComparison.Ordinal)) return r;
+            if (r.Children is { Count: > 0 })
+            {
+                var found = FindRowById(r.Children, id);
+                if (found is not null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static List<string> CollectDescendantLineIds(IReadOnlyList<TreeTableLine> lines, string parentId)
+    {
+        var list = new List<string>();
+        int start = -1;
+        int parentDepth = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (string.Equals(lines[i].Row.Id, parentId, StringComparison.Ordinal))
+            {
+                start = i + 1;
+                parentDepth = lines[i].Depth;
+                break;
+            }
+        }
+        if (start < 0) return list;
+        for (int i = start; i < lines.Count; i++)
+        {
+            if (lines[i].Depth <= parentDepth) break;
+            list.Add(lines[i].Row.Id);
+        }
+        return list;
+    }
+
+    private static List<(string Id, TreeTableLine Row)> CollectDescendantLines(IReadOnlyList<TreeTableLine> lines, string parentId)
+    {
+        var list = new List<(string, TreeTableLine)>();
+        int start = -1;
+        int parentDepth = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (string.Equals(lines[i].Row.Id, parentId, StringComparison.Ordinal))
+            {
+                start = i + 1;
+                parentDepth = lines[i].Depth;
+                break;
+            }
+        }
+        if (start < 0) return list;
+        for (int i = start; i < lines.Count; i++)
+        {
+            if (lines[i].Depth <= parentDepth) break;
+            list.Add((lines[i].Row.Id, lines[i]));
+        }
+        return list;
     }
 }

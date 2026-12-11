@@ -75,10 +75,11 @@ public sealed partial class UsageMeter : Component
             Class = "ml-auto flex items-center gap-2 text-xs tabular-nums",
             Children =
             [
-                new UIText(summary) { Class = "text-secondary" },
-                new UIText(string.Format(CultureInfo.InvariantCulture, "{0:0}%", percent))
+                new UIText(summary) { Class = "text-secondary transition-colors" },
+                new ArcRollingDigits
                 {
-                    Class = ArcParts.Cn("font-semibold", badgeClass),
+                    Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", percent),
+                    Class = ArcParts.Cn("font-semibold transition-colors", badgeClass),
                 },
             ],
         });

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI.UI;
@@ -16,10 +17,14 @@ public sealed partial class ArcChartTooltip : Component
     private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     private const double FadeDurationSec = 0.16; // ArcMotionPresets.Fast
 
-    private readonly State<int> _tick = new(0);
+    private readonly State<bool> _mounted = new(false);
+    private readonly Ref<Element> _cardRef = new();
+    private readonly KeyValuePair<string, string>[] _styleBuf = new KeyValuePair<string, string>[4];
     private IDisposable? _timer;
+    private Action? _onFrameAction;
     private TimeSpan _lastTime;
     private bool _hasLastTime;
+    private int _buildCount;
 
     private double _x, _y, _vx, _vy;
     private double _tx, _ty;
@@ -28,6 +33,9 @@ public sealed partial class ArcChartTooltip : Component
     private double _presence; // 0..1
     private bool _wasOpen;
     private Node? _cachedContent;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _timer is not null;
 
     public bool Open { get; set; }
     public double TargetX { get; set; }
@@ -48,7 +56,8 @@ public sealed partial class ArcChartTooltip : Component
 
     protected override Node Build()
     {
-        _ = _tick.Value;
+        _buildCount++;
+        _ = _mounted.Value;
         bool fullMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
 
         if (Open && Content is not null)
@@ -94,25 +103,16 @@ public sealed partial class ArcChartTooltip : Component
             return new Div { Class = "pointer-events-none hidden" };
         }
 
-        double p = Math.Clamp(_presence, 0.0, 1.0);
-        // Ease-out cubic feel for crisp fade + 0.96 -> 1 scale
-        double eased = 1.0 - Math.Pow(1.0 - p, 2.2);
-        double scale = 0.96 + 0.04 * eased;
-
-        string leftVal = UsePercentX
-            ? FormattableString.Invariant($"{_x:0.##}%")
-            : FormattableString.Invariant($"{_x:0.##}px");
-        string topVal = UsePercentY
-            ? FormattableString.Invariant($"{_y:0.##}%")
-            : FormattableString.Invariant($"{_y:0.##}px");
-
-        string txPart = CenterX ? "-50%" : "0%";
-        string tyPart = CenterY ? "-50%" : "0%";
-        string style = FormattableString.Invariant(
-            $"left: {leftVal}; top: {topVal}; opacity: {eased:0.###}; transform: translate({txPart}, {tyPart}) scale({scale:0.####});");
+        FormatStyle(out string leftVal, out string topVal, out string opacityVal, out string transformVal);
+        string style = string.Concat(
+            "left: ", leftVal,
+            "; top: ", topVal,
+            "; opacity: ", opacityVal,
+            "; transform: ", transformVal, ";");
 
         var card = new Div
         {
+            Ref = _cardRef,
             Class = ArcParts.Cn(
                 "pointer-events-none absolute z-30 rounded-panel border border-border bg-surface-raised/96 px-3 py-2 shadow-floating",
                 Class),
@@ -124,6 +124,40 @@ public sealed partial class ArcChartTooltip : Component
         return card;
     }
 
+    private void FormatStyle(out string leftVal, out string topVal, out string opacityVal, out string transformVal)
+    {
+        double p = Math.Clamp(_presence, 0.0, 1.0);
+        // Ease-out cubic feel for crisp fade + 0.96 -> 1 scale
+        double eased = 1.0 - Math.Pow(1.0 - p, 2.2);
+        double scale = 0.96 + 0.04 * eased;
+
+        leftVal = UsePercentX
+            ? FormattableString.Invariant($"{_x:0.##}%")
+            : FormattableString.Invariant($"{_x:0.##}px");
+        topVal = UsePercentY
+            ? FormattableString.Invariant($"{_y:0.##}%")
+            : FormattableString.Invariant($"{_y:0.##}px");
+        opacityVal = eased.ToString("0.###", CultureInfo.InvariantCulture);
+
+        string txPart = CenterX ? "-50%" : "0%";
+        string tyPart = CenterY ? "-50%" : "0%";
+        transformVal = FormattableString.Invariant($"translate({txPart}, {tyPart}) scale({scale:0.####})");
+    }
+
+    private void ApplyImperativeStyle()
+    {
+        if (_cardRef.Current is not { IsAttached: true } card)
+        {
+            return;
+        }
+        FormatStyle(out string leftVal, out string topVal, out string opacityVal, out string transformVal);
+        _styleBuf[0] = new KeyValuePair<string, string>("left", leftVal);
+        _styleBuf[1] = new KeyValuePair<string, string>("top", topVal);
+        _styleBuf[2] = new KeyValuePair<string, string>("opacity", opacityVal);
+        _styleBuf[3] = new KeyValuePair<string, string>("transform", transformVal);
+        card.SetStyleOverrides(_styleBuf);
+    }
+
     private void EnsureLoop()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock)
@@ -133,60 +167,61 @@ public sealed partial class ArcChartTooltip : Component
 
         _lastTime = clock.Now;
         _hasLastTime = true;
+        _onFrameAction ??= OnFrame;
+        _timer = clock.Schedule(FrameInterval, _onFrameAction);
+    }
 
-        void ScheduleNext()
+    private void OnFrame()
+    {
+        _timer = null;
+        if (!IsMounted || Root?.Clock is not { } clk)
         {
-            _timer = clock.Schedule(FrameInterval, OnFrame);
+            return;
         }
 
-        void OnFrame()
+        double dt = _hasLastTime ? (clk.Now - _lastTime).TotalSeconds : 0.016;
+        _lastTime = clk.Now;
+        _hasLastTime = true;
+        if (dt <= 0.0005 || dt > 0.08) dt = 0.016;
+
+        bool moving = false;
+
+        if (_posInitialized)
         {
-            _timer = null;
-            if (!IsMounted || Root?.Clock is not { } clk)
-            {
-                return;
-            }
-
-            double dt = _hasLastTime ? (clk.Now - _lastTime).TotalSeconds : 0.016;
-            _lastTime = clk.Now;
-            _hasLastTime = true;
-            if (dt <= 0.0005 || dt > 0.08) dt = 0.016;
-
-            bool moving = false;
-
-            if (_posInitialized)
-            {
-                moving |= StepSpring(ref _x, ref _vx, _tx, dt);
-                moving |= StepSpring(ref _y, ref _vy, _ty, dt);
-            }
-
-            double targetP = Open ? 1.0 : 0.0;
-            double stepP = dt / FadeDurationSec;
-            if (_presence < targetP)
-            {
-                _presence = Math.Min(targetP, _presence + stepP);
-                moving = true;
-            }
-            else if (_presence > targetP)
-            {
-                _presence = Math.Max(targetP, _presence - stepP);
-                moving = true;
-            }
-
-            if (_presence <= 0.001 && !Open)
-            {
-                _presence = 0.0;
-                _posInitialized = false;
-            }
-
-            _tick.Value = _tick.Peek() + 1;
-            if (moving)
-            {
-                ScheduleNext();
-            }
+            moving |= StepSpring(ref _x, ref _vx, _tx, dt);
+            moving |= StepSpring(ref _y, ref _vy, _ty, dt);
         }
 
-        ScheduleNext();
+        double targetP = Open ? 1.0 : 0.0;
+        double stepP = dt / FadeDurationSec;
+        if (_presence < targetP)
+        {
+            _presence = Math.Min(targetP, _presence + stepP);
+            moving = true;
+        }
+        else if (_presence > targetP)
+        {
+            _presence = Math.Max(targetP, _presence - stepP);
+            moving = true;
+        }
+
+        if (_presence <= 0.001 && !Open)
+        {
+            _presence = 0.0;
+            _posInitialized = false;
+            // Single VDOM rebuild when fade-out finishes to unmount/hide the tooltip
+            _mounted.Value = !_mounted.Peek();
+            return;
+        }
+
+        // Zero-rebuild imperative style update on all 60Hz glide & fade frames
+        ApplyImperativeStyle();
+
+        if (moving)
+        {
+            _onFrameAction ??= OnFrame;
+            _timer = clk.Schedule(FrameInterval, _onFrameAction);
+        }
     }
 
     private static bool StepSpring(ref double pos, ref double vel, double target, double dt)

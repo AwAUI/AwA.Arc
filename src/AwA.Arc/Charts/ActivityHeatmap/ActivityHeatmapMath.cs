@@ -21,7 +21,7 @@ internal static class ActivityHeatmapMath
     public const double RowGap = 8.0;
     public const double WaveDuration = 0.42;
 
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Exact TKCode.Arc ArcEasings.CssSpring (37-point --ease-spring, bounce 0.15, paired with 580ms)
     private static readonly double[] s_cssSpringPoints =

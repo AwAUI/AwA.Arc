@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -38,6 +40,8 @@ public sealed partial class FilterMenu : Component
     private readonly State<bool> _open = new(false);
     private readonly State<string?> _selectedFieldId = new((string?)null);
     private readonly State<string> _query = new("");
+    private string? _lastFieldId;
+    private bool _wasOpen;
 
     /// <summary>Filterable fields shown in the menu.</summary>
     public IReadOnlyList<FilterField> Fields { get; set; } = Array.Empty<FilterField>();
@@ -108,6 +112,14 @@ public sealed partial class FilterMenu : Component
 
         if (isOpen)
         {
+            string? stepAnim = null;
+            if (_wasOpen && !string.Equals(_lastFieldId, activeFieldId, StringComparison.Ordinal))
+            {
+                stepAnim = activeField is not null ? "animate-arc-tab-next" : "animate-arc-tab-prev";
+            }
+            _wasOpen = true;
+            _lastFieldId = activeFieldId;
+
             var menuNodes = new NodeList();
 
             if (activeField is not null)
@@ -212,7 +224,7 @@ public sealed partial class FilterMenu : Component
                     }
                     if (isApplied)
                     {
-                        optChildren.Add(ArcParts.Glyph(ArcIcons.Check, "size-3.5 shrink-0 text-accent pointer-events-none"));
+                        optChildren.Add(ArcParts.Glyph(ArcIcons.Check, "size-3.5 shrink-0 text-accent pointer-events-none animate-arc-icon-pop"));
                     }
 
                     var capturedOpt = opt;
@@ -241,16 +253,26 @@ public sealed partial class FilterMenu : Component
                 listItems.Add(new UIText("No matching filters") { Class = "px-3 py-2 text-xs text-muted" });
             }
 
-            menuNodes.Add(new Div { Class = "flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1", Children = listItems });
+            menuNodes.Add(new Div
+            {
+                Key = activeField is null ? "fields" : "opts-" + activeField.Id,
+                Class = ArcParts.Cn("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1", stepAnim),
+                Children = listItems,
+            });
 
             var panel = new Div
             {
                 Role = Role.Menu,
-                Class = "absolute left-0 top-full z-40 mt-1.5 w-56 overflow-hidden rounded-panel border border-border bg-surface-raised shadow-floating",
+                Class = "absolute left-0 top-full z-40 mt-1.5 w-56 overflow-hidden rounded-panel border border-border bg-surface-raised shadow-floating origin-top-left animate-arc-menu-in",
                 Children = menuNodes,
             };
             panel.Attributes["data-slot"] = "arc-filter-menu-panel";
             children.Add(panel);
+        }
+        else
+        {
+            _wasOpen = false;
+            _lastFieldId = null;
         }
 
         return ArcParts.Style(
@@ -288,10 +310,221 @@ public sealed partial class FilterMenu : Component
 /// Arc filter toolbar combining removable active filter chips, an Add filter <see cref="FilterMenu"/>,
 /// optional search input, and a Clear all action.
 /// </summary>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Animation timer is disposed in Component.OnUnmount.")]
 public sealed partial class FilterToolbar : Component
 {
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+
+    private sealed class ChipFlipState
+    {
+        public double OffsetX;
+        public double VelocityX;
+    }
+
     private readonly State<FilterChip[]?> _internalFilters = new((FilterChip[]?)null);
     private readonly State<string> _internalQuery = new("");
+    private readonly Dictionary<string, Ref<Element>> _chipRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _pendingChipX = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ChipFlipState> _activeChipFlips = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _knownChipIds = new(StringComparer.Ordinal);
+    private readonly Ref<Element> _clearRef = new();
+    private IDisposable? _flipTimer;
+    private Action? _flipTickAction;
+    private TimeSpan _lastFlipTick;
+    private bool _hasLastFlipTick;
+    private bool _hasMountedOnce;
+    private bool _pendingFlip;
+    private double _pendingClearX = double.NaN;
+    private double _clearOffsetX;
+    private double _clearVelocityX;
+    private bool _clearAnimating;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _flipTimer is not null;
+
+    protected override void OnUnmount()
+    {
+        StopFlipLoop();
+        _activeChipFlips.Clear();
+        _pendingChipX.Clear();
+        _chipRefs.Clear();
+        _knownChipIds.Clear();
+    }
+
+    private Ref<Element> GetChipRef(string id)
+    {
+        if (!_chipRefs.TryGetValue(id, out var r))
+        {
+            r = new Ref<Element>();
+            _chipRefs[id] = r;
+        }
+        return r;
+    }
+
+    private void CaptureChipPositionsBeforeChange()
+    {
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
+        _pendingChipX.Clear();
+        foreach (var (id, r) in _chipRefs)
+        {
+            if (r.Current is { IsAttached: true } el)
+            {
+                var rect = el.GetBoundingClientRect();
+                if (rect.IsFinite && rect.Width > 0.5f)
+                {
+                    _pendingChipX[id] = rect.X;
+                }
+            }
+        }
+        if (_clearRef.Current is { IsAttached: true } clearEl)
+        {
+            var cr = clearEl.GetBoundingClientRect();
+            _pendingClearX = cr.IsFinite && cr.Width > 0.5f ? cr.X : double.NaN;
+        }
+        else
+        {
+            _pendingClearX = double.NaN;
+        }
+        _pendingFlip = _pendingChipX.Count > 0 || !double.IsNaN(_pendingClearX);
+    }
+
+    private void ScheduleHorizontalFlip()
+    {
+        if (!_pendingFlip || Root is not { } root) return;
+        _pendingFlip = false;
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            _pendingChipX.Clear();
+            _pendingClearX = double.NaN;
+            return;
+        }
+
+        root.RequestAfterLayout(() =>
+        {
+            if (!IsMounted) return;
+            bool anyStarted = false;
+            foreach (var (id, prevX) in _pendingChipX)
+            {
+                if (_chipRefs.TryGetValue(id, out var r) && r.Current is { IsAttached: true } el)
+                {
+                    var rect = el.BoundingRect;
+                    if (!rect.IsFinite || rect.Width <= 0.5f) continue;
+                    double dx = prevX - rect.X;
+                    if (Math.Abs(dx) > 0.75)
+                    {
+                        if (!_activeChipFlips.TryGetValue(id, out var st))
+                        {
+                            st = new ChipFlipState();
+                            _activeChipFlips[id] = st;
+                        }
+                        st.OffsetX = dx;
+                        el.SetStyleOverride("transform", FormattableString.Invariant($"translate3d({dx:0.##}px, 0, 0)"));
+                        anyStarted = true;
+                    }
+                }
+            }
+            if (!double.IsNaN(_pendingClearX) && _clearRef.Current is { IsAttached: true } clearEl)
+            {
+                var cr = clearEl.BoundingRect;
+                if (cr.IsFinite && cr.Width > 0.5f)
+                {
+                    double dx = _pendingClearX - cr.X;
+                    if (Math.Abs(dx) > 0.75)
+                    {
+                        _clearOffsetX = dx;
+                        _clearAnimating = true;
+                        clearEl.SetStyleOverride("transform", FormattableString.Invariant($"translate3d({dx:0.##}px, 0, 0)"));
+                        anyStarted = true;
+                    }
+                }
+            }
+            _pendingChipX.Clear();
+            _pendingClearX = double.NaN;
+            if (anyStarted) EnsureFlipLoop();
+        });
+    }
+
+    private void EnsureFlipLoop()
+    {
+        if (_flipTimer is not null || !IsMounted || Root?.Clock is not { } clock) return;
+        _lastFlipTick = clock.Now;
+        _hasLastFlipTick = true;
+        _flipTickAction ??= OnFlipTick;
+        _flipTimer = clock.Schedule(s_frameStep, _flipTickAction);
+    }
+
+    private void StopFlipLoop()
+    {
+        _flipTimer?.Dispose();
+        _flipTimer = null;
+        _hasLastFlipTick = false;
+    }
+
+    private void OnFlipTick()
+    {
+        _flipTimer = null;
+        if (!IsMounted || Root?.Clock is not { } clock) return;
+        double dt = _hasLastFlipTick ? (clock.Now - _lastFlipTick).TotalSeconds : 0.016;
+        _lastFlipTick = clock.Now;
+        _hasLastFlipTick = true;
+        if (dt <= 0.0005 || dt > 0.08) dt = 0.016;
+
+        bool anyMoving = false;
+        List<string>? done = null;
+        foreach (var (id, st) in _activeChipFlips)
+        {
+            var (dx, vel) = SpringSolver.Evaluate(ArcMotionPresets.Smooth, st.OffsetX, st.VelocityX, dt);
+            if (Math.Abs(dx) < 0.25 && Math.Abs(vel) < 1.0)
+            {
+                done ??= new List<string>(4);
+                done.Add(id);
+                if (_chipRefs.TryGetValue(id, out var r) && r.Current is { IsAttached: true } el)
+                {
+                    el.SetStyleOverride("transform", null);
+                }
+            }
+            else
+            {
+                st.OffsetX = dx;
+                st.VelocityX = vel;
+                anyMoving = true;
+                if (_chipRefs.TryGetValue(id, out var r) && r.Current is { IsAttached: true } el)
+                {
+                    el.SetStyleOverride("transform", FormattableString.Invariant($"translate3d({dx:0.##}px, 0, 0)"));
+                }
+            }
+        }
+        if (done is not null)
+        {
+            for (int i = 0; i < done.Count; i++) _activeChipFlips.Remove(done[i]);
+        }
+
+        if (_clearAnimating)
+        {
+            var (dx, vel) = SpringSolver.Evaluate(ArcMotionPresets.Smooth, _clearOffsetX, _clearVelocityX, dt);
+            if (Math.Abs(dx) < 0.25 && Math.Abs(vel) < 1.0)
+            {
+                _clearOffsetX = 0;
+                _clearVelocityX = 0;
+                _clearAnimating = false;
+                _clearRef.Current?.SetStyleOverride("transform", null);
+            }
+            else
+            {
+                _clearOffsetX = dx;
+                _clearVelocityX = vel;
+                anyMoving = true;
+                _clearRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translate3d({dx:0.##}px, 0, 0)"));
+            }
+        }
+
+        if (anyMoving)
+        {
+            _flipTickAction ??= OnFlipTick;
+            _flipTimer = clock.Schedule(s_frameStep, _flipTickAction);
+        }
+    }
 
     /// <summary>Filterable field definitions available in the Add filter menu.</summary>
     public IReadOnlyList<FilterField> Fields { get; set; } = Array.Empty<FilterField>();
@@ -336,8 +569,10 @@ public sealed partial class FilterToolbar : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var active = ResolveFilters();
         string query = SearchQuery ?? _internalQuery.Value;
+        bool animateNew = _hasMountedOnce && ArcThemeManager.MotionLevel != ArcMotionLevel.Off;
 
         var rowChildren = new NodeList();
 
@@ -395,10 +630,11 @@ public sealed partial class FilterToolbar : Component
         {
             var chip = active[i];
             string chipId = chip.Id;
+            bool isNewChip = animateNew && !_knownChipIds.Contains(chipId);
             var removeBtn = new UIButton
             {
                 Disabled = Disabled,
-                Class = "ml-0.5 inline-flex size-4 items-center justify-center rounded-pill text-secondary hover:bg-surface-raised hover:text-foreground transition-colors cursor-pointer",
+                Class = "ml-0.5 inline-flex size-4 items-center justify-center rounded-pill text-secondary hover:bg-surface-raised hover:text-foreground transition-colors arc-press-96 cursor-pointer",
                 OnClick = _ => RemoveFilter(active, chipId),
                 Children = [ArcParts.Glyph(ArcIcons.X, "size-3 pointer-events-none")],
             };
@@ -409,7 +645,10 @@ public sealed partial class FilterToolbar : Component
             var chipEl = new Div
             {
                 Key = chip.Id,
-                Class = "inline-flex h-8 items-center gap-1 rounded-pill border border-accent/30 bg-accent-subtle/70 pl-3 pr-1.5 text-xs text-foreground",
+                Ref = GetChipRef(chip.Id),
+                Class = ArcParts.Cn(
+                    "inline-flex h-8 items-center gap-1 rounded-pill border border-accent/30 bg-accent-subtle/70 pl-3 pr-1.5 text-xs text-foreground",
+                    isNewChip ? "animate-arc-pop-in" : null),
                 Children =
                 [
                     new Span(chip.Label) { Class = "font-medium text-secondary" },
@@ -422,18 +661,28 @@ public sealed partial class FilterToolbar : Component
             rowChildren.Add(chipEl);
         }
 
+        _knownChipIds.Clear();
+        for (int i = 0; i < active.Count; i++) _knownChipIds.Add(active[i].Id);
+        _hasMountedOnce = true;
+
         if (active.Count > 0 || !string.IsNullOrEmpty(query))
         {
             var clearBtn = new UIButton(ClearAllLabel)
             {
+                Key = "__arc-filter-clear",
+                Ref = _clearRef,
                 Disabled = Disabled,
-                Class = "inline-flex h-8 items-center rounded-pill px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = ArcParts.Cn(
+                    "inline-flex h-8 items-center rounded-pill px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors arc-press-97 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    animateNew ? "animate-arc-pop-in" : null),
                 OnClick = _ => ClearAll(),
             };
             clearBtn.Attributes["type"] = "button";
             clearBtn.Attributes["data-slot"] = "arc-filter-toolbar-clear";
             rowChildren.Add(clearBtn);
         }
+
+        ScheduleHorizontalFlip();
 
         if (Actions is { Count: > 0 })
         {
@@ -507,6 +756,7 @@ public sealed partial class FilterToolbar : Component
 
     private void CommitFilters(FilterChip[] next)
     {
+        CaptureChipPositionsBeforeChange();
         if (ActiveFilters is null)
         {
             _internalFilters.Value = next;

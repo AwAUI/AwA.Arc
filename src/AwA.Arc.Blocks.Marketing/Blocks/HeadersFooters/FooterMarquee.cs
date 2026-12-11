@@ -8,17 +8,25 @@ namespace AwA.Arc.Blocks;
 
 /// <summary>
 /// Bold website footer featuring an oversized scrolling wordmark marquee with
-/// Pause/Play and speed controls above structured footer link columns.
+/// Pause/Play, speed controls, and zero-rebuild 60Hz+ seamless <c>translate3d</c> scrolling.
 /// </summary>
 public sealed partial class FooterMarquee : Component
 {
+    private const double GapPx = 32.0;
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
     private static readonly string[] SpeedLabels = ["0.5×", "1×", "2×"];
-    private static readonly double[] SpeedFactors = [0.5, 1.0, 2.0];
+    private static readonly double[] SpeedPxPerSec = [32.0, 64.0, 128.0];
 
     private readonly State<bool> _playing = new(true);
     private readonly State<int> _speedIndex = new(1);
-    private readonly State<double> _offsetPx = new(0.0);
+    private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _firstHalfRef = new();
+
+    private double _offsetPx;
     private IDisposable? _timer;
+    private Action? _tickAction;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
 
     public string Wordmark { get; set; } = "AWA ARC STUDIO";
     public string Tagline { get; set; } = "Precision UI primitives and full-screen blocks for .NET desktop & web.";
@@ -33,36 +41,58 @@ public sealed partial class FooterMarquee : Component
     protected override Node Build()
     {
         bool playing = _playing.Value;
-        int speedIdx = Math.Clamp(_speedIndex.Value, 0, SpeedFactors.Length - 1);
-        double offset = _offsetPx.Value;
-
+        int speedIdx = Math.Clamp(_speedIndex.Value, 0, SpeedPxPerSec.Length - 1);
         bool allowMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        if (playing && allowMotion) EnsureTimer();
-        else StopTimer();
 
-        var words = new NodeList();
-        for (int i = 0; i < 6; i++)
+        UseEffect(() =>
         {
-            words.Add(new Span
+            if (playing && allowMotion) EnsureTimer();
+            else StopTimer();
+            return null;
+        }, playing, allowMotion, speedIdx);
+
+        Node BuildHalf(Ref<Element>? halfRef, string keyPrefix, bool ariaHidden)
+        {
+            var words = new NodeList(8);
+            for (int i = 0; i < 4; i++)
             {
-                Class = "text-4xl sm:text-6xl font-bold tracking-tighter text-foreground/85 shrink-0 select-none",
-                Children = [new UIText(Wordmark)],
-            });
-            words.Add(new Span
+                words.Add(new Span
+                {
+                    Key = $"{keyPrefix}-w-{i}",
+                    Class = "text-4xl sm:text-6xl font-bold tracking-tighter text-foreground/85 shrink-0 select-none",
+                    Children = [new UIText(Wordmark)],
+                });
+                words.Add(new Span
+                {
+                    Key = $"{keyPrefix}-d-{i}",
+                    Class = "text-2xl sm:text-4xl font-light text-accent shrink-0 select-none",
+                    Children = [new UIText("·")],
+                });
+            }
+            var group = new Div
             {
-                Class = "text-2xl sm:text-4xl font-light text-accent shrink-0 select-none",
-                Children = [new UIText("·")],
-            });
+                Key = keyPrefix,
+                Ref = halfRef,
+                Class = "flex items-center gap-8 shrink-0 whitespace-nowrap",
+                Children = words,
+            };
+            if (ariaHidden) group.Attributes["aria-hidden"] = "true";
+            return group;
         }
 
         var track = new Div
         {
-            Class = "flex items-center gap-8 whitespace-nowrap",
-            Style = string.Format(CultureInfo.InvariantCulture, "transform: translateX(-{0:0.##}px);", offset % 380.0),
-            Children = words,
+            Ref = _trackRef,
+            Class = "flex items-center gap-8 whitespace-nowrap will-change-transform",
+            Style = FormattableString.Invariant($"transform: translate3d(-{_offsetPx:0.##}px, 0, 0);"),
+            Children =
+            [
+                BuildHalf(_firstHalfRef, "half-a", ariaHidden: false),
+                BuildHalf(null, "half-b", ariaHidden: true),
+            ],
         };
 
-        var speedPills = new NodeList();
+        var speedPills = new NodeList(SpeedLabels.Length);
         for (int i = 0; i < SpeedLabels.Length; i++)
         {
             int captured = i;
@@ -143,22 +173,49 @@ public sealed partial class FooterMarquee : Component
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
-        void ScheduleNext() => _timer = clock.Schedule(TimeSpan.FromMilliseconds(40), Tick);
-        void Tick()
+        _tickAction ??= Tick;
+        _hasLastTickTime = false;
+        _timer = clock.Schedule(s_frameStep, _tickAction);
+    }
+
+    private void Tick()
+    {
+        _timer = null;
+        if (!IsMounted || !_playing.Peek() || Root?.Clock is not { } clock) return;
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
-            _timer = null;
-            if (!IsMounted || !_playing.Peek() || Root?.Clock is null) return;
-            int idx = Math.Clamp(_speedIndex.Peek(), 0, SpeedFactors.Length - 1);
-            _offsetPx.Value = (_offsetPx.Peek() + 2.2 * SpeedFactors[idx]) % 380.0;
-            ScheduleNext();
+            _hasLastTickTime = false;
+            return;
         }
-        ScheduleNext();
+
+        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : (1.0 / 60.0);
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        if (dt <= 0.0005 || dt > 0.05) dt = 1.0 / 60.0;
+
+        int idx = Math.Clamp(_speedIndex.Peek(), 0, SpeedPxPerSec.Length - 1);
+        double halfW = _firstHalfRef.Current is { } halfEl && halfEl.BoundingRect.Width > 32f
+            ? halfEl.BoundingRect.Width + GapPx
+            : 1200.0;
+
+        _offsetPx += SpeedPxPerSec[idx] * dt;
+        if (_offsetPx >= halfW)
+        {
+            _offsetPx %= halfW;
+        }
+
+        _trackRef.Current?.SetStyleOverride(
+            "transform",
+            FormattableString.Invariant($"translate3d(-{_offsetPx:0.##}px, 0, 0)"));
+
+        _timer = clock.Schedule(s_frameStep, _tickAction!);
     }
 
     private void StopTimer()
     {
         _timer?.Dispose();
         _timer = null;
+        _hasLastTickTime = false;
     }
 
     private static Div LinkColumn(string title, string[] links)

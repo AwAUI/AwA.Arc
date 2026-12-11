@@ -79,7 +79,7 @@ public static class SparklineMath
     /// <summary>Crosshair &amp; dot spring matching TKCode.Arc (<c>visualDuration = 0.26, bounce = 0.12</c>).</summary>
     public static readonly SpringSpec SnappySpring = SpringSpec.FromVisual(0.26, 0.12);
 
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     #region Tone & Value Formatting
 

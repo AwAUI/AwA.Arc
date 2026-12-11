@@ -125,7 +125,7 @@ public sealed class StreamgraphStack
 /// </summary>
 public sealed partial class Streamgraph : Component
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private const double FadeInstantSec = 0.12; // ArcMotionPresets.Instant
     private const double FadeFastSec = 0.16;    // ArcMotionPresets.Fast

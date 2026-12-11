@@ -31,7 +31,9 @@ internal static class TreeTableRowRenderer
         Action<string> onToggleSelection,
         Action<TreeTableRow> onRowClick,
         Action<string, bool> onRowHover,
-        Action<KeyEvent, int> onRowKeyDown)
+        Action<KeyEvent, int> onRowKeyDown,
+        Ref<Element>? rowRef = null,
+        bool isExiting = false)
     {
         var row = line.Row;
         int depth = line.Depth;
@@ -226,21 +228,28 @@ internal static class TreeTableRowRenderer
         var rowNode = new Div
         {
             Key = currentRowId,
-            Role = Role.Row,
-            TabIndex = 0,
+            Ref = rowRef,
+            Role = isExiting ? Role.Presentation : Role.Row,
+            TabIndex = isExiting ? -1 : 0,
             Class = ArcParts.Cn(
                 "flex w-full items-center border-b border-border-subtle last:border-b-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 motionLevel == ArcMotionLevel.Off ? null : "transition-colors",
-                row.Disabled ? "opacity-50 pointer-events-none" : "cursor-pointer",
-                isFocused ? "ring-1 ring-inset ring-accent/45" : null),
+                isExiting || row.Disabled ? "opacity-50 pointer-events-none" : "cursor-pointer",
+                !isExiting && isFocused ? "ring-1 ring-inset ring-accent/45" : null),
             Style = rowStyle,
-            OnClick = _ => onRowClick(currentRow),
-            OnPointerEnter = _ => onRowHover(currentRowId, true),
-            OnPointerLeave = _ => onRowHover(currentRowId, false),
-            OnKeyDown = e => onRowKeyDown(e, rowIndex),
+            OnClick = isExiting ? null : _ => onRowClick(currentRow),
+            OnPointerEnter = isExiting ? null : _ => onRowHover(currentRowId, true),
+            OnPointerLeave = isExiting ? null : _ => onRowHover(currentRowId, false),
+            OnKeyDown = isExiting ? null : e => onRowKeyDown(e, rowIndex),
             Children = rowCells,
         };
 
+        if (isExiting)
+        {
+            rowNode.Attributes["aria-hidden"] = "true";
+            rowNode.Attributes["data-slot"] = "arc-tree-table-row-exiting";
+            return rowNode;
+        }
         rowNode.Attributes["data-slot"] = "arc-tree-table-row";
         rowNode.Attributes["data-row-id"] = currentRowId;
         rowNode.Attributes["data-depth"] = depth.ToString(CultureInfo.InvariantCulture);

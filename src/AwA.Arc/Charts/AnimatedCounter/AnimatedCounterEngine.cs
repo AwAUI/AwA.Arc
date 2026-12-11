@@ -207,7 +207,7 @@ internal sealed class AnimatedCounterEngine
 
     // Formatting configuration
     private string _cultureName = "en-US";
-    private CultureInfo _culture = CultureInfo.GetCultureInfo("en-US");
+    private CultureInfo _culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private string _format = "N0";
     private int? _decimals;
     private bool _useGrouping = true;
@@ -986,7 +986,7 @@ internal sealed class AnimatedCounterEngine
     {
         try
         {
-            return CultureInfo.GetCultureInfo(cultureName);
+            return global::AwA.Arc.ArcCulture.Get(cultureName);
         }
         catch (CultureNotFoundException)
         {

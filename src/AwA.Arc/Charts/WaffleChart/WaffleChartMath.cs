@@ -118,7 +118,7 @@ public static class WaffleChartMath
     public static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
 
     /// <summary>en-US culture matching official TKCode.Arc <c>ChartsBMath.EnUs</c>.</summary>
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Floating tooltip follow spring: <c>SpringSpec.FromPhysical(520, 44)</c> (exact TKCode.Arc).</summary>
     public static readonly SpringSpec TooltipFollowSpring = SpringSpec.FromPhysical(520.0, 44.0);

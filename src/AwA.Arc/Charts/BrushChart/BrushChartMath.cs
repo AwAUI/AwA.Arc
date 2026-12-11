@@ -103,7 +103,7 @@ public static class BrushChartMath
 
     private static readonly double[] s_niceFactors = [1.0, 2.0, 2.5, 5.0, 10.0];
     private static readonly double[] s_neutralSteps = [0.34, 0.22, 0.28, 0.16];
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public static double ToMs(DateTimeOffset time) => time.ToUnixTimeMilliseconds();
 

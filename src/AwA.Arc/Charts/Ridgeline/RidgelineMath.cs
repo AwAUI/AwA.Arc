@@ -14,7 +14,7 @@ internal static class RidgelineMath
 {
     public const int Samples = 96;
 
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Exact TKCode.Arc ArcEasings.CssSpring (37-point --ease-spring, bounce 0.15, paired with 580ms)
     private static readonly double[] s_cssSpringPoints =

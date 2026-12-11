@@ -126,7 +126,7 @@ public static class MoneyCurrencies
     {
         try
         {
-            return CultureInfo.GetCultureInfo("en-US");
+            return global::AwA.Arc.ArcCulture.Get("en-US");
         }
         catch (CultureNotFoundException)
         {

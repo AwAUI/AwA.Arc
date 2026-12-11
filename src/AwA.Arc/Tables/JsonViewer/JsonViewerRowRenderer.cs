@@ -36,7 +36,8 @@ internal static class JsonViewerRowRenderer
         Action<string, bool> onRowHover,
         Action<string, JsonViewerCopyKind> onCopy,
         Action<JsonViewerNode> onShowMore,
-        Action<KeyEvent, int> onRowKeyDown)
+        Action<KeyEvent, int> onRowKeyDown,
+        bool isExiting = false)
     {
         string rowId = row.Id;
         int depth = row.Depth;
@@ -114,12 +115,12 @@ internal static class JsonViewerRowRenderer
             string openToken = isObject ? "{" : "[";
 
             var headerChildren = new NodeList(6);
-            headerChildren.Add(ArcParts.Glyph(
-                ArcIcons.ChevronRight,
-                ArcParts.Cn(
-                    "size-3.5 text-muted shrink-0 pointer-events-none",
-                    motionLevel == ArcMotionLevel.Full ? "arc-chevron transition-transform duration-150" : null,
-                    expanded ? "rotate-90" : null)));
+            string chevronStyle = motionLevel == ArcMotionLevel.Full
+                ? FormattableString.Invariant($"transform: rotate({(expanded ? 90 : 0)}deg); transition: transform 467ms var(--ease-arc-snappy);")
+                : FormattableString.Invariant($"transform: rotate({(expanded ? 90 : 0)}deg);");
+            var chevronSvg = ArcParts.Glyph(ArcIcons.ChevronRight, "size-3.5 text-muted shrink-0 pointer-events-none");
+            chevronSvg.Style = chevronStyle;
+            headerChildren.Add(chevronSvg);
 
             AppendKeyOrIndex(headerChildren, node, isMatch, isCurrentMatch, searchNeedle, palette);
 
@@ -263,19 +264,26 @@ internal static class JsonViewerRowRenderer
         var rowDiv = new Div
         {
             Key = rowId,
-            TabIndex = isActive ? 0 : -1,
+            TabIndex = (!isExiting && isActive) ? 0 : -1,
             Class = ArcParts.Cn(
                 "relative flex w-full items-center rounded-lg pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring select-none",
-                motionLevel == ArcMotionLevel.Off ? null : "transition-colors"),
+                motionLevel == ArcMotionLevel.Off ? null : "transition-colors",
+                isExiting ? "pointer-events-none" : null),
             Style = rowStyle,
-            OnClick = _ => onRowSelect(rowId),
-            OnPointerEnter = _ => onRowHover(rowId, true),
-            OnPointerLeave = _ => onRowHover(rowId, false),
-            OnKeyDown = e => onRowKeyDown(e, visibleIndex),
+            OnClick = isExiting ? null : _ => onRowSelect(rowId),
+            OnPointerEnter = isExiting ? null : _ => onRowHover(rowId, true),
+            OnPointerLeave = isExiting ? null : _ => onRowHover(rowId, false),
+            OnKeyDown = isExiting ? null : e => onRowKeyDown(e, visibleIndex),
             Children = rowChildren,
         };
 
-        rowDiv.Attributes["role"] = "treeitem";
+        rowDiv.Attributes["role"] = isExiting ? "presentation" : "treeitem";
+        if (isExiting)
+        {
+            rowDiv.Attributes["aria-hidden"] = "true";
+            rowDiv.Attributes["data-slot"] = "arc-json-viewer-row-exiting";
+            return rowDiv;
+        }
         rowDiv.Attributes["aria-level"] = (depth + 1).ToString(CultureInfo.InvariantCulture);
         rowDiv.Attributes["aria-posinset"] = row.Position.ToString(CultureInfo.InvariantCulture);
         rowDiv.Attributes["aria-setsize"] = row.SetSize.ToString(CultureInfo.InvariantCulture);

@@ -91,7 +91,7 @@ internal static class ElasticSliderPhysics
     /// <summary>Soft follower spring for the floating value tag (stiffness 420, damping 30, mass 0.7).</summary>
     public static readonly SpringSpec SwaySpring = SpringSpec.FromPhysical(420.0, 30.0, 0.7);
 
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>
     /// iOS-style rubber-band resistance: travel past a limit gives less and less and never exceeds

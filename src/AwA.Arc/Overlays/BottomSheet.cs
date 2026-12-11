@@ -105,12 +105,16 @@ internal sealed partial class ArcBottomSheetPanel : Component
     private readonly State<bool> _dragging = new(false);
     private readonly Ref<Element> _sheetRef = new();
 
+    private Element? _cachedBackdrop;
     private long? _activePointerId;
     private double _dragStartY;
     private double _lastY;
     private TimeSpan _lastTime;
     private double _velocityY;
     private double _sheetHeightAtStart = 320.0;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public string? Title { get; set; }
     public string? Description { get; set; }
@@ -126,11 +130,64 @@ internal sealed partial class ArcBottomSheetPanel : Component
     protected override void OnUnmount()
     {
         _activePointerId = null;
+        _cachedBackdrop = null;
         _dragOffsetY.Dispose();
+    }
+
+    private Element? ResolveBackdrop()
+    {
+        if (_cachedBackdrop is { IsAttached: true })
+        {
+            return _cachedBackdrop;
+        }
+        // Backdrop is rendered as a sibling of Content inside the Portal container
+        var contentEl = _sheetRef.Current?.Parent;
+        var portalHost = contentEl?.Parent;
+        if (portalHost is not null)
+        {
+            for (int i = 0; i < portalHost.Children.Count; i++)
+            {
+                var child = portalHost.Children[i];
+                if (string.Equals(child.GetAttribute("data-slot"), "arc-bottom-sheet-backdrop", StringComparison.Ordinal))
+                {
+                    _cachedBackdrop = child;
+                    return child;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void ApplyDragOffsetOverride(double dragY)
+    {
+        if (_sheetRef.Current is { IsAttached: true } sheetEl)
+        {
+            sheetEl.SetStyleOverride(
+                "transform",
+                Math.Abs(dragY) > 0.05
+                    ? FormattableString.Invariant($"translate3d(0, {dragY:0.##}px, 0)")
+                    : null);
+        }
+
+        if (ResolveBackdrop() is { } backdrop)
+        {
+            double dismissScale = Math.Max(120.0, _sheetHeightAtStart);
+            if (dragY > 0.5)
+            {
+                double scrimAlpha = Math.Clamp(1.0 - dragY / dismissScale, 0.0, 1.0);
+                backdrop.SetStyleOverride("opacity", scrimAlpha.ToString("0.###", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                backdrop.SetStyleOverride("opacity", null);
+            }
+        }
     }
 
     protected override Node Build()
     {
+        _buildCount++;
+        _dragOffsetY.OnUpdate ??= ApplyDragOffsetOverride;
         var context = Use<DialogPrimitive.Context>();
         var shared = context.Shared;
         bool open = context.Open;
@@ -155,7 +212,7 @@ internal sealed partial class ArcBottomSheetPanel : Component
             return null;
         }, open);
 
-        double dragY = _dragOffsetY.Value;
+        double dragY = _dragOffsetY.Peek();
         bool dragging = _dragging.Value;
 
         // Continuous scrim opacity: dims linearly as user drags sheet downward toward dismissal

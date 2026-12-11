@@ -95,7 +95,7 @@ public static class DonutChartMath
     public static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
 
     /// <summary>Culture used for en-US grouped numeric and share formatting.</summary>
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Exact TKCode.Arc spring specifications
     /// <summary>First-view sweep reveal spring: <c>SpringSpec.FromVisual(0.72, 0)</c>.</summary>

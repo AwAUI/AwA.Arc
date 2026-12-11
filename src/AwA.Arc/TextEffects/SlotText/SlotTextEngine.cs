@@ -40,7 +40,7 @@ internal sealed class SlotTextEngine
     private static readonly string[] s_digitStrings = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     private static readonly string[] s_lowerStrings = BuildCharTable(Lower);
     private static readonly string[] s_upperStrings = BuildCharTable(Upper);
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly SpringSpec s_exitWidthSpring = SpringSpec.FromVisual(0.35, 0.0);
 
     private const double WidthRestDelta = 0.05;

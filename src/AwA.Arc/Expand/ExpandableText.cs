@@ -24,8 +24,13 @@ public sealed partial class ExpandableText : Component
     private readonly State<bool> _animating = new(false);
     private readonly State<double> _measuredFullHeight = new(0);
     private readonly Ref<Element> _textRef = new();
+    private readonly Ref<Element> _viewportRef = new();
 
     private bool? _lastOpen;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _height.IsAnimating;
 
     public string Text { get; set; } = "";
     public int Lines { get; set; } = 3;
@@ -39,10 +44,25 @@ public sealed partial class ExpandableText : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount() => _height.Dispose();
+    protected override void OnUnmount()
+    {
+        _height.Dispose();
+    }
+
+    private void ApplyHeightOverride(double h)
+    {
+        _viewportRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{Math.Max(0.0, h):0.##}px"));
+    }
+
+    private void ClearHeightOverride()
+    {
+        _viewportRef.Current?.SetStyleOverride("height", null);
+    }
 
     protected override Node Build()
     {
+        _buildCount++;
+        _height.OnUpdate ??= ApplyHeightOverride;
         bool open = _expanded.Sync(Expanded, DefaultExpanded, ExpandedChanged);
         var motion = ArcThemeManager.MotionLevel;
         string text = Text ?? "";
@@ -102,6 +122,7 @@ public sealed partial class ExpandableText : Component
             if (motion != ArcMotionLevel.Full || clock is null || fullH <= collapsedHeight + 1.0)
             {
                 _height.Stop();
+                ClearHeightOverride();
                 _animating.Value = false;
                 return null;
             }
@@ -122,6 +143,7 @@ public sealed partial class ExpandableText : Component
             {
                 if (!cancelled && IsMounted)
                 {
+                    ClearHeightOverride();
                     _animating.Value = false;
                 }
             });
@@ -135,7 +157,7 @@ public sealed partial class ExpandableText : Component
         bool canExpand = fullHeight > 0.5 ? (overflowsByMeasure || overflowsByLength) : overflowsByLength;
 
         bool animating = _animating.Value;
-        double animatedHeight = _height.Value;
+        double animatedHeight = _height.Peek();
 
         // Zero-frame-flash height lock on the exact toggle frame before UseEffect starts the spring
         bool isStartingToggle = _lastOpen.HasValue && _lastOpen.Value != open && motion == ArcMotionLevel.Full && fullHeight > collapsedHeight + 1.0;
@@ -183,6 +205,7 @@ public sealed partial class ExpandableText : Component
 
         var viewport = new Div
         {
+            Ref = _viewportRef,
             Class = "relative w-full overflow-hidden",
             Style = viewportStyle,
             Children = viewportChildren,

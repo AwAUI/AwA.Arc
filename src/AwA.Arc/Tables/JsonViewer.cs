@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
@@ -20,10 +21,12 @@ namespace AwA.Arc;
 public sealed partial class JsonViewer : Component
 {
     private readonly JsonViewerProjectionEngine _engine = new();
+    private readonly RowAccordionAnimator<JsonViewerRowModel> _accordion = new();
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private readonly HashSet<string> _closedWhileSearching = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _pages = new(StringComparer.Ordinal);
     private string _closedNeedle = string.Empty;
+    private string? _pendingExpandParent;
 
     private readonly State<int> _stateVersion = new(0);
     private readonly State<string> _uncontrolledQuery = new("");
@@ -134,6 +137,7 @@ public sealed partial class JsonViewer : Component
     public string? CurrentPath => _activePath.Peek() ?? _resolvedActivePath;
     public string? ParseError => _engine.ParseError;
     public int BuildCount { get; private set; }
+    public bool HasActiveAnimationTimer => _accordion.IsAnimating;
 
     // ── Imperative Public API ─────────────────────────────────────────────────────────────────
 
@@ -144,6 +148,8 @@ public sealed partial class JsonViewer : Component
         {
             return;
         }
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         _expanded.Clear();
         _expanded.UnionWith(JsonViewerPaths.AllBranches(_engine.Root.Element, EffectiveRootName));
         _closedNeedle = ActiveNeedle;
@@ -158,6 +164,8 @@ public sealed partial class JsonViewer : Component
         {
             return;
         }
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         string rootName = EffectiveRootName;
         _expanded.Clear();
         if (_engine.Root.IsBranch)
@@ -198,6 +206,8 @@ public sealed partial class JsonViewer : Component
     /// <summary>Sets the search query (updates uncontrolled state and invokes <see cref="QueryChanged"/>).</summary>
     public void SetQuery(string query)
     {
+        _accordion.Cancel();
+        _pendingExpandParent = null;
         string safe = query ?? "";
         if (Query is null)
         {
@@ -268,6 +278,8 @@ public sealed partial class JsonViewer : Component
 
     protected override void OnUnmount()
     {
+        _accordion.Dispose();
+        _pendingExpandParent = null;
         _copyResetTimer?.Dispose();
         _copyResetTimer = null;
         _engine.Dispose();
@@ -297,6 +309,8 @@ public sealed partial class JsonViewer : Component
         bool docChanged = _engine.EnsureDocument(Json, Value, Element, rootName, expandDepth);
         if (docChanged)
         {
+            _accordion.Cancel();
+            _pendingExpandParent = null;
             _expanded.Clear();
             _closedWhileSearching.Clear();
             _pages.Clear();
@@ -371,6 +385,24 @@ public sealed partial class JsonViewer : Component
             Virtualized,
             VirtualizationThreshold);
         _lastWindow = window;
+
+        if (_pendingExpandParent is { } expandParent)
+        {
+            _pendingExpandParent = null;
+            if (!window.IsVirtualized && motionLevel == ArcMotionLevel.Full)
+            {
+                var revealed = CollectDescendantRowIds(rows, expandParent);
+                if (revealed.Count > 0)
+                {
+                    _accordion.BeginExpand(expandParent, revealed, palette.RowSlotHeight, staggerSeconds: 0.018, maxStaggerIndex: 8, slideFromX: -4.0);
+                }
+            }
+        }
+        if (window.IsVirtualized && _accordion.ActiveCount > 0)
+        {
+            _accordion.Cancel();
+        }
+        _accordion.SyncLoop(Root, motionLevel, BumpStateVersion);
 
         if (!_readyNotified && OnReady is not null)
         {
@@ -649,7 +681,7 @@ public sealed partial class JsonViewer : Component
                 bool valueCopied = copiedKey is not null && string.Equals(copiedKey, MakeCopyKey(row.Id, JsonViewerCopyKind.Value), StringComparison.Ordinal);
                 bool pathCopied = copiedKey is not null && string.Equals(copiedKey, MakeCopyKey(row.Id, JsonViewerCopyKind.Path), StringComparison.Ordinal);
 
-                bodyNodes.Add(JsonViewerRowRenderer.BuildRow(
+                var rowNode = JsonViewerRowRenderer.BuildRow(
                     row: row,
                     visibleIndex: i,
                     isActive: isActive,
@@ -670,7 +702,40 @@ public sealed partial class JsonViewer : Component
                     onRowHover: HandleRowHover,
                     onCopy: CopyRow,
                     onShowMore: HandleShowMore,
-                    onRowKeyDown: HandleRowKeyDown));
+                    onRowKeyDown: HandleRowKeyDown);
+                bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(row.Id, rowNode));
+
+                if (!window.IsVirtualized && !row.IsOpen && _accordion.TryGetExitingGroup(row.Id, out var exitingRows))
+                {
+                    for (int ex = 0; ex < exitingRows.Count; ex++)
+                    {
+                        var exRow = exitingRows[ex].Row;
+                        var exNode = JsonViewerRowRenderer.BuildRow(
+                            row: exRow,
+                            visibleIndex: -1,
+                            isActive: false,
+                            isHovered: false,
+                            isMatch: false,
+                            isCurrentMatch: false,
+                            searchNeedle: null,
+                            showGuides: ShowGuides,
+                            activeBranchId: null,
+                            isCopyable: false,
+                            valueCopied: false,
+                            pathCopied: false,
+                            pageSize: PageSize,
+                            palette: palette,
+                            motionLevel: motionLevel,
+                            onSetExpanded: SetExpanded,
+                            onRowSelect: HandleRowSelect,
+                            onRowHover: HandleRowHover,
+                            onCopy: CopyRow,
+                            onShowMore: HandleShowMore,
+                            onRowKeyDown: HandleRowKeyDown,
+                            isExiting: true);
+                        bodyNodes.Add(_accordion.WrapIfAnimating(exRow.Id, exNode, isExiting: true));
+                    }
+                }
             }
 
             if (window.IsVirtualized && window.BottomSpacerHeight > 0.0)
@@ -776,6 +841,24 @@ public sealed partial class JsonViewer : Component
         if (current == expanded)
         {
             return;
+        }
+
+        var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
+        if (!_lastWindow.IsVirtualized && motion == ArcMotionLevel.Full && _lastPalette is { } pal)
+        {
+            if (expanded)
+            {
+                _pendingExpandParent = path;
+            }
+            else
+            {
+                _pendingExpandParent = null;
+                var collapsing = CollectDescendantRows(_engine.Rows, path);
+                if (collapsing.Count > 0)
+                {
+                    _accordion.BeginCollapse(path, collapsing, pal.RowSlotHeight, slideToX: -3.0);
+                }
+            }
         }
 
         if (_engine.Search is { } search && search.Ancestors.Contains(path))
@@ -1068,5 +1151,51 @@ public sealed partial class JsonViewer : Component
             }
         }
         return _engine.IndexOf(rootName) >= 0 ? rootName : rows[0].Id;
+    }
+
+    private static List<string> CollectDescendantRowIds(IReadOnlyList<JsonViewerRowModel> rows, string parentId)
+    {
+        var list = new List<string>();
+        int start = -1;
+        int parentDepth = -1;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (string.Equals(rows[i].Id, parentId, StringComparison.Ordinal))
+            {
+                start = i + 1;
+                parentDepth = rows[i].Depth;
+                break;
+            }
+        }
+        if (start < 0) return list;
+        for (int i = start; i < rows.Count; i++)
+        {
+            if (rows[i].Depth <= parentDepth) break;
+            list.Add(rows[i].Id);
+        }
+        return list;
+    }
+
+    private static List<(string Id, JsonViewerRowModel Row)> CollectDescendantRows(IReadOnlyList<JsonViewerRowModel> rows, string parentId)
+    {
+        var list = new List<(string, JsonViewerRowModel)>();
+        int start = -1;
+        int parentDepth = -1;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (string.Equals(rows[i].Id, parentId, StringComparison.Ordinal))
+            {
+                start = i + 1;
+                parentDepth = rows[i].Depth;
+                break;
+            }
+        }
+        if (start < 0) return list;
+        for (int i = start; i < rows.Count; i++)
+        {
+            if (rows[i].Depth <= parentDepth) break;
+            list.Add((rows[i].Id, rows[i]));
+        }
+        return list;
     }
 }

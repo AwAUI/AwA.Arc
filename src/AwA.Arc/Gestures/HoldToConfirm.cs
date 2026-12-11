@@ -45,11 +45,16 @@ public sealed partial class HoldToConfirm : Component
     private readonly MotionValue _progress = new(0d);
     private readonly State<bool> _holding = new(false);
     private readonly State<bool> _confirmed = new(false);
+    private readonly Ref<Element> _fillRef = new();
 
     private IDisposable? _tickTimer;
     private IDisposable? _resetTimer;
     private TimeSpan _startedAt;
     private bool _isHolding;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _tickTimer is not null || _progress.IsAnimating;
 
     public string Label { get; set; } = "Hold to confirm";
     public string? ConfirmingLabel { get; set; }
@@ -65,8 +70,10 @@ public sealed partial class HoldToConfirm : Component
 
     protected override Node Build()
     {
+        _buildCount++;
+        _progress.OnUpdate ??= ApplyProgressOverride;
         var tokens = ArcThemeManager.Tokens;
-        double progress = Math.Clamp(_progress.Value, 0d, 1d);
+        double progress = Math.Clamp(_progress.Peek(), 0d, 1d);
         bool holding = _holding.Value;
         bool confirmed = _confirmed.Value;
 
@@ -144,6 +151,7 @@ public sealed partial class HoldToConfirm : Component
             double rightInset = Math.Clamp((1d - progress) * 100d, 0d, 100d);
             var invertedOverlay = new Div
             {
+                Ref = _fillRef,
                 Class = ArcParts.Cn(
                     "pointer-events-none absolute inset-0 z-20 flex items-center justify-center overflow-hidden whitespace-nowrap",
                     gapClass,
@@ -192,6 +200,14 @@ public sealed partial class HoldToConfirm : Component
         _resetTimer?.Dispose();
         _resetTimer = null;
         _progress.Dispose();
+    }
+
+    private void ApplyProgressOverride(double value)
+    {
+        if (_fillRef.Current is not { IsAttached: true } fill) return;
+        double p = Math.Clamp(value, 0d, 1d);
+        double rightInset = Math.Clamp((1d - p) * 100d, 0d, 100d);
+        fill.SetStyleOverride("clip-path", FormattableString.Invariant($"inset(0 {rightInset:0.##}% 0 0)"));
     }
 
     private NodeList BuildFaceChildren(string text, string iconSizeClass)

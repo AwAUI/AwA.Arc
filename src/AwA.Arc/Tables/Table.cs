@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Platform;
 using AwAUI.Tailwind;
 using AwAUI.UI;
@@ -55,6 +56,8 @@ public sealed partial class Table : Component
     private readonly Dictionary<string, double> _resizedWidths = new(StringComparer.Ordinal);
     private readonly TableViewIndex _viewIndex = new();
     private readonly ScrollController _scrollController = new();
+    private readonly RowFlipAnimator _flipAnimator = new();
+    private readonly Ref<Element> _bodyRef = new();
 
     private string? _anchorRowId;
     private double _scrollTop;
@@ -64,6 +67,9 @@ public sealed partial class Table : Component
     private bool _lastVirtualized;
     private int _buildCount;
     private bool _readyNotified;
+    private bool _hasUserSort;
+    private long _lastOrderHash;
+    private bool _hasOrderHash;
 
     // Column resize drag state
     private string? _resizingColumnKey;
@@ -123,6 +129,12 @@ public sealed partial class Table : Component
 
     /// <summary>Controlled active sort direction.</summary>
     public TableSortDirection? SortDirection { get; set; }
+
+    /// <summary>Initial uncontrolled sort column key applied once on first build (matching official Arc <c>defaultSort</c>).</summary>
+    public string? DefaultSortKey { get; set; }
+
+    /// <summary>Initial uncontrolled sort direction used with <see cref="DefaultSortKey"/> (defaults to <see cref="TableSortDirection.Ascending"/>).</summary>
+    public TableSortDirection DefaultSortDirection { get; set; } = TableSortDirection.Ascending;
 
     /// <summary>Invoked when the user changes sort column or direction.</summary>
     public Action<string?, TableSortDirection>? SortChanged { get; set; }
@@ -218,10 +230,10 @@ public sealed partial class Table : Component
     public bool IsVirtualized => _lastVirtualized;
 
     /// <summary>Current active sort column key (controlled or uncontrolled).</summary>
-    public string? ActiveSortKey => SortKey ?? _uncontrolledSortKey.Peek();
+    public string? ActiveSortKey => SortKey ?? (_hasUserSort ? _uncontrolledSortKey.Peek() : (DefaultSortKey ?? _uncontrolledSortKey.Peek()));
 
     /// <summary>Current active sort direction (controlled or uncontrolled).</summary>
-    public TableSortDirection ActiveSortDirection => ResolveSortDirection(ActiveSortKey);
+    public TableSortDirection ActiveSortDirection => ResolveSortDirection(ActiveSortKey, ResolveUncontrolledSortDirectionPeek());
 
     /// <summary>Current keyboard-focused display row index, or -1 if none.</summary>
     public int FocusedDisplayIndex => _focusedDisplayIndex.Peek();
@@ -245,17 +257,21 @@ public sealed partial class Table : Component
         }
     }
 
-    /// <summary>Always <c>false</c>: <see cref="Table"/> uses zero idle animation timers.</summary>
-    public bool HasActiveAnimationTimer => false;
+    /// <summary>True only during an active sort FLIP glide animation; always <c>false</c> when idle or when motion is Reduced/Off.</summary>
+    public bool HasActiveAnimationTimer => _flipAnimator.IsAnimating;
+
+    internal double GetRowFlipOffset(string rowId) => _flipAnimator.GetCurrentOffsetY(rowId);
 
     protected override void OnUnmount()
     {
+        _flipAnimator.Dispose();
         _uncontrolledSelectedIds.Clear();
         _resizedWidths.Clear();
         _scrollController.Stop();
         _anchorRowId = null;
         _resizingColumnKey = null;
         _readyNotified = false;
+        _hasOrderHash = false;
     }
 
     /// <summary>Programmatically sets the sort column and direction.</summary>
@@ -266,6 +282,7 @@ public sealed partial class Table : Component
 
         if (SortKey is null && SortDirection is null)
         {
+            _hasUserSort = true;
             _uncontrolledSortKey.Value = normalizedKey;
             _uncontrolledSortDir.Value = normalizedDir;
         }
@@ -358,8 +375,12 @@ public sealed partial class Table : Component
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
 
         // Subscribe to reactive state
-        string? sortKey = SortKey ?? _uncontrolledSortKey.Value;
-        TableSortDirection uncontrolledSortDir = _uncontrolledSortDir.Value;
+        string? rawUncontrolledKey = _uncontrolledSortKey.Value;
+        TableSortDirection rawUncontrolledDir = _uncontrolledSortDir.Value;
+        string? sortKey = SortKey ?? (_hasUserSort ? rawUncontrolledKey : (DefaultSortKey ?? rawUncontrolledKey));
+        TableSortDirection uncontrolledSortDir = _hasUserSort || string.IsNullOrEmpty(DefaultSortKey)
+            ? rawUncontrolledDir
+            : (DefaultSortDirection == TableSortDirection.None ? TableSortDirection.Ascending : DefaultSortDirection);
         TableSortDirection sortDir = ResolveSortDirection(sortKey, uncontrolledSortDir);
         int singleSelected = SelectedIndex ?? _uncontrolledSelectedIndex.Value;
         _ = _selectionVersion.Value;
@@ -400,6 +421,16 @@ public sealed partial class Table : Component
         bool isVirtualized = Virtualize ?? (totalRows > TableTokens.VirtualizationThreshold);
         _lastVirtualized = isVirtualized;
 
+        // Detect sort / filter / data order changes for official Arc Smooth FLIP row glide (zero animation on scroll/hover/select)
+        long orderHash = ComputeOrderHash(rows, order, sortKey, sortDir);
+        if (_hasOrderHash && orderHash != _lastOrderHash && motion == ArcMotionLevel.Full)
+        {
+            _flipAnimator.CaptureBeforeReorder(_bodyRef.Current, fadeNewRows: isVirtualized);
+        }
+        _lastOrderHash = orderHash;
+        _hasOrderHash = true;
+        _flipAnimator.BeginBuild(isAbsolutePositioned: false);
+
         TableViewportWindow window;
         if (isVirtualized && totalRows > 0)
         {
@@ -412,24 +443,30 @@ public sealed partial class Table : Component
         _lastWindowStart = window.StartIndex;
         _lastWindowEnd = window.EndIndex;
 
-        string transitionClass = motion == ArcMotionLevel.Off ? "" : "transition-colors duration-150";
+        string transitionClass = motion == ArcMotionLevel.Off ? "" : "transition-colors duration-200";
         string padXClass = Density switch
         {
             TableDensity.Compact => "px-3",
             TableDensity.Comfortable => "px-[18px]",
             _ => "px-4",
         };
+        string primaryPadXClass = Density switch
+        {
+            TableDensity.Compact => "pl-2 pr-3",
+            TableDensity.Comfortable => "pl-2.5 pr-[18px]",
+            _ => "pl-2 pr-4",
+        };
         string headerPyClass = Density switch
         {
-            TableDensity.Compact => "py-2",
-            TableDensity.Comfortable => "py-3",
-            _ => "py-2.5",
+            TableDensity.Compact => "py-1.5",
+            TableDensity.Comfortable => "py-2.5",
+            _ => "py-2",
         };
         string rowPyClass = Density switch
         {
             TableDensity.Compact => "py-1.5",
-            TableDensity.Comfortable => "py-3.5",
-            _ => "py-3",
+            TableDensity.Comfortable => "py-3",
+            _ => "py-2.5",
         };
         string borderCellClass = Bordered ? "border-r border-border-subtle last:border-r-0" : "";
 
@@ -450,6 +487,7 @@ public sealed partial class Table : Component
             motion,
             transitionClass,
             padXClass,
+            primaryPadXClass,
             headerPyClass,
             borderCellClass,
             headerHeight);
@@ -461,7 +499,7 @@ public sealed partial class Table : Component
         {
             if (IsLoading)
             {
-                BuildLoadingSkeletonRows(bodyChildren, columns, isMultiSelect, palette, motion, padXClass, rowPyClass);
+                BuildLoadingSkeletonRows(bodyChildren, columns, isMultiSelect, palette, motion, padXClass, primaryPadXClass, rowPyClass);
             }
             else
             {
@@ -500,6 +538,8 @@ public sealed partial class Table : Component
                 bool isFocused = focusedIdx == displayIdx;
                 bool isStriped = Striped && (displayIdx % 2 == 1);
 
+                _flipAnimator.RegisterRow(row.Id, displayIdx * rowHeight);
+
                 bodyChildren.Add(BuildDataRow(
                     row,
                     displayIdx,
@@ -515,9 +555,12 @@ public sealed partial class Table : Component
                     motion,
                     transitionClass,
                     padXClass,
+                    primaryPadXClass,
                     rowPyClass,
                     borderCellClass,
-                    isVirtualized ? rowHeight : (double?)null));
+                    isVirtualized ? rowHeight : (double?)null,
+                    rowHeight,
+                    _flipAnimator.GetRowRef(row.Id)));
             }
 
             if (window.BottomSpacerHeight > 0.5)
@@ -534,13 +577,16 @@ public sealed partial class Table : Component
             }
         }
 
+        _flipAnimator.EndBuild(Root, _bodyRef.Current, motion);
+
         // Scrollable body container
         bool scrollableBody = isVirtualized || MaxHeight.HasValue;
         var bodyDiv = new Div
         {
+            Ref = _bodyRef,
             Role = Role.Group,
             Class = ArcParts.Cn(
-                "relative flex flex-col",
+                "relative flex flex-col w-full",
                 scrollableBody ? "overflow-y-auto overscroll-contain" : null),
             Style = scrollableBody
                 ? FormattableString.Invariant($"height: {viewportHeight:F0}px; max-height: {viewportHeight:F0}px;")
@@ -558,7 +604,7 @@ public sealed partial class Table : Component
             var loadingVeil = BuildLoadingVeil(palette, motion);
             bodySection = new Div
             {
-                Class = "relative flex flex-col",
+                Class = "relative flex flex-col w-full",
                 Children = [bodyDiv, loadingVeil],
             };
         }
@@ -567,11 +613,29 @@ public sealed partial class Table : Component
             bodySection = bodyDiv;
         }
 
+        // Horizontal scroller enforcing official Arc min-width (560px) so columns never collapse to "..."
+        bool enforceMinWidth = columns.Count >= 3;
+        var tableScroller = new Div
+        {
+            Class = "relative w-full overflow-x-auto overscroll-x-contain",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-col w-full",
+                    Style = enforceMinWidth
+                        ? FormattableString.Invariant($"min-width: {TableTokens.MinTableWidth:F0}px;")
+                        : null,
+                    Children = [headerRow, bodySection],
+                },
+            ],
+        };
+        tableScroller.Attributes["data-slot"] = "arc-table-scroller";
+
         // 3. Optional footer (selection count + Clear selection + custom Footer slot)
         bool showFooter = ShowFooter ?? (isMultiSelect || Footer is not null);
-        var rootChildren = new NodeList(showFooter ? 3 : 2);
-        rootChildren.Add(headerRow);
-        rootChildren.Add(bodySection);
+        var rootChildren = new NodeList(showFooter ? 2 : 1);
+        rootChildren.Add(tableScroller);
 
         if (showFooter)
         {
@@ -623,7 +687,7 @@ public sealed partial class Table : Component
         return ArcParts.Style(
             tableRoot,
             "arc-table",
-            "flex flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-resting outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            "flex w-full min-w-0 flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-resting outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Class,
             Rest);
     }
@@ -639,6 +703,7 @@ public sealed partial class Table : Component
         ArcMotionLevel motion,
         string transitionClass,
         string padXClass,
+        string primaryPadXClass,
         string headerPyClass,
         string borderCellClass,
         double headerHeight)
@@ -661,7 +726,7 @@ public sealed partial class Table : Component
             var selectCell = new Div
             {
                 Key = "__hdr-select",
-                Class = ArcParts.Cn("flex shrink-0 items-center justify-center", borderCellClass),
+                Class = ArcParts.Cn("flex self-stretch shrink-0 items-center justify-center pl-2", borderCellClass),
                 Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
                 Children = [checkboxBtn],
             };
@@ -682,8 +747,9 @@ public sealed partial class Table : Component
                 TableColumnAlignment.Center => "justify-center text-center",
                 _ => "justify-start text-left",
             };
-            string? widthStyle = ResolveColumnWidthStyle(col);
-            string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
+            string cellPadClass = (ci == 0 && isMultiSelect) ? primaryPadXClass : padXClass;
+            string? widthStyle = ResolveColumnWidthStyle(col, out bool hasFixedWidth);
+            string flexClass = hasFixedWidth ? "shrink-0 min-w-0" : "flex-1 min-w-0";
             string? sortedBgStyle = isSorted
                 ? $"background-color: {palette.ColumnTintCss};"
                 : null;
@@ -705,10 +771,12 @@ public sealed partial class Table : Component
                         Key = "hdr-" + col.Key,
                         Class = TailwindMerge.Cn(
                             flexClass,
-                            "inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
+                            "group self-stretch inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                            cellPadClass,
+                            headerPyClass,
                             transitionClass,
                             alignClass,
-                            isSorted ? "text-foreground" : "text-secondary hover:text-foreground",
+                            isSorted ? "text-foreground" : "text-muted hover:text-foreground",
                             borderCellClass),
                         Style = cellStyle,
                         OnClick = _ => ToggleSort(colKey),
@@ -717,6 +785,7 @@ public sealed partial class Table : Component
                     btn.Attributes["type"] = "button";
                     btn.Attributes["role"] = "columnheader";
                     btn.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
+                    if (isSorted) btn.Attributes["data-sorted"] = "true";
                     headerCells.Add(btn);
                 }
                 else
@@ -724,10 +793,12 @@ public sealed partial class Table : Component
                     var btn = new UIButton
                     {
                         Class = TailwindMerge.Cn(
-                            "flex-1 min-w-0 inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
+                            "group flex-1 self-stretch min-w-0 inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                            cellPadClass,
+                            headerPyClass,
                             transitionClass,
                             alignClass,
-                            isSorted ? "text-foreground" : "text-secondary hover:text-foreground"),
+                            isSorted ? "text-foreground" : "text-muted hover:text-foreground"),
                         OnClick = _ => ToggleSort(colKey),
                         Children = labelAndGlyph,
                     };
@@ -736,12 +807,13 @@ public sealed partial class Table : Component
                     var wrapper = new Div
                     {
                         Key = "hdr-" + col.Key,
-                        Class = ArcParts.Cn(flexClass, "relative flex items-center", borderCellClass),
+                        Class = ArcParts.Cn(flexClass, "relative flex self-stretch items-center", transitionClass, borderCellClass),
                         Style = cellStyle,
                         Children = [btn, BuildResizeHandle(col)],
                     };
                     wrapper.Attributes["role"] = "columnheader";
                     wrapper.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
+                    if (isSorted) wrapper.Attributes["data-sorted"] = "true";
                     headerCells.Add(wrapper);
                 }
             }
@@ -754,9 +826,11 @@ public sealed partial class Table : Component
                 var nonSortHeader = new Div
                 {
                     Key = "hdr-" + col.Key,
-                    Class = ArcParts.Cn(
+                    Class = TailwindMerge.Cn(
                         flexClass,
-                        "relative flex items-center text-xs font-medium text-secondary",
+                        "relative flex self-stretch items-center text-sm font-medium text-muted",
+                        cellPadClass,
+                        headerPyClass,
                         alignClass,
                         borderCellClass),
                     Style = cellStyle,
@@ -771,9 +845,7 @@ public sealed partial class Table : Component
         {
             Role = Role.Row,
             Class = ArcParts.Cn(
-                "flex items-center gap-4 border-b border-border bg-surface-muted/75",
-                padXClass,
-                headerPyClass,
+                "flex w-full items-stretch border-b border-border bg-surface",
                 StickyHeader ? "sticky top-0 z-10" : null),
             Style = FormattableString.Invariant($"min-height: {headerHeight:F0}px;"),
             Children = headerCells,
@@ -797,9 +869,12 @@ public sealed partial class Table : Component
         ArcMotionLevel motion,
         string transitionClass,
         string padXClass,
+        string primaryPadXClass,
         string rowPyClass,
         string borderCellClass,
-        double? fixedRowHeight)
+        double? fixedRowHeight,
+        double nominalRowHeight,
+        Ref<Element> rowRef)
     {
         var cellNodes = new NodeList(columns.Count + (isMultiSelect ? 1 : 0));
 
@@ -829,7 +904,7 @@ public sealed partial class Table : Component
             {
                 Key = "sel-" + row.Id,
                 Role = Role.Cell,
-                Class = ArcParts.Cn("flex shrink-0 items-center justify-center", borderCellClass),
+                Class = ArcParts.Cn("flex self-stretch shrink-0 items-center justify-center pl-2", borderCellClass),
                 Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
                 Children = [checkboxBtn],
             });
@@ -845,8 +920,9 @@ public sealed partial class Table : Component
                 TableColumnAlignment.Center => "justify-center text-center",
                 _ => "justify-start text-left",
             };
-            string? widthStyle = ResolveColumnWidthStyle(col);
-            string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
+            string cellPadClass = (ci == 0 && isMultiSelect) ? primaryPadXClass : padXClass;
+            string? widthStyle = ResolveColumnWidthStyle(col, out bool hasFixedWidth);
+            string flexClass = hasFixedWidth ? "shrink-0 min-w-0" : "flex-1 min-w-0";
 
             Node content;
             if (row.CellNodes is not null && row.CellNodes.TryGetValue(col.Key, out var customNode) && customNode is not null)
@@ -863,25 +939,35 @@ public sealed partial class Table : Component
             }
 
             string? colTint = null;
-            if (ci == sortedColumnIndex && !isSelected)
+            if (ci == sortedColumnIndex)
             {
-                colTint = isStriped
-                    ? $"background-color: {palette.StripeColumnCss};"
-                    : $"background-color: {palette.ColumnTintCss};";
+                colTint = isSelected
+                    ? $"background-color: {palette.SelectedColumnCss};"
+                    : isStriped
+                        ? $"background-color: {palette.StripeColumnCss};"
+                        : $"background-color: {palette.ColumnTintCss};";
             }
 
-            cellNodes.Add(new Div
+            var cellDiv = new Div
             {
                 Key = "c-" + col.Key,
                 Role = Role.Cell,
-                Class = ArcParts.Cn(
+                Class = TailwindMerge.Cn(
                     flexClass,
-                    "flex items-center text-sm text-foreground",
+                    "flex self-stretch items-center text-sm text-foreground",
+                    cellPadClass,
+                    rowPyClass,
+                    transitionClass,
                     alignClass,
                     borderCellClass),
                 Style = CombineStyles(widthStyle, colTint),
                 Children = [content],
-            });
+            };
+            if (ci == sortedColumnIndex)
+            {
+                cellDiv.Attributes["data-sorted"] = "true";
+            }
+            cellNodes.Add(cellDiv);
         }
 
         // Compute OKLCH row fill
@@ -895,24 +981,22 @@ public sealed partial class Table : Component
             bgStyle = $"background-color: {palette.StripeBaseCss};";
         }
 
-        string? heightStyle = fixedRowHeight.HasValue
+        string heightStyle = fixedRowHeight.HasValue
             ? FormattableString.Invariant($"height: {fixedRowHeight.Value:F0}px; box-sizing: border-box;")
-            : null;
+            : FormattableString.Invariant($"min-height: {nominalRowHeight:F0}px; box-sizing: border-box;");
 
         int capturedOriginal = originalIndex;
         int capturedDisplay = displayIndex;
-        string capturedId = row.Id;
         bool capturedDisabled = row.Disabled;
         bool clickable = !capturedDisabled && ((isMultiSelect && SelectsOnRowClick) || isSingleSelect || OnRowActivated is not null);
 
         var rowEl = new Div
         {
             Key = row.Id,
+            Ref = rowRef,
             Role = Role.Row,
             Class = TailwindMerge.Cn(
-                "flex items-center gap-4 border-b border-border-subtle last:border-b-0",
-                padXClass,
-                rowPyClass,
+                "flex w-full items-stretch border-b border-border-subtle last:border-b-0 bg-surface",
                 transitionClass,
                 Hoverable && !isSelected && !capturedDisabled ? "hover:bg-surface-muted/70" : null,
                 isFocused ? "ring-2 ring-inset ring-focus-ring" : null,
@@ -922,6 +1006,7 @@ public sealed partial class Table : Component
             Children = cellNodes,
         };
         rowEl.Attributes["data-slot"] = "arc-table-row";
+        rowEl.Attributes["data-row-id"] = row.Id;
         rowEl.Attributes["aria-rowindex"] = (displayIndex + 2).ToString(CultureInfo.InvariantCulture);
         if (isSelected)
         {
@@ -942,29 +1027,34 @@ public sealed partial class Table : Component
 
     private static Node BuildSortGlyph(bool isSorted, bool isDescending, ArcMotionLevel motion)
     {
-        var icon = isSorted ? ArcIcons.ArrowUp : ArcIcons.ArrowUpDown;
-        string? transformStyle = null;
-        if (isSorted)
+        // Official Arc SortableDataTable sort icon:
+        // Persistent single ArrowUp glyph so CSS/spring transforms smoothly interpolate 0deg <-> 180deg
+        // without unmounting the SVG node. Unsorted columns stay visually quiet until hovered/focused.
+        string deg = isDescending ? "180deg" : "0deg";
+        string scale = isSorted ? "1" : "0.75";
+        string transformStyle = motion switch
         {
-            string deg = isDescending ? "180deg" : "0deg";
-            transformStyle = motion switch
-            {
-                ArcMotionLevel.Off => $"transform: rotate({deg});",
-                ArcMotionLevel.Reduced => $"transform: rotate({deg}); transition: opacity 120ms ease;",
-                _ => $"transform: rotate({deg}); transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 150ms ease;",
-            };
-        }
+            ArcMotionLevel.Off => $"transform: rotate({deg}) scale({scale});",
+            ArcMotionLevel.Reduced => $"transform: rotate({deg}) scale({scale}); transition: opacity 120ms ease;",
+            _ => $"transform: rotate({deg}) scale({scale}); transition: transform 467ms var(--ease-arc-snappy), opacity 200ms var(--ease-arc-enter);",
+        };
 
-        var svg = ArcParts.Glyph(
-            icon,
-            ArcParts.Cn("size-3.5 shrink-0 pointer-events-none", isSorted ? "text-accent" : "opacity-50"));
-        if (transformStyle is not null)
+        var glyph = ArcParts.Glyph(ArcIcons.ArrowUp, "size-4 shrink-0 pointer-events-none");
+        var iconHost = new Span
         {
-            svg.Style = transformStyle;
-        }
-        svg.Attributes["data-slot"] = "arc-table-sort-icon";
-        svg.Attributes["data-direction"] = !isSorted ? "none" : (isDescending ? "desc" : "asc");
-        return svg;
+            Key = "__sort-glyph",
+            Class = ArcParts.Cn(
+                "inline-flex size-4 shrink-0 items-center justify-center pointer-events-none",
+                isSorted
+                    ? "opacity-100 text-foreground"
+                    : "opacity-0 text-muted group-hover:opacity-60 group-focus-visible:opacity-60"),
+            Style = transformStyle,
+            Children = [glyph],
+        };
+        iconHost.Attributes["aria-hidden"] = "true";
+        iconHost.Attributes["data-slot"] = "arc-table-sort-icon";
+        iconHost.Attributes["data-direction"] = !isSorted ? "none" : (isDescending ? "desc" : "asc");
+        return iconHost;
     }
 
     private static UIButton BuildCheckboxButton(
@@ -1063,12 +1153,13 @@ public sealed partial class Table : Component
         TablePalette palette,
         ArcMotionLevel motion,
         string padXClass,
+        string primaryPadXClass,
         string rowPyClass)
     {
         int count = Math.Clamp(SkeletonRows, 1, 12);
         var container = new Div
         {
-            Class = "flex flex-col",
+            Class = "flex flex-col w-full",
             Children = new NodeList(count),
         };
         container.Attributes["data-slot"] = "arc-table-loading";
@@ -1082,7 +1173,7 @@ public sealed partial class Table : Component
                 cells.Add(new Div
                 {
                     Key = "sk-sel",
-                    Class = "flex shrink-0 items-center justify-center",
+                    Class = "flex self-stretch shrink-0 items-center justify-center pl-2",
                     Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
                     Children =
                     [
@@ -1099,12 +1190,13 @@ public sealed partial class Table : Component
             {
                 var col = columns[c];
                 int pct = 52 + ((r * 17 + c * 23) % 36);
-                string? widthStyle = ResolveColumnWidthStyle(col);
-                string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
+                string cellPadClass = (c == 0 && isMultiSelect) ? primaryPadXClass : padXClass;
+                string? widthStyle = ResolveColumnWidthStyle(col, out bool hasFixedWidth);
+                string flexClass = hasFixedWidth ? "shrink-0 min-w-0" : "flex-1 min-w-0";
                 cells.Add(new Div
                 {
                     Key = "sk-" + col.Key,
-                    Class = ArcParts.Cn(flexClass, "flex items-center", col.EffectiveAlignment == TableColumnAlignment.Right ? "justify-end" : "justify-start"),
+                    Class = TailwindMerge.Cn(flexClass, "flex self-stretch items-center", cellPadClass, rowPyClass, col.EffectiveAlignment == TableColumnAlignment.Right ? "justify-end" : "justify-start"),
                     Style = widthStyle,
                     Children =
                     [
@@ -1120,7 +1212,8 @@ public sealed partial class Table : Component
             container.Children.Add(new Div
             {
                 Key = FormattableString.Invariant($"sk-row-{r}"),
-                Class = ArcParts.Cn("flex items-center gap-4 border-b border-border-subtle last:border-b-0", padXClass, rowPyClass),
+                Class = "flex w-full items-stretch border-b border-border-subtle last:border-b-0",
+                Style = FormattableString.Invariant($"min-height: {ResolveRowHeight():F0}px;"),
                 Children = cells,
             });
         }
@@ -1169,7 +1262,8 @@ public sealed partial class Table : Component
             {
                 Key = "__footer-count",
                 Class = ArcParts.Cn(
-                    "text-xs font-medium tabular-nums",
+                    Density == TableDensity.Compact ? "text-xs font-medium tabular-nums" : "text-sm tabular-nums",
+                    transitionClass,
                     hasSelection ? "text-foreground" : "text-muted"),
             });
 
@@ -1179,8 +1273,10 @@ public sealed partial class Table : Component
                 {
                     Key = "__footer-clear",
                     Class = ArcParts.Cn(
-                        "inline-flex items-center rounded-control px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        transitionClass),
+                        "inline-flex items-center rounded-control px-3 font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        Density == TableDensity.Compact ? "text-xs" : "text-sm",
+                        transitionClass,
+                        motion == ArcMotionLevel.Full ? "animate-arc-pop-in" : null),
                     Style = FormattableString.Invariant($"height: {(Density == TableDensity.Compact ? TableTokens.CompactClearButtonHeight : TableTokens.ClearButtonHeight):F0}px;"),
                     OnClick = _ => ClearSelection(),
                     Children = [new UIText(ClearSelectionLabel)],
@@ -1244,8 +1340,8 @@ public sealed partial class Table : Component
 
     private void ToggleSort(string key)
     {
-        string? currentKey = SortKey ?? _uncontrolledSortKey.Peek();
-        TableSortDirection currentDir = ResolveSortDirection(currentKey);
+        string? currentKey = ActiveSortKey;
+        TableSortDirection currentDir = ActiveSortDirection;
         bool sameColumn = string.Equals(currentKey, key, StringComparison.Ordinal);
 
         TableSortDirection nextDir;
@@ -1273,6 +1369,7 @@ public sealed partial class Table : Component
 
         if (SortKey is null && SortDirection is null)
         {
+            _hasUserSort = true;
             _uncontrolledSortKey.Value = nextKey;
             _uncontrolledSortDir.Value = nextDir;
         }
@@ -1626,16 +1723,48 @@ public sealed partial class Table : Component
         return measured > 32 ? measured : TableTokens.DefaultViewportHeight;
     }
 
-    private string? ResolveColumnWidthStyle(TableColumn col)
+    private TableSortDirection ResolveUncontrolledSortDirectionPeek()
+    {
+        if (!_hasUserSort && SortKey is null && SortDirection is null && !string.IsNullOrEmpty(DefaultSortKey))
+        {
+            return DefaultSortDirection == TableSortDirection.None ? TableSortDirection.Ascending : DefaultSortDirection;
+        }
+        return _uncontrolledSortDir.Peek();
+    }
+
+    private static long ComputeOrderHash(IReadOnlyList<TableRow> rows, int[] order, string? sortKey, TableSortDirection sortDir)
+    {
+        unchecked
+        {
+            long h = 1469598103934665603L;
+            h = (h ^ (long)sortDir) * 1099511628211L;
+            if (sortKey is not null)
+            {
+                h = (h ^ StringComparer.Ordinal.GetHashCode(sortKey)) * 1099511628211L;
+            }
+            h = (h ^ order.Length) * 1099511628211L;
+            int sample = Math.Min(order.Length, 64);
+            for (int i = 0; i < sample; i++)
+            {
+                h = (h ^ StringComparer.Ordinal.GetHashCode(rows[order[i]].Id)) * 1099511628211L;
+            }
+            return h;
+        }
+    }
+
+    private string? ResolveColumnWidthStyle(TableColumn col, out bool hasFixedWidth)
     {
         if (_resizedWidths.TryGetValue(col.Key, out double px))
         {
+            hasFixedWidth = true;
             return FormattableString.Invariant($"width: {px:F0}px; flex: 0 0 {px:F0}px;");
         }
         if (!string.IsNullOrWhiteSpace(col.Width))
         {
+            hasFixedWidth = true;
             return $"width: {col.Width}; flex: 0 0 {col.Width};";
         }
+        hasFixedWidth = false;
         if (col.MinWidth.HasValue)
         {
             return FormattableString.Invariant($"min-width: {col.MinWidth.Value:F0}px;");

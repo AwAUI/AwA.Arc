@@ -232,7 +232,7 @@ internal sealed class RulerReadoutRenderer
 
     private static readonly string[] s_fonts = ["Geist", "Inter", "sans-serif"];
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private readonly record struct ColumnKey(char Kind, int Index, char Text);
 

@@ -228,9 +228,15 @@ internal sealed partial class ExpandingButtonSegment : Component
 
     private readonly MotionValue _labelWidth = new(0);
     private readonly Ref<Element> _labelMeasureRef = new();
+    private readonly Ref<Element> _clipRef = new();
+    private readonly KeyValuePair<string, string>[] _clipStyleBuf = new KeyValuePair<string, string>[2];
     private bool _initialized;
     private bool _wasExpanded;
     private double _naturalLabelWidth = 56.0;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _labelWidth.IsAnimating;
 
     public ExpandingButtonItem Item { get; set; } = null!;
     public bool Small { get; set; }
@@ -244,8 +250,20 @@ internal sealed partial class ExpandingButtonSegment : Component
 
     protected override void OnUnmount() => _labelWidth.Dispose();
 
+    private void ApplyClipOverride(double width)
+    {
+        if (_clipRef.Current is not { IsAttached: true } clip) return;
+        double w = Math.Max(0.0, width);
+        double opacity = _naturalLabelWidth > 1.0 ? Math.Clamp(w / _naturalLabelWidth, 0.0, 1.0) : (IsExpanded ? 1.0 : 0.0);
+        _clipStyleBuf[0] = new KeyValuePair<string, string>("width", FormattableString.Invariant($"{w:0.##}px"));
+        _clipStyleBuf[1] = new KeyValuePair<string, string>("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
+        clip.SetStyleOverrides(_clipStyleBuf);
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
+        _labelWidth.OnUpdate ??= ApplyClipOverride;
         var tokens = ArcThemeManager.Tokens;
         var item = Item;
         bool expanded = IsExpanded;
@@ -296,7 +314,7 @@ internal sealed partial class ExpandingButtonSegment : Component
             return null;
         }, expanded, item.Label, item.DoneLabel);
 
-        double currentW = Math.Max(0, _labelWidth.Value);
+        double currentW = Math.Max(0, _labelWidth.Peek());
         double revealFraction = _naturalLabelWidth > 1 ? Math.Clamp(currentW / _naturalLabelWidth, 0, 1) : (expanded ? 1 : 0);
 
         float iconPx = Small ? 14f : 16f;
@@ -356,6 +374,7 @@ internal sealed partial class ExpandingButtonSegment : Component
 
         var labelClip = new Span
         {
+            Ref = _clipRef,
             Class = "inline-flex items-center overflow-hidden whitespace-nowrap",
             Style = _initialized
                 ? FormattableString.Invariant($"width: {currentW:0.##}px; opacity: {revealFraction:0.###};")

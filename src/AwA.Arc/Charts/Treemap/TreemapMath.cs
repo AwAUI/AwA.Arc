@@ -14,7 +14,7 @@ namespace AwA.Arc;
 public static class TreemapMath
 {
     /// <summary>Culture used for default en-US grouped numeric and percentage formatting.</summary>
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Gap in logical pixels separating neighboring tiles (<c>TreemapLayout.Gap = 2</c>).</summary>
     public const double TileGap = 2.0;

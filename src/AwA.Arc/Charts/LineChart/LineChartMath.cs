@@ -87,7 +87,7 @@ public static class LineChartMath
 
     private static readonly double[] s_niceFactors = [1.0, 2.0, 2.5, 5.0, 10.0];
     private static readonly double[] s_neutralSteps = [0.56, 0.42, 0.32];
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     #region Curve Sampling (ChartCurves 1:1)
 

@@ -36,7 +36,7 @@ public sealed record LineSeries(string Name, IReadOnlyList<double> Values, Color
 /// </summary>
 public sealed partial class LineChart : Component
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
     private readonly Ref<Element> _rootRef = new();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -53,6 +54,7 @@ public sealed partial class DataGrid : Component
     private readonly State<HashSet<string>> _flashedKeys = new(static () => new HashSet<string>(StringComparer.Ordinal));
 
     private readonly Ref<Element> _bodyRef = new();
+    private readonly RowFlipAnimator _flipAnimator = new();
     private IDisposable? _flashTimer;
     private bool _initialized;
 
@@ -292,6 +294,7 @@ public sealed partial class DataGrid : Component
             _boundStore.CellsChanged -= HandleStoreCellsChanged;
             _boundStore = null;
         }
+        _flipAnimator.Dispose();
     }
 
     private CultureInfo EffectiveCulture => Culture ?? CultureInfo.InvariantCulture;

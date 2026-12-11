@@ -54,7 +54,7 @@ internal static class RangeHistogramMath
     /// <summary>Spring preset for limit-bump strain kick (ArcMotionPresets.Morph).</summary>
     public static readonly SpringSpec KickSpring = ArcMotionPresets.Morph;
 
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>
     /// iOS-style rubber-band resistance: travel past a limit yields diminishing displacement and never

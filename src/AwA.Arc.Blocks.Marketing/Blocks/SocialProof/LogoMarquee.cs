@@ -8,22 +8,33 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Blocks;
 
 /// <summary>
-/// Continuous horizontal row of customer wordmarks with Play/Pause toggle and speed selector.
+/// Continuous horizontal row of customer wordmarks with Play/Pause toggle, hover pause,
+/// speed selector, soft edge masks, and zero-rebuild 60Hz+ seamless <c>translate3d</c> scrolling.
 /// </summary>
 public sealed partial class LogoMarquee : Component
 {
+    private const double GapPx = 16.0;
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+
     private static readonly string[] DefaultLogos =
     [
         "KESTREL", "NORTHWIND", "SOLSTICE", "VERIDIAN", "HALCYON", "MERIDIAN", "HYPERION", "VANGUARD",
     ];
 
     private static readonly string[] SpeedLabels = ["Slow", "Normal", "Fast"];
-    private static readonly double[] SpeedStepPx = [0.9, 1.8, 3.2];
+    private static readonly double[] SpeedPxPerSec = [32.0, 60.0, 108.0];
 
     private readonly State<bool> _playing = new(true);
     private readonly State<int> _speedIndex = new(1);
-    private readonly State<double> _offset = new(0.0);
+    private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _firstHalfRef = new();
+
+    private double _offsetPx;
+    private bool _hovered;
     private IDisposable? _timer;
+    private Action? _tickAction;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
 
     public string Eyebrow { get; set; } = "Powering modern engineering teams worldwide";
     public IReadOnlyList<string>? Logos { get; set; }
@@ -39,20 +50,30 @@ public sealed partial class LogoMarquee : Component
     {
         var logos = Logos is { Count: > 0 } ? Logos : DefaultLogos;
         bool playing = _playing.Value;
-        int speedIdx = Math.Clamp(_speedIndex.Value, 0, SpeedStepPx.Length - 1);
-        double offset = _offset.Value;
-
+        int speedIdx = Math.Clamp(_speedIndex.Value, 0, SpeedPxPerSec.Length - 1);
         bool allowMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-        if (playing && allowMotion) EnsureTimer();
-        else StopTimer();
 
-        var trackItems = new NodeList();
-        for (int repeat = 0; repeat < 2; repeat++)
+        UseEffect(() =>
         {
+            if (playing && allowMotion)
+            {
+                EnsureTimer();
+            }
+            else
+            {
+                StopTimer();
+            }
+            return null;
+        }, playing, allowMotion, speedIdx);
+
+        Node BuildHalf(Ref<Element>? halfRef, string keyPrefix, bool ariaHidden)
+        {
+            var items = new NodeList(logos.Count);
             for (int i = 0; i < logos.Count; i++)
             {
-                trackItems.Add(new Div
+                items.Add(new Div
                 {
+                    Key = $"{keyPrefix}-{i}",
                     Class = "inline-flex items-center gap-2 rounded-pill border border-border-subtle bg-surface-raised px-4 py-2 text-xs font-bold tracking-[0.18em] text-secondary shrink-0 select-none",
                     Children =
                     [
@@ -61,9 +82,18 @@ public sealed partial class LogoMarquee : Component
                     ],
                 });
             }
+            var group = new Div
+            {
+                Key = keyPrefix,
+                Ref = halfRef,
+                Class = "flex items-center gap-4 shrink-0 whitespace-nowrap",
+                Children = items,
+            };
+            if (ariaHidden) group.Attributes["aria-hidden"] = "true";
+            return group;
         }
 
-        var speedPills = new NodeList();
+        var speedPills = new NodeList(SpeedLabels.Length);
         for (int i = 0; i < SpeedLabels.Length; i++)
         {
             int captured = i;
@@ -90,46 +120,99 @@ public sealed partial class LogoMarquee : Component
             ],
         };
 
+        var track = new Div
+        {
+            Ref = _trackRef,
+            Class = "flex items-center gap-4 whitespace-nowrap will-change-transform",
+            Style = FormattableString.Invariant($"transform: translate3d(-{_offsetPx:0.##}px, 0, 0);"),
+            Children =
+            [
+                BuildHalf(_firstHalfRef, "half-a", ariaHidden: false),
+                BuildHalf(null, "half-b", ariaHidden: true),
+            ],
+        };
+
+        var viewport = new Div
+        {
+            Class = "relative overflow-hidden py-6 px-4 bg-surface",
+            OnPointerEnter = _ => _hovered = true,
+            OnPointerLeave = _ =>
+            {
+                _hovered = false;
+                _hasLastTickTime = false;
+            },
+            Children =
+            [
+                track,
+                new Div
+                {
+                    Class = "pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-surface to-transparent",
+                },
+                new Div
+                {
+                    Class = "pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface to-transparent",
+                },
+            ],
+        };
+
         return BlockParts.Shell(
             "arc-block-logo-marquee",
             Class,
             Rest,
             [
                 BlockParts.HeaderBar("Customer marquee", Eyebrow, controls, ArcIcons.Globe),
-                new Div
-                {
-                    Class = "overflow-hidden py-6 px-4 bg-surface",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-4 whitespace-nowrap",
-                            Style = string.Format(CultureInfo.InvariantCulture, "transform: translateX(-{0:0.##}px);", offset % 480.0),
-                            Children = trackItems,
-                        },
-                    ],
-                },
+                viewport,
             ]);
     }
 
     private void EnsureTimer()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
-        void ScheduleNext() => _timer = clock.Schedule(TimeSpan.FromMilliseconds(40), Tick);
-        void Tick()
+        _tickAction ??= Tick;
+        _hasLastTickTime = false;
+        _timer = clock.Schedule(s_frameStep, _tickAction);
+    }
+
+    private void Tick()
+    {
+        _timer = null;
+        if (!IsMounted || !_playing.Peek() || Root?.Clock is not { } clock) return;
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
         {
-            _timer = null;
-            if (!IsMounted || !_playing.Peek() || Root?.Clock is null) return;
-            int idx = Math.Clamp(_speedIndex.Peek(), 0, SpeedStepPx.Length - 1);
-            _offset.Value = (_offset.Peek() + SpeedStepPx[idx]) % 480.0;
-            ScheduleNext();
+            _hasLastTickTime = false;
+            return;
         }
-        ScheduleNext();
+
+        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : (1.0 / 60.0);
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        if (dt <= 0.0005 || dt > 0.05) dt = 1.0 / 60.0;
+
+        if (!_hovered)
+        {
+            int idx = Math.Clamp(_speedIndex.Peek(), 0, SpeedPxPerSec.Length - 1);
+            double halfW = _firstHalfRef.Current is { } halfEl && halfEl.BoundingRect.Width > 32f
+                ? halfEl.BoundingRect.Width + GapPx
+                : 960.0;
+
+            _offsetPx += SpeedPxPerSec[idx] * dt;
+            if (_offsetPx >= halfW)
+            {
+                _offsetPx %= halfW;
+            }
+
+            _trackRef.Current?.SetStyleOverride(
+                "transform",
+                FormattableString.Invariant($"translate3d(-{_offsetPx:0.##}px, 0, 0)"));
+        }
+
+        _timer = clock.Schedule(s_frameStep, _tickAction!);
     }
 
     private void StopTimer()
     {
         _timer?.Dispose();
         _timer = null;
+        _hasLastTickTime = false;
     }
 }

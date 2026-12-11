@@ -20,7 +20,7 @@ internal static class SlopeChartMath
     public const double Pad = 14.0;
     public const double HitRadius = 22.0;
 
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Official TKCode.Arc tooltip follow spring (<c>SpringSpec.FromPhysical(480, 42)</c>).</summary>
     public static readonly SpringSpec TooltipFollowSpring = SpringSpec.FromPhysical(480.0, 42.0);

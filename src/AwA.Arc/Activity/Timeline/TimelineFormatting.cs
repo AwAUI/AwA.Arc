@@ -19,7 +19,7 @@ internal readonly record struct TimelineDayGroup(
 /// </summary>
 public static class TimelineFormatting
 {
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Arc's default locale (en-US).</summary>
     public static CultureInfo DefaultCulture => s_enUs;

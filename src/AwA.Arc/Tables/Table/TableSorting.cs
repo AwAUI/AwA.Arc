@@ -11,7 +11,7 @@ namespace AwA.Arc;
 /// </summary>
 public static class TableValues
 {
-    private static readonly CompareInfo s_compare = CultureInfo.GetCultureInfo("en").CompareInfo;
+    private static readonly CompareInfo s_compare = global::AwA.Arc.ArcCulture.Get("en").CompareInfo;
     private static readonly CompareOptions s_options = ProbeOptions();
 
     /// <summary>Returns true when a cell string is null or empty.</summary>
@@ -191,7 +191,7 @@ public static class TableValues
     {
         try
         {
-            _ = CultureInfo.GetCultureInfo("en").CompareInfo.Compare(
+            _ = global::AwA.Arc.ArcCulture.Get("en").CompareInfo.Compare(
                 "a", "B", CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
             return CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
         }

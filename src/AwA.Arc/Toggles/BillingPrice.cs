@@ -36,7 +36,7 @@ public sealed partial class BillingPrice : Component
 
     protected override Node Build()
     {
-        var culture = CultureInfo.GetCultureInfo("en-US");
+        var culture = global::AwA.Arc.ArcCulture.Get("en-US");
         int decimals = Math.Max(0, Decimals);
         string format = "N" + decimals.ToString(CultureInfo.InvariantCulture);
         string currency = Currency ?? "";

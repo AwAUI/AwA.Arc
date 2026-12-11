@@ -217,32 +217,75 @@ public sealed partial class DataGrid
                 }
             }
 
-            var titleKids = new NodeList
+            var motion = ArcThemeManager.Peek().MotionLevel;
+            bool isSorted = sortDir != DataGridSortDirection.None;
+            bool sortDesc = sortDir == DataGridSortDirection.Descending;
+
+            var titleKids = new NodeList(3);
+            var headerLabel = new UIText(col.Header)
             {
-                new UIText(col.Header)
-                {
-                    Class = "truncate text-xs font-semibold text-secondary",
-                },
+                Class = ArcDataGridParts.Cn("truncate text-xs font-semibold", isSorted ? "text-foreground" : "text-secondary"),
             };
 
-            if (sortDir != DataGridSortDirection.None)
+            if (col.Sortable)
             {
-                titleKids.Add(ArcDataGridParts.Glyph(
-                    sortDir == DataGridSortDirection.Ascending ? ArcIcons.ArrowUp : ArcIcons.ArrowDown,
-                    "size-3 text-accent shrink-0"));
-                if (sorts.Count > 1)
+                string deg = sortDesc ? "180deg" : "0deg";
+                string scale = isSorted ? "1" : "0.8";
+                string glyphStyle = motion == ArcMotionLevel.Off
+                    ? $"transform: rotate({deg}) scale({scale});"
+                    : motion == ArcMotionLevel.Reduced
+                        ? $"transform: rotate({deg}) scale({scale}); transition: opacity 120ms ease;"
+                        : $"transform: rotate({deg}) scale({scale}); transition: transform 467ms var(--ease-arc-snappy), opacity 160ms var(--ease-arc-standard);";
+
+                var sortGlyph = new Span
                 {
-                    titleKids.Add(new Span((sortIndex + 1).ToString(CultureInfo.InvariantCulture))
+                    Key = "__dg-sort-glyph",
+                    Class = ArcDataGridParts.Cn(
+                        "inline-flex size-3.5 shrink-0 items-center justify-center pointer-events-none",
+                        isSorted
+                            ? "opacity-100 text-foreground"
+                            : "opacity-0 text-muted group-hover/hdr:opacity-35"),
+                    Style = glyphStyle,
+                    Children = [ArcDataGridParts.Glyph(ArcIcons.ArrowUp, "size-3 shrink-0 pointer-events-none")],
+                };
+                sortGlyph.Attributes["aria-hidden"] = "true";
+                sortGlyph.Attributes["data-slot"] = "arc-datagrid-sort-icon";
+                sortGlyph.Attributes["data-direction"] = !isSorted ? "none" : (sortDesc ? "desc" : "asc");
+
+                if (col.EffectiveAlign == DataGridAlign.Right)
+                {
+                    if (isSorted && sorts.Count > 1)
                     {
-                        Class = "text-[10px] font-semibold text-accent tabular-nums",
-                    });
+                        titleKids.Add(new Span((sortIndex + 1).ToString(CultureInfo.InvariantCulture))
+                        {
+                            Class = "text-[10px] font-semibold text-accent tabular-nums",
+                        });
+                    }
+                    titleKids.Add(sortGlyph);
+                    titleKids.Add(headerLabel);
                 }
+                else
+                {
+                    titleKids.Add(headerLabel);
+                    titleKids.Add(sortGlyph);
+                    if (isSorted && sorts.Count > 1)
+                    {
+                        titleKids.Add(new Span((sortIndex + 1).ToString(CultureInfo.InvariantCulture))
+                        {
+                            Class = "text-[10px] font-semibold text-accent tabular-nums",
+                        });
+                    }
+                }
+            }
+            else
+            {
+                titleKids.Add(headerLabel);
             }
 
             var headerBtn = new UIButton
             {
                 Class = ArcDataGridParts.Cn(
-                    "flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-3 cursor-pointer outline-none",
+                    "group/hdr flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-3 cursor-pointer outline-none",
                     AlignClass(col.EffectiveAlign)),
                 OnPointerDown = e =>
                 {
@@ -258,6 +301,10 @@ public sealed partial class DataGrid
                     }
                     if (col.Sortable)
                     {
+                        if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full)
+                        {
+                            _flipAnimator.CaptureBeforeReorder(_bodyRef.Current, fadeNewRows: true);
+                        }
                         _sorts.Value = new List<DataGridSort>(DataGridSorting.ToggleSort(_sorts.Peek(), col.Key, multiSort: shift));
                         _cachedViewKey = int.MinValue;
                         NotifyLayoutChanged();
@@ -397,6 +444,8 @@ public sealed partial class DataGrid
             };
         }
 
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        _flipAnimator.BeginBuild(isAbsolutePositioned: true);
         var bodyNodes = new NodeList(Math.Max(4, layout.VisibleRowCount + 4));
 
         // Render only the visible virtualized window [FirstVisibleRow..LastVisibleRow]
@@ -412,12 +461,15 @@ public sealed partial class DataGrid
             }
             else if (line.Row is { } row)
             {
+                _flipAnimator.RegisterRow(row.Id, topPx);
                 bodyNodes.Add(BuildDataRow(
                     store, view, row, line.DisplayRowIndex, line.RowNumber,
                     layout, gutterW, stickyLeft, stickyRight, leftPinCount, rightPinStart,
-                    flashedKeys, topPx, isPinnedBand: false));
+                    flashedKeys, topPx, isPinnedBand: false, rowRef: _flipAnimator.GetRowRef(row.Id)));
             }
         }
+
+        _flipAnimator.EndBuild(Root, _bodyRef.Current, motion);
 
         // Fill preview dashed overlay & draggable fill handle corner square
         int topPinCount = view.TopPinnedRows.Count;
@@ -587,7 +639,8 @@ public sealed partial class DataGrid
         int rightPinStart,
         HashSet<string> flashedKeys,
         double? topPx,
-        bool isPinnedBand)
+        bool isPinnedBand,
+        Ref<Element>? rowRef = null)
     {
         bool isChecked = _selection.SelectedRowIds.Contains(row.Id);
         IReadOnlyList<DataGridColumn> visibleCols = view.VisibleColumns;
@@ -696,6 +749,7 @@ public sealed partial class DataGrid
         var rowEl = new Div
         {
             Key = row.Id,
+            Ref = rowRef,
             Class = ArcDataGridParts.Cn(
                 rowPosClass,
                 isChecked ? "bg-accent-subtle/30" : (isPinnedBand ? "bg-surface-muted/35" : stripeClass),

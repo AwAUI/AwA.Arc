@@ -21,16 +21,15 @@ internal static class TreeTableGlyphButton
         Action<PointerEvent> onClick)
     {
         double extent = palette.ChevronExtent;
-        string transitionClass = motionLevel switch
+        string glyphStyle = motionLevel switch
         {
-            ArcMotionLevel.Full => "transition-transform duration-200 ease-out",
-            ArcMotionLevel.Reduced => "transition-opacity duration-100",
-            _ => "",
+            ArcMotionLevel.Full => FormattableString.Invariant($"transform: rotate({(expanded ? 90 : 0)}deg); transition: transform 467ms var(--ease-arc-snappy);"),
+            ArcMotionLevel.Reduced => FormattableString.Invariant($"transform: rotate({(expanded ? 90 : 0)}deg); transition: opacity 100ms ease;"),
+            _ => FormattableString.Invariant($"transform: rotate({(expanded ? 90 : 0)}deg);"),
         };
 
-        var glyph = ArcParts.Glyph(
-            ArcIcons.ChevronRight,
-            ArcParts.Cn("size-3.5 arc-chevron pointer-events-none", transitionClass, expanded ? "rotate-90" : null));
+        var glyph = ArcParts.Glyph(ArcIcons.ChevronRight, "size-3.5 arc-chevron pointer-events-none");
+        glyph.Style = glyphStyle;
 
         var btn = new UIButton
         {
@@ -135,8 +134,6 @@ internal static class TreeTableHeader
             });
         }
 
-        string sortTransition = motionLevel == ArcMotionLevel.Full ? "transition-transform duration-200 ease-out" : "";
-
         for (int c = 0; c < columns.Count; c++)
         {
             var col = columns[c];
@@ -152,14 +149,30 @@ internal static class TreeTableHeader
             if (col.Sortable)
             {
                 string colKey = col.Key;
-                var sortGlyph = isSorted
-                    ? ArcParts.Glyph(
-                        ArcIcons.ArrowUp,
-                        ArcParts.Cn(
-                            "size-3.5 shrink-0 pointer-events-none text-accent",
-                            sortTransition,
-                            activeSortDir == TreeTableSortDirection.Descending ? "rotate-180" : null))
-                    : ArcParts.Glyph(ArcIcons.ChevronsUpDown, "size-3.5 shrink-0 pointer-events-none text-muted/70");
+                bool isDescending = isSorted && activeSortDir == TreeTableSortDirection.Descending;
+                string deg = isDescending ? "180deg" : "0deg";
+                string translateY = isSorted ? "0px" : "2px";
+                string glyphStyle = motionLevel switch
+                {
+                    ArcMotionLevel.Off => $"transform: translateY({translateY}) rotate({deg});",
+                    ArcMotionLevel.Reduced => $"transform: translateY({translateY}) rotate({deg}); transition: opacity 120ms ease;",
+                    _ => $"transform: translateY({translateY}) rotate({deg}); transition: transform 467ms var(--ease-arc-snappy), opacity 200ms var(--ease-arc-enter);",
+                };
+
+                var sortGlyph = new Span
+                {
+                    Key = "__tt-sort-glyph",
+                    Class = ArcParts.Cn(
+                        "inline-flex size-3.5 shrink-0 items-center justify-center pointer-events-none",
+                        isSorted
+                            ? "opacity-100 text-foreground"
+                            : "opacity-0 text-muted group-hover:opacity-55 group-focus-visible:opacity-55"),
+                    Style = glyphStyle,
+                    Children = [ArcParts.Glyph(ArcIcons.ArrowUp, "size-3.5 shrink-0 pointer-events-none")],
+                };
+                sortGlyph.Attributes["aria-hidden"] = "true";
+                sortGlyph.Attributes["data-slot"] = "arc-tree-table-sort-icon";
+                sortGlyph.Attributes["data-direction"] = !isSorted ? "none" : (isDescending ? "desc" : "asc");
 
                 var btnChildren = new NodeList(2);
                 if (col.AlignRight)
@@ -177,7 +190,7 @@ internal static class TreeTableHeader
                 var sortBtn = new UIButton
                 {
                     Class = ArcParts.Cn(
-                        "inline-flex items-center gap-1.5 rounded-[10px] px-2 py-1 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring hover:bg-foreground/6",
+                        "group inline-flex items-center gap-1.5 rounded-[10px] px-2 py-1 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring hover:bg-foreground/6",
                         motionLevel == ArcMotionLevel.Off ? null : "transition-colors",
                         isSorted ? "text-foreground" : "text-secondary hover:text-foreground"),
                     OnClick = _ => onToggleSort(colKey),

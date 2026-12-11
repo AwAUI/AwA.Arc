@@ -22,7 +22,12 @@ public partial class ExpandableClamp : Component
     private readonly State<bool> _animating = new(false);
     private readonly State<double> _measuredHeight = new(0);
     private readonly Ref<Element> _bodyRef = new();
+    private readonly Ref<Element> _viewportRef = new();
     private bool? _lastOpen;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _height.IsAnimating;
 
     /// <summary>Number of visible lines when collapsed (default 3).</summary>
     public int Lines { get; set; } = 3;
@@ -64,12 +69,24 @@ public partial class ExpandableClamp : Component
 
     protected override void OnUnmount() => _height.Dispose();
 
+    private void ApplyHeightOverride(double h)
+    {
+        _viewportRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{Math.Max(0.0, h):0.##}px"));
+    }
+
+    private void ClearHeightOverride()
+    {
+        _viewportRef.Current?.SetStyleOverride("height", null);
+    }
+
     protected virtual string SlotName => "arc-expandable-clamp";
 
     protected virtual NodeList ResolveContentNodes() => Children ?? new NodeList();
 
     protected override Node Build()
     {
+        _buildCount++;
+        _height.OnUpdate ??= ApplyHeightOverride;
         bool open = _expanded.Sync(Expanded, DefaultExpanded, ExpandedChanged);
         var motion = ArcThemeManager.MotionLevel;
         int lines = Math.Max(1, Lines);
@@ -114,6 +131,7 @@ public partial class ExpandableClamp : Component
             if (motion != ArcMotionLevel.Full || Root?.Clock is not { } clock || fullH <= collapsedH + 1.0)
             {
                 _height.Stop();
+                ClearHeightOverride();
                 _animating.Value = false;
                 return null;
             }
@@ -126,7 +144,11 @@ public partial class ExpandableClamp : Component
             bool cancelled = false;
             _height.AnimateTo(clock, targetH, ArcSpring.Smooth, onSettled: () =>
             {
-                if (!cancelled && IsMounted) _animating.Value = false;
+                if (!cancelled && IsMounted)
+                {
+                    ClearHeightOverride();
+                    _animating.Value = false;
+                }
             });
             return () => { cancelled = true; };
         }, open, lines, collapsedH, motion);
@@ -135,7 +157,7 @@ public partial class ExpandableClamp : Component
         bool overflows = measured > collapsedH + 2.0;
         bool showToggle = AlwaysShowToggle || overflows;
         bool animating = _animating.Value;
-        double animatedH = _height.Value;
+        double animatedH = _height.Peek();
 
         string? viewportStyle = null;
         if (animating)
@@ -169,6 +191,7 @@ public partial class ExpandableClamp : Component
 
         var viewport = new Div
         {
+            Ref = _viewportRef,
             Class = "relative w-full overflow-hidden",
             Style = viewportStyle,
             Children = viewportChildren,

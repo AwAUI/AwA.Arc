@@ -56,7 +56,7 @@ internal static class RulerSliderPhysics
     /// <summary>Spring expanding/collapsing entering or leaving digit columns (Arc Morph: 0.42s, bounce 0.16).</summary>
     public static readonly SpringSpec MorphSpring = ArcMotionPresets.Morph;
 
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>
     /// iOS-style rubber-band resistance past a bound:

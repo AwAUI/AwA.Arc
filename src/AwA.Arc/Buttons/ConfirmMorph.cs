@@ -61,6 +61,7 @@ public sealed partial class ConfirmMorph : Component
     private readonly State<bool> _counting = new(false);
     private readonly State<int> _secondsLeft = new(0);
     private readonly State<bool> _isUndoing = new(false);
+    private readonly Ref<Element> _holdFillRef = new();
 
     private IDisposable? _timeoutTimer;
     private IDisposable? _holdTimer;
@@ -73,6 +74,9 @@ public sealed partial class ConfirmMorph : Component
     private bool _isHolding;
     private int _generation;
     private bool _unmounted;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public string Label { get; set; } = "Delete project";
     public SvgDocument? Icon { get; set; }
@@ -111,15 +115,25 @@ public sealed partial class ConfirmMorph : Component
         _holdProgress.Dispose();
     }
 
+    private void ApplyHoldFillOverride(double value)
+    {
+        if (_holdFillRef.Current is not { IsAttached: true } fill) return;
+        double p = Math.Clamp(value, 0d, 1d);
+        double rightInset = Math.Clamp((1d - p) * 100d, 0d, 100d);
+        fill.SetStyleOverride("clip-path", FormattableString.Invariant($"inset(0 {rightInset:0.##}% 0 0)"));
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
+        _holdProgress.OnUpdate ??= ApplyHoldFillOverride;
         _unmounted = false;
         var tokens = ArcThemeManager.Tokens;
         var state = _state.Sync(State, DefaultState, StateChanged);
         bool counting = _counting.Value && state == ConfirmMorphState.Confirming;
         int secondsLeft = _secondsLeft.Value;
         bool isUndoing = _isUndoing.Value;
-        double holdRatio = Math.Clamp(_holdProgress.Value, 0d, 1d);
+        double holdRatio = Math.Clamp(_holdProgress.Peek(), 0d, 1d);
         bool hasUndo = UndoAction is not null || OnUndo is not null;
         bool isDanger = Tone == ConfirmMorphTone.Danger;
 
@@ -240,6 +254,7 @@ public sealed partial class ConfirmMorph : Component
             var baseLabel = new Span(ConfirmLabel) { Class = "relative z-10 pointer-events-none" };
             var fillOverlay = new Span(ConfirmLabel)
             {
+                Ref = _holdFillRef,
                 Class = ArcParts.Cn(
                     "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-pill",
                     isDanger ? "bg-danger text-white" : "bg-foreground text-background"),
