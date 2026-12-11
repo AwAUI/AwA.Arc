@@ -916,25 +916,48 @@ public sealed partial class ConfirmPopover : Component
         bool hasPhrase = !string.IsNullOrEmpty(RequireConfirmationText);
         bool confirmDisabled = busy || (hasPhrase && !PhraseSatisfied);
 
-        // Background + integrated directional pointer caret surface (DrawingSurface, ClipToBounds = false)
+        // Background + integrated directional pointer caret surface.
+        // Expanded beyond the panel bounds by the shadow + caret bleed so AwAUI's ContentInk
+        // includes the full floating shadow and caret when opacity < 1 allocates an offscreen layer.
+        const float bleedX = ConfirmPopoverTokens.SurfaceBleedX;
+        const float bleedTop = ConfirmPopoverTokens.SurfaceBleedTop;
+        const float bleedBottom = ConfirmPopoverTokens.SurfaceBleedBottom;
+
         var bgSurface = new DrawingSurface(ctx =>
         {
+            float cardWidth = ctx.ContentBox.Width - 2f * bleedX;
+            float cardHeight = ctx.ContentBox.Height - bleedTop - bleedBottom;
+            if (cardWidth <= 1f || cardHeight <= 1f)
+            {
+                return;
+            }
+
             var currentTokens = ArcThemeManager.PeekTokens();
-            ConfirmPopoverPainter.PaintSurface(
-                ctx.DrawingContext,
-                ctx.ContentBox,
-                (float)currentTokens.RadiusPanel,
-                _placement.ActualSide,
-                ShowArrow,
-                _placement.ArrowCenterOffset,
-                (float)_motion.ErrorPulse,
-                currentTokens);
+            ctx.DrawingContext.Save();
+            ctx.DrawingContext.Translate(bleedX, bleedTop);
+            try
+            {
+                ConfirmPopoverPainter.PaintSurface(
+                    ctx.DrawingContext,
+                    new Rect(0f, 0f, cardWidth, cardHeight),
+                    (float)currentTokens.RadiusPanel,
+                    _placement.ActualSide,
+                    ShowArrow,
+                    _placement.ArrowCenterOffset,
+                    (float)_motion.ErrorPulse,
+                    currentTokens);
+            }
+            finally
+            {
+                ctx.DrawingContext.Restore();
+            }
         })
         {
             Ref = _surfaceRef,
             ClipToBounds = false,
             Class = "pointer-events-none",
-            Style = "position: absolute; inset: 0; width: 100%; height: 100%;",
+            Style = FormattableString.Invariant(
+                $"position: absolute; left: -{bleedX:0}px; top: -{bleedTop:0}px; right: -{bleedX:0}px; bottom: -{bleedBottom:0}px;"),
         };
         bgSurface.Attributes["aria-hidden"] = "true";
         bgSurface.Attributes["data-slot"] = "arc-confirm-popover-surface";

@@ -116,6 +116,15 @@ internal static class ConfirmPopoverTokens
     public const float ArrowFillet = 2.5f;
     public const float ArrowTipInset = 1.6f;
 
+    /// <summary>
+    /// Overscan bleed around the background <see cref="AwAUI.UI.DrawingSurface"/> so the floating drop shadow
+    /// (dark mode: offsetY 22 + blur 55 ≈ 118 px reach) and directional caret stay inside the panel's
+    /// <c>ContentInk</c> during opacity-layer entrance/exit fades and incremental damage tracking.
+    /// </summary>
+    public const float SurfaceBleedX = 104f;
+    public const float SurfaceBleedTop = 84f;
+    public const float SurfaceBleedBottom = 128f;
+
     /// <summary>Viewport collision padding (8 px).</summary>
     public const float ViewportPadding = 8f;
 

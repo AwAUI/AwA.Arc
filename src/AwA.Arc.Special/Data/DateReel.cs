@@ -25,7 +25,7 @@ public sealed partial class DateReel : Component
     private readonly string[] _monthNames = new string[12];
     private readonly Stopwatch _fallbackClock = Stopwatch.StartNew();
 
-    private CultureInfo _culture = CultureInfo.GetCultureInfo("en-US");
+    private CultureInfo _culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private DateTime _currentDate;
     private bool _initialized;
     private bool _syncing;
@@ -363,7 +363,7 @@ public sealed partial class DateReel : Component
     {
         try
         {
-            _culture = CultureInfo.GetCultureInfo(string.IsNullOrWhiteSpace(cultureName) ? "en-US" : cultureName);
+            _culture = global::AwA.Arc.ArcCulture.Get(string.IsNullOrWhiteSpace(cultureName) ? "en-US" : cultureName);
         }
         catch (CultureNotFoundException)
         {

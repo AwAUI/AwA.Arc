@@ -25,7 +25,7 @@ public sealed partial class WindowRange : Component
 {
     private const double FrameDtSec = 1.0 / 60.0;
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly FocusOptions s_pointerFocusOptions = new() { Origin = FocusOrigin.Pointer, PreventScroll = true };
 
     private static readonly double[] s_defaultData =

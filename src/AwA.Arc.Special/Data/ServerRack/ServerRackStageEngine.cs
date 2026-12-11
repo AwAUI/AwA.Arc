@@ -19,7 +19,7 @@ internal sealed partial class ServerRackStageEngine
     internal const double PlinthMarginTop = 8.0;
     internal const double PlinthHeight = 18.0;
     internal const double LidOverhang = 48.0;
-    internal const double IdleFrameInterval = 1.0 / 24.0;
+    internal const double IdleFrameInterval = 1.0 / 12.0;
     internal const double RackMaxWidth = 640.0;
 
     private static readonly string[] s_metricLabels = ["CPU", "Memory", "Network"];

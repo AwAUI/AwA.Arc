@@ -99,7 +99,7 @@ public sealed partial class BookingPill : Component
     private int _currentInfants;
     private int? _lastInfantsProp;
 
-    private CultureInfo _culture = CultureInfo.GetCultureInfo("en-US");
+    private CultureInfo _culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private string _lastCultureName = "en-US";
     private string? _announcement;
 

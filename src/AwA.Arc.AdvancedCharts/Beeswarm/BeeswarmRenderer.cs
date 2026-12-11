@@ -77,7 +77,7 @@ internal readonly record struct BeeswarmTooltipRowSpec(
 /// </summary>
 internal static class BeeswarmFormatting
 {
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public static string Grouped(double value) => value.ToString("#,0.#", EnUs);
 

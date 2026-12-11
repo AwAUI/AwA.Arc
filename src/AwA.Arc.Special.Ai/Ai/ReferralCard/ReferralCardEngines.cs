@@ -113,7 +113,7 @@ internal sealed class ReferralGlyphCache
 internal sealed class ReferralRollingOdometer
 {
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private long _target;
     private double _fromValue;

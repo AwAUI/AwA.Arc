@@ -33,7 +33,7 @@ public sealed partial class SankeyFlow : Component
     private const double TipGap = 14.0;
     private const double TapSlop = 10.0;
     private const int MaxSpokenDestinations = 5;
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Discrete states (only mutate on explicit particle toggle click or crossing the 420px upright breakpoint)
     private readonly State<bool> _particlesEnabled = new(true);

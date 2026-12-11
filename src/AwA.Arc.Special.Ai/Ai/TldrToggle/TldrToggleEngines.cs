@@ -107,10 +107,14 @@ internal sealed class TldrToggleModeGlideEngine
         Color shadow = dark ? new Color(0f, 0f, 0f, 0.28f) : new Color(0f, 0f, 0f, 0.07f);
         dc.FillRoundRect(new RoundRect(new Rect(pill.X, pill.Y + 1f, pill.Width, pill.Height), radius), shadow);
         dc.FillRoundRect(new RoundRect(pill, radius), tokens.Surface);
-        dc.StrokeRoundRect(
-            new RoundRect(pill, radius),
-            ArcSpecialAiParts.WithAlpha(tokens.Border, dark ? 0.85f : 0.95f),
-            new Stroke(1f));
+        var strokeRect = pill.Inflate(-0.5f);
+        if (strokeRect.Width > 1f && strokeRect.Height > 1f)
+        {
+            dc.StrokeRoundRect(
+                new RoundRect(strokeRect, MathF.Max(0f, radius - 0.5f)),
+                ArcSpecialAiParts.WithAlpha(tokens.Border, dark ? 0.85f : 0.95f),
+                new Stroke(1f));
+        }
     }
 }
 

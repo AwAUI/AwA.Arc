@@ -165,12 +165,12 @@ public sealed partial class DataGrid : Component
         }
     }
 
-    // Exact official motionTokens.spring.snappy (visualDuration: 0.26s, bounce: 0.12) matching AtomUI.Arc!
+    // Exact official motionTokens.spring.snappy (visualDuration: 0.26s, bounce: 0.12) & smooth (0.40s, 0) matching Arc UI
     private static readonly SpringSpec SnappySpring = ArcMotionPresets.Snappy;
-    private static readonly SpringSpec SortFlipSpring = SpringSpec.FromVisual(0.70, 0.08);
     private static readonly TimeSpan AnimFrameInterval = TimeSpan.FromMilliseconds(16);
 
     private readonly Ref<Element> _bodyRef = new();
+    private readonly RowFlipAnimator _flipAnimator = new();
     private SpringRect _selRect;
     private SpringRect _actRect;
     private SpringRect _fillRect;
@@ -182,11 +182,6 @@ public sealed partial class DataGrid : Component
     private double _lastCellDownMs = -1000;
     private CellCoord? _lastCellDownCoord;
     private bool _draggingRows;
-
-    // 700ms FLIP sort row transition state
-    private Dictionary<string, float>? _sortPrevY;
-    private TimeSpan _sortAnimStart;
-    private bool _sortAnimActive;
 
     // Rendered layout cache for O(1) pointer drag hit-testing
     private float[] _renderedColLefts = Array.Empty<float>();
@@ -243,8 +238,7 @@ public sealed partial class DataGrid : Component
         _animTimer?.Dispose();
         _animTimer = null;
         _hasLastAnimTime = false;
-        _sortPrevY = null;
-        _sortAnimActive = false;
+        _flipAnimator.Dispose();
         _cachedRows = null;
         _cachedCols = null;
         _cachedFiltered = null;
@@ -554,7 +548,8 @@ public sealed partial class DataGrid : Component
         _lastDisplayItems = displayItems;
 
         // Update spring overlay targets (selection rect, active cell outline, dashed fill-handle preview)
-        bool reducedMotion = ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full;
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        bool reducedMotion = motion != ArcMotionLevel.Full;
         bool snapOverlay = reducedMotion || _snapNextOverlay;
         _snapNextOverlay = false;
         bool needAnim = false;
@@ -608,30 +603,6 @@ public sealed partial class DataGrid : Component
         else
         {
             _fillRect.Clear();
-        }
-
-        // Compute 700ms FLIP spring progress for animated sorting
-        double sortProgress = 1.0;
-        double sortFadeIn = 1.0;
-        if (_sortAnimActive && !reducedMotion && Root?.Clock is { } sortClk)
-        {
-            double elapsed = (sortClk.Now - _sortAnimStart).TotalSeconds;
-            if (elapsed >= 0.70)
-            {
-                _sortAnimActive = false;
-                _sortPrevY = null;
-            }
-            else
-            {
-                sortProgress = Math.Clamp(1.0 + SpringSolver.Evaluate(SortFlipSpring, -1.0, 0.0, Math.Max(0.0, elapsed)).Displacement, 0.0, 1.05);
-                sortFadeIn = Math.Clamp(elapsed / 0.24, 0.0, 1.0);
-                needAnim = true;
-            }
-        }
-        else if (reducedMotion && _sortAnimActive)
-        {
-            _sortAnimActive = false;
-            _sortPrevY = null;
         }
 
         if (needAnim)
@@ -946,18 +917,61 @@ public sealed partial class DataGrid : Component
                 _ => "justify-start text-left",
             };
 
-            var sortContent = new NodeList { new UIText(col.Header) { Class = "truncate" } };
-            if (col.Sortable && isSorted)
+            var sortContent = new NodeList(3);
+            var hdrLabel = new UIText(col.Header) { Class = "truncate" };
+            if (col.Sortable)
             {
-                var arrowIcon = sortDesc ? ArcIcons.ArrowDown : ArcIcons.ArrowUp;
-                sortContent.Add(AdvChartParts.Glyph(arrowIcon, "size-3 shrink-0 pointer-events-none text-foreground"));
-                if (sorts.Count > 1)
+                string deg = sortDesc ? "180deg" : "0deg";
+                string scale = isSorted ? "1" : "0.8";
+                string glyphStyle = motion == ArcMotionLevel.Off
+                    ? $"transform: rotate({deg}) scale({scale});"
+                    : motion == ArcMotionLevel.Reduced
+                        ? $"transform: rotate({deg}) scale({scale}); transition: opacity 120ms ease;"
+                        : $"transform: rotate({deg}) scale({scale}); transition: transform 467ms var(--ease-arc-snappy), opacity 160ms var(--ease-arc-standard);";
+
+                var sortGlyph = new Span
                 {
-                    sortContent.Add(new Span((sortIdx + 1).ToString(CultureInfo.InvariantCulture))
+                    Key = "__dg-sort-glyph",
+                    Class = AdvChartParts.Cn(
+                        "inline-flex size-3.5 shrink-0 items-center justify-center pointer-events-none",
+                        isSorted
+                            ? "opacity-100 text-foreground"
+                            : "opacity-0 text-muted group-hover/hdr:opacity-35"),
+                    Style = glyphStyle,
+                    Children = [AdvChartParts.Glyph(ArcIcons.ArrowUp, "size-3 shrink-0 pointer-events-none")],
+                };
+                sortGlyph.Attributes["aria-hidden"] = "true";
+                sortGlyph.Attributes["data-slot"] = "arc-datagrid-sort-icon";
+                sortGlyph.Attributes["data-direction"] = !isSorted ? "none" : (sortDesc ? "desc" : "asc");
+
+                if (col.Align == DataGridAlign.Right)
+                {
+                    if (isSorted && sorts.Count > 1)
                     {
-                        Class = "rounded-pill bg-accent-subtle px-1 text-[9px] font-semibold text-accent",
-                    });
+                        sortContent.Add(new Span((sortIdx + 1).ToString(CultureInfo.InvariantCulture))
+                        {
+                            Class = "rounded-pill bg-accent-subtle px-1 text-[9px] font-semibold text-accent tabular-nums",
+                        });
+                    }
+                    sortContent.Add(sortGlyph);
+                    sortContent.Add(hdrLabel);
                 }
+                else
+                {
+                    sortContent.Add(hdrLabel);
+                    sortContent.Add(sortGlyph);
+                    if (isSorted && sorts.Count > 1)
+                    {
+                        sortContent.Add(new Span((sortIdx + 1).ToString(CultureInfo.InvariantCulture))
+                        {
+                            Class = "rounded-pill bg-accent-subtle px-1 text-[9px] font-semibold text-accent tabular-nums",
+                        });
+                    }
+                }
+            }
+            else
+            {
+                sortContent.Add(hdrLabel);
             }
 
             var sortBtn = new UIButton
@@ -1097,6 +1111,7 @@ public sealed partial class DataGrid : Component
         }
         else
         {
+            _flipAnimator.BeginBuild(isAbsolutePositioned: virtualize);
             var bodyNodes = new NodeList(Math.Max(1, visEnd - visStart));
             for (int idx = visStart; idx < visEnd; idx++)
             {
@@ -1347,33 +1362,17 @@ public sealed partial class DataGrid : Component
                     rowCells.Add(cellDiv);
                 }
 
-                // 700ms FLIP sort offset & off-screen fade-in
-                float flipOffsetY = 0f;
-                double rowOpacity = 1.0;
-                if (_sortAnimActive && _sortPrevY is not null)
-                {
-                    if (_sortPrevY.TryGetValue(row.Id, out float prevY))
-                    {
-                        flipOffsetY = (float)((prevY - topPx) * (1.0 - sortProgress));
-                    }
-                    else
-                    {
-                        rowOpacity = sortFadeIn;
-                    }
-                }
+                _flipAnimator.RegisterRow(row.Id, topPx);
 
                 string rowStyle = virtualize
-                    ? (rowOpacity < 0.999
-                        ? FormattableString.Invariant($"height: {rowH:0}px; transform: translateY({topPx + flipOffsetY:0.##}px); opacity: {rowOpacity:0.###};")
-                        : FormattableString.Invariant($"height: {rowH:0}px; transform: translateY({topPx + flipOffsetY:0.##}px);"))
-                    : (MathF.Abs(flipOffsetY) > 0.1f
-                        ? FormattableString.Invariant($"height: {rowH:0}px; transform: translateY({flipOffsetY:0.##}px);")
-                        : FormattableString.Invariant($"height: {rowH:0}px;"));
+                    ? FormattableString.Invariant($"height: {rowH:0}px; transform: translateY({topPx:0.##}px);")
+                    : FormattableString.Invariant($"height: {rowH:0}px;");
 
                 bool isEditingRow = editingCell.HasValue && string.Equals(editingCell.Value.RowId, row.Id, StringComparison.Ordinal);
                 var rowEl = new Div
                 {
                     Key = row.Id,
+                    Ref = _flipAnimator.GetRowRef(row.Id),
                     Class = AdvChartParts.Cn(
                         virtualize
                             ? "group/row arc-grid-row absolute inset-x-0 top-0 flex items-stretch border-b border-border-subtle"
@@ -1388,6 +1387,8 @@ public sealed partial class DataGrid : Component
                 rowEl.Attributes["data-selected"] = isSel ? "true" : "false";
                 bodyNodes.Add(rowEl);
             }
+
+            _flipAnimator.EndBuild(Root, _bodyRef.Current, motion);
 
             // Floating spring-animated selection & fill-handle overlay layers (matching official data-grid rectLayer!)
             if (_fillRect.Active && hasFillPreview)
@@ -1972,11 +1973,6 @@ public sealed partial class DataGrid : Component
             stillMoving |= _selRect.Step(dt, SnappySpring);
             stillMoving |= _actRect.Step(dt, SnappySpring);
             stillMoving |= _fillRect.Step(dt, SnappySpring);
-            if (_sortAnimActive)
-            {
-                if ((clk.Now - _sortAnimStart).TotalSeconds < 0.70) stillMoving = true;
-                else { _sortAnimActive = false; _sortPrevY = null; }
-            }
 
             _animTick.Value = _animTick.Peek() + 1;
             if (stillMoving)
@@ -1990,21 +1986,8 @@ public sealed partial class DataGrid : Component
 
     private void CaptureSortSnapshot()
     {
-        if (_lastDisplayItems is null || _lastDisplayItems.Count == 0 || Root?.Clock is not { } clk) return;
         if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full) return;
-        var map = new Dictionary<string, float>(Math.Min(_lastDisplayItems.Count, 256), StringComparer.Ordinal);
-        int limit = Math.Min(_lastDisplayItems.Count, 200);
-        for (int i = 0; i < limit; i++)
-        {
-            if (_lastDisplayItems[i].Row is { } r)
-            {
-                map[r.Id] = i * _renderedRowH;
-            }
-        }
-        _sortPrevY = map;
-        _sortAnimStart = clk.Now;
-        _sortAnimActive = true;
-        EnsureAnimLoop();
+        _flipAnimator.CaptureBeforeReorder(_bodyRef.Current, fadeNewRows: true);
     }
 
     private void ApplyFillHandle(List<DisplayItem> displayItems, List<DataGridColumn> visibleCols, Dictionary<string, Dictionary<string, string>> edits, CellCoord target)

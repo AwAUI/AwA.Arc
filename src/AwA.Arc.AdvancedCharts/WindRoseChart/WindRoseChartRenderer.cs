@@ -50,7 +50,7 @@ internal sealed class WindRoseChartRenderer
     public const double TooltipSwatchLead = 18.0;
 
     private const double Tau = Math.PI * 2.0;
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly string[] s_bodyFonts = ["Geist", "Inter", "sans-serif"];
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 

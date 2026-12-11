@@ -32,15 +32,32 @@ public sealed class SimulatedVideoBackend : IVideoBackend
 public sealed class SimulatedVideoPlayer : VideoPlayerBase, IVideoTimelineSync
 {
     private readonly Stopwatch _clock = new();
-    private readonly Timer _timer;
+    private CancellationTokenSource? _tickCts;
     private TimeSpan _origin;
     private long _sequence;
     private Bitmap? _frameBitmap;
 
     public SimulatedVideoPlayer(IVideoBackend? backend = null)
-        : base(backend ?? SimulatedVideoBackend.Instance)
+        : base(ResolveBackend(backend))
     {
-        _timer = new Timer(_ => OnTick(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    private static IVideoBackend ResolveBackend(IVideoBackend? backend)
+        => backend ?? SimulatedVideoBackend.Instance;
+
+    private async Task RunTickLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(100, token).ConfigureAwait(false);
+                OnTick();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     public override TimeSpan Position
@@ -75,7 +92,9 @@ public sealed class SimulatedVideoPlayer : VideoPlayerBase, IVideoTimelineSync
         if (State is VideoPlaybackState.Idle or VideoPlaybackState.Failed or VideoPlaybackState.Playing) return;
         if (State == VideoPlaybackState.Ended) _origin = TimeSpan.Zero;
         _clock.Restart();
-        _timer.Change(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100));
+        StopTickLoop();
+        _tickCts = new CancellationTokenSource();
+        _ = RunTickLoopAsync(_tickCts.Token);
         SetState(VideoPlaybackState.Playing);
     }
 
@@ -146,10 +165,20 @@ public sealed class SimulatedVideoPlayer : VideoPlayerBase, IVideoTimelineSync
         RaiseFrameReady();
     }
 
+    private void StopTickLoop()
+    {
+        var cts = Interlocked.Exchange(ref _tickCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
     private void StopClock()
     {
         _clock.Reset();
-        _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        StopTickLoop();
     }
 
     private static void RenderSimulatedFrame(Bitmap bmp, double progress)
@@ -202,7 +231,7 @@ public sealed class SimulatedVideoPlayer : VideoPlayerBase, IVideoTimelineSync
 
     protected override void Dispose(bool disposing)
     {
-        _timer.Dispose();
+        StopTickLoop();
         _frameBitmap?.Dispose();
         _frameBitmap = null;
     }

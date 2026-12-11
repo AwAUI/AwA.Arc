@@ -903,7 +903,14 @@ public sealed partial class AgentTimeline : Component
 
         if (NeedsFrames() && Root?.Clock is { } nextClock)
         {
-            _timer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            if (_timer is null)
+            {
+                _timer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            }
+        }
+        else
+        {
+            StopLoop();
         }
     }
 

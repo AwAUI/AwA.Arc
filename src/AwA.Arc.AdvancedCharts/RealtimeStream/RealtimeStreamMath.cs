@@ -11,7 +11,7 @@ namespace AwA.Arc.AdvancedCharts;
 /// </summary>
 public static class RealtimeStreamMath
 {
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public static readonly double[] TimeSteps =
     [

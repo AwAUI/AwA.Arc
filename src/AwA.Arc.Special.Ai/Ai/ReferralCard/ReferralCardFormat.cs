@@ -15,7 +15,7 @@ internal static class ReferralCardFormat
     /// <summary>Separators when typing or pasting addresses: commas, semicolons, spaces, tabs, and newlines.</summary>
     public static readonly char[] Separators = [',', ';', ' ', '\t', '\r', '\n'];
 
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>The maximum number of segments the milestone bar draws.</summary>
     public const int MaxSegments = 12;

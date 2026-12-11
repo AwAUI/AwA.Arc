@@ -9,7 +9,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class MeetingSummaryLabels
 {
-    private static readonly CultureInfo s_english = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_english = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>The English defaults.</summary>
     public static MeetingSummaryLabels Default { get; } = new();

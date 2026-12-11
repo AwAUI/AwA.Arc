@@ -28,7 +28,7 @@ internal sealed class WalletStackFormat
 
     public WalletStackFormat(string? currency, CultureInfo? culture, string? currencySymbolOverride = null)
     {
-        Culture = culture ?? CultureInfo.GetCultureInfo("en-US");
+        Culture = culture ?? global::AwA.Arc.ArcCulture.Get("en-US");
         Currency = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant();
         _format = (NumberFormatInfo)Culture.NumberFormat.Clone();
         var (symbol, digits) = Resolve(Currency, Culture);

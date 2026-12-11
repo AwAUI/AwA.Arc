@@ -22,8 +22,20 @@ public sealed class VideoFrameLease : IDisposable
     public VideoFrameLease(
         long sequence,
         TimeSpan presentationTime,
+        Bitmap? cpuBitmap)
+    {
+        Sequence = sequence;
+        PresentationTime = presentationTime;
+        CpuBitmap = cpuBitmap;
+        GpuFormat = ExternalGpuPixelFormat.Bgra8Unorm;
+        TopLeftOrigin = true;
+    }
+
+    public VideoFrameLease(
+        long sequence,
+        TimeSpan presentationTime,
         Bitmap? cpuBitmap,
-        long gpuImageId = 0,
+        long gpuImageId,
         Action? onDispose = null,
         ExternalGpuHandleKind gpuHandleKind = ExternalGpuHandleKind.None,
         nint gpuHandle = 0,
@@ -34,7 +46,14 @@ public sealed class VideoFrameLease : IDisposable
         Sequence = sequence;
         PresentationTime = presentationTime;
         CpuBitmap = cpuBitmap;
-        GpuImageId = gpuImageId != 0 ? gpuImageId : (long)gpuHandle;
+        if (gpuImageId != 0)
+        {
+            GpuImageId = gpuImageId;
+        }
+        else
+        {
+            GpuImageId = (long)gpuHandle;
+        }
         GpuHandleKind = gpuHandleKind;
         GpuHandle = gpuHandle;
         GpuSize = gpuSize;

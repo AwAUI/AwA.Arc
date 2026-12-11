@@ -288,16 +288,30 @@ public sealed partial class ServerRack : Component
             _hasClockNow = true;
         }
 
-        bool stagePainted = _stage.TickFrame(dt, IsPaused);
-        bool chipPainted = _chip.Step(dt, IsFullMotion);
-
-        if (stagePainted)
+        // Skip off-screen repaints when scrolled out of the viewport (avoids 3x simultaneous GPU passes on demo pages).
+        bool visible = true;
+        if (_stageSurfaceRef.Current is { } stageEl && stageEl.BoundingRect.IsFinite && Root?.ViewportSize is { Height: > 0f } vp)
         {
-            (_stageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            var r = stageEl.BoundingRect;
+            if (r.Bottom < -80f || r.Y > vp.Height + 80f)
+            {
+                visible = false;
+            }
         }
-        if (chipPainted)
+
+        if (visible)
         {
-            (_chipSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            bool stagePainted = _stage.TickFrame(dt, IsPaused);
+            bool chipPainted = _chip.Step(dt, IsFullMotion);
+
+            if (stagePainted)
+            {
+                (_stageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
+            if (chipPainted)
+            {
+                (_chipSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
         }
 
         EnsureLoop();

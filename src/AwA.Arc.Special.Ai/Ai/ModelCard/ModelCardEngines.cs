@@ -219,7 +219,7 @@ internal sealed class ModelCardTextEngine
 internal sealed class ModelCardNumberEngine
 {
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private ModelCardNumberValue? _target;
     private string _placeholder = string.Empty;

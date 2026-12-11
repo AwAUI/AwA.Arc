@@ -183,7 +183,7 @@ public static class SpeculativeDecodingSamples
 /// </summary>
 public sealed class SpeculativeDecodingLabels
 {
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Shared default English label set.</summary>
     public static SpeculativeDecodingLabels Default { get; } = new();

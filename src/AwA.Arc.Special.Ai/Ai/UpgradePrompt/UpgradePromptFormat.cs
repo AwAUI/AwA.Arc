@@ -9,7 +9,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal static class UpgradePromptFormat
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>A count with group separators and no decimals unless it has some ("2,000", "12.5").</summary>
     public static string Count(double value)

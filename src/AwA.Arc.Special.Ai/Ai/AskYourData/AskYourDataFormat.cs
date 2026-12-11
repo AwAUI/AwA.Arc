@@ -11,7 +11,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal static class AskYourDataFormat
 {
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>A whole number with en-US grouping: 18342 -> "18,342".</summary>
     public static string Grouped(long value) => value.ToString("N0", s_enUs);

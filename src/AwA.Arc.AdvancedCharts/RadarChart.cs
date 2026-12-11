@@ -25,7 +25,7 @@ namespace AwA.Arc.AdvancedCharts;
 public sealed partial class RadarChart : Component
 {
     private const double DefaultMaximum = 100.0;
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Discrete legend toggle state (only mutates on explicit legend click)
     private readonly State<HashSet<string>> _hiddenIds = new(() => new HashSet<string>(StringComparer.Ordinal));

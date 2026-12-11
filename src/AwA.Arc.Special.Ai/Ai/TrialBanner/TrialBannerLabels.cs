@@ -11,7 +11,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class TrialBannerLabels
 {
-    private static readonly CultureInfo s_english = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_english = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>The English defaults.</summary>
     public static TrialBannerLabels Default { get; } = new();

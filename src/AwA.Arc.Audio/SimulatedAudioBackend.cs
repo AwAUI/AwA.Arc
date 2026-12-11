@@ -33,13 +33,27 @@ public sealed class SimulatedAudioPlayer : AudioPlayerBase
 {
     private static readonly TimeSpan s_tick = TimeSpan.FromMilliseconds(250);
     private readonly Stopwatch _clock = new();
-    private readonly Timer _timer;
+    private CancellationTokenSource? _tickCts;
     private TimeSpan _origin;
 
     /// <summary>Creates a player; events are raised on the current synchronization context.</summary>
     public SimulatedAudioPlayer()
     {
-        _timer = new Timer(_ => OnTick(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    private async Task RunTickLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(s_tick, token).ConfigureAwait(false);
+                OnTick();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     /// <inheritdoc />
@@ -86,7 +100,9 @@ public sealed class SimulatedAudioPlayer : AudioPlayerBase
             _origin = TimeSpan.Zero;
         }
         _clock.Restart();
-        _timer.Change(s_tick, s_tick);
+        StopTickLoop();
+        _tickCts = new CancellationTokenSource();
+        _ = RunTickLoopAsync(_tickCts.Token);
         SetState(AudioPlaybackState.Playing);
     }
 
@@ -137,15 +153,25 @@ public sealed class SimulatedAudioPlayer : AudioPlayerBase
         RaisePositionChanged();
     }
 
+    private void StopTickLoop()
+    {
+        var cts = Interlocked.Exchange(ref _tickCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
     private void StopClock()
     {
         _clock.Reset();
-        _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        StopTickLoop();
     }
 
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
     {
-        _timer.Dispose();
+        StopTickLoop();
     }
 }

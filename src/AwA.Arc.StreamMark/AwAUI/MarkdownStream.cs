@@ -25,7 +25,7 @@ public sealed class MarkdownStream : IDisposable
     private bool _completeRequested;
     private WeakReference<UIRoot>? _frameSource;
     private IDisposable? _clockTick;
-    private Timer? _fallbackTimer;
+    private CancellationTokenSource? _fallbackCts;
     private bool _tickScheduled;
 
     public MarkdownStream(StreamPacerOptions? pacing = null, bool smooth = true, TimeSpan? fadeDuration = null, MarkdownProfile? profile = null)
@@ -177,8 +177,26 @@ public sealed class MarkdownStream : IDisposable
         }
         else
         {
-            _fallbackTimer ??= new Timer(_ => StreamUiDispatch.Post(TryGetRoot(), RunScheduled), null, 16, Timeout.Infinite);
-            _fallbackTimer.Change(16, Timeout.Infinite);
+            _fallbackCts?.Cancel();
+            _fallbackCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _fallbackCts = cts;
+            _ = RunFallbackTickAsync(cts.Token);
+        }
+    }
+
+    private async Task RunFallbackTickAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(16, token).ConfigureAwait(false);
+            if (!token.IsCancellationRequested)
+            {
+                StreamUiDispatch.Post(TryGetRoot(), RunScheduled);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -205,8 +223,12 @@ public sealed class MarkdownStream : IDisposable
     {
         _clockTick?.Dispose();
         _clockTick = null;
-        _fallbackTimer?.Dispose();
-        _fallbackTimer = null;
+        var cts = Interlocked.Exchange(ref _fallbackCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     public void Dispose() => StopTimers();

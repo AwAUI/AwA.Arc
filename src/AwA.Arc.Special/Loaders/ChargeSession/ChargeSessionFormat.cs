@@ -29,7 +29,7 @@ internal static class ChargeSessionFormat
         }
         try
         {
-            return CultureInfo.GetCultureInfo(locale.Trim(), predefinedOnly: true);
+            return global::AwA.Arc.ArcCulture.Get(locale.Trim());
         }
         catch (CultureNotFoundException)
         {

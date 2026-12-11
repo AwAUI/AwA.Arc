@@ -232,7 +232,7 @@ public sealed class ReferralCardLabels
     public string ListEmpty { get; init; } = "No invites yet. Friends you invite show up here.";
     public Func<string, string, string> StageAnnouncement { get; init; } = (who, stage) => $"{who}: {stage}";
     public Func<DateTimeOffset, string> Date { get; init; } = date =>
-        date.ToLocalTime().ToString("MMM d", CultureInfo.GetCultureInfo("en-US"));
+        date.ToLocalTime().ToString("MMM d", global::AwA.Arc.ArcCulture.Get("en-US"));
 }
 
 /// <summary>Kind of status hint shown beneath the email invite field.</summary>

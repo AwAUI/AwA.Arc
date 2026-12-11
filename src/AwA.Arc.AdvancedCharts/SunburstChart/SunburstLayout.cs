@@ -248,7 +248,7 @@ public static class SunburstLayout
     public const int Slots = 5;
 
     public const double Tau = Math.PI * 2.0;
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Rings on screen: requested depth, or fewer when the centre has fewer levels below it.</summary>
     internal static int Rings(SunburstEntry center, int depth)

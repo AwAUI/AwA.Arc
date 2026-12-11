@@ -25,7 +25,7 @@ namespace AwA.Arc.AdvancedCharts;
 /// </summary>
 public sealed partial class WindRoseChart : Component
 {
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Discrete legend filter state (only mutates on explicit legend click — NEVER in timers or pointer hover!)
     private readonly State<HashSet<int>> _hiddenBins = new(() => new HashSet<int>());

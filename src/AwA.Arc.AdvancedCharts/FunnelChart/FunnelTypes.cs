@@ -98,7 +98,7 @@ public sealed class FunnelActiveIndexChangedEventArgs : EventArgs
 /// <summary>Numeric and color helpers matching official <c>TKCode.Arc</c> <c>ChartsBMath</c>.</summary>
 internal static class FunnelFormatting
 {
-    public static readonly CultureInfo EnUs = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo EnUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public static double Clamp(double value, double low, double high) => Math.Min(high, Math.Max(low, value));
 

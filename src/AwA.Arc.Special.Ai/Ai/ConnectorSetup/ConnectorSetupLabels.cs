@@ -118,5 +118,5 @@ public sealed class ConnectorSetupLabels
     /// <summary>Formats a count with group separators ("2,480").</summary>
     public Func<long, string> Count { get; init; } = FormatCount;
 
-    private static string FormatCount(long value) => value.ToString("N0", CultureInfo.GetCultureInfo("en-US"));
+    private static string FormatCount(long value) => value.ToString("N0", global::AwA.Arc.ArcCulture.Get("en-US"));
 }

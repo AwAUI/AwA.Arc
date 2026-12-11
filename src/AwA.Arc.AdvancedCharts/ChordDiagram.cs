@@ -24,7 +24,7 @@ public sealed partial class ChordDiagram : Component
     private const double MinRing = 140.0;
     private const double TapSlop = 10.0;
     private const double TooltipPointerOffset = 14.0;
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public readonly record struct ChordHitTarget(int Group, int Ribbon)
     {

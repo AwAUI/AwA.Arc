@@ -150,6 +150,7 @@ public sealed partial class GenerationStats : Component
 
     // Runtime state
     private IDisposable? _timer;
+    private bool _inStepFrame;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -533,7 +534,7 @@ public sealed partial class GenerationStats : Component
 
     internal GenerationStatsLabels EffectiveLabels => _labels ?? GenerationStatsLabels.Default;
 
-    internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+    internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
     internal int BuildCount => _buildCount;
 
@@ -1065,6 +1066,10 @@ public sealed partial class GenerationStats : Component
 
     private void UpdateClock()
     {
+        if (_inStepFrame)
+        {
+            return;
+        }
         if (WantsFrameLoop())
         {
             if (_timer is null && Root?.Clock is { } clock)
@@ -1103,15 +1108,26 @@ public sealed partial class GenerationStats : Component
             dt = s_frameInterval.TotalSeconds;
         }
 
-        Step(dt);
-
-        if (WantsFrameLoop())
+        _inStepFrame = true;
+        try
         {
-            _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            Step(dt);
+        }
+        finally
+        {
+            _inStepFrame = false;
+        }
+
+        if (IsMounted && WantsFrameLoop())
+        {
+            if (_timer is null)
+            {
+                _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            }
         }
         else
         {
-            _hasClock = false;
+            StopClock();
         }
     }
 
@@ -1178,6 +1194,9 @@ public sealed partial class GenerationStats : Component
             _cellLines.IsGrid = _narrow;
         }
 
+        bool errorVisible = DisplayedStatus == GenerationStatus.Error;
+        _renderedErrorVisible = errorVisible;
+
         if (!_shown)
         {
             Refresh(instant: true);
@@ -1189,7 +1208,7 @@ public sealed partial class GenerationStats : Component
 
         var readout = Read();
         string modelName = readout.Model is { Name.Length: > 0 } m ? m.Name : labels.UnknownModel;
-        bool errorVisible = readout.Status == GenerationStatus.Error;
+        errorVisible = readout.Status == GenerationStatus.Error;
         _renderedErrorVisible = errorVisible;
 
         var detailsButton = BuildDetailsButton(labels);

@@ -92,7 +92,7 @@ public sealed class VideoTextTrack
             if (!string.IsNullOrWhiteSpace(Label)) return Label;
             if (!string.IsNullOrWhiteSpace(Language))
             {
-                try { return CultureInfo.GetCultureInfo(Language).NativeName; }
+                try { return global::AwA.Arc.ArcCulture.Get(Language).NativeName; }
                 catch (CultureNotFoundException) { return Language; }
             }
             return Kind.ToString();

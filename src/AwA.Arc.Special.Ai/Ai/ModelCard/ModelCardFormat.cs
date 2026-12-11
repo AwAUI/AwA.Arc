@@ -7,7 +7,7 @@ namespace AwA.Arc.Special.Ai;
 /// <summary>A number the card rolls: the value, how many decimals it shows, and the text around it.</summary>
 internal readonly record struct ModelCardNumberValue(double Value, int Decimals, string? Prefix, string? Suffix)
 {
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>The number as it reads ("$3.00", "1M", "82.1%").</summary>
     public string Text => Prefix + Value.ToString("N" + Decimals, s_en) + Suffix;
@@ -42,7 +42,7 @@ internal readonly record struct ModelCardVerdict(int Winner, string Margin)
 /// </summary>
 internal static class ModelCardFormat
 {
-    private static readonly CultureInfo s_en = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_en = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>The nine geometric monthly token volumes the slider steps through.</summary>
     public static readonly long[] VolumeStops =

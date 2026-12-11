@@ -26,7 +26,7 @@ internal static class LlmCostCalculatorMath
     /// <summary>Monthly costs at or above this threshold switch to compact figures (<c>$420K</c>, <c>$4.2M</c>).</summary>
     public const double CompactFrom = 100_000.0;
 
-    internal static readonly CultureInfo UsCulture = CultureInfo.GetCultureInfo("en-US");
+    internal static readonly CultureInfo UsCulture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     /// <summary>Computes exact monthly and per-request cost for <paramref name="model"/> and <paramref name="usage"/>.</summary>
     public static LlmCost Compute(LlmModelPrice model, LlmUsage usage, double cacheHitRate, double daysPerMonth)

@@ -112,10 +112,27 @@ internal sealed class A2UIRpc : IDisposable
         var timeout = _renderer.Options.FunctionTimeout;
         if (timeout > TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
         {
-            pending.Timer = new Timer(_ => _renderer.Post(() => TimeOut(pending)), null, timeout, Timeout.InfiniteTimeSpan);
+            var cts = new CancellationTokenSource();
+            pending.TimeoutCts = cts;
+            _ = RunTimeoutAsync(pending, timeout, cts.Token);
         }
 
         return pending;
+    }
+
+    private async Task RunTimeoutAsync(Pending pending, TimeSpan timeout, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(timeout, token).ConfigureAwait(false);
+            if (!token.IsCancellationRequested)
+            {
+                _renderer.Post(() => TimeOut(pending));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void TimeOut(Pending pending)
@@ -161,7 +178,7 @@ internal sealed class A2UIRpc : IDisposable
     private void Settle(Pending pending, JsonNode? value, A2UIException? error)
     {
         _byCallId.Remove(pending.CallId);
-        pending.Timer?.Dispose();
+        pending.CancelTimeout();
         if (pending.CacheKey is { } key)
         {
             _byKey.Remove(key);
@@ -222,7 +239,7 @@ internal sealed class A2UIRpc : IDisposable
             return;
         }
 
-        pending.Timer?.Dispose();
+        pending.CancelTimeout();
         if (pending.CacheKey is { } key)
         {
             _byKey.Remove(key);
@@ -343,6 +360,17 @@ internal sealed class A2UIRpc : IDisposable
         public string SurfaceId { get; } = surfaceId;
         public string? CacheKey { get; } = cacheKey;
         public TaskCompletionSource<JsonNode?>? Completion { get; } = completion;
-        public Timer? Timer { get; set; }
+        public CancellationTokenSource? TimeoutCts { get; set; }
+
+        public void CancelTimeout()
+        {
+            var cts = TimeoutCts;
+            TimeoutCts = null;
+            if (cts is not null)
+            {
+                cts.Cancel();
+                cts.Dispose();
+            }
+        }
     }
 }

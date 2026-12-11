@@ -362,7 +362,7 @@ internal static class BookingPillMath
     {
         try
         {
-            return CultureInfo.GetCultureInfo(string.IsNullOrWhiteSpace(cultureName) ? "en-US" : cultureName);
+            return global::AwA.Arc.ArcCulture.Get(string.IsNullOrWhiteSpace(cultureName) ? "en-US" : cultureName);
         }
         catch (CultureNotFoundException)
         {

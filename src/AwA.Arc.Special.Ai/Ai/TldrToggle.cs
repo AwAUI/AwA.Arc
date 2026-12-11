@@ -103,6 +103,7 @@ public sealed partial class TldrToggle : Component
     private float _lastMeasuredBodyWidth;
     private bool _draggingLength;
 
+    private UIRoot? _layoutRoot;
     private IDisposable? _frameTimer;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
@@ -296,6 +297,12 @@ public sealed partial class TldrToggle : Component
         _copyEngine.SetLabels(EffectiveLabels.Copy, EffectiveLabels.Copied);
         _bodyEngine.SetArticle(DisplayedArticle.Paragraphs);
 
+        if (Root is { } root)
+        {
+            _layoutRoot = root;
+            root.LayoutCompleted += OnLayoutCompleted;
+        }
+
         _onThemeChanged = _ =>
         {
             if (!IsMounted) return;
@@ -322,11 +329,22 @@ public sealed partial class TldrToggle : Component
     {
         CancelActiveRun();
         StopLoop();
+        if (_layoutRoot is not null)
+        {
+            _layoutRoot.LayoutCompleted -= OnLayoutCompleted;
+            _layoutRoot = null;
+        }
         if (_onThemeChanged is not null)
         {
             ArcThemeManager.Changed -= _onThemeChanged;
             _onThemeChanged = null;
         }
+    }
+
+    private void OnLayoutCompleted(UIRoot root)
+    {
+        if (!IsMounted) return;
+        UpdateModeGlideTarget(animate: _modeGlide.IsAnimating, EffectiveMotionLevel);
     }
 
     // ---- Public interactive methods ----
@@ -1270,31 +1288,30 @@ public sealed partial class TldrToggle : Component
     private void UpdateModeGlideTarget(bool animate, ArcMotionLevel level)
     {
         int activeIdx = (int)_mode;
-        var trackEl = _modeTrackRef.Current;
+        var surfaceEl = _modeGlideSurfaceRef.Current ?? _modeTrackRef.Current;
         var activeEl = _modeBtnRefs[activeIdx].Current;
-        if (trackEl is not null && activeEl is not null)
+        if (surfaceEl is null || activeEl is null)
         {
-            var trackRect = trackEl.GetBoundingClientRect();
-            var activeRect = activeEl.GetBoundingClientRect();
-            if (activeRect.Width > 1f)
-            {
-                float relX = activeRect.X - trackRect.X;
-                if (relX < 0f) relX = TldrToggleToken.ModeTrackPadding;
-                if (_modeGlide.MoveTo(relX, activeRect.Width, level, animate))
-                {
-                    InvalidateSurface(_modeGlideSurfaceRef);
-                    EnsureLoop();
-                }
-                return;
-            }
+            return;
         }
 
-        // Fallback estimate before first layout pass
-        float estW = 80f;
-        float estX = TldrToggleToken.ModeTrackPadding + activeIdx * estW;
-        if (_modeGlide.MoveTo(estX, estW, level, animate))
+        var surfaceRect = surfaceEl.GetBoundingClientRect();
+        var activeRect = activeEl.GetBoundingClientRect();
+        if (surfaceRect.Width <= 1f || activeRect.Width <= 1f)
+        {
+            return;
+        }
+
+        float relX = activeRect.X - surfaceRect.X;
+        if (relX < 0f) relX = TldrToggleToken.ModeTrackPadding;
+        bool shouldAnimate = animate && _modeGlide.HasTarget;
+        if (_modeGlide.MoveTo(relX, activeRect.Width, level, shouldAnimate))
         {
             InvalidateSurface(_modeGlideSurfaceRef);
+            if (_modeGlide.IsAnimating)
+            {
+                EnsureLoop();
+            }
         }
     }
 
@@ -1421,6 +1438,12 @@ public sealed partial class TldrToggle : Component
         {
             controls.SetStyleOverride("flex-direction", narrow ? "column" : "row");
             controls.SetStyleOverride("align-items", narrow ? "stretch" : "center");
+        }
+
+        var track = _modeTrackRef.Current;
+        if (track is not null)
+        {
+            track.SetStyleOverride("align-self", narrow ? "flex-start" : "center");
         }
 
         var lenWrap = _lengthWrapRef.Current;
@@ -1570,7 +1593,7 @@ public sealed partial class TldrToggle : Component
         }
 
         // Sync mode glide pill against measured button layout
-        UpdateModeGlideTarget(animate: _modeGlide.HasTarget, level);
+        UpdateModeGlideTarget(animate: _modeGlide.IsAnimating, level);
 
         // AutoPlay timer (1.0s delay)
         if (_autoPlayPending && !_touched && !_autoPlayed)

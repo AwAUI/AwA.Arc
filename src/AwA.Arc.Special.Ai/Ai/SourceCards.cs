@@ -2124,11 +2124,14 @@ public sealed partial class SourceCards : Component
 
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {
-            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            if (_frameTimer is null)
+            {
+                _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            }
         }
         else
         {
-            _hasClock = false;
+            StopClock();
         }
     }
 
