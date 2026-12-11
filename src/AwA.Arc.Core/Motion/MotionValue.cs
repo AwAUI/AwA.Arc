@@ -25,12 +25,24 @@ public sealed class MotionValue : IDisposable
     private UIClock? _clock;
     private IDisposable? _scheduled;
     private Action? _onSettled;
+    private Action<double>? _onUpdate;
     private bool _running;
 
     public MotionValue(double initial = 0)
     {
         _current = initial;
         _target = initial;
+    }
+
+    /// <summary>
+    /// Optional zero-allocation imperative callback invoked on <see cref="Jump"/> and every animation frame.
+    /// When consumers use <see cref="Peek"/> and <see cref="OnUpdate"/> without reading <see cref="Value"/>,
+    /// the spring runs with zero VDOM rebuilds.
+    /// </summary>
+    public Action<double>? OnUpdate
+    {
+        get => _onUpdate;
+        set => _onUpdate = value;
     }
 
     private State<double> EnsureState() => _value ??= new State<double>(_current);
@@ -61,6 +73,7 @@ public sealed class MotionValue : IDisposable
         {
             _value.Value = value;
         }
+        _onUpdate?.Invoke(value);
     }
 
     /// <summary>Animates toward <paramref name="target"/> using <paramref name="spring"/>, preserving current velocity.</summary>
@@ -128,7 +141,11 @@ public sealed class MotionValue : IDisposable
         _scheduled = null;
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        _onUpdate = null;
+    }
 
     private void ScheduleNext()
     {
@@ -179,12 +196,14 @@ public sealed class MotionValue : IDisposable
             _velocity = 0;
             _current = _target;
             if (_value is not null) _value.Value = _target;
+            _onUpdate?.Invoke(_target);
             settled?.Invoke();
             return;
         }
 
         _current = next;
         if (_value is not null) _value.Value = next;
+        _onUpdate?.Invoke(next);
         ScheduleNext();
     }
 }
