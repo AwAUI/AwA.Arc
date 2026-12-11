@@ -12,7 +12,7 @@
     <RootNamespace>AwA.Arc.Gallery.NetWasm</RootNamespace>
     <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
     <NetWasmTypeNames>false</NetWasmTypeNames>
-    <NetWasmOptimization Condition="'$(Configuration)' == 'Release' and '$(NetWasmOptimization)' == ''">Oz</NetWasmOptimization>
+    <NetWasmOptimization Condition="'$(Configuration)' == 'Release' and '$(NetWasmOptimization)' == ''">O2</NetWasmOptimization>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
     <InvariantGlobalization>true</InvariantGlobalization>
     <InvariantTimezone>true</InvariantTimezone>

@@ -26,6 +26,13 @@ public static partial class Program
 
     static IDisposable? s_session;
     static RenderBackend? s_backend;
+    static BrowserVsyncClock? s_clock;
+
+    [JSExport("onClockRaf")]
+    public static void OnClockRaf() => BrowserVsyncClock.DispatchRaf();
+
+    [JSExport("onClockTimer")]
+    public static void OnClockTimer(int id) => BrowserVsyncClock.DispatchTimer(id);
 
     [JSExport("start")]
     public static async Task Start()
@@ -49,18 +56,32 @@ public static partial class Program
 
         var textEngine = CreateTextEngine();
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
-        var window = platform.AttachCanvas("app", new BrowserWindowOptions { WebGL = useWebGL });
+        var window = platform.AttachCanvas("app", new BrowserWindowOptions
+        {
+            WebGL = useWebGL,
+            // 浏览器已按 vsync 合并 pointermove；展开 getCoalescedEvents() 会在高刷鼠/触控板上每帧触发 3-6 次冗余 HitTest 与状态更新。
+            UseCoalescedEvents = false,
+        });
         s_backend = useWebGL
             ? await WebGLRenderer.CreateAsync(window.Handle, preferGpu: true).ConfigureAwait(true)
             : new SoftwareRenderBackend();
 
-        var lifetime = new SingleViewApplicationLifetime(window, platform, s_backend, textEngine);
+        s_clock?.Dispose();
+        s_clock = new BrowserVsyncClock();
+        var clock = s_clock;
+
+        var lifetime = new SingleViewApplicationLifetime(window, platform, s_backend, textEngine)
+        {
+            HostConfiguring = host => host.Root.Clock = clock,
+        };
         s_session = lifetime.Attach(new ArcGalleryApp(page, dark), Array.Empty<string>());
     }
 
     [JSExport("stop")]
     public static void Stop()
     {
+        s_clock?.Dispose();
+        s_clock = null;
         s_session?.Dispose();
         s_session = null;
         s_backend?.Dispose();

@@ -145,19 +145,19 @@ internal static class ArcSpecialParts
     internal static void DrawCircle(DrawingContext dc, float cx, float cy, float radius, Color fill)
     {
         if (radius <= 0.1f) return;
-        dc.FillEllipse(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f), fill);
+        dc.FillRoundRect(new RoundRect(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f), radius), fill);
     }
 
     internal static void DrawCircle(DrawingContext dc, float cx, float cy, float radius, Paint paint)
     {
         if (radius <= 0.1f) return;
-        dc.FillEllipse(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f), paint);
+        dc.FillRoundRect(new RoundRect(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f), radius), paint);
     }
 
     internal static void StrokeCircle(DrawingContext dc, float cx, float cy, float radius, Color color, Stroke stroke)
     {
         if (radius <= 0.1f) return;
-        dc.StrokePath(VectorPath.FromEllipse(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f)), color, stroke);
+        dc.StrokeRoundRect(new RoundRect(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f), radius), color, stroke);
     }
 
     internal static string FormatDuration(TimeSpan duration)

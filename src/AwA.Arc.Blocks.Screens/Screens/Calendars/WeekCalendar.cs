@@ -2,6 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwA.Arc.Motion;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
 using ArcButton = AwA.Arc.Button;
 using UIButton = AwAUI.UI.Button;
@@ -9,7 +15,7 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Event item scheduled inside <see cref="WeekCalendar"/>.</summary>
+/// <summary>Legacy compact event item descriptor kept for API compatibility.</summary>
 public sealed record WeekCalendarItem(
     string Id,
     string Title,
@@ -21,647 +27,4065 @@ public sealed record WeekCalendarItem(
     bool IsAllDay = false,
     string? Location = null);
 
+/// <summary>Calendar source / layer definition in <see cref="WeekCalendar"/> (e.g. Northwind, Personal, Marcus Johnson).</summary>
+public sealed record WeekCalendarSource(
+    string Id,
+    string Name,
+    string ColorTone,
+    string Account,
+    bool DefaultHidden = false,
+    bool ReadOnly = false);
+
+/// <summary>Attendee entry on a <see cref="WeekCalendarEvent"/>.</summary>
+public sealed record WeekCalendarAttendee(
+    string Name,
+    string Email,
+    string Status = "yes",
+    bool IsOrganizer = false);
+
+/// <summary>Video conference metadata attached to a <see cref="WeekCalendarEvent"/>.</summary>
+public sealed record WeekCalendarConference(
+    string Provider,
+    string Url);
+
+/// <summary>Full-fidelity scheduled event inside <see cref="WeekCalendar"/> matching official Arc UI.</summary>
+public sealed record WeekCalendarEvent(
+    string Id,
+    string Title,
+    string CalendarId,
+    DateOnly Date,
+    int StartMinute,
+    int EndMinute,
+    bool IsAllDay = false,
+    int SpanDays = 1,
+    string? Location = null,
+    string? Description = null,
+    string? Rsvp = null,
+    WeekCalendarConference? Conference = null,
+    IReadOnlyList<WeekCalendarAttendee>? Attendees = null);
+
 /// <summary>
-/// Weekly planner screen with mini-month navigation and calendar visibility toggles (Work, Personal, Team),
-/// an all-day event strip, 7-day / 3-day / Agenda view switcher, clickable events with shift/reschedule controls,
-/// quick-add event form, and Undo last change.
+/// Full-page Week Calendar screen (1:1 port of official <c>uiarc.dev/components/screens/week-calendar</c>):
+/// <para>
+/// Features a responsive top toolbar (Today / Prev / Next stepper, live date range title, 5 view modes
+/// <c>Week</c> / <c>Work week</c> / <c>3 days</c> / <c>Day</c> / <c>Agenda</c>, <c>+ New event</c>),
+/// responsive left sidebar with interactive mini-month navigator, grouped My Calendars toggles, and
+/// Teammates read-only overlay toggles (hatched busy blocks), plus a single retained 60fps
+/// <see cref="DrawingSurface"/> rendering the sticky day header, collapsible multi-day all-day strip,
+/// hourly grid with current-time <c>now</c> indicator, automatic overlap column packing, direct pointer
+/// drag-to-create / drag-to-move / drag-to-resize with zero VDOM rebuilds, floating Event Popover with
+/// inline RSVP &amp; conference copy, Agenda view, and Undo toast.
+/// </para>
 /// </summary>
 public sealed partial class WeekCalendar : Component
 {
-    private static readonly SegmentedOption[] ViewOptions =
+    private static readonly string[] s_uiFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
+    private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+
+    private static readonly Stroke s_dashedPendingStroke = new(1.25f, StrokeCap.Round, StrokeJoin.Round, 4f, [4f, 3f]);
+    private static readonly Stroke s_dashedOriginStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round, 4f, [4f, 3f]);
+    private static readonly Stroke s_agendaDashedBarStroke = new(3f, StrokeCap.Round, StrokeJoin.Round, 4f, [5f, 4f]);
+    private static readonly Stroke s_thinIconStroke = new(1.35f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_hatchStroke = new(1f);
+    private static readonly Stroke s_focusStroke = new(2f);
+    private static readonly Stroke s_strikeStroke = new(1.1f);
+    private static readonly Stroke s_ringStroke = new(1.5f);
+    private static readonly Stroke s_selectedThinStroke = new(1.25f);
+    private static readonly Stroke s_cardSepStroke = new(1f);
+
+    private static readonly SegmentedOption[] s_viewOptions =
     [
-        new("7day", "7-day"),
-        new("3day", "3-day"),
+        new("week", "Week"),
+        new("workweek", "Work week"),
+        new("3day", "3 days"),
+        new("day", "Day"),
         new("agenda", "Agenda"),
     ];
 
-    private static readonly SelectOption[] CalendarOptions =
-    [
-        new("Work", "Work"),
-        new("Personal", "Personal"),
-        new("Team", "Team"),
-    ];
+    private static readonly DateOnly s_defaultAnchorWeek = new(2026, 11, 9); // Monday, Nov 9, 2026
+    private static readonly DateOnly s_defaultToday = new(2026, 11, 12);     // Thursday, Nov 12, 2026
+    private const int DefaultNowMinutes = 12 * 60 + 15;                       // 12:15 PM
 
-    private static readonly string[] MiniWeekdays = ["M", "T", "W", "T", "F", "S", "S"];
+    private const float HeaderRowHeight = 54f;
+    private const float AllDayLaneHeight = 23f;
+    private const float AllDayPadV = 6f;
+    private const float HourRowHeight = 48f;
+    private const float PxPerMinute = HourRowHeight / 60f;
+    private const float WideGutterWidth = 58f;
+    private const float NarrowGutterWidth = 44f;
+    private const float ResizeHandleZone = 10f;
+    private const float DragSlopPx = 4f;
+    private const int MaxCollapsedAllDayLanes = 2;
+    private const double HoverRatePerSec = 16.0;
 
-    private readonly State<DateOnly> _weekStart = new(new DateOnly(2026, 10, 12));
-    private readonly State<string> _viewMode = new("7day");
-    private readonly State<bool> _showWork = new(true);
-    private readonly State<bool> _showPersonal = new(true);
-    private readonly State<bool> _showTeam = new(true);
-    private readonly State<List<WeekCalendarItem>> _events = new(CreateDefaultEvents);
-    private readonly State<List<WeekCalendarItem>?> _undoSnapshot = new((List<WeekCalendarItem>?)null);
-    private readonly State<string?> _selectedEventId = new("wk-2");
-    private readonly State<string> _quickTitle = new("");
-    private readonly State<string> _quickCalendar = new("Work");
-    private readonly State<int> _quickDay = new(2);
-    private readonly State<int> _quickHour = new(14);
-    private readonly State<string> _announcement = new("");
+    /// <summary>Default calendar sources matching official Arc UI (Northwind, iCloud, and Teammates).</summary>
+    public static IReadOnlyList<WeekCalendarSource> DefaultCalendars { get; } = CreateDefaultCalendars();
 
-    public string Title { get; set; } = "Week planner";
+    /// <summary>Creates the official default week dataset (Nov 9–15, 2026 plus adjacent weeks).</summary>
+    public static List<WeekCalendarEvent> CreateDefaultEvents() => BuildDefaultEvents();
+
+    // Isolated leaf signals — NEVER read .Value inside WeekCalendar.Build() so the main shell builds once!
+    private readonly State<string> _headerTitleState = new("");
+    private readonly State<string> _headerWeekState = new("");
+    private readonly State<string> _viewModeState = new("week");
+    private readonly State<bool> _canTodayState = new(false);
+    private readonly State<int> _sidebarVersionState = new(0);
+    private readonly State<InspectorSnapshot?> _inspectorState = new((InspectorSnapshot?)null);
+    private readonly State<ToastSnapshot?> _toastState = new((ToastSnapshot?)null);
+    private readonly State<bool> _compactCalendarsOpenState = new(false);
+    private readonly State<string> _announcementState = new("");
+
+    private readonly Ref<Element> _surfaceRef = new();
+
+    // Cached delegates (zero per-frame delegate allocation)
+    private readonly Action<DrawingSurfacePaintContext> _paintDelegate;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureDelegate;
+    private readonly Action<PointerEvent> _pointerMoveDelegate;
+    private readonly Action<PointerEvent> _pointerDownDelegate;
+    private readonly Action<PointerEvent> _pointerUpDelegate;
+    private readonly Action<PointerEvent> _pointerCancelDelegate;
+    private readonly Action<PointerEvent> _pointerLeaveDelegate;
+    private readonly Action<KeyEvent> _keyDownDelegate;
+    private readonly Action<FocusEvent> _focusDelegate;
+    private readonly Action<FocusEvent> _blurDelegate;
+    private readonly Action<ArcThemeState> _themeChangedDelegate;
+    private readonly Action _tickDelegate;
+
+    // Core mutable calendar state (mutated directly without rebuilding WeekCalendar)
+    private List<WeekCalendarSource> _calendars = new(DefaultCalendars);
+    private Dictionary<string, WeekCalendarSource> _calendarMap = new(StringComparer.Ordinal);
+    private List<WeekCalendarEvent> _events = CreateDefaultEvents();
+    private HashSet<string> _hiddenCalendars = new(StringComparer.Ordinal);
+    private List<WeekCalendarEvent>? _undoSnapshot;
+    private string? _undoSelectedId;
+
+    private string _viewMode = "week";
+    private DateOnly _today = s_defaultToday;
+    private DateOnly _anchorDate = s_defaultToday;
+    private DateOnly _cursorDate = s_defaultToday;
+    private DateOnly _miniMonth = new(2026, 11, 1);
+    private DateOnly[] _visibleDays = Array.Empty<DateOnly>();
+    private bool _allDayExpanded;
+    private string? _selectedEventId;
+    private string? _hoveredEventId;
+    private int _hoveredDayHeader = -1;
+    private int _hoverSlotDay = -1;
+    private int _hoverSlotMinute = -1;
+    private bool _surfaceFocused;
+
+    // Direct pointer manipulation state (0 VDOM rebuilds during drag!)
+    private PointerDragSession<DragOrigin> _dragSession;
+    private ActiveDragPreview _activeDrag;
+    private float _lastSurfaceWidth = 900f;
+    private float _lastSurfaceHeight = 720f;
+    private float _lastAllDayHeight = 52f;
+    private float _lastGutterWidth = WideGutterWidth;
+
+    // Hit-test caches populated during Paint (surface-local coordinates)
+    private readonly Dictionary<string, Rect> _eventRects = new(StringComparer.Ordinal);
+    private readonly List<EventHitBox> _eventHitBoxes = new(64);
+    private readonly List<AllDayHitBox> _allDayHitBoxes = new(16);
+    private readonly List<AgendaHitBox> _agendaHitBoxes = new(64);
+    private Rect[] _dayHeaderRects = Array.Empty<Rect>();
+    private Rect _allDayToggleRect;
+    private bool _hasAllDayToggle;
+    private Rect _allDayMoreRect;
+    private bool _hasAllDayMore;
+
+    // 60Hz zero-rebuild animation state (zero idle timers when settled!)
+    private IDisposable? _frameSchedule;
+    private TimeSpan _lastTickTime;
+    private bool _hasLastTickTime;
+    private double _paneSlideX;
+    private double _paneSlideVel;
+    private double _hoverSlotAlpha;
+    private readonly Dictionary<string, double> _eventHoverAlpha = new(StringComparer.Ordinal);
+
+    // Cached TextLayouts (Color.Black in TextStyle + runtime Paint(color) -> zero re-shaping on theme switch)
+    private TextEngine? _lastTextEngine;
+    private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(256);
+
+    private bool _initialized;
+    private bool _themeSubscribed;
+    private bool _readyFired;
+    private int _nextCreatedCounter;
+
+    // ---- Diagnostics (for fidelity & perf tests) ----
+    internal int BuildCount { get; private set; }
+    internal int PaintCount { get; private set; }
+    internal int FrameTickCount { get; private set; }
+    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+
+    public WeekCalendar()
+    {
+        _paintDelegate = PaintSurface;
+        _measureDelegate = MeasureSurface;
+        _pointerMoveDelegate = HandlePointerMove;
+        _pointerDownDelegate = HandlePointerDown;
+        _pointerUpDelegate = HandlePointerUp;
+        _pointerCancelDelegate = HandlePointerCancel;
+        _pointerLeaveDelegate = _ => ClearHover();
+        _keyDownDelegate = HandleKeyDown;
+        _focusDelegate = HandleFocus;
+        _blurDelegate = HandleBlur;
+        _themeChangedDelegate = HandleThemeChanged;
+        _tickDelegate = OnTick;
+    }
+
+    // ---- Public Configuration Properties ----
+    public string Title { get; set; } = "Week calendar";
+    public string DefaultView { get; set; } = "week";
+    public DateOnly? DefaultDate { get; set; }
+    public DateOnly? TodayDate { get; set; }
+    public int NowMinutes { get; set; } = DefaultNowMinutes;
+    public int StartHour { get; set; } = 8;
+    public int EndHour { get; set; } = 21;
+    public string TimeZoneLabel { get; set; } = "PST";
+    public IReadOnlyList<WeekCalendarSource>? Calendars { get; set; }
+    public IReadOnlyList<WeekCalendarEvent>? InitialEvents { get; set; }
+    public ArcMotionLevel? MotionLevel { get; set; }
+    public Action<WeekCalendar>? OnReady { get; set; }
+    public Action<string>? OnViewChange { get; set; }
+    public Action<WeekCalendarEvent>? OnEventCreate { get; set; }
+    public Action<WeekCalendarEvent>? OnEventUpdate { get; set; }
+    public Action<WeekCalendarEvent>? OnEventDelete { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- Public Inspection Properties ----
+    public string ActiveView => _viewMode;
+    public DateOnly AnchorDate => _anchorDate;
+    public DateOnly MiniMonth => _miniMonth;
+    public IReadOnlyList<DateOnly> VisibleDays => _visibleDays;
+    public string? SelectedEventId => _selectedEventId;
+    public bool HasUndoToast => _toastState.Peek() is not null;
+    public bool IsInspectorOpen => _inspectorState.Peek() is not null;
+    public bool IsDragActive => _activeDrag.Kind != DragKind.None;
+    public string? ActiveDragLabel => _activeDrag.Kind != DragKind.None ? _activeDrag.Label : null;
+    public IReadOnlyList<WeekCalendarEvent> Events => _events;
+    public IReadOnlyCollection<string> HiddenCalendarIds => _hiddenCalendars;
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+    private int EffectiveStartHour => Math.Clamp(StartHour, 0, 22);
+    private int EffectiveEndHour => Math.Clamp(EndHour, EffectiveStartHour + 2, 24);
+    private int DayStartMinute => EffectiveStartHour * 60;
+    private int DayEndMinute => EffectiveEndHour * 60;
+
+    // ----------------------------------------------------------------- Lifecycle
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            _themeSubscribed = true;
+            ArcThemeManager.Changed += _themeChangedDelegate;
+        }
+        if (!_readyFired)
+        {
+            _readyFired = true;
+            OnReady?.Invoke(this);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopLoop();
+        if (_dragSession.IsActive)
+        {
+            _dragSession.End();
+        }
+        if (_themeSubscribed)
+        {
+            _themeSubscribed = false;
+            ArcThemeManager.Changed -= _themeChangedDelegate;
+        }
+    }
+
+    private void EnsureInitialized()
+    {
+        if (_initialized) return;
+        _initialized = true;
+
+        _calendars = Calendars is { Count: > 0 } ? new List<WeekCalendarSource>(Calendars) : new List<WeekCalendarSource>(DefaultCalendars);
+        _calendarMap = new Dictionary<string, WeekCalendarSource>(_calendars.Count, StringComparer.Ordinal);
+        _hiddenCalendars = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < _calendars.Count; i++)
+        {
+            var c = _calendars[i];
+            _calendarMap[c.Id] = c;
+            if (c.DefaultHidden)
+            {
+                _hiddenCalendars.Add(c.Id);
+            }
+        }
+
+        _events = InitialEvents is not null ? new List<WeekCalendarEvent>(InitialEvents) : CreateDefaultEvents();
+        _today = TodayDate ?? s_defaultToday;
+        _anchorDate = DefaultDate ?? _today;
+        _cursorDate = _anchorDate;
+        _miniMonth = new DateOnly(_anchorDate.Year, _anchorDate.Month, 1);
+        _viewMode = NormalizeView(DefaultView);
+        _viewModeState.Value = _viewMode;
+
+        RecomputeVisibleDays();
+        SyncHeaderSignals();
+    }
+
+    // ----------------------------------------------------------------- Build (runs once!)
+
     protected override Node Build()
     {
-        var weekStart = _weekStart.Value;
-        string view = _viewMode.Value;
-        var events = _events.Value;
-        var visibleEvents = events.Where(IsCalendarVisible).ToList();
-        var selected = visibleEvents.FirstOrDefault(e => string.Equals(e.Id, _selectedEventId.Value, StringComparison.Ordinal));
+        BuildCount++;
+        EnsureInitialized();
 
-        int visibleDays = string.Equals(view, "3day", StringComparison.Ordinal) ? 3 : 7;
-        var weekEnd = weekStart.AddDays(visibleDays - 1);
-
-        var actions = new Div
+        // Top Toolbar (lightweight DOM with isolated leaf states — zero WeekCalendar rebuilds!)
+        var toolbarLeft = new Div
         {
-            Class = "flex items-center gap-2 flex-wrap",
+            Class = "flex items-center gap-2 min-w-0 flex-1",
             Children =
             [
-                new ArcButton
+                new TodayButtonLeaf
                 {
-                    Variant = ButtonVariant.Secondary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => ShiftWeek(-7),
-                    Children = [BlockParts.Glyph(ArcIcons.ChevronLeft, "size-3.5")],
+                    CanTodayState = _canTodayState,
+                    OnClick = GoToday,
                 },
-                new ArcButton
+                BuildStepper(),
+                new Div
                 {
-                    Variant = ButtonVariant.Secondary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => ResetWeek(),
-                    Children = [new UIText("This week")],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Secondary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => ShiftWeek(7),
-                    Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    Disabled = _undoSnapshot.Value is null,
-                    OnClick = _ => UndoLastChange(),
+                    Class = "flex items-baseline gap-2 min-w-0 ml-1",
                     Children =
                     [
-                        BlockParts.Glyph(ArcIcons.Undo2, "size-3.5"),
-                        new UIText("Undo"),
+                        UIText.Bind(() => _headerTitleState.Value)
+                            .WithClass("text-[15px] font-semibold tracking-tight text-foreground truncate tabular-nums"),
+                        UIText.Bind(() => _headerWeekState.Value)
+                            .WithClass("hidden sm:inline text-xs font-medium text-muted tabular-nums shrink-0"),
                     ],
-                },
-                new SegmentedControl
-                {
-                    Options = ViewOptions,
-                    Value = view,
-                    ValueChanged = v =>
-                    {
-                        _viewMode.Value = v;
-                        _announcement.Value = "Switched calendar view to " + v;
-                    },
-                    Size = ControlSize.Small,
                 },
             ],
         };
 
-        var toolbar = BuildQuickAddBar(weekStart, visibleDays);
-        var sidebar = BuildSidebar(weekStart);
-
-        var mainChildren = new NodeList();
-        if (selected is not null)
+        var compactCalBtn = new ArcButton
         {
-            mainChildren.Add(BuildSelectedEventBar(selected, weekStart));
-        }
-
-        mainChildren.Add(string.Equals(view, "agenda", StringComparison.Ordinal)
-            ? BuildAgendaView(weekStart, visibleEvents)
-            : BuildTimeGrid(weekStart, visibleDays, visibleEvents));
-
-        var shell = new ScreenShell
-        {
-            Title = Title,
-            Subtitle = weekStart.ToString("MMM d", CultureInfo.InvariantCulture) + " – " + weekEnd.ToString("MMM d, yyyy", CultureInfo.InvariantCulture),
-            Icon = ArcIcons.CalendarRange,
-            Actions = actions,
-            Toolbar = toolbar,
-            Sidebar = sidebar,
-            Children = [new Div { Class = "flex flex-col gap-4", Children = mainChildren }],
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+            Class = "md:hidden",
+            OnClick = _ => _compactCalendarsOpenState.Value = !_compactCalendarsOpenState.Peek(),
+            Children =
+            [
+                BlockParts.Glyph(ArcIcons.SlidersHorizontal, "size-3.5"),
+                new UIText("Calendars"),
+            ],
         };
+
+        var newEventBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Primary,
+            Size = ControlSize.Small,
+            OnClick = _ => CreateQuickEventAtNextFreeSlot(),
+            Rest = new AttributeDictionary { ["aria-keyshortcuts"] = "N" },
+            Children =
+            [
+                BlockParts.Glyph(ArcIcons.Plus, "size-3.5"),
+                new UIText("New event"),
+            ],
+        };
+
+        var toolbarRight = new Div
+        {
+            Class = "flex items-center gap-2 flex-wrap shrink-0",
+            Children =
+            [
+                new ViewSwitchLeaf
+                {
+                    Options = s_viewOptions,
+                    ViewState = _viewModeState,
+                    OnSelect = SetView,
+                },
+                compactCalBtn,
+                newEventBtn,
+            ],
+        };
+
+        var toolbar = new Div
+        {
+            Class = "flex items-center justify-between gap-3 flex-wrap",
+            Children = [toolbarLeft, toolbarRight],
+        };
+        toolbar.Attributes["data-slot"] = "arc-week-calendar-toolbar";
+
+        // Retained 60fps DrawingSurface (handles Time Grid + All-day strip + Agenda view!)
+        var surface = new DrawingSurface(_paintDelegate)
+        {
+            Ref = _surfaceRef,
+            Measure = _measureDelegate,
+            ClipToBounds = true,
+            Class = "block w-full select-none outline-none",
+            Style = "width: 100%;",
+            TabIndex = 0,
+            Role = Role.Region,
+            AriaLabel = Title,
+            OnPointerMove = _pointerMoveDelegate,
+            OnPointerDown = _pointerDownDelegate,
+            OnPointerUp = _pointerUpDelegate,
+            OnPointerCancel = _pointerCancelDelegate,
+            OnPointerLeave = _pointerLeaveDelegate,
+            OnKeyDown = _keyDownDelegate,
+            OnFocus = _focusDelegate,
+            OnBlur = _blurDelegate,
+        };
+        surface.Attributes["data-slot"] = "arc-week-calendar-surface";
+
+        var surfaceScroller = new Div
+        {
+            Class = "h-full w-full overflow-y-auto",
+            Children = [surface],
+        };
+
+        var mainStage = new Div
+        {
+            Class = "relative flex-1 min-w-0 min-h-0 bg-surface overflow-hidden",
+            Children =
+            [
+                surfaceScroller,
+                new CompactCalendarsPopoverLeaf
+                {
+                    Owner = this,
+                    OpenState = _compactCalendarsOpenState,
+                    VersionState = _sidebarVersionState,
+                },
+                new InspectorLeaf
+                {
+                    Owner = this,
+                    InspectorState = _inspectorState,
+                },
+                new ToastLeaf
+                {
+                    ToastState = _toastState,
+                    OnUndo = UndoLastChange,
+                    OnDismiss = DismissToast,
+                },
+            ],
+        };
+
+        var frame = new Div
+        {
+            Class = "flex w-full h-[740px] min-w-0 overflow-hidden rounded-panel border border-border bg-surface",
+            Children =
+            [
+                new SidebarLeaf
+                {
+                    Owner = this,
+                    VersionState = _sidebarVersionState,
+                },
+                mainStage,
+            ],
+        };
+
+        var announcer = new Div
+        {
+            Class = "sr-only",
+            Children = [UIText.Bind(() => _announcementState.Value)],
+        };
+        announcer.Attributes["data-slot"] = "arc-block-announcer";
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
 
         var root = new Div
         {
-            Children =
-            [
-                shell,
-                new BlockAnnouncer { Message = _announcement.Value },
-            ],
+            Children = [toolbar, frame, announcer],
         };
 
-        return BlockParts.Style(root, "arc-screen-week-calendar", "w-full", Class, Rest);
+        return BlockParts.Style(
+            root,
+            "arc-screen-week-calendar",
+            "flex flex-col gap-3 w-full min-w-0 text-foreground",
+            Class,
+            Rest);
     }
 
-    private Div BuildSidebar(DateOnly weekStart)
+    private Div BuildStepper()
     {
-        var monthStart = new DateOnly(weekStart.Year, weekStart.Month, 1);
-        int offset = ((int)monthStart.DayOfWeek + 6) % 7;
-        var gridStart = monthStart.AddDays(-offset);
-
-        var miniHeaders = new NodeList();
-        for (int i = 0; i < MiniWeekdays.Length; i++)
+        var prevBtn = new ArcButton
         {
-            miniHeaders.Add(new Span
-            {
-                Class = "text-center text-[10px] font-semibold text-muted",
-                Children = [new UIText(MiniWeekdays[i])],
-            });
-        }
-
-        var miniCells = new NodeList();
-        for (int i = 0; i < 35; i++)
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            Class = "px-1.5",
+            OnClick = _ => Navigate(-1),
+            Children = [BlockParts.Glyph(ArcIcons.ChevronLeft, "size-4")],
+            Rest = new AttributeDictionary { ["aria-label"] = "Previous" },
+        };
+        var nextBtn = new ArcButton
         {
-            var day = gridStart.AddDays(i);
-            bool inMonth = day.Month == monthStart.Month;
-            bool inActiveWeek = day >= weekStart && day < weekStart.AddDays(7);
-            var captured = day;
-            var btn = new UIButton
-            {
-                Class = BlockParts.Cn(
-                    "flex size-6 items-center justify-center rounded-pill text-[11px] tabular-nums cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    inActiveWeek ? "bg-accent text-accent-foreground font-semibold" : inMonth ? "text-foreground hover:bg-surface-muted" : "text-muted"),
-                OnClick = _ => JumpToDay(captured),
-                Children = [new UIText(day.Day.ToString(CultureInfo.InvariantCulture))],
-            };
-            btn.Attributes["type"] = "button";
-            miniCells.Add(btn);
-        }
-
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            Class = "px-1.5",
+            OnClick = _ => Navigate(1),
+            Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-4")],
+            Rest = new AttributeDictionary { ["aria-label"] = "Next" },
+        };
         return new Div
         {
-            Class = "flex flex-col gap-5",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex flex-col gap-2",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between text-xs font-semibold text-foreground",
-                            Children = [new UIText(monthStart.ToString("MMMM yyyy", CultureInfo.InvariantCulture))],
-                        },
-                        new Div { Class = "grid grid-cols-7 gap-1", Children = miniHeaders },
-                        new Div { Class = "grid grid-cols-7 gap-1", Children = miniCells },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex flex-col gap-2.5 border-t border-border-subtle pt-4",
-                    Children =
-                    [
-                        new Div { Class = "text-xs font-semibold uppercase tracking-wider text-muted", Children = [new UIText("Calendars")] },
-                        CalendarToggleRow("Work", BlockStatusTone.Accent, _showWork.Value, v => _showWork.Value = v),
-                        CalendarToggleRow("Personal", BlockStatusTone.Success, _showPersonal.Value, v => _showPersonal.Value = v),
-                        CalendarToggleRow("Team", BlockStatusTone.Warning, _showTeam.Value, v => _showTeam.Value = v),
-                    ],
-                },
-            ],
+            Class = "flex items-center gap-0.5",
+            Children = [prevBtn, nextBtn],
         };
     }
 
-    private static Div CalendarToggleRow(string name, BlockStatusTone tone, bool isChecked, Action<bool> onChange) => new()
-    {
-        Class = "flex items-center justify-between gap-2",
-        Children =
-        [
-            new Checkbox
-            {
-                Checked = isChecked,
-                CheckedChanged = onChange,
-                Label = name,
-            },
-            new Span { Class = BlockParts.Cn("size-2.5 rounded-pill shrink-0", BlockParts.ToneDotClass(tone)) },
-        ],
-    };
+    // ----------------------------------------------------------------- Public & Programmatic Actions (0 WeekCalendar rebuilds!)
 
-    private Div BuildQuickAddBar(DateOnly weekStart, int visibleDays)
+    /// <summary>Switches between <c>week</c>, <c>workweek</c>, <c>3day</c>, <c>day</c>, and <c>agenda</c> views.</summary>
+    public void SetView(string viewMode)
     {
-        var dayOptions = new List<SelectOption>(visibleDays);
-        for (int d = 0; d < visibleDays; d++)
+        string normalized = NormalizeView(viewMode);
+        if (string.Equals(normalized, _viewMode, StringComparison.Ordinal))
         {
-            var date = weekStart.AddDays(d);
-            dayOptions.Add(new SelectOption(d.ToString(CultureInfo.InvariantCulture), date.ToString("ddd d", CultureInfo.InvariantCulture)));
+            return;
         }
 
-        int clampedDay = Math.Clamp(_quickDay.Value, 0, visibleDays - 1);
-
-        return new Div
+        _viewMode = normalized;
+        _viewModeState.Value = normalized;
+        if (normalized is "day" or "3day")
         {
-            Class = "flex w-full items-center gap-2 flex-wrap",
-            Children =
-            [
-                new Input
-                {
-                    Value = _quickTitle.Value,
-                    ValueChanged = v => _quickTitle.Value = v,
-                    Placeholder = "Quick-add event title...",
-                    Size = ControlSize.Small,
-                    Class = "w-52",
-                },
-                new Select
-                {
-                    Options = CalendarOptions,
-                    Value = _quickCalendar.Value,
-                    ValueChanged = v => _quickCalendar.Value = v,
-                    Size = ControlSize.Small,
-                    Class = "w-28",
-                },
-                new Select
-                {
-                    Options = dayOptions,
-                    Value = clampedDay.ToString(CultureInfo.InvariantCulture),
-                    ValueChanged = v =>
-                    {
-                        if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
-                        {
-                            _quickDay.Value = parsed;
-                        }
-                    },
-                    Size = ControlSize.Small,
-                    Class = "w-28",
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Primary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => AddQuickEvent(clampedDay),
-                    Children =
-                    [
-                        BlockParts.Glyph(ArcIcons.Plus, "size-3.5"),
-                        new UIText("Add event"),
-                    ],
-                },
-            ],
-        };
-    }
-
-    private Div BuildSelectedEventBar(WeekCalendarItem selected, DateOnly weekStart)
-    {
-        var date = weekStart.AddDays(selected.DayOffset);
-        return new Div
-        {
-            Class = "flex items-center justify-between gap-3 rounded-panel border border-accent/30 bg-accent-subtle/25 px-4 py-2.5 flex-wrap",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2.5 min-w-0",
-                    Children =
-                    [
-                        new Span { Class = BlockParts.Cn("size-2.5 rounded-pill shrink-0", BlockParts.ToneDotClass(selected.Tone)) },
-                        new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText(selected.Title)] },
-                        new Span
-                        {
-                            Class = "text-xs text-secondary tabular-nums",
-                            Children = [new UIText(selected.IsAllDay
-                                ? date.ToString("ddd MMM d", CultureInfo.InvariantCulture) + " · All day"
-                                : date.ToString("ddd MMM d", CultureInfo.InvariantCulture) + " · " + FormatHour(selected.StartHour) + " – " + FormatHour(selected.StartHour + selected.DurationHours))],
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-1.5 flex-wrap",
-                    Children =
-                    [
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ => MutateEvent(selected.Id, e => e with { DayOffset = Math.Max(0, e.DayOffset - 1) }, "Moved event to previous day"),
-                            Children = [new UIText("Day -1")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ => MutateEvent(selected.Id, e => e with { DayOffset = Math.Min(6, e.DayOffset + 1) }, "Moved event to next day"),
-                            Children = [new UIText("Day +1")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            Disabled = selected.IsAllDay,
-                            OnClick = _ => MutateEvent(selected.Id, e => e with { StartHour = Math.Max(8, e.StartHour - 1) }, "Shifted event earlier by 1 hour"),
-                            Children = [new UIText("-1h")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            Disabled = selected.IsAllDay,
-                            OnClick = _ => MutateEvent(selected.Id, e => e with { StartHour = Math.Min(17, e.StartHour + 1) }, "Shifted event later by 1 hour"),
-                            Children = [new UIText("+1h")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            Disabled = selected.IsAllDay,
-                            OnClick = _ => MutateEvent(selected.Id, e => e with { DurationHours = Math.Clamp(e.DurationHours + 1, 1, 4) }, "Extended event duration"),
-                            Children = [new UIText("+Dur")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Danger,
-                            Size = ControlSize.Small,
-                            OnClick = _ => DeleteEvent(selected.Id),
-                            Children = [BlockParts.Glyph(ArcIcons.Trash2, "size-3")],
-                        },
-                    ],
-                },
-            ],
-        };
-    }
-
-    private Div BuildTimeGrid(DateOnly weekStart, int visibleDays, List<WeekCalendarItem> visibleEvents)
-    {
-        string gridCols = visibleDays == 3
-            ? "grid-cols-[56px_repeat(3,minmax(0,1fr))]"
-            : "grid-cols-[56px_repeat(7,minmax(0,1fr))]";
-
-        // Day headers
-        var headerNodes = new NodeList { new Div { Class = "border-r border-border-subtle p-2 text-[10px] font-semibold uppercase text-muted", Children = [new UIText("Time")] } };
-        for (int d = 0; d < visibleDays; d++)
-        {
-            var date = weekStart.AddDays(d);
-            headerNodes.Add(new Div
-            {
-                Class = "border-r border-border-subtle last:border-r-0 px-2 py-2 text-center",
-                Children =
-                [
-                    new Div { Class = "text-[11px] font-medium text-muted", Children = [new UIText(date.ToString("ddd", CultureInfo.InvariantCulture))] },
-                    new Div { Class = "text-sm font-semibold text-foreground tabular-nums", Children = [new UIText(date.Day.ToString(CultureInfo.InvariantCulture))] },
-                ],
-            });
+            _anchorDate = _cursorDate;
         }
 
-        // All-day row
-        var allDayNodes = new NodeList
+        _hoveredEventId = null;
+        _hoverSlotDay = -1;
+        _hoverSlotMinute = -1;
+        RecomputeVisibleDays();
+        SyncHeaderSignals();
+        BumpSidebar();
+        OnViewChange?.Invoke(normalized);
+        _announcementState.Value = "Switched calendar view to " + ViewDisplayName(normalized);
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Steps backward (<paramref name="direction"/> &lt; 0) or forward (&gt; 0) by one visible span.</summary>
+    public void Navigate(int direction)
+    {
+        if (direction == 0) return;
+        int sign = Math.Sign(direction);
+        int step = _viewMode switch
         {
-            new Div { Class = "border-r border-border-subtle px-2 py-2 text-[10px] font-semibold uppercase text-muted", Children = [new UIText("All day")] },
+            "day" => 1,
+            "3day" => 3,
+            _ => 7,
         };
-        for (int d = 0; d < visibleDays; d++)
+
+        _anchorDate = _anchorDate.AddDays(sign * step);
+        _cursorDate = _cursorDate.AddDays(sign * step);
+        _miniMonth = new DateOnly(_anchorDate.Year, _anchorDate.Month, 1);
+
+        CloseInspector();
+        RecomputeVisibleDays();
+        SyncHeaderSignals();
+        BumpSidebar();
+        _announcementState.Value = _headerTitleState.Peek();
+
+        if (EffectiveMotionLevel == ArcMotionLevel.Full)
         {
-            var dayAllDay = visibleEvents.Where(e => e.IsAllDay && e.DayOffset == d).ToList();
-            var pills = new NodeList();
-            for (int i = 0; i < dayAllDay.Count; i++)
+            _paneSlideX = sign * 52.0;
+            _paneSlideVel = 0.0;
+            EnsureLoop();
+        }
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Jumps back to Today.</summary>
+    public void GoToday()
+    {
+        int dir = _today.CompareTo(_visibleDays.Length > 0 ? _visibleDays[0] : _anchorDate);
+        _anchorDate = _today;
+        _cursorDate = _today;
+        _miniMonth = new DateOnly(_today.Year, _today.Month, 1);
+
+        CloseInspector();
+        RecomputeVisibleDays();
+        SyncHeaderSignals();
+        BumpSidebar();
+        _announcementState.Value = "Jumped to today, " + FormatLongDate(_today);
+
+        if (dir != 0 && EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _paneSlideX = Math.Sign(dir) * 44.0;
+            _paneSlideVel = 0.0;
+            EnsureLoop();
+        }
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Jumps the calendar view to include <paramref name="date"/>.</summary>
+    public void JumpToDate(DateOnly date)
+    {
+        int dir = date.CompareTo(_visibleDays.Length > 0 ? _visibleDays[0] : _anchorDate);
+        _anchorDate = date;
+        _cursorDate = date;
+        _miniMonth = new DateOnly(date.Year, date.Month, 1);
+
+        CloseInspector();
+        RecomputeVisibleDays();
+        SyncHeaderSignals();
+        BumpSidebar();
+        _announcementState.Value = "Showing " + FormatLongDate(date);
+
+        if (dir != 0 && EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _paneSlideX = Math.Sign(dir) * 36.0;
+            _paneSlideVel = 0.0;
+            EnsureLoop();
+        }
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Navigates the sidebar mini-month backward or forward by <paramref name="deltaMonths"/>.</summary>
+    public void ShiftMiniMonth(int deltaMonths)
+    {
+        _miniMonth = _miniMonth.AddMonths(deltaMonths);
+        BumpSidebar();
+    }
+
+    /// <summary>Toggles visibility of a calendar or teammate overlay by ID.</summary>
+    public void ToggleCalendar(string calendarId)
+    {
+        if (string.IsNullOrEmpty(calendarId)) return;
+
+        bool nowVisible;
+        if (_hiddenCalendars.Contains(calendarId))
+        {
+            _hiddenCalendars.Remove(calendarId);
+            nowVisible = true;
+        }
+        else
+        {
+            _hiddenCalendars.Add(calendarId);
+            nowVisible = false;
+            if (_selectedEventId is not null)
             {
-                var ev = dayAllDay[i];
-                string id = ev.Id;
-                pills.Add(BuildEventChip(ev, string.Equals(_selectedEventId.Value, id, StringComparison.Ordinal), () => _selectedEventId.Value = id));
+                var sel = FindEvent(_selectedEventId);
+                if (sel is not null && string.Equals(sel.CalendarId, calendarId, StringComparison.Ordinal))
+                {
+                    CloseInspector();
+                }
             }
-            allDayNodes.Add(new Div
-            {
-                Class = "flex flex-col gap-1 border-r border-border-subtle last:border-r-0 p-1.5 min-h-[38px]",
-                Children = pills,
-            });
         }
 
-        // Hourly rows (09:00 .. 17:00)
-        var hourRows = new NodeList();
-        for (int hour = 9; hour <= 17; hour++)
+        string name = _calendarMap.TryGetValue(calendarId, out var cal) ? cal.Name : calendarId;
+        _announcementState.Value = name + (nowVisible ? " shown" : " hidden");
+        BumpSidebar();
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Selects an event and opens the floating Event Popover / Inspector.</summary>
+    public void OpenEvent(string eventId)
+    {
+        var ev = FindEvent(eventId);
+        if (ev is null) return;
+        _selectedEventId = ev.Id;
+        _compactCalendarsOpenState.Value = false;
+        PublishInspector(ev, isNew: false);
+        InvalidateSurfacePaint();
+    }
+
+    /// <summary>Closes the floating Event Popover / Inspector.</summary>
+    public void CloseInspector()
+    {
+        if (_inspectorState.Peek() is not null)
         {
-            var rowCells = new NodeList
-            {
-                new Div
-                {
-                    Class = "border-r border-border-subtle px-2 py-2 text-[11px] text-muted tabular-nums text-right",
-                    Children = [new UIText(FormatHour(hour))],
-                },
-            };
+            _inspectorState.Value = null;
+        }
+    }
 
-            for (int d = 0; d < visibleDays; d++)
-            {
-                var slotEvents = visibleEvents
-                    .Where(e => !e.IsAllDay && e.DayOffset == d && e.StartHour == hour)
-                    .ToList();
+    /// <summary>Updates an event's RSVP response (<c>yes</c>, <c>maybe</c>, <c>no</c>).</summary>
+    public void SetEventRsvp(string eventId, string rsvp)
+    {
+        var existing = FindEvent(eventId);
+        if (existing is null) return;
 
-                var cellChildren = new NodeList();
-                for (int i = 0; i < slotEvents.Count; i++)
+        string normalized = rsvp.ToLowerInvariant() switch
+        {
+            "yes" => "yes",
+            "maybe" => "maybe",
+            "no" => "no",
+            _ => "pending",
+        };
+        if (string.Equals(existing.Rsvp, normalized, StringComparison.Ordinal)) return;
+
+        var updated = existing with { Rsvp = normalized };
+        ReplaceEvent(existing, updated, recordUndo: true, toastMessage: normalized switch
+        {
+            "yes" => "Accepted " + existing.Title,
+            "maybe" => "Marked Maybe for " + existing.Title,
+            "no" => "Declined " + existing.Title,
+            _ => "Reset RSVP for " + existing.Title,
+        });
+    }
+
+    /// <summary>Renames an existing event.</summary>
+    public void UpdateEventTitle(string eventId, string newTitle)
+    {
+        var existing = FindEvent(eventId);
+        if (existing is null || IsReadOnlyEvent(existing)) return;
+
+        string cleaned = string.IsNullOrWhiteSpace(newTitle) ? "Untitled event" : newTitle.Trim();
+        if (string.Equals(existing.Title, cleaned, StringComparison.Ordinal)) return;
+
+        var updated = existing with { Title = cleaned };
+        ReplaceEvent(existing, updated, recordUndo: false, toastMessage: null);
+        _announcementState.Value = "Renamed to " + cleaned;
+    }
+
+    /// <summary>Reassigns an existing event to a different writable calendar.</summary>
+    public void UpdateEventCalendar(string eventId, string calendarId)
+    {
+        var existing = FindEvent(eventId);
+        if (existing is null || IsReadOnlyEvent(existing)) return;
+        if (!_calendarMap.TryGetValue(calendarId, out var cal) || cal.ReadOnly) return;
+        if (string.Equals(existing.CalendarId, calendarId, StringComparison.Ordinal)) return;
+
+        var updated = existing with { CalendarId = calendarId };
+        ReplaceEvent(existing, updated, recordUndo: true, toastMessage: "Moved " + existing.Title + " to " + cal.Name);
+    }
+
+    /// <summary>Shifts an event's day/time/duration and records an Undo snapshot.</summary>
+    public void ShiftEventSchedule(string eventId, int deltaDays, int deltaStartMinutes, int deltaDurationMinutes)
+    {
+        var existing = FindEvent(eventId);
+        if (existing is null || IsReadOnlyEvent(existing)) return;
+
+        DateOnly nextDate = existing.Date.AddDays(deltaDays);
+        int nextStart = existing.StartMinute;
+        int nextEnd = existing.EndMinute;
+
+        if (!existing.IsAllDay)
+        {
+            int dur = Math.Max(15, existing.EndMinute - existing.StartMinute);
+            if (deltaDurationMinutes != 0)
+            {
+                int maxDur = Math.Max(15, DayEndMinute - existing.StartMinute);
+                dur = Math.Clamp(dur + deltaDurationMinutes, 15, maxDur);
+                nextEnd = Math.Clamp(existing.StartMinute + dur, Math.Min(existing.StartMinute + 15, DayEndMinute), DayEndMinute);
+            }
+            if (deltaStartMinutes != 0)
+            {
+                int maxStart = Math.Max(DayStartMinute, DayEndMinute - dur);
+                nextStart = Math.Clamp(existing.StartMinute + deltaStartMinutes, DayStartMinute, maxStart);
+                nextEnd = Math.Min(DayEndMinute, nextStart + dur);
+            }
+        }
+
+        if (nextDate == existing.Date && nextStart == existing.StartMinute && nextEnd == existing.EndMinute)
+        {
+            return;
+        }
+
+        var updated = existing with { Date = nextDate, StartMinute = nextStart, EndMinute = nextEnd };
+        string msg = existing.IsAllDay
+            ? "Moved " + existing.Title + " to " + FormatShortDate(nextDate)
+            : "Moved " + existing.Title + " to " + FormatShortDate(nextDate) + ", " + FormatTimeRange(nextStart, nextEnd);
+        ReplaceEvent(existing, updated, recordUndo: true, toastMessage: msg);
+    }
+
+    /// <summary>Deletes an event and surfaces the Undo toast.</summary>
+    public void DeleteEvent(string eventId)
+    {
+        int idx = FindEventIndex(eventId);
+        if (idx < 0) return;
+
+        var ev = _events[idx];
+        if (IsReadOnlyEvent(ev)) return;
+
+        SaveUndoSnapshot();
+        _events.RemoveAt(idx);
+        _selectedEventId = null;
+        CloseInspector();
+        OnEventDelete?.Invoke(ev);
+
+        string msg = "Deleted " + ev.Title;
+        ShowToast(msg);
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Restores the last event snapshot before a move, resize, create, RSVP, or delete.</summary>
+    public void UndoLastChange()
+    {
+        if (_undoSnapshot is null) return;
+
+        _events = _undoSnapshot;
+        _selectedEventId = _undoSelectedId;
+        _undoSnapshot = null;
+        _undoSelectedId = null;
+        _toastState.Value = null;
+
+        if (_selectedEventId is not null && FindEvent(_selectedEventId) is { } restored)
+        {
+            if (_inspectorState.Peek() is not null)
+            {
+                PublishInspector(restored, isNew: false);
+            }
+        }
+        else
+        {
+            CloseInspector();
+        }
+
+        _announcementState.Value = "Undid last schedule change";
+        InvalidateSurfaceLayout();
+    }
+
+    /// <summary>Creates a new 1-hour event at the next free slot on the active day and opens the Event Popover.</summary>
+    public void CreateQuickEventAtNextFreeSlot()
+    {
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            SetView("week");
+        }
+
+        DateOnly day = _visibleDays.Contains(_cursorDate)
+            ? _cursorDate
+            : (_visibleDays.Length > 0 ? _visibleDays[0] : _today);
+
+        int startMin = Math.Clamp(day == _today ? ((NowMinutes + 29) / 30) * 30 : 10 * 60, DayStartMinute, DayEndMinute - 60);
+        for (int tries = 0; tries < 16 && startMin + 60 <= DayEndMinute; tries++)
+        {
+            bool busy = false;
+            for (int i = 0; i < _events.Count; i++)
+            {
+                var e = _events[i];
+                if (!e.IsAllDay && e.Date == day && !_hiddenCalendars.Contains(e.CalendarId)
+                    && e.StartMinute < startMin + 60 && e.EndMinute > startMin)
                 {
-                    var ev = slotEvents[i];
-                    string id = ev.Id;
-                    cellChildren.Add(BuildEventChip(ev, string.Equals(_selectedEventId.Value, id, StringComparison.Ordinal), () => _selectedEventId.Value = id));
+                    busy = true;
+                    break;
+                }
+            }
+            if (!busy) break;
+            startMin += 30;
+        }
+        if (startMin + 60 > DayEndMinute)
+        {
+            startMin = Math.Clamp(10 * 60, DayStartMinute, DayEndMinute - 60);
+        }
+
+        CommitNewEvent(day, startMin, startMin + 60);
+    }
+
+    /// <summary>Toggles expanded/collapsed state of the All-day event strip.</summary>
+    public void ToggleAllDayExpanded()
+    {
+        _allDayExpanded = !_allDayExpanded;
+        _announcementState.Value = _allDayExpanded ? "Expanded all-day events" : "Collapsed all-day events";
+        InvalidateSurfaceLayout();
+    }
+
+    // ---- Internal Test Hit-Test Helpers ----
+
+    internal bool TryGetEventRect(string eventId, out Rect rect)
+        => _eventRects.TryGetValue(eventId, out rect);
+
+    internal bool TryGetSlotPoint(int dayIndex, int minuteOfDay, out Point surfaceLocalPoint)
+    {
+        int colCount = Math.Max(1, _visibleDays.Length);
+        if (dayIndex < 0 || dayIndex >= colCount)
+        {
+            surfaceLocalPoint = default;
+            return false;
+        }
+        float gutterW = _lastGutterWidth;
+        float gridW = MathF.Max(60f, _lastSurfaceWidth - gutterW);
+        float colW = gridW / colCount;
+        float gridTop = HeaderRowHeight + _lastAllDayHeight;
+        int clampedMin = Math.Clamp(minuteOfDay, DayStartMinute, DayEndMinute);
+        float x = gutterW + (dayIndex + 0.5f) * colW;
+        float y = gridTop + (clampedMin - DayStartMinute) * PxPerMinute;
+        surfaceLocalPoint = new Point(x, y);
+        return true;
+    }
+
+    internal bool TryGetAllDayToggleRect(out Rect rect)
+    {
+        if (_hasAllDayToggle)
+        {
+            rect = _allDayToggleRect;
+            return true;
+        }
+        rect = default;
+        return false;
+    }
+
+    // ----------------------------------------------------------------- Internal Mutation Helpers
+
+    private void CommitNewEvent(DateOnly day, int startMinute, int endMinute)
+    {
+        SaveUndoSnapshot();
+        string calId = ResolveDefaultWritableCalendarId();
+        string id = "ev-new-" + (++_nextCreatedCounter).ToString(CultureInfo.InvariantCulture);
+        var created = new WeekCalendarEvent(
+            id,
+            "New event",
+            calId,
+            day,
+            startMinute,
+            Math.Max(startMinute + 15, endMinute));
+
+        _events.Add(created);
+        _selectedEventId = created.Id;
+        OnEventCreate?.Invoke(created);
+        PublishInspector(created, isNew: true);
+        ShowToast("Created New event · " + FormatShortDate(day) + ", " + FormatTimeRange(created.StartMinute, created.EndMinute));
+        InvalidateSurfaceLayout();
+    }
+
+    private void ReplaceEvent(WeekCalendarEvent existing, WeekCalendarEvent updated, bool recordUndo, string? toastMessage)
+    {
+        int idx = FindEventIndex(existing.Id);
+        if (idx < 0) return;
+
+        if (recordUndo)
+        {
+            SaveUndoSnapshot();
+        }
+        _events[idx] = updated;
+        OnEventUpdate?.Invoke(updated);
+
+        if (_inspectorState.Peek() is { } cur && string.Equals(cur.Event.Id, updated.Id, StringComparison.Ordinal))
+        {
+            PublishInspector(updated, cur.IsNew);
+        }
+
+        if (!string.IsNullOrEmpty(toastMessage))
+        {
+            ShowToast(toastMessage);
+        }
+
+        InvalidateSurfaceLayout();
+    }
+
+    private void SaveUndoSnapshot()
+    {
+        _undoSnapshot = new List<WeekCalendarEvent>(_events);
+        _undoSelectedId = _selectedEventId;
+    }
+
+    private void ShowToast(string message)
+    {
+        _toastState.Value = new ToastSnapshot(message, _undoSnapshot is not null);
+        _announcementState.Value = message;
+    }
+
+    private void DismissToast()
+    {
+        _toastState.Value = null;
+    }
+
+    private void PublishInspector(WeekCalendarEvent ev, bool isNew)
+    {
+        bool ro = IsReadOnlyEvent(ev);
+        string calName = _calendarMap.TryGetValue(ev.CalendarId, out var c) ? c.Name : "Calendar";
+        string calTone = c?.ColorTone ?? "sky";
+        _inspectorState.Value = new InspectorSnapshot(ev, calName, calTone, ro, isNew);
+    }
+
+    private string ResolveDefaultWritableCalendarId()
+    {
+        for (int i = 0; i < _calendars.Count; i++)
+        {
+            var c = _calendars[i];
+            if (!c.ReadOnly && !_hiddenCalendars.Contains(c.Id))
+            {
+                return c.Id;
+            }
+        }
+        for (int i = 0; i < _calendars.Count; i++)
+        {
+            if (!_calendars[i].ReadOnly) return _calendars[i].Id;
+        }
+        return _calendars.Count > 0 ? _calendars[0].Id : "work";
+    }
+
+    private bool IsReadOnlyEvent(WeekCalendarEvent ev)
+        => _calendarMap.TryGetValue(ev.CalendarId, out var cal) && cal.ReadOnly;
+
+    private WeekCalendarEvent? FindEvent(string id)
+    {
+        for (int i = 0; i < _events.Count; i++)
+        {
+            if (string.Equals(_events[i].Id, id, StringComparison.Ordinal))
+            {
+                return _events[i];
+            }
+        }
+        return null;
+    }
+
+    private int FindEventIndex(string id)
+    {
+        for (int i = 0; i < _events.Count; i++)
+        {
+            if (string.Equals(_events[i].Id, id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void RecomputeVisibleDays()
+    {
+        DateOnly mon = StartOfIsoWeek(_anchorDate);
+        _visibleDays = _viewMode switch
+        {
+            "day" => [_anchorDate],
+            "3day" => [_anchorDate, _anchorDate.AddDays(1), _anchorDate.AddDays(2)],
+            "workweek" => [mon, mon.AddDays(1), mon.AddDays(2), mon.AddDays(3), mon.AddDays(4)],
+            _ => [mon, mon.AddDays(1), mon.AddDays(2), mon.AddDays(3), mon.AddDays(4), mon.AddDays(5), mon.AddDays(6)],
+        };
+
+        if (!_visibleDays.Contains(_cursorDate))
+        {
+            _cursorDate = _visibleDays.Contains(_today) ? _today : _visibleDays[0];
+        }
+    }
+
+    private void SyncHeaderSignals()
+    {
+        if (_visibleDays.Length == 0) return;
+        var first = _visibleDays[0];
+        var last = _visibleDays[^1];
+
+        string title;
+        if (_visibleDays.Length == 1)
+        {
+            title = first.ToString("dddd, MMMM d, yyyy", CultureInfo.InvariantCulture);
+        }
+        else if (first.Year == last.Year && first.Month == last.Month)
+        {
+            title = first.ToString("MMM d", CultureInfo.InvariantCulture) + " \u2013 " + last.ToString("d, yyyy", CultureInfo.InvariantCulture);
+        }
+        else if (first.Year == last.Year)
+        {
+            title = first.ToString("MMM d", CultureInfo.InvariantCulture) + " \u2013 " + last.ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            title = first.ToString("MMM d, yyyy", CultureInfo.InvariantCulture) + " \u2013 " + last.ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
+        }
+
+        int isoWeek = ISOWeek.GetWeekOfYear(first.ToDateTime(TimeOnly.MinValue));
+        _headerTitleState.Value = title;
+        _headerWeekState.Value = "Week " + isoWeek.ToString(CultureInfo.InvariantCulture);
+        _canTodayState.Value = !_visibleDays.Contains(_today);
+    }
+
+    private void BumpSidebar()
+    {
+        _sidebarVersionState.Value = _sidebarVersionState.Peek() + 1;
+    }
+
+    // ----------------------------------------------------------------- 60Hz Zero-Idle Animation Loop
+
+    private void EnsureLoop()
+    {
+        if (_frameSchedule is not null || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        _frameSchedule = clock.Schedule(s_frameStep, _tickDelegate);
+    }
+
+    private void StopLoop()
+    {
+        _frameSchedule?.Dispose();
+        _frameSchedule = null;
+        _hasLastTickTime = false;
+    }
+
+    private void OnTick()
+    {
+        _frameSchedule = null;
+        if (!IsMounted || Root?.Clock is not { } clock)
+        {
+            _hasLastTickTime = false;
+            return;
+        }
+
+        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        _lastTickTime = clock.Now;
+        _hasLastTickTime = true;
+        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+
+        FrameTickCount++;
+        bool anyMoving = false;
+
+        // 1. Horizontal pane slide spring
+        if (Math.Abs(_paneSlideX) > 0.25 || Math.Abs(_paneSlideVel) > 1.0)
+        {
+            var (nextX, nextV) = SpringSolver.Evaluate(ArcMotionPresets.Smooth, _paneSlideX, _paneSlideVel, dt);
+            if (Math.Abs(nextX) <= 0.25 && Math.Abs(nextV) <= 1.0)
+            {
+                _paneSlideX = 0.0;
+                _paneSlideVel = 0.0;
+            }
+            else
+            {
+                _paneSlideX = nextX;
+                _paneSlideVel = nextV;
+                anyMoving = true;
+            }
+        }
+        else
+        {
+            _paneSlideX = 0.0;
+            _paneSlideVel = 0.0;
+        }
+
+        // 2. Slot hover indicator alpha
+        double slotTarget = (_hoverSlotDay >= 0 && _activeDrag.Kind == DragKind.None) ? 1.0 : 0.0;
+        double blend = 1.0 - Math.Exp(-HoverRatePerSec * dt);
+        if (Math.Abs(_hoverSlotAlpha - slotTarget) > 0.01)
+        {
+            _hoverSlotAlpha += (slotTarget - _hoverSlotAlpha) * blend;
+            if (Math.Abs(_hoverSlotAlpha - slotTarget) <= 0.01)
+            {
+                _hoverSlotAlpha = slotTarget;
+            }
+            else
+            {
+                anyMoving = true;
+            }
+        }
+        else
+        {
+            _hoverSlotAlpha = slotTarget;
+        }
+
+        // 3. Per-event hover alpha (prune settled zeroes)
+        if (_eventHoverAlpha.Count > 0 || _hoveredEventId is not null)
+        {
+            if (_hoveredEventId is not null && !_eventHoverAlpha.ContainsKey(_hoveredEventId))
+            {
+                _eventHoverAlpha[_hoveredEventId] = 0.0;
+            }
+
+            List<string>? toRemove = null;
+            List<string> keys = new(_eventHoverAlpha.Keys);
+            for (int i = 0; i < keys.Count; i++)
+            {
+                string key = keys[i];
+                double cur = _eventHoverAlpha[key];
+                double target = string.Equals(key, _hoveredEventId, StringComparison.Ordinal) ? 1.0 : 0.0;
+                if (Math.Abs(cur - target) > 0.01)
+                {
+                    double next = cur + (target - cur) * blend;
+                    if (Math.Abs(next - target) <= 0.01)
+                    {
+                        next = target;
+                    }
+                    else
+                    {
+                        anyMoving = true;
+                    }
+                    _eventHoverAlpha[key] = next;
+                }
+                else
+                {
+                    _eventHoverAlpha[key] = target;
                 }
 
-                rowCells.Add(new Div
+                if (_eventHoverAlpha[key] <= 0.001 && target == 0.0)
                 {
-                    Class = "flex flex-col gap-1 border-r border-border-subtle last:border-r-0 p-1 min-h-[48px]",
-                    Children = cellChildren,
+                    toRemove ??= new List<string>(4);
+                    toRemove.Add(key);
+                }
+            }
+            if (toRemove is not null)
+            {
+                for (int i = 0; i < toRemove.Count; i++)
+                {
+                    _eventHoverAlpha.Remove(toRemove[i]);
+                }
+            }
+        }
+
+        InvalidateSurfacePaint();
+
+        if (anyMoving)
+        {
+            _frameSchedule = clock.Schedule(s_frameStep, _tickDelegate);
+        }
+        else
+        {
+            _hasLastTickTime = false;
+        }
+    }
+
+    // ----------------------------------------------------------------- Measure & Paint (Retained DrawingSurface)
+
+    private Size MeasureSurface(DrawingSurfaceMeasureContext ctx)
+    {
+        float w = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 100f ? ctx.AvailableWidth : 900f;
+        _lastSurfaceWidth = w;
+
+        float h;
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            h = MeasureAgendaHeight();
+        }
+        else
+        {
+            var allDayLayout = ComputeAllDayLayout();
+            float allDayH = ComputeAllDayStripHeight(allDayLayout.LaneCount);
+            _lastAllDayHeight = allDayH;
+            float bodyH = (EffectiveEndHour - EffectiveStartHour) * HourRowHeight;
+            h = HeaderRowHeight + allDayH + bodyH + 12f;
+        }
+
+        _lastSurfaceHeight = h;
+        return new Size(w, h);
+    }
+
+    private float MeasureAgendaHeight()
+    {
+        float y = 12f;
+        for (int d = 0; d < _visibleDays.Length; d++)
+        {
+            var day = _visibleDays[d];
+            y += 40f; // Day heading row
+            int count = CountVisibleEventsOnDay(day);
+            if (count == 0)
+            {
+                y += 30f; // "Nothing planned"
+            }
+            else
+            {
+                y += count * 54f + 8f;
+            }
+            y += 6f;
+        }
+        return MathF.Max(520f, MathF.Ceiling(y + 12f));
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        PaintCount++;
+        var bounds = ctx.ContentBox;
+        float w = bounds.Width;
+        float h = bounds.Height;
+        if (w <= 20f || h <= 20f) return;
+
+        _lastSurfaceWidth = w;
+        _lastSurfaceHeight = h;
+
+        var dc = ctx.DrawingContext;
+        var engine = ctx.TextEngine;
+        EnsureTextEngine(engine);
+
+        var tokens = ArcThemeManager.PeekTokens();
+        bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
+
+        _eventRects.Clear();
+        _eventHitBoxes.Clear();
+        _allDayHitBoxes.Clear();
+        _agendaHitBoxes.Clear();
+        _hasAllDayToggle = false;
+        _hasAllDayMore = false;
+
+        dc.FillRect(bounds, tokens.Surface);
+
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            PaintAgendaSurface(dc, engine, tokens, isDark, bounds);
+        }
+        else
+        {
+            PaintTimeGridSurface(dc, engine, tokens, isDark, bounds);
+        }
+    }
+
+    // ----------------------------------------------------------------- Time Grid Rendering
+
+    private void PaintTimeGridSurface(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        Rect bounds)
+    {
+        float w = bounds.Width;
+        float gutterW = w < 560f ? NarrowGutterWidth : WideGutterWidth;
+        _lastGutterWidth = gutterW;
+
+        int colCount = Math.Max(1, _visibleDays.Length);
+        float gridX = bounds.Left + gutterW;
+        float gridW = MathF.Max(40f, w - gutterW);
+        float colW = gridW / colCount;
+        float slideX = (float)_paneSlideX;
+
+        var allDayLayout = ComputeAllDayLayout();
+        float allDayH = ComputeAllDayStripHeight(allDayLayout.LaneCount);
+        _lastAllDayHeight = allDayH;
+
+        float headTop = bounds.Top;
+        float allDayTop = headTop + HeaderRowHeight;
+        float gridTop = allDayTop + allDayH;
+        float gridH = (EffectiveEndHour - EffectiveStartHour) * HourRowHeight;
+
+        var paintFg = new Paint(tokens.Foreground);
+        var paintSec = new Paint(tokens.TextSecondary);
+        var paintMuted = new Paint(tokens.TextMuted);
+        var paintAccentFg = new Paint(tokens.AccentForeground);
+        Color weekendBg = ArcColor.WithOpacity(tokens.SurfaceMuted, isDark ? 0.35 : 0.48);
+        Color halfLineColor = ArcColor.WithOpacity(tokens.BorderSubtle, isDark ? 0.55 : 0.45);
+        Color nowColor = isDark ? Oklch.ToColor(0.68, 0.21, 25) : Oklch.ToColor(0.58, 0.22, 25);
+
+        // ---- 1. Sticky Day Header Row ----
+        dc.FillRect(new Rect(bounds.Left, headTop, w, HeaderRowHeight), tokens.Surface);
+
+        // Timezone corner label
+        if (w >= 460f && !string.IsNullOrEmpty(TimeZoneLabel))
+        {
+            var tzLayout = GetText(engine, TimeZoneLabel, 10.5f, FontWeight.Normal, gutterW - 8f, tabular: true);
+            tzLayout.Paint(dc, new Point(gridX - 8f - tzLayout.Width, headTop + HeaderRowHeight - tzLayout.Height - 8f), paintMuted);
+        }
+
+        if (_dayHeaderRects.Length != colCount)
+        {
+            _dayHeaderRects = new Rect[colCount];
+        }
+
+        dc.Save();
+        dc.ClipRect(new Rect(gridX, headTop, gridW, HeaderRowHeight), antiAlias: false);
+
+        for (int i = 0; i < colCount; i++)
+        {
+            var day = _visibleDays[i];
+            float cx = gridX + i * colW + slideX;
+            bool isToday = day == _today;
+            bool isWeekend = IsWeekend(day);
+            bool isCursor = day == _cursorDate;
+            bool isHovered = i == _hoveredDayHeader;
+
+            _dayHeaderRects[i] = new Rect(gutterW + i * colW, 0f, colW, HeaderRowHeight);
+
+            float centerX = cx + colW * 0.5f;
+
+            string wkText = day.ToString("ddd", CultureInfo.InvariantCulture);
+            var wkLayout = GetText(engine, wkText, 11.5f, FontWeight.Medium, colW - 4f, tabular: false);
+            var wkPaint = isToday ? paintFg : isWeekend ? paintMuted : paintSec;
+            wkLayout.Paint(dc, new Point(centerX - wkLayout.Width * 0.5f, headTop + 6f), wkPaint);
+
+            string dayNum = day.Day.ToString(CultureInfo.InvariantCulture);
+            var numLayout = GetText(engine, dayNum, 15f, isToday ? FontWeight.SemiBold : FontWeight.Medium, 34f, tabular: true);
+            float pillCy = headTop + 36f;
+            if (isToday)
+            {
+                dc.FillCircle(new Point(centerX, pillCy), 14f, tokens.Accent);
+                numLayout.Paint(dc, new Point(centerX - numLayout.Width * 0.5f, pillCy - numLayout.Height * 0.5f), paintAccentFg);
+            }
+            else
+            {
+                if (isHovered || (_surfaceFocused && isCursor))
+                {
+                    dc.FillCircle(new Point(centerX, pillCy), 14f, tokens.SurfaceMuted);
+                }
+                if (_surfaceFocused && isCursor && BlockFocusModality.Current == BlockFocusModalityKind.Keyboard)
+                {
+                    dc.StrokeRoundRect(new RoundRect(new Rect(centerX - 15f, pillCy - 15f, 30f, 30f), 15f), tokens.FocusRing, s_focusStroke);
+                }
+                numLayout.Paint(dc, new Point(centerX - numLayout.Width * 0.5f, pillCy - numLayout.Height * 0.5f), isWeekend ? paintSec : paintFg);
+            }
+        }
+        dc.Restore();
+
+        // Divider under Day Header
+        dc.FillRect(new Rect(bounds.Left, allDayTop, w, 1f), tokens.BorderSubtle);
+
+        // ---- 2. Collapsible All-Day Event Strip ----
+        dc.FillRect(new Rect(bounds.Left, allDayTop + 1f, w, allDayH - 1f), tokens.Surface);
+
+        bool canCollapseAllDay = allDayLayout.LaneCount > MaxCollapsedAllDayLanes;
+        var allDayLbl = GetText(engine, "All day", 10.5f, FontWeight.Normal, gutterW - 8f, tabular: false);
+        float lblX = gridX - 8f - allDayLbl.Width - (canCollapseAllDay ? 12f : 0f);
+        float lblY = allDayTop + 7f;
+        allDayLbl.Paint(dc, new Point(MathF.Max(bounds.Left + 4f, lblX), lblY), paintMuted);
+
+        if (canCollapseAllDay)
+        {
+            _hasAllDayToggle = true;
+            _allDayToggleRect = new Rect(0f, HeaderRowHeight, gutterW, allDayH);
+            float chevX = gridX - 12f;
+            float chevY = lblY + allDayLbl.Height * 0.5f;
+            PaintMiniChevron(dc, chevX, chevY, _allDayExpanded ? MathF.PI : 0f, tokens.TextMuted);
+        }
+
+        dc.Save();
+        dc.ClipRect(new Rect(gridX, allDayTop + 1f, gridW, allDayH - 1f), antiAlias: false);
+
+        // Column dividers + weekend background in all-day strip
+        for (int i = 0; i < colCount; i++)
+        {
+            float colX = gridX + i * colW + slideX;
+            if (IsWeekend(_visibleDays[i]))
+            {
+                dc.FillRect(new Rect(colX, allDayTop + 1f, colW, allDayH - 1f), weekendBg);
+            }
+            dc.FillRect(new Rect(colX, allDayTop + 1f, 1f, allDayH - 1f), tokens.BorderSubtle);
+        }
+
+        int visibleLanes = canCollapseAllDay && !_allDayExpanded ? MaxCollapsedAllDayLanes : allDayLayout.LaneCount;
+        for (int i = 0; i < allDayLayout.Bars.Count; i++)
+        {
+            var bar = allDayLayout.Bars[i];
+            if (bar.Lane >= visibleLanes) continue;
+
+            float bx = gridX + bar.FromCol * colW + slideX + (bar.CutStart ? 0f : 3f);
+            float bw = (bar.ToCol - bar.FromCol + 1) * colW - (bar.CutStart ? 0f : 3f) - (bar.CutEnd ? 0f : 3f);
+            float by = allDayTop + AllDayPadV + bar.Lane * AllDayLaneHeight;
+            float bh = AllDayLaneHeight - 3f;
+            if (bw < 6f) continue;
+
+            var ev = bar.Event;
+            Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+            bool isSelected = string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal);
+            bool isPending = string.Equals(ev.Rsvp, "pending", StringComparison.Ordinal);
+            double hover = GetEventHoverAlpha(ev.Id);
+
+            double fillMix = isPending
+                ? (isSelected ? 0.12 : 0.05)
+                : isSelected
+                    ? (isDark ? 0.30 : 0.25)
+                    : (isDark ? 0.17 + 0.06 * hover : 0.13 + 0.06 * hover);
+
+            Color fill = ArcColor.LerpOklab(tokens.Surface, calColor, fillMix);
+            Color ink = ArcColor.LerpOklab(tokens.Foreground, calColor, isDark ? 0.50 : 0.45);
+
+            float rLeft = bar.CutStart ? 0f : 5.5f;
+            float rRight = bar.CutEnd ? 0f : 5.5f;
+            var barRect = new Rect(bx, by, bw, bh);
+            var barRr = new RoundRect(barRect, rLeft, rRight, rRight, rLeft);
+
+            dc.FillRoundRect(barRr, fill);
+
+            if (!bar.CutStart)
+            {
+                dc.Save();
+                dc.ClipRoundRect(barRr);
+                dc.FillRect(new Rect(bx, by, 3f, bh), calColor);
+                dc.Restore();
+            }
+
+            if (isPending)
+            {
+                dc.StrokeRoundRect(barRr, ArcColor.WithOpacity(calColor, 0.72), s_dashedPendingStroke);
+            }
+            else if (isSelected)
+            {
+                dc.StrokeRoundRect(barRr, ArcColor.WithOpacity(calColor, 0.85), s_selectedThinStroke);
+            }
+
+            var titleLayout = GetText(engine, ev.Title, 11.5f, FontWeight.Medium, MathF.Max(16f, bw - 12f), tabular: false, ellipsis: true);
+            titleLayout.Paint(dc, new Point(bx + 7f, by + (bh - titleLayout.Height) * 0.5f), new Paint(ink));
+
+            var localRect = new Rect(bx - bounds.Left, by - bounds.Top, bw, bh);
+            _eventRects[ev.Id] = localRect;
+            _allDayHitBoxes.Add(new AllDayHitBox(ev.Id, localRect));
+        }
+
+        // "+N more" chips when collapsed
+        if (canCollapseAllDay && !_allDayExpanded)
+        {
+            for (int c = 0; c < colCount; c++)
+            {
+                int hiddenCount = 0;
+                for (int i = 0; i < allDayLayout.Bars.Count; i++)
+                {
+                    var b = allDayLayout.Bars[i];
+                    if (b.Lane >= visibleLanes && b.FromCol <= c && b.ToCol >= c)
+                    {
+                        hiddenCount++;
+                    }
+                }
+                if (hiddenCount > 0)
+                {
+                    float mx = gridX + c * colW + slideX + 6f;
+                    float my = allDayTop + AllDayPadV + visibleLanes * AllDayLaneHeight;
+                    string moreStr = "+" + hiddenCount.ToString(CultureInfo.InvariantCulture) + " more";
+                    var moreLayout = GetText(engine, moreStr, 11f, FontWeight.Medium, colW - 10f, tabular: true, ellipsis: true);
+                    moreLayout.Paint(dc, new Point(mx, my + 2f), paintSec);
+                    _hasAllDayMore = true;
+                    _allDayMoreRect = new Rect(mx - bounds.Left - 3f, my - bounds.Top, colW - 6f, AllDayLaneHeight);
+                }
+            }
+        }
+        dc.Restore();
+
+        // Divider under All-day strip
+        dc.FillRect(new Rect(bounds.Left, gridTop, w, 1f), tokens.Border);
+
+        // ---- 3. Time Grid Body (Gutter + Columns + Hairlines + Now Indicator + Events) ----
+        int todayColIdx = Array.IndexOf(_visibleDays, _today);
+        bool showNow = todayColIdx >= 0 && NowMinutes >= DayStartMinute && NowMinutes <= DayEndMinute;
+        float nowY = gridTop + (NowMinutes - DayStartMinute) * PxPerMinute;
+
+        // Left Time Gutter (hour labels, hiding labels colliding with Now pill)
+        for (int hour = EffectiveStartHour; hour <= EffectiveEndHour; hour++)
+        {
+            if (hour == EffectiveStartHour) continue;
+            float hy = gridTop + (hour - EffectiveStartHour) * HourRowHeight;
+            if (showNow && MathF.Abs(hy - nowY) < 14f) continue;
+
+            string hText = FormatHourShort(hour);
+            var hLayout = GetText(engine, hText, 10.5f, FontWeight.Normal, gutterW - 10f, tabular: true);
+            hLayout.Paint(dc, new Point(gridX - 9f - hLayout.Width, hy - hLayout.Height * 0.5f), paintMuted);
+        }
+
+        // Now time pill in the gutter!
+        if (showNow)
+        {
+            string nowText = FormatTimeCompact(NowMinutes);
+            var nowLbl = GetText(engine, nowText, 10f, FontWeight.SemiBold, gutterW - 4f, tabular: true);
+            float pillW = MathF.Min(gutterW - 4f, nowLbl.Width + 10f);
+            float pillH = 18f;
+            float pillX = gridX - pillW - 3f;
+            float pillY = nowY - pillH * 0.5f;
+            dc.FillRoundRect(new RoundRect(new Rect(pillX, pillY, pillW, pillH), 9f), nowColor);
+            nowLbl.Paint(dc, new Point(pillX + (pillW - nowLbl.Width) * 0.5f, pillY + (pillH - nowLbl.Height) * 0.5f), new Paint(Color.White));
+        }
+
+        // Clip main time-grid pane
+        dc.Save();
+        dc.ClipRect(new Rect(gridX, gridTop + 1f, gridW, gridH + 10f), antiAlias: false);
+
+        // Weekend shading + vertical column dividers
+        for (int i = 0; i < colCount; i++)
+        {
+            float colX = gridX + i * colW + slideX;
+            if (IsWeekend(_visibleDays[i]))
+            {
+                dc.FillRect(new Rect(colX, gridTop + 1f, colW, gridH), weekendBg);
+            }
+            dc.FillRect(new Rect(colX, gridTop + 1f, 1f, gridH), tokens.BorderSubtle);
+        }
+
+        // Horizontal hour & half-hour hairlines
+        for (int hour = EffectiveStartHour; hour <= EffectiveEndHour; hour++)
+        {
+            float hy = gridTop + (hour - EffectiveStartHour) * HourRowHeight;
+            if (hour > EffectiveStartHour)
+            {
+                dc.FillRect(new Rect(gridX, hy, gridW, 1f), tokens.BorderSubtle);
+            }
+            if (hour < EffectiveEndHour)
+            {
+                float halfY = hy + HourRowHeight * 0.5f;
+                dc.FillRect(new Rect(gridX, halfY, gridW, 1f), halfLineColor);
+            }
+        }
+
+        // Subtle hover time-slot indicator pill
+        if (_hoverSlotAlpha > 0.01 && _hoverSlotDay >= 0 && _hoverSlotDay < colCount && _activeDrag.Kind == DragKind.None)
+        {
+            float hx = gridX + _hoverSlotDay * colW + slideX + 3f;
+            float hy = gridTop + (_hoverSlotMinute - DayStartMinute) * PxPerMinute + 1f;
+            float hw = MathF.Max(12f, colW - 6f);
+            float hh = HourRowHeight * 0.5f - 2f;
+            Color hoverBg = ArcColor.WithOpacity(tokens.SurfaceMuted, 0.78 * _hoverSlotAlpha);
+            dc.FillRoundRect(new RoundRect(new Rect(hx, hy, hw, hh), 6f), hoverBg);
+
+            var slotLbl = GetText(engine, FormatTimeFull(_hoverSlotMinute), 10.5f, FontWeight.Medium, hw - 10f, tabular: true);
+            slotLbl.Paint(dc, new Point(hx + 7f, hy + 4f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, _hoverSlotAlpha)));
+        }
+
+        // ---- 4. Timed Events with Automatic Overlap Column Layout ----
+        bool hasEventDrag = _activeDrag.Kind is DragKind.Move or DragKind.Resize && _activeDrag.EventId is not null;
+        WeekCalendarEvent? draggedEvent = hasEventDrag ? FindEvent(_activeDrag.EventId!) : null;
+
+        for (int d = 0; d < colCount; d++)
+        {
+            var day = _visibleDays[d];
+            var placed = LayoutDayTimedEvents(day);
+            float colX = gridX + d * colW + slideX;
+
+            for (int p = 0; p < placed.Count; p++)
+            {
+                var slot = placed[p];
+                var ev = slot.Event;
+                bool isBeingDragged = hasEventDrag && string.Equals(ev.Id, _activeDrag.EventId, StringComparison.Ordinal);
+
+                float evX = colX + (slot.Column / (float)slot.TotalColumns) * colW + 2f;
+                float evW = (slot.Span / (float)slot.TotalColumns) * colW - 4f;
+                int visStart = Math.Clamp(ev.StartMinute, DayStartMinute, DayEndMinute - 15);
+                int visEnd = Math.Clamp(ev.EndMinute, visStart + 15, DayEndMinute);
+                float evY = gridTop + (visStart - DayStartMinute) * PxPerMinute + 1f;
+                float evH = MathF.Max(18f, (visEnd - visStart) * PxPerMinute - 2f);
+
+                if (isBeingDragged)
+                {
+                    // Draw dashed origin placeholder at original location
+                    Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+                    var originRr = new RoundRect(new Rect(evX, evY, evW, evH), 7f);
+                    dc.FillRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.07));
+                    dc.StrokeRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.58), s_dashedOriginStroke);
+                    continue;
+                }
+
+                bool isPast = day < _today || (day == _today && ev.EndMinute <= NowMinutes);
+                PaintTimedEventCard(
+                    dc, engine, tokens, isDark,
+                    ev, evX, evY, evW, evH,
+                    ev.StartMinute, ev.EndMinute,
+                    isPast: isPast,
+                    isSelected: string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal),
+                    isDragging: false,
+                    hoverAlpha: GetEventHoverAlpha(ev.Id));
+
+                var localRect = new Rect(evX - bounds.Left, evY - bounds.Top, evW, evH);
+                _eventRects[ev.Id] = localRect;
+                _eventHitBoxes.Add(new EventHitBox(ev.Id, localRect, IsReadOnlyEvent(ev)));
+            }
+        }
+
+        // ---- 5. Current-Time Red/Accent "Now" Indicator Line & Dot ----
+        if (showNow)
+        {
+            // Full-width subtle line
+            dc.FillRect(new Rect(gridX, nowY - 0.5f, gridW, 1f), ArcColor.WithOpacity(nowColor, 0.32));
+
+            // Bold 2px line + ringed dot on Today's column
+            float todayX = gridX + todayColIdx * colW + slideX;
+            dc.FillRect(new Rect(todayX, nowY - 1f, colW, 2f), nowColor);
+            dc.FillCircle(new Point(todayX, nowY), 5.5f, tokens.Surface);
+            dc.FillCircle(new Point(todayX, nowY), 4f, nowColor);
+        }
+
+        // ---- 6. Active Direct-Manipulation Drag Visuals (Moving / Resizing / Create Ghost + Floating Pill) ----
+        if (hasEventDrag && draggedEvent is not null)
+        {
+            int dragDayIdx = Array.IndexOf(_visibleDays, _activeDrag.Date);
+            if (dragDayIdx >= 0)
+            {
+                float dx = gridX + dragDayIdx * colW + slideX + 2f;
+                float dw = colW - 4f;
+                int sMin = Math.Clamp(_activeDrag.StartMinute, DayStartMinute, DayEndMinute - 15);
+                int eMin = Math.Clamp(_activeDrag.EndMinute, sMin + 15, DayEndMinute);
+                float dy = gridTop + (sMin - DayStartMinute) * PxPerMinute + 1f;
+                float dh = MathF.Max(18f, (eMin - sMin) * PxPerMinute - 2f);
+
+                PaintTimedEventCard(
+                    dc, engine, tokens, isDark,
+                    draggedEvent, dx, dy, dw, dh,
+                    sMin, eMin,
+                    isPast: false,
+                    isSelected: true,
+                    isDragging: true,
+                    hoverAlpha: 1.0);
+
+                PaintDragTimePill(dc, engine, tokens, dx + dw * 0.5f, dy, _activeDrag.Label, gridX + 4f, gridX + gridW - 4f);
+            }
+        }
+        else if (_activeDrag.Kind == DragKind.Create)
+        {
+            int dragDayIdx = Array.IndexOf(_visibleDays, _activeDrag.Date);
+            if (dragDayIdx >= 0)
+            {
+                float gx = gridX + dragDayIdx * colW + slideX + 2f;
+                float gw = colW - 4f;
+                int sMin = Math.Clamp(_activeDrag.StartMinute, DayStartMinute, DayEndMinute - 15);
+                int eMin = Math.Clamp(_activeDrag.EndMinute, sMin + 15, DayEndMinute);
+                float gy = gridTop + (sMin - DayStartMinute) * PxPerMinute + 1f;
+                float gh = MathF.Max(20f, (eMin - sMin) * PxPerMinute - 2f);
+
+                Color calColor = ResolveCalendarColor(ResolveDefaultWritableCalendarId(), isDark);
+                Color ghostFill = ArcColor.LerpOklab(tokens.Surface, calColor, isDark ? 0.24 : 0.18);
+                Color ghostInk = ArcColor.LerpOklab(tokens.Foreground, calColor, isDark ? 0.50 : 0.45);
+                var ghostRr = new RoundRect(new Rect(gx, gy, gw, gh), 7f);
+
+                dc.FillRoundRect(ghostRr, ghostFill);
+                dc.Save();
+                dc.ClipRoundRect(ghostRr);
+                dc.FillRect(new Rect(gx, gy, 3f, gh), calColor);
+                dc.Restore();
+                dc.StrokeRoundRect(ghostRr, ArcColor.WithOpacity(calColor, 0.72), s_selectedThinStroke);
+
+                var gt = GetText(engine, "New event", 11.5f, FontWeight.SemiBold, MathF.Max(16f, gw - 14f), tabular: false, ellipsis: true);
+                gt.Paint(dc, new Point(gx + 8f, gy + 4f), new Paint(ghostInk));
+                if (gh >= 34f)
+                {
+                    var gTime = GetText(engine, _activeDrag.Label, 10.5f, FontWeight.Normal, MathF.Max(16f, gw - 14f), tabular: true, ellipsis: true);
+                    gTime.Paint(dc, new Point(gx + 8f, gy + 4f + gt.Height + 1f), new Paint(ArcColor.WithOpacity(ghostInk, 0.82)));
+                }
+
+                PaintDragTimePill(dc, engine, tokens, gx + gw * 0.5f, gy, _activeDrag.Label, gridX + 4f, gridX + gridW - 4f);
+            }
+        }
+
+        dc.Restore();
+    }
+
+    private void PaintTimedEventCard(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        WeekCalendarEvent ev,
+        float x,
+        float y,
+        float w,
+        float h,
+        int displayStartMin,
+        int displayEndMin,
+        bool isPast,
+        bool isSelected,
+        bool isDragging,
+        double hoverAlpha)
+    {
+        if (w < 8f || h < 8f) return;
+
+        Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+        bool readOnly = IsReadOnlyEvent(ev);
+        bool isPending = string.Equals(ev.Rsvp, "pending", StringComparison.Ordinal);
+        bool isDeclined = string.Equals(ev.Rsvp, "no", StringComparison.Ordinal);
+
+        double baseFill = isDark ? 0.17 : 0.13;
+        if (isPast) baseFill *= 0.72;
+        if (readOnly) baseFill *= 0.70;
+
+        double fillMix = isPending
+            ? (isSelected ? 0.12 : 0.05)
+            : isDeclined
+                ? 0.05
+                : isSelected || isDragging
+                    ? (isDark ? 0.30 : 0.25)
+                    : baseFill + (isDark ? 0.07 : 0.06) * hoverAlpha;
+
+        Color fillColor = ArcColor.LerpOklab(tokens.Surface, calColor, fillMix);
+        Color inkColor = isDeclined
+            ? tokens.TextMuted
+            : isPast
+                ? ArcColor.LerpOklab(tokens.TextSecondary, calColor, 0.35)
+                : ArcColor.LerpOklab(tokens.Foreground, calColor, isDark ? 0.55 : 0.45);
+        Color subInk = ArcColor.WithOpacity(inkColor, 0.78);
+
+        var cardRect = new Rect(x, y, w, h);
+        var cardRr = new RoundRect(cardRect, 7f);
+
+        // Subtle elevation halo when dragging or selected
+        if (isDragging)
+        {
+            var shadowRr = new RoundRect(new Rect(x, y + 3f, w, h), 7f);
+            dc.FillRoundRect(shadowRr, ArcColor.WithOpacity(Color.Black, isDark ? 0.38 : 0.14));
+        }
+
+        // Card fill + clipped left accent bar & teammate diagonal stripe hatch
+        dc.FillRoundRect(cardRr, fillColor);
+
+        dc.Save();
+        dc.ClipRoundRect(cardRr);
+
+        // Subtle diagonal hatched stripes for Teammates read-only overlay blocks!
+        if (readOnly)
+        {
+            Color stripeColor = ArcColor.WithOpacity(calColor, isDark ? 0.20 : 0.15);
+            const float step = 9f;
+            for (float sx = x - h; sx < x + w + h; sx += step)
+            {
+                dc.DrawLine(new Point(sx, y + h), new Point(sx + h, y), stripeColor, s_hatchStroke);
+            }
+        }
+
+        // Crisp 3px left accent bar
+        Color barColor = isDeclined ? ArcColor.WithOpacity(calColor, 0.45) : (readOnly ? ArcColor.WithOpacity(calColor, 0.72) : calColor);
+        dc.FillRect(new Rect(x, y, 3f, h), barColor);
+
+        // Card text content
+        float padL = 7f;
+        float padR = 5f;
+        float contentW = MathF.Max(12f, w - padL - padR);
+        bool isCompact = h < 28f;
+        bool isMedium = h >= 28f && h < 58f;
+        bool isTall = h >= 58f;
+
+        if (isCompact)
+        {
+            // Single-line compact row (e.g. 15-min standup)
+            string timeShort = FormatTimeCompact(displayStartMin);
+            bool showInlineTime = contentW >= 92f;
+            float titleAvail = showInlineTime ? MathF.Max(20f, contentW - 44f) : contentW;
+
+            var titleLayout = GetText(engine, ev.Title, 11f, FontWeight.Medium, titleAvail, tabular: false, ellipsis: true);
+            float ty = y + (h - titleLayout.Height) * 0.5f;
+            titleLayout.Paint(dc, new Point(x + padL, ty), new Paint(inkColor));
+
+            if (isDeclined)
+            {
+                float sy = ty + titleLayout.Height * 0.55f;
+                dc.DrawLine(new Point(x + padL, sy), new Point(x + padL + MathF.Min(titleLayout.Width, titleAvail), sy), inkColor, s_strikeStroke);
+            }
+
+            if (showInlineTime)
+            {
+                var timeLayout = GetText(engine, timeShort, 10f, FontWeight.Normal, 44f, tabular: true);
+                timeLayout.Paint(dc, new Point(x + w - padR - timeLayout.Width, y + (h - timeLayout.Height) * 0.5f), new Paint(subInk));
+            }
+        }
+        else
+        {
+            float cy = y + 4f;
+            float badgeReserve = isPending && contentW > 70f ? 36f : 0f;
+
+            var titleLayout = GetText(engine, ev.Title, 11.5f, FontWeight.Medium, MathF.Max(16f, contentW - badgeReserve), tabular: false, ellipsis: true);
+            titleLayout.Paint(dc, new Point(x + padL, cy), new Paint(inkColor));
+
+            if (isDeclined)
+            {
+                float sy = cy + titleLayout.Height * 0.55f;
+                dc.DrawLine(new Point(x + padL, sy), new Point(x + padL + MathF.Min(titleLayout.Width, contentW), sy), inkColor, s_strikeStroke);
+            }
+
+            // Pending RSVP pill badge in top-right
+            if (isPending && contentW > 70f)
+            {
+                var rsvpLbl = GetText(engine, "RSVP", 9f, FontWeight.SemiBold, 34f, tabular: false);
+                float bw = rsvpLbl.Width + 8f;
+                float bh = 14f;
+                float bx = x + w - padR - bw;
+                dc.FillRoundRect(new RoundRect(new Rect(bx, cy, bw, bh), 4f), ArcColor.WithOpacity(calColor, isDark ? 0.28 : 0.18));
+                rsvpLbl.Paint(dc, new Point(bx + 4f, cy + (bh - rsvpLbl.Height) * 0.5f), new Paint(inkColor));
+            }
+
+            cy += titleLayout.Height + 1f;
+
+            // Formatted time range
+            if (contentW >= 54f && cy + 12f <= y + h - 3f)
+            {
+                string timeText = isMedium && contentW < 92f
+                    ? FormatTimeCompact(displayStartMin)
+                    : FormatTimeRange(displayStartMin, displayEndMin);
+                var timeLayout = GetText(engine, timeText, 10.5f, FontWeight.Normal, contentW, tabular: true, ellipsis: true);
+                timeLayout.Paint(dc, new Point(x + padL, cy), new Paint(subInk));
+                cy += timeLayout.Height + 2f;
+            }
+
+            // Location / Video conference icon + label (tall cards)
+            if (isTall && contentW >= 68f && (!string.IsNullOrEmpty(ev.Location) || ev.Conference is not null) && cy + 14f <= y + h - 4f)
+            {
+                string meta = ev.Location ?? (ev.Conference!.Provider == "zoom" ? "Zoom" : "Google Meet");
+                float iconW = 13f;
+                if (ev.Conference is not null)
+                {
+                    PaintMiniVideoIcon(dc, x + padL, cy + 2f, subInk);
+                }
+                else
+                {
+                    PaintMiniPinIcon(dc, x + padL + 4f, cy + 6f, subInk);
+                }
+                var metaLayout = GetText(engine, meta, 10f, FontWeight.Normal, MathF.Max(14f, contentW - iconW), tabular: false, ellipsis: true);
+                metaLayout.Paint(dc, new Point(x + padL + iconW, cy), new Paint(subInk));
+                cy += metaLayout.Height + 3f;
+            }
+
+            // Attendee OKLCH avatar dots at bottom of tall cards
+            if (ev.Attendees is { Count: > 1 } attendees && h >= 88f && contentW >= 78f && y + h - 22f >= cy)
+            {
+                PaintAvatarStrip(dc, engine, attendees, x + padL, y + h - 22f, 17f, maxCount: 4, fillColor, isDark);
+            }
+        }
+
+        // Bottom resize grip indicator on hover / selected / dragging (non-readOnly)
+        if (!readOnly && h >= 22f && (hoverAlpha > 0.1 || isSelected || isDragging))
+        {
+            float gripAlpha = isDragging || isSelected ? 0.45f : (float)(0.38 * hoverAlpha);
+            float gripW = MathF.Min(22f, w * 0.4f);
+            dc.FillRoundRect(
+                new RoundRect(new Rect(x + (w - gripW) * 0.5f, y + h - 5f, gripW, 2.5f), 1.25f),
+                ArcColor.WithOpacity(inkColor, gripAlpha));
+        }
+
+        dc.Restore();
+
+        // Outer border: crisp white/surface separation hairline, dashed for pending, or accent ring for selected/dragging
+        if (isPending)
+        {
+            dc.StrokeRoundRect(cardRr, ArcColor.WithOpacity(calColor, 0.72), s_dashedPendingStroke);
+        }
+        else if (isSelected || isDragging)
+        {
+            dc.StrokeRoundRect(cardRr, ArcColor.WithOpacity(calColor, 0.90), s_ringStroke);
+        }
+        else
+        {
+            dc.StrokeRoundRect(cardRr, tokens.Surface, s_cardSepStroke);
+        }
+    }
+
+    private void PaintDragTimePill(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        float centerX,
+        float anchorTopY,
+        string label,
+        float minX,
+        float maxX)
+    {
+        if (string.IsNullOrEmpty(label)) return;
+        var textLayout = GetText(engine, label, 11f, FontWeight.SemiBold, 180f, tabular: true);
+        float pw = textLayout.Width + 16f;
+        float ph = 22f;
+        float px = Math.Clamp(centerX - pw * 0.5f, minX, MathF.Max(minX, maxX - pw));
+        float py = anchorTopY - ph - 5f;
+        if (py < HeaderRowHeight + _lastAllDayHeight + 4f)
+        {
+            py = anchorTopY + 4f;
+        }
+
+        dc.FillRoundRect(new RoundRect(new Rect(px, py, pw, ph), 11f), tokens.Foreground);
+        textLayout.Paint(dc, new Point(px + 8f, py + (ph - textLayout.Height) * 0.5f), new Paint(tokens.Background));
+    }
+
+    // ----------------------------------------------------------------- Agenda View Rendering (in same DrawingSurface!)
+
+    private void PaintAgendaSurface(
+        DrawingContext dc,
+        TextEngine engine,
+        ArcDesignTokens tokens,
+        bool isDark,
+        Rect bounds)
+    {
+        float padX = bounds.Width < 540f ? 12f : 20f;
+        float contentX = bounds.Left + padX;
+        float contentW = MathF.Max(140f, bounds.Width - padX * 2f);
+        float y = bounds.Top + 12f;
+
+        var paintFg = new Paint(tokens.Foreground);
+        var paintSec = new Paint(tokens.TextSecondary);
+        var paintMuted = new Paint(tokens.TextMuted);
+        var paintAccentFg = new Paint(tokens.AccentForeground);
+
+        for (int d = 0; d < _visibleDays.Length; d++)
+        {
+            var day = _visibleDays[d];
+            bool isToday = day == _today;
+
+            // Day header row
+            float headCy = y + 18f;
+            float dateCircleX = contentX + 16f;
+            string dayNum = day.Day.ToString(CultureInfo.InvariantCulture);
+            var numLayout = GetText(engine, dayNum, 14f, FontWeight.SemiBold, 32f, tabular: true);
+            if (isToday)
+            {
+                dc.FillCircle(new Point(dateCircleX, headCy), 14f, tokens.Accent);
+                numLayout.Paint(dc, new Point(dateCircleX - numLayout.Width * 0.5f, headCy - numLayout.Height * 0.5f), paintAccentFg);
+            }
+            else
+            {
+                numLayout.Paint(dc, new Point(dateCircleX - numLayout.Width * 0.5f, headCy - numLayout.Height * 0.5f), paintFg);
+            }
+
+            string weekday = day.ToString("dddd", CultureInfo.InvariantCulture);
+            string monthDay = day.ToString("MMM d", CultureInfo.InvariantCulture);
+            var wkLayout = GetText(engine, weekday, 13.5f, FontWeight.SemiBold, 160f, tabular: false);
+            var mdLayout = GetText(engine, monthDay, 13f, FontWeight.Normal, 100f, tabular: true);
+            float tx = contentX + 40f;
+            wkLayout.Paint(dc, new Point(tx, headCy - wkLayout.Height * 0.5f), paintFg);
+            mdLayout.Paint(dc, new Point(tx + wkLayout.Width + 8f, headCy - mdLayout.Height * 0.5f), paintSec);
+
+            if (isToday)
+            {
+                var todayTag = GetText(engine, "Today", 11.5f, FontWeight.Medium, 64f, tabular: false);
+                todayTag.Paint(dc, new Point(contentX + contentW - todayTag.Width, headCy - todayTag.Height * 0.5f), new Paint(tokens.Accent));
+            }
+
+            y += 38f;
+            dc.FillRect(new Rect(contentX, y, contentW, 1f), tokens.BorderSubtle);
+            y += 4f;
+
+            var dayEvents = GetVisibleEventsOnDaySorted(day);
+            if (dayEvents.Count == 0)
+            {
+                var emptyLbl = GetText(engine, "Nothing planned", 12f, FontWeight.Normal, 200f, tabular: false);
+                emptyLbl.Paint(dc, new Point(contentX + 42f, y + 6f), paintMuted);
+                y += 30f;
+            }
+            else
+            {
+                for (int i = 0; i < dayEvents.Count; i++)
+                {
+                    var ev = dayEvents[i];
+                    float rowH = 50f;
+                    var rowRect = new Rect(contentX, y, contentW, rowH);
+                    var rowRr = new RoundRect(rowRect, 12f);
+
+                    bool isSelected = string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal);
+                    double hover = GetEventHoverAlpha(ev.Id);
+                    if (isSelected || hover > 0.01)
+                    {
+                        double alpha = isSelected ? 0.95 : 0.70 * hover;
+                        dc.FillRoundRect(rowRr, ArcColor.WithOpacity(tokens.SurfaceMuted, alpha));
+                    }
+
+                    Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+                    bool isPending = string.Equals(ev.Rsvp, "pending", StringComparison.Ordinal);
+                    bool isDeclined = string.Equals(ev.Rsvp, "no", StringComparison.Ordinal);
+
+                    // Left time column (74px wide, right-aligned)
+                    float timeColW = 72f;
+                    if (ev.IsAllDay)
+                    {
+                        var allLbl = GetText(engine, "All day", 11.5f, FontWeight.Medium, timeColW, tabular: false);
+                        allLbl.Paint(dc, new Point(contentX + timeColW - allLbl.Width, y + (rowH - allLbl.Height) * 0.5f), paintSec);
+                    }
+                    else
+                    {
+                        var sLbl = GetText(engine, FormatTimeFull(ev.StartMinute), 11.5f, FontWeight.Medium, timeColW, tabular: true);
+                        var eLbl = GetText(engine, FormatTimeFull(ev.EndMinute), 11f, FontWeight.Normal, timeColW, tabular: true);
+                        float stackH = sLbl.Height + 2f + eLbl.Height;
+                        float sy = y + (rowH - stackH) * 0.5f;
+                        sLbl.Paint(dc, new Point(contentX + timeColW - sLbl.Width, sy), paintFg);
+                        eLbl.Paint(dc, new Point(contentX + timeColW - eLbl.Width, sy + sLbl.Height + 2f), paintMuted);
+                    }
+
+                    // Colored vertical accent bar (dashed if pending RSVP)
+                    float barX = contentX + timeColW + 12f;
+                    if (isPending)
+                    {
+                        dc.DrawLine(new Point(barX + 1.5f, y + 10f), new Point(barX + 1.5f, y + rowH - 10f), calColor, s_agendaDashedBarStroke);
+                    }
+                    else
+                    {
+                        dc.FillRoundRect(new RoundRect(new Rect(barX, y + 9f, 3.5f, rowH - 18f), 2f), isDeclined ? ArcColor.WithOpacity(calColor, 0.45) : calColor);
+                    }
+
+                    // Title + location/calendar subtitle
+                    float bodyX = barX + 14f;
+                    float rightReserve = ev.Attendees is { Count: > 1 } && contentW > 380f ? 92f : 12f;
+                    float bodyW = MathF.Max(60f, contentX + contentW - bodyX - rightReserve);
+
+                    var titleLayout = GetText(engine, ev.Title, 13.5f, FontWeight.Medium, bodyW, tabular: false, ellipsis: true);
+                    string calName = _calendarMap.TryGetValue(ev.CalendarId, out var c) ? c.Name : "Calendar";
+                    string meta = string.IsNullOrEmpty(ev.Location) ? calName : ev.Location + " \u00B7 " + calName;
+                    var metaLayout = GetText(engine, meta, 11.5f, FontWeight.Normal, bodyW, tabular: false, ellipsis: true);
+
+                    float textH = titleLayout.Height + 2f + metaLayout.Height;
+                    float textY = y + (rowH - textH) * 0.5f;
+                    titleLayout.Paint(dc, new Point(bodyX, textY), isDeclined ? paintMuted : paintFg);
+                    if (isDeclined)
+                    {
+                        float strikeY = textY + titleLayout.Height * 0.55f;
+                        dc.DrawLine(new Point(bodyX, strikeY), new Point(bodyX + MathF.Min(titleLayout.Width, bodyW), strikeY), tokens.TextMuted, s_strikeStroke);
+                    }
+                    metaLayout.Paint(dc, new Point(bodyX, textY + titleLayout.Height + 2f), paintSec);
+
+                    if (ev.Attendees is { Count: > 1 } attendees && contentW > 380f)
+                    {
+                        PaintAvatarStrip(dc, engine, attendees, contentX + contentW - 84f, y + (rowH - 20f) * 0.5f, 20f, maxCount: 3, tokens.Surface, isDark);
+                    }
+
+                    var localRect = new Rect(rowRect.Left - bounds.Left, rowRect.Top - bounds.Top, rowRect.Width, rowRect.Height);
+                    _eventRects[ev.Id] = localRect;
+                    _agendaHitBoxes.Add(new AgendaHitBox(ev.Id, localRect));
+
+                    y += 54f;
+                }
+                y += 4f;
+            }
+            y += 6f;
+        }
+    }
+
+    // ----------------------------------------------------------------- Vector Glyphs & OKLCH Avatars
+
+    private void PaintAvatarStrip(
+        DrawingContext dc,
+        TextEngine engine,
+        IReadOnlyList<WeekCalendarAttendee> attendees,
+        float startX,
+        float topY,
+        float diameter,
+        int maxCount,
+        Color ringBg,
+        bool isDark)
+    {
+        int shown = Math.Min(maxCount, attendees.Count);
+        int overflow = attendees.Count - shown;
+        float radius = diameter * 0.5f;
+        float step = diameter - 4f;
+
+        for (int i = 0; i < shown; i++)
+        {
+            var person = attendees[i];
+            float cx = startX + i * step + radius;
+            float cy = topY + radius;
+            double hue = ComputeDeterministicHue(person.Name);
+            Color bg = isDark ? Oklch.ToColor(0.34, 0.08, hue) : Oklch.ToColor(0.90, 0.06, hue);
+            Color fg = isDark ? Oklch.ToColor(0.90, 0.08, hue) : Oklch.ToColor(0.34, 0.12, hue);
+
+            dc.FillCircle(new Point(cx, cy), radius + 1.2f, ringBg);
+            dc.FillCircle(new Point(cx, cy), radius, bg);
+
+            string initials = BlockParts.InitialsOf(person.Name);
+            var initLayout = GetText(engine, initials, diameter * 0.44f, FontWeight.SemiBold, diameter, tabular: false);
+            initLayout.Paint(dc, new Point(cx - initLayout.Width * 0.5f, cy - initLayout.Height * 0.5f), new Paint(fg));
+        }
+
+        if (overflow > 0)
+        {
+            float cx = startX + shown * step + radius;
+            float cy = topY + radius;
+            var tokens = ArcThemeManager.PeekTokens();
+            dc.FillCircle(new Point(cx, cy), radius + 1.2f, ringBg);
+            dc.FillCircle(new Point(cx, cy), radius, tokens.SurfaceMuted);
+
+            string ovText = "+" + overflow.ToString(CultureInfo.InvariantCulture);
+            var ovLayout = GetText(engine, ovText, diameter * 0.42f, FontWeight.SemiBold, diameter + 4f, tabular: true);
+            ovLayout.Paint(dc, new Point(cx - ovLayout.Width * 0.5f, cy - ovLayout.Height * 0.5f), new Paint(tokens.TextSecondary));
+        }
+    }
+
+    private static void PaintMiniVideoIcon(DrawingContext dc, float x, float y, Color color)
+    {
+        dc.StrokeRoundRect(new RoundRect(new Rect(x, y + 1f, 7f, 6f), 1.5f), color, s_thinIconStroke);
+        dc.DrawLine(new Point(x + 7.5f, y + 3.5f), new Point(x + 10.5f, y + 1.8f), color, s_thinIconStroke);
+        dc.DrawLine(new Point(x + 10.5f, y + 1.8f), new Point(x + 10.5f, y + 6.2f), color, s_thinIconStroke);
+        dc.DrawLine(new Point(x + 10.5f, y + 6.2f), new Point(x + 7.5f, y + 4.5f), color, s_thinIconStroke);
+    }
+
+    private static void PaintMiniPinIcon(DrawingContext dc, float cx, float cy, Color color)
+    {
+        dc.FillCircle(new Point(cx, cy - 1f), 2.3f, color);
+        dc.DrawLine(new Point(cx, cy + 1f), new Point(cx, cy + 3.5f), color, s_thinIconStroke);
+    }
+
+    private static void PaintMiniChevron(DrawingContext dc, float cx, float cy, float angleRad, Color color)
+    {
+        float cos = MathF.Cos(angleRad);
+        float sin = MathF.Sin(angleRad);
+        var p0 = new Point(cx + (-3f * cos - -1.5f * sin), cy + (-3f * sin + -1.5f * cos));
+        var p1 = new Point(cx + (0f * cos - 1.5f * sin), cy + (0f * sin + 1.5f * cos));
+        var p2 = new Point(cx + (3f * cos - -1.5f * sin), cy + (3f * sin + -1.5f * cos));
+        dc.DrawLine(p0, p1, color, s_thinIconStroke);
+        dc.DrawLine(p1, p2, color, s_thinIconStroke);
+    }
+
+    // ----------------------------------------------------------------- Layout Algorithms (1:1 from official_week.js)
+
+    private AllDayLayout ComputeAllDayLayout()
+    {
+        int colCount = _visibleDays.Length;
+        var bars = new List<AllDayBar>(8);
+        if (colCount == 0) return new AllDayLayout(bars, 0);
+
+        var dayIndexMap = new Dictionary<DateOnly, int>(colCount);
+        for (int i = 0; i < colCount; i++)
+        {
+            dayIndexMap[_visibleDays[i]] = i;
+        }
+
+        for (int i = 0; i < _events.Count; i++)
+        {
+            var ev = _events[i];
+            if (!ev.IsAllDay || _hiddenCalendars.Contains(ev.CalendarId)) continue;
+
+            int span = Math.Max(1, ev.SpanDays);
+            DateOnly evEndDate = ev.Date.AddDays(span - 1);
+            int from = -1;
+            int to = -1;
+            for (int d = 0; d < span; d++)
+            {
+                var cur = ev.Date.AddDays(d);
+                if (dayIndexMap.TryGetValue(cur, out int colIdx))
+                {
+                    if (from < 0) from = colIdx;
+                    to = colIdx;
+                }
+            }
+            if (from >= 0)
+            {
+                bool cutStart = ev.Date < _visibleDays[from];
+                bool cutEnd = evEndDate > _visibleDays[to];
+                bars.Add(new AllDayBar(ev, from, to, 0, cutStart, cutEnd));
+            }
+        }
+
+        bars.Sort((a, b) =>
+        {
+            int cmp = a.FromCol.CompareTo(b.FromCol);
+            if (cmp != 0) return cmp;
+            cmp = (b.ToCol - b.FromCol).CompareTo(a.ToCol - a.FromCol);
+            if (cmp != 0) return cmp;
+            return string.Compare(a.Event.Id, b.Event.Id, StringComparison.Ordinal);
+        });
+
+        var laneEnds = new List<int>(4);
+        for (int i = 0; i < bars.Count; i++)
+        {
+            var bar = bars[i];
+            int lane = -1;
+            for (int l = 0; l < laneEnds.Count; l++)
+            {
+                if (laneEnds[l] < bar.FromCol)
+                {
+                    lane = l;
+                    laneEnds[l] = bar.ToCol;
+                    break;
+                }
+            }
+            if (lane < 0)
+            {
+                lane = laneEnds.Count;
+                laneEnds.Add(bar.ToCol);
+            }
+            bars[i] = bar with { Lane = lane };
+        }
+
+        return new AllDayLayout(bars, laneEnds.Count);
+    }
+
+    private float ComputeAllDayStripHeight(int laneCount)
+    {
+        if (laneCount == 0) return AllDayLaneHeight + AllDayPadV * 2f;
+        int visibleRows = laneCount > MaxCollapsedAllDayLanes && !_allDayExpanded
+            ? MaxCollapsedAllDayLanes + 1 // +1 row for "+N more"
+            : laneCount;
+        return visibleRows * AllDayLaneHeight + AllDayPadV * 2f;
+    }
+
+    /// <summary>
+    /// Exact connected-cluster + greedy column + span-expansion overlap layout ported from official <c>official_week.js</c>.
+    /// </summary>
+    private List<PlacedTimedEvent> LayoutDayTimedEvents(DateOnly day)
+    {
+        var dayItems = new List<WeekCalendarEvent>(12);
+        for (int i = 0; i < _events.Count; i++)
+        {
+            var ev = _events[i];
+            if (ev.IsAllDay || ev.Date != day || _hiddenCalendars.Contains(ev.CalendarId)) continue;
+            if (ev.EndMinute <= DayStartMinute || ev.StartMinute >= DayEndMinute) continue;
+            dayItems.Add(ev);
+        }
+
+        if (dayItems.Count == 0) return new List<PlacedTimedEvent>(0);
+
+        dayItems.Sort((a, b) =>
+        {
+            int cmp = a.StartMinute.CompareTo(b.StartMinute);
+            if (cmp != 0) return cmp;
+            cmp = b.EndMinute.CompareTo(a.EndMinute);
+            if (cmp != 0) return cmp;
+            return string.Compare(a.Id, b.Id, StringComparison.Ordinal);
+        });
+
+        const int minLayoutMinutes = 22;
+        static int EffectiveEnd(WeekCalendarEvent e) => Math.Max(e.EndMinute, e.StartMinute + minLayoutMinutes);
+
+        var placements = new Dictionary<string, (int Col, int Span, int Cols)>(dayItems.Count, StringComparer.Ordinal);
+        var cluster = new List<WeekCalendarEvent>(8);
+        var columns = new List<List<WeekCalendarEvent>>(4);
+        int clusterEnd = int.MinValue;
+
+        void FlushCluster()
+        {
+            if (cluster.Count == 0) return;
+            int totalCols = columns.Count;
+            for (int i = 0; i < cluster.Count; i++)
+            {
+                var item = cluster[i];
+                var cur = placements[item.Id];
+                int span = 1;
+                int itemEnd = EffectiveEnd(item);
+                for (int c = cur.Col + 1; c < totalCols; c++)
+                {
+                    bool blocked = false;
+                    var colList = columns[c];
+                    for (int k = 0; k < colList.Count; k++)
+                    {
+                        var other = colList[k];
+                        if (other.StartMinute < itemEnd && EffectiveEnd(other) > item.StartMinute)
+                        {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                    if (blocked) break;
+                    span++;
+                }
+                placements[item.Id] = (cur.Col, span, totalCols);
+            }
+            cluster.Clear();
+            columns.Clear();
+        }
+
+        for (int i = 0; i < dayItems.Count; i++)
+        {
+            var ev = dayItems[i];
+            if (ev.StartMinute >= clusterEnd)
+            {
+                FlushCluster();
+                clusterEnd = int.MinValue;
+            }
+
+            int placedCol = -1;
+            for (int c = 0; c < columns.Count; c++)
+            {
+                var lastInCol = columns[c][^1];
+                if (EffectiveEnd(lastInCol) <= ev.StartMinute)
+                {
+                    placedCol = c;
+                    columns[c].Add(ev);
+                    break;
+                }
+            }
+            if (placedCol < 0)
+            {
+                placedCol = columns.Count;
+                columns.Add([ev]);
+            }
+
+            placements[ev.Id] = (placedCol, 1, 1);
+            cluster.Add(ev);
+            clusterEnd = Math.Max(clusterEnd, EffectiveEnd(ev));
+        }
+        FlushCluster();
+
+        var result = new List<PlacedTimedEvent>(dayItems.Count);
+        for (int i = 0; i < dayItems.Count; i++)
+        {
+            var ev = dayItems[i];
+            var p = placements[ev.Id];
+            result.Add(new PlacedTimedEvent(ev, p.Col, p.Span, p.Cols));
+        }
+        return result;
+    }
+
+    private int CountVisibleEventsOnDay(DateOnly day)
+    {
+        int count = 0;
+        for (int i = 0; i < _events.Count; i++)
+        {
+            var ev = _events[i];
+            if (_hiddenCalendars.Contains(ev.CalendarId)) continue;
+            if (IsEventOnDay(ev, day)) count++;
+        }
+        return count;
+    }
+
+    private List<WeekCalendarEvent> GetVisibleEventsOnDaySorted(DateOnly day)
+    {
+        var list = new List<WeekCalendarEvent>(8);
+        for (int i = 0; i < _events.Count; i++)
+        {
+            var ev = _events[i];
+            if (_hiddenCalendars.Contains(ev.CalendarId)) continue;
+            if (IsEventOnDay(ev, day)) list.Add(ev);
+        }
+        list.Sort((a, b) =>
+        {
+            int cmp = b.IsAllDay.CompareTo(a.IsAllDay);
+            if (cmp != 0) return cmp;
+            cmp = a.StartMinute.CompareTo(b.StartMinute);
+            if (cmp != 0) return cmp;
+            return a.EndMinute.CompareTo(b.EndMinute);
+        });
+        return list;
+    }
+
+    private static bool IsEventOnDay(WeekCalendarEvent ev, DateOnly day)
+    {
+        if (ev.IsAllDay)
+        {
+            int span = Math.Max(1, ev.SpanDays);
+            return day >= ev.Date && day < ev.Date.AddDays(span);
+        }
+        return ev.Date == day;
+    }
+
+    // ----------------------------------------------------------------- Direct Pointer Manipulation (0 VDOM rebuilds!)
+
+    private bool TryToSurfaceLocal(Point clientPos, out Point local)
+    {
+        if (_surfaceRef.Current is not { } el)
+        {
+            local = default;
+            return false;
+        }
+        var rect = el.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+        if (!rect.IsFinite)
+        {
+            local = default;
+            return false;
+        }
+        local = new Point(clientPos.X - rect.X, clientPos.Y - rect.Y);
+        return true;
+    }
+
+    private (int DayIndex, DateOnly Date, int Minute) PointToGridCoord(Point local)
+    {
+        int colCount = Math.Max(1, _visibleDays.Length);
+        float gridW = MathF.Max(40f, _lastSurfaceWidth - _lastGutterWidth);
+        float colW = gridW / colCount;
+        int dayIdx = Math.Clamp((int)MathF.Floor((local.X - _lastGutterWidth) / colW), 0, colCount - 1);
+        float gridTop = HeaderRowHeight + _lastAllDayHeight;
+        int minute = DayStartMinute + (int)MathF.Round((local.Y - gridTop) / PxPerMinute);
+        return (dayIdx, _visibleDays[dayIdx], Math.Clamp(minute, DayStartMinute, DayEndMinute));
+    }
+
+    private void HandlePointerDown(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left) return;
+        BlockFocusModality.MarkPointer();
+        if (!TryToSurfaceLocal(e.Position, out var local)) return;
+
+        // Close compact calendars popup if open
+        if (_compactCalendarsOpenState.Peek())
+        {
+            _compactCalendarsOpenState.Value = false;
+        }
+
+        // Agenda mode: click event to open inspector
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            for (int i = _agendaHitBoxes.Count - 1; i >= 0; i--)
+            {
+                if (_agendaHitBoxes[i].Rect.Contains(local))
+                {
+                    OpenEvent(_agendaHitBoxes[i].EventId);
+                    return;
+                }
+            }
+            CloseInspector();
+            return;
+        }
+
+        // 1. All-day toggle or "+N more"
+        if ((_hasAllDayToggle && _allDayToggleRect.Contains(local)) || (_hasAllDayMore && _allDayMoreRect.Contains(local)))
+        {
+            ToggleAllDayExpanded();
+            return;
+        }
+
+        // 2. Day header click -> jump/focus that day
+        for (int i = 0; i < _dayHeaderRects.Length; i++)
+        {
+            if (_dayHeaderRects[i].Contains(local))
+            {
+                _cursorDate = _visibleDays[i];
+                CloseInspector();
+                InvalidateSurfacePaint();
+                return;
+            }
+        }
+
+        // 3. All-day event click -> open inspector
+        for (int i = _allDayHitBoxes.Count - 1; i >= 0; i--)
+        {
+            if (_allDayHitBoxes[i].Rect.Contains(local))
+            {
+                OpenEvent(_allDayHitBoxes[i].EventId);
+                return;
+            }
+        }
+
+        // 4. Time Grid area: hit-test timed events (body vs bottom resize handle) OR empty slot drag-to-create!
+        float gridTop = HeaderRowHeight + _lastAllDayHeight;
+        if (local.X < _lastGutterWidth || local.Y < gridTop)
+        {
+            CloseInspector();
+            return;
+        }
+
+        if (_surfaceRef.Current is not { } surfEl) return;
+
+        // Check topmost timed event hit
+        EventHitBox? hit = null;
+        for (int i = _eventHitBoxes.Count - 1; i >= 0; i--)
+        {
+            if (_eventHitBoxes[i].Rect.Contains(local))
+            {
+                hit = _eventHitBoxes[i];
+                break;
+            }
+        }
+
+        var (_, day, minute) = PointToGridCoord(local);
+        _cursorDate = day;
+
+        if (hit is { } evHit && FindEvent(evHit.EventId) is { } ev)
+        {
+            bool onResizeEdge = !evHit.ReadOnly
+                && evHit.Rect.Height >= 18f
+                && local.Y >= evHit.Rect.Bottom - ResizeHandleZone;
+
+            DragKind intent = evHit.ReadOnly
+                ? DragKind.ClickOnly
+                : (onResizeEdge ? DragKind.Resize : DragKind.Move);
+
+            var origin = new DragOrigin(
+                intent,
+                ev.Id,
+                ev.Date,
+                ev.StartMinute,
+                ev.EndMinute,
+                Snap15(minute),
+                minute - ev.StartMinute,
+                local);
+
+            _dragSession.Begin(surfEl, e, origin);
+            _activeDrag = default;
+            e.PreventDefault();
+            return;
+        }
+
+        // Empty slot -> drag-to-create!
+        int snappedStart = Math.Clamp(Snap15Floor(minute), DayStartMinute, DayEndMinute - 15);
+        var createOrigin = new DragOrigin(
+            DragKind.Create,
+            null,
+            day,
+            snappedStart,
+            snappedStart + 30,
+            snappedStart,
+            0,
+            local);
+
+        _dragSession.Begin(surfEl, e, createOrigin);
+        _activeDrag = default;
+        e.PreventDefault();
+    }
+
+    private void HandlePointerMove(PointerEvent e)
+    {
+        if (!TryToSurfaceLocal(e.Position, out var local)) return;
+
+        // Active pointer drag (0 VDOM rebuilds — pure retained canvas repaint!)
+        if (_dragSession.IsActiveFor(e))
+        {
+            var origin = _dragSession.State;
+            if (origin.Intent == DragKind.ClickOnly) return;
+
+            float dx = local.X - origin.StartLocal.X;
+            float dy = local.Y - origin.StartLocal.Y;
+            if (_activeDrag.Kind == DragKind.None)
+            {
+                if (MathF.Sqrt(dx * dx + dy * dy) < DragSlopPx)
+                {
+                    return;
+                }
+                CloseInspector();
+                _hoverSlotDay = -1;
+                _hoverSlotMinute = -1;
+            }
+
+            var (_, day, rawMinute) = PointToGridCoord(local);
+            int snapped = Math.Clamp(Snap15(rawMinute), DayStartMinute, DayEndMinute);
+
+            if (origin.Intent == DragKind.Create)
+            {
+                int anchor = origin.AnchorMinute;
+                int sMin = snapped >= anchor ? anchor : snapped;
+                int eMin = snapped >= anchor ? Math.Max(anchor + 15, snapped) : anchor + 15;
+                sMin = Math.Clamp(sMin, DayStartMinute, DayEndMinute - 15);
+                eMin = Math.Clamp(eMin, sMin + 15, DayEndMinute);
+
+                _activeDrag = new ActiveDragPreview(
+                    DragKind.Create,
+                    null,
+                    origin.OriginDate,
+                    sMin,
+                    eMin,
+                    FormatTimeRange(sMin, eMin));
+                _surfaceRef.Current?.SetStyleOverride("cursor", "crosshair");
+            }
+            else if (origin.Intent == DragKind.Move)
+            {
+                int duration = Math.Max(15, origin.OriginEndMinute - origin.OriginStartMinute);
+                int sMin = Math.Clamp(Snap15(rawMinute - origin.GrabOffsetMinutes), DayStartMinute, DayEndMinute - duration);
+                int eMin = sMin + duration;
+
+                _activeDrag = new ActiveDragPreview(
+                    DragKind.Move,
+                    origin.EventId,
+                    day,
+                    sMin,
+                    eMin,
+                    FormatTimeRange(sMin, eMin));
+                _surfaceRef.Current?.SetStyleOverride("cursor", "grabbing");
+            }
+            else if (origin.Intent == DragKind.Resize)
+            {
+                int eMin = Math.Clamp(snapped, origin.OriginStartMinute + 15, DayEndMinute);
+                _activeDrag = new ActiveDragPreview(
+                    DragKind.Resize,
+                    origin.EventId,
+                    origin.OriginDate,
+                    origin.OriginStartMinute,
+                    eMin,
+                    FormatTimeRange(origin.OriginStartMinute, eMin));
+                _surfaceRef.Current?.SetStyleOverride("cursor", "ns-resize");
+            }
+
+            InvalidateSurfacePaint();
+            return;
+        }
+
+        // Hover tracking (zero VDOM rebuilds!)
+        UpdateHoverState(local);
+    }
+
+    private void HandlePointerUp(PointerEvent e)
+    {
+        if (!_dragSession.EndIfMatches(e, out var origin)) return;
+
+        var preview = _activeDrag;
+        _activeDrag = default;
+        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+
+        // Click without dragging
+        if (preview.Kind == DragKind.None)
+        {
+            if (origin.EventId is not null)
+            {
+                OpenEvent(origin.EventId);
+            }
+            else
+            {
+                // Click on empty slot -> close inspector (and keep focus on clicked day)
+                CloseInspector();
+                InvalidateSurfacePaint();
+            }
+            return;
+        }
+
+        // Commit Drag-to-Create!
+        if (preview.Kind == DragKind.Create)
+        {
+            CommitNewEvent(preview.Date, preview.StartMinute, preview.EndMinute);
+            return;
+        }
+
+        // Commit Drag-to-Move or Drag-to-Resize!
+        if (preview.EventId is not null && FindEvent(preview.EventId) is { } existing)
+        {
+            if (existing.Date == preview.Date
+                && existing.StartMinute == preview.StartMinute
+                && existing.EndMinute == preview.EndMinute)
+            {
+                InvalidateSurfacePaint();
+                return;
+            }
+
+            var updated = existing with
+            {
+                Date = preview.Date,
+                StartMinute = preview.StartMinute,
+                EndMinute = preview.EndMinute,
+            };
+
+            string msg = preview.Kind == DragKind.Move
+                ? "Moved " + existing.Title + " to " + FormatShortDate(preview.Date) + ", " + FormatTimeFull(preview.StartMinute)
+                : existing.Title + " now " + FormatTimeRange(preview.StartMinute, preview.EndMinute);
+
+            _selectedEventId = updated.Id;
+            ReplaceEvent(existing, updated, recordUndo: true, toastMessage: msg);
+        }
+        else
+        {
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private void HandlePointerCancel(PointerEvent e)
+    {
+        if (_dragSession.EndIfMatches(e))
+        {
+            _activeDrag = default;
+            _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private void UpdateHoverState(Point local)
+    {
+        string? nextEventHover = null;
+        int nextDayHeader = -1;
+        int nextSlotDay = -1;
+        int nextSlotMin = -1;
+        string cursor = "default";
+
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            for (int i = _agendaHitBoxes.Count - 1; i >= 0; i--)
+            {
+                if (_agendaHitBoxes[i].Rect.Contains(local))
+                {
+                    nextEventHover = _agendaHitBoxes[i].EventId;
+                    cursor = "pointer";
+                    break;
+                }
+            }
+        }
+        else
+        {
+            if ((_hasAllDayToggle && _allDayToggleRect.Contains(local)) || (_hasAllDayMore && _allDayMoreRect.Contains(local)))
+            {
+                cursor = "pointer";
+            }
+            else
+            {
+                for (int i = 0; i < _dayHeaderRects.Length; i++)
+                {
+                    if (_dayHeaderRects[i].Contains(local))
+                    {
+                        nextDayHeader = i;
+                        cursor = "pointer";
+                        break;
+                    }
+                }
+
+                if (nextDayHeader < 0)
+                {
+                    for (int i = _allDayHitBoxes.Count - 1; i >= 0; i--)
+                    {
+                        if (_allDayHitBoxes[i].Rect.Contains(local))
+                        {
+                            nextEventHover = _allDayHitBoxes[i].EventId;
+                            cursor = "pointer";
+                            break;
+                        }
+                    }
+                }
+
+                if (nextDayHeader < 0 && nextEventHover is null)
+                {
+                    for (int i = _eventHitBoxes.Count - 1; i >= 0; i--)
+                    {
+                        var hb = _eventHitBoxes[i];
+                        if (hb.Rect.Contains(local))
+                        {
+                            nextEventHover = hb.EventId;
+                            bool onResize = !hb.ReadOnly && hb.Rect.Height >= 18f && local.Y >= hb.Rect.Bottom - ResizeHandleZone;
+                            cursor = onResize ? "ns-resize" : "pointer";
+                            break;
+                        }
+                    }
+                }
+
+                float gridTop = HeaderRowHeight + _lastAllDayHeight;
+                if (nextDayHeader < 0 && nextEventHover is null && local.X >= _lastGutterWidth && local.Y >= gridTop)
+                {
+                    var (dIdx, _, min) = PointToGridCoord(local);
+                    nextSlotDay = dIdx;
+                    nextSlotMin = Math.Clamp((min / 30) * 30, DayStartMinute, DayEndMinute - 30);
+                }
+            }
+        }
+
+        _surfaceRef.Current?.SetStyleOverride("cursor", cursor);
+
+        bool changed = !string.Equals(nextEventHover, _hoveredEventId, StringComparison.Ordinal)
+            || nextDayHeader != _hoveredDayHeader
+            || nextSlotDay != _hoverSlotDay
+            || nextSlotMin != _hoverSlotMinute;
+
+        if (!changed) return;
+
+        _hoveredEventId = nextEventHover;
+        _hoveredDayHeader = nextDayHeader;
+        _hoverSlotDay = nextSlotDay;
+        _hoverSlotMinute = nextSlotMin;
+
+        if (EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            EnsureLoop();
+        }
+        else
+        {
+            _hoverSlotAlpha = _hoverSlotDay >= 0 ? 1.0 : 0.0;
+            _eventHoverAlpha.Clear();
+            if (_hoveredEventId is not null) _eventHoverAlpha[_hoveredEventId] = 1.0;
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private void ClearHover()
+    {
+        if (_hoveredEventId is null && _hoveredDayHeader < 0 && _hoverSlotDay < 0) return;
+        _hoveredEventId = null;
+        _hoveredDayHeader = -1;
+        _hoverSlotDay = -1;
+        _hoverSlotMinute = -1;
+        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+
+        if (EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            EnsureLoop();
+        }
+        else
+        {
+            _hoverSlotAlpha = 0.0;
+            _eventHoverAlpha.Clear();
+            InvalidateSurfacePaint();
+        }
+    }
+
+    private void HandleFocus(FocusEvent e)
+    {
+        _surfaceFocused = true;
+        InvalidateSurfacePaint();
+    }
+
+    private void HandleBlur(FocusEvent e)
+    {
+        _surfaceFocused = false;
+        InvalidateSurfacePaint();
+    }
+
+    private void HandleKeyDown(KeyEvent e)
+    {
+        BlockFocusModality.MarkKeyboard();
+
+        if (e.HasPrimaryModifier && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_undoSnapshot is not null)
+            {
+                e.PreventDefault();
+                UndoLastChange();
+            }
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case "Escape":
+                e.PreventDefault();
+                if (_dragSession.IsActive)
+                {
+                    _dragSession.End();
+                    _activeDrag = default;
+                    InvalidateSurfacePaint();
+                }
+                else if (_inspectorState.Peek() is not null)
+                {
+                    CloseInspector();
+                }
+                else if (_selectedEventId is not null)
+                {
+                    _selectedEventId = null;
+                    InvalidateSurfacePaint();
+                }
+                break;
+
+            case "t":
+            case "T":
+                e.PreventDefault();
+                GoToday();
+                break;
+
+            case "n":
+            case "N":
+                e.PreventDefault();
+                CreateQuickEventAtNextFreeSlot();
+                break;
+
+            case "w":
+            case "W":
+                e.PreventDefault();
+                SetView("week");
+                break;
+
+            case "d":
+            case "D":
+                e.PreventDefault();
+                SetView("day");
+                break;
+
+            case "Delete":
+            case "Backspace":
+                if (_selectedEventId is not null)
+                {
+                    e.PreventDefault();
+                    DeleteEvent(_selectedEventId);
+                }
+                break;
+
+            case "ArrowLeft":
+                e.PreventDefault();
+                Navigate(-1);
+                break;
+
+            case "ArrowRight":
+                e.PreventDefault();
+                Navigate(1);
+                break;
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        BumpSidebar();
+        if (_inspectorState.Peek() is { } cur)
+        {
+            PublishInspector(cur.Event, cur.IsNew);
+        }
+        InvalidateSurfacePaint();
+    }
+
+    private void InvalidateSurfacePaint()
+    {
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateSurfaceLayout()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidateLayout();
+            dse.InvalidatePaint();
+        }
+    }
+
+    private double GetEventHoverAlpha(string eventId)
+        => _eventHoverAlpha.TryGetValue(eventId, out double a) ? a : 0.0;
+
+    // ----------------------------------------------------------------- Cached TextLayout Engine
+
+    private void EnsureTextEngine(TextEngine engine)
+    {
+        if (!ReferenceEquals(_lastTextEngine, engine))
+        {
+            _lastTextEngine = engine;
+            _textCache.Clear();
+        }
+    }
+
+    private TextLayout GetText(
+        TextEngine engine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        float maxWidth,
+        bool tabular,
+        bool ellipsis = false)
+    {
+        int widthBucket = Math.Max(16, (int)MathF.Ceiling(maxWidth / 4f) * 4);
+        var key = new TextCacheKey(text, (int)MathF.Round(fontSize * 10f), weight.GetHashCode(), widthBucket, tabular, ellipsis);
+        if (_textCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_textCache.Count > 512)
+        {
+            _textCache.Clear();
+        }
+
+        var para = new ParagraphStyle
+        {
+            TextStyle = new TextStyle
+            {
+                FontFamilies = s_uiFonts,
+                FontSize = fontSize,
+                FontWeight = weight,
+                Color = Color.Black,
+                Features = tabular ? s_tabularFeatures : null,
+            },
+            MaxLines = 1,
+            WhiteSpace = ellipsis ? WhiteSpace.NoWrap : WhiteSpace.Normal,
+            Ellipsis = ellipsis ? "\u2026" : null,
+        };
+        var layout = engine.CreateLayout(text, para, widthBucket);
+        _textCache[key] = layout;
+        return layout;
+    }
+
+    // ----------------------------------------------------------------- Formatting & Color Helpers (InvariantCulture!)
+
+    private Color ResolveCalendarColor(string calendarId, bool isDark)
+    {
+        string tone = _calendarMap.TryGetValue(calendarId, out var cal) ? cal.ColorTone : "sky";
+        return ResolveToneColor(tone, isDark);
+    }
+
+    private static Color ResolveToneColor(string tone, bool isDark) => tone switch
+    {
+        "sky" => isDark ? Oklch.ToColor(0.72, 0.14, 232) : Oklch.ToColor(0.60, 0.16, 232),
+        "violet" => isDark ? Oklch.ToColor(0.70, 0.16, 285) : Oklch.ToColor(0.56, 0.18, 285),
+        "teal" => isDark ? Oklch.ToColor(0.70, 0.12, 185) : Oklch.ToColor(0.55, 0.13, 185),
+        "rose" => isDark ? Oklch.ToColor(0.70, 0.16, 12) : Oklch.ToColor(0.58, 0.18, 12),
+        "green" => isDark ? Oklch.ToColor(0.70, 0.14, 150) : Oklch.ToColor(0.55, 0.15, 150),
+        "amber" => isDark ? Oklch.ToColor(0.75, 0.14, 72) : Oklch.ToColor(0.64, 0.16, 72),
+        "orchid" => isDark ? Oklch.ToColor(0.70, 0.15, 326) : Oklch.ToColor(0.58, 0.16, 326),
+        _ => isDark ? Oklch.ToColor(0.72, 0.14, 232) : Oklch.ToColor(0.60, 0.16, 232),
+    };
+
+    private static string NormalizeView(string? view) => view?.ToLowerInvariant() switch
+    {
+        "workweek" or "work-week" => "workweek",
+        "3day" or "3days" => "3day",
+        "day" => "day",
+        "agenda" => "agenda",
+        _ => "week",
+    };
+
+    private static string ViewDisplayName(string view) => view switch
+    {
+        "workweek" => "Work week",
+        "3day" => "3 days",
+        "day" => "Day",
+        "agenda" => "Agenda",
+        _ => "Week",
+    };
+
+    private static DateOnly StartOfIsoWeek(DateOnly d)
+    {
+        int offset = ((int)d.DayOfWeek + 6) % 7;
+        return d.AddDays(-offset);
+    }
+
+    private static bool IsWeekend(DateOnly d)
+        => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+
+    private static int Snap15(int minute) => (int)Math.Round(minute / 15.0) * 15;
+    private static int Snap15Floor(int minute) => (minute / 15) * 15;
+
+    private static string FormatHourShort(int hour24)
+    {
+        int h = ((hour24 % 24) + 24) % 24;
+        string suffix = h < 12 ? "AM" : "PM";
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        return h12.ToString(CultureInfo.InvariantCulture) + " " + suffix;
+    }
+
+    private static string FormatTimeFull(int minuteOfDay)
+    {
+        int clamped = Math.Clamp(minuteOfDay, 0, 24 * 60);
+        int h = (clamped / 60) % 24;
+        int m = clamped % 60;
+        string suffix = (clamped / 60) < 12 || clamped == 24 * 60 ? "AM" : "PM";
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        return m == 0
+            ? h12.ToString(CultureInfo.InvariantCulture) + " " + suffix
+            : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00} {2}", h12, m, suffix);
+    }
+
+    private static string FormatTimeCompact(int minuteOfDay)
+    {
+        int clamped = Math.Clamp(minuteOfDay, 0, 24 * 60);
+        int h = (clamped / 60) % 24;
+        int m = clamped % 60;
+        string suffix = (clamped / 60) < 12 || clamped == 24 * 60 ? "AM" : "PM";
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        return m == 0
+            ? h12.ToString(CultureInfo.InvariantCulture) + " " + suffix
+            : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00} {2}", h12, m, suffix);
+    }
+
+    public static string FormatTimeRange(int startMin, int endMin)
+    {
+        int sH = (Math.Clamp(startMin, 0, 24 * 60) / 60) % 24;
+        int eH = (Math.Clamp(endMin, 0, 24 * 60) / 60) % 24;
+        bool samePeriod = (sH < 12) == (eH < 12) && endMin < 24 * 60;
+        if (samePeriod)
+        {
+            int sM = startMin % 60;
+            int sh12 = sH % 12;
+            if (sh12 == 0) sh12 = 12;
+            string left = sM == 0
+                ? sh12.ToString(CultureInfo.InvariantCulture)
+                : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", sh12, sM);
+            return left + " \u2013 " + FormatTimeFull(endMin);
+        }
+        return FormatTimeFull(startMin) + " \u2013 " + FormatTimeFull(endMin);
+    }
+
+    public static string FormatDuration(int minutes)
+    {
+        int m = Math.Max(0, minutes);
+        int hrs = m / 60;
+        int rem = m % 60;
+        if (hrs > 0 && rem > 0) return string.Format(CultureInfo.InvariantCulture, "{0} hr {1} min", hrs, rem);
+        if (hrs > 0) return string.Format(CultureInfo.InvariantCulture, "{0} hr", hrs);
+        return string.Format(CultureInfo.InvariantCulture, "{0} min", rem);
+    }
+
+    private static string FormatShortDate(DateOnly d)
+        => d.ToString("ddd, MMM d", CultureInfo.InvariantCulture);
+
+    private static string FormatLongDate(DateOnly d)
+        => d.ToString("dddd, MMMM d", CultureInfo.InvariantCulture);
+
+    private static double ComputeDeterministicHue(string input)
+    {
+        uint hash = 2166136261u;
+        for (int i = 0; i < input.Length; i++)
+        {
+            hash ^= char.ToLowerInvariant(input[i]);
+            hash *= 16777619u;
+        }
+        return hash % 360u;
+    }
+
+    // ----------------------------------------------------------------- Official Default Dataset (1:1 from official_week.js)
+
+    private static WeekCalendarSource[] CreateDefaultCalendars() =>
+    [
+        new("work", "Northwind", "sky", "emma@northwind.studio"),
+        new("meetings", "Team meetings", "violet", "emma@northwind.studio"),
+        new("focus", "Focus time", "teal", "emma@northwind.studio"),
+        new("holidays", "US holidays", "rose", "emma@northwind.studio"),
+        new("personal", "Personal", "green", "iCloud"),
+        new("travel", "Travel", "amber", "iCloud"),
+        new("marcus", "Marcus Johnson", "orchid", "People", DefaultHidden: true, ReadOnly: true),
+        new("sofia", "Sofia Ramirez", "orchid", "People", DefaultHidden: true, ReadOnly: true),
+    ];
+
+    private static List<WeekCalendarEvent> BuildDefaultEvents()
+    {
+        static WeekCalendarAttendee[] People(params string[] names)
+        {
+            string[] statuses = ["yes", "yes", "yes", "maybe", "yes", "pending", "yes", "no"];
+            var list = new WeekCalendarAttendee[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                string n = names[i];
+                string first = n.Split(' ')[0].ToLowerInvariant();
+                string st = i == 0 ? "yes" : statuses[(n.Length * 3 + i) % statuses.Length];
+                list[i] = new WeekCalendarAttendee(n, first + "@northwind.studio", st, IsOrganizer: i == 0);
+            }
+            return list;
+        }
+
+        static WeekCalendarConference Meet(string code) => new("meet", "meet.google.com/" + code);
+        static WeekCalendarConference Zoom(string code) => new("zoom", "zoom.us/j/" + code);
+        static int T(int h, int m = 0) => h * 60 + m;
+
+        var standupTeam = People("Marcus Johnson", "Sofia Ramirez", "Chloe Nguyen", "Daniel Kim", "Jasmine Brooks");
+        var standupConf = Meet("kfp-zwqa-hrm");
+        const string standupDesc = "Yesterday, today, blockers. Keep it to fifteen minutes; longer threads move to Slack.";
+
+        DateOnly mon = s_defaultAnchorWeek; // Mon Nov 9, 2026
+        var list = new List<WeekCalendarEvent>(56)
+        {
+            // All-day multi-day events
+            new("all-wythe", "Hotel: The Wythe", "travel", mon.AddDays(2), 0, 0, IsAllDay: true, SpanDays: 3, Location: "80 Wythe Ave, Brooklyn"),
+            new("all-offsite", "Leadership offsite", "work", mon.AddDays(3), 0, 0, IsAllDay: true, SpanDays: 2, Location: "Brooklyn Navy Yard"),
+            new("all-veterans", "Veterans Day", "holidays", mon.AddDays(2), 0, 0, IsAllDay: true, SpanDays: 1),
+            new("all-mom", "Mom's birthday", "personal", mon.AddDays(3), 0, 0, IsAllDay: true, SpanDays: 1),
+
+            // Monday (Nov 9)
+            new("wk-mon-standup", "Team standup", "meetings", mon, T(9, 0), T(9, 15), Location: "Google Meet", Description: standupDesc, Conference: standupConf, Attendees: standupTeam),
+            new("wk-mon-focus", "Focus: Q1 planning doc", "focus", mon, T(9, 30), T(11, 30)),
+            new("wk-mon-lunch", "Lunch with Sofia", "personal", mon, T(12, 0), T(13, 0), Location: "Tartine Manufactory", Attendees: People("Sofia Ramirez")),
+            new("wk-mon-1on1", "1:1 with Marcus", "meetings", mon, T(13, 30), T(14, 0), Location: "Marcus's desk", Attendees: People("Marcus Johnson")),
+            new("wk-mon-pricing", "Pricing sync", "work", mon, T(14, 0), T(15, 0), Location: "Juniper room", Description: "Decide on the annual discount for the Team plan before the December launch.", Attendees: People("Ava Mitchell", "Tyler Hayes", "Andre Williams")),
+            new("wk-mon-daniel", "Quick sync with Daniel", "meetings", mon, T(14, 0), T(14, 30), Location: "Zoom", Conference: Zoom("84213369021"), Attendees: People("Daniel Kim")),
+            new("wk-mon-hiring", "Hiring debrief", "meetings", mon, T(15, 30), T(16, 15), Location: "Atlas room", Attendees: People("Nathan Cole", "Olivia Bennett")),
+            new("wk-mon-climb", "Climbing gym", "personal", mon, T(18, 0), T(19, 0), Location: "Mission Cliffs"),
+
+            // Tuesday (Nov 10)
+            new("wk-tue-standup", "Team standup", "meetings", mon.AddDays(1), T(9, 0), T(9, 15), Location: "Google Meet", Description: standupDesc, Conference: standupConf, Attendees: standupTeam),
+            new("wk-tue-design", "Design review: onboarding", "work", mon.AddDays(1), T(10, 0), T(11, 30), Location: "Atlas room, 4th floor", Description: "Walk through the new first run flow, then agree on what ships in 4.2.", Attendees: People("Jasmine Brooks", "Chloe Nguyen", "Marcus Johnson", "Olivia Bennett")),
+            new("wk-tue-mateo", "Portfolio chat with Mateo", "meetings", mon.AddDays(1), T(11, 0), T(11, 30), Location: "Zoom", Description: "Mateo wants feedback on his case studies before applying for the senior role.", Rsvp: "pending", Conference: Zoom("71930055412"), Attendees: People("Mateo Alvarez")),
+            new("wk-tue-focus", "Focus: prototype the new editor", "focus", mon.AddDays(1), T(13, 0), T(15, 0)),
+            new("wk-tue-stripe", "Customer call: Stripe", "work", mon.AddDays(1), T(15, 0), T(15, 45), Location: "Zoom", Description: "Quarterly check in with the Stripe design systems team. Agenda in the shared doc.", Conference: Zoom("90155238814"), Attendees: People("Hannah Walsh", "Ryan Sullivan")),
+            new("wk-tue-dentist", "Dentist", "personal", mon.AddDays(1), T(17, 0), T(17, 45), Location: "Valencia Dental"),
+
+            // Wednesday (Nov 11)
+            new("wk-wed-pack", "Pack for New York", "personal", mon.AddDays(2), T(8, 0), T(8, 30)),
+            new("wk-wed-standup", "Team standup", "meetings", mon.AddDays(2), T(9, 0), T(9, 15), Location: "Google Meet", Description: standupDesc, Conference: standupConf, Attendees: standupTeam),
+            new("wk-wed-sprint", "Sprint planning", "meetings", mon.AddDays(2), T(9, 30), T(10, 30), Location: "Juniper room", Attendees: People("Daniel Kim", "Olivia Bennett", "Marcus Johnson")),
+            new("wk-wed-roadmap", "Roadmap review", "work", mon.AddDays(2), T(10, 30), T(11, 30), Location: "Atlas room", Conference: Meet("rvd-hhjt-pqe"), Attendees: People("Diane Foster", "Nathan Cole")),
+            new("wk-wed-interview", "Interview: staff engineer", "meetings", mon.AddDays(2), T(11, 0), T(12, 0), Location: "Juniper room", Attendees: People("Olivia Bennett")),
+            new("wk-wed-flight", "Flight UA 1542 to New York", "travel", mon.AddDays(2), T(12, 30), T(18, 5), Location: "SFO Terminal 3, gate F12", Description: "Confirmation K7Q2LM. Seat 14C."),
+
+            // Thursday (Nov 12 — Today!)
+            new("wk-thu-standup", "Team standup", "meetings", mon.AddDays(3), T(9, 0), T(9, 15), Location: "Google Meet", Description: standupDesc, Conference: standupConf, Attendees: standupTeam),
+            new("wk-thu-strategy", "Offsite: strategy session", "work", mon.AddDays(3), T(9, 30), T(12, 0), Location: "Brooklyn Navy Yard", Description: "2027 bets, pricing and the platform roadmap. Laptops closed for the first hour.", Attendees: People("Diane Foster", "Nathan Cole", "Jasmine Brooks", "Tyler Hayes")),
+            new("wk-thu-lunch", "Lunch with the leadership team", "personal", mon.AddDays(3), T(12, 0), T(13, 0), Location: "Olmsted"),
+            new("wk-thu-workshops", "Offsite: team workshops", "work", mon.AddDays(3), T(13, 0), T(16, 30), Location: "Brooklyn Navy Yard", Attendees: People("Diane Foster", "Sofia Ramirez", "Andre Williams")),
+            new("wk-thu-nathan", "1:1 with Nathan", "meetings", mon.AddDays(3), T(16, 30), T(17, 0), Location: "Walk along the pier", Attendees: People("Nathan Cole")),
+            new("wk-thu-dinner", "Dinner at Lilia", "personal", mon.AddDays(3), T(19, 0), T(20, 45), Location: "567 Union Ave", Attendees: People("Jasmine Brooks", "Tyler Hayes")),
+
+            // Friday (Nov 13)
+            new("wk-fri-standup", "Team standup", "meetings", mon.AddDays(4), T(9, 0), T(9, 15), Location: "Google Meet", Description: standupDesc, Conference: standupConf, Attendees: standupTeam),
+            new("wk-fri-wrap", "Offsite: wrap up and next steps", "work", mon.AddDays(4), T(10, 0), T(12, 0), Location: "Brooklyn Navy Yard", Attendees: People("Diane Foster", "Nathan Cole")),
+            new("wk-fri-metrics", "Metrics review", "work", mon.AddDays(4), T(13, 0), T(13, 30), Location: "Google Meet", Conference: Meet("zte-vqmf-ddo"), Attendees: People("Chloe Nguyen")),
+            new("wk-fri-github", "Partner sync: GitHub", "work", mon.AddDays(4), T(13, 30), T(14, 15), Location: "Zoom", Description: "Co-marketing for the Universe recap and the Actions integration launch.", Rsvp: "pending", Conference: Zoom("66318402277"), Attendees: People("Jordan Reyes", "Ryan Sullivan")),
+            new("wk-fri-flight", "Flight UA 2210 to San Francisco", "travel", mon.AddDays(4), T(15, 0), T(20, 45), Location: "JFK Terminal 7", Description: "Confirmation K7Q2LM. Seat 9A."),
+
+            // Saturday & Sunday (Nov 14–15)
+            new("wk-sat-run", "Long run, Golden Gate Park", "personal", mon.AddDays(5), T(8, 0), T(9, 0)),
+            new("wk-sat-market", "Farmers market", "personal", mon.AddDays(5), T(9, 30), T(11, 0), Location: "Ferry Building"),
+            new("wk-sun-brunch", "Brunch with Jasmine", "personal", mon.AddDays(6), T(11, 0), T(12, 30), Location: "Zazie, Cole Valley", Attendees: People("Jasmine Brooks")),
+            new("wk-sun-plan", "Plan the week", "focus", mon.AddDays(6), T(17, 0), T(17, 30)),
+
+            // Teammates Overlay Events (Marcus Johnson & Sofia Ramirez — hidden by default, readOnly!)
+            new("tm-marcus-1", "API migration pairing", "marcus", mon, T(10, 0), T(12, 0)),
+            new("tm-marcus-2", "Deploy window", "marcus", mon.AddDays(1), T(14, 0), T(15, 0)),
+            new("tm-marcus-3", "Platform sync", "marcus", mon.AddDays(2), T(13, 0), T(14, 30)),
+            new("tm-marcus-4", "Code review block", "marcus", mon.AddDays(3), T(10, 0), T(11, 0)),
+            new("tm-marcus-5", "Incident review", "marcus", mon.AddDays(4), T(9, 30), T(11, 0)),
+            new("tm-sofia-1", "Vendor check in", "sofia", mon, T(8, 30), T(9, 0)),
+            new("tm-sofia-2", "Office move planning", "sofia", mon.AddDays(1), T(12, 0), T(13, 30)),
+            new("tm-sofia-3", "Budget review", "sofia", mon.AddDays(3), T(14, 0), T(15, 30)),
+            new("tm-sofia-4", "Payroll sign off", "sofia", mon.AddDays(4), T(11, 30), T(12, 30)),
+        };
+
+        // Add lightweight adjacent weeks (-1 and +1) so Prev / Next navigation shows live events
+        DateOnly nextMon = mon.AddDays(7);
+        list.Add(new("nxt-qbr", "Quarterly business review", "work", nextMon, T(10, 0), T(11, 0), Location: "Google Meet", Description: "Q4 numbers, churn and the 2027 hiring plan. Slides due Friday.", Rsvp: "pending", Conference: Meet("qbr-nwd-qfr"), Attendees: People("Diane Foster", "Andre Williams", "Tyler Hayes")));
+        list.Add(new("nxt-prod", "Product review", "work", nextMon.AddDays(1), T(10, 0), T(11, 0), Location: "Atlas room", Attendees: People("Sofia Ramirez", "Daniel Kim")));
+        list.Add(new("nxt-deep", "Focus: deep work", "focus", nextMon.AddDays(2), T(13, 0), T(15, 0)));
+        list.Add(new("nxt-readout", "Research readout", "work", nextMon.AddDays(3), T(15, 30), T(16, 30), Location: "Juniper room", Attendees: People("Olivia Bennett", "Jasmine Brooks")));
+
+        DateOnly prevMon = mon.AddDays(-7);
+        list.Add(new("prv-groom", "Roadmap grooming", "meetings", prevMon.AddDays(1), T(9, 30), T(10, 30), Location: "Juniper room", Attendees: People("Marcus Johnson", "Sofia Ramirez")));
+        list.Add(new("prv-spec", "Spec writing", "focus", prevMon.AddDays(2), T(10, 30), T(12, 0)));
+        list.Add(new("prv-lunch", "Lunch with Daniel", "personal", prevMon.AddDays(3), T(12, 0), T(13, 0), Location: "Souvla, Hayes Valley", Attendees: People("Daniel Kim")));
+
+        return list;
+    }
+
+    // ----------------------------------------------------------------- Internal Data Structures
+
+    private enum DragKind : byte { None, ClickOnly, Create, Move, Resize }
+
+    private readonly record struct DragOrigin(
+        DragKind Intent,
+        string? EventId,
+        DateOnly OriginDate,
+        int OriginStartMinute,
+        int OriginEndMinute,
+        int AnchorMinute,
+        int GrabOffsetMinutes,
+        Point StartLocal);
+
+    private readonly record struct ActiveDragPreview(
+        DragKind Kind,
+        string? EventId,
+        DateOnly Date,
+        int StartMinute,
+        int EndMinute,
+        string Label);
+
+    private readonly record struct AllDayBar(
+        WeekCalendarEvent Event,
+        int FromCol,
+        int ToCol,
+        int Lane,
+        bool CutStart,
+        bool CutEnd);
+
+    private readonly record struct AllDayLayout(List<AllDayBar> Bars, int LaneCount);
+
+    private readonly record struct PlacedTimedEvent(
+        WeekCalendarEvent Event,
+        int Column,
+        int Span,
+        int TotalColumns);
+
+    private readonly record struct EventHitBox(string EventId, Rect Rect, bool ReadOnly);
+    private readonly record struct AllDayHitBox(string EventId, Rect Rect);
+    private readonly record struct AgendaHitBox(string EventId, Rect Rect);
+
+    private readonly record struct TextCacheKey(
+        string Text,
+        int FontSizeTenths,
+        int Weight,
+        int WidthBucket,
+        bool Tabular,
+        bool Ellipsis);
+
+    private sealed record InspectorSnapshot(
+        WeekCalendarEvent Event,
+        string CalendarName,
+        string ColorTone,
+        bool ReadOnly,
+        bool IsNew);
+
+    private sealed record ToastSnapshot(string Message, bool CanUndo);
+
+    // ----------------------------------------------------------------- Isolated Leaf Components (0 WeekCalendar rebuilds!)
+
+    private sealed partial class TodayButtonLeaf : Component
+    {
+        public State<bool> CanTodayState { get; set; } = null!;
+        public Action? OnClick { get; set; }
+
+        protected override Node Build()
+        {
+            bool canToday = CanTodayState.Value;
+            return new ArcButton
+            {
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                Disabled = !canToday,
+                OnClick = _ => OnClick?.Invoke(),
+                Rest = new AttributeDictionary { ["aria-keyshortcuts"] = "T" },
+                Children = [new UIText("Today")],
+            };
+        }
+    }
+
+    private sealed partial class ViewSwitchLeaf : Component
+    {
+        public IReadOnlyList<SegmentedOption> Options { get; set; } = Array.Empty<SegmentedOption>();
+        public State<string> ViewState { get; set; } = null!;
+        public Action<string>? OnSelect { get; set; }
+
+        protected override Node Build()
+        {
+            return new SegmentedControl
+            {
+                Options = Options,
+                Value = ViewState.Value,
+                Size = ControlSize.Small,
+                OnValueChange = v => OnSelect?.Invoke(v),
+                Rest = new AttributeDictionary { ["aria-label"] = "Calendar view" },
+            };
+        }
+    }
+
+    private sealed partial class SidebarLeaf : Component
+    {
+        private static readonly string[] s_weekdays = ["M", "T", "W", "T", "F", "S", "S"];
+
+        public WeekCalendar Owner { get; set; } = null!;
+        public State<int> VersionState { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            _ = VersionState.Value;
+            return new Div
+            {
+                Class = "hidden md:flex flex-col gap-5 w-[238px] shrink-0 border-r border-border bg-surface p-3.5",
+                Children =
+                [
+                    BuildMiniMonth(Owner),
+                    BuildCalendarsSection(Owner),
+                ],
+            };
+        }
+
+        internal static Div BuildMiniMonth(WeekCalendar owner)
+        {
+            var monthStart = owner._miniMonth;
+            var gridStart = StartOfIsoWeek(monthStart);
+            var nextMonth = monthStart.AddMonths(1);
+            int daysToNext = nextMonth.DayNumber - gridStart.DayNumber;
+            int rows = Math.Clamp((daysToNext + 6) / 7, 5, 6);
+            int totalCells = rows * 7;
+
+            var visibleSet = new HashSet<DateOnly>(owner._visibleDays);
+
+            var prevMonthBtn = new UIButton
+            {
+                Class = "inline-flex size-6 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => owner.ShiftMiniMonth(-1),
+                Children = [BlockParts.Glyph(ArcIcons.ChevronLeft, "size-3.5")],
+            };
+            prevMonthBtn.Attributes["type"] = "button";
+            prevMonthBtn.Attributes["aria-label"] = "Previous month";
+
+            var nextMonthBtn = new UIButton
+            {
+                Class = "inline-flex size-6 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => owner.ShiftMiniMonth(1),
+                Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")],
+            };
+            nextMonthBtn.Attributes["type"] = "button";
+            nextMonthBtn.Attributes["aria-label"] = "Next month";
+
+            var weekdayRow = new NodeList(7);
+            for (int i = 0; i < s_weekdays.Length; i++)
+            {
+                weekdayRow.Add(new Span
+                {
+                    Class = "flex h-6 items-center justify-center text-[11px] font-medium text-muted",
+                    Children = [new UIText(s_weekdays[i])],
                 });
             }
 
-            hourRows.Add(new Div
+            var cellNodes = new NodeList(totalCells);
+            for (int i = 0; i < totalCells; i++)
             {
-                Class = BlockParts.Cn("grid border-t border-border-subtle", gridCols),
-                Children = rowCells,
-            });
-        }
+                var day = gridStart.AddDays(i);
+                bool inMonth = day.Month == monthStart.Month;
+                bool isToday = day == owner._today;
+                bool inRange = visibleSet.Contains(day);
+                bool isRangeStart = inRange && !visibleSet.Contains(day.AddDays(-1));
+                bool isRangeEnd = inRange && !visibleSet.Contains(day.AddDays(1));
+                var captured = day;
 
-        return new Div
-        {
-            Class = "overflow-hidden rounded-panel border border-border bg-surface",
-            Children =
-            [
-                new Div { Class = BlockParts.Cn("grid bg-surface-muted/35", gridCols), Children = headerNodes },
-                new Div { Class = BlockParts.Cn("grid border-t border-border-subtle bg-surface-muted/15", gridCols), Children = allDayNodes },
-                new Div { Class = "flex flex-col", Children = hourRows },
-            ],
-        };
-    }
+                string rangeClass = inRange
+                    ? BlockParts.Cn(
+                        "bg-surface-muted",
+                        isRangeStart && isRangeEnd ? "rounded-[14px]"
+                        : isRangeStart ? "rounded-l-[14px]"
+                        : isRangeEnd ? "rounded-r-[14px]"
+                        : null)
+                    : "";
 
-    private Div BuildAgendaView(DateOnly weekStart, List<WeekCalendarItem> visibleEvents)
-    {
-        var sorted = visibleEvents
-            .OrderBy(e => e.DayOffset)
-            .ThenByDescending(e => e.IsAllDay)
-            .ThenBy(e => e.StartHour)
-            .ToList();
+                var innerPill = new Span
+                {
+                    Class = BlockParts.Cn(
+                        "inline-flex size-6 items-center justify-center rounded-pill text-[11px] tabular-nums",
+                        isToday
+                            ? "bg-accent text-accent-foreground font-semibold"
+                            : inMonth ? "text-foreground" : "text-muted"),
+                    Children = [new UIText(day.Day.ToString(CultureInfo.InvariantCulture))],
+                };
 
-        var items = new NodeList();
-        for (int i = 0; i < sorted.Count; i++)
-        {
-            var ev = sorted[i];
-            string id = ev.Id;
-            bool selected = string.Equals(_selectedEventId.Value, id, StringComparison.Ordinal);
-            var date = weekStart.AddDays(ev.DayOffset);
-            items.Add(new Div
+                var btn = new UIButton
+                {
+                    Class = BlockParts.Cn(
+                        "flex h-7 w-full items-center justify-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        rangeClass),
+                    OnClick = _ => owner.JumpToDate(captured),
+                    Children = [innerPill],
+                };
+                btn.Attributes["type"] = "button";
+                btn.Attributes["aria-label"] = FormatLongDate(day);
+                cellNodes.Add(btn);
+            }
+
+            return new Div
             {
-                Class = BlockParts.Cn(
-                    "arc-screen-tile flex items-center justify-between gap-3 rounded-panel border px-4 py-3 cursor-pointer",
-                    selected ? "border-accent bg-accent-subtle/25" : "border-border bg-surface hover:border-border-strong"),
-                OnClick = _ => _selectedEventId.Value = id,
+                Class = "flex flex-col gap-1.5",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex items-center gap-3 min-w-0",
+                        Class = "flex items-center justify-between pl-1.5",
                         Children =
                         [
-                            new Span { Class = BlockParts.Cn("size-2.5 shrink-0 rounded-pill", BlockParts.ToneDotClass(ev.Tone)) },
-                            new Div
+                            new Span
                             {
-                                Class = "flex flex-col gap-0.5 min-w-0",
-                                Children =
-                                [
-                                    new Div { Class = "text-sm font-semibold text-foreground truncate", Children = [new UIText(ev.Title)] },
-                                    new Div
-                                    {
-                                        Class = "text-xs text-secondary tabular-nums",
-                                        Children = [new UIText(date.ToString("ddd, MMM d", CultureInfo.InvariantCulture) + " · " + (ev.IsAllDay ? "All day" : FormatHour(ev.StartHour) + " – " + FormatHour(ev.StartHour + ev.DurationHours)))],
-                                    },
-                                ],
+                                Class = "text-[13px] font-semibold text-foreground",
+                                Children = [new UIText(monthStart.ToString("MMMM yyyy", CultureInfo.InvariantCulture))],
                             },
+                            new Div { Class = "flex items-center gap-0.5", Children = [prevMonthBtn, nextMonthBtn] },
                         ],
                     },
-                    new Badge { Variant = BlockParts.ToBadgeVariant(ev.Tone), Children = [new UIText(ev.Calendar)] },
+                    new Div { Class = "grid grid-cols-7", Children = weekdayRow },
+                    new Div { Class = "grid grid-cols-7 gap-y-0.5", Children = cellNodes },
                 ],
+            };
+        }
+
+        internal static Div BuildCalendarsSection(WeekCalendar owner)
+        {
+            bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
+            var groups = new List<(string Account, List<WeekCalendarSource> Sources)>(4);
+            var lookup = new Dictionary<string, List<WeekCalendarSource>>(StringComparer.Ordinal);
+            for (int i = 0; i < owner._calendars.Count; i++)
+            {
+                var cal = owner._calendars[i];
+                if (!lookup.TryGetValue(cal.Account, out var list))
+                {
+                    list = new List<WeekCalendarSource>(4);
+                    lookup[cal.Account] = list;
+                    groups.Add((cal.Account, list));
+                }
+                list.Add(cal);
+            }
+
+            var sectionNodes = new NodeList(groups.Count);
+            for (int g = 0; g < groups.Count; g++)
+            {
+                var (account, sources) = groups[g];
+                string heading = string.Equals(account, "People", StringComparison.Ordinal)
+                    ? "Teammates overlay"
+                    : account;
+
+                var rows = new NodeList(sources.Count);
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    var cal = sources[i];
+                    bool visible = !owner._hiddenCalendars.Contains(cal.Id);
+                    Color swatchColor = ResolveToneColor(cal.ColorTone, isDark);
+                    string hex = Oklch.ToCssHex(swatchColor);
+                    string capturedId = cal.Id;
+
+                    var checkBox = new Span
+                    {
+                        Class = "inline-flex size-4 shrink-0 items-center justify-center rounded-[5px]",
+                        Style = visible
+                            ? $"background-color: {hex}; border: 1.5px solid {hex}; color: #ffffff;"
+                            : $"background-color: transparent; border: 1.5px solid {hex};",
+                        Children = visible ? [BlockParts.Glyph(ArcIcons.Check, "size-2.5")] : new NodeList(),
+                    };
+
+                    var rowChildren = new NodeList { checkBox };
+
+                    if (cal.ReadOnly)
+                    {
+                        double hue = ComputeDeterministicHue(cal.Name);
+                        string avBg = Oklch.ToCssHex(isDark ? Oklch.ToColor(0.34, 0.08, hue) : Oklch.ToColor(0.90, 0.06, hue));
+                        string avFg = Oklch.ToCssHex(isDark ? Oklch.ToColor(0.90, 0.08, hue) : Oklch.ToColor(0.34, 0.12, hue));
+                        rowChildren.Add(new Span
+                        {
+                            Class = "inline-flex size-5 shrink-0 items-center justify-center rounded-pill text-[9px] font-semibold",
+                            Style = $"background-color: {avBg}; color: {avFg};",
+                            Children = [new UIText(BlockParts.InitialsOf(cal.Name))],
+                        });
+                    }
+
+                    rowChildren.Add(new Span
+                    {
+                        Class = BlockParts.Cn("text-[13px] truncate", visible ? "text-foreground font-medium" : "text-secondary"),
+                        Children = [new UIText(cal.Name)],
+                    });
+
+                    var rowBtn = new UIButton
+                    {
+                        Class = "flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        OnClick = _ => owner.ToggleCalendar(capturedId),
+                        Children = rowChildren,
+                    };
+                    rowBtn.Attributes["type"] = "button";
+                    rowBtn.Attributes["role"] = "checkbox";
+                    rowBtn.Attributes["aria-checked"] = visible ? "true" : "false";
+                    rowBtn.Attributes["data-calendar-id"] = cal.Id;
+                    rows.Add(rowBtn);
+                }
+
+                sectionNodes.Add(new Div
+                {
+                    Class = g > 0 ? "flex flex-col gap-1 border-t border-border-subtle pt-3" : "flex flex-col gap-1",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "px-2 text-[11px] font-semibold text-muted truncate",
+                            Children = [new UIText(heading)],
+                        },
+                        new Div { Class = "flex flex-col gap-0.5", Children = rows },
+                    ],
+                });
+            }
+
+            return new Div
+            {
+                Class = "flex flex-col gap-3 border-t border-border-subtle pt-3.5",
+                Children = sectionNodes,
+            };
+        }
+    }
+
+    private sealed partial class CompactCalendarsPopoverLeaf : Component
+    {
+        public WeekCalendar Owner { get; set; } = null!;
+        public State<bool> OpenState { get; set; } = null!;
+        public State<int> VersionState { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            bool open = OpenState.Value;
+            if (!open) return new Div { Class = "hidden" };
+            _ = VersionState.Value;
+
+            var closeBtn = new UIButton
+            {
+                Class = "inline-flex size-7 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                OnClick = _ => OpenState.Value = false,
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+            };
+            closeBtn.Attributes["type"] = "button";
+            closeBtn.Attributes["aria-label"] = "Close calendars";
+
+            return new Div
+            {
+                Class = "md:hidden absolute right-3 top-3 z-30 w-[264px] max-w-[calc(100%-24px)] rounded-[18px] border border-border bg-surface-raised p-3.5 shadow-floating flex flex-col gap-3",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center justify-between",
+                        Children =
+                        [
+                            new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Calendars")] },
+                            closeBtn,
+                        ],
+                    },
+                    SidebarLeaf.BuildCalendarsSection(Owner),
+                ],
+            };
+        }
+    }
+
+    private sealed partial class InspectorLeaf : Component
+    {
+        private readonly State<bool> _copied = new(false);
+        private string? _copiedForEventId;
+
+        public WeekCalendar Owner { get; set; } = null!;
+        public State<InspectorSnapshot?> InspectorState { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            var snap = InspectorState.Value;
+            if (snap is null) return new Div { Class = "hidden" };
+
+            var ev = snap.Event;
+            if (!string.Equals(_copiedForEventId, ev.Id, StringComparison.Ordinal))
+            {
+                _copiedForEventId = ev.Id;
+                if (_copied.Peek()) _copied.Value = false;
+            }
+            bool copied = _copied.Value;
+
+            bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
+            Color calColor = ResolveToneColor(snap.ColorTone, isDark);
+            string calHex = Oklch.ToCssHex(calColor);
+
+            var closeBtn = new UIButton
+            {
+                Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => Owner.CloseInspector(),
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+            };
+            closeBtn.Attributes["type"] = "button";
+            closeBtn.Attributes["aria-label"] = "Close details";
+
+            var titleNode = snap.ReadOnly
+                ? (Node)new Span
+                {
+                    Class = "flex-1 min-w-0 text-[15px] font-semibold text-foreground truncate",
+                    Children = [new UIText(ev.Title)],
+                }
+                : new Input
+                {
+                    Value = ev.Title,
+                    ValueChanged = v => Owner.UpdateEventTitle(ev.Id, v),
+                    Placeholder = "Add title",
+                    Variant = FieldVariant.Ghost,
+                    Size = ControlSize.Small,
+                    Class = "flex-1 min-w-0 font-semibold",
+                };
+
+            var headRow = new Div
+            {
+                Class = "flex items-center gap-2",
+                Children =
+                [
+                    new Span
+                    {
+                        Class = "size-3 shrink-0 rounded-pill",
+                        Style = $"background-color: {calHex};",
+                    },
+                    titleNode,
+                    closeBtn,
+                ],
+            };
+
+            // Schedule row + quick steppers
+            string scheduleText = ev.IsAllDay
+                ? (ev.SpanDays > 1
+                    ? FormatShortDate(ev.Date) + " \u2013 " + FormatShortDate(ev.Date.AddDays(ev.SpanDays - 1)) + " \u00B7 All day"
+                    : FormatLongDate(ev.Date) + " \u00B7 All day")
+                : FormatShortDate(ev.Date) + " \u00B7 " + FormatTimeRange(ev.StartMinute, ev.EndMinute) + " (" + FormatDuration(ev.EndMinute - ev.StartMinute) + ")";
+
+            var timeCol = new NodeList
+            {
+                new Span { Class = "text-xs font-medium text-foreground tabular-nums", Children = [new UIText(scheduleText)] },
+            };
+
+            if (!snap.ReadOnly)
+            {
+                var steppers = new NodeList
+                {
+                    SmallActionChip("Day -1", () => Owner.ShiftEventSchedule(ev.Id, -1, 0, 0)),
+                    SmallActionChip("Day +1", () => Owner.ShiftEventSchedule(ev.Id, 1, 0, 0)),
+                };
+                if (!ev.IsAllDay)
+                {
+                    steppers.Add(SmallActionChip("-30m", () => Owner.ShiftEventSchedule(ev.Id, 0, -30, 0)));
+                    steppers.Add(SmallActionChip("+30m", () => Owner.ShiftEventSchedule(ev.Id, 0, 30, 0)));
+                    steppers.Add(SmallActionChip("+15m dur", () => Owner.ShiftEventSchedule(ev.Id, 0, 0, 15)));
+                }
+                timeCol.Add(new Div { Class = "flex items-center gap-1 flex-wrap mt-1.5", Children = steppers });
+            }
+
+            var bodyNodes = new NodeList
+            {
+                headRow,
+                new Div
+                {
+                    Class = "flex items-start gap-2.5",
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.Clock, "size-4 shrink-0 text-secondary mt-0.5"),
+                        new Div { Class = "flex flex-col min-w-0 flex-1", Children = timeCol },
+                    ],
+                },
+            };
+
+            // Inline RSVP section (Yes / Maybe / No)
+            if (!string.IsNullOrEmpty(ev.Rsvp) && !snap.ReadOnly)
+            {
+                string rsvpPrompt = string.Equals(ev.Rsvp, "pending", StringComparison.Ordinal) ? "Going?" : "Your answer";
+                bodyNodes.Add(new Div
+                {
+                    Class = "flex items-center justify-between gap-2 rounded-[12px] bg-surface-muted px-3 py-2",
+                    Children =
+                    [
+                        new Span { Class = "text-xs font-medium text-foreground", Children = [new UIText(rsvpPrompt)] },
+                        new Div
+                        {
+                            Class = "flex items-center gap-1",
+                            Children =
+                            [
+                                RsvpChoiceButton("Yes", "yes", ev.Rsvp, v => Owner.SetEventRsvp(ev.Id, v)),
+                                RsvpChoiceButton("Maybe", "maybe", ev.Rsvp, v => Owner.SetEventRsvp(ev.Id, v)),
+                                RsvpChoiceButton("No", "no", ev.Rsvp, v => Owner.SetEventRsvp(ev.Id, v)),
+                            ],
+                        },
+                    ],
+                });
+            }
+
+            // Video conference row + Copy button
+            if (ev.Conference is { } conf)
+            {
+                string provider = string.Equals(conf.Provider, "zoom", StringComparison.OrdinalIgnoreCase) ? "Zoom" : "Google Meet";
+                var copyBtn = new ArcButton
+                {
+                    Variant = ButtonVariant.Secondary,
+                    Size = ControlSize.Small,
+                    Class = copied ? "text-success" : null,
+                    OnClick = _ => _copied.Value = true,
+                    Children =
+                    [
+                        BlockParts.Glyph(copied ? ArcIcons.Check : ArcIcons.Copy, "size-3"),
+                        new UIText(copied ? "Copied" : "Copy link"),
+                    ],
+                };
+
+                bodyNodes.Add(new Div
+                {
+                    Class = "flex items-center justify-between gap-2",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex items-center gap-2.5 min-w-0 flex-1",
+                            Children =
+                            [
+                                BlockParts.Glyph(ArcIcons.Camera, "size-4 shrink-0 text-accent"),
+                                new Div
+                                {
+                                    Class = "flex flex-col min-w-0",
+                                    Children =
+                                    [
+                                        new Span { Class = "text-xs font-medium text-foreground", Children = [new UIText(provider)] },
+                                        new Span { Class = "text-[11px] text-secondary truncate", Children = [new UIText(conf.Url)] },
+                                    ],
+                                },
+                            ],
+                        },
+                        copyBtn,
+                    ],
+                });
+            }
+            else if (!string.IsNullOrEmpty(ev.Location))
+            {
+                bodyNodes.Add(new Div
+                {
+                    Class = "flex items-center gap-2.5",
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.Pin, "size-4 shrink-0 text-secondary"),
+                        new Span { Class = "text-xs text-foreground truncate", Children = [new UIText(ev.Location)] },
+                    ],
+                });
+            }
+
+            // Attendees list with statuses
+            if (ev.Attendees is { Count: > 0 } attendees)
+            {
+                int goingCount = 0;
+                for (int i = 0; i < attendees.Count; i++)
+                {
+                    if (string.Equals(attendees[i].Status, "yes", StringComparison.Ordinal)) goingCount++;
+                }
+                if (string.IsNullOrEmpty(ev.Rsvp) || string.Equals(ev.Rsvp, "yes", StringComparison.Ordinal))
+                {
+                    goingCount++;
+                }
+
+                var attRows = new NodeList();
+                int shown = Math.Min(4, attendees.Count);
+                for (int i = 0; i < shown; i++)
+                {
+                    var att = attendees[i];
+                    double hue = ComputeDeterministicHue(att.Name);
+                    string avBg = Oklch.ToCssHex(isDark ? Oklch.ToColor(0.34, 0.08, hue) : Oklch.ToColor(0.90, 0.06, hue));
+                    string avFg = Oklch.ToCssHex(isDark ? Oklch.ToColor(0.90, 0.08, hue) : Oklch.ToColor(0.34, 0.12, hue));
+                    string statusText = att.IsOrganizer
+                        ? "Organizer"
+                        : att.Status switch
+                        {
+                            "yes" => "Going",
+                            "maybe" => "Maybe",
+                            "no" => "Declined",
+                            _ => "Awaiting",
+                        };
+
+                    attRows.Add(new Div
+                    {
+                        Class = "flex items-center justify-between gap-2",
+                        Children =
+                        [
+                            new Div
+                            {
+                                Class = "flex items-center gap-2 min-w-0",
+                                Children =
+                                [
+                                    new Span
+                                    {
+                                        Class = "inline-flex size-5 shrink-0 items-center justify-center rounded-pill text-[9px] font-semibold",
+                                        Style = $"background-color: {avBg}; color: {avFg};",
+                                        Children = [new UIText(BlockParts.InitialsOf(att.Name))],
+                                    },
+                                    new Span { Class = "text-xs text-foreground truncate", Children = [new UIText(att.Name)] },
+                                ],
+                            },
+                            new Span
+                            {
+                                Class = BlockParts.Cn("text-[11px] shrink-0", string.Equals(att.Status, "no", StringComparison.Ordinal) ? "text-danger" : "text-muted"),
+                                Children = [new UIText(statusText)],
+                            },
+                        ],
+                    });
+                }
+                if (attendees.Count > shown)
+                {
+                    attRows.Add(new Span
+                    {
+                        Class = "text-[11px] text-muted pl-7",
+                        Children = [new UIText("and " + (attendees.Count - shown).ToString(CultureInfo.InvariantCulture) + " more")],
+                    });
+                }
+
+                bodyNodes.Add(new Div
+                {
+                    Class = "flex items-start gap-2.5",
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.Users, "size-4 shrink-0 text-secondary mt-0.5"),
+                        new Div
+                        {
+                            Class = "flex flex-col gap-1.5 flex-1 min-w-0",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "flex items-center gap-2 text-xs",
+                                    Children =
+                                    [
+                                        new Span { Class = "font-medium text-foreground tabular-nums", Children = [new UIText((attendees.Count + 1).ToString(CultureInfo.InvariantCulture) + " people")] },
+                                        new Span { Class = "text-secondary tabular-nums", Children = [new UIText(goingCount.ToString(CultureInfo.InvariantCulture) + " going")] },
+                                    ],
+                                },
+                                new Div { Class = "flex flex-col gap-1", Children = attRows },
+                            ],
+                        },
+                    ],
+                });
+            }
+
+            // Description
+            if (!string.IsNullOrEmpty(ev.Description))
+            {
+                bodyNodes.Add(new Div
+                {
+                    Class = "flex items-start gap-2.5",
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.FileText, "size-4 shrink-0 text-secondary mt-0.5"),
+                        new Span { Class = "text-xs text-secondary leading-relaxed", Children = [new UIText(ev.Description)] },
+                    ],
+                });
+            }
+
+            // Calendar color swatch picker (or read-only note)
+            if (snap.ReadOnly)
+            {
+                bodyNodes.Add(new Span
+                {
+                    Class = "text-xs text-muted",
+                    Children = [new UIText("On " + snap.CalendarName + "'s calendar \u00B7 view only")],
+                });
+            }
+            else
+            {
+                var chips = new NodeList();
+                for (int i = 0; i < Owner._calendars.Count; i++)
+                {
+                    var cal = Owner._calendars[i];
+                    if (cal.ReadOnly) continue;
+                    bool active = string.Equals(cal.Id, ev.CalendarId, StringComparison.Ordinal);
+                    string hex = Oklch.ToCssHex(ResolveToneColor(cal.ColorTone, isDark));
+                    string capturedCalId = cal.Id;
+
+                    var chip = new UIButton
+                    {
+                        Class = BlockParts.Cn(
+                            "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-[11px] font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                            active ? "border-foreground bg-surface-muted text-foreground" : "border-border bg-transparent text-secondary hover:bg-surface-muted"),
+                        OnClick = _ => Owner.UpdateEventCalendar(ev.Id, capturedCalId),
+                        Children =
+                        [
+                            new Span { Class = "size-2 rounded-pill shrink-0", Style = $"background-color: {hex};" },
+                            new UIText(cal.Name),
+                        ],
+                    };
+                    chip.Attributes["type"] = "button";
+                    chip.Attributes["aria-pressed"] = active ? "true" : "false";
+                    chips.Add(chip);
+                }
+
+                bodyNodes.Add(new Div { Class = "flex flex-wrap gap-1.5", Children = chips });
+            }
+
+            // Footer: Delete + Done
+            var footerLeft = snap.ReadOnly
+                ? (Node)new Span()
+                : new ArcButton
+                {
+                    Variant = ButtonVariant.Danger,
+                    Size = ControlSize.Small,
+                    OnClick = _ => Owner.DeleteEvent(ev.Id),
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.Trash2, "size-3.5"),
+                        new UIText("Delete"),
+                    ],
+                };
+
+            var doneBtn = new ArcButton
+            {
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                OnClick = _ => Owner.CloseInspector(),
+                Children = [new UIText("Done")],
+            };
+
+            bodyNodes.Add(new Div
+            {
+                Class = "flex items-center justify-between gap-2 border-t border-border-subtle pt-3",
+                Children = [footerLeft, doneBtn],
             });
+
+            var card = new Div
+            {
+                Class = "absolute right-3 top-3 z-30 w-[336px] max-w-[calc(100%-24px)] rounded-[18px] border border-border bg-surface-raised p-4 shadow-floating flex flex-col gap-3",
+                Children = bodyNodes,
+            };
+            card.Attributes["data-slot"] = "arc-week-calendar-inspector";
+            card.Attributes["role"] = "dialog";
+            card.Attributes["aria-label"] = "Event details";
+            return card;
         }
 
-        return new Div { Class = "flex flex-col gap-2", Children = items };
-    }
-
-    private static UIButton BuildEventChip(WeekCalendarItem ev, bool selected, Action onSelect)
-    {
-        string toneClass = ev.Tone switch
+        private static UIButton SmallActionChip(string label, Action onClick)
         {
-            BlockStatusTone.Accent => "border-accent/35 bg-accent-subtle text-accent",
-            BlockStatusTone.Success => "border-success/35 bg-success-subtle text-success",
-            BlockStatusTone.Warning => "border-warning/35 bg-warning-subtle text-warning",
-            BlockStatusTone.Danger => "border-danger/35 bg-danger-subtle text-danger",
-            _ => "border-border bg-surface-muted text-foreground",
-        };
-
-        var btn = new UIButton
-        {
-            Class = BlockParts.Cn(
-                "flex flex-col items-start gap-0.5 rounded-[7px] border px-2 py-1 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                toneClass,
-                selected ? "ring-2 ring-accent" : null),
-            OnClick = _ => onSelect(),
-            Children =
-            [
-                new Span { Class = "text-[11px] font-semibold leading-tight truncate w-full", Children = [new UIText(ev.Title)] },
-                !ev.IsAllDay
-                    ? new Span { Class = "text-[10px] opacity-80 tabular-nums", Children = [new UIText(FormatHour(ev.StartHour) + " (" + ev.DurationHours.ToString(CultureInfo.InvariantCulture) + "h)")] }
-                    : new Span(),
-            ],
-        };
-        btn.Attributes["type"] = "button";
-        return btn;
-    }
-
-    private bool IsCalendarVisible(WeekCalendarItem item) => item.Calendar switch
-    {
-        "Work" => _showWork.Value,
-        "Personal" => _showPersonal.Value,
-        "Team" => _showTeam.Value,
-        _ => true,
-    };
-
-    private void ShiftWeek(int deltaDays)
-    {
-        _weekStart.Value = _weekStart.Peek().AddDays(deltaDays);
-        _announcement.Value = "Moved to week of " + _weekStart.Peek().ToString("MMM d", CultureInfo.InvariantCulture);
-    }
-
-    private void ResetWeek()
-    {
-        _weekStart.Value = new DateOnly(2026, 10, 12);
-        _announcement.Value = "Returned to current week";
-    }
-
-    private void JumpToDay(DateOnly day)
-    {
-        int offset = ((int)day.DayOfWeek + 6) % 7;
-        _weekStart.Value = day.AddDays(-offset);
-        _announcement.Value = "Jumped to week of " + _weekStart.Peek().ToString("MMM d", CultureInfo.InvariantCulture);
-    }
-
-    private void AddQuickEvent(int dayOffset)
-    {
-        string title = _quickTitle.Peek().Trim();
-        if (string.IsNullOrEmpty(title))
-        {
-            title = "Focus session";
+            var btn = new UIButton
+            {
+                Class = "inline-flex h-6 items-center justify-center rounded-control border border-border bg-surface px-2 text-[11px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = _ => onClick(),
+                Children = [new UIText(label)],
+            };
+            btn.Attributes["type"] = "button";
+            return btn;
         }
-        string calendar = _quickCalendar.Peek();
-        var tone = calendar switch
+
+        private static UIButton RsvpChoiceButton(string label, string value, string? current, Action<string> onPick)
         {
-            "Personal" => BlockStatusTone.Success,
-            "Team" => BlockStatusTone.Warning,
-            _ => BlockStatusTone.Accent,
-        };
+            bool active = string.Equals(current, value, StringComparison.Ordinal);
+            var btn = new UIButton
+            {
+                Class = BlockParts.Cn(
+                    "inline-flex h-7 items-center justify-center rounded-pill px-2.5 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    active ? "bg-foreground text-background" : "bg-surface text-secondary border border-border hover:text-foreground"),
+                OnClick = _ => onPick(value),
+                Children = [new UIText(label)],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["aria-pressed"] = active ? "true" : "false";
+            return btn;
+        }
+    }
 
-        var current = _events.Peek();
-        _undoSnapshot.Value = new List<WeekCalendarItem>(current);
+    private sealed partial class ToastLeaf : Component
+    {
+        public State<ToastSnapshot?> ToastState { get; set; } = null!;
+        public Action? OnUndo { get; set; }
+        public Action? OnDismiss { get; set; }
 
-        string id = BlockParts.NextId("wk");
-        var next = new List<WeekCalendarItem>(current)
+        protected override Node Build()
         {
-            new(id, title, dayOffset, _quickHour.Peek(), 1, calendar, tone),
-        };
-        _events.Value = next;
-        _selectedEventId.Value = id;
-        _quickTitle.Value = "";
-        _quickHour.Value = _quickHour.Peek() >= 16 ? 10 : _quickHour.Peek() + 1;
-        _announcement.Value = "Added event " + title;
-    }
+            var snap = ToastState.Value;
+            if (snap is null) return new Div { Class = "hidden" };
 
-    private void MutateEvent(string id, Func<WeekCalendarItem, WeekCalendarItem> transform, string message)
+            var children = new NodeList
+            {
+                new Span { Class = "text-xs font-medium truncate pr-1", Children = [new UIText(snap.Message)] },
+            };
+
+            if (snap.CanUndo)
+            {
+                var undoBtn = new UIButton
+                {
+                    Class = "inline-flex h-7 shrink-0 items-center gap-1 rounded-pill bg-background/20 px-3 text-xs font-semibold text-background hover:bg-background/30 cursor-pointer outline-none",
+                    OnClick = _ => OnUndo?.Invoke(),
+                    Children =
+                    [
+                        BlockParts.Glyph(ArcIcons.Undo2, "size-3"),
+                        new UIText("Undo"),
+                    ],
+                };
+                undoBtn.Attributes["type"] = "button";
+                children.Add(undoBtn);
+            }
+
+            var dismissBtn = new UIButton
+            {
+                Class = "inline-flex size-6 shrink-0 items-center justify-center rounded-pill text-background/75 hover:bg-background/20 hover:text-background cursor-pointer outline-none",
+                OnClick = _ => OnDismiss?.Invoke(),
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+            };
+            dismissBtn.Attributes["type"] = "button";
+            dismissBtn.Attributes["aria-label"] = "Dismiss";
+            children.Add(dismissBtn);
+
+            var toast = new Div
+            {
+                Class = "pointer-events-auto flex items-center gap-2 max-w-[calc(100%-24px)] rounded-pill bg-foreground text-background px-4 py-1.5 shadow-floating",
+                Children = children,
+            };
+            toast.Attributes["data-slot"] = "arc-week-calendar-toast";
+            toast.Attributes["role"] = "status";
+            return new Div
+            {
+                Class = "pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center",
+                Children = [toast],
+            };
+        }
+    }
+}
+
+file static class WeekCalendarNodeExtensions
+{
+    public static UIText WithClass(this UIText text, string className)
     {
-        var current = _events.Peek();
-        _undoSnapshot.Value = new List<WeekCalendarItem>(current);
-        _events.Value = current.Select(e => string.Equals(e.Id, id, StringComparison.Ordinal) ? transform(e) : e).ToList();
-        _announcement.Value = message;
+        text.Class = className;
+        return text;
     }
-
-    private void DeleteEvent(string id)
-    {
-        var current = _events.Peek();
-        _undoSnapshot.Value = new List<WeekCalendarItem>(current);
-        _events.Value = current.Where(e => !string.Equals(e.Id, id, StringComparison.Ordinal)).ToList();
-        _selectedEventId.Value = null;
-        _announcement.Value = "Deleted event (undo available)";
-    }
-
-    private void UndoLastChange()
-    {
-        var snapshot = _undoSnapshot.Peek();
-        if (snapshot is null) return;
-        _events.Value = snapshot;
-        _undoSnapshot.Value = null;
-        _announcement.Value = "Undid last schedule change";
-    }
-
-    private static string FormatHour(int hour)
-        => hour.ToString("00", CultureInfo.InvariantCulture) + ":00";
-
-    private static List<WeekCalendarItem> CreateDefaultEvents() =>
-    [
-        new("wk-all-1", "Q4 Launch Freeze", 0, 0, 0, "Team", BlockStatusTone.Warning, IsAllDay: true),
-        new("wk-all-2", "Design Offsite", 3, 0, 0, "Work", BlockStatusTone.Accent, IsAllDay: true),
-        new("wk-1", "Sprint kickoff", 0, 10, 1, "Work", BlockStatusTone.Accent, Location: "Studio B"),
-        new("wk-2", "Architecture review", 1, 11, 2, "Team", BlockStatusTone.Warning, Location: "Room 4A"),
-        new("wk-3", "Dentist checkup", 1, 15, 1, "Personal", BlockStatusTone.Success),
-        new("wk-4", "Product demo dry-run", 2, 10, 1, "Work", BlockStatusTone.Accent),
-        new("wk-5", "1:1 with Nadia", 2, 14, 1, "Team", BlockStatusTone.Warning),
-        new("wk-6", "Deep work: Charting", 3, 9, 2, "Work", BlockStatusTone.Accent),
-        new("wk-7", "Evening run club", 4, 17, 1, "Personal", BlockStatusTone.Success),
-        new("wk-8", "Ship review & retro", 4, 13, 1, "Team", BlockStatusTone.Warning),
-    ];
 }

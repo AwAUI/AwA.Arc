@@ -69,6 +69,7 @@ async function mountBundle(bundle) {
         if (activeApp) {
             try { activeApp.stop(); } catch { /* ignore */ }
             activeApp = null;
+            globalThis.__awauiActiveApp = null;
             resetCanvas();
         }
 
@@ -76,6 +77,7 @@ async function mountBundle(bundle) {
         const heapState = (globalThis.__awauiNetWasmHeap = { buf: null, u8: null });
         const app = await mod.open();
         activeApp = app;
+        globalThis.__awauiActiveApp = app;
         activeBundle = target;
 
         globalThis.getDotnetRuntime = () => ({
@@ -135,3 +137,24 @@ window.addEventListener('pagehide', () => {
 });
 
 mountBundle(resolveBundleFromLocation());
+
+if (/[?&]fps=1\b/i.test(location.search)) {
+    const hud = document.createElement('div');
+    hud.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:99999;padding:4px 8px;border-radius:6px;background:rgba(0,0,0,.72);color:#4ade80;font:600 12px/1.2 ui-monospace,monospace;pointer-events:none;font-variant-numeric:tabular-nums;';
+    hud.textContent = '-- fps';
+    document.body.appendChild(hud);
+    let frames = 0;
+    let last = performance.now();
+    const tick = (now) => {
+        frames++;
+        const dt = now - last;
+        if (dt >= 500) {
+            const fps = Math.round((frames * 1000) / dt);
+            hud.textContent = `${fps} fps · ${(dt / frames).toFixed(1)} ms`;
+            frames = 0;
+            last = now;
+        }
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+}

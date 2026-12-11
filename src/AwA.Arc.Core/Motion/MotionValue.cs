@@ -187,7 +187,10 @@ public sealed class MotionValue : IDisposable
         double next = _target + dx;
         _velocity = v;
 
-        if ((Math.Abs(dx) < 0.002 && Math.Abs(v) < 0.01) || elapsed > 8.0)
+        double span = Math.Abs(_x0);
+        double posEps = Math.Max(0.002, span * 0.0005);
+        double velEps = Math.Max(0.01, span * 0.005);
+        if ((Math.Abs(dx) < posEps && Math.Abs(v) < velEps) || elapsed > 8.0)
         {
             var settled = _onSettled;
             _running = false;

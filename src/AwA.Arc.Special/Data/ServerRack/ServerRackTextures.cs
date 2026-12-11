@@ -13,18 +13,29 @@ namespace AwA.Arc.Special;
 /// </summary>
 internal sealed class ServerRackTextureSet
 {
+    public const int FanStripFrames = 12;
+    public const int FanStripFrameSize = 64;
+    public const double FanPeriodDeg = 72.0;
+
+    public const int ScrewStripFrames = 15;
+    public const int ScrewStripFrameSize = 32;
+    public const double ScrewPeriodDeg = 90.0;
+
     public required Bitmap BrushedMetal { get; init; }
     public required Bitmap PowderGrain { get; init; }
-    public required Bitmap ScrewHead { get; init; }
+    public required Bitmap ScrewHeadStrip { get; init; }
     public required Bitmap ScrewDomeOverlay { get; init; }
     public required Bitmap HexGrilleMask { get; init; }
-    public required Bitmap FanRotorBlurred { get; init; }
+    public required Bitmap FanRotorBlurredStrip { get; init; }
     public required Bitmap FanRotorCrisp { get; init; }
     public required Bitmap LedSocket { get; init; }
     public required Bitmap LedGlowOk { get; init; }
     public required Bitmap LedGlowWarn { get; init; }
     public required Bitmap LedGlowAct { get; init; }
-    public required Bitmap PowerButtonCap { get; init; }
+    public required Bitmap PowerButtonCap1U { get; init; }
+    public required Bitmap PowerButtonCap1UHover { get; init; }
+    public required Bitmap PowerButtonCap2U { get; init; }
+    public required Bitmap PowerButtonCap2UHover { get; init; }
     public required Bitmap PowerRingGlow { get; init; }
     public required Bitmap SoftShadowTop { get; init; }
 }
@@ -429,18 +440,34 @@ internal sealed class ServerRackRenderCache
         dc.Restore();
     }
 
-    /// <summary>Fills a rounded rectangle using a unit-space <c>[0..1]x[0..1]</c> gradient paint with zero allocation.</summary>
+    /// <summary>Fills a rounded rectangle using a unit-space <c>[0..1]x[0..1]</c> gradient paint with zero allocation and zero clip push.</summary>
     public static void FillRoundUnitGradient(DrawingContext dc, in RoundRect rr, Paint unitPaint)
     {
-        if (rr.Rect.Width <= 0f || rr.Rect.Height <= 0f)
+        float w = rr.Rect.Width;
+        float h = rr.Rect.Height;
+        if (w <= 0f || h <= 0f)
         {
             return;
         }
         dc.Save();
-        dc.ClipRoundRect(rr);
         dc.Translate(rr.Rect.X, rr.Rect.Y);
-        dc.Transform(Matrix3x2.CreateScale(rr.Rect.Width, rr.Rect.Height));
-        dc.FillRect(new Rect(0f, 0f, 1f, 1f), unitPaint);
+        dc.Transform(Matrix3x2.CreateScale(w, h));
+        if (rr.IsRect)
+        {
+            dc.FillRect(new Rect(0f, 0f, 1f, 1f), unitPaint);
+        }
+        else
+        {
+            float invW = 1f / w;
+            float invH = 1f / h;
+            var unitRR = new RoundRect(
+                new Rect(0f, 0f, 1f, 1f),
+                new Size(rr.TopLeft.Width * invW, rr.TopLeft.Height * invH),
+                new Size(rr.TopRight.Width * invW, rr.TopRight.Height * invH),
+                new Size(rr.BottomRight.Width * invW, rr.BottomRight.Height * invH),
+                new Size(rr.BottomLeft.Width * invW, rr.BottomLeft.Height * invH));
+            dc.FillRoundRect(unitRR, unitPaint);
+        }
         dc.Restore();
     }
 
@@ -515,6 +542,8 @@ internal static class ServerRackTextures
         Color Slot,
         Color Bezel,
         Color BevelHi,
+        Color Ink,
+        Color InkSoft,
         Color LedOk,
         Color LedWarn,
         Color LedAct);
@@ -523,7 +552,7 @@ internal static class ServerRackTextures
     private static PaletteKey? s_lastKey;
     private static ServerRackTextureSet? s_lastSet;
     private static Bitmap? s_powderGrain;
-    private static Bitmap? s_fanBlurred;
+    private static Bitmap? s_fanBlurredStrip;
     private static Bitmap? s_fanCrisp;
     private static Bitmap? s_screwDome;
     private static Bitmap? s_softShadowTop;
@@ -538,7 +567,7 @@ internal static class ServerRackTextures
             p.MetalHi, p.Metal, p.MetalLo,
             p.Top, p.Bottom, p.EnvHi, p.EnvLo,
             p.ScrewHi, p.Screw, p.ScrewLo, p.Slot,
-            p.Bezel, p.BevelHi, ledOk, ledWarn, ledAct);
+            p.Bezel, p.BevelHi, p.Ink, p.InkSoft, ledOk, ledWarn, ledAct);
 
         lock (s_gate)
         {
@@ -548,16 +577,16 @@ internal static class ServerRackTextures
             }
 
             s_powderGrain ??= BuildPowderGrain(96, 96);
-            if (s_fanCrisp is null || s_fanBlurred is null)
+            if (s_fanCrisp is null || s_fanBlurredStrip is null)
             {
-                s_fanCrisp = BuildFanRotor(64, blur: false);
-                s_fanBlurred = BuildFanRotor(64, blur: true);
+                s_fanCrisp = BuildFanRotor(ServerRackTextureSet.FanStripFrameSize, blur: false, angleOffsetDeg: 0.0);
+                s_fanBlurredStrip = BuildFanRotorStrip(ServerRackTextureSet.FanStripFrameSize, ServerRackTextureSet.FanStripFrames);
             }
             s_screwDome ??= BuildScrewDomeOverlay(40);
             s_softShadowTop ??= BuildSoftShadowTop(96, 32);
 
             var brushed = BuildBrushedMetal(256, 64, p);
-            var screw = BuildScrewHead(40, p);
+            var screwStrip = BuildScrewHeadStrip(ServerRackTextureSet.ScrewStripFrameSize, ServerRackTextureSet.ScrewStripFrames, p);
             var hexMesh = BuildHexGrilleMesh(96, 52, p);
             var ledGlowOk = BuildLedGlowSprite(48, ledOk);
             var ledGlowWarn = BuildLedGlowSprite(48, ledWarn);
@@ -568,16 +597,19 @@ internal static class ServerRackTextures
             {
                 BrushedMetal = brushed,
                 PowderGrain = s_powderGrain,
-                ScrewHead = screw,
+                ScrewHeadStrip = screwStrip,
                 ScrewDomeOverlay = s_screwDome,
                 HexGrilleMask = hexMesh,
-                FanRotorBlurred = s_fanBlurred,
+                FanRotorBlurredStrip = s_fanBlurredStrip,
                 FanRotorCrisp = s_fanCrisp,
                 LedSocket = BuildLedSocket(16, p.BevelHi),
                 LedGlowOk = ledGlowOk,
                 LedGlowWarn = ledGlowWarn,
                 LedGlowAct = ledGlowAct,
-                PowerButtonCap = BuildPowerButtonCap(40, p),
+                PowerButtonCap1U = BuildPowerButtonCap(40, p, pw: 16.0, iconSize: 9.0, iconColor: p.InkSoft),
+                PowerButtonCap1UHover = BuildPowerButtonCap(40, p, pw: 16.0, iconSize: 9.0, iconColor: p.Ink),
+                PowerButtonCap2U = BuildPowerButtonCap(40, p, pw: 20.0, iconSize: 11.0, iconColor: p.InkSoft),
+                PowerButtonCap2UHover = BuildPowerButtonCap(40, p, pw: 20.0, iconSize: 11.0, iconColor: p.Ink),
                 PowerRingGlow = powerRingGlow,
                 SoftShadowTop = s_softShadowTop,
             };
@@ -839,75 +871,93 @@ internal static class ServerRackTextures
         return CreateBitmap(width, height, pixels);
     }
 
-    private static Bitmap BuildScrewHead(int size, ServerRackPalette p)
+    private static Bitmap BuildScrewHeadStrip(int frameSize, int frames, ServerRackPalette p)
     {
-        var pixels = new byte[size * size * 4];
-        var half = (size - 1) * 0.5;
-        var radius = size * 0.5;
+        var stripW = frameSize * frames;
+        var pixels = new byte[stripW * frameSize * 4];
+        var half = (frameSize - 1) * 0.5;
+        var radius = frameSize * 0.5;
+        var stepDeg = ServerRackTextureSet.ScrewPeriodDeg / frames;
 
-        for (var y = 0; y < size; y++)
+        for (var f = 0; f < frames; f++)
         {
-            for (var x = 0; x < size; x++)
+            var angleRad = f * stepDeg * Math.PI / 180.0;
+            var cos = Math.Cos(angleRad);
+            var sin = Math.Sin(angleRad);
+            var fx0 = f * frameSize;
+
+            for (var y = 0; y < frameSize; y++)
             {
-                var dx = (x - half) / radius;
-                var dy = (y - half) / radius;
-                var r = Math.Sqrt(dx * dx + dy * dy);
-                var edgeAlpha = ServerRackMath.Clamp((1.0 - r) * radius);
-                var idx = (y * size + x) * 4;
-                if (edgeAlpha <= 0.004)
+                for (var x = 0; x < frameSize; x++)
                 {
-                    continue;
-                }
-
-                var angleDeg = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 360.0) % 18.0;
-                var rimColor = angleDeg < 9.0 ? p.ScrewLo : p.ScrewHi;
-                double cr = rimColor.R;
-                double cg = rimColor.G;
-                double cb = rimColor.B;
-
-                if (r < 0.66)
-                {
-                    double capR, capG, capB, capA;
-                    if (r <= 0.58)
+                    var ox = (x - half) / radius;
+                    var oy = (y - half) / radius;
+                    var r = Math.Sqrt(ox * ox + oy * oy);
+                    var edgeAlpha = ServerRackMath.Clamp((1.0 - r) * radius);
+                    if (edgeAlpha <= 0.004)
                     {
-                        capR = p.Screw.R; capG = p.Screw.G; capB = p.Screw.B;
-                        capA = 1.0;
+                        continue;
                     }
-                    else if (r <= 0.63)
-                    {
-                        var t = (r - 0.58) / 0.05;
-                        capR = Lerp(p.Screw.R, p.ScrewLo.R, t);
-                        capG = Lerp(p.Screw.G, p.ScrewLo.G, t);
-                        capB = Lerp(p.Screw.B, p.ScrewLo.B, t);
-                        capA = 1.0;
-                    }
-                    else
-                    {
-                        capR = p.ScrewLo.R; capG = p.ScrewLo.G; capB = p.ScrewLo.B;
-                        capA = 1.0 - (r - 0.63) / 0.03;
-                    }
-                    cr = Over(cr, capR, capA);
-                    cg = Over(cg, capG, capA);
-                    cb = Over(cb, capB, capA);
-                }
 
-                var inH = Math.Abs(dx) <= 0.56 && Math.Abs(dy) <= 0.15;
-                var inV = Math.Abs(dx) <= 0.15 && Math.Abs(dy) <= 0.56;
-                if (inH || inV)
-                {
-                    double sa = p.Slot.A;
-                    cr = Over(cr, p.Slot.R, sa);
-                    cg = Over(cg, p.Slot.G, sa);
-                    cb = Over(cb, p.Slot.B, sa);
-                }
+                    // Rotate sample point by -angleRad (equivalent to clockwise sprite rotation by +angleRad)
+                    var dx = ox * cos + oy * sin;
+                    var dy = -ox * sin + oy * cos;
 
-                pixels[idx + 0] = ToByte(cr * edgeAlpha);
-                pixels[idx + 1] = ToByte(cg * edgeAlpha);
-                pixels[idx + 2] = ToByte(cb * edgeAlpha);
-                pixels[idx + 3] = ToByte(edgeAlpha);
+                    var angleDeg = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 360.0) % 18.0;
+                    var rimColor = angleDeg < 9.0 ? p.ScrewLo : p.ScrewHi;
+                    double cr = rimColor.R;
+                    double cg = rimColor.G;
+                    double cb = rimColor.B;
+
+                    if (r < 0.66)
+                    {
+                        double capR, capG, capB, capA;
+                        if (r <= 0.58)
+                        {
+                            capR = p.Screw.R; capG = p.Screw.G; capB = p.Screw.B;
+                            capA = 1.0;
+                        }
+                        else if (r <= 0.63)
+                        {
+                            var t = (r - 0.58) / 0.05;
+                            capR = Lerp(p.Screw.R, p.ScrewLo.R, t);
+                            capG = Lerp(p.Screw.G, p.ScrewLo.G, t);
+                            capB = Lerp(p.Screw.B, p.ScrewLo.B, t);
+                            capA = 1.0;
+                        }
+                        else
+                        {
+                            capR = p.ScrewLo.R; capG = p.ScrewLo.G; capB = p.ScrewLo.B;
+                            capA = 1.0 - (r - 0.63) / 0.03;
+                        }
+                        cr = Over(cr, capR, capA);
+                        cg = Over(cg, capG, capA);
+                        cb = Over(cb, capB, capA);
+                    }
+
+                    // Anti-aliased Phillips cross recess in rotated local space
+                    var ax = Math.Abs(dx);
+                    var ay = Math.Abs(dy);
+                    var dH = Math.Max(ax - 0.56, ay - 0.15);
+                    var dV = Math.Max(ax - 0.15, ay - 0.56);
+                    var slotCov = ServerRackMath.Clamp(-Math.Min(dH, dV) * radius + 0.5);
+                    if (slotCov > 0.004)
+                    {
+                        double sa = p.Slot.A * slotCov;
+                        cr = Over(cr, p.Slot.R, sa);
+                        cg = Over(cg, p.Slot.G, sa);
+                        cb = Over(cb, p.Slot.B, sa);
+                    }
+
+                    var idx = (y * stripW + fx0 + x) * 4;
+                    pixels[idx + 0] = ToByte(cr * edgeAlpha);
+                    pixels[idx + 1] = ToByte(cg * edgeAlpha);
+                    pixels[idx + 2] = ToByte(cb * edgeAlpha);
+                    pixels[idx + 3] = ToByte(edgeAlpha);
+                }
             }
         }
-        return CreateBitmap(size, size, pixels);
+        return CreateBitmap(stripW, frameSize, pixels);
     }
 
     private static Bitmap BuildScrewDomeOverlay(int size)
@@ -1063,12 +1113,19 @@ internal static class ServerRackTextures
         return CreateBitmap(size, size, pixels);
     }
 
-    private static Bitmap BuildPowerButtonCap(int size, ServerRackPalette p)
+    private static Bitmap BuildPowerButtonCap(int size, ServerRackPalette p, double pw, double iconSize, Color iconColor)
     {
         var pixels = new byte[size * size * 4];
         var half = (size - 1) * 0.5;
         var capR = half * 0.80;
         var bezelOuter = capR + half * 0.14;
+
+        // Precompute Lucide "power" SDF parameters in 24x24 viewBox space mapped onto the cap
+        var iconPxDiameter = capR * 2.0 * (iconSize / pw);
+        var pxPerVb = iconPxDiameter / 24.0;
+        var halfStrokeVb = 0.5 * (2.25 / (iconSize / 24.0));
+        var gapStartRad = Math.Atan2(6.6 - 12.0, 18.4 - 12.0);
+        var gapEndRad = Math.Atan2(6.64 - 12.0, 5.63 - 12.0);
 
         for (var y = 0; y < size; y++)
         {
@@ -1107,6 +1164,34 @@ internal static class ServerRackTextures
                         cg = Lerp(cg, p.Bezel.G, bz);
                         cb = Lerp(cb, p.Bezel.B, bz);
                     }
+
+                    // Bake Lucide "power" glyph onto the cap (eliminates 8 per-frame StrokePath calls)
+                    var vx = 12.0 + dx / pxPerVb;
+                    var vy = 12.0 + dy / pxPerVb;
+                    var segY = Math.Clamp(vy, 2.0, 12.0);
+                    var dSeg = Math.Sqrt((vx - 12.0) * (vx - 12.0) + (vy - segY) * (vy - segY));
+                    var ang = Math.Atan2(vy - 12.0, vx - 12.0);
+                    double dArc;
+                    if (ang > gapEndRad && ang < gapStartRad)
+                    {
+                        var d1 = Math.Sqrt((vx - 18.4) * (vx - 18.4) + (vy - 6.6) * (vy - 6.6));
+                        var d2 = Math.Sqrt((vx - 5.63) * (vx - 5.63) + (vy - 6.64) * (vy - 6.64));
+                        dArc = Math.Min(d1, d2);
+                    }
+                    else
+                    {
+                        var vr = Math.Sqrt((vx - 12.0) * (vx - 12.0) + (vy - 12.0) * (vy - 12.0));
+                        dArc = Math.Abs(vr - 9.0);
+                    }
+                    var iconCov = ServerRackMath.Clamp((halfStrokeVb - Math.Min(dSeg, dArc)) * pxPerVb + 0.5);
+                    if (iconCov > 0.004)
+                    {
+                        var ia = iconCov * iconColor.A;
+                        cr = Over(cr, iconColor.R, ia);
+                        cg = Over(cg, iconColor.G, ia);
+                        cb = Over(cb, iconColor.B, ia);
+                    }
+
                     pixels[idx + 0] = ToByte(cr * alpha);
                     pixels[idx + 1] = ToByte(cg * alpha);
                     pixels[idx + 2] = ToByte(cb * alpha);
@@ -1195,7 +1280,28 @@ internal static class ServerRackTextures
         return CreateBitmap(width, height, pixels);
     }
 
-    private static Bitmap BuildFanRotor(int size, bool blur)
+    private static Bitmap BuildFanRotorStrip(int frameSize, int frames)
+    {
+        var stripW = frameSize * frames;
+        var stripPixels = new byte[stripW * frameSize * 4];
+        var stepDeg = ServerRackTextureSet.FanPeriodDeg / frames;
+        for (var f = 0; f < frames; f++)
+        {
+            var framePixels = BuildFanRotorPixels(frameSize, blur: true, angleOffsetDeg: f * stepDeg);
+            var dstX = f * frameSize * 4;
+            var rowBytes = frameSize * 4;
+            for (var y = 0; y < frameSize; y++)
+            {
+                Buffer.BlockCopy(framePixels, y * rowBytes, stripPixels, y * stripW * 4 + dstX, rowBytes);
+            }
+        }
+        return CreateBitmap(stripW, frameSize, stripPixels);
+    }
+
+    private static Bitmap BuildFanRotor(int size, bool blur, double angleOffsetDeg)
+        => CreateBitmap(size, size, BuildFanRotorPixels(size, blur, angleOffsetDeg));
+
+    private static byte[] BuildFanRotorPixels(int size, bool blur, double angleOffsetDeg)
     {
         var c40 = Oklch.ToColor(0.40, 0, 0);
         var c27 = Oklch.ToColor(0.27, 0, 0);
@@ -1232,7 +1338,7 @@ internal static class ServerRackTextures
                 }
                 else
                 {
-                    var deg = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 360.0) % 72.0;
+                    var deg = ((Math.Atan2(dy, dx) * 180.0 / Math.PI - angleOffsetDeg) % 72.0 + 72.0) % 72.0;
                     if (deg < 20.0)
                     {
                         var t = deg / 20.0;
@@ -1265,7 +1371,135 @@ internal static class ServerRackTextures
         {
             pixels = BoxBlur3x3(pixels, size, size);
         }
-        return CreateBitmap(size, size, pixels);
+        return pixels;
+    }
+
+    /// <summary>
+    /// Renders an exact 2x-supersampled Catmull-Rom sparkline (anti-aliased 1.75px stroke + 32%..0% vertical area fill)
+    /// into a reusable <see cref="Bitmap"/> so scrolling and reveal animations execute as a single GPU textured quad
+    /// with zero per-frame CPU path rasterization or ClipPath masks.
+    /// </summary>
+    public static Bitmap RenderSparklineBitmap(
+        Bitmap? existing,
+        float[] samples,
+        double maxVal,
+        float trackW,
+        float sparkH,
+        Color color)
+    {
+        const int scale = 2;
+        int texW = Math.Max(4, (int)MathF.Ceiling(trackW * scale));
+        int texH = Math.Max(4, (int)MathF.Ceiling(sparkH * scale));
+
+        Bitmap bmp;
+        if (existing is not null && !existing.IsDisposed && existing.Width == texW && existing.Height == texH)
+        {
+            bmp = existing;
+        }
+        else
+        {
+            existing?.Dispose();
+            bmp = new Bitmap(new PixelSize(texW, texH), PixelFormat.Rgba8888);
+        }
+
+        // Precompute exact Catmull-Rom y(x) and inverse normal 1/sqrt(1 + (dy/dx)^2) for each pixel column
+        double sy = sparkH / 40.0;
+        double dxSeg = trackW / 35.0;
+        double invDxSeg = dxSeg > 1e-6 ? 1.0 / dxSeg : 0.0;
+        double invMaxVal = maxVal > 1e-9 ? 1.0 / maxVal : 1.0;
+
+        Span<float> sampleY = stackalloc float[36];
+        for (int s = 0; s < 36; s++)
+        {
+            double norm = ServerRackMath.Clamp(samples[s] * invMaxVal);
+            sampleY[s] = (float)((37.0 - 33.0 * norm) * sy);
+        }
+
+        Span<float> colY = texW <= 1024 ? stackalloc float[texW] : new float[texW];
+        Span<float> colInvNorm = texW <= 1024 ? stackalloc float[texW] : new float[texW];
+
+        for (int px = 0; px < texW; px++)
+        {
+            double lx = (px + 0.5) / scale;
+            double segPos = lx * invDxSeg;
+            int i = (int)segPos;
+            if (i < 0) i = 0;
+            else if (i > 34) i = 34;
+            double t = Math.Clamp(segPos - i, 0.0, 1.0);
+
+            double ym1 = sampleY[i > 0 ? i - 1 : 0];
+            double y0 = sampleY[i];
+            double y1 = sampleY[i + 1];
+            double y2 = sampleY[i + 2 <= 35 ? i + 2 : 35];
+
+            double c1 = y0 + (y1 - ym1) / 6.0;
+            double c2 = y1 - (y2 - y0) / 6.0;
+            double u = 1.0 - t;
+            double u2 = u * u;
+            double t2 = t * t;
+
+            double y = u2 * u * y0 + 3.0 * u2 * t * c1 + 3.0 * u * t2 * c2 + t2 * t * y1;
+            double dyDt = 3.0 * u2 * (c1 - y0) + 6.0 * u * t * (c2 - c1) + 3.0 * t2 * (y1 - c2);
+            double slope = dyDt * invDxSeg;
+            colY[px] = (float)y;
+            colInvNorm[px] = (float)(1.0 / Math.Sqrt(1.0 + slope * slope));
+        }
+
+        float cr = color.R;
+        float cg = color.G;
+        float cb = color.B;
+        float ca = color.A;
+        const float halfStroke = 0.875f; // 1.75px logical stroke width
+        float invH = 1f / MathF.Max(1f, sparkH);
+
+        for (int py = 0; py < texH; py++)
+        {
+            var row = bmp.GetRow(py);
+            float ly = (py + 0.5f) / scale;
+            float gradAlpha = 0.32f * Math.Clamp(1f - ly * invH, 0f, 1f);
+
+            for (int px = 0; px < texW; px++)
+            {
+                float dySigned = ly - colY[px];
+                float invNorm = colInvNorm[px];
+                float perpDist = MathF.Abs(dySigned) * invNorm;
+
+                // Early-out transparent pixels well above the curve
+                if (dySigned < -halfStroke - 1.0f && perpDist > halfStroke + 1.0f)
+                {
+                    int z = px * 4;
+                    row[z] = 0;
+                    row[z + 1] = 0;
+                    row[z + 2] = 0;
+                    row[z + 3] = 0;
+                    continue;
+                }
+
+                float belowCov = Math.Clamp(0.5f + dySigned * invNorm * scale, 0f, 1f);
+                float areaA = belowCov * gradAlpha;
+                float lineA = Math.Clamp((halfStroke - perpDist) * scale + 0.5f, 0f, 1f);
+                float outA = (lineA + areaA * (1f - lineA)) * ca;
+
+                int idx = px * 4;
+                if (outA <= 0.002f)
+                {
+                    row[idx] = 0;
+                    row[idx + 1] = 0;
+                    row[idx + 2] = 0;
+                    row[idx + 3] = 0;
+                }
+                else
+                {
+                    row[idx] = (byte)Math.Clamp((int)(cr * outA * 255f + 0.5f), 0, 255);
+                    row[idx + 1] = (byte)Math.Clamp((int)(cg * outA * 255f + 0.5f), 0, 255);
+                    row[idx + 2] = (byte)Math.Clamp((int)(cb * outA * 255f + 0.5f), 0, 255);
+                    row[idx + 3] = (byte)Math.Clamp((int)(outA * 255f + 0.5f), 0, 255);
+                }
+            }
+        }
+
+        bmp.Invalidate();
+        return bmp;
     }
 
     private static byte[] BoxBlur3x3(byte[] src, int width, int height)

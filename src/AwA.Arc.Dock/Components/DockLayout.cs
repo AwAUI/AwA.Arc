@@ -17,17 +17,21 @@ namespace AwA.Arc.Dock;
 public sealed partial class DockLayout : Component
 {
     private readonly State<int> _workspaceRevision = new(0);
-    private readonly State<int> _dragRevision = new(0);
+    private readonly State<bool> _dragOverlayActive = new(false);
+    private readonly State<int> _dragZoneRevision = new(0);
     private readonly State<bool> _switcherOpen = new(false);
     private readonly State<int> _switcherIndex = new(0);
 
     private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _ghostRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupRefs = new(StringComparer.Ordinal);
     private readonly DockDragSession _dragSession = new();
 
     private DockWorkspace? _subscribedWorkspace;
     private DockWorkspace? _defaultWorkspace;
     private Element? _dragCaptureElement;
+    private Rect _cachedWsRect;
+    private List<(DockGroup Group, Rect Bounds)>? _cachedGroupBounds;
 
     /// <summary>Dock workspace model rendered and mutated by this layout.</summary>
     public DockWorkspace? Workspace { get; set; }
@@ -104,7 +108,7 @@ public sealed partial class DockLayout : Component
         EnsureWorkspaceSubscription(workspace);
 
         int wsRev = _workspaceRevision.Value + workspace.Version;
-        int dragRev = _dragRevision.Value;
+        bool dragOverlayActive = _dragOverlayActive.Value;
         bool switcherOpen = _switcherOpen.Value;
         int switcherIndex = _switcherIndex.Value;
 
@@ -162,13 +166,14 @@ public sealed partial class DockLayout : Component
         }
 
         // 4. Drag indicator overlay (compass + edge targets + translucent drop preview)
-        if (ShowDockIndicators && _dragSession.IsActive && _dragSession.HasPassedThreshold)
+        if (ShowDockIndicators && dragOverlayActive && _dragSession.IsActive && _dragSession.HasPassedThreshold)
         {
             stageChildren.Add(new DockIndicatorLayer
             {
                 Key = "dock-indicators",
                 Session = _dragSession,
-                Revision = dragRev,
+                ZoneRevision = _dragZoneRevision,
+                GhostRef = _ghostRef,
                 OnZoneHover = zone => HandleIndicatorZoneHover(zone),
                 OnZoneSelect = zone => HandleIndicatorZoneSelect(zone, workspace),
             });
@@ -279,7 +284,7 @@ public sealed partial class DockLayout : Component
         };
         root.Attributes["data-locked"] = IsLocked ? "true" : "false";
         root.Attributes["data-maximized"] = workspace.IsMaximized ? "true" : "false";
-        root.Attributes["data-dragging"] = (_dragSession.IsActive && _dragSession.HasPassedThreshold) ? "true" : "false";
+        root.Attributes["data-dragging"] = dragOverlayActive ? "true" : "false";
 
         return ArcDockParts.Style(
             root,
@@ -387,9 +392,10 @@ public sealed partial class DockLayout : Component
             return;
         }
         var localPos = ToStageLocal(e.Position);
+        _cachedWsRect = Rect.Empty;
+        _cachedGroupBounds = null;
         _dragSession.StartPaneDrag(pane, sourceGroup, localPos, sourceGroup.Float, e.PointerId);
         CaptureDragPointer(e);
-        _dragRevision.Value = _dragRevision.Peek() + 1;
     }
 
     private void BeginGroupDrag(DockGroup sourceGroup, PointerEvent e)
@@ -399,9 +405,10 @@ public sealed partial class DockLayout : Component
             return;
         }
         var localPos = ToStageLocal(e.Position);
+        _cachedWsRect = Rect.Empty;
+        _cachedGroupBounds = null;
         _dragSession.StartGroupDrag(sourceGroup, localPos, sourceGroup.Float, e.PointerId);
         CaptureDragPointer(e);
-        _dragRevision.Value = _dragRevision.Peek() + 1;
     }
 
     private void HandleDragPointerMove(PointerEvent e, DockWorkspace workspace)
@@ -410,11 +417,48 @@ public sealed partial class DockLayout : Component
         {
             return;
         }
-        var wsRect = GetStageLocalBounds();
-        var groupBounds = CollectGroupBounds(workspace);
+
+        if (_cachedGroupBounds is null)
+        {
+            _cachedWsRect = GetStageLocalBounds();
+            _cachedGroupBounds = CollectGroupBounds(workspace);
+        }
+
+        bool wasPassed = _dragSession.HasPassedThreshold;
+        var prevGroup = _dragSession.HoveredGroup;
+        var prevZone = _dragSession.ComputedDropZone;
+        var prevPreview = _dragSession.PreviewRect;
+
         var localPos = ToStageLocal(e.Position);
-        _dragSession.UpdatePointer(localPos, wsRect, groupBounds);
-        _dragRevision.Value = _dragRevision.Peek() + 1;
+        _dragSession.UpdatePointer(localPos, _cachedWsRect, _cachedGroupBounds);
+
+        if (!_dragSession.HasPassedThreshold)
+        {
+            return;
+        }
+
+        if (!wasPassed)
+        {
+            _dragOverlayActive.Value = true;
+            _dragZoneRevision.Value = _dragZoneRevision.Peek() + 1;
+            return;
+        }
+
+        // Fast path: move the drag ghost pill imperatively on the GPU compositor with zero VDOM rebuild or layout.
+        if (_ghostRef.Current is { IsAttached: true } ghost)
+        {
+            ghost.SetStyleOverride(
+                "transform",
+                FormattableString.Invariant($"translate({localPos.X + 12f:0.#}px, {localPos.Y + 12f:0.#}px)"));
+        }
+
+        // Only rebuild DockIndicatorLayer (never DockLayout!) when the drop zone, hovered group, or preview rect changes.
+        if (!ReferenceEquals(prevGroup, _dragSession.HoveredGroup)
+            || prevZone != _dragSession.ComputedDropZone
+            || prevPreview != _dragSession.PreviewRect)
+        {
+            _dragZoneRevision.Value = _dragZoneRevision.Peek() + 1;
+        }
     }
 
     private void HandleDragPointerUp(PointerEvent e, DockWorkspace workspace)
@@ -424,8 +468,13 @@ public sealed partial class DockLayout : Component
             return;
         }
         ReleaseDragCapture();
+        _cachedWsRect = Rect.Empty;
+        _cachedGroupBounds = null;
         _dragSession.Commit(workspace);
-        _dragRevision.Value = _dragRevision.Peek() + 1;
+        if (_dragOverlayActive.Peek())
+        {
+            _dragOverlayActive.Value = false;
+        }
     }
 
     private void HandleIndicatorZoneHover(DockDropZone zone)
@@ -434,12 +483,17 @@ public sealed partial class DockLayout : Component
         {
             return;
         }
+        var prevZone = _dragSession.ComputedDropZone;
+        var prevPreview = _dragSession.PreviewRect;
         _dragSession.SetExplicitDropZone(
             _dragSession.HoveredGroup,
             _dragSession.HoveredGroupRect,
             zone,
-            GetStageLocalBounds());
-        _dragRevision.Value = _dragRevision.Peek() + 1;
+            _cachedWsRect.IsEmpty ? GetStageLocalBounds() : _cachedWsRect);
+        if (prevZone != _dragSession.ComputedDropZone || prevPreview != _dragSession.PreviewRect)
+        {
+            _dragZoneRevision.Value = _dragZoneRevision.Peek() + 1;
+        }
     }
 
     private void HandleIndicatorZoneSelect(DockDropZone zone, DockWorkspace workspace)
@@ -452,10 +506,15 @@ public sealed partial class DockLayout : Component
             _dragSession.HoveredGroup,
             _dragSession.HoveredGroupRect,
             zone,
-            GetStageLocalBounds());
+            _cachedWsRect.IsEmpty ? GetStageLocalBounds() : _cachedWsRect);
         ReleaseDragCapture();
+        _cachedWsRect = Rect.Empty;
+        _cachedGroupBounds = null;
         _dragSession.Commit(workspace);
-        _dragRevision.Value = _dragRevision.Peek() + 1;
+        if (_dragOverlayActive.Peek())
+        {
+            _dragOverlayActive.Value = false;
+        }
     }
 
     private void CancelActiveDrag()
@@ -465,8 +524,13 @@ public sealed partial class DockLayout : Component
             return;
         }
         ReleaseDragCapture();
+        _cachedWsRect = Rect.Empty;
+        _cachedGroupBounds = null;
         _dragSession.Cancel();
-        _dragRevision.Value = _dragRevision.Peek() + 1;
+        if (_dragOverlayActive.Peek())
+        {
+            _dragOverlayActive.Value = false;
+        }
     }
 
     private void CaptureDragPointer(PointerEvent e)

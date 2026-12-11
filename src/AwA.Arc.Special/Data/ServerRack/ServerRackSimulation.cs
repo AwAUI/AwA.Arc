@@ -355,11 +355,22 @@ internal sealed class ServerRackUnitState
     public double Phase;
     public bool SparkDirty = true;
 
-    // Cached sparkline paths (rebuilt only when open and SparkDirty or width/height changed)
-    public readonly VectorPath?[] SparkLines = new VectorPath?[3];
-    public readonly VectorPath?[] SparkAreas = new VectorPath?[3];
+    // Cached 2x-supersampled sparkline bitmaps (updated lazily only when open and SparkDirty or size/color changed — ~2 Hz)
+    public readonly Bitmap?[] SparkBitmaps = new Bitmap?[3];
     public readonly double[] LastSparkWidths = new double[3];
     public double LastSparkHeight;
+    public Color LastSparkColor;
+
+    public void DisposeSparkBitmaps()
+    {
+        for (int i = 0; i < SparkBitmaps.Length; i++)
+        {
+            SparkBitmaps[i]?.Dispose();
+            SparkBitmaps[i] = null;
+        }
+        LastSparkHeight = 0;
+        LastSparkColor = default;
+    }
 
     // Hot-path string caches
     public int LastUptimeBucket = int.MinValue;

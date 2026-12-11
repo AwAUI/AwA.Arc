@@ -26,6 +26,18 @@ internal static partial class BrowserInterop
     [JSImport("pushRoutePath", ModuleName)]
     public static partial void PushRoutePath(string path);
 
+    [JSImport("scheduleClockRaf", ModuleName)]
+    public static partial void ScheduleClockRaf();
+
+    [JSImport("cancelClockRaf", ModuleName)]
+    public static partial void CancelClockRaf();
+
+    [JSImport("scheduleClockTimer", ModuleName)]
+    public static partial void ScheduleClockTimer(int id, int delayMs);
+
+    [JSImport("cancelClockTimer", ModuleName)]
+    public static partial void CancelClockTimer(int id);
+
     [JSImport("attachCanvas", ModuleName)]
     public static partial double[]? AttachCanvas(int handle, string canvasId, bool transparent, int flags);
 

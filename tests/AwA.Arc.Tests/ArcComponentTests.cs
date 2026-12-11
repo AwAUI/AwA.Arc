@@ -1659,9 +1659,10 @@ public sealed class ArcComponentTests
 
         Assert.Contains("\"motion\"", host.FindBySlot("arc-json-viewer")!.TextContent, StringComparison.Ordinal);
 
-        // Collapse "meta" object
+        // Collapse "meta" object and wait for smooth accordion height collapse to settle
         var metaToggle = host.FindAll(e => e.Tag == "button" && e.TextContent.Contains("\"meta\"", StringComparison.Ordinal)).Single();
         host.Click(metaToggle);
+        host.AdvanceClock(650);
 
         Assert.DoesNotContain("\"version\"", host.FindBySlot("arc-json-viewer")!.TextContent, StringComparison.Ordinal);
     }

@@ -31,22 +31,15 @@ internal sealed partial class ServerRackStageEngine
         var rackHeight = (float)(RackTopPad + _wellHeight + PlinthMarginTop + PlinthHeight);
         var rackRect = new Rect((float)_rackLeft, rackTop, (float)_rackWidth, rackHeight);
 
-        EnsureLayoutGeometries(rackRect);
-
         var camY = _cam + _bump;
-        var hasRackTransform = Math.Abs(_sway) > 1e-4 || Math.Abs(camY) > 1e-3;
+        // Translate horizontally for tiny hard-stop recoil sway (<= ~0.2 deg) so the rack CTM stays strictly
+        // positive-scale+translate and never forces 500+ GPU quads to fall back to CPU path rasterization.
+        var swayDx = Math.Abs(_sway) > 1e-4 ? (float)(Math.Sin(_sway * Math.PI / 180.0) * rackHeight * 0.6) : 0f;
+        var hasRackTransform = MathF.Abs(swayDx) > 1e-3f || Math.Abs(camY) > 1e-3;
         if (hasRackTransform)
         {
             dc.Save();
-            if (Math.Abs(camY) > 1e-3)
-            {
-                dc.Translate(0f, (float)camY);
-            }
-            if (Math.Abs(_sway) > 1e-4)
-            {
-                var pivot = new Vector2(rackRect.X + rackRect.Width * 0.5f, rackRect.Bottom);
-                dc.Transform(Matrix3x2.CreateRotation((float)(_sway * Math.PI / 180.0), pivot));
-            }
+            dc.Translate(swayDx, (float)camY);
         }
 
         // Static chassis layer (cached DPI-independent DisplayList: floor shadow + frame + powder grain + plinth + well + cage-nut holes)
@@ -105,46 +98,6 @@ internal sealed partial class ServerRackStageEngine
         // Top 14px & bottom 10px edge fade overlays (replaces expensive full-stage OpacityMask SaveLayer!)
         ServerRackRenderCache.FillUnitGradient(dc, new Rect(0f, 0f, bounds.Width, 14f), cache.StageFadeTopGrad);
         ServerRackRenderCache.FillUnitGradient(dc, new Rect(0f, MathF.Max(0f, bounds.Height - 10f), bounds.Width, 10f), cache.StageFadeBottomGrad);
-    }
-
-    private void EnsureLayoutGeometries(Rect rackRect)
-    {
-        if (!_layoutGeometriesDirty)
-        {
-            return;
-        }
-        _layoutGeometriesDirty = false;
-
-        // Top chassis vent dots (single batched VectorPath)
-        _geoBuilder.Clear();
-        var ventLeft = rackRect.X + rackRect.Width * 0.24f;
-        var ventRight = rackRect.X + rackRect.Width * 0.76f;
-        var ventCy = rackRect.Y + 6f;
-        for (var dx = ventLeft + 1.5f; dx <= ventRight - 1.5f; dx += 6f)
-        {
-            _geoBuilder.AddRect(new Rect(dx - 1.1f, ventCy - 1.1f, 2.2f, 2.2f));
-        }
-        _topVentDotsPath = _geoBuilder.ToPath();
-
-        // Standard EIA 1/3-U cage-nut mounting holes along left & right frame posts (2 batched VectorPaths)
-        _geoBuilder.Clear();
-        _geoBuilder2.Clear();
-        var step = _uHeight / 3.0;
-        var leftX = (float)(_wellLeft - _frameWidth * 0.5 - 2.0);
-        var rightX = (float)(_wellLeft + _wellWidth + _frameWidth * 0.5 - 2.0);
-        for (var y = 0.0; y + step <= _wellHeight + 0.5; y += step)
-        {
-            var holeY = (float)(_wellTop + y + (step - 3.5));
-            _geoBuilder.AddRect(new Rect(leftX, holeY, 4f, 3f));
-            _geoBuilder.AddRect(new Rect(rightX, holeY, 4f, 3f));
-            _geoBuilder2.AddRect(new Rect(leftX, holeY + 3f, 4f, 0.5f));
-            _geoBuilder2.AddRect(new Rect(rightX, holeY + 3f, 4f, 0.5f));
-        }
-        _mountHolesPath = _geoBuilder.ToPath();
-        _mountHoleRimsPath = _geoBuilder2.ToPath();
-
-        _lidVentDotsPath = null;
-        _lidVentDotsWidth = -1.0;
     }
 
     private int GetUnitZLayer(ServerRackUnitState st)
@@ -225,9 +178,13 @@ internal sealed partial class ServerRackStageEngine
 
         dc.StrokeRoundRect(rounded, cache.ChassisBorderColor, cache.Stroke10);
 
-        if (_topVentDotsPath is not null)
+        // Top chassis vent dots (analytic FillRect quads recorded once into _chassisDisplayList)
+        var ventLeft = rackRect.X + rackRect.Width * 0.24f;
+        var ventRight = rackRect.X + rackRect.Width * 0.76f;
+        var ventCy = rackRect.Y + 6f;
+        for (var dx = ventLeft + 1.5f; dx <= ventRight - 1.5f; dx += 6f)
         {
-            dc.FillPath(_topVentDotsPath, cache.TopVentDotColor);
+            dc.FillRect(new Rect(dx - 1.1f, ventCy - 1.1f, 2.2f, 2.2f), cache.TopVentDotColor);
         }
     }
 
@@ -259,13 +216,17 @@ internal sealed partial class ServerRackStageEngine
         ServerRackRenderCache.FillUnitGradient(dc, new Rect(wellRect.X, wellRect.Y, wellRect.Width, 6f), cache.CavityTopShadowGrad);
         dc.Restore();
 
-        if (_mountHolesPath is not null)
+        // Standard EIA 1/3-U cage-nut mounting holes along left & right frame posts (analytic FillRect quads, zero transient mask!)
+        var step = _uHeight / 3.0;
+        var leftX = (float)(_wellLeft - _frameWidth * 0.5 - 2.0);
+        var rightX = (float)(_wellLeft + _wellWidth + _frameWidth * 0.5 - 2.0);
+        for (var y = 0.0; y + step <= _wellHeight + 0.5; y += step)
         {
-            dc.FillPath(_mountHolesPath, cache.MountHoleColor);
-        }
-        if (_mountHoleRimsPath is not null)
-        {
-            dc.FillPath(_mountHoleRimsPath, cache.MountHoleRimColor);
+            var holeY = (float)(_wellTop + y + (step - 3.5));
+            dc.FillRect(new Rect(leftX, holeY, 4f, 3f), cache.MountHoleColor);
+            dc.FillRect(new Rect(rightX, holeY, 4f, 3f), cache.MountHoleColor);
+            dc.FillRect(new Rect(leftX, holeY + 3f, 4f, 0.5f), cache.MountHoleRimColor);
+            dc.FillRect(new Rect(rightX, holeY + 3f, 4f, 0.5f), cache.MountHoleRimColor);
         }
     }
 
@@ -695,10 +656,11 @@ internal sealed partial class ServerRackStageEngine
         ArcSpecialParts.DrawCircle(dc, cx, cy + 1f, r + 0.5f, cache.DropBlackColor);
 
         var angleDeg = st.ScrewBase + 67.0 * screwIndex + (screwDeltaOverride ?? st.Screw);
-        dc.Save();
-        dc.Transform(Matrix3x2.CreateRotation((float)(angleDeg * Math.PI / 180.0), new Vector2(cx, cy)));
-        dc.DrawImage(textures.ScrewHead, dst, ImageSampling.Linear, 1f);
-        dc.Restore();
+        var wrapped = ((angleDeg % ServerRackTextureSet.ScrewPeriodDeg) + ServerRackTextureSet.ScrewPeriodDeg) % ServerRackTextureSet.ScrewPeriodDeg;
+        var frame = (int)(wrapped / ServerRackTextureSet.ScrewPeriodDeg * ServerRackTextureSet.ScrewStripFrames) % ServerRackTextureSet.ScrewStripFrames;
+        const float framePx = ServerRackTextureSet.ScrewStripFrameSize;
+        var src = new Rect(frame * framePx, 0f, framePx, framePx);
+        dc.DrawImage(textures.ScrewHeadStrip, src, dst, ImageSampling.Linear, 1f);
 
         // Fixed specular dome overlay (single pre-baked sprite)
         dc.DrawImage(textures.ScrewDomeOverlay, dst, ImageSampling.Linear, 1f);
@@ -736,19 +698,10 @@ internal sealed partial class ServerRackStageEngine
         }
 
         var capHalf = r / 0.80f;
-        dc.DrawImage(textures.PowerButtonCap, new Rect(cx - capHalf, cy - capHalf, capHalf * 2f, capHalf * 2f), ImageSampling.Linear, 1f);
-
-        var is2U = st.Size == 2;
-        var iconSize = is2U ? 11f : 9f;
-        var iconScale = iconSize / 24f;
-        var iconColor = st.PowerHovered ? cache.InkColor : cache.InkSoftColor;
-        var iconStroke = is2U ? cache.PowerIcon2UStroke : cache.PowerIcon1UStroke;
-
-        dc.Save();
-        dc.Translate(cx - iconSize * 0.5f, cy - iconSize * 0.5f);
-        dc.Transform(Matrix3x2.CreateScale(iconScale, iconScale));
-        dc.StrokePath(ServerRackRenderCache.PowerGlyph, iconColor, iconStroke);
-        dc.Restore();
+        var capBmp = st.Size == 2
+            ? (st.PowerHovered ? textures.PowerButtonCap2UHover : textures.PowerButtonCap2U)
+            : (st.PowerHovered ? textures.PowerButtonCap1UHover : textures.PowerButtonCap1U);
+        dc.DrawImage(capBmp, new Rect(cx - capHalf, cy - capHalf, capHalf * 2f, capHalf * 2f), ImageSampling.Linear, 1f);
 
         if (scaled)
         {
@@ -867,21 +820,11 @@ internal sealed partial class ServerRackStageEngine
                 _ => cache.ReadoutGlowOk,
             };
 
-            dc.Save();
-            dc.ClipRoundRect(rounded);
-            if (textOpacity < 0.995f)
+            if (textOpacity >= 0.35f)
             {
-                dc.PushLayer(new LayerOptions(textOpacity));
-                ServerRackRenderCache.FillUnitGradient(dc, rect, glow);
-                ServerRackTextCache.Paint(dc, layout, tx, ty, textColor);
-                dc.PopLayer();
+                ServerRackRenderCache.FillRoundUnitGradient(dc, rounded, glow);
             }
-            else
-            {
-                ServerRackRenderCache.FillUnitGradient(dc, rect, glow);
-                ServerRackTextCache.Paint(dc, layout, tx, ty, textColor);
-            }
-            dc.Restore();
+            ServerRackTextCache.Paint(dc, layout, tx, ty, textColor, textOpacity);
         }
     }
 
@@ -923,40 +866,26 @@ internal sealed partial class ServerRackStageEngine
         }
     }
 
-    private void DrawVentSlots(DrawingContext dc, Rect rect, ServerRackRenderCache cache)
+    private static void DrawVentSlots(DrawingContext dc, Rect rect, ServerRackRenderCache cache)
     {
         if (rect.Width < 12f)
         {
             return;
         }
-        var key = ((int)MathF.Round(rect.Width), (int)MathF.Round(rect.Height));
-        if (!_ventGeoCache.TryGetValue(key, out var pair))
+        var rowH = rect.Height * 0.42f;
+        var row2Y = rect.Y + rect.Height - rowH;
+        var innerLeft = rect.X + 4f;
+        var innerRight = rect.Right - 4f;
+        for (var x = innerLeft; x + 3.2f <= innerRight; x += 6f)
         {
-            var rowH = rect.Height * 0.42f;
-            var row2Y = rect.Height - rowH;
-            var innerLeft = 4f;
-            var innerRight = rect.Width - 4f;
-            _geoBuilder.Clear();
-            _geoBuilder2.Clear();
-            for (var x = innerLeft; x + 3.2f <= innerRight; x += 6f)
-            {
-                _geoBuilder.AddRect(new Rect(x, 0f, 2.5f, rowH));
-                _geoBuilder2.AddRect(new Rect(x + 2.5f, 0f, 0.7f, rowH));
-            }
-            for (var x = innerLeft + 3f; x + 3.2f <= innerRight; x += 6f)
-            {
-                _geoBuilder.AddRect(new Rect(x, row2Y, 2.5f, rowH));
-                _geoBuilder2.AddRect(new Rect(x + 2.5f, row2Y, 0.7f, rowH));
-            }
-            pair = (_geoBuilder.ToPath(), _geoBuilder2.ToPath());
-            _ventGeoCache[key] = pair;
+            dc.FillRect(new Rect(x, rect.Y, 2.5f, rowH), cache.VentHoleColor);
+            dc.FillRect(new Rect(x + 2.5f, rect.Y, 0.7f, rowH), cache.VentEdgeColor);
         }
-
-        dc.Save();
-        dc.Translate(rect.X, rect.Y);
-        dc.FillPath(pair.Holes, cache.VentHoleColor);
-        dc.FillPath(pair.Edges, cache.VentEdgeColor);
-        dc.Restore();
+        for (var x = innerLeft + 3f; x + 3.2f <= innerRight; x += 6f)
+        {
+            dc.FillRect(new Rect(x, row2Y, 2.5f, rowH), cache.VentHoleColor);
+            dc.FillRect(new Rect(x + 2.5f, row2Y, 0.7f, rowH), cache.VentEdgeColor);
+        }
     }
 
     private static void DrawFanGrille(
@@ -976,19 +905,23 @@ internal sealed partial class ServerRackStageEngine
 
         var fanDia = rect.Height * 0.94f;
         var fanR = fanDia * 0.5f;
-        var fanBmp = reduced ? textures.FanRotorCrisp : textures.FanRotorBlurred;
         var cy = rect.Y + rect.Height * 0.5f;
         var c1 = rect.X + rect.Width * 0.25f;
         var c2 = rect.X + rect.Width * 0.75f;
-        var angleRad = (float)(st.FanAngle * Math.PI / 180.0);
 
-        for (var f = 0; f < 2; f++)
+        if (reduced)
         {
-            var fcx = f == 0 ? c1 : c2;
-            dc.Save();
-            dc.Transform(Matrix3x2.CreateRotation(angleRad, new Vector2(fcx, cy)));
-            dc.DrawImage(fanBmp, new Rect(fcx - fanR, cy - fanR, fanDia, fanDia), ImageSampling.Linear, 1f);
-            dc.Restore();
+            dc.DrawImage(textures.FanRotorCrisp, new Rect(c1 - fanR, cy - fanR, fanDia, fanDia), ImageSampling.Linear, 1f);
+            dc.DrawImage(textures.FanRotorCrisp, new Rect(c2 - fanR, cy - fanR, fanDia, fanDia), ImageSampling.Linear, 1f);
+        }
+        else
+        {
+            var wrapped = ((st.FanAngle % ServerRackTextureSet.FanPeriodDeg) + ServerRackTextureSet.FanPeriodDeg) % ServerRackTextureSet.FanPeriodDeg;
+            var frame = (int)(wrapped / ServerRackTextureSet.FanPeriodDeg * ServerRackTextureSet.FanStripFrames) % ServerRackTextureSet.FanStripFrames;
+            const float framePx = ServerRackTextureSet.FanStripFrameSize;
+            var src = new Rect(frame * framePx, 0f, framePx, framePx);
+            dc.DrawImage(textures.FanRotorBlurredStrip, src, new Rect(c1 - fanR, cy - fanR, fanDia, fanDia), ImageSampling.Linear, 1f);
+            dc.DrawImage(textures.FanRotorBlurredStrip, src, new Rect(c2 - fanR, cy - fanR, fanDia, fanDia), ImageSampling.Linear, 1f);
         }
 
         // Tile 2x honeycomb hex grille mesh at 48x26 logical tile size
@@ -1068,7 +1001,7 @@ internal sealed partial class ServerRackStageEngine
         }
     }
 
-    private void DrawStorageDriveBays(DrawingContext dc, Rect rect, ServerRackRenderCache cache)
+    private static void DrawStorageDriveBays(DrawingContext dc, Rect rect, ServerRackRenderCache cache)
     {
         const int cols = 6;
         const int rows = 2;
@@ -1078,28 +1011,6 @@ internal sealed partial class ServerRackStageEngine
         if (cellW <= 6f || cellH <= 6f)
         {
             return;
-        }
-
-        var ventKey = ((int)MathF.Round(rect.Width), (int)MathF.Round(rect.Height));
-        if (!_driveVentGeoCache.TryGetValue(ventKey, out var driveVents))
-        {
-            _geoBuilder.Clear();
-            for (var i = 0; i < ServerRackMath.StorageDriveCount; i++)
-            {
-                var r = i / cols;
-                var c = i % cols;
-                var dx = c * (cellW + gap);
-                var dy = r * (cellH + gap);
-                var vx0 = dx + cellW * 0.16f;
-                var vx1 = dx + cellW * 0.66f;
-                var vy = dy + cellH * 0.5f - 1.5f;
-                for (var vx = vx0; vx + 1f <= vx1; vx += 3f)
-                {
-                    _geoBuilder.AddRect(new Rect(vx, vy, 1f, 3f));
-                }
-            }
-            driveVents = _geoBuilder.ToPath();
-            _driveVentGeoCache[ventKey] = driveVents;
         }
 
         for (var i = 0; i < ServerRackMath.StorageDriveCount; i++)
@@ -1115,15 +1026,18 @@ internal sealed partial class ServerRackStageEngine
             dc.StrokeRoundRect(bayRR, cache.DriveBorderColor, cache.Stroke075);
             dc.FillRect(new Rect(dx + 1f, dy + 0.75f, MathF.Max(0f, cellW - 2f), 0.75f), cache.DriveTopHiliteColor);
 
+            var vx0 = dx + cellW * 0.16f;
+            var vx1 = dx + cellW * 0.66f;
+            var vy = dy + cellH * 0.5f - 1.5f;
+            for (var vx = vx0; vx + 1f <= vx1; vx += 3f)
+            {
+                dc.FillRect(new Rect(vx, vy, 1f, 3f), cache.DriveVentDarkColor);
+            }
+
             var lcx = dx + cellW * 0.88f - 1.5f;
             var lcy = dy + cellH * 0.5f;
             ArcSpecialParts.DrawCircle(dc, lcx, lcy, 1.5f, cache.DriveDarkSocketColor);
         }
-
-        dc.Save();
-        dc.Translate(rect.X, rect.Y);
-        dc.FillPath(driveVents, cache.DriveVentDarkColor);
-        dc.Restore();
     }
 
     private static void DrawStorageDriveLeds(DrawingContext dc, ServerRackUnitState st, Rect rect, bool reduced, double bootElapsed, ServerRackRenderCache cache)
@@ -1171,7 +1085,8 @@ internal sealed partial class ServerRackStageEngine
     {
         var slotRect = new Rect((float)(_wellLeft + 1.0), (float)(_wellTop + st.Top), (float)Math.Max(0.0, _wellWidth - 2.0), (float)(_lidDepth + 40.0));
         dc.Save();
-        dc.ClipRect(slotRect);
+        // Pure axis-aligned integer bounds clip (no analytic ClipShape) so inner panelRounded stays on GPU SDF fast path.
+        dc.ClipRect(slotRect, antiAlias: false);
 
         var lidH = _lidDepth + LidOverhang;
         var lidOffsetY = dy - _lidDepth - LidOverhang;
@@ -1255,10 +1170,9 @@ internal sealed partial class ServerRackStageEngine
         bool reduced,
         double restartSec)
     {
-        var lidRounded = new RoundRect(lidRect, 3f, 3f, 0f, 0f);
-
         dc.Save();
-        dc.ClipRoundRect(lidRounded);
+        // Top 3px corners of lidRect stay 48px above slotRect.Top (never visible); axis-aligned bounds clip avoids nested ClipRoundRect masks.
+        dc.ClipRect(lidRect, antiAlias: false);
 
         dc.DrawImage(textures.BrushedMetal, lidRect, ImageSampling.Linear, 1f);
         ServerRackRenderCache.FillUnitGradient(dc, lidRect, cache.LidDepthShadeGrad);
@@ -1271,23 +1185,15 @@ internal sealed partial class ServerRackStageEngine
             ServerRackRenderCache.FillUnitGradient(dc, new Rect(lidRect.X, lidRect.Y + lidSheenY, lidRect.Width, 80f), cache.LidSheenGradSteps[lidSheenStep]);
         }
 
-        // Cached lid vent perforations
+        // Lid vent perforations (analytic FillRect quads, zero per-frame PathMask cache misses while sliding)
         var panelH = (float)(_lidDepth - 22.0);
-        if (_lidVentDotsPath is null || Math.Abs(_lidVentDotsWidth - lidRect.Width) > 0.5)
-        {
-            _lidVentDotsWidth = lidRect.Width;
-            _geoBuilder.Clear();
-            for (var dx = lidRect.Width * 0.24f + 1.5f; dx <= lidRect.Width * 0.76f - 1.5f; dx += 7f)
-            {
-                _geoBuilder.AddRect(new Rect(dx - 1.2f, -1.2f, 2.4f, 2.4f));
-            }
-            _lidVentDotsPath = _geoBuilder.ToPath();
-        }
         var dotCy = lidRect.Bottom - panelH - 13.5f;
-        dc.Save();
-        dc.Translate(lidRect.X, dotCy);
-        dc.FillPath(_lidVentDotsPath, cache.LidVentDotColor);
-        dc.Restore();
+        var dotLeft = lidRect.X + lidRect.Width * 0.24f + 1.5f;
+        var dotRight = lidRect.X + lidRect.Width * 0.76f - 1.5f;
+        for (var dx = dotLeft; dx <= dotRight; dx += 7f)
+        {
+            dc.FillRect(new Rect(dx - 1.2f, dotCy - 1.2f, 2.4f, 2.4f), cache.LidVentDotColor);
+        }
 
         dc.FillRect(new Rect(lidRect.X, lidRect.Y, 1f, lidRect.Height), cache.BevelHiColor);
         dc.FillRect(new Rect(lidRect.Right - 1f, lidRect.Y, 1f, lidRect.Height), cache.BevelLoColor);
@@ -1342,6 +1248,8 @@ internal sealed partial class ServerRackStageEngine
             dc.FillRoundRect(new RoundRect(new Rect(panelRect.X + 12f, panelRect.Y, barW, 2f), 0f, 0f, 2f, 2f), cache.SparkColor);
         }
 
+        dc.Restore();
+
         var padX = compact480 ? 10f : 12f;
         var padY = compact480 ? 8f : 10f;
         var rowGap = compact480 ? 6f : 8f;
@@ -1351,11 +1259,7 @@ internal sealed partial class ServerRackStageEngine
         var wakeDy = wake >= 1.0 ? 0f : (float)((1.0 - wake) * 5.0);
         var topRowRect = new Rect(panelRect.X + padX, panelRect.Y + padY, MathF.Max(0f, panelRect.Width - 2f * padX), 28f);
 
-        bool pushedWakeLayer = wakeOp < 0.995f;
-        if (pushedWakeLayer)
-        {
-            dc.PushLayer(new LayerOptions(wakeOp));
-        }
+        // Apply wakeOp directly to top-row paints instead of PushLayer to avoid per-frame offscreen FBO passes during expansion.
         bool translatedWake = MathF.Abs(wakeDy) > 0.01f;
         if (translatedWake)
         {
@@ -1365,7 +1269,7 @@ internal sealed partial class ServerRackStageEngine
 
         var btnW = compact480 ? 96f : 108f;
         var btnRect = new Rect(topRowRect.Right - btnW, topRowRect.Y, btnW, 28f);
-        DrawLidCycleButton(dc, textEngine, st, btnRect, isError, isRestarting, reduced, cache);
+        DrawLidCycleButton(dc, textEngine, st, btnRect, isError, isRestarting, reduced, wakeOp, cache);
 
         var noteMaxW = MathF.Max(0f, btnRect.X - topRowRect.X - 10f);
         var phase = st.GetRestartPhase(restartSec);
@@ -1380,6 +1284,10 @@ internal sealed partial class ServerRackStageEngine
         var noteTextColor = isError ? cache.GlassInkColor : cache.GlassMutedColor;
         var noteGlyph = isError ? ServerRackRenderCache.WarnGlyph : isRestarting ? ServerRackRenderCache.CycleGlyph : ServerRackRenderCache.OkGlyph;
         var iconColor = isError ? cache.LedWarnColor : isRestarting ? cache.SparkColor : cache.LedOkColor;
+        if (wakeOp < 0.995f)
+        {
+            iconColor = new Color(iconColor.R, iconColor.G, iconColor.B, iconColor.A * wakeOp);
+        }
 
         var iconY = topRowRect.Y + (28f - 16f) * 0.5f;
         const float iconScale = 16f / 24f;
@@ -1398,24 +1306,18 @@ internal sealed partial class ServerRackStageEngine
         if (noteMaxW > 24f)
         {
             var noteLayout = _textCache.Get(textEngine, noteText, (float)_typeXS, medium: false, tabular: false, maxWidth: noteMaxW - 22f);
-            ServerRackTextCache.Paint(dc, noteLayout, topRowRect.X + 22f, topRowRect.Y + (28f - noteLayout.Height) * 0.5f, noteTextColor);
+            ServerRackTextCache.Paint(dc, noteLayout, topRowRect.X + 22f, topRowRect.Y + (28f - noteLayout.Height) * 0.5f, noteTextColor, wakeOp);
         }
 
         if (translatedWake)
         {
             dc.Restore();
         }
-        if (pushedWakeLayer)
-        {
-            dc.PopLayer();
-        }
 
         var metricsTop = topRowRect.Bottom + rowGap;
         var metricsH = MathF.Max(0f, panelRect.Bottom - padY - metricsTop);
         var metricsRect = new Rect(panelRect.X + padX, metricsTop, MathF.Max(0f, panelRect.Width - 2f * padX), metricsH);
         DrawMetricsGrid(dc, textEngine, st, metricsRect, isError, compact480, wide640, reduced, cache);
-
-        dc.Restore();
 
         if (_focusedVisible && _focusedIndex == st.Index && _focusedKind == ServerRackTargetKind.LidCycleButton)
         {
@@ -1432,6 +1334,7 @@ internal sealed partial class ServerRackStageEngine
         bool isError,
         bool isRestarting,
         bool reduced,
+        float opacity,
         ServerRackRenderCache cache)
     {
         var scale = (float)st.CycleScale;
@@ -1459,10 +1362,18 @@ internal sealed partial class ServerRackStageEngine
             hasBorder = true;
         }
 
+        var borderCol = cache.CycleBorderColor;
+        if (opacity < 0.995f)
+        {
+            bg = new Color(bg.R, bg.G, bg.B, bg.A * opacity);
+            fg = new Color(fg.R, fg.G, fg.B, fg.A * opacity);
+            borderCol = new Color(borderCol.R, borderCol.G, borderCol.B, borderCol.A * opacity);
+        }
+
         dc.FillRoundRect(rounded, bg);
         if (hasBorder)
         {
-            dc.StrokeRoundRect(rounded, cache.CycleBorderColor, cache.Stroke10);
+            dc.StrokeRoundRect(rounded, borderCol, cache.Stroke10);
         }
 
         var padL = _containerWidth <= 480.0 ? 8f : 10f;
@@ -1522,11 +1433,10 @@ internal sealed partial class ServerRackStageEngine
         var phase = reduced ? 1.0 : st.Phase;
 
         var lineColor = isError ? cache.SparkWarnColor : cache.SparkColor;
-        var areaFill = isError ? cache.SparkAreaWarnGrad : cache.SparkAreaOkGrad;
         var dotFill = isError ? cache.SparkWarnColor : cache.SparkColor;
         var dotGlow = isError ? cache.DotGlowWarnGrad : cache.DotGlowOkGrad;
 
-        var needRebuildGeometry = st.SparkDirty;
+        var needRebuildBitmap = st.SparkDirty || st.LastSparkColor != lineColor;
         var lastSparkH = st.LastSparkHeight;
 
         for (var i = 0; i < 3; i++)
@@ -1566,36 +1476,31 @@ internal sealed partial class ServerRackStageEngine
             var trackW = revealW * 35f / 34f;
             if (trackW > 4f)
             {
-                if (needRebuildGeometry || st.SparkLines[i] is null || Math.Abs(st.LastSparkWidths[i] - trackW) > 0.5 || Math.Abs(st.LastSparkHeight - sparkH) > 0.5)
+                if (needRebuildBitmap || st.SparkBitmaps[i] is null || st.SparkBitmaps[i]!.IsDisposed
+                    || Math.Abs(st.LastSparkWidths[i] - trackW) > 0.5 || Math.Abs(st.LastSparkHeight - sparkH) > 0.5)
                 {
-                    ServerRackMath.BuildSparklinePaths(series, maxVal, trackW, sparkH, _sparkLineBuilder, _sparkAreaBuilder, out st.SparkLines[i], out st.SparkAreas[i]);
+                    st.SparkBitmaps[i] = ServerRackTextures.RenderSparklineBitmap(st.SparkBitmaps[i], series, maxVal, trackW, sparkH, lineColor);
                     st.LastSparkWidths[i] = trackW;
                     lastSparkH = sparkH;
                 }
 
                 var clipW = revealW * (float)reveal;
-                if (clipW > 0.5f)
+                if (clipW > 0.5f && st.SparkBitmaps[i] is { IsDisposed: false } sparkBmp)
                 {
-                    var revealClip = new Rect(sparkRect.X, sparkRect.Y - 2f, clipW, sparkH + 4f);
-                    dc.Save();
-                    dc.ClipRect(revealClip);
-
-                    var scrollX = (float)(-(phase / 35.0) * trackW);
-                    dc.Translate(sparkRect.X + scrollX, sparkRect.Y);
-
-                    if (st.SparkAreas[i] is { IsEmpty: false } area)
+                    // Source-rect crop implements both horizontal phase scrolling and reveal animation with zero ClipRect/ClipPath.
+                    var pxPerX = sparkBmp.Width / trackW;
+                    var srcX = (float)(phase / 35.0) * sparkBmp.Width;
+                    var srcW = MathF.Min(sparkBmp.Width - srcX, clipW * pxPerX);
+                    if (srcW > 0.5f)
                     {
-                        dc.Save();
-                        dc.ClipPath(area);
-                        ServerRackRenderCache.FillUnitGradient(dc, new Rect(0f, 0f, trackW, sparkH), areaFill);
-                        dc.Restore();
+                        var dstW = srcW / pxPerX;
+                        dc.DrawImage(
+                            sparkBmp,
+                            new Rect(srcX, 0f, srcW, sparkBmp.Height),
+                            new Rect(sparkRect.X, sparkRect.Y, dstW, sparkH),
+                            ImageSampling.Linear,
+                            1f);
                     }
-                    if (st.SparkLines[i] is { IsEmpty: false } line)
-                    {
-                        dc.StrokePath(line, lineColor, cache.SparkLineStroke);
-                    }
-
-                    dc.Restore();
                 }
 
                 var dotScale = (float)Math.Max(0.0, st.Dots[i]);
@@ -1613,6 +1518,7 @@ internal sealed partial class ServerRackStageEngine
         }
 
         st.LastSparkHeight = lastSparkH;
+        st.LastSparkColor = lineColor;
         st.SparkDirty = false;
     }
 }

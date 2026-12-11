@@ -288,12 +288,12 @@ public sealed partial class ServerRack : Component
             _hasClockNow = true;
         }
 
-        // Skip off-screen repaints when scrolled out of the viewport (avoids 3x simultaneous GPU passes on demo pages).
+        // Skip off-screen repaints when scrolled out of the viewport (avoids simultaneous GPU passes on demo pages).
         bool visible = true;
-        if (_stageSurfaceRef.Current is { } stageEl && stageEl.BoundingRect.IsFinite && Root?.ViewportSize is { Height: > 0f } vp)
+        if (_stageSurfaceRef.Current is { } stageEl && Root?.ViewportSize is { Height: > 0f } vp)
         {
-            var r = stageEl.BoundingRect;
-            if (r.Bottom < -80f || r.Y > vp.Height + 80f)
+            var r = stageEl.GetBoundingClientRect();
+            if (r.IsFinite && (r.Bottom < -80f || r.Y > vp.Height + 80f))
             {
                 visible = false;
             }

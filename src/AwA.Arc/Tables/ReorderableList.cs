@@ -353,6 +353,7 @@ public sealed partial class ReorderableList : Component
         var captureHost = _listRef.Current ?? e.CurrentTarget;
         captureHost?.SetPointerCapture(e.PointerId);
 
+        _flip.Cancel();
         _dragPointerId = e.PointerId;
         _dragStartPointerY = e.Position.Y;
         SnapshotRowGeometry(items.Count);
@@ -547,10 +548,12 @@ public sealed partial class ReorderableList : Component
         long pointerId = _dragPointerId;
         int from = _draggingIndex.Peek();
         int to = _dropTargetIndex.Peek();
+        double offsetAtRelease = _dragOffsetY;
 
         // Capture visual positions (including the dragged row's live transform & displaced siblings)
-        // before releasing drag state so drop glides smoothly onto final slots via FLIP!
-        if (from >= 0)
+        // before releasing drag state so real drops glide smoothly onto final slots via FLIP!
+        bool shouldFlip = from >= 0 && (from != to || Math.Abs(offsetAtRelease) > 14.0);
+        if (shouldFlip)
         {
             _flip.CaptureBeforeReorder(_listRef.Current, fadeNewRows: false, includeTransforms: true);
         }
@@ -565,11 +568,7 @@ public sealed partial class ReorderableList : Component
 
     private void CancelDrag()
     {
-        bool wasDragging = _draggingIndex.Peek() >= 0;
-        if (wasDragging)
-        {
-            _flip.CaptureBeforeReorder(_listRef.Current, fadeNewRows: false, includeTransforms: true);
-        }
+        _flip.Cancel();
         ReleaseDragState(_dragPointerId);
     }
 

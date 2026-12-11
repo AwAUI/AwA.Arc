@@ -29,12 +29,6 @@ internal sealed partial class ServerRackStageEngine
     private readonly List<ServerRackUnitState> _ordered = [];
     private readonly Dictionary<string, ServerRackUnitState> _states = new(StringComparer.Ordinal);
     private readonly ServerRackTextCache _textCache = new();
-    private readonly Dictionary<(int W, int H), (VectorPath Holes, VectorPath Edges)> _ventGeoCache = [];
-    private readonly Dictionary<(int W, int H), VectorPath> _driveVentGeoCache = [];
-    private readonly PathBuilder _sparkLineBuilder = new();
-    private readonly PathBuilder _sparkAreaBuilder = new();
-    private readonly PathBuilder _geoBuilder = new();
-    private readonly PathBuilder _geoBuilder2 = new();
 
     // Cached layout geometry
     private double _containerWidth = 640.0;
@@ -53,14 +47,6 @@ internal sealed partial class ServerRackStageEngine
     private double _wellHeight;
     private double _stageHeight = 460.0;
     private double _surfaceWidth = 640.0;
-
-    // Cached static layout vector paths (rebuilt only on resize)
-    private bool _layoutGeometriesDirty = true;
-    private VectorPath? _topVentDotsPath;
-    private VectorPath? _mountHolesPath;
-    private VectorPath? _mountHoleRimsPath;
-    private VectorPath? _lidVentDotsPath;
-    private double _lidVentDotsWidth = -1.0;
 
     // Retained static DisplayList caches (DPI-independent, crisp at any Retina scale, zero per-frame rebuild!)
     private DisplayList? _chassisDisplayList;
@@ -252,7 +238,10 @@ internal sealed partial class ServerRackStageEngine
             }
             foreach (var key in stale)
             {
-                _states.Remove(key);
+                if (_states.Remove(key, out var removed))
+                {
+                    removed.DisposeSparkBitmaps();
+                }
                 _faceplateCache.Remove(key);
             }
         }
@@ -797,9 +786,6 @@ internal sealed partial class ServerRackStageEngine
         }
         _wellHeight = y;
         _stageHeight = StagePadTop + RackTopPad + _wellHeight + PlinthMarginTop + PlinthHeight + StagePadBottom;
-        _layoutGeometriesDirty = true;
-        _ventGeoCache.Clear();
-        _driveVentGeoCache.Clear();
         InvalidateDisplayListCaches();
     }
 
@@ -815,7 +801,6 @@ internal sealed partial class ServerRackStageEngine
         var nextRackL = (availableWidth - nextRackW) * 0.5;
         if (Math.Abs(nextRackW - _rackWidth) > 0.25 || Math.Abs(nextRackL - _rackLeft) > 0.25)
         {
-            _layoutGeometriesDirty = true;
             InvalidateDisplayListCaches();
         }
         _rackWidth = nextRackW;
@@ -950,8 +935,9 @@ internal sealed partial class ServerRackStageEngine
     {
         InvalidateDisplayListCaches();
         _textCache.Clear();
-        _ventGeoCache.Clear();
-        _driveVentGeoCache.Clear();
-        _layoutGeometriesDirty = true;
+        foreach (var st in _states.Values)
+        {
+            st.DisposeSparkBitmaps();
+        }
     }
 }

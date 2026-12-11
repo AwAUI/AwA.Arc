@@ -71,6 +71,9 @@ public sealed class ParityTrack2Tests
         Assert.Equal("name", sortedKey);
         Assert.Equal(TreeTableSortDirection.Ascending, sortedDir);
 
+        // Allow smooth FLIP sort glide to settle before clicking the first sorted row's checkbox
+        host.AdvanceClock(550);
+
         // Select a row via checkbox
         var cb = host.FindBySlot("arc-tree-table-checkbox");
         Assert.NotNull(cb);

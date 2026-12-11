@@ -6,7 +6,11 @@ using AwA.Arc.Special;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Render.Gpu;
+using AwAUI.Render.Rhi;
 using AwAUI.UI;
+using Xunit.Abstractions;
 
 namespace AwA.Arc.Special.Tests.Fidelity;
 
@@ -18,7 +22,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 /// and low-allocation steady-state simulation ticks.
 /// </summary>
 [Collection("SpecialTheme")]
-public sealed class ServerRackFidelityTests
+public sealed class ServerRackFidelityTests(ITestOutputHelper output)
 {
     [Fact]
     public void Math_SpringRubberBandFormattingAndSparklinePaths_MatchOfficialSpec()
@@ -527,5 +531,135 @@ public sealed class ServerRackFidelityTests
             }
         }
         Assert.True(diffPixels > 1000, $"Expected Light and Dark renders to differ significantly, diffPixels={diffPixels}.");
+    }
+
+    private sealed class FakeGpuTexture(int w, int h, GpuTextureFormat f, GpuTextureUsage u) : GpuTexture(w, h, f, u)
+    {
+        protected override void Release() { }
+    }
+
+    private sealed class FakeGpuBuffer(int length) : GpuBuffer(length)
+    {
+        protected override void Release() { }
+    }
+
+    private sealed class FakeGpuSubmission : GpuSubmission
+    {
+        public override bool IsCompleted => true;
+        public override void Wait() { }
+        public override TimeSpan? GpuTime => null;
+    }
+
+    private sealed class FakeGpuRenderPass(GpuTexture target) : GpuRenderPass
+    {
+        public override GpuTexture Target => target;
+        public override void SetPipeline(GpuPipelineKind kind, GpuBlendState blend) { }
+        public override void SetScissor(PixelRect rect) { }
+        public override void SetTexture(int slot, GpuTexture texture, GpuSamplerFilter filter = GpuSamplerFilter.Nearest) { }
+        public override void SetBuffer(int slot, in GpuBufferRange range) { }
+        public override void SetUniforms(int slot, ReadOnlySpan<byte> data) { }
+        public override void DrawInstanced(int vertexCount, int instanceCount, int firstInstance) { }
+        public override void End() { }
+    }
+
+    private sealed class FakeGpuCommandList : GpuCommandList
+    {
+        public override GpuBufferRange Upload(ReadOnlySpan<byte> data, int alignment = 256) =>
+            new(new FakeGpuBuffer(data.Length), 0, data.Length);
+        public override void UploadTexture(GpuTexture texture, PixelRect region, ReadOnlySpan<byte> data, int rowBytes) { }
+        public override void CopyTexture(GpuTexture source, PixelRect sourceRect, GpuTexture destination, int destinationX, int destinationY) { }
+        public override GpuRenderPass BeginRenderPass(in GpuRenderPassDesc desc) => new FakeGpuRenderPass(desc.Target);
+        public override GpuReadback ReadTexture(GpuTexture texture, PixelRect rect) => throw new NotSupportedException();
+        public override void Present(GpuSwapchain swapchain) { }
+        public override GpuSubmission Submit() => new FakeGpuSubmission();
+        public override void Dispose() { }
+    }
+
+    private sealed class FakeGpuDevice : GpuDevice
+    {
+        public int CreatedTextures;
+        public override string Name => "FakeWebGL";
+        public override string Api => "WebGL2";
+        public override GpuCapabilities Capabilities { get; } = new(4096, supportsGpuTimestamps: false, supportsPerspectiveQuad: true);
+        public override GpuTexture CreateTexture(in GpuTextureDesc desc)
+        {
+            CreatedTextures++;
+            return new FakeGpuTexture(desc.Width, desc.Height, desc.Format, desc.Usage);
+        }
+        public override GpuSwapchain CreateSwapchain(NativeSurface surface) => throw new NotSupportedException();
+        public override GpuCommandList BeginCommands() => new FakeGpuCommandList();
+        public override void WaitIdle() { }
+        public override void Dispose() { }
+    }
+
+    [Fact]
+    public void GpuExpansionFrames_StayFastWithMinimalMaskRasterizationAndZeroOffscreenLayers()
+    {
+        using var host = new SpecialTestHost(width: 760f, height: 760f, scale: 2f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+
+        ServerRack? rack = null;
+        host.Mount(new Div
+        {
+            Class = "p-4 w-full",
+            Children =
+            [
+                new ServerRack
+                {
+                    AutoOpenFault = false,
+                    OnReady = r => rack = r,
+                },
+            ],
+        });
+        Assert.NotNull(rack);
+
+        using var device = new FakeGpuDevice();
+        using var gpu = new GpuRenderBackend(device, ownsDevice: false);
+        using var target = (GpuRenderTarget)gpu.CreateOffscreenTarget(new PixelSize(1520, 1520), scale: 2.0);
+
+        // Warm up initial textures & glyphs
+        for (int i = 0; i < 3; i++)
+        {
+            rack!.StepSimulation(1.0 / 60.0);
+            host.Frame();
+            target.Render(host.Pipeline.Frame, new RenderOptions(Color.White));
+        }
+
+        // Open bottom unit (nas-01) so drawer slides, camera pans, lid reveals, and hard-stop hits!
+        rack!.OpenUnit("nas-01");
+        int texBefore = device.CreatedTextures;
+        long totalUpload = 0;
+        int maxPathMasks = 0;
+        int totalPathMasks = 0;
+        int maxLayers = 0;
+        double maxRecordMs = 0;
+        double totalRecordMs = 0;
+        const int frames = 45;
+
+        for (int f = 0; f < frames; f++)
+        {
+            rack.StepSimulation(1.0 / 60.0);
+            host.Frame();
+            target.Render(host.Pipeline.Frame, new RenderOptions(Color.White));
+            var s = target.LastFrameStats!;
+            totalUpload += s.UploadBytes;
+            totalPathMasks += s.PathMasksRasterized;
+            maxPathMasks = Math.Max(maxPathMasks, s.PathMasksRasterized);
+            maxLayers = Math.Max(maxLayers, s.Layers);
+            maxRecordMs = Math.Max(maxRecordMs, s.RecordTime.TotalMilliseconds);
+            totalRecordMs += s.RecordTime.TotalMilliseconds;
+            if (f is 2 or 8 or 15 or 25 or 40)
+            {
+                output.WriteLine($"Frame {f,2} (S={rack.Stage.UnitStates[7].S:F2}, cam={rack.Stage.CameraY:F1}, sway={rack.Stage.Sway:F3}): {s}");
+            }
+        }
+        int texCreated = device.CreatedTextures - texBefore;
+        output.WriteLine($"SUMMARY ({frames} frames): avgRecord={totalRecordMs / frames:F2}ms, maxRecord={maxRecordMs:F2}ms, totalUpload={totalUpload / 1024}KB ({totalUpload / 1024 / frames}KB/frame), totalPathMasks={totalPathMasks} (max={maxPathMasks}/frame), maxLayers={maxLayers}, texturesCreated={texCreated}, evictions={gpu.Statistics.AtlasEvictions}");
+
+        Assert.Equal(0, maxLayers);
+        Assert.True(maxPathMasks <= 6, $"Expected <= 6 CPU path masks/frame during expansion, got {maxPathMasks}.");
+        Assert.Equal(0, gpu.Statistics.AtlasEvictions);
+        Assert.True(texCreated <= 12, $"Expected <= 12 GPU textures created across {frames} expansion frames, got {texCreated}.");
+        Assert.Empty(host.Diagnostics);
     }
 }

@@ -24,6 +24,18 @@ public sealed partial class DockIndicatorLayer : Component
     /// <summary>Change revision bumped whenever drag session coordinates update.</summary>
     public int Revision { get; set; }
 
+    /// <summary>
+    /// Optional reactive revision state subscribed only by this overlay so drag zone changes
+    /// never rebuild the parent <see cref="DockLayout"/> workspace tree.
+    /// </summary>
+    public State<int>? ZoneRevision { get; set; }
+
+    /// <summary>
+    /// Optional ref attached to the floating drag ghost pill so pointer movement updates
+    /// its GPU <c>transform</c> imperatively with zero VDOM rebuilds or layout passes.
+    /// </summary>
+    public Ref<Element>? GhostRef { get; set; }
+
     /// <summary>Optional callback invoked when pointer hovers a specific drop zone button.</summary>
     public Action<DockDropZone>? OnZoneHover { get; set; }
 
@@ -37,6 +49,7 @@ public sealed partial class DockIndicatorLayer : Component
 
     protected override Node Build()
     {
+        _ = ZoneRevision?.Value;
         var session = Session;
         if (session is null || !session.IsActive || !session.HasPassedThreshold)
         {
@@ -116,14 +129,15 @@ public sealed partial class DockIndicatorLayer : Component
                 activeZone == DockDropZone.RootBottom));
         }
 
-        // 4. Dragged pane ghost pill near pointer
+        // 4. Dragged pane ghost pill near pointer (positioned via GPU transform for zero-layout 120fps tracking)
         if (session.DraggedPane is { } dragged)
         {
             var badge = new Div
             {
                 Key = "dock-drag-ghost",
-                Class = "pointer-events-none absolute flex items-center gap-1.5 rounded-control border border-border-strong bg-surface-raised/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-floating",
-                Style = FormattableString.Invariant($"left: {session.CurrentPosition.X + 12f:0.#}px; top: {session.CurrentPosition.Y + 12f:0.#}px;"),
+                Ref = GhostRef,
+                Class = "pointer-events-none absolute top-0 left-0 flex items-center gap-1.5 rounded-control border border-border-strong bg-surface-raised/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-floating",
+                Style = FormattableString.Invariant($"transform: translate({session.CurrentPosition.X + 12f:0.#}px, {session.CurrentPosition.Y + 12f:0.#}px);"),
                 Children =
                 [
                     new UIText(session.IsGroupDrag ? $"{dragged.Title} (Group)" : dragged.Title),
