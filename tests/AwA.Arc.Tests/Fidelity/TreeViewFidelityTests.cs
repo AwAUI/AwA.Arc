@@ -154,4 +154,57 @@ public sealed partial class TreeViewFidelityTests
             Assert.True(ArcTestHost.CountNonColorPixels(bmp, bg) > 1200);
         }
     }
+
+    [Fact]
+    public void ExpandAndCollapse_AnimateRowHeightAccordionSmoothly_AndCleanupExitingRows()
+    {
+        using var host = new ArcTestHost(width: 480f, height: 520f);
+        TreeView? tree = null;
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[360px]",
+            Children =
+            [
+                new TreeView
+                {
+                    Items = s_sampleTree,
+                    DefaultExpandedIds = ["src"],
+                    MotionLevel = ArcMotionLevel.Full,
+                    OnReady = t => tree = t,
+                },
+            ],
+        });
+
+        Assert.NotNull(tree);
+        Assert.False(tree!.IsAnimationLoopActive);
+
+        // Expand "pickers" -> newly revealed children start from height 0px and grow smoothly to 38px!
+        var pickersRow = host.FindAllBySlot("arc-tree-item")[1];
+        host.Click(pickersRow);
+        Assert.True(tree.IsAnimationLoopActive);
+        Assert.True(tree.GetRowAnimatedHeight("cal") < 5.0, $"Expected newly expanding row to start near 0px, got {tree.GetRowAnimatedHeight("cal"):F2}");
+
+        int buildsAfterExpand = tree.BuildCount;
+        for (int i = 0; i < 60; i++)
+        {
+            host.AdvanceClock(16.0);
+        }
+        Assert.False(tree.IsAnimationLoopActive);
+        Assert.Equal(38.0, tree.GetRowAnimatedHeight("cal"));
+        Assert.Equal(buildsAfterExpand, tree.BuildCount);
+
+        // Collapse "pickers" -> children animate smoothly from 38px -> 0px as exiting rows, then unmount cleanly!
+        host.Click(host.FindAllBySlot("arc-tree-item")[1]);
+        Assert.Equal(4, host.FindAllBySlot("arc-tree-item").Count); // Live items immediately updated
+        Assert.Equal(3, tree.ExitingRowCount); // 3 children smoothly collapsing
+        Assert.True(tree.IsAnimationLoopActive);
+
+        for (int i = 0; i < 60; i++)
+        {
+            host.AdvanceClock(16.0);
+        }
+        Assert.Equal(0, tree.ExitingRowCount);
+        Assert.False(tree.IsAnimationLoopActive);
+    }
 }

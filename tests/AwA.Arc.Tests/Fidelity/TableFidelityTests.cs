@@ -417,4 +417,83 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
         Assert.NotNull(tableEl);
         Assert.True(host.FindAllBySlot("arc-table-row").Count >= 4);
     }
+
+    [Fact]
+    public void Table_SortFlipAnimation_GlidesSmoothlyWithZeroRebuilds_AndSettlesCleanly()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 480f);
+        Table? table = null;
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[680px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns = s_columns,
+                    Rows = s_rows,
+                    MotionLevelOverride = ArcMotionLevel.Full,
+                    OnReady = t => table = t,
+                },
+            ],
+        });
+
+        Assert.NotNull(table);
+        Assert.False(table!.HasActiveAnimationTimer);
+        Assert.Equal(0.0, table.GetRowFlipOffset("r1"));
+
+        // Click Name header to sort ascending: r2 (Alice), r3 (Bob), r1 (Charlie), r4 (Diana)
+        var headers = host.FindBySlot("arc-table-header")!.Children;
+        host.Click(headers[0]);
+
+        // FLIP animation must be active immediately with non-zero initial translateY displacement
+        Assert.True(table.HasActiveAnimationTimer);
+        double initialOffsetR1 = table.GetRowFlipOffset("r1");
+        double initialOffsetR2 = table.GetRowFlipOffset("r2");
+        Assert.True(initialOffsetR1 < -50.0, $"Expected r1 moving down to start with negative FLIP offset, got {initialOffsetR1:F2}");
+        Assert.True(initialOffsetR2 > 20.0, $"Expected r2 moving up to start with positive FLIP offset, got {initialOffsetR2:F2}");
+
+        int buildsAfterSort = table.BuildCount;
+
+        // Advance mid-flight (160ms) -> offsets decay monotonically with ZERO VDOM rebuilds
+        for (int i = 0; i < 10; i++)
+        {
+            host.AdvanceClock(16.0);
+        }
+        double midOffsetR1 = table.GetRowFlipOffset("r1");
+        Assert.True(Math.Abs(midOffsetR1) < Math.Abs(initialOffsetR1), $"Expected FLIP offset to decay toward 0, initial={initialOffsetR1:F2}, mid={midOffsetR1:F2}");
+        Assert.Equal(buildsAfterSort, table.BuildCount);
+
+        // Advance until settled (~800ms total) -> offsets reach 0 and timer stops (0 idle timers)
+        for (int i = 0; i < 50; i++)
+        {
+            host.AdvanceClock(16.0);
+        }
+        Assert.False(table.HasActiveAnimationTimer);
+        Assert.Equal(0.0, table.GetRowFlipOffset("r1"));
+        Assert.Equal(0.0, table.GetRowFlipOffset("r2"));
+        Assert.Equal(buildsAfterSort, table.BuildCount);
+    }
+
+    [Fact]
+    public void Table_NarrowContainer_PreservesReadableColumnWidthsWithoutCollapsing()
+    {
+        var entry = GalleryCatalog.AllComponents.Single(c => c.Slug == "table");
+        Assert.Equal("sortable-data-table", entry.ArcSlug);
+
+        using var host = new ArcTestHost(width: 440f, height: 520f);
+        var spec = ComponentDemoRegistry.Get(entry);
+        host.Mount(new Div
+        {
+            Class = "flex w-[420px] items-center justify-center p-4",
+            Children = [spec.Examples[0].CreatePreview(new ToastStore())],
+        });
+
+        var header = host.FindBySlot("arc-table-header");
+        Assert.NotNull(header);
+        // Primary Project column must stay wide (>= 120px) inside the horizontal scroller rather than collapsing to "..."
+        var projectHeader = header!.Children[1]; // index 0 is Select-All checkbox
+        Assert.True(projectHeader.BoundingRect.Width >= 120f, $"Expected Project header >= 120px, got {projectHeader.BoundingRect.Width:F1}px");
+    }
 }

@@ -15,7 +15,7 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// </summary>
 public static partial class RulerSliderDemo
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     #pragma warning disable CA2255
     [ModuleInitializer]

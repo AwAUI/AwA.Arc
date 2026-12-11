@@ -124,14 +124,11 @@ internal static class MediaDemoAssets
 
     private static Bitmap? DecodeEmbeddedPoster(string fileName)
     {
-        var asm = typeof(MediaDemoAssets).Assembly;
-        using var stream = asm.GetManifestResourceStream($"AwA.Arc.Gallery.Assets.Video.{fileName}");
-        if (stream is null) return null;
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
+        byte[]? bytes = GalleryAssets.TryGetSync($"Assets/Video/{fileName}");
+        if (bytes is null || bytes.Length == 0) return null;
         try
         {
-            return ImageDecoder.Decode(ms.ToArray());
+            return ImageDecoder.Decode(bytes);
         }
         catch
         {
@@ -141,14 +138,13 @@ internal static class MediaDemoAssets
 
     private static VideoTextTrack LoadVttTrack(string fileName, VideoTextTrackKind kind, string label, string language, bool isDefault)
     {
-        var asm = typeof(MediaDemoAssets).Assembly;
-        using var stream = asm.GetManifestResourceStream($"AwA.Arc.Gallery.Assets.Video.{fileName}");
-        if (stream is null)
+        byte[]? bytes = GalleryAssets.TryGetSync($"Assets/Video/{fileName}");
+        if (bytes is null || bytes.Length == 0)
         {
             return VideoTextTrack.FromText("WEBVTT\n", kind, label, language, isDefault);
         }
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return VideoTextTrack.FromText(reader.ReadToEnd(), kind, label, language, isDefault);
+        string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        return VideoTextTrack.FromText(text, kind, label, language, isDefault);
     }
 
     // ---- Synthesized 24-second musical loops (from TKCode.Arc.Gallery MediaPlayerDemoData) ----

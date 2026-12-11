@@ -19,7 +19,7 @@ namespace AwA.Arc.Gallery.Demos.Components;
 public static partial class BarChartDemo
 {
     private static readonly DateTime s_today = new(2026, 9, 21);
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private static readonly string[] s_months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
 

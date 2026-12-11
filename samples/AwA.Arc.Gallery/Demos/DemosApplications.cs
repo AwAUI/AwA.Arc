@@ -2703,28 +2703,50 @@ internal sealed partial class VideoSurfaceCustomChromeGalleryDemo : Component
 
 internal sealed partial class Graphics3DGalleryDemo : Component
 {
-    private static readonly Lazy<byte[]> s_dafeiyuGlb = new(LoadDafeiyuGlb);
+    private const string DafeiyuAssetPath = "Assets/Graphics3D/Dafeiyu.glb";
 
+    private readonly State<byte[]?> _glbBytes = new(GalleryAssets.TryGetSync(DafeiyuAssetPath));
+    private readonly State<bool> _loadFailed = new(false);
     private readonly State<string> _clip = new("Idle");
     private readonly State<string> _cameraPreset = new("hero");
     private readonly State<string> _picked = new("Drag to orbit, scroll to zoom, right-drag to pan, or click any part of Dafeiyu to test Raycaster picking.");
 
     private ModelViewer? _viewer;
+    private bool _loadStarted;
 
     public ToastStore? Toasts { get; set; }
 
-    private static byte[] LoadDafeiyuGlb()
+    protected override void OnMount()
     {
-        var asm = typeof(Graphics3DGalleryDemo).Assembly;
-        using var stream = asm.GetManifestResourceStream("AwA.Arc.Gallery.Assets.Graphics3D.Dafeiyu.glb");
-        if (stream is null)
+        if (_glbBytes.Value is null && !_loadStarted)
         {
-            return [];
+            _loadStarted = true;
+            _ = FetchDafeiyuAsync();
         }
+    }
 
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        return ms.ToArray();
+    private async System.Threading.Tasks.Task FetchDafeiyuAsync()
+    {
+        try
+        {
+            byte[] bytes = await GalleryAssets.LoadBytesAsync(DafeiyuAssetPath);
+            if (!IsMounted) return;
+            if (bytes.Length > 0)
+            {
+                _glbBytes.Value = bytes;
+            }
+            else
+            {
+                _loadFailed.Value = true;
+            }
+        }
+        catch
+        {
+            if (IsMounted)
+            {
+                _loadFailed.Value = true;
+            }
+        }
     }
 
     private void ApplyAnimation(string clip)
@@ -2764,9 +2786,22 @@ internal sealed partial class Graphics3DGalleryDemo : Component
 
     protected override Node Build()
     {
+        byte[]? glb = _glbBytes.Value;
+        if (glb is null || glb.Length == 0)
+        {
+            string msg = _loadFailed.Value
+                ? "Failed to load Dafeiyu.glb from Assets/Graphics3D/Dafeiyu.glb."
+                : "Loading 3D model Dafeiyu.glb…";
+            return new Div
+            {
+                Class = "flex h-[480px] w-full max-w-[700px] items-center justify-center rounded-panel border border-border bg-surface-muted text-sm text-secondary",
+                Children = [new UIText(msg)],
+            };
+        }
+
         _viewer ??= new ModelViewer
         {
-            GltfBytes = s_dafeiyuGlb.Value,
+            GltfBytes = glb,
             DefaultPreset = ModelViewerEnvironmentPreset.None,
             ToneMapping = ToneMapping.None,
             ShadowIntensity = 0.3f,

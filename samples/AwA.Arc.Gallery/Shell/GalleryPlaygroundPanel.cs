@@ -92,7 +92,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
 
         var knobsScroll = new Div
         {
-            Class = "flex max-h-[340px] shrink-0 flex-col gap-3.5 overflow-y-auto overflow-x-hidden pr-1",
+            Class = "flex shrink-0 flex-col gap-3.5",
             Children = rows,
         };
 

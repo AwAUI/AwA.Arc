@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Gallery.Catalog;
@@ -23,6 +24,69 @@ public static partial class TreeTableDemo
     internal static void Register()
     {
         ComponentDemoRegistry.RegisterComponent("tree-table", BuildSpec);
+    }
+
+    // Official Arc uiarc.dev/components/tree-table showcase: "Cloud spend by team"
+    private static readonly TreeTableColumn[] s_cloudSpendColumns =
+    [
+        new("name", "Name", Sortable: true),
+        new("owner", "Owner", Sortable: true, Width: "118px"),
+        new("resources", "Resources", AlignRight: true, Sortable: true, Width: "96px"),
+        new("cost", "Monthly", AlignRight: true, Sortable: true, Width: "96px"),
+    ];
+
+    private static readonly TreeTableRow[] s_cloudSpendRows =
+    [
+        new("platform", new Dictionary<string, string> { ["name"] = "Platform", ["owner"] = "Emma", ["resources"] = "42", ["cost"] = "$2,640" },
+            Children:
+            [
+                new("gateway", new Dictionary<string, string> { ["name"] = "API gateway", ["owner"] = "Noah", ["resources"] = "18", ["cost"] = "$1,520" },
+                    Children:
+                    [
+                        new("edge-proxies", new Dictionary<string, string> { ["name"] = "Edge proxies · us-east-1", ["owner"] = "Noah", ["resources"] = "10", ["cost"] = "$840" }),
+                        new("rate-limiter", new Dictionary<string, string> { ["name"] = "Rate limiter · us-east-1", ["owner"] = "Noah", ["resources"] = "6", ["cost"] = "$420" }),
+                        new("session-cache", new Dictionary<string, string> { ["name"] = "Session cache · eu-west-1", ["owner"] = "Noah", ["resources"] = "2", ["cost"] = "$260" }),
+                    ]),
+                new("runners", new Dictionary<string, string> { ["name"] = "Build runners", ["owner"] = "Marcus", ["resources"] = "24", ["cost"] = "$1,120" }),
+            ]),
+        new("data", new Dictionary<string, string> { ["name"] = "Data", ["owner"] = "Chloe", ["resources"] = "16", ["cost"] = "$1,330" },
+            Children:
+            [
+                new("warehouse", new Dictionary<string, string> { ["name"] = "Warehouse", ["owner"] = "Chloe", ["resources"] = "6", ["cost"] = "$480" }),
+                new("pipelines", new Dictionary<string, string> { ["name"] = "Pipelines", ["owner"] = "Daniel", ["resources"] = "10", ["cost"] = "$850" },
+                    Children:
+                    [
+                        new("ingest", new Dictionary<string, string> { ["name"] = "Ingest workers · us-east-1", ["owner"] = "Daniel", ["resources"] = "9", ["cost"] = "$710" }),
+                        new("dbt", new Dictionary<string, string> { ["name"] = "dbt scheduler · us-east-1", ["owner"] = "Daniel", ["resources"] = "1", ["cost"] = "$140" }),
+                    ]),
+            ]),
+        new("growth", new Dictionary<string, string> { ["name"] = "Growth", ["owner"] = "Ava", ["resources"] = "7", ["cost"] = "$600" },
+            Children:
+            [
+                new("site", new Dictionary<string, string> { ["name"] = "Marketing site · Edge", ["owner"] = "Ava", ["resources"] = "3", ["cost"] = "$220" }),
+                new("experiments", new Dictionary<string, string> { ["name"] = "Experiment service · us-west-2", ["owner"] = "Ava", ["resources"] = "4", ["cost"] = "$380" }),
+            ]),
+        new("legacy", new Dictionary<string, string> { ["name"] = "Legacy services", ["owner"] = "Nathan", ["resources"] = "5", ["cost"] = "$310" }),
+    ];
+
+    private static readonly Dictionary<string, (int Cost, int Resources, string? Parent)> s_cloudSpendMeta = BuildCloudSpendMeta();
+
+    private static Dictionary<string, (int Cost, int Resources, string? Parent)> BuildCloudSpendMeta()
+    {
+        var map = new Dictionary<string, (int Cost, int Resources, string? Parent)>(StringComparer.Ordinal);
+        void Walk(IReadOnlyList<TreeTableRow> list, string? parent)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                var r = list[i];
+                int cost = TableValues.TryParseNumeric(r.Cells.GetValueOrDefault("cost"), out double c) ? (int)Math.Round(c) : 0;
+                int res = TableValues.TryParseNumeric(r.Cells.GetValueOrDefault("resources"), out double n) ? (int)Math.Round(n) : 0;
+                map[r.Id] = (cost, res, parent);
+                if (r.Children is { Count: > 0 } kids) Walk(kids, r.Id);
+            }
+        }
+        Walk(s_cloudSpendRows, null);
+        return map;
     }
 
     private static readonly TreeTableColumn[] s_repoColumns =
@@ -156,10 +220,11 @@ public static partial class TreeTableDemo
                 new PlaygroundKnob(
                     "Dataset",
                     PlaygroundKnobKind.Choice,
-                    "Repository",
+                    "CloudSpend",
                     Group: "Data",
                     Choices:
                     [
+                        new("CloudSpend", "Cloud spend · 13 nodes"),
                         new("Repository", "Repository · 10 nodes"),
                         new("Budget", "Budget · 6 nodes"),
                         new("Scale2000", "Virtualized · 2,000 nodes"),
@@ -168,7 +233,7 @@ public static partial class TreeTableDemo
                 new PlaygroundKnob("CascadeSelection", PlaygroundKnobKind.Switch, true, Group: "Selection"),
                 new PlaygroundKnob("Striped", PlaygroundKnobKind.Switch, false, Group: "Appearance"),
                 new PlaygroundKnob("ShowGuides", PlaygroundKnobKind.Switch, true, Group: "Appearance"),
-                new PlaygroundKnob("ShowSearch", PlaygroundKnobKind.Switch, true, Group: "Behavior"),
+                new PlaygroundKnob("ShowSearch", PlaygroundKnobKind.Switch, false, Group: "Behavior"),
                 new PlaygroundKnob(
                     "Density",
                     PlaygroundKnobKind.Choice,
@@ -193,14 +258,29 @@ public static partial class TreeTableDemo
             ],
             (values, _) =>
             {
-                string dataset = KnobString(values, "Dataset", "Repository");
+                string dataset = KnobString(values, "Dataset", "CloudSpend");
                 bool selectable = KnobBool(values, "Selectable", true);
                 bool cascade = KnobBool(values, "CascadeSelection", true);
                 bool striped = KnobBool(values, "Striped", false);
                 bool showGuides = KnobBool(values, "ShowGuides", true);
-                bool showSearch = KnobBool(values, "ShowSearch", true);
+                bool showSearch = KnobBool(values, "ShowSearch", false);
                 var density = ParseDensity(KnobString(values, "Density", "Regular"));
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
+
+                if (dataset == "CloudSpend")
+                {
+                    return new CloudSpendPlaygroundDemo
+                    {
+                        Key = FormattableString.Invariant($"tt-pg-cloud-{selectable}-{cascade}-{striped}-{showGuides}-{showSearch}-{density}-{motion}"),
+                        Selectable = selectable,
+                        CascadeSelection = cascade,
+                        Striped = striped,
+                        ShowGuides = showGuides,
+                        ShowSearch = showSearch,
+                        Density = density,
+                        MotionLevelOverride = motion,
+                    };
+                }
 
                 TreeTableColumn[] cols = dataset == "Budget" ? s_budgetColumns : s_repoColumns;
                 TreeTableRow[] rows;
@@ -244,19 +324,22 @@ public static partial class TreeTableDemo
             },
             values =>
             {
-                string dataset = KnobString(values, "Dataset", "Repository");
+                string dataset = KnobString(values, "Dataset", "CloudSpend");
                 bool selectable = KnobBool(values, "Selectable", true);
                 bool cascade = KnobBool(values, "CascadeSelection", true);
                 bool striped = KnobBool(values, "Striped", false);
                 bool showGuides = KnobBool(values, "ShowGuides", true);
-                bool showSearch = KnobBool(values, "ShowSearch", true);
+                bool showSearch = KnobBool(values, "ShowSearch", false);
                 string density = KnobString(values, "Density", "Regular");
                 string motion = KnobString(values, "Motion", "Full");
 
+                string colVar = dataset == "CloudSpend" ? "cloudSpendColumns" : dataset == "Budget" ? "budgetColumns" : "repositoryColumns";
+                string rowVar = dataset == "CloudSpend" ? "cloudSpendRows" : dataset == "Budget" ? "budgetRows" : dataset == "Scale2000" ? "largeTreeRows" : "repositoryRows";
+
                 var sb = new StringBuilder();
                 sb.AppendLine("<TreeTable");
-                sb.AppendLine($"    Columns=\"{(dataset == "Budget" ? "budgetColumns" : "repositoryColumns")}\"");
-                sb.AppendLine($"    Rows=\"{(dataset == "Budget" ? "budgetRows" : dataset == "Scale2000" ? "largeTreeRows" : "repositoryRows")}\"");
+                sb.AppendLine($"    Columns=\"{colVar}\"");
+                sb.AppendLine($"    Rows=\"{rowVar}\"");
                 if (selectable) sb.AppendLine("    Selectable=\"true\"");
                 if (!cascade) sb.AppendLine("    CascadeSelection=\"false\"");
                 if (striped) sb.AppendLine("    Striped=\"true\"");
@@ -270,20 +353,23 @@ public static partial class TreeTableDemo
             },
             values =>
             {
-                string dataset = KnobString(values, "Dataset", "Repository");
+                string dataset = KnobString(values, "Dataset", "CloudSpend");
                 bool selectable = KnobBool(values, "Selectable", true);
                 bool cascade = KnobBool(values, "CascadeSelection", true);
                 bool striped = KnobBool(values, "Striped", false);
                 bool showGuides = KnobBool(values, "ShowGuides", true);
-                bool showSearch = KnobBool(values, "ShowSearch", true);
+                bool showSearch = KnobBool(values, "ShowSearch", false);
                 string density = KnobString(values, "Density", "Regular");
                 string motion = KnobString(values, "Motion", "Full");
+
+                string colVar = dataset == "CloudSpend" ? "cloudSpendColumns" : dataset == "Budget" ? "budgetColumns" : "repositoryColumns";
+                string rowVar = dataset == "CloudSpend" ? "cloudSpendRows" : dataset == "Budget" ? "budgetRows" : dataset == "Scale2000" ? "largeTreeRows" : "repositoryRows";
 
                 var sb = new StringBuilder();
                 sb.AppendLine("new TreeTable");
                 sb.AppendLine("{");
-                sb.AppendLine($"    Columns = {(dataset == "Budget" ? "budgetColumns" : "repositoryColumns")},");
-                sb.AppendLine($"    Rows = {(dataset == "Budget" ? "budgetRows" : dataset == "Scale2000" ? "largeTreeRows" : "repositoryRows")},");
+                sb.AppendLine($"    Columns = {colVar},");
+                sb.AppendLine($"    Rows = {rowVar},");
                 if (selectable) sb.AppendLine("    Selectable = true,");
                 if (!cascade) sb.AppendLine("    CascadeSelection = false,");
                 if (striped) sb.AppendLine("    Striped = true,");
@@ -373,6 +459,159 @@ public static partial class TreeTableDemo
                 new ApiPropSpec("ViewportHeight", "double?", "null", "Explicit scroll viewport height in px (auto 440 px above VirtualizationThreshold)."),
                 new ApiPropSpec("MotionLevelOverride", "ArcMotionLevel?", "null", "Overrides theme motion level (Full, Reduced, Off)."),
             ]);
+    }
+
+    private sealed partial class CloudSpendPlaygroundDemo : Component
+    {
+        private static readonly string[] s_defaultExpanded = ["platform", "gateway"];
+
+        private readonly State<IReadOnlyList<string>> _expanded = new(s_defaultExpanded);
+        private readonly State<IReadOnlyList<string>> _selected = new(Array.Empty<string>());
+        private readonly State<string?> _sortKey = new((string?)null);
+        private readonly State<TreeTableSortDirection> _sortDir = new(TreeTableSortDirection.None);
+        private readonly State<string?> _opened = new((string?)null);
+
+        public bool Selectable { get; set; } = true;
+        public bool CascadeSelection { get; set; } = true;
+        public bool Striped { get; set; }
+        public bool ShowGuides { get; set; } = true;
+        public bool ShowSearch { get; set; }
+        public TreeTableDensity Density { get; set; } = TreeTableDensity.Regular;
+        public ArcMotionLevel MotionLevelOverride { get; set; } = ArcMotionLevel.Full;
+
+        protected override Node Build()
+        {
+            var selected = _selected.Value;
+            var expanded = _expanded.Value;
+            var sortKey = _sortKey.Value;
+            var sortDir = _sortDir.Value;
+            var opened = _opened.Value;
+
+            // Compute top-most selected rows (matching official Arc uiarc.dev/components/tree-table spend rollup)
+            var selSet = new HashSet<string>(selected, StringComparer.Ordinal);
+            int totalCost = 0;
+            int totalResources = 0;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                string id = selected[i];
+                if (!s_cloudSpendMeta.TryGetValue(id, out var meta)) continue;
+                bool ancestorSelected = false;
+                string? p = meta.Parent;
+                while (p is not null)
+                {
+                    if (selSet.Contains(p))
+                    {
+                        ancestorSelected = true;
+                        break;
+                    }
+                    p = s_cloudSpendMeta.TryGetValue(p, out var pm) ? pm.Parent : null;
+                }
+                if (!ancestorSelected)
+                {
+                    totalCost += meta.Cost;
+                    totalResources += meta.Resources;
+                }
+            }
+
+            bool isPristine = selected.Count == 0
+                && sortKey is null
+                && opened is null
+                && expanded.Count == s_defaultExpanded.Length
+                && expanded.Contains("platform")
+                && expanded.Contains("gateway");
+
+            Node summaryNode = selected.Count > 0
+                ? new Div
+                {
+                    Class = "flex flex-wrap items-baseline gap-2.5 text-xs",
+                    Children =
+                    [
+                        new UIText(FormattableString.Invariant($"{totalResources} {(totalResources == 1 ? "resource" : "resources")}"))
+                        {
+                            Class = "font-medium text-secondary tabular-nums",
+                        },
+                        new UIText(FormattableString.Invariant($"${totalCost:N0}"))
+                        {
+                            Class = "text-sm font-semibold text-foreground tabular-nums",
+                        },
+                        new UIText("per month") { Class = "text-muted" },
+                    ],
+                }
+                : opened is not null
+                    ? new UIText($"Opened {opened}") { Class = "text-xs text-secondary" }
+                    : new UIText("Select rows to total their spend") { Class = "text-xs text-muted" };
+
+            return new Div
+            {
+                Class = "flex w-full flex-col gap-3",
+                Children =
+                [
+                    new TreeTable
+                    {
+                        Caption = "Cloud spend by team",
+                        Columns = s_cloudSpendColumns,
+                        Rows = s_cloudSpendRows,
+                        Selectable = Selectable,
+                        CascadeSelection = CascadeSelection,
+                        Striped = Striped,
+                        ShowGuides = ShowGuides,
+                        ShowSearch = ShowSearch,
+                        Density = Density,
+                        MotionLevelOverride = MotionLevelOverride,
+                        ExpandedIds = expanded,
+                        ExpandedIdsChanged = ids => _expanded.Value = ids,
+                        SelectedIds = selected,
+                        SelectedIdsChanged = ids => _selected.Value = ids,
+                        SortKey = sortKey,
+                        SortDirection = sortDir,
+                        SortChanged = (k, d) =>
+                        {
+                            _sortKey.Value = k;
+                            _sortDir.Value = d;
+                        },
+                        OnRowActivated = r => _opened.Value = r.Cells.GetValueOrDefault("name", r.Id),
+                    },
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-between gap-2 px-1",
+                        Children =
+                        [
+                            summaryNode,
+                            new Div
+                            {
+                                Class = "flex items-center gap-1.5",
+                                Children =
+                                [
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = ButtonVariant.Ghost,
+                                        Disabled = selected.Count == 0,
+                                        OnClick = _ => _selected.Value = Array.Empty<string>(),
+                                        Children = [new UIText("Clear")],
+                                    },
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = ButtonVariant.Secondary,
+                                        Disabled = isPristine,
+                                        OnClick = _ =>
+                                        {
+                                            _expanded.Value = s_defaultExpanded;
+                                            _selected.Value = Array.Empty<string>();
+                                            _sortKey.Value = null;
+                                            _sortDir.Value = TreeTableSortDirection.None;
+                                            _opened.Value = null;
+                                        },
+                                        Children = [new UIText("Reset")],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            };
+        }
     }
 
     private sealed partial class TreeTableHeroDemo : Component

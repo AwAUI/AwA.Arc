@@ -133,4 +133,29 @@ public sealed class GallerySmokeTests
         host.Click(externalLink);
         Assert.Equal("https://uiarc.dev/components/resizable-panels", openedUrl);
     }
+
+    [Fact]
+    public void GalleryPage_GenerationStats_RunsThroughAllSimulatedRunsWithoutHanging()
+    {
+        var entry = GalleryCatalog.AllComponents.Single(e => e.Slug == "generation-stats");
+        using var host = new ArcTestHost(width: 1440f, height: 900f);
+        var toasts = new ToastStore();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        host.Mount(new GalleryPageView { Key = entry.Slug, Entry = entry, Toasts = toasts });
+
+        for (int i = 0; i < 1800; i++) // ~28.8 seconds of simulation across all 4 runs (including error + retry)
+        {
+            host.AdvanceClock(16);
+            if (sw.ElapsedMilliseconds > 5_000)
+            {
+                Assert.Fail($"GenerationStats page exceeded 5s budget at tick {i} ({sw.ElapsedMilliseconds}ms).");
+            }
+        }
+
+        using var bmp = host.RenderBitmap();
+        Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 5000);
+        var errors = host.Diagnostics.Where(d => d.Severity == AwAUI.UI.DiagnosticSeverity.Error).ToList();
+        Assert.Empty(errors);
+    }
 }

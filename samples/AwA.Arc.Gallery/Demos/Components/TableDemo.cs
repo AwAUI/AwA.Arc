@@ -26,20 +26,20 @@ public static partial class TableDemo
 
     private static readonly TableColumn[] s_projectColumns =
     [
-        new("Project", "project", Resizable: true),
-        new("Owner", "owner", Resizable: true),
-        new("Status", "status", Sortable: false, Width: "110px"),
-        new("Budget", "budget", AlignRight: true, Width: "115px", IsNumeric: true),
+        new("Project", "name", MinWidth: 155, Resizable: true),
+        new("Owner", "owner", MinWidth: 125, Resizable: true),
+        new("Status", "status", Width: "108px"),
+        new("Due", "due", Width: "88px"),
+        new("Score", "score", AlignRight: true, Width: "88px", IsNumeric: true),
     ];
 
     private static TableRow[] CreateProjectRows() =>
     [
-        BuildProjectRow("atlas", "Atlas redesign", "Mina Park", "Active", "$42,000", BadgeVariant.Success),
-        BuildProjectRow("helios", "Helios runtime", "Devon Brooks", "Review", "$18,500", BadgeVariant.Warning),
-        BuildProjectRow("lumen", "Lumen design kit", "Sora Takahashi", "Active", "$9,200", BadgeVariant.Success),
-        BuildProjectRow("orion", "Orion telemetry", "Elena Vance", "Queued", "$64,800", BadgeVariant.Secondary),
-        BuildProjectRow("vega", "Vega compiler v2", "Marcus Cole", "Active", "$125,000", BadgeVariant.Success),
-        BuildProjectRow("zephyr", "Zephyr mobile", "Chloe Nguyen", "Blocked", "$31,400", BadgeVariant.Danger),
+        BuildProjectRow("aurora", "Aurora redesign", "Emma Collins", "In review", "2026-10-02", "Oct 2", "92", BadgeVariant.Accent),
+        BuildProjectRow("billing", "Billing migration", "Noah Williams", "On track", "2026-10-14", "Oct 14", "86", BadgeVariant.Success),
+        BuildProjectRow("cinder", "Cinder analytics", "Inez Park", "At risk", "2026-09-28", "Sep 28", "64", BadgeVariant.Warning),
+        BuildProjectRow("docs", "Docs refresh", "Marcus Johnson", "Done", "2026-09-18", "Sep 18", "97", BadgeVariant.Secondary),
+        BuildProjectRow("mobile", "Mobile onboarding", "Ari Singh", "On track", "2026-11-06", "Nov 6", "78", BadgeVariant.Success),
     ];
 
     private static readonly TableColumn[] s_virtualColumns =
@@ -115,7 +115,7 @@ public static partial class TableDemo
                 new PlaygroundKnob(
                     "Style",
                     PlaygroundKnobKind.Choice,
-                    "Striped",
+                    "Plain",
                     Group: "Surface",
                     Choices:
                     [
@@ -131,7 +131,7 @@ public static partial class TableDemo
                     Group: "Data",
                     Choices:
                     [
-                        new("Ready", "Ready (6 rows)"),
+                        new("Ready", "Ready (5 rows)"),
                         new("Loading", "Loading Overlay"),
                         new("Skeleton", "Loading Skeleton"),
                         new("Empty", "Empty"),
@@ -152,7 +152,7 @@ public static partial class TableDemo
             {
                 var density = ParseDensity(KnobString(values, "Density", "Default"));
                 string selection = KnobString(values, "Selection", "Multiple");
-                string style = KnobString(values, "Style", "Striped");
+                string style = KnobString(values, "Style", "Plain");
                 string state = KnobString(values, "State", "Ready");
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
@@ -171,8 +171,11 @@ public static partial class TableDemo
                 return new Table
                 {
                     Key = FormattableString.Invariant($"tbl-pg-{density}-{selection}-{style}-{state}-{motion}"),
+                    Caption = "Project health",
                     Columns = s_projectColumns,
                     Rows = rows,
+                    DefaultSortKey = "score",
+                    DefaultSortDirection = TableSortDirection.Descending,
                     Density = density,
                     Selectable = selectable,
                     SelectionMode = selectionMode,
@@ -193,13 +196,15 @@ public static partial class TableDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Click any sortable header to cycle ascending/descending/none, use Select-All or Shift-click for range selection, drag column edges to resize, or navigate with Arrow/Home/End/PageUp/PageDown/Space/Escape.",
+                    "Click any sortable header to smoothly glide rows with Arc Smooth FLIP spring physics, use Select-All or Shift-click for range selection, drag column edges to resize, or navigate with Arrow/Home/End/PageUp/PageDown/Space/Escape.",
                     _ => new Table
                     {
+                        Caption = "Project health",
                         Columns = s_projectColumns,
                         Rows = CreateProjectRows(),
+                        DefaultSortKey = "score",
+                        DefaultSortDirection = TableSortDirection.Descending,
                         Selectable = true,
-                        Striped = true,
                         Hoverable = true,
                         ResizableColumns = true,
                         ItemNameOne = "project",
@@ -208,10 +213,12 @@ public static partial class TableDemo
                     """
                     new Table
                     {
+                        Caption = "Project health",
                         Columns = columns,
                         Rows = rows,
+                        DefaultSortKey = "score",
+                        DefaultSortDirection = TableSortDirection.Descending,
                         Selectable = true,
-                        Striped = true,
                         ResizableColumns = true,
                         ItemNameOne = "project",
                         ItemNameOther = "projects",
@@ -325,21 +332,25 @@ public static partial class TableDemo
         string project,
         string owner,
         string status,
-        string budget,
+        string dueIso,
+        string dueLabel,
+        string score,
         BadgeVariant variant)
     {
         return new TableRow(
             id,
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["project"] = project,
+                ["name"] = project,
                 ["owner"] = owner,
                 ["status"] = status,
-                ["budget"] = budget,
+                ["due"] = dueIso,
+                ["score"] = score,
             },
             new Dictionary<string, Node>(StringComparer.Ordinal)
             {
                 ["status"] = new Badge { Variant = variant, Children = [new UIText(status)] },
+                ["due"] = new UIText(dueLabel) { Class = "truncate text-sm text-foreground" },
             });
     }
 
@@ -347,7 +358,7 @@ public static partial class TableDemo
     {
         string density = KnobString(values, "Density", "Default");
         string selection = KnobString(values, "Selection", "Multiple");
-        string style = KnobString(values, "Style", "Striped");
+        string style = KnobString(values, "Style", "Plain");
         string state = KnobString(values, "State", "Ready");
         string motion = KnobString(values, "Motion", "Full");
 
@@ -359,8 +370,11 @@ public static partial class TableDemo
         {
             sb.AppendLine("@using AwA.Arc");
             sb.AppendLine();
-            sb.AppendLine("<Table Columns=\"@_columns\"");
+            sb.AppendLine("<Table Caption=\"Project health\"");
+            sb.AppendLine("       Columns=\"@_columns\"");
             sb.AppendLine(state is "Empty" or "Skeleton" ? "       Rows=\"@Array.Empty<TableRow>()\"" : "       Rows=\"@_rows\"");
+            sb.AppendLine("       DefaultSortKey=\"score\"");
+            sb.AppendLine("       DefaultSortDirection=\"TableSortDirection.Descending\"");
             if (density != "Default") sb.AppendLine($"       Density=\"TableDensity.{density}\"");
             if (selection == "Multiple") sb.AppendLine("       Selectable=\"true\"");
             if (striped) sb.AppendLine("       Striped=\"true\"");
@@ -373,8 +387,11 @@ public static partial class TableDemo
 
         sb.AppendLine("new Table");
         sb.AppendLine("{");
+        sb.AppendLine("    Caption = \"Project health\",");
         sb.AppendLine("    Columns = columns,");
         sb.AppendLine(state is "Empty" or "Skeleton" ? "    Rows = []," : "    Rows = rows,");
+        sb.AppendLine("    DefaultSortKey = \"score\",");
+        sb.AppendLine("    DefaultSortDirection = TableSortDirection.Descending,");
         if (density != "Default") sb.AppendLine($"    Density = TableDensity.{density},");
         if (selection == "Multiple") sb.AppendLine("    Selectable = true,");
         else if (selection == "Single") sb.AppendLine("    SelectionMode = TableSelectionMode.Single,");

@@ -45,7 +45,7 @@ public static partial class TreemapDemo
         ]),
     ];
 
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private static readonly PlaygroundChoice[] s_measureChoices =
     [

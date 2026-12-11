@@ -15,7 +15,7 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// </summary>
 public static partial class RangeHistogramSliderDemo
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     public static readonly double[] PriceData = BuildPriceData();
     public static readonly double[] LatencyData = BuildLatencyData();

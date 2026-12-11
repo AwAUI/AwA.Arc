@@ -58,20 +58,21 @@ public static partial class SmartFormFillDemo
                     Group: "Behavior",
                     Choices:
                     [
-                        new("0.70", "70% (lenient)"),
-                        new("0.80", "80% (default)"),
-                        new("0.95", "95% (strict)"),
+                        new("0.70", "70%"),
+                        new("0.80", "80%"),
+                        new("0.95", "95%"),
                     ]),
                 new PlaygroundKnob(
                     "Layout",
                     PlaygroundKnobKind.Choice,
-                    "SideBySide",
+                    "Auto",
                     Group: "Layout",
                     Choices:
                     [
-                        new("SideBySide", "Side by side (≥720 px)"),
-                        new("Stacked", "Stacked (<720 px)"),
-                        new("SingleColumn", "Single column (<440 px)"),
+                        new("Auto", "Auto"),
+                        new("SideBySide", "Side"),
+                        new("Stacked", "Stack"),
+                        new("SingleColumn", "1-col"),
                     ]),
                 new PlaygroundKnob(
                     "Motion",
@@ -90,7 +91,10 @@ public static partial class SmartFormFillDemo
                 string preset = KnobString(values, "Preset", "Contact");
                 bool autoPlay = KnobBool(values, "AutoPlay", true);
                 double threshold = double.TryParse(KnobString(values, "ReviewThreshold", "0.80"), System.Globalization.CultureInfo.InvariantCulture, out double t) ? t : 0.80;
-                var layout = ParseLayout(KnobString(values, "Layout", "SideBySide"));
+                string layoutStr = KnobString(values, "Layout", "Auto");
+                SmartFormFillLayout? layout = string.Equals(layoutStr, "Auto", StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : ParseLayout(layoutStr);
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
                 var sim = string.Equals(preset, "Invoice", StringComparison.OrdinalIgnoreCase)
@@ -99,7 +103,7 @@ public static partial class SmartFormFillDemo
 
                 return new SmartFormFill
                 {
-                    Key = FormattableString.Invariant($"sff-pg-{preset}-{autoPlay}-{threshold:0.00}-{layout}-{motion}"),
+                    Key = FormattableString.Invariant($"sff-pg-{preset}-{autoPlay}-{threshold:0.00}-{layoutStr}-{motion}"),
                     Simulation = sim,
                     AutoPlay = autoPlay,
                     ReviewThreshold = threshold,
@@ -112,7 +116,7 @@ public static partial class SmartFormFillDemo
                 string preset = KnobString(values, "Preset", "Contact");
                 bool autoPlay = KnobBool(values, "AutoPlay", true);
                 string threshold = KnobString(values, "ReviewThreshold", "0.80");
-                string layout = KnobString(values, "Layout", "SideBySide");
+                string layout = KnobString(values, "Layout", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Invoice"
                     ? "SmartFormFillSimulation.CreateInvoice()"
@@ -125,7 +129,7 @@ public static partial class SmartFormFillDemo
                 sb.AppendLine($"    Simulation=\"{simCall}\"");
                 if (!autoPlay) sb.AppendLine("    AutoPlay=\"false\"");
                 if (threshold != "0.80") sb.AppendLine($"    ReviewThreshold=\"{threshold}\"");
-                if (layout != "SideBySide") sb.AppendLine($"    LayoutOverride=\"SmartFormFillLayout.{layout}\"");
+                if (layout != "Auto") sb.AppendLine($"    LayoutOverride=\"SmartFormFillLayout.{layout}\"");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
                 sb.Append("/>");
                 return sb.ToString();
@@ -135,7 +139,7 @@ public static partial class SmartFormFillDemo
                 string preset = KnobString(values, "Preset", "Contact");
                 bool autoPlay = KnobBool(values, "AutoPlay", true);
                 string threshold = KnobString(values, "ReviewThreshold", "0.80");
-                string layout = KnobString(values, "Layout", "SideBySide");
+                string layout = KnobString(values, "Layout", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Invoice"
                     ? "SmartFormFillSimulation.CreateInvoice()"
@@ -147,7 +151,7 @@ public static partial class SmartFormFillDemo
                 sb.AppendLine($"    Simulation = {simCall},");
                 if (!autoPlay) sb.AppendLine("    AutoPlay = false,");
                 if (threshold != "0.80") sb.AppendLine($"    ReviewThreshold = {threshold},");
-                if (layout != "SideBySide") sb.AppendLine($"    LayoutOverride = SmartFormFillLayout.{layout},");
+                if (layout != "Auto") sb.AppendLine($"    LayoutOverride = SmartFormFillLayout.{layout},");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.Append("};");
                 return sb.ToString();

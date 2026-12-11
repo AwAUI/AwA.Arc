@@ -46,7 +46,7 @@ public sealed partial class WalletStackShowcase : Component
 
     private static readonly IReadOnlyList<WalletStackCard> s_walletCards = WalletStackSamples.Cards();
     private static readonly IReadOnlyList<WalletStackCard> s_travelCards = WalletStackSamples.TravelCards();
-    private static readonly CultureInfo s_deCulture = CultureInfo.GetCultureInfo("de-DE");
+    private static readonly CultureInfo s_deCulture = global::AwA.Arc.ArcCulture.Get("de-DE");
     private static readonly WalletStackLabels s_deLabels = new()
     {
         CountAfter = static total => $" von {total}",

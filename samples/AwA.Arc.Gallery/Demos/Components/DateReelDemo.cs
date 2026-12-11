@@ -106,7 +106,7 @@ public sealed partial class DateReelDemoShowcase : Component
 /// <summary>Official <c>Preview.axaml</c> / <c>Preview.axaml.cs</c> demo.</summary>
 internal sealed partial class DateReelPreviewDemoView : Component
 {
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
     private readonly State<string> _readout = new("Saturday, March 14, 2026");
 
     protected override Node Build()
@@ -135,7 +135,7 @@ internal sealed partial class DateReelPreviewDemoView : Component
 /// <summary>Official <c>Birthday.axaml</c> demo: DayMonthYear, short month names, 3 rows, 1930–2012 range.</summary>
 internal sealed partial class DateReelBirthdayDemoView : Component
 {
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
     private readonly State<string> _readout = new("Tuesday, June 21, 1994");
 
     protected override Node Build()
@@ -232,7 +232,7 @@ internal sealed partial class DateReelPlaygroundDemoView : Component
                             OnReady = r => _reel = r,
                             OnSelectedDateChanged = (_, next) => _picked.Value = next,
                         },
-                        new UIText(_picked.Value.ToString("yyyy-MM-dd (dddd)", CultureInfo.GetCultureInfo("en-US")))
+                        new UIText(_picked.Value.ToString("yyyy-MM-dd (dddd)", global::AwA.Arc.ArcCulture.Get("en-US")))
                         {
                             Class = "text-xs text-muted text-center",
                             Style = "font-variant-numeric: tabular-nums;",

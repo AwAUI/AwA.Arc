@@ -10,8 +10,6 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Gallery.Catalog;
 
-public sealed record SpecialDemoItem(string Name, string Description, Func<Node> Factory);
-
 public static partial class ComponentDemoRegistry
 {
     public static readonly IReadOnlyDictionary<string, SpecialDemoItem[]> SpecialGroups =

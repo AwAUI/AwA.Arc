@@ -279,7 +279,7 @@ public static partial class ActivityHeatmapDemo
                         Days = days,
                         Actions = actions,
                         OnDateSelected = e => _selectedText.Value = string.Format(
-                            CultureInfo.GetCultureInfo("en-US"),
+                            global::AwA.Arc.ArcCulture.Get("en-US"),
                             "Selected {0:MMM d, yyyy}: {1:#,0.##} {2} (level {3})",
                             e.Date,
                             e.Count,

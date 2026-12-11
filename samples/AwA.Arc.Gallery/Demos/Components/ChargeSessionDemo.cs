@@ -189,7 +189,7 @@ internal sealed partial class ChargeSessionAccentAndSpeedView : Component
 /// <summary>Official <c>FleetEvents.axaml</c> / <c>FleetEvents.axaml.cs</c>: German EUR depot van + live event log.</summary>
 internal sealed partial class ChargeSessionFleetEventsView : Component
 {
-    private static readonly CultureInfo s_german = CultureInfo.GetCultureInfo("de-DE");
+    private static readonly CultureInfo s_german = global::AwA.Arc.ArcCulture.Get("de-DE");
     private readonly List<string> _entries = new();
     private readonly State<string> _log = new("Waiting for the first event…");
 

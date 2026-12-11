@@ -111,7 +111,7 @@ public sealed partial class WindowRangeDemoShowcase : Component
 public sealed partial class WindowRangeReportView : Component
 {
     private static readonly DateTime s_firstDay = new(2026, 3, 2);
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
     private static readonly TimeSpan s_liveInterval = TimeSpan.FromMilliseconds(2250);
     private static readonly SpringSpec s_totalSpring = SpringSpec.FromPhysical(150, 28);
     private static readonly SegmentedOption[] s_presetOptions =

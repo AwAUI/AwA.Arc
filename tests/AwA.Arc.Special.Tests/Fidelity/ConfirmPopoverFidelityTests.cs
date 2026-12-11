@@ -608,6 +608,143 @@ public sealed class ConfirmPopoverFidelityTests
         Assert.True(File.Exists(Path.Combine(ShotDir, "ConfirmPopover_dark.png")));
     }
 
+    [Fact]
+    public void ConfirmPopover_EntranceFade_DoesNotClipShadowOrCaretToPanelRect()
+    {
+        ArcControls.Register();
+        ArcTheme.Register();
+        ArcSpecialControls.Register();
+        ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = ArcAppearance.Light });
+
+        const float width = 560f;
+        const float height = 360f;
+        const float scale = 2f;
+
+        var textEngine = CreateShotTextEngine();
+        var pipeline = new RenderPipeline(textEngine) { IncludeAppStyleSheets = true };
+        pipeline.SetViewport(new Size(width, height), scale);
+        var clock = new ManualUIClock();
+        using var backend = new SoftwareRenderBackend();
+        var root = new UIRoot { Pipeline = pipeline, Clock = clock };
+        var diagnostics = new List<UIDiagnostic>();
+        root.Diagnostic += diagnostics.Add;
+        ArcTheme.Attach(root);
+
+        ConfirmPopover? popover = null;
+
+        void RunFrames()
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                root.RunFrame();
+                if (!root.NeedsFrame) return;
+            }
+        }
+
+        try
+        {
+            root.Mount(new Div
+            {
+                Class = "flex h-full w-full items-start justify-center bg-background",
+                Style = "padding-top: 40px;",
+                Children =
+                [
+                    new ConfirmPopover
+                    {
+                        Title = "Delete these notes?",
+                        Message = "They are removed for everyone in the workspace.",
+                        ConfirmText = "Delete",
+                        Alignment = ConfirmPopoverAlignment.Center,
+                        Placement = ConfirmPopoverPlacement.Bottom,
+                        OnReady = c => popover = c,
+                    },
+                ],
+            });
+            RunFrames();
+
+            // Open via normal entrance animation and step into mid-fade (opacity < 1.0)
+            Assert.NotNull(popover);
+            popover!.Open();
+            RunFrames();
+            for (int i = 0; i < 3; i++)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(16));
+                RunFrames();
+            }
+
+            Element? panel = FindElementBySlot(root.RootElement, "arc-confirm-popover-panel");
+            Assert.NotNull(panel);
+            Rect panelRect = panel!.GetBoundingClientRect();
+            Assert.True(panelRect.Width > 100f && panelRect.Height > 80f);
+
+            var px = PixelSize.FromSize(pipeline.Viewport, scale);
+            using var target = (BitmapRenderTarget)backend.CreateOffscreenTarget(px, scale);
+            Color bg = ArcThemeManager.PeekTokens().Background;
+            target.Render(pipeline.Frame, new RenderOptions(bg));
+
+            // 1. Floating shadow must continue smoothly BELOW panelRect.Bottom during the opacity fade
+            //    (previously PushLayer clipped tightly to panel.Border, causing hard rectangular corner edges).
+            var bmp = target.Bitmap;
+            byte bgR = (byte)Math.Clamp((int)MathF.Round(bg.R * 255f), 0, 255);
+            int midX = (int)MathF.Round((panelRect.Left + panelRect.Width * 0.5f) * scale);
+            int belowY = (int)MathF.Round((panelRect.Bottom + 6f) * scale);
+            byte shadowBelowR = ReadPixelR(bmp, midX, belowY);
+            Assert.True(
+                shadowBelowR < bgR - 2,
+                $"Expected soft floating shadow below panel bottom during entrance fade, but pixel at ({midX},{belowY}) had R={shadowBelowR} vs bgR={bgR}.");
+
+            // 2. Shadow must also continue smoothly past panelRect.Right near the lower-right corner
+            //    so the corner shadow is not sliced into a sharp rectangle.
+            int rightOutX = (int)MathF.Round((panelRect.Right + 5f) * scale);
+            int lowerY = (int)MathF.Round((panelRect.Bottom - 8f) * scale);
+            byte shadowRightR = ReadPixelR(bmp, rightOutX, lowerY);
+            Assert.True(
+                shadowRightR < bgR - 1,
+                $"Expected soft floating shadow past panel right edge during entrance fade, but pixel at ({rightOutX},{lowerY}) had R={shadowRightR} vs bgR={bgR}.");
+
+            // 3. Directional top caret extends above panelRect.Top and must not be clipped off during fade.
+            int caretY = (int)MathF.Round((panelRect.Top - 3f) * scale);
+            bool foundCaretBorder = false;
+            for (int dx = -12; dx <= 12; dx++)
+            {
+                if (ReadPixelR(bmp, midX + dx, caretY) < bgR - 3)
+                {
+                    foundCaretBorder = true;
+                    break;
+                }
+            }
+            Assert.True(foundCaretBorder, $"Expected directional caret pixels above panel top (y={caretY}) during entrance fade.");
+
+            Assert.Empty(diagnostics);
+        }
+        finally
+        {
+            root.Unmount();
+        }
+    }
+
+    private static Element? FindElementBySlot(Element root, string slot)
+    {
+        if (string.Equals(root.GetAttribute("data-slot"), slot, StringComparison.Ordinal))
+        {
+            return root;
+        }
+        foreach (var child in root.Children)
+        {
+            if (FindElementBySlot(child, slot) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static byte ReadPixelR(AwAUI.Graphics.Bitmap bmp, int x, int y)
+    {
+        Color c = bmp.GetPixel(x, y);
+        return (byte)Math.Clamp((int)MathF.Round(c.R * 255f), 0, 255);
+    }
+
     private static void AssertSameElements(IReadOnlyList<Element> expected, IReadOnlyList<Element> actual)
     {
         Assert.Equal(expected.Count, actual.Count);

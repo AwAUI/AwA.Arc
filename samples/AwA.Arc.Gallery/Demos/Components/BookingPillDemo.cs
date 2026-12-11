@@ -128,7 +128,7 @@ internal sealed partial class BookingPillPreviewDemoView : Component
                     Places = s_places,
                     OnSearchRequested = e =>
                     {
-                        var culture = CultureInfo.GetCultureInfo("en-US");
+                        var culture = global::AwA.Arc.ArcCulture.Get("en-US");
                         string where = e.Place ?? "anywhere";
                         string when = e.CheckIn is { } from && e.CheckOut is { } to
                             ? $"{from.ToString("MMM d", culture)} to {to.ToString("MMM d", culture)}"
@@ -179,7 +179,7 @@ internal sealed partial class BookingPillPrefilledDemoView : Component
                 Places = s_places,
                 OnSearchRequested = e =>
                 {
-                    var culture = CultureInfo.GetCultureInfo("en-US");
+                    var culture = global::AwA.Arc.ArcCulture.Get("en-US");
                     string where = e.Place ?? "anywhere";
                     string when = e.CheckIn is { } from && e.CheckOut is { } to
                         ? $"{from.ToString("MMM d", culture)} to {to.ToString("MMM d", culture)}"

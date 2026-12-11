@@ -215,8 +215,8 @@ public static class GalleryCatalog
                 Pro("data-grid", "DataGrid", "Data grid", "Interactive Pro data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
 
             Cat("Tables", "Tables", "Components", "Components", "Components",
-                E("table", "Table", "Table", "Sortable data table with column alignment, striping, hover highlight and row selection."),
-                E("tree-table", "TreeTable", "Tree table", "Hierarchical collapsible data table with sorting, row selection and keyboard navigation."),
+                E("table", "Table", "Table", "Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.", arcSlug: "sortable-data-table"),
+                E("tree-table", "TreeTable", "Tree table", "Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation."),
                 E("reorderable-list", "ReorderableList", "Reorderable list", "Drag-and-drop and keyboard reorderable list with grip handles and move controls."),
                 E("filter-toolbar", "FilterToolbar", "Filter toolbar", "Active filter chips paired with a two-step FilterMenu, search input and Clear all."),
                 E("text-filter-box", "TextFilterBox", "Text filter box", "Compact text filter input with cycling string comparison operator pill."),
@@ -372,7 +372,7 @@ public static class GalleryCatalog
 
     private static GalleryCategory BuildSpecialCategory(string code, string title, string groupSlug)
     {
-        var items = ComponentDemoRegistry.SpecialGroups[groupSlug];
+        var items = SpecialCatalogMetadata.SpecialGroups[groupSlug];
         var entries = new GalleryEntry[items.Length];
         for (int i = 0; i < items.Length; i++)
         {
@@ -406,8 +406,8 @@ public static class GalleryCatalog
             "InstallSnippet",
         ];
 
-        var byName = new Dictionary<string, SpecialDemoItem>(StringComparer.Ordinal);
-        foreach (var items in ComponentDemoRegistry.SpecialAiGroups.Values)
+        var byName = new Dictionary<string, SpecialCatalogItem>(StringComparer.Ordinal);
+        foreach (var items in SpecialCatalogMetadata.SpecialAiGroups.Values)
         {
             foreach (var item in items)
             {
@@ -532,8 +532,8 @@ public static class GalleryCatalog
         return new GalleryCategory(code, title, atlasGroup, stamped, sectionCode, sectionTitle);
     }
 
-    private static GalleryEntry E(string slug, string className, string title, string summary, bool IsArc = true)
-        => new(slug, className, title, "", "", summary, "AwA.Arc", IsDoc: false, Implemented: true, IsArc: IsArc, ArcSlug: IsArc ? slug : null, IsPro: false);
+    private static GalleryEntry E(string slug, string className, string title, string summary, bool IsArc = true, string? arcSlug = null)
+        => new(slug, className, title, "", "", summary, "AwA.Arc", IsDoc: false, Implemented: true, IsArc: IsArc, ArcSlug: IsArc ? (arcSlug ?? slug) : null, IsPro: false);
 
     private static GalleryEntry Pkg(string slug, string className, string title, string summary, string package)
         => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: slug, IsPro: false);

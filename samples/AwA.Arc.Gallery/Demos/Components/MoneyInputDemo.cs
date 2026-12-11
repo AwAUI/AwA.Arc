@@ -209,7 +209,7 @@ public static partial class MoneyInputDemo
                                 Label = "Reserved escrow (de-DE)",
                                 DefaultValue = 1200.50m,
                                 DefaultCurrency = "EUR",
-                                Culture = CultureInfo.GetCultureInfo("de-DE"),
+                                Culture = global::AwA.Arc.ArcCulture.Get("de-DE"),
                                 QuickAddAmounts = [],
                                 Description = "Released automatically on milestone sign-off.",
                                 Disabled = true,
@@ -218,7 +218,7 @@ public static partial class MoneyInputDemo
                     },
                     """
                     new MoneyInput { Label = "Payout request", DefaultValue = 5000m, ErrorMessage = "Exceeds available balance ($3,420.00)." };
-                    new MoneyInput { Label = "Reserved escrow", DefaultCurrency = "EUR", Culture = CultureInfo.GetCultureInfo("de-DE"), Disabled = true };
+                    new MoneyInput { Label = "Reserved escrow", DefaultCurrency = "EUR", Culture = global::AwA.Arc.ArcCulture.Get("de-DE"), Disabled = true };
                     """),
             ],
             [

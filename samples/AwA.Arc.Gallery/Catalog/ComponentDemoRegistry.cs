@@ -5,6 +5,8 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Gallery.Catalog;
 
+public sealed record SpecialDemoItem(string Name, string Description, Func<Node> Factory);
+
 /// <summary>
 /// Registry mapping every <see cref="GalleryEntry.Slug"/> to its live preview demos, copyable C# snippets,
 /// and API reference table. Populated across partial files in <c>Demos/</c>.
@@ -124,7 +126,7 @@ public static partial class ComponentDemoRegistry
                 or "cascader" or "morph-select" or "transfer-box" or "money-input" or "phone-input"
                 or "mention-input" or "scrub-input" or "token-text-editor" or "on-screen-keyboard")
             {
-                if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var t1Spec))
+                if (GetOrBuildBatch(ref s_batchTrack1, static m => RegisterTrack1(m)).TryGetValue(entry.Slug, out var t1Spec))
                 {
                     return t1Spec;
                 }
@@ -142,7 +144,7 @@ public static partial class ComponentDemoRegistry
                 or "wave-text" or "illustration" or "data-flow" or "multi-region-failover"
                 or "payment-flow" or "vector-search")
             {
-                if (GetOrBuildBatch(ref s_batchTrack2, RegisterTrack2).TryGetValue(entry.Slug, out var t2Spec))
+                if (GetOrBuildBatch(ref s_batchTrack2, static m => RegisterTrack2(m)).TryGetValue(entry.Slug, out var t2Spec))
                 {
                     return t2Spec;
                 }
@@ -151,7 +153,7 @@ public static partial class ComponentDemoRegistry
             // Fast path: Applications & Media/3D batch (11 packages)
             if (entry.CategoryCode is "Applications" or "MediaAnd3D")
             {
-                if (GetOrBuildBatch(ref s_batchApplications, RegisterApplications).TryGetValue(entry.Slug, out var appSpec))
+                if (GetOrBuildBatch(ref s_batchApplications, static m => RegisterApplications(m)).TryGetValue(entry.Slug, out var appSpec))
                 {
                     return appSpec;
                 }
@@ -160,7 +162,7 @@ public static partial class ComponentDemoRegistry
             // Fast path: Special & Special AI batch (121 components across 17 pages)
             if (entry.SectionCode is "Special")
             {
-                if (GetOrBuildBatch(ref s_batchSpecial, RegisterSpecial).TryGetValue(entry.Slug, out var spSpec))
+                if (GetOrBuildBatch(ref s_batchSpecial, static m => RegisterSpecial(m)).TryGetValue(entry.Slug, out var spSpec))
                 {
                     return spSpec;
                 }
@@ -169,7 +171,7 @@ public static partial class ComponentDemoRegistry
             // Fast path: Blocks & Screens + Mobile batch (153 blocks/screens + 36 mobile controls)
             if (entry.SectionCode is "Blocks" or "Screens" || entry.CategoryCode is "Mobile")
             {
-                if (GetOrBuildBatch(ref s_batchBlocksAndMobile, RegisterBlocksAndMobile).TryGetValue(entry.Slug, out var bmSpec))
+                if (GetOrBuildBatch(ref s_batchBlocksAndMobile, static m => RegisterBlocksAndMobile(m)).TryGetValue(entry.Slug, out var bmSpec))
                 {
                     return bmSpec;
                 }
@@ -180,7 +182,7 @@ public static partial class ComponentDemoRegistry
                 or "treemap" or "waffle-chart" or "beeswarm" or "chord-diagram" or "wind-rose-chart"
                 or "qr-code" or "gradient-mesh" or "pixel-theme")
             {
-                if (GetOrBuildBatch(ref s_batchTrack3, RegisterTrack3).TryGetValue(entry.Slug, out var t3Spec))
+                if (GetOrBuildBatch(ref s_batchTrack3, static m => RegisterTrack3(m)).TryGetValue(entry.Slug, out var t3Spec))
                 {
                     return t3Spec;
                 }
@@ -189,7 +191,7 @@ public static partial class ComponentDemoRegistry
             // Fast path: check Pro batch directly for Pro entries (only 13 specs)
             if (entry.IsPro)
             {
-                if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var proSpec))
+                if (GetOrBuildBatch(ref s_batchPro, static m => RegisterPro(m)).TryGetValue(entry.Slug, out var proSpec))
                 {
                     return proSpec;
                 }
@@ -198,7 +200,7 @@ public static partial class ComponentDemoRegistry
             // Fast path: check optional Markdown/Chat/Monaco batch for matching slugs
             if (entry.Slug is "markdown" or "chat-thread" or "code-editor" or "diff-editor")
             {
-                if (GetOrBuildBatch(ref s_batchEditors, RegisterMarkdownAndEditor).TryGetValue(entry.Slug, out var edSpec))
+                if (GetOrBuildBatch(ref s_batchEditors, static m => RegisterMarkdownAndEditor(m)).TryGetValue(entry.Slug, out var edSpec))
                 {
                     return edSpec;
                 }
@@ -221,34 +223,34 @@ public static partial class ComponentDemoRegistry
 
             if (preferC)
             {
-                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out var s)) return s;
-                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out s)) return s;
-                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchC, static m => RegisterBatchC(m)).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchB, static m => RegisterBatchB(m)).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchA, static m => RegisterBatchA(m)).TryGetValue(entry.Slug, out s)) return s;
             }
             else if (preferB)
             {
-                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out var s)) return s;
-                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out s)) return s;
-                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchB, static m => RegisterBatchB(m)).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchA, static m => RegisterBatchA(m)).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchC, static m => RegisterBatchC(m)).TryGetValue(entry.Slug, out s)) return s;
             }
             else
             {
-                if (GetOrBuildBatch(ref s_batchA, RegisterBatchA).TryGetValue(entry.Slug, out var s)) return s;
-                if (GetOrBuildBatch(ref s_batchB, RegisterBatchB).TryGetValue(entry.Slug, out s)) return s;
-                if (GetOrBuildBatch(ref s_batchC, RegisterBatchC).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchA, static m => RegisterBatchA(m)).TryGetValue(entry.Slug, out var s)) return s;
+                if (GetOrBuildBatch(ref s_batchB, static m => RegisterBatchB(m)).TryGetValue(entry.Slug, out s)) return s;
+                if (GetOrBuildBatch(ref s_batchC, static m => RegisterBatchC(m)).TryGetValue(entry.Slug, out s)) return s;
             }
 
-            if (GetOrBuildBatch(ref s_batchTrack1, RegisterTrack1).TryGetValue(entry.Slug, out var fallbackTrack1))
+            if (GetOrBuildBatch(ref s_batchTrack1, static m => RegisterTrack1(m)).TryGetValue(entry.Slug, out var fallbackTrack1))
             {
                 return fallbackTrack1;
             }
 
-            if (GetOrBuildBatch(ref s_batchPro, RegisterPro).TryGetValue(entry.Slug, out var fallbackPro))
+            if (GetOrBuildBatch(ref s_batchPro, static m => RegisterPro(m)).TryGetValue(entry.Slug, out var fallbackPro))
             {
                 return fallbackPro;
             }
 
-            if (GetOrBuildBatch(ref s_batchTrack2, RegisterTrack2).TryGetValue(entry.Slug, out var track2Spec))
+            if (GetOrBuildBatch(ref s_batchTrack2, static m => RegisterTrack2(m)).TryGetValue(entry.Slug, out var track2Spec))
             {
                 return track2Spec;
             }

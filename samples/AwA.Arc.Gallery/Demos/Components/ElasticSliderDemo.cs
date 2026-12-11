@@ -16,7 +16,7 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// </summary>
 public static partial class ElasticSliderDemo
 {
-    private static readonly CultureInfo s_culture = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_culture = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private static readonly IReadOnlyList<SliderMark> s_brightnessMarks =
     [

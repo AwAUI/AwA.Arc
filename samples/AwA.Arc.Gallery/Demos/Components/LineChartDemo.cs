@@ -21,7 +21,7 @@ namespace AwA.Arc.Gallery.Demos.Components;
 public static partial class LineChartDemo
 {
     private static readonly DateTime s_today = new(2026, 9, 30);
-    private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
+    private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     private static readonly string[] s_months =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

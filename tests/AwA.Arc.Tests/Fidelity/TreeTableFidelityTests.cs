@@ -454,4 +454,41 @@ public sealed partial class TreeTableFidelityTests(ITestOutputHelper output)
         // Restore default Light theme
         ArcTheme.Apply(t => t.Dark(false));
     }
+
+    [Fact]
+    public void TreeTable_SortFlipAnimation_GlidesSmoothlyWithZeroRebuilds_AndSettlesCleanly()
+    {
+        using var host = new ArcTestHost(width: 760f, height: 520f);
+        TreeTable? table = null;
+
+        host.Mount(new TreeTable
+        {
+            DefaultExpandedIds = ["src", "arc", "tests"],
+            Columns = s_columns,
+            Rows = s_sampleRows,
+            MotionLevelOverride = ArcMotionLevel.Full,
+            OnReady = t => table = t,
+        });
+
+        Assert.NotNull(table);
+        Assert.False(table!.HasActiveAnimationTimer);
+
+        // Sort by LOC ascending -> "readme" moves from bottom to top, "src" moves down
+        var sortBtns = host.FindAllBySlot("arc-tree-table-sort");
+        host.Click(sortBtns[2]);
+
+        Assert.True(table.HasActiveAnimationTimer);
+        double initialReadmeOffset = table.GetRowFlipOffset("readme");
+        Assert.True(initialReadmeOffset > 50.0, $"Expected readme moving up to have positive FLIP offset, got {initialReadmeOffset:F2}");
+
+        int buildsAfterSort = table.BuildCount;
+        for (int i = 0; i < 60; i++)
+        {
+            host.AdvanceClock(16.0);
+        }
+
+        Assert.False(table.HasActiveAnimationTimer);
+        Assert.Equal(0.0, table.GetRowFlipOffset("readme"));
+        Assert.Equal(buildsAfterSort, table.BuildCount);
+    }
 }

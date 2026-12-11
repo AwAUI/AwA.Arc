@@ -5259,42 +5259,36 @@ internal sealed partial class BatchCJsonViewerDemo : Component
 
 internal sealed partial class BatchCTreeViewDemo : Component
 {
-    private static readonly string[] s_defaultExpanded = ["root", "pickers", "charts"];
+    private static readonly string[] s_defaultExpanded = ["src", "components"];
 
     private static readonly TreeNodeItem[] s_items =
     [
-        new("root", "src/AwA.Arc", ArcIcons.Folder,
+        new("src", "src", ArcIcons.Folder,
         [
-            new("pickers", "Pickers", ArcIcons.Folder,
+            new("components", "components", ArcIcons.Folder,
             [
-                new("calendar", "Calendar.cs", ArcIcons.FileCode),
-                new("date-picker", "DatePicker.cs", ArcIcons.FileCode),
-                new("color-picker", "ColorPicker.cs", ArcIcons.FileCode),
+                new("button", "button.tsx", ArcIcons.FileCode),
+                new("styles", "button.module.css", ArcIcons.FileCode),
+                new("tree-view", "tree-view.tsx", ArcIcons.FileCode),
             ]),
-            new("charts", "Charts", ArcIcons.Folder,
+            new("styles-dir", "styles", ArcIcons.Folder,
             [
-                new("bar-chart", "BarChart.cs", ArcIcons.FileCode),
-                new("line-chart", "LineChart.cs", ArcIcons.FileCode),
-                new("donut-chart", "DonutChart.cs", ArcIcons.FileCode),
-                new("gauge", "Gauge.cs", ArcIcons.FileCode),
+                new("tokens", "tokens.json", ArcIcons.FileCode),
+                new("arc-css", "arc.css", ArcIcons.FileCode),
             ]),
-            new("tables", "Tables", ArcIcons.Folder,
-            [
-                new("table", "Table.cs", ArcIcons.FileCode),
-                new("json-viewer", "JsonViewer.cs", ArcIcons.FileCode),
-                new("tree-view", "TreeView.cs", ArcIcons.FileCode),
-            ]),
-            new("readme", "README.md", ArcIcons.FileText),
+            new("page", "page.tsx", ArcIcons.FileCode),
         ]),
+        new("package", "package.json", ArcIcons.FileCode),
+        new("readme", "README.md", ArcIcons.FileText),
     ];
 
-    private readonly State<string> _selected = new("color-picker");
+    private readonly State<string> _selected = new("button");
 
     protected override Node Build()
     {
         return new Div
         {
-            Class = "flex w-full max-w-[380px] flex-col gap-3",
+            Class = "flex w-full max-w-[390px] flex-col gap-3",
             Children =
             [
                 new TreeView
@@ -5310,7 +5304,7 @@ internal sealed partial class BatchCTreeViewDemo : Component
                     Children =
                     [
                         new UIText("Selected node") { Class = "text-muted" },
-                        new UIText(_selected.Value) { Class = "font-mono font-medium text-accent" },
+                        new UIText(_selected.Value) { Class = "font-mono font-medium text-foreground" },
                     ],
                 },
             ],

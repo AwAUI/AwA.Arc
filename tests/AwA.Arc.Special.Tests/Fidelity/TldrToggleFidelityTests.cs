@@ -378,4 +378,55 @@ public sealed partial class TldrToggleFidelityTests
         host.Mount(new Div());
         Assert.False(card.HasActiveLoop);
     }
+
+    // ---- 8. Initial Glide Pill Alignment & Narrow Track Sizing ----
+
+    [Fact]
+    public void ModeGlidePill_AlignsToMeasuredActiveButton_OnInitialMount_AndNarrowMode()
+    {
+        using var pair = MountToggle(width: 440f, height: 700f, setup: c =>
+        {
+            c.Simulation = TldrToggleSimulation.CreateDefault();
+            c.AutoPlay = false;
+        });
+        var (host, card) = pair;
+
+        var modeButtons = host.FindBySlot("arc-tldr-toggle-modes");
+        Assert.NotNull(modeButtons);
+        var modeTrack = modeButtons!.Parent!;
+        var glideSurface = modeTrack.Children[0];
+        var fullBtn = modeButtons.Children[0];
+        var summaryBtn = modeButtons.Children[1];
+        var pointsBtn = modeButtons.Children[2];
+
+        // 1. On initial mount (Full, AutoPlay=false), pill must match real "Full" button width/X, not a stale 80px fallback
+        Rect surfaceRect = glideSurface.GetBoundingClientRect();
+        Rect fullRect = fullBtn.GetBoundingClientRect();
+        Assert.True(card.ModeGlideEngine.HasTarget);
+        Assert.InRange(card.ModeGlideEngine.CurrentX, fullRect.X - surfaceRect.X - 0.5, fullRect.X - surfaceRect.X + 0.5);
+        Assert.InRange(card.ModeGlideEngine.CurrentWidth, fullRect.Width - 0.5, fullRect.Width + 0.5);
+        Assert.True(card.ModeGlideEngine.CurrentX + card.ModeGlideEngine.CurrentWidth <= summaryBtn.GetBoundingClientRect().X - surfaceRect.X + 0.5);
+
+        // 2. In narrow mode (< 520px), modeTrack must hug the 3 mode buttons instead of stretching full card width
+        Assert.True(card.IsNarrow);
+        Rect trackRect = modeTrack.GetBoundingClientRect();
+        Rect buttonsRect = modeButtons.GetBoundingClientRect();
+        Assert.InRange(trackRect.Width, buttonsRect.Width + 6f, buttonsRect.Width + 12f);
+
+        // 3. Switching to Summary and KeyPoints tracks each button's exact measured bounds
+        card.SetMode(TldrMode.Summary);
+        for (int i = 0; i < 40; i++) host.AdvanceClock(16);
+        Rect summaryRect = summaryBtn.GetBoundingClientRect();
+        Assert.InRange(card.ModeGlideEngine.CurrentX, summaryRect.X - surfaceRect.X - 0.5, summaryRect.X - surfaceRect.X + 0.5);
+        Assert.InRange(card.ModeGlideEngine.CurrentWidth, summaryRect.Width - 0.5, summaryRect.Width + 0.5);
+
+        card.SetMode(TldrMode.KeyPoints);
+        for (int i = 0; i < 40; i++) host.AdvanceClock(16);
+        Rect pointsRect = pointsBtn.GetBoundingClientRect();
+        Assert.InRange(card.ModeGlideEngine.CurrentX, pointsRect.X - surfaceRect.X - 0.5, pointsRect.X - surfaceRect.X + 0.5);
+        Assert.InRange(card.ModeGlideEngine.CurrentWidth, pointsRect.Width - 0.5, pointsRect.Width + 0.5);
+
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
 }

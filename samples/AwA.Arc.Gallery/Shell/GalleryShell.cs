@@ -138,7 +138,14 @@ public sealed partial class GalleryShell : Component
 
     private void Navigate(GalleryRoute next)
     {
+        if (next.Kind == GalleryRouteKind.Component
+            && !string.IsNullOrEmpty(next.Slug)
+            && GalleryBundleRouter.TrySwitchForSlug(next.Slug, ArcThemeManager.Peek().Appearance == ArcAppearance.Dark))
+        {
+            return;
+        }
         _hasNavigated = true;
         _route.Value = next;
+        GalleryBundleRouter.PushPathHandler?.Invoke(GalleryBundleRouter.PathForRoute(next));
     }
 }
