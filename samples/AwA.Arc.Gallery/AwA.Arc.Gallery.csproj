@@ -1,31 +1,50 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <ArcGalleryBundle Condition="'$(ArcGalleryBundle)' == ''">All</ArcGalleryBundle>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>false</IsPackable>
     <RootNamespace>AwA.Arc.Gallery</RootNamespace>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUITailwindRegister>false</AwAUITailwindRegister>
+    <EnableDefaultAwauiFileNesting>false</EnableDefaultAwauiFileNesting>
   </PropertyGroup>
+
+  <!-- Always-included shell & core packages -->
   <ItemGroup>
     <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="../../src/AwA.Arc/AwA.Arc.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Pixel/AwA.Arc.Themes.Pixel.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- Core / Pro bundle packages -->
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core' or '$(ArcGalleryBundle)' == 'Blocks'">
+    <ProjectReference Include="../../src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'">
     <ProjectReference Include="../../src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.GradientMesh/AwA.Arc.GradientMesh.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" PrivateAssets="compile" />
+  </ItemGroup>
+
+  <!-- Ai / Special bundle packages -->
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'">
     <ProjectReference Include="../../src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
-    <ProjectReference Include="../../src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Blocks / Screens / Mobile bundle packages -->
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'">
     <ProjectReference Include="../../src/AwA.Arc.Blocks.Ai/AwA.Arc.Blocks.Ai.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Blocks.Analytics/AwA.Arc.Blocks.Analytics.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
@@ -33,6 +52,16 @@
     <ProjectReference Include="../../src/AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Blocks/AwA.Arc.Blocks.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj" />
+  </ItemGroup>
+
+  <!-- Studio bundle packages (Editor/Monarch + Markdown/Chat/A2UI + RichText/DataGrid/3D/Media/Pdf/Terminal/Dock/Ribbon/Workflow) -->
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'">
+    <ProjectReference Include="../../src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Dock/AwA.Arc.Dock.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Ribbon/AwA.Arc.Ribbon.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
@@ -44,48 +73,44 @@
     <ProjectReference Include="../../src/AwA.Arc.Audio/AwA.Arc.Audio.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Video/AwA.Arc.Video.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Graphics3D/AwA.Arc.Graphics3D.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/gallery.css" ClassName="GalleryTailwind" />
     <AwAUITailwindImport Include="Styles/gallery-extensions.css" />
-    <!-- Scan all UI component packages into one unified, canonically ordered Tailwind stylesheet
-         so extension packages never suffer cross-stylesheet shorthand clobbering or 20x cascade overhead. -->
     <AwAUITailwindSource Include="../../src/AwA.Arc/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Pro/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.AdvancedCharts/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.QrCode/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.GradientMesh/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Chat/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Markdown/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Editor.Controls/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Special/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Special.Ai/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Blocks*/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Mobile/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Dock/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Ribbon/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Workflow/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.RichTextEditor/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.DataGrid/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.A2UI/Rendering/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Terminal/Rendering/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Pdf/Viewer/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Audio/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Video/Controls/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Video/Captions/**/*.cs" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc.Graphics3D/UI/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Pro/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.QrCode/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.GradientMesh/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special.Ai/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.AdvancedCharts/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Blocks*/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Mobile/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Chat/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Markdown/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Editor.Controls/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Dock/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Ribbon/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Workflow/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.RichTextEditor/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.DataGrid/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.A2UI/Rendering/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Terminal/Rendering/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Pdf/Viewer/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Audio/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Video/Controls/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Video/Captions/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Graphics3D/UI/**/*.cs" />
   </ItemGroup>
+
   <ItemGroup>
-    <EmbeddedResource Include="Assets/Graphics3D/Dafeiyu.glb" LogicalName="AwA.Arc.Gallery.Assets.Graphics3D.Dafeiyu.glb" />
-    <EmbeddedResource Include="Assets/Video/*.webp" LogicalName="AwA.Arc.Gallery.Assets.Video.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Assets/Video/*.vtt" LogicalName="AwA.Arc.Gallery.Assets.Video.%(Filename)%(Extension)" />
-    <Content Include="Assets/Video/*.mp4" CopyToOutputDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
+    <Content Include="Assets/Graphics3D/Dafeiyu.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Graphics3D/Dafeiyu.glb" />
+    <Content Include="Assets/Video/*.webp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
+    <Content Include="Assets/Video/*.vtt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
+    <Content Include="Assets/Video/*.mp4" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Assets/Video/%(Filename)%(Extension)" />
   </ItemGroup>
+
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
+  <Import Project="GalleryBundles.props" />
 </Project>

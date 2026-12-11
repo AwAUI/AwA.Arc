@@ -28,7 +28,9 @@ public sealed class ArcGalleryApp : Application
     public override void Initialize()
     {
         ArcControls.Register();
+#if !ARC_BUNDLE_CORE && !ARC_BUNDLE_AI && !ARC_BUNDLE_BLOCKS
         ArcHighlighting.Enable();
+#endif
         ArcTheme.Register();
         GalleryTailwind.Register();
     }

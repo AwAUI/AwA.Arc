@@ -1,0 +1,136 @@
+using System;
+using System.Runtime.InteropServices.JavaScript;
+using System.Threading.Tasks;
+using AwA.Arc.Fonts;
+using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.NetWasm.Bridge;
+using AwAUI.Browser;
+using AwAUI.Browser.Interop;
+using AwAUI.Graphics;
+using AwAUI.Render;
+using AwAUI.Rhi.WebGL;
+using AwAUI.Text;
+using AwAUI.UI;
+
+namespace AwA.Arc.Gallery.NetWasm;
+
+/// <summary>
+/// NetWasm 页面模块入口：由 <c>main.mjs</c> 调用 <see cref="Start"/> 挂载 <see cref="ArcGalleryApp"/>，
+/// 页面关闭时调用 <see cref="Stop"/> 释放渲染后端与窗口会话。
+/// </summary>
+public static partial class Program
+{
+    const string FontResourceName = "AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf";
+    static readonly string[] SansGenericFamilies = ["sans-serif", "system-ui", "ui-sans-serif", "serif"];
+    static readonly string[] MonoGenericFamilies = ["monospace", "ui-monospace"];
+
+    static IDisposable? s_session;
+    static RenderBackend? s_backend;
+
+    [JSExport("start")]
+    public static async Task Start()
+    {
+        NetWasmHeap.EnsureSynced();
+        GalleryAssets.NetworkLoader = static url => BrowserInterop.FetchAssetBytes(url);
+        GalleryBundleRouter.SwitchBundleHandler = static (bundle, slug, isDark) =>
+        {
+            BrowserInterop.SwitchBundle(bundle, slug, isDark);
+            return true;
+        };
+        GalleryBundleRouter.PushPathHandler = static path => BrowserInterop.PushRoutePath(path);
+
+        string search = BrowserInterop.GetLocationSearch();
+        string pathname = BrowserInterop.GetLocationPathname();
+        bool useWebGL = search.IndexOf("renderer=software", StringComparison.OrdinalIgnoreCase) < 0
+            && search.IndexOf("renderer=canvas", StringComparison.OrdinalIgnoreCase) < 0;
+        bool dark = search.IndexOf("dark=1", StringComparison.OrdinalIgnoreCase) >= 0
+            || search.IndexOf("theme=dark", StringComparison.OrdinalIgnoreCase) >= 0;
+        string? page = ResolvePageFromPath(pathname) ?? QueryParam(search, "page");
+
+        var textEngine = CreateTextEngine();
+        var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
+        var window = platform.AttachCanvas("app", new BrowserWindowOptions { WebGL = useWebGL });
+        s_backend = useWebGL
+            ? await WebGLRenderer.CreateAsync(window.Handle, preferGpu: true).ConfigureAwait(true)
+            : new SoftwareRenderBackend();
+
+        var lifetime = new SingleViewApplicationLifetime(window, platform, s_backend, textEngine);
+        s_session = lifetime.Attach(new ArcGalleryApp(page, dark), Array.Empty<string>());
+    }
+
+    [JSExport("stop")]
+    public static void Stop()
+    {
+        s_session?.Dispose();
+        s_session = null;
+        s_backend?.Dispose();
+        s_backend = null;
+    }
+
+    static string? ResolvePageFromPath(string pathname)
+    {
+        if (string.IsNullOrWhiteSpace(pathname)) return null;
+        string trimmed = pathname.Trim('/');
+        if (trimmed.StartsWith("arc/", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[4..];
+        }
+        else if (string.Equals(trimmed, "arc", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (string.IsNullOrEmpty(trimmed)) return null;
+
+        string[] parts = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 1)
+        {
+            return parts[0];
+        }
+        if (parts.Length >= 2)
+        {
+            // /arc/{bundle}/{slug} or /arc/docs/{slug}
+            return parts[1];
+        }
+        return null;
+    }
+
+    static string? QueryParam(string search, string key)
+    {
+        if (string.IsNullOrEmpty(search)) return null;
+        string trimmed = search[0] == '?' ? search[1..] : search;
+        foreach (string part in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            if (string.Equals(part[..eq], key, StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(part[(eq + 1)..]);
+            }
+        }
+        return null;
+    }
+
+    static TextEngine CreateTextEngine()
+    {
+        var fonts = new FontCollection();
+        foreach (var asset in ArcFonts.Geist.Assets)
+        {
+            fonts.Register(asset.GetBytes().ToArray());
+        }
+        foreach (var asset in ArcFonts.GeistMono.Assets)
+        {
+            fonts.Register(asset.GetBytes().ToArray());
+        }
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream(FontResourceName)
+            ?? throw new InvalidOperationException("Missing embedded font resource: " + FontResourceName);
+        byte[] bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        fonts.Register(bytes);
+
+        foreach (string family in SansGenericFamilies)
+            fonts.SetGenericFamily(family, "Geist");
+        foreach (string family in MonoGenericFamilies)
+            fonts.SetGenericFamily(family, "Geist Mono");
+        return new DefaultTextEngine(fonts);
+    }
+}

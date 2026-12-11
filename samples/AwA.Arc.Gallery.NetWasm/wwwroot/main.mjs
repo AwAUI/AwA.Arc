@@ -1,0 +1,137 @@
+const VALID_BUNDLES = new Set(['core', 'ai', 'blocks', 'studio']);
+const BUNDLE_LABELS = {
+    core: 'Core & Pro',
+    ai: 'AI & Special',
+    blocks: 'Blocks & Charts',
+    studio: 'Studio (Editor · 3D · Media)',
+};
+
+let activeApp = null;
+let activeBundle = null;
+let switching = false;
+
+function resolveBundleFromLocation() {
+    const trimmed = location.pathname.replace(/^\/+|\/+$/g, '');
+    const parts = trimmed.split('/').filter(Boolean);
+    // Strip leading "arc" prefix if present
+    const rest = parts[0] === 'arc' ? parts.slice(1) : parts;
+    if (rest.length >= 2 && VALID_BUNDLES.has(rest[0].toLowerCase())) {
+        return rest[0].toLowerCase();
+    }
+    const q = new URLSearchParams(location.search).get('bundle');
+    if (q && VALID_BUNDLES.has(q.toLowerCase())) {
+        return q.toLowerCase();
+    }
+    return 'core';
+}
+
+function showOverlay(message, dark) {
+    let overlay = document.getElementById('loading');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'loading';
+        overlay.setAttribute('role', 'status');
+        overlay.setAttribute('aria-live', 'polite');
+        overlay.innerHTML = '<div class="spinner"></div><span id="loading-text"></span>';
+        document.body.appendChild(overlay);
+    }
+    overlay.classList.remove('hide');
+    overlay.classList.toggle('dark', !!dark);
+    const text = document.getElementById('loading-text');
+    if (text) text.textContent = message;
+}
+
+function hideOverlay() {
+    const overlay = document.getElementById('loading');
+    if (overlay) {
+        requestAnimationFrame(() => {
+            overlay.classList.add('hide');
+            setTimeout(() => overlay.remove(), 220);
+        });
+    }
+}
+
+function resetCanvas() {
+    const oldCanvas = document.getElementById('app');
+    if (oldCanvas && oldCanvas.parentNode) {
+        const fresh = document.createElement('canvas');
+        fresh.id = 'app';
+        oldCanvas.parentNode.replaceChild(fresh, oldCanvas);
+    }
+}
+
+async function mountBundle(bundle) {
+    const target = VALID_BUNDLES.has(bundle) ? bundle : 'core';
+    const isDark = /[?&](dark=1|theme=dark)\b/i.test(location.search);
+    showOverlay(`Loading AwA.Arc · ${BUNDLE_LABELS[target] || target}…`, isDark);
+
+    try {
+        if (activeApp) {
+            try { activeApp.stop(); } catch { /* ignore */ }
+            activeApp = null;
+            resetCanvas();
+        }
+
+        const mod = await import(`./bundles/${target}/AwA.Arc.Gallery.NetWasm.mjs`);
+        const heapState = (globalThis.__awauiNetWasmHeap = { buf: null, u8: null });
+        const app = await mod.open();
+        activeApp = app;
+        activeBundle = target;
+
+        globalThis.getDotnetRuntime = () => ({
+            localHeapViewU8() {
+                if (heapState.buf === null || heapState.buf.byteLength === 0) {
+                    app.SyncHeap();
+                }
+                return heapState.u8;
+            },
+            async getAssemblyExports(name) {
+                if (name === 'AwAUI.Browser') {
+                    return { AwAUI: { Browser: { Interop: { BrowserCallbacks: app } } } };
+                }
+                if (name === 'AwAUI.Rhi.WebGL') {
+                    return { AwAUI: { Rhi: { WebGL: { Interop: { WebGLCallbacks: app } } } } };
+                }
+                return {};
+            },
+        });
+
+        await app.start();
+        hideOverlay();
+    } catch (err) {
+        console.error(`Failed to start AwA.Arc bundle "${target}":`, err);
+        const text = document.getElementById('loading-text');
+        if (text) text.textContent = `Failed to load AwA.Arc (${target}). Check console for details.`;
+    }
+}
+
+globalThis.__awauiSwitchBundle = (bundle, slug, dark) => {
+    if (switching) return;
+    switching = true;
+    const target = VALID_BUNDLES.has(bundle) ? bundle : 'core';
+    const nextPath = slug ? `/arc/${target}/${encodeURIComponent(slug)}` : `/arc`;
+    const nextSearch = dark ? '?dark=1' : '';
+    history.pushState(null, '', `${nextPath}${nextSearch}`);
+    setTimeout(async () => {
+        try {
+            await mountBundle(target);
+        } finally {
+            switching = false;
+        }
+    }, 0);
+};
+
+window.addEventListener('popstate', () => {
+    if (switching) return;
+    const nextBundle = resolveBundleFromLocation();
+    switching = true;
+    mountBundle(nextBundle).finally(() => { switching = false; });
+});
+
+window.addEventListener('pagehide', () => {
+    if (activeApp) {
+        try { activeApp.stop(); } catch { /* ignore */ }
+    }
+});
+
+mountBundle(resolveBundleFromLocation());

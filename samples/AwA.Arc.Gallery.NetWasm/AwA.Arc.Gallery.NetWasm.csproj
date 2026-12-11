@@ -1,0 +1,62 @@
+<Project Sdk="NetWasm.Sdk/0.16.1">
+  <!--
+    AwA.Arc.Gallery 的 NetWasm 浏览器宿主头：
+    - 使用 NetWasm.Sdk（net10.0-netwasm）将全部托管 CIL 静态闭世界编译为单文件独立 WASM，不含 Mono 运行时。
+    - 直接复用 AwAUI.Browser 与 AwAUI.Rhi.WebGL 的全部纯 C# 与 JS 胶水代码。
+    - 本地开发运行：dotnet run（内置静态服务器，默认 http://localhost:5080/）
+    - 生产发布：dotnet publish -c Release（产物位于 bin/Release/net10.0-netwasm/publish/）
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <OutputType>JsModule</OutputType>
+    <RootNamespace>AwA.Arc.Gallery.NetWasm</RootNamespace>
+    <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
+    <NetWasmTypeNames>false</NetWasmTypeNames>
+    <NetWasmOptimization Condition="'$(Configuration)' == 'Release' and '$(NetWasmOptimization)' == ''">Oz</NetWasmOptimization>
+    <AwAUIUseMarkup>false</AwAUIUseMarkup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantTimezone>true</InvariantTimezone>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);AWAUI_NETWASM</DefineConstants>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" AdditionalProperties="ArcGalleryBundle=$(ArcGalleryBundle)" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Platform/AwAUI.Platform.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Render/AwAUI.Render.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+  </ItemGroup>
+
+  <!-- 复用 AwAUI.Browser 与 AwAUI.Rhi.WebGL 的平台/WebGL2 源码（Interop 层由 Bridge/ 提供 NetWasm 适配） -->
+  <ItemGroup>
+    <Compile Include="$(AwAUIRoot)src/Shared/Polyfills/HashCodeCompat.cs" Link="Shared/Polyfills/HashCodeCompat.cs" />
+    <Compile Include="$(AwAUIRoot)src/Browser/AwAUI.Browser/**/*.cs"
+             Exclude="$(AwAUIRoot)src/Browser/AwAUI.Browser/Interop/BrowserInterop.cs;$(AwAUIRoot)src/Browser/AwAUI.Browser/obj/**;$(AwAUIRoot)src/Browser/AwAUI.Browser/bin/**"
+             Link="Linked/AwAUI.Browser/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/**/*.cs"
+             Exclude="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/Interop/WebGLInterop.cs;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/obj/**;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/bin/**"
+             Link="Linked/AwAUI.Rhi.WebGL/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- 随附内嵌字体（WebAssembly 无法枚举操作系统字体目录） -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-Regular.ttf"
+                      LogicalName="AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf" />
+  </ItemGroup>
+
+  <!-- NetWasm 静态声明的 JS 互操作模块（发布时自动打包并压缩，复用 AwAUI/src 下的原始 JS 胶水） -->
+  <ItemGroup>
+    <NetWasmJavaScriptModule Include="wwwroot/netwasm-heap.mjs" Module="AwAUI.NetWasm" />
+    <NetWasmJavaScriptModule Include="wwwroot/netwasm-browser.mjs" Module="AwAUI.Browser" />
+    <NetWasmJavaScriptModule Include="wwwroot/netwasm-webgl.mjs" Module="AwAUI.Rhi.WebGL" />
+  </ItemGroup>
+
+  <!-- 页面入口与按需网络加载的静态资源（3D 模型等大资源不打进 .wasm，发布后按需 fetch） -->
+  <ItemGroup>
+    <Content Include="wwwroot/index.html" Link="index.html" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="wwwroot/main.mjs" Link="main.mjs" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../AwA.Arc.Gallery/Assets/Graphics3D/Dafeiyu.glb" Link="Assets/Graphics3D/Dafeiyu.glb" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
