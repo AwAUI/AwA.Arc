@@ -86,6 +86,7 @@ public sealed partial class RealtimeStream : Component
     private long _rangeDropped = -1;
     private double _rangeLow;
     private double _rangeHigh;
+    private string _trimmedUnit = string.Empty;
     private double _axisLow;
     private double _axisHigh = 1.0;
     private double _targetLow;
@@ -1883,8 +1884,8 @@ public sealed partial class RealtimeStream : Component
         int cursor = CursorIndex;
         double val = empty ? 0.0 : (cursor >= 0 ? _buffer.ValueAt(cursor) : _buffer.ValueAt(_buffer.Count - 1));
         bool alertTint = Threshold is { } thr && val >= thr;
-        string displayText = empty ? "–" : (custom ? FormatValue(val) : FormatHeadlineNumber(val));
-        string trimmedUnit = (Unit ?? string.Empty).Trim();
+        string displayText = empty ? "–" : (custom ? FormatValue(val) : (_digitReels.Count == 0 ? FormatHeadlineNumber(val) : string.Empty));
+        string trimmedUnit = _trimmedUnit;
 
         _renderer.PaintHeaderValue(
             ctx.DrawingContext,
@@ -2018,6 +2019,7 @@ public sealed partial class RealtimeStream : Component
             _lastMinimum = Minimum;
             _lastMaximum = Maximum;
             _lastUnit = Unit;
+            _trimmedUnit = (Unit ?? string.Empty).Trim();
             _lastEmptyLabel = EmptyLabel;
             _lastValueFormatter = ValueFormatter;
             _lastTimeFormatter = TimeFormatter;
@@ -2060,6 +2062,7 @@ public sealed partial class RealtimeStream : Component
                 || !ReferenceEquals(TimeFormatter, _lastTimeFormatter))
             {
                 _lastUnit = Unit;
+                _trimmedUnit = (Unit ?? string.Empty).Trim();
                 _lastEmptyLabel = EmptyLabel;
                 _lastValueFormatter = ValueFormatter;
                 _lastTimeFormatter = TimeFormatter;

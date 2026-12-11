@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
@@ -9,9 +10,9 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Blocks;
 
 /// <summary>
-/// 7×24 hourly activity terrain visualizer with 3D isometric extrusion and flat heatmap modes,
-/// orbit angle and elevation controls, selected day/hour readout, and summary statistics
-/// (total events, peak hour, busiest day).
+/// 7×24 hourly activity terrain visualizer with 3D isometric extrusion on a retained <see cref="DrawingSurface"/>
+/// (reusable <see cref="PathBuilder"/>, pre-allocated depth sort buffer, interactive drag-to-orbit &amp; tilt with
+/// 0 DOM rebuilds, 60Hz spring camera interpolation, 0 idle timers) and flat interactive heatmap mode.
 /// </summary>
 public sealed partial class ActivityTerrain : Component
 {
@@ -23,6 +24,8 @@ public sealed partial class ActivityTerrain : Component
         new("flat", "Flat Heatmap"),
     ];
 
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+
     private readonly State<string> _viewMode = new("iso");
     private readonly State<double> _orbitDeg = new(36.0);
     private readonly State<double> _elevationDeg = new(34.0);
@@ -30,19 +33,104 @@ public sealed partial class ActivityTerrain : Component
     private readonly State<int> _selectedHour = new(14);
     private readonly State<string> _announcement = new("");
 
+    // Retained DrawingSurface & zero-allocation 3D terrain buffers
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly PathBuilder _quadPath = new();
+    private readonly (int D, int H, double Depth)[] _depthOrder = new (int, int, double)[7 * 24];
+
+    private double _currentOrbit = 36.0;
+    private double _targetOrbit = 36.0;
+    private double _orbitVel;
+    private double _currentElev = 34.0;
+    private double _targetElev = 34.0;
+    private double _elevVel;
+    private bool _dragging;
+    private Point _lastPointer;
+    private int _lastMaxCell = 1;
+    private int _lastSelDay = 2;
+    private int _lastSelHour = 14;
+
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private IDisposable? _frameSchedule;
+    private Action? _tickAction;
+    private int _paintVersion;
+    private bool _readyFired;
+
+    // ---- Diagnostics ----
+    internal int BuildCount { get; private set; }
+    internal int PaintCount { get; private set; }
+    internal int FrameTickCount { get; private set; }
+    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal double CurrentOrbitDeg => _currentOrbit;
+    internal double CurrentElevationDeg => _currentElev;
+
     public string Title { get; set; } = "Hourly activity terrain";
     public string Subtitle { get; set; } = "7×24 workspace event density rendered as an interactive 3D terrain or flattened heatmap.";
+    public ArcMotionLevel? MotionLevel { get; set; }
+    public Action<ActivityTerrain>? OnReady { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+
+    public void SetOrbit(double deg)
+    {
+        double clamped = Math.Clamp(deg, -60, 60);
+        _orbitDeg.Value = clamped;
+        _targetOrbit = clamped;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _currentOrbit = clamped;
+            _orbitVel = 0;
+            InvalidateSurface();
+        }
+        else
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    public void SetElevation(double deg)
+    {
+        double clamped = Math.Clamp(deg, 18, 64);
+        _elevationDeg.Value = clamped;
+        _targetElev = clamped;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _currentElev = clamped;
+            _elevVel = 0;
+            InvalidateSurface();
+        }
+        else
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopAnimationLoop();
+    }
+
     protected override Node Build()
     {
+        BuildCount++;
         var tokens = ArcThemeManager.Tokens;
         string mode = _viewMode.Value;
         double orbitDeg = _orbitDeg.Value;
         double elevDeg = _elevationDeg.Value;
         int selDay = Math.Clamp(_selectedDay.Value, 0, 6);
         int selHour = Math.Clamp(_selectedHour.Value, 0, 23);
+
+        _targetOrbit = orbitDeg;
+        _targetElev = elevDeg;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _currentOrbit = orbitDeg;
+            _currentElev = elevDeg;
+            _orbitVel = 0;
+            _elevVel = 0;
+        }
 
         var grid = ActivityGrid;
         int totalEvents = 0;
@@ -66,11 +154,29 @@ public sealed partial class ActivityTerrain : Component
             }
         }
 
+        _lastMaxCell = maxCell;
+        _lastSelDay = selDay;
+        _lastSelHour = selHour;
+
         int busiestDay = 0;
         for (int d = 1; d < 7; d++)
         {
             if (dayTotals[d] > dayTotals[busiestDay]) busiestDay = d;
         }
+
+        UseEffect(() =>
+        {
+            if (!_readyFired)
+            {
+                _readyFired = true;
+                OnReady?.Invoke(this);
+            }
+            if (NeedsAnimation())
+            {
+                EnsureAnimationLoop();
+            }
+            return StopAnimationLoop;
+        });
 
         var trailing = new SegmentedControl
         {
@@ -87,7 +193,6 @@ public sealed partial class ActivityTerrain : Component
         Node stage;
         if (mode == "flat")
         {
-            // Interactive clickable 7×24 flat heatmap
             var rows = new NodeList(7);
             for (int d = 0; d < 7; d++)
             {
@@ -105,6 +210,7 @@ public sealed partial class ActivityTerrain : Component
 
                     var btn = new UIButton
                     {
+                        Key = $"cell-{d}-{h}",
                         Class = BlockParts.Cn(
                             "arc-analytics-cell flex-1 h-7 rounded-[3px] cursor-pointer outline-none",
                             active ? "ring-2 ring-foreground" : null),
@@ -120,7 +226,7 @@ public sealed partial class ActivityTerrain : Component
                     btn.Attributes["aria-label"] = string.Format(CultureInfo.InvariantCulture, "{0} {1:00}:00 {2} events", DayNames[dd], hh, val);
                     cells.Add(btn);
                 }
-                rows.Add(new Div { Class = "flex items-center gap-1", Children = cells });
+                rows.Add(new Div { Key = "row-" + d.ToString(CultureInfo.InvariantCulture), Class = "flex items-center gap-1", Children = cells });
             }
 
             stage = new Div
@@ -139,31 +245,36 @@ public sealed partial class ActivityTerrain : Component
         }
         else
         {
-            // 3D isometric bar terrain projection on PaintSurface
-            Color baseCol = tokens.SurfaceMuted;
-            Color highCol = tokens.Series1;
-            Color accentCol = tokens.Accent;
-            Color borderCol = tokens.Surface;
-            Color focusCol = tokens.Foreground;
-
-            var surface = new PaintSurface((dc, bounds) =>
+            // Retained DrawingSurface for 3D isometric terrain (0 per-frame DOM rebuilds!)
+            _paintDelegate ??= PaintSurface;
+            var surface = new DrawingSurface(_paintDelegate)
             {
-                dc.FillRoundRect(new RoundRect(bounds, 12f), ArcColor.WithOpacity(baseCol, 0.45));
-                DrawIsometricTerrain(dc, bounds, grid, maxCell, orbitDeg, elevDeg, selDay, selHour, baseCol, highCol, accentCol, borderCol, focusCol);
-            })
-            {
+                Ref = _surfaceRef,
                 Width = 640f,
                 Height = 290f,
+                PaintVersion = _paintVersion,
+                ClipToBounds = true,
                 Style = "width: 100%; height: 290px;",
-                Class = "block",
+                Class = "block select-none",
             };
+            surface.Attributes["data-slot"] = "arc-activity-terrain-surface";
+
+            var interactiveCanvas = new Div
+            {
+                Class = "relative w-full overflow-hidden rounded-control cursor-grab active:cursor-grabbing select-none",
+                OnPointerDown = OnCanvasPointerDown,
+                OnPointerMove = OnCanvasPointerMove,
+                OnPointerUp = OnCanvasPointerUp,
+                Children = [surface],
+            };
+            interactiveCanvas.Attributes["data-slot"] = "arc-activity-terrain-stage";
 
             stage = new Div
             {
                 Class = "flex flex-col gap-3 rounded-panel border border-border bg-surface-raised p-4",
                 Children =
                 [
-                    surface,
+                    interactiveCanvas,
                     new Div
                     {
                         Class = "grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1",
@@ -178,7 +289,7 @@ public sealed partial class ActivityTerrain : Component
                                     new Div
                                     {
                                         Class = "flex-1",
-                                        Children = [new Slider { Min = -60, Max = 60, Step = 2, Value = orbitDeg, ValueChanged = v => _orbitDeg.Value = v }],
+                                        Children = [new Slider { Min = -60, Max = 60, Step = 2, Value = orbitDeg, ValueChanged = SetOrbit }],
                                     },
                                 ],
                             },
@@ -191,7 +302,7 @@ public sealed partial class ActivityTerrain : Component
                                     new Div
                                     {
                                         Class = "flex-1",
-                                        Children = [new Slider { Min = 18, Max = 64, Step = 2, Value = elevDeg, ValueChanged = v => _elevationDeg.Value = v }],
+                                        Children = [new Slider { Min = 18, Max = 64, Step = 2, Value = elevDeg, ValueChanged = SetElevation }],
                                     },
                                 ],
                             },
@@ -201,7 +312,6 @@ public sealed partial class ActivityTerrain : Component
             };
         }
 
-        // Selected hour readout + day/hour selectors
         int selVal = grid[selDay, selHour];
         var dayPills = new NodeList(7);
         for (int d = 0; d < 7; d++)
@@ -266,25 +376,114 @@ public sealed partial class ActivityTerrain : Component
             ]);
     }
 
-    private static void DrawIsometricTerrain(
-        DrawingContext dc,
-        Rect bounds,
-        int[,] grid,
-        int maxCell,
-        double orbitDeg,
-        double elevDeg,
-        int selDay,
-        int selHour,
-        Color baseCol,
-        Color highCol,
-        Color accentCol,
-        Color borderCol,
-        Color focusCol)
+    // ---- Drag-to-Orbit & 60Hz Spring Loop (Zero DOM Rebuilds, Zero Idle Timers!) ----
+
+    private void OnCanvasPointerDown(PointerEvent e)
     {
+        _dragging = true;
+        _lastPointer = e.Position;
+    }
+
+    private void OnCanvasPointerMove(PointerEvent e)
+    {
+        if (!_dragging) return;
+        float dx = e.Position.X - _lastPointer.X;
+        float dy = e.Position.Y - _lastPointer.Y;
+        _lastPointer = e.Position;
+
+        _currentOrbit = Math.Clamp(_currentOrbit + dx * 0.35, -60, 60);
+        _currentElev = Math.Clamp(_currentElev + dy * 0.25, 18, 64);
+        _targetOrbit = _currentOrbit;
+        _targetElev = _currentElev;
+        _orbitVel = 0;
+        _elevVel = 0;
+        InvalidateSurface();
+    }
+
+    private void OnCanvasPointerUp(PointerEvent e)
+    {
+        _dragging = false;
+    }
+
+    private bool NeedsAnimation() =>
+        Math.Abs(_targetOrbit - _currentOrbit) > 0.08
+        || Math.Abs(_orbitVel) > 0.2
+        || Math.Abs(_targetElev - _currentElev) > 0.08
+        || Math.Abs(_elevVel) > 0.2;
+
+    private void EnsureAnimationLoop()
+    {
+        if (_frameSchedule is not null || !IsMounted) return;
+        var clock = Root?.Clock;
+        if (clock is null) return;
+        _tickAction ??= OnFrameTick;
+        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+    }
+
+    private void StopAnimationLoop()
+    {
+        _frameSchedule?.Dispose();
+        _frameSchedule = null;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameSchedule = null;
+        if (!IsMounted) return;
+
+        FrameTickCount++;
+        const double dt = 1.0 / 60.0;
+        const double omega = 13.0;
+        const double zeta = 0.90;
+        bool moving = false;
+
+        if (Math.Abs(_targetOrbit - _currentOrbit) > 0.08 || Math.Abs(_orbitVel) > 0.2)
+        {
+            double acc = -(omega * omega) * (_currentOrbit - _targetOrbit) - (2.0 * zeta * omega) * _orbitVel;
+            _orbitVel += acc * dt;
+            _currentOrbit += _orbitVel * dt;
+            if (Math.Abs(_targetOrbit - _currentOrbit) <= 0.08 && Math.Abs(_orbitVel) <= 0.2)
+            {
+                _currentOrbit = _targetOrbit;
+                _orbitVel = 0;
+            }
+            else moving = true;
+        }
+
+        if (Math.Abs(_targetElev - _currentElev) > 0.08 || Math.Abs(_elevVel) > 0.2)
+        {
+            double acc = -(omega * omega) * (_currentElev - _targetElev) - (2.0 * zeta * omega) * _elevVel;
+            _elevVel += acc * dt;
+            _currentElev += _elevVel * dt;
+            if (Math.Abs(_targetElev - _currentElev) <= 0.08 && Math.Abs(_elevVel) <= 0.2)
+            {
+                _currentElev = _targetElev;
+                _elevVel = 0;
+            }
+            else moving = true;
+        }
+
+        InvalidateSurface();
+        if (moving)
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        PaintCount++;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        dc.FillRoundRect(new RoundRect(bounds, 12f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.45));
+
         float cx = bounds.Left + bounds.Width * 0.5f;
         float cy = bounds.Top + bounds.Height * 0.62f;
-        double yaw = orbitDeg * (Math.PI / 180.0);
-        double pitch = elevDeg * (Math.PI / 180.0);
+        double yaw = _currentOrbit * (Math.PI / 180.0);
+        double pitch = _currentElev * (Math.PI / 180.0);
         double cosY = Math.Cos(yaw), sinY = Math.Sin(yaw);
         double sinP = Math.Sin(pitch);
         float scaleX = bounds.Width * 0.029f;
@@ -295,13 +494,9 @@ public sealed partial class ActivityTerrain : Component
         {
             double rx = gx * cosY - gz * sinY;
             double rz = gx * sinY + gz * cosY;
-            float sx = cx + (float)(rx * scaleX);
-            float sy = cy + (float)(rz * sinP * scaleY - gy);
-            return new Point(sx, sy);
+            return new Point(cx + (float)(rx * scaleX), cy + (float)(rz * sinP * scaleY - gy));
         }
 
-        // Draw back-to-front by sorting depth
-        var order = new (int D, int H, double Depth)[7 * 24];
         int k = 0;
         for (int d = 0; d < 7; d++)
         {
@@ -309,27 +504,28 @@ public sealed partial class ActivityTerrain : Component
             {
                 double gx = h - 11.5;
                 double gz = d - 3.0;
-                double depth = gx * sinY + gz * cosY;
-                order[k++] = (d, h, depth);
+                _depthOrder[k++] = (d, h, gx * sinY + gz * cosY);
             }
         }
-        Array.Sort(order, (a, b) => a.Depth.CompareTo(b.Depth));
+        Array.Sort(_depthOrder, static (a, b) => a.Depth.CompareTo(b.Depth));
 
+        var grid = ActivityGrid;
+        int maxCell = Math.Max(1, _lastMaxCell);
         float halfW = 0.42f;
-        for (int i = 0; i < order.Length; i++)
+
+        for (int i = 0; i < _depthOrder.Length; i++)
         {
-            var (d, h, _) = order[i];
+            var (d, h, _) = _depthOrder[i];
             double norm = (double)grid[d, h] / maxCell;
             double barH = Math.Max(3.0, norm * maxBarH);
             double gx = h - 11.5;
             double gz = d - 3.0;
-            bool isSel = d == selDay && h == selHour;
+            bool isSel = d == _lastSelDay && h == _lastSelHour;
 
-            Color topCol = isSel ? accentCol : ArcColor.LerpOklab(baseCol, highCol, 0.16 + norm * 0.84);
+            Color topCol = isSel ? tokens.Accent : ArcColor.LerpOklab(tokens.SurfaceMuted, tokens.Series1, 0.16 + norm * 0.84);
             Color sideCol = ArcColor.WithOpacity(topCol, 0.72);
             Color sideCol2 = ArcColor.WithOpacity(topCol, 0.52);
 
-            Point b0 = Project(gx - halfW, gz - halfW, 0);
             Point b1 = Project(gx + halfW, gz - halfW, 0);
             Point b2 = Project(gx + halfW, gz + halfW, 0);
             Point b3 = Project(gx - halfW, gz + halfW, 0);
@@ -339,29 +535,34 @@ public sealed partial class ActivityTerrain : Component
             Point t2 = Project(gx + halfW, gz + halfW, barH);
             Point t3 = Project(gx - halfW, gz + halfW, barH);
 
-            // Front-left & front-right faces
             FillQuad(dc, t3, t2, b2, b3, sideCol);
             FillQuad(dc, t2, t1, b1, b2, sideCol2);
-            // Top cap
-            var topPath = BuildQuad(t0, t1, t2, t3);
+
+            var topPath = BuildQuadShared(t0, t1, t2, t3);
             dc.FillPath(topPath, topCol);
-            dc.StrokePath(topPath, isSel ? focusCol : ArcColor.WithOpacity(borderCol, 0.45), new Stroke(isSel ? 1.8f : 0.7f));
+            dc.StrokePath(topPath, isSel ? tokens.Foreground : ArcColor.WithOpacity(tokens.Surface, 0.45), new Stroke(isSel ? 1.8f : 0.7f));
         }
     }
 
-    private static VectorPath BuildQuad(Point p0, Point p1, Point p2, Point p3)
+    private VectorPath BuildQuadShared(Point p0, Point p1, Point p2, Point p3)
     {
-        var pb = new PathBuilder();
-        pb.MoveTo(p0);
-        pb.LineTo(p1);
-        pb.LineTo(p2);
-        pb.LineTo(p3);
-        pb.Close();
-        return pb.ToPath();
+        _quadPath.Clear();
+        _quadPath.MoveTo(p0);
+        _quadPath.LineTo(p1);
+        _quadPath.LineTo(p2);
+        _quadPath.LineTo(p3);
+        _quadPath.Close();
+        return _quadPath.ToPathShared();
     }
 
-    private static void FillQuad(DrawingContext dc, Point p0, Point p1, Point p2, Point p3, Color color)
-        => dc.FillPath(BuildQuad(p0, p1, p2, p3), color);
+    private void FillQuad(DrawingContext dc, Point p0, Point p1, Point p2, Point p3, Color color)
+        => dc.FillPath(BuildQuadShared(p0, p1, p2, p3), color);
+
+    private void InvalidateSurface()
+    {
+        _paintVersion++;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
 
     private static readonly int[,] ActivityGrid = BuildSampleGrid();
 

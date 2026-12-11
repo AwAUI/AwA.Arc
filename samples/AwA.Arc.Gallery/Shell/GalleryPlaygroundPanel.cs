@@ -45,7 +45,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
         // Header: Playground  · N   [Reset]
         var titleRow = new Div
         {
-            Class = "flex min-h-[30px] items-center justify-between gap-2",
+            Class = "flex min-h-[30px] shrink-0 items-center justify-between gap-2",
             Children =
             [
                 new Div
@@ -92,7 +92,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
 
         var knobsScroll = new Div
         {
-            Class = "flex flex-initial min-h-0 flex-col gap-3.5 overflow-y-auto pr-1",
+            Class = "flex max-h-[340px] shrink-0 flex-col gap-3.5 overflow-y-auto overflow-x-hidden pr-1",
             Children = rows,
         };
 
@@ -150,7 +150,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
 
         var panel = new Div
         {
-            Class = "self-start flex w-full max-h-[520px] flex-col gap-3 rounded-[20px] border border-border-subtle bg-surface px-4 py-3.5",
+            Class = "self-start flex w-full flex-col gap-3 rounded-[20px] border border-border-subtle bg-surface px-4 py-3.5",
             Children = [titleRow, knobsScroll, snippetBox],
         };
         panel.Attributes["data-slot"] = "gallery-playground-panel";

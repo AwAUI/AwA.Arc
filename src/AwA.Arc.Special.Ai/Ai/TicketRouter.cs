@@ -1,443 +1,1608 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Origin channel of a support ticket in <see cref="TicketRouter"/>.</summary>
-public enum TicketChannel
-{
-    Email,
-    Chat,
-    Messages,
-    HelpDesk,
-}
-
-/// <summary>Classified intent of a <see cref="TicketMessage"/>.</summary>
-public enum TicketIntent
-{
-    Billing,
-    Refund,
-    Bug,
-    Feature,
-    Question,
-}
-
-/// <summary>Classified customer sentiment of a <see cref="TicketMessage"/>.</summary>
-public enum TicketSentiment
-{
-    Positive,
-    Neutral,
-    Negative,
-}
-
-/// <summary>Classifier output for a ticket.</summary>
-public sealed record TicketClassification(TicketIntent Intent, TicketSentiment Sentiment, double Confidence);
-
-/// <summary>Incoming support message queued for triage inside <see cref="TicketRouter"/>.</summary>
-public sealed record TicketMessage(
-    string Id,
-    TicketChannel Channel,
-    string Customer,
-    string Company,
-    string Subject,
-    string Preview,
-    TicketClassification Classification);
-
-/// <summary>Destination team lane inside <see cref="TicketRouter"/>.</summary>
-public sealed record TicketLane(string Id, string Label, string Assignee, bool IsReview = false);
-
-/// <summary>A ticket that has been assigned to a lane.</summary>
-public sealed record RoutedTicket(TicketMessage Ticket, string LaneId, bool NeedsReview);
-
 /// <summary>
-/// Real-time AI support ticket router with live classification chips, animated PaintSurface
-/// routing connector lines to team lanes, and human review approval for low-confidence items.
+/// 1:1 fidelity rebuild of official <c>TKCode.Arc.TicketRouter</c> engineered for extreme performance
+/// (0 per-frame DOM rebuilds, 0 idle timers when paused/settled/unmounted, NativeAOT-safe):
+/// <list type="bullet">
+///   <item>Header with tinted 28×28 sparkle mark tile, title, classifier model name, animated live status dot + text, Pause/Resume toggle, and Route next step control.</item>
+///   <item>Stage with fixed 88 px incoming ticket card (24×24 channel tile, customer, company, channel label, timestamp, subject, preview) or centered Empty/CaughtUp notice with smooth 100 ms/160 ms + 4 px rise crossfade.</item>
+///   <item>Classifier strip with 1.6 s shimmering reading state, 4 staggered 50 ms chips/meter (Intent, Sentiment, Confidence bar + tabular %, Route target), and Failed state with Retry &amp; Send to review actions.</item>
+///   <item>Retained 24 px connector tree with 240 ms cubic-standard Accent pulse tracing stem → bus → target lane (Full motion only, hidden in Narrow/Compact).</item>
+///   <item>Team &amp; review lanes with rolling tabular counts, bounce-free entering rows, 240 ms hold + 900 ms fade landing highlight, assignee initials avatars, clickable review confirmation, and manual lane override.</item>
+/// </list>
 /// </summary>
 public sealed partial class TicketRouter : Component
 {
-    private static readonly TicketLane[] s_defaultLanes =
-    [
-        new("billing", "Billing", "Nadia K."),
-        new("engineering", "Engineering", "Samir R."),
-        new("success", "Customer Success", "Claire B."),
-        new("review", "Needs Review", "Triage Lead", IsReview: true),
-    ];
+    public const string BillingLaneId = "billing";
+    public const string EngineeringLaneId = "engineering";
+    public const string SuccessLaneId = "success";
+    public const string ReviewLaneId = "review";
 
-    private static readonly TicketMessage[] s_defaultTickets =
-    [
-        new("tk-101", TicketChannel.Email, "Liam Patel", "Northwind", "Duplicate charge on October invoice", "We noticed two identical $240 charges on our card statement this morning.", new(TicketIntent.Billing, TicketSentiment.Negative, 0.96)),
-        new("tk-102", TicketChannel.Chat, "Sofia Rossi", "Verve Labs", "Webhook retries timing out after 5s", "Since v2.4 our order.created webhook returns 504 on cold workers.", new(TicketIntent.Bug, TicketSentiment.Negative, 0.93)),
-        new("tk-103", TicketChannel.Messages, "Owen Kim", "Kestrel AI", "Can we export audit logs to S3?", "Looking for scheduled Parquet exports for our compliance team.", new(TicketIntent.Feature, TicketSentiment.Positive, 0.89)),
-        new("tk-104", TicketChannel.HelpDesk, "Hannah Wu", "Fieldwork", "Credit note for prorated seat change", "Not sure whether to cancel the annual add-on or transfer seats to EU.", new(TicketIntent.Refund, TicketSentiment.Neutral, 0.64)),
-    ];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _queueIndex = new(0);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<double> _pulse = new(0.5);
-    private readonly State<IReadOnlyList<RoutedTicket>> _routed = new(new RoutedTicket[]
+    private sealed class RowSlotController
     {
-        new(s_defaultTickets[0], "billing", false),
-        new(s_defaultTickets[1], "engineering", false),
-    });
-    private IDisposable? _timer;
+        public required int Index { get; init; }
+        public required TicketRouterRowEngine Engine { get; init; }
+        public required Ref<Element> ContainerRef { get; init; }
+        public required Ref<Element> SurfaceRef { get; init; }
+    }
 
-    public string Title { get; set; } = "AI Ticket Router";
-    public string ModelName { get; set; } = "Arc Classifier v2";
+    private sealed class LaneController
+    {
+        public required TicketLane Lane { get; init; }
+        public required TicketRouterLaneHeaderEngine HeaderEngine { get; init; }
+        public required Ref<Element> LaneRef { get; init; }
+        public required Ref<Element> HeaderSurfaceRef { get; init; }
+        public required List<RowSlotController> RowSlots { get; init; }
+    }
+
+    // ---- Refs for zero-DOM-rebuild imperative updates ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _pauseBtnRef = new();
+    private readonly Ref<Element> _pauseSurfaceRef = new();
+    private readonly Ref<Element> _stepBtnRef = new();
+    private readonly Ref<Element> _stageSurfaceRef = new();
+    private readonly Ref<Element> _stripSurfaceRef = new();
+    private readonly Ref<Element> _errorOverlayRef = new();
+    private readonly Ref<Element> _connectorSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+
+    // ---- Retained engines & caches ----
+    private readonly TicketRouterIconCache _iconCache = new();
+    private readonly TicketRouterStatusEngine _statusEngine = new();
+    private readonly TicketRouterPauseButtonEngine _pauseBtnEngine = new();
+    private readonly TicketRouterStageCardEngine _stageEngine = new();
+    private readonly TicketRouterStripEngine _stripEngine = new();
+    private readonly TicketRouterConnectorEngine _connectorEngine = new();
+
+    private readonly List<LaneController> _laneControllers = [];
+    private readonly List<RoutedTicket> _history = [];
+    private readonly Dictionary<string, int> _turns = new(StringComparer.Ordinal);
+    private readonly List<string> _announcementHistory = [];
+
+    // ---- Backing fields for backward compat + simulation fallback ----
+    private string _title = "Ticket routing";
+    private string? _model;
+    private bool _modelExplicit;
+    private TicketRouterSimulation? _simulation;
+    private bool _simulationExplicit;
+    private TicketRouterSimulation? _cachedDefaultSim;
+    private bool _autoPlay = true;
+    private bool _isPaused;
+    private bool _pausedExplicit;
+    private int _maxVisible = 3;
+    private double _speed = 1.0;
+    private double _reviewThreshold = 0.70;
+
+    // ---- Flow state (never stored in per-frame State<T>!) ----
+    private readonly State<int> _structuralRevision = new(0);
+    private TicketRouterPhase _phase = TicketRouterPhase.Empty;
+    private double _phaseTime;
+    private int _nextIndex;
+    private TicketMessage? _current;
+    private TicketClassification? _classification;
+    private TicketLane? _target;
+    private TicketLane? _suggested;
+    private CancellationTokenSource? _cancel;
+    private int _classifyRun;
+    private bool _classifyPending;
+    private bool _reclassifyOnResume;
+    private bool _initialized;
+    private int _buildCount;
+
+    // ---- Unified UIClock animation loop ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private IDisposable? _animLoop;
+    private TimeSpan _lastFrameTime;
+    private bool _hasLastFrameTime;
+    private bool _themeSubscribed;
+    private bool _unmounted;
+
+    public TicketRouter()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = OnThemeChanged;
+    }
+
+    // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
+
+    /// <summary>The card title displayed in the header.</summary>
+    public string Title
+    {
+        get => _title;
+        set => _title = value ?? string.Empty;
+    }
+
+    /// <summary>Classifier model name in the header and classifying strip (alias for <see cref="Model"/>).</summary>
+    public string ModelName
+    {
+        get => EffectiveModel ?? string.Empty;
+        set { _model = value; _modelExplicit = true; }
+    }
+
+    /// <summary>Classifier model name; null uses the simulation's model while it plays.</summary>
+    public string? Model
+    {
+        get => _model;
+        set { _model = value; _modelExplicit = true; }
+    }
+
+    /// <summary>Optional 24×24 stroked SVG mark before the title; defaults to <see cref="ArcIcons.Sparkles"/>.</summary>
+    public SvgDocument? ModelMark { get; set; }
+
+    /// <summary>Lanes left to right. Null uses the simulation's lanes or the 4 default lanes.</summary>
     public IReadOnlyList<TicketLane>? Lanes { get; set; }
+
+    /// <summary>Incoming support messages processed in order. Null plays <see cref="Simulation"/>.</summary>
     public IReadOnlyList<TicketMessage>? Tickets { get; set; }
-    public double ReviewThreshold { get; set; } = 0.78;
-    public bool AutoPlay { get; set; } = true;
+
+    /// <summary>Tickets already in the lanes when the router opens, newest first.</summary>
+    public IReadOnlyList<RoutedTicket>? InitialRouted { get; set; }
+
+    /// <summary>Built-in inbox simulation played when <see cref="Tickets"/> is null.</summary>
+    public TicketRouterSimulation? Simulation
+    {
+        get => _simulation;
+        set { _simulation = value; _simulationExplicit = true; }
+    }
+
+    /// <summary>Confidence below this sends a ticket to the review lane with the classifier's pick as a suggestion.</summary>
+    public double ReviewThreshold
+    {
+        get => _reviewThreshold;
+        set => _reviewThreshold = Math.Clamp(value, 0.0, 1.0);
+    }
+
+    /// <summary>Whether the router starts running automatically on mount (default <see langword="true"/>).</summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            _autoPlay = value;
+            if (!_pausedExplicit && !_initialized)
+            {
+                _isPaused = !value;
+            }
+        }
+    }
+
+    /// <summary>Whether the routing flow is currently paused.</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            _pausedExplicit = true;
+            if (_isPaused != value)
+            {
+                _isPaused = value;
+                if (_initialized)
+                {
+                    ApplyPausedChange();
+                }
+            }
+        }
+    }
+
+    /// <summary>Starts over when the queue runs out. Null loops a simulation and stops on CaughtUp for custom tickets.</summary>
+    public bool? Loop { get; set; }
+
+    /// <summary>Maximum rows shown per lane (narrow/compact caps at 2).</summary>
+    public int MaxVisible
+    {
+        get => _maxVisible;
+        set => _maxVisible = Math.Max(1, value);
+    }
+
+    /// <summary>Playback speed multiplier (1.0 ≈ two seconds per ticket).</summary>
+    public double Speed
+    {
+        get => _speed;
+        set => _speed = double.IsFinite(value) && value > 0.0 ? value : 1.0;
+    }
+
+    /// <summary>Localizable labels and accessibility announcements.</summary>
+    public TicketRouterLabels Labels { get; set; } = TicketRouterLabels.Default;
+
+    /// <summary>
+    /// Optional async classifier delegate. Return <see cref="TicketClassification"/> or throw to enter
+    /// the Failed state with Retry and Send to review actions. Token cancels on pause, restart, or unmount.
+    /// </summary>
+    public Func<TicketMessage, CancellationToken, Task<TicketClassification>>? Classifier { get; set; }
+
+    /// <summary>Optional routing function mapping a classified message to a lane id; defaults to <see cref="DefaultRoute"/>.</summary>
+    public Func<TicketMessage, TicketClassification, string>? Route { get; set; }
+
+    /// <summary>Optional layout mode override (Wide / Narrow / Compact) for responsive previews and tests.</summary>
+    public TicketRouterLayoutMode? LayoutModeOverride { get; set; }
+
+    /// <summary>Optional motion level override (Full / Reduced / Off) for previews and tests.</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Invoked whenever a ticket lands in a lane.</summary>
     public Action<RoutedTicket>? OnTicketRouted { get; set; }
+
+    /// <summary>Invoked when a review ticket is approved/confirmed (backward-compatible callback).</summary>
     public Action<RoutedTicket>? OnReviewApproved { get; set; }
+
+    /// <summary>Invoked when a review ticket is confirmed with the destination lane id.</summary>
+    public Action<RoutedTicket, string>? OnReviewConfirmed { get; set; }
+
+    /// <summary>Invoked when <see cref="Classifier"/> throws an exception.</summary>
+    public Action<TicketMessage, Exception>? OnClassificationFailed { get; set; }
+
+    /// <summary>Invoked when <see cref="IsPaused"/> changes.</summary>
+    public Action<bool>? OnPausedChanged { get; set; }
+
+    /// <summary>Invoked once on initial mount with the live <see cref="TicketRouter"/> instance.</summary>
+    public Action<TicketRouter>? OnReady { get; set; }
+
+    /// <summary>The tickets currently in the lanes, newest first (capped at 80).</summary>
+    public IReadOnlyList<RoutedTicket> RoutedTickets => _history;
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    /// <summary>
+    /// Default routing rule matching official <c>TKCode.Arc.TicketRouter.DefaultRoute</c>:
+    /// Billing &amp; Refund → <c>billing</c>, Bug → <c>engineering</c>, Feature &amp; Question → <c>success</c>.
+    /// </summary>
+    public static string DefaultRoute(TicketMessage message, TicketClassification classification) => classification.Intent switch
+    {
+        TicketIntent.Billing or TicketIntent.Refund => BillingLaneId,
+        TicketIntent.Bug => EngineeringLaneId,
+        _ => SuccessLaneId,
+    };
+
+    // ---- Internal diagnostics & test hooks ----
+    internal int BuildCount => _buildCount;
+    internal bool HasActiveAnimationLoop => _animLoop is not null;
+    internal bool HasActiveTimers => _animLoop is not null || _classifyPending;
+    internal TicketRouterPhase Phase => _phase;
+    internal TicketMessage? CurrentMessage => _current;
+    internal TicketClassification? CurrentClassification => _classification;
+    internal TicketLane? TargetLane => _target;
+    internal TicketLane? SuggestedLane => _suggested;
+    internal bool IsClassifying => _classifyPending;
+    internal bool ShowsSimulation => Tickets is null && EffectiveSimulation is not null;
+    internal TicketRouterLayoutMode LayoutMode => EffectiveLayoutMode;
+    internal int ConnectorPulseTarget => _connectorEngine.PulseTarget;
+    internal double ConnectorPulseProgress => _connectorEngine.PulseProgress;
+    internal IReadOnlyList<string> AnnouncementHistory => _announcementHistory;
+    internal string? LastAnnouncement => _announcementHistory.Count > 0 ? _announcementHistory[^1] : null;
+
+    private TicketRouterSimulation? EffectiveSimulation =>
+        _simulationExplicit ? _simulation : (_cachedDefaultSim ??= TicketRouterSimulation.CreateDefault());
+
+    private IReadOnlyList<TicketLane> EffectiveLanes
+    {
+        get
+        {
+            if (Lanes is { Count: > 0 } custom) return custom;
+            if (ShowsSimulation && EffectiveSimulation!.Lanes is { Count: > 0 } simLanes) return simLanes;
+            return
+            [
+                new(BillingLaneId, Labels.BillingLane),
+                new(EngineeringLaneId, Labels.EngineeringLane),
+                new(SuccessLaneId, Labels.SuccessLane),
+                new(ReviewLaneId, Labels.NeedsReview, "", IsReview: true),
+            ];
+        }
+    }
+
+    private IReadOnlyList<TicketMessage> EffectiveTickets =>
+        Tickets ?? (ShowsSimulation ? EffectiveSimulation!.Tickets : null) ?? [];
+
+    private IReadOnlyList<RoutedTicket>? EffectiveInitialRouted =>
+        InitialRouted ?? (ShowsSimulation ? EffectiveSimulation!.Routed : null);
+
+    private string? EffectiveModel =>
+        _modelExplicit ? _model : (ShowsSimulation ? EffectiveSimulation!.Model : null);
+
+    private bool EffectiveLoop => Loop ?? ShowsSimulation;
+
+    private ArcMotionLevel EffectiveMotionLevel =>
+        MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    private TicketRouterLayoutMode EffectiveLayoutMode =>
+        LayoutModeOverride ?? TicketRouterLayoutMode.Wide;
+
+    private int VisibleRowsPerLane =>
+        EffectiveLayoutMode == TicketRouterLayoutMode.Wide ? _maxVisible : Math.Min(_maxVisible, 2);
+
+    // ---- Public interactive controls (0 DOM rebuilds) ----
+
+    /// <summary>Pauses the live routing flow and cancels any in-flight classifier call.</summary>
+    public void Pause()
+    {
+        if (!_isPaused)
+        {
+            _isPaused = true;
+            _pausedExplicit = true;
+            ApplyPausedChange();
+        }
+    }
+
+    /// <summary>Resumes the live routing flow.</summary>
+    public void Resume()
+    {
+        if (_isPaused)
+        {
+            _isPaused = false;
+            _pausedExplicit = true;
+            ApplyPausedChange();
+        }
+    }
+
+    /// <summary>Toggles between paused and running.</summary>
+    public void TogglePause()
+    {
+        if (_isPaused) Resume();
+        else Pause();
+    }
+
+    /// <summary>
+    /// Immediately classifies (if needed) and routes the current ticket to its resolved lane,
+    /// firing <see cref="OnTicketRouted"/> and advancing to the next ticket.
+    /// </summary>
+    public void RouteNext()
+    {
+        var tickets = EffectiveTickets;
+        var lanes = EffectiveLanes;
+        if (tickets.Count == 0 || lanes.Count == 0)
+        {
+            return;
+        }
+        if (_current is null)
+        {
+            AdvanceToNextTicket(instant: false);
+            if (_current is null) return;
+        }
+        if (_phase == TicketRouterPhase.Failed)
+        {
+            SendToReview();
+            return;
+        }
+        if (_classification is null)
+        {
+            var sample = _current.EffectiveSample ?? new TicketClassification(TicketIntent.Question, TicketSentiment.Neutral, 0.0);
+            ApplyClassification(sample, showLabels: true);
+        }
+        int targetIdx = _target is null ? -1 : IndexOfLane(lanes, _target.Id);
+        _connectorEngine.Pulse(targetIdx, EffectiveMotionLevel);
+        LandCurrentTicket();
+        AdvanceToNextTicket(instant: false);
+        SyncAnimationLoop();
+    }
+
+    /// <summary>
+    /// Manually overrides the destination lane for the current ticket on stage and routes it there immediately.
+    /// </summary>
+    public bool RouteToLane(string laneId)
+    {
+        if (_current is null)
+        {
+            return false;
+        }
+        var lanes = EffectiveLanes;
+        TicketLane? lane = FindLane(lanes, laneId);
+        if (lane is null)
+        {
+            return false;
+        }
+        CancelClassifier(restart: false);
+        _target = lane;
+        _suggested = lane.IsReview ? FirstTeamLane(lanes) : null;
+        if (_classification is null)
+        {
+            _classification = _current.EffectiveSample ?? new TicketClassification(TicketIntent.Question, TicketSentiment.Neutral, 1.0);
+        }
+        ShowErrorOverlay(false);
+        _stripEngine.ShowLabels(_classification.Confidence, EffectiveMotionLevel);
+        int idx = IndexOfLane(lanes, lane.Id);
+        _connectorEngine.Pulse(idx, EffectiveMotionLevel);
+        LandCurrentTicket();
+        AdvanceToNextTicket(instant: false);
+        SyncAnimationLoop();
+        return true;
+    }
+
+    /// <summary>Retries classification after a classifier failure.</summary>
+    public void Retry()
+    {
+        if (_phase != TicketRouterPhase.Failed || _current is null)
+        {
+            return;
+        }
+        StartClassify();
+        SyncAnimationLoop();
+    }
+
+    /// <summary>Sends a ticket whose classification failed to the review lane, unclassified.</summary>
+    public void SendToReview()
+    {
+        if (_phase != TicketRouterPhase.Failed || _current is null)
+        {
+            return;
+        }
+        var lanes = EffectiveLanes;
+        _classification = null;
+        _target = ReviewLane(lanes) ?? FirstTeamLane(lanes);
+        _suggested = null;
+        ShowErrorOverlay(false);
+        StartRouting();
+        SyncAnimationLoop();
+    }
+
+    /// <summary>
+    /// Routes a ticket waiting in the review lane to its suggested lane (or <paramref name="overrideLaneId"/>)
+    /// with the next round-robin assignee. Returns <see langword="false"/> if the ticket is not in a review lane.
+    /// </summary>
+    public bool ConfirmReview(RoutedTicket ticket, string? overrideLaneId = null)
+    {
+        var lanes = EffectiveLanes;
+        var from = FindLane(lanes, ticket.LaneId);
+        int existingIdx = _history.IndexOf(ticket);
+        if (existingIdx < 0 || from is not { IsReview: true })
+        {
+            return false;
+        }
+
+        string? destId = !string.IsNullOrEmpty(overrideLaneId) ? overrideLaneId : ticket.SuggestedLaneId;
+        var dest = (!string.IsNullOrEmpty(destId) ? FindTeamLane(lanes, destId) : null) ?? FirstTeamLane(lanes);
+        if (dest is null)
+        {
+            return false;
+        }
+
+        string? assignee = NextAssignee(dest);
+        var routed = new RoutedTicket(ticket.Ticket, dest.Id, false)
+        {
+            Classification = ticket.Classification,
+            Assignee = assignee,
+            SuggestedLaneId = null,
+        };
+
+        _history.RemoveAt(existingIdx);
+        _history.Insert(0, routed);
+        SyncAllLanes(animateNewTicket: routed);
+        OnReviewApproved?.Invoke(routed);
+        OnReviewConfirmed?.Invoke(routed, dest.Id);
+        Announce(Labels.AnnounceConfirmed(ticket.Ticket.Subject, dest.Label, assignee));
+        SyncAnimationLoop();
+        return true;
+    }
+
+    /// <summary>Resets lanes to <see cref="InitialRouted"/> (or simulation's initial routed) and restarts from ticket 0.</summary>
+    public void Restart()
+    {
+        CancelClassifier(restart: false);
+        _history.Clear();
+        _turns.Clear();
+        _nextIndex = 0;
+        _current = null;
+        _classification = null;
+        _target = null;
+        _suggested = null;
+        _connectorEngine.Clear();
+
+        var initial = EffectiveInitialRouted;
+        if (initial is not null)
+        {
+            int take = Math.Min(initial.Count, TicketRouterTokens.HistoryCap);
+            for (int i = 0; i < take; i++)
+            {
+                _history.Add(initial[i]);
+            }
+        }
+
+        SyncAllLanes(animateNewTicket: null, instantCounts: true);
+        AdvanceToNextTicket(instant: true);
+        SyncHeaderAndStatus(instant: true);
+        InvalidateAllSurfaces();
+        SyncAnimationLoop();
+    }
+
+    /// <summary>Deterministic manual time step used by both the 16 ms UIClock loop and unit tests.</summary>
+    internal void StepFlow(double dtSeconds)
+    {
+        if (dtSeconds <= 0.0)
+        {
+            return;
+        }
+        var motion = EffectiveMotionLevel;
+
+        // 1. Advance flow state machine if not paused
+        if (!_isPaused)
+        {
+            _phaseTime += dtSeconds * _speed;
+            switch (_phase)
+            {
+                case TicketRouterPhase.Arriving when _phaseTime >= TicketRouterTokens.ArriveSeconds:
+                    StartClassify();
+                    break;
+
+                case TicketRouterPhase.Classifying when Classifier is null && _phaseTime >= TicketRouterTokens.ClassifySeconds:
+                    OnClassified(_current?.EffectiveSample);
+                    break;
+
+                case TicketRouterPhase.Labeled when _phaseTime >= TicketRouterTokens.LabeledSeconds:
+                    StartRouting();
+                    break;
+
+                case TicketRouterPhase.Routing when _phaseTime >= TicketRouterTokens.PulseSeconds:
+                    LandCurrentTicket();
+                    break;
+
+                case TicketRouterPhase.Landing when _phaseTime >= TicketRouterTokens.LandingSeconds:
+                    AdvanceToNextTicket(instant: false);
+                    break;
+            }
+        }
+
+        // 2. Advance all retained visual engines
+        bool statusDirty = _statusEngine.Step(dtSeconds, motion);
+        bool stageDirty = _stageEngine.Step(dtSeconds, motion);
+        bool stripDirty = _stripEngine.Step(dtSeconds, motion);
+        bool connDirty = _connectorEngine.Step(dtSeconds, motion);
+
+        if (statusDirty) InvalidateSurface(_statusSurfaceRef);
+        if (stageDirty) InvalidateSurface(_stageSurfaceRef);
+        if (stripDirty) InvalidateSurface(_stripSurfaceRef);
+        if (connDirty) InvalidateSurface(_connectorSurfaceRef);
+
+        for (int i = 0; i < _laneControllers.Count; i++)
+        {
+            var lc = _laneControllers[i];
+            if (lc.HeaderEngine.Step(dtSeconds, motion))
+            {
+                InvalidateSurface(lc.HeaderSurfaceRef);
+            }
+            for (int r = 0; r < lc.RowSlots.Count; r++)
+            {
+                var slot = lc.RowSlots[r];
+                if (slot.Engine.Step(dtSeconds, motion))
+                {
+                    InvalidateSurface(slot.SurfaceRef);
+                }
+            }
+        }
+    }
+
+    internal int LaneDisplayedCount(string laneId)
+    {
+        for (int i = 0; i < _laneControllers.Count; i++)
+        {
+            if (string.Equals(_laneControllers[i].Lane.Id, laneId, StringComparison.Ordinal))
+            {
+                return _laneControllers[i].HeaderEngine.DisplayedCount;
+            }
+        }
+        return 0;
+    }
+
+    // ---- Lifecycle ----
+
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        _unmounted = true;
+        StopAnimationLoop();
+        CancelClassifier(restart: false);
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+    }
+
+    private void OnThemeChanged(ArcThemeState _)
+    {
+        if (_unmounted) return;
+        _iconCache.Clear();
+        InvalidateAllSurfaces();
+        SyncAnimationLoop();
     }
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
-        var lanes = Lanes ?? s_defaultLanes;
-        var tickets = Tickets ?? s_defaultTickets;
-        bool paused = _paused.Value;
-        bool fullMotion = tokens.MotionLevel == ArcMotionLevel.Full;
-        bool running = AutoPlay && !paused && fullMotion && tickets.Count > 0;
+        _buildCount++;
+        _ = _structuralRevision.Value;
+
+        if (!_pausedExplicit && !_initialized)
+        {
+            _isPaused = !_autoPlay;
+        }
+
+        var lanes = EffectiveLanes;
+        var layout = EffectiveLayoutMode;
+        int visibleRows = VisibleRowsPerLane;
+        bool narrow = layout != TicketRouterLayoutMode.Wide;
+        bool compact = layout == TicketRouterLayoutMode.Compact;
+
+        RebuildLaneControllers(lanes, visibleRows);
+
+        if (!_initialized)
+        {
+            _initialized = true;
+            _history.Clear();
+            _turns.Clear();
+            var initial = EffectiveInitialRouted;
+            if (initial is not null)
+            {
+                int take = Math.Min(initial.Count, TicketRouterTokens.HistoryCap);
+                for (int i = 0; i < take; i++)
+                {
+                    _history.Add(initial[i]);
+                }
+            }
+            SyncAllLanes(animateNewTicket: null, instantCounts: true);
+            AdvanceToNextTicket(instant: true);
+            SyncHeaderAndStatus(instant: true);
+        }
 
         UseEffect(() =>
         {
-            _timer?.Dispose();
-            _timer = null;
-            var clock = Root?.Clock;
-            if (!running || clock is null) return null;
-
-            void Tick()
+            if (!_themeSubscribed)
             {
-                double nextPulse = _pulse.Peek() + 0.14;
-                if (nextPulse >= 1.0)
-                {
-                    RouteCurrent(tickets, lanes);
-                    _pulse.Value = 0.0;
-                }
-                else
-                {
-                    _pulse.Value = nextPulse;
-                }
-                _timer = clock.Schedule(TimeSpan.FromMilliseconds(320), Tick);
+                ArcThemeManager.Changed += _onThemeChanged;
+                _themeSubscribed = true;
             }
-
-            _timer = clock.Schedule(TimeSpan.FromMilliseconds(320), Tick);
+            SyncAllLanes(animateNewTicket: null, instantCounts: true);
+            SyncHeaderAndStatus(instant: true);
+            ShowErrorOverlay(_phase == TicketRouterPhase.Failed);
+            OnReady?.Invoke(this);
+            SyncAnimationLoop();
             return () =>
             {
-                _timer?.Dispose();
-                _timer = null;
+                StopAnimationLoop();
             };
-        }, running, tickets.Count, lanes.Count);
+        }, lanes.Count, (int)layout, visibleRows);
 
-        var current = tickets.Count > 0 ? tickets[_queueIndex.Value % tickets.Count] : null;
-        string targetLaneId = current is not null ? ResolveLane(current, lanes, ReviewThreshold) : "";
-        int targetLaneIdx = IndexOfLane(lanes, targetLaneId);
-        var routed = _routed.Value;
+        // ---- 1. Header ----
+        var markSurface = new DrawingSurface(ctx =>
+        {
+            var tokens = ArcThemeManager.PeekTokens();
+            var rect = new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height);
+            ctx.DrawingContext.FillRoundRect(new RoundRect(rect, 8f), tokens.AccentSubtle);
+            float gs = TicketRouterTokens.MarkGlyphSize;
+            _iconCache.Draw(
+                ctx.DrawingContext,
+                ModelMark ?? ArcIcons.Sparkles,
+                new Rect((rect.Width - gs) * 0.5f, (rect.Height - gs) * 0.5f, gs, gs),
+                tokens.Accent);
+        })
+        {
+            Class = "block shrink-0",
+            Style = "width:28px;height:28px;",
+            Role = Role.Image,
+        };
+        markSurface.Attributes["aria-hidden"] = "true";
+
+        var titleGroup = new Div
+        {
+            Class = "flex min-w-0 flex-1 items-center gap-2",
+            Children = [new UIText(Title) { Class = "truncate text-sm font-medium text-foreground" }],
+        };
+        string? model = EffectiveModel;
+        if (!compact && !string.IsNullOrEmpty(model))
+        {
+            titleGroup.Children.Add(new UIText(model) { Class = "truncate text-xs text-muted" });
+        }
+
+        var statusSurface = new DrawingSurface(ctx =>
+        {
+            _statusEngine.Paint(
+                ctx.DrawingContext, ctx.TextEngine,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        })
+        {
+            Ref = _statusSurfaceRef,
+            Class = "block shrink-0",
+            Measure = ctx => _statusEngine.Measure(ctx.TextEngine, CurrentStatusLabel()),
+            Role = Role.Image,
+        };
+        statusSurface.Attributes["aria-hidden"] = "true";
+
+        var pauseSurface = new DrawingSurface(ctx =>
+        {
+            _pauseBtnEngine.Paint(
+                ctx.DrawingContext, ctx.TextEngine,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                _isPaused, Labels, ArcThemeManager.PeekTokens(), _iconCache);
+        })
+        {
+            Ref = _pauseSurfaceRef,
+            Class = "block shrink-0 pointer-events-none",
+            Measure = ctx => _pauseBtnEngine.Measure(ctx.TextEngine, _isPaused, Labels),
+        };
+        pauseSurface.Attributes["aria-hidden"] = "true";
 
         var pauseBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _paused.Value = !_paused.Peek(),
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(paused ? ArcIcons.Play : ArcIcons.Pause, "size-3 shrink-0"),
-                new UIText(paused ? "Resume" : "Pause"),
-            ],
+            Ref = _pauseBtnRef,
+            Class = "inline-flex h-[28px] items-center justify-center rounded-pill border border-border-subtle bg-transparent px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer transition-colors",
+            OnClick = _ => TogglePause(),
+            Children = [pauseSurface],
         };
         pauseBtn.Attributes["type"] = "button";
         pauseBtn.Attributes["data-slot"] = "arc-ticket-router-toggle";
+        pauseBtn.Attributes["aria-label"] = _isPaused ? Labels.Resume : Labels.Pause;
 
         var stepBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer",
-            OnClick = _ => RouteCurrent(tickets, lanes),
-            Children = [new UIText("Route next"), ArcSpecialAiParts.Glyph(ArcIcons.ArrowRight, "size-3 shrink-0")],
+            Ref = _stepBtnRef,
+            Class = "inline-flex h-[28px] items-center gap-1 rounded-pill bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
+            OnClick = _ => RouteNext(),
+            Children = [new UIText(Labels.RouteNext)],
         };
         stepBtn.Attributes["type"] = "button";
         stepBtn.Attributes["data-slot"] = "arc-ticket-router-step";
 
         var header = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
+            Class = "flex min-h-[32px] flex-wrap items-center justify-between gap-2",
             Children =
             [
-                new Div
-                {
-                    Class = "flex items-center gap-2",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-4 shrink-0 text-accent"),
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                        new Div
-                        {
-                            Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[10px] font-medium text-muted",
-                            Children = [new UIText(ModelName)],
-                        },
-                    ],
-                },
-                new Div { Class = "flex items-center gap-1.5", Children = [pauseBtn, stepBtn] },
+                new Div { Class = "flex min-w-0 flex-1 items-center gap-2.5", Children = [markSurface, titleGroup] },
+                new Div { Class = "flex shrink-0 items-center gap-2", Children = [statusSurface, pauseBtn, stepBtn] },
             ],
         };
 
-        var children = new NodeList(4) { header };
-
-        if (current is not null)
+        // ---- 2. Stage (88 px ticket/notice card + classifier strip + error overlay) ----
+        var stageSurface = new DrawingSurface(ctx =>
         {
-            int confPct = (int)Math.Round(current.Classification.Confidence * 100.0);
-            bool lowConf = current.Classification.Confidence < ReviewThreshold;
-
-            var card = new Div
-            {
-                Class = "flex flex-col gap-2 rounded-control border border-border bg-surface-muted/40 p-3",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new UIText(current.Customer + " · " + current.Company) { Class = "text-xs font-medium text-secondary" },
-                            new UIText(current.Channel.ToString()) { Class = "rounded-pill bg-surface px-2 py-0.5 text-[10px] font-medium text-muted" },
-                        ],
-                    },
-                    new UIText(current.Subject) { Class = "text-xs font-semibold text-foreground" },
-                    new UIText(current.Preview) { Class = "truncate text-[11px] text-muted" },
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center gap-1.5 pt-0.5",
-                        Children =
-                        [
-                            TagPill(current.Classification.Intent.ToString(), "bg-accent-subtle text-accent"),
-                            TagPill(current.Classification.Sentiment.ToString(), SentimentClass(current.Classification.Sentiment)),
-                            TagPill(
-                                FormattableString.Invariant($"{confPct}% confidence"),
-                                lowConf ? "bg-warning-subtle text-warning" : "bg-success-subtle text-success"),
-                        ],
-                    },
-                ],
-            };
-            card.Attributes["data-slot"] = "arc-ticket-router-incoming";
-            children.Add(card);
-        }
-
-        const float flowW = 500f;
-        const float flowH = 42f;
-        float pulseVal = (float)_pulse.Value;
-        int laneCount = Math.Max(1, lanes.Count);
-
-        var connectors = new PaintSurface((dc, rect) => DrawConnectors(dc, rect, laneCount, targetLaneIdx, pulseVal, tokens))
+            _stageEngine.Paint(
+                ctx.DrawingContext, ctx.TextEngine,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                Labels, ArcThemeManager.PeekTokens(), _iconCache);
+        })
         {
-            Width = flowW,
-            Height = flowH,
-            Style = FormattableString.Invariant($"width: {flowW:0.##}px; height: {flowH:0.##}px;"),
+            Ref = _stageSurfaceRef,
             Class = "block w-full",
+            Style = "height:88px;",
+            Role = Role.Image,
         };
-        connectors.Attributes["data-slot"] = "arc-ticket-router-connectors";
-        children.Add(connectors);
+        stageSurface.Attributes["data-slot"] = "arc-ticket-router-incoming";
+        stageSurface.Attributes["aria-label"] = _current?.Subject ?? Labels.Empty;
 
-        var lanesGrid = new Div { Class = "grid grid-cols-2 gap-2 sm:grid-cols-4" };
+        float stripH = narrow ? TicketRouterTokens.StripStackedHeight : TicketRouterTokens.StripHeight;
+        var stripSurface = new DrawingSurface(ctx =>
+        {
+            _stripEngine.Paint(
+                ctx.DrawingContext, ctx.TextEngine,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                _phase, _classification, _target, _suggested,
+                _reviewThreshold, EffectiveModel, _isPaused, layout,
+                Labels, ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotionLevel);
+        })
+        {
+            Ref = _stripSurfaceRef,
+            Class = "block w-full",
+            Style = FormattableString.Invariant($"height:{stripH:0}px;"),
+            Role = Role.Image,
+        };
+        stripSurface.Attributes["data-slot"] = "arc-ticket-router-strip";
+
+        var retryBtn = new UIButton
+        {
+            Class = "inline-flex h-[28px] items-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+            OnClick = _ => Retry(),
+            Children = [new UIText(Labels.Retry)],
+        };
+        retryBtn.Attributes["type"] = "button";
+        retryBtn.Attributes["data-slot"] = "arc-ticket-router-retry";
+
+        var sendReviewBtn = new UIButton
+        {
+            Class = "inline-flex h-[28px] items-center rounded-pill border border-transparent bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => SendToReview(),
+            Children = [new UIText(Labels.SendToReview)],
+        };
+        sendReviewBtn.Attributes["type"] = "button";
+        sendReviewBtn.Attributes["data-slot"] = "arc-ticket-router-send-review";
+
+        var errorOverlay = new Div
+        {
+            Ref = _errorOverlayRef,
+            Class = "flex flex-wrap items-center gap-2",
+            Style = _phase == TicketRouterPhase.Failed ? "display:flex;" : "display:none;",
+            Children =
+            [
+                new UIText(Labels.Failed) { Class = "text-xs font-medium text-danger" },
+                retryBtn,
+                sendReviewBtn,
+            ],
+        };
+        errorOverlay.Attributes["data-slot"] = "arc-ticket-router-error";
+
+        var stage = new Div
+        {
+            Class = "flex flex-col gap-2",
+            Children = [stageSurface, stripSurface, errorOverlay],
+        };
+
+        // ---- 3. Connector Tree (24 px, hidden in Narrow/Compact) ----
+        var connectorSurface = new DrawingSurface(ctx =>
+        {
+            _connectorEngine.Paint(
+                ctx.DrawingContext,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                lanes.Count,
+                ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = _connectorSurfaceRef,
+            Class = "block w-full",
+            Style = narrow ? "display:none;height:24px;" : "display:block;height:24px;",
+            Role = Role.Image,
+        };
+        connectorSurface.Attributes["data-slot"] = "arc-ticket-router-connectors";
+        connectorSurface.Attributes["aria-hidden"] = "true";
+
+        // ---- 4. Lanes Grid (4 cols Wide, 2×2 Narrow/Compact) ----
+        var lanesGrid = new Div
+        {
+            Class = narrow ? "grid grid-cols-2 gap-2" : "grid grid-cols-4 gap-2",
+        };
         lanesGrid.Attributes["data-slot"] = "arc-ticket-router-lanes";
 
-        for (int i = 0; i < lanes.Count; i++)
+        float rowsBoxHeight = visibleRows * TicketRouterTokens.RowExtent;
+        for (int i = 0; i < _laneControllers.Count; i++)
         {
-            var lane = lanes[i];
-            bool isTarget = i == targetLaneIdx;
-            var laneTickets = TicketsInLane(routed, lane.Id);
+            var lc = _laneControllers[i];
+            var lane = lc.Lane;
+            string laneId = lane.Id;
 
-            var laneCol = new Div
+            var headerSurface = new DrawingSurface(ctx =>
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "flex flex-col gap-1.5 rounded-control border p-2.5 transition-colors",
-                    isTarget ? "border-accent bg-accent-subtle/30" : "border-border-subtle bg-surface-muted/30"),
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-1",
-                        Children =
-                        [
-                            new UIText(lane.Label) { Class = "truncate text-xs font-semibold text-foreground" },
-                            new UIText(laneTickets.Count.ToString(CultureInfo.InvariantCulture))
-                            {
-                                Class = "rounded-pill bg-surface px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-secondary",
-                            },
-                        ],
-                    },
-                    new UIText(lane.Assignee) { Class = "text-[10px] text-muted" },
-                ],
+                lc.HeaderEngine.Paint(
+                    ctx.DrawingContext, ctx.TextEngine,
+                    new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                    lane.Label, lane.IsReview,
+                    ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotionLevel);
+            })
+            {
+                Ref = lc.HeaderSurfaceRef,
+                Class = "block w-full",
+                Style = "height:24px;",
+                Role = Role.Image,
+            };
+            headerSurface.Attributes["aria-hidden"] = "true";
+
+            var rowsContainer = new Div
+            {
+                Class = "flex flex-col gap-1.5",
+                Style = FormattableString.Invariant($"min-height:{rowsBoxHeight:0}px;"),
             };
 
-            int show = Math.Min(laneTickets.Count, 2);
-            for (int k = 0; k < show; k++)
+            for (int r = 0; r < lc.RowSlots.Count; r++)
             {
-                var rt = laneTickets[k];
-                var itemRow = new Div
+                var slot = lc.RowSlots[r];
+                var rowSurface = new DrawingSurface(ctx =>
                 {
-                    Class = "flex items-center justify-between gap-1 rounded bg-surface px-2 py-1 text-[10px] text-secondary border border-border-subtle",
-                    Children = [new UIText(rt.Ticket.Subject) { Class = "truncate" }],
+                    slot.Engine.Paint(
+                        ctx.DrawingContext, ctx.TextEngine,
+                        new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                        ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotionLevel);
+                })
+                {
+                    Ref = slot.SurfaceRef,
+                    Class = "block w-full pointer-events-none",
+                    Style = "height:40px;",
                 };
-                if (rt.NeedsReview)
-                {
-                    var approveBtn = new UIButton
-                    {
-                        Class = "rounded bg-accent-subtle px-1.5 py-0.5 text-[10px] font-medium text-accent cursor-pointer shrink-0",
-                        OnClick = _ => ApproveReview(rt),
-                        Children = [new UIText("OK")],
-                    };
-                    approveBtn.Attributes["type"] = "button";
-                    approveBtn.Attributes["data-slot"] = "arc-ticket-router-approve";
-                    itemRow.Children.Add(approveBtn);
-                }
-                laneCol.Children.Add(itemRow);
-            }
-            lanesGrid.Children.Add(laneCol);
-        }
-        children.Add(lanesGrid);
+                rowSurface.Attributes["aria-hidden"] = "true";
 
-        return ArcSpecialAiParts.Style(
-            new Div { Children = children },
+                bool visible = slot.Engine.Ticket is not null;
+                if (lane.IsReview)
+                {
+                    var capturedSlot = slot;
+                    var reviewRowBtn = new UIButton
+                    {
+                        Key = FormattableString.Invariant($"lane-{laneId}-row-{r}"),
+                        Ref = slot.ContainerRef,
+                        Class = "block w-full p-0 border-0 bg-transparent text-left cursor-pointer rounded-[10px]",
+                        Style = visible ? "display:block;height:40px;" : "display:none;height:40px;",
+                        OnClick = _ =>
+                        {
+                            if (capturedSlot.Engine.Ticket is { } t)
+                            {
+                                ConfirmReview(t);
+                            }
+                        },
+                        Children = [rowSurface],
+                    };
+                    reviewRowBtn.Attributes["type"] = "button";
+                    reviewRowBtn.Attributes["data-slot"] = "arc-ticket-router-approve";
+                    rowsContainer.Children.Add(reviewRowBtn);
+                }
+                else
+                {
+                    var teamRow = new Div
+                    {
+                        Key = FormattableString.Invariant($"lane-{laneId}-row-{r}"),
+                        Ref = slot.ContainerRef,
+                        Class = "block w-full",
+                        Style = visible ? "display:block;height:40px;" : "display:none;height:40px;",
+                        Children = [rowSurface],
+                    };
+                    rowsContainer.Children.Add(teamRow);
+                }
+            }
+
+            var laneCard = new Div
+            {
+                Key = FormattableString.Invariant($"lane-{laneId}"),
+                Ref = lc.LaneRef,
+                Class = "flex flex-col gap-1.5 rounded-[14px] bg-surface-muted p-2",
+                Children = [headerSurface, rowsContainer],
+            };
+            laneCard.Attributes["data-slot"] = "arc-ticket-router-lane";
+            laneCard.Attributes["data-lane"] = laneId;
+            lanesGrid.Children.Add(laneCard);
+        }
+
+        // ---- 5. Live region announcer ----
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+        };
+        announcer.Attributes["data-slot"] = "arc-ticket-router-announcer";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+
+        var root = ArcSpecialAiParts.Style(
+            new Div
+            {
+                Ref = _rootRef,
+                Children = [header, stage, connectorSurface, lanesGrid, announcer],
+            },
             "arc-ticket-router",
-            "flex w-full max-w-[560px] flex-col gap-2.5 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "flex w-full max-w-[840px] flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
+        root.Attributes["data-layout"] = layout.ToString().ToLowerInvariant();
+        return root;
     }
 
-    private void RouteCurrent(IReadOnlyList<TicketMessage> tickets, IReadOnlyList<TicketLane> lanes)
+    // ---- Internal State Machine ----
+
+    private void RebuildLaneControllers(IReadOnlyList<TicketLane> lanes, int visibleRows)
     {
-        if (tickets.Count == 0 || lanes.Count == 0) return;
-        int idx = _queueIndex.Peek() % tickets.Count;
-        var ticket = tickets[idx];
-        string laneId = ResolveLane(ticket, lanes, ReviewThreshold);
-        bool review = ticket.Classification.Confidence < ReviewThreshold;
-
-        var entry = new RoutedTicket(ticket, laneId, review);
-        var next = new List<RoutedTicket> { entry };
-        var existing = _routed.Peek();
-        for (int i = 0; i < Math.Min(existing.Count, 11); i++) next.Add(existing[i]);
-        _routed.Value = next;
-        _queueIndex.Value = (idx + 1) % tickets.Count;
-        OnTicketRouted?.Invoke(entry);
-    }
-
-    private void ApproveReview(RoutedTicket item)
-    {
-        var current = _routed.Peek();
-        var next = new List<RoutedTicket>(current.Count);
-        for (int i = 0; i < current.Count; i++)
-        {
-            if (ReferenceEquals(current[i], item))
-            {
-                var updated = item with { NeedsReview = false };
-                next.Add(updated);
-                OnReviewApproved?.Invoke(updated);
-            }
-            else
-            {
-                next.Add(current[i]);
-            }
-        }
-        _routed.Value = next;
-    }
-
-    private static void DrawConnectors(DrawingContext dc, Rect rect, int laneCount, int targetIdx, float pulse, ArcDesignTokens tokens)
-    {
-        float startX = rect.Left + rect.Width * 0.5f;
-        float startY = rect.Top + 2f;
-        float endY = rect.Bottom - 2f;
-        float midY = rect.Top + rect.Height * 0.52f;
-
-        var baseStroke = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round);
-        var activeStroke = new Stroke(2f, StrokeCap.Round, StrokeJoin.Round);
-
-        for (int i = 0; i < laneCount; i++)
-        {
-            float endX = rect.Left + rect.Width * ((i + 0.5f) / laneCount);
-            var path = new PathBuilder();
-            path.MoveTo(startX, startY);
-            path.CubicTo(new Point(startX, midY), new Point(endX, midY), new Point(endX, endY));
-
-            bool isTarget = i == targetIdx;
-            Color color = isTarget ? tokens.Accent : ArcSpecialAiParts.WithAlpha(tokens.Border, 0.7f);
-            dc.StrokePath(path.ToPath(), color, isTarget ? activeStroke : baseStroke);
-
-            if (isTarget)
-            {
-                float t = Math.Clamp(pulse, 0f, 1f);
-                float px = startX + (endX - startX) * t;
-                float py = startY + (endY - startY) * t;
-                ArcSpecialAiParts.DrawCircle(dc, px, py, 5.5f, ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.25f));
-                ArcSpecialAiParts.DrawCircle(dc, px, py, 3f, tokens.Accent);
-            }
-        }
-    }
-
-    private static Div TagPill(string text, string toneClass) => new()
-    {
-        Class = ArcSpecialAiParts.Cn("inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10px] font-medium", toneClass),
-        Children = [ArcSpecialAiParts.Glyph(ArcIcons.Tag, "size-2.5 shrink-0"), new UIText(text)],
-    };
-
-    private static string SentimentClass(TicketSentiment sentiment) => sentiment switch
-    {
-        TicketSentiment.Positive => "bg-success-subtle text-success",
-        TicketSentiment.Negative => "bg-danger-subtle text-danger",
-        _ => "bg-surface-muted text-secondary",
-    };
-
-    private static string ResolveLane(TicketMessage ticket, IReadOnlyList<TicketLane> lanes, double threshold)
-    {
-        if (ticket.Classification.Confidence < threshold)
+        bool matches = _laneControllers.Count == lanes.Count;
+        if (matches)
         {
             for (int i = 0; i < lanes.Count; i++)
             {
-                if (lanes[i].IsReview) return lanes[i].Id;
+                if (!string.Equals(_laneControllers[i].Lane.Id, lanes[i].Id, StringComparison.Ordinal)
+                    || _laneControllers[i].Lane.IsReview != lanes[i].IsReview
+                    || _laneControllers[i].RowSlots.Count != visibleRows)
+                {
+                    matches = false;
+                    break;
+                }
             }
         }
+        if (matches) return;
 
-        string preferred = ticket.Classification.Intent switch
-        {
-            TicketIntent.Billing or TicketIntent.Refund => "billing",
-            TicketIntent.Bug => "engineering",
-            _ => "success",
-        };
+        _laneControllers.Clear();
         for (int i = 0; i < lanes.Count; i++)
         {
-            if (string.Equals(lanes[i].Id, preferred, StringComparison.OrdinalIgnoreCase)) return lanes[i].Id;
+            var slots = new List<RowSlotController>(visibleRows);
+            for (int r = 0; r < visibleRows; r++)
+            {
+                slots.Add(new RowSlotController
+                {
+                    Index = r,
+                    Engine = new TicketRouterRowEngine(),
+                    ContainerRef = new Ref<Element>(),
+                    SurfaceRef = new Ref<Element>(),
+                });
+            }
+            _laneControllers.Add(new LaneController
+            {
+                Lane = lanes[i],
+                HeaderEngine = new TicketRouterLaneHeaderEngine(),
+                LaneRef = new Ref<Element>(),
+                HeaderSurfaceRef = new Ref<Element>(),
+                RowSlots = slots,
+            });
         }
-        return lanes.Count > 0 ? lanes[0].Id : "";
+    }
+
+    private void EnterPhase(TicketRouterPhase phase)
+    {
+        _phase = phase;
+        _phaseTime = 0.0;
+        SyncHeaderAndStatus();
+    }
+
+    private void AdvanceToNextTicket(bool instant)
+    {
+        var tickets = EffectiveTickets;
+        if (_nextIndex >= tickets.Count && EffectiveLoop && tickets.Count > 0)
+        {
+            _nextIndex = 0;
+        }
+        if (_nextIndex >= tickets.Count)
+        {
+            _current = null;
+            _classification = null;
+            _target = null;
+            _suggested = null;
+            bool caughtUp = tickets.Count > 0;
+            EnterPhase(caughtUp ? TicketRouterPhase.CaughtUp : TicketRouterPhase.Empty);
+            _stripEngine.HideAll();
+            ShowErrorOverlay(false);
+            _stageEngine.ShowNotice(caughtUp, instant, EffectiveMotionLevel);
+            InvalidateSurface(_stageSurfaceRef);
+            InvalidateSurface(_stripSurfaceRef);
+            if (caughtUp && !instant)
+            {
+                Announce(Labels.CaughtUp);
+            }
+            SyncAnimationLoop();
+            return;
+        }
+
+        _current = tickets[_nextIndex++];
+        _classification = null;
+        _target = null;
+        _suggested = null;
+        EnterPhase(TicketRouterPhase.Arriving);
+        _stripEngine.HideAll();
+        ShowErrorOverlay(false);
+        _stageEngine.ShowTicket(_current, instant, EffectiveMotionLevel);
+        if (_stageSurfaceRef.Current is { } stageEl)
+        {
+            stageEl.SetAttributeOverride("aria-label", _current.Subject);
+        }
+        InvalidateSurface(_stageSurfaceRef);
+        InvalidateSurface(_stripSurfaceRef);
+    }
+
+    private void StartClassify()
+    {
+        if (_current is null)
+        {
+            return;
+        }
+        EnterPhase(TicketRouterPhase.Classifying);
+        ShowErrorOverlay(false);
+        _stripEngine.StartClassifying(EffectiveMotionLevel);
+        InvalidateSurface(_stripSurfaceRef);
+
+        if (Classifier is { } classifier)
+        {
+            if (_isPaused)
+            {
+                _reclassifyOnResume = true;
+            }
+            else
+            {
+                _ = ClassifyAsync(classifier, _current);
+            }
+        }
+    }
+
+    private async Task ClassifyAsync(Func<TicketMessage, CancellationToken, Task<TicketClassification>> classifier, TicketMessage message)
+    {
+        CancelClassifier(restart: false);
+        var cts = new CancellationTokenSource();
+        _cancel = cts;
+        int run = ++_classifyRun;
+        _classifyPending = true;
+        _reclassifyOnResume = false;
+
+        TicketClassification? result = null;
+        Exception? error = null;
+        try
+        {
+            result = await classifier(message, cts.Token);
+            if (result is null)
+            {
+                error = new InvalidOperationException("The classifier returned no classification.");
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+        }
+
+        if (_unmounted || run != _classifyRun || cts.IsCancellationRequested || !ReferenceEquals(_current, message))
+        {
+            return;
+        }
+
+        _classifyPending = false;
+        _cancel = null;
+        cts.Dispose();
+
+        if (error is not null)
+        {
+            OnFailed(message, error);
+        }
+        else
+        {
+            OnClassified(result);
+        }
+        SyncAnimationLoop();
+    }
+
+    private void CancelClassifier(bool restart)
+    {
+        if (_cancel is { } cts)
+        {
+            _cancel = null;
+            _classifyRun++;
+            cts.Cancel();
+            cts.Dispose();
+        }
+        if (_classifyPending)
+        {
+            _classifyPending = false;
+            _reclassifyOnResume = restart;
+        }
+    }
+
+    private void OnClassified(TicketClassification? classification)
+    {
+        if (_current is null)
+        {
+            return;
+        }
+        classification ??= new TicketClassification(TicketIntent.Question, TicketSentiment.Neutral, 0.0);
+        ApplyClassification(classification, showLabels: true);
+        EnterPhase(TicketRouterPhase.Labeled);
+        InvalidateSurface(_stripSurfaceRef);
+    }
+
+    private void ApplyClassification(TicketClassification classification, bool showLabels)
+    {
+        _classification = classification;
+        var lanes = EffectiveLanes;
+        var resolved = ResolveTeamLane(_current!, classification, lanes);
+        var review = ReviewLane(lanes);
+        if (classification.Confidence < _reviewThreshold && review is not null)
+        {
+            _target = review;
+            _suggested = resolved;
+        }
+        else
+        {
+            _target = resolved;
+            _suggested = null;
+        }
+        if (showLabels)
+        {
+            _stripEngine.ShowLabels(classification.Confidence, EffectiveMotionLevel);
+        }
+    }
+
+    private void OnFailed(TicketMessage message, Exception error)
+    {
+        EnterPhase(TicketRouterPhase.Failed);
+        _stripEngine.HideAll();
+        ShowErrorOverlay(true);
+        InvalidateSurface(_stripSurfaceRef);
+        OnClassificationFailed?.Invoke(message, error);
+        Announce(Labels.AnnounceFailed(message.Subject));
+        SyncAnimationLoop();
+    }
+
+    private void StartRouting()
+    {
+        EnterPhase(TicketRouterPhase.Routing);
+        var lanes = EffectiveLanes;
+        int idx = _target is null ? -1 : IndexOfLane(lanes, _target.Id);
+        _connectorEngine.Pulse(idx, EffectiveMotionLevel);
+        InvalidateSurface(_connectorSurfaceRef);
+    }
+
+    private void LandCurrentTicket()
+    {
+        if (_current is not { } message || _target is not { } lane)
+        {
+            AdvanceToNextTicket(instant: false);
+            return;
+        }
+
+        string? assignee = lane.IsReview ? null : NextAssignee(lane);
+        var routed = new RoutedTicket(message, lane.Id, lane.IsReview)
+        {
+            Classification = _classification,
+            Assignee = assignee,
+            SuggestedLaneId = lane.IsReview ? _suggested?.Id : null,
+        };
+
+        _history.Insert(0, routed);
+        if (_history.Count > TicketRouterTokens.HistoryCap)
+        {
+            _history.RemoveRange(TicketRouterTokens.HistoryCap, _history.Count - TicketRouterTokens.HistoryCap);
+        }
+
+        EnterPhase(TicketRouterPhase.Landing);
+        SyncAllLanes(animateNewTicket: routed);
+        OnTicketRouted?.Invoke(routed);
+
+        if (lane.IsReview)
+        {
+            string pct = _classification is null ? Labels.Unclassified : Labels.Percent(_classification.Confidence);
+            Announce(Labels.AnnounceReview(message.Subject, pct, _suggested?.Label ?? lane.Label));
+        }
+        else
+        {
+            Announce(Labels.AnnounceRouted(message.Subject, lane.Label, assignee));
+        }
+    }
+
+    private void ApplyPausedChange()
+    {
+        if (_isPaused)
+        {
+            CancelClassifier(restart: true);
+            _stripEngine.SetPaused(true);
+            Announce(Labels.AnnouncePaused);
+        }
+        else
+        {
+            if (_phase == TicketRouterPhase.Classifying)
+            {
+                _stripEngine.StartClassifying(EffectiveMotionLevel);
+                if (_reclassifyOnResume && Classifier is { } classifier && _current is not null)
+                {
+                    _ = ClassifyAsync(classifier, _current);
+                }
+            }
+            Announce(Labels.AnnounceResumed);
+        }
+        SyncHeaderAndStatus();
+        InvalidateSurface(_stripSurfaceRef);
+        OnPausedChanged?.Invoke(_isPaused);
+        SyncAnimationLoop();
+    }
+
+    // ---- Imperative UI sync (0 DOM rebuilds) ----
+
+    private string CurrentStatusLabel() =>
+        _isPaused ? Labels.Paused
+        : _phase == TicketRouterPhase.Empty ? Labels.Empty
+        : _phase == TicketRouterPhase.CaughtUp ? Labels.CaughtUp
+        : Labels.Routing;
+
+    private void SyncHeaderAndStatus(bool instant = false)
+    {
+        bool active = !_isPaused && _phase is not (TicketRouterPhase.Empty or TicketRouterPhase.CaughtUp or TicketRouterPhase.Failed);
+        _statusEngine.Update(active, CurrentStatusLabel(), EffectiveMotionLevel, instant);
+        InvalidateSurface(_statusSurfaceRef);
+        InvalidateSurface(_pauseSurfaceRef);
+        if (_pauseBtnRef.Current is { } pauseEl)
+        {
+            pauseEl.SetAttributeOverride("aria-label", _isPaused ? Labels.Resume : Labels.Pause);
+        }
+    }
+
+    private void ShowErrorOverlay(bool shown)
+    {
+        if (_errorOverlayRef.Current is { } errEl)
+        {
+            errEl.SetStyleOverride("display", shown ? "flex" : "none");
+        }
+    }
+
+    private void SyncAllLanes(RoutedTicket? animateNewTicket, bool instantCounts = false)
+    {
+        var lanes = EffectiveLanes;
+        var motion = EffectiveMotionLevel;
+
+        for (int i = 0; i < _laneControllers.Count; i++)
+        {
+            var lc = _laneControllers[i];
+            var lane = lc.Lane;
+            int totalInLane = 0;
+            int slotIdx = 0;
+
+            for (int h = 0; h < _history.Count; h++)
+            {
+                var rt = _history[h];
+                if (!string.Equals(rt.LaneId, lane.Id, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                totalInLane++;
+                if (slotIdx < lc.RowSlots.Count)
+                {
+                    var slot = lc.RowSlots[slotIdx++];
+                    string meta = FormatRowMeta(rt, lane, lanes);
+                    bool triggerAnim = animateNewTicket is not null && ReferenceEquals(rt, animateNewTicket);
+                    slot.Engine.Bind(rt, meta, lane.IsReview, triggerAnim, motion);
+
+                    if (slot.ContainerRef.Current is { } container)
+                    {
+                        container.SetStyleOverride("display", "block");
+                        if (lane.IsReview)
+                        {
+                            string pct = rt.Classification is { } c ? Labels.Percent(c.Confidence) : Labels.Unclassified;
+                            var suggested = (!string.IsNullOrEmpty(rt.SuggestedLaneId) ? FindTeamLane(lanes, rt.SuggestedLaneId) : null) ?? FirstTeamLane(lanes);
+                            container.SetAttributeOverride("aria-label", Labels.ReviewButton(rt.Ticket.Subject, pct, suggested?.Label ?? string.Empty));
+                        }
+                    }
+                    InvalidateSurface(slot.SurfaceRef);
+                }
+            }
+
+            // Hide remaining unused slots
+            for (int r = slotIdx; r < lc.RowSlots.Count; r++)
+            {
+                var slot = lc.RowSlots[r];
+                slot.Engine.Bind(null, string.Empty, lane.IsReview, false, motion);
+                if (slot.ContainerRef.Current is { } container)
+                {
+                    container.SetStyleOverride("display", "none");
+                }
+            }
+
+            int displayCount = lane.Count + totalInLane;
+            lc.HeaderEngine.SetCount(displayCount, motion, instantCounts);
+            if (lc.LaneRef.Current is { } laneEl)
+            {
+                laneEl.SetAttributeOverride("aria-label", Labels.LaneName(lane.Label, displayCount));
+            }
+            InvalidateSurface(lc.HeaderSurfaceRef);
+        }
+    }
+
+    private string FormatRowMeta(RoutedTicket rt, TicketLane lane, IReadOnlyList<TicketLane> lanes)
+    {
+        if (lane.IsReview)
+        {
+            var suggested = (!string.IsNullOrEmpty(rt.SuggestedLaneId) ? FindTeamLane(lanes, rt.SuggestedLaneId) : null) ?? FirstTeamLane(lanes);
+            string to = suggested?.Label ?? string.Empty;
+            string pct = rt.Classification is { } c ? Labels.Percent(c.Confidence) : Labels.Unclassified;
+            return pct + " → " + to;
+        }
+        string intent = rt.Classification is { } cls ? Labels.Intent(cls.Intent) : Labels.Unclassified;
+        return intent + " · " + rt.Ticket.Customer;
+    }
+
+    private void Announce(string text)
+    {
+        string said = Classifier is null ? text + ". " + Labels.Simulated : text;
+        if (_announcementHistory.Count > 0 && string.Equals(_announcementHistory[^1], said, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _announcementHistory.Add(said);
+        if (_announcementHistory.Count > 32)
+        {
+            _announcementHistory.RemoveAt(0);
+        }
+        if (_announcerRef.Current is { } el)
+        {
+            el.SetAttributeOverride("aria-label", said);
+        }
+    }
+
+    // ---- Unified UIClock Frame Loop (0 idle timers when settled/paused/unmounted) ----
+
+    private bool NeedsAnimationLoop()
+    {
+        if (_unmounted) return false;
+
+        // Flow needs clock when actively progressing through timed phases
+        bool flowActive = !_isPaused && _phase is
+            TicketRouterPhase.Arriving or
+            TicketRouterPhase.Classifying or
+            TicketRouterPhase.Labeled or
+            TicketRouterPhase.Routing or
+            TicketRouterPhase.Landing;
+        if (flowActive)
+        {
+            // When an external async Classifier is pending in Classifying phase and motion is Off, no frame loop needed
+            if (_phase == TicketRouterPhase.Classifying && Classifier is not null && EffectiveMotionLevel == ArcMotionLevel.Off)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        // Visual transitions that must finish cleanly even after pausing/settling
+        var motion = EffectiveMotionLevel;
+        if (_statusEngine.IsAnimating(motion)
+            || _stageEngine.IsAnimating
+            || _stripEngine.IsAnimating(motion)
+            || _connectorEngine.IsAnimating)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _laneControllers.Count; i++)
+        {
+            var lc = _laneControllers[i];
+            if (lc.HeaderEngine.IsAnimating) return true;
+            for (int r = 0; r < lc.RowSlots.Count; r++)
+            {
+                if (lc.RowSlots[r].Engine.IsAnimating) return true;
+            }
+        }
+        return false;
+    }
+
+    private void SyncAnimationLoop()
+    {
+        if (!NeedsAnimationLoop())
+        {
+            StopAnimationLoop();
+            return;
+        }
+        if (_animLoop is not null)
+        {
+            return;
+        }
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            return;
+        }
+        _lastFrameTime = clock.Now;
+        _hasLastFrameTime = true;
+        _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopAnimationLoop()
+    {
+        _animLoop?.Dispose();
+        _animLoop = null;
+        _hasLastFrameTime = false;
+    }
+
+    private void StepFrame()
+    {
+        _animLoop = null;
+        if (_unmounted)
+        {
+            return;
+        }
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            return;
+        }
+        var now = clock.Now;
+        double dt = _hasLastFrameTime ? Math.Clamp((now - _lastFrameTime).TotalSeconds, 0.001, 0.1) : 0.016;
+        _lastFrameTime = now;
+        _hasLastFrameTime = true;
+
+        StepFlow(dt);
+
+        if (NeedsAnimationLoop())
+        {
+            _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasLastFrameTime = false;
+        }
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateSurface(_statusSurfaceRef);
+        InvalidateSurface(_pauseSurfaceRef);
+        InvalidateSurface(_stageSurfaceRef);
+        InvalidateSurface(_stripSurfaceRef);
+        InvalidateSurface(_connectorSurfaceRef);
+        for (int i = 0; i < _laneControllers.Count; i++)
+        {
+            var lc = _laneControllers[i];
+            InvalidateSurface(lc.HeaderSurfaceRef);
+            for (int r = 0; r < lc.RowSlots.Count; r++)
+            {
+                InvalidateSurface(lc.RowSlots[r].SurfaceRef);
+            }
+        }
+    }
+
+    private static void InvalidateSurface(Ref<Element> r)
+    {
+        if (r.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+    }
+
+    // ---- Pure lane resolution helpers ----
+
+    private TicketLane ResolveTeamLane(TicketMessage message, TicketClassification classification, IReadOnlyList<TicketLane> lanes)
+    {
+        string id = (Route ?? DefaultRoute)(message, classification);
+        return FindTeamLane(lanes, id) ?? FirstTeamLane(lanes) ?? lanes[0];
+    }
+
+    private static TicketLane? FindLane(IReadOnlyList<TicketLane> lanes, string id)
+    {
+        for (int i = 0; i < lanes.Count; i++)
+        {
+            if (string.Equals(lanes[i].Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return lanes[i];
+            }
+        }
+        return null;
+    }
+
+    private static TicketLane? FindTeamLane(IReadOnlyList<TicketLane> lanes, string id)
+    {
+        for (int i = 0; i < lanes.Count; i++)
+        {
+            if (!lanes[i].IsReview && string.Equals(lanes[i].Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return lanes[i];
+            }
+        }
+        return null;
+    }
+
+    private static TicketLane? FirstTeamLane(IReadOnlyList<TicketLane> lanes)
+    {
+        for (int i = 0; i < lanes.Count; i++)
+        {
+            if (!lanes[i].IsReview) return lanes[i];
+        }
+        return null;
+    }
+
+    private static TicketLane? ReviewLane(IReadOnlyList<TicketLane> lanes)
+    {
+        for (int i = 0; i < lanes.Count; i++)
+        {
+            if (lanes[i].IsReview) return lanes[i];
+        }
+        return null;
     }
 
     private static int IndexOfLane(IReadOnlyList<TicketLane> lanes, string laneId)
     {
         for (int i = 0; i < lanes.Count; i++)
         {
-            if (string.Equals(lanes[i].Id, laneId, StringComparison.Ordinal)) return i;
+            if (string.Equals(lanes[i].Id, laneId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
         }
-        return 0;
+        return -1;
     }
 
-    private static List<RoutedTicket> TicketsInLane(IReadOnlyList<RoutedTicket> routed, string laneId)
+    private string? NextAssignee(TicketLane lane)
     {
-        var list = new List<RoutedTicket>();
-        for (int i = 0; i < routed.Count; i++)
+        var assignees = lane.EffectiveAssignees;
+        if (assignees.Count == 0)
         {
-            if (string.Equals(routed[i].LaneId, laneId, StringComparison.Ordinal)) list.Add(routed[i]);
+            return null;
         }
-        return list;
+        int turn = _turns.TryGetValue(lane.Id, out int t) ? t : 0;
+        _turns[lane.Id] = (turn + 1) % assignees.Count;
+        return assignees[turn % assignees.Count];
     }
 }

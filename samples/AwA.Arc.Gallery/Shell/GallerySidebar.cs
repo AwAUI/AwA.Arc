@@ -183,8 +183,7 @@ public sealed partial class GallerySidebar : Component
             {
                 var (cat, entries) = matchingCategories[c];
                 bool isOpen = filtering || filter == "pro"
-                    || expanded.Contains(cat.Code)
-                    || (selectedEntry is { IsDoc: false } && string.Equals(selectedEntry.CategoryCode, cat.Code, StringComparison.Ordinal));
+                    || expanded.Contains(cat.Code);
 
                 groupNodes.Add(BuildGroupHeader(cat, entries.Count, isOpen, () => ToggleGroup(cat.Code)));
 

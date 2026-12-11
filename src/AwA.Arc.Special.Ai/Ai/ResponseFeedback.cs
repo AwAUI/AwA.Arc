@@ -1,59 +1,38 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Rating chosen in <see cref="ResponseFeedback"/>.</summary>
-public enum FeedbackRating
-{
-    None,
-    Up,
-    Down,
-}
-
-/// <summary>Submission payload emitted by <see cref="ResponseFeedback"/>.</summary>
-public sealed record FeedbackSubmission(
-    string? MessageId,
-    FeedbackRating Rating,
-    IReadOnlyList<string> Reasons,
-    string? Comment);
-
 /// <summary>
-/// AI response card with copy, regenerate, thumbs up/down rating, expandable reason chips,
-/// optional comment field, and calm thank-you confirmation.
+/// AI response card with copy → check spring morph, regenerate, optional share, thumbs up/down rating,
+/// spring-expanding reason chips &amp; optional comment drawer, animated thank-you tick confirmation &amp; undo
+/// (1:1 fidelity rebuild of official <c>TKCode.Arc.ResponseFeedback</c> with strictly 0 per-frame DOM rebuilds
+/// and 0 idle timers when settled or unmounted).
 /// </summary>
 public sealed partial class ResponseFeedback : Component
 {
-    private static readonly string[] s_positiveReasons =
-    [
-        "Accurate",
-        "Clear & concise",
-        "Helpful code",
-        "Great tone",
-    ];
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element> _regenSurfaceRef = new();
+    private readonly Ref<Element> _shareSurfaceRef = new();
 
-    private static readonly string[] s_negativeReasons =
-    [
-        "Inaccurate",
-        "Too verbose",
-        "Missed context",
-        "Outdated info",
-    ];
+    private readonly ResponseFeedbackGlyphCache _glyphs = new();
+    private readonly ResponseFeedbackCopyEngine _copyEngine = new();
+    private readonly ResponseFeedbackRowIconEngine _regenEngine = new(ArcIcons.RefreshCw);
+    private readonly ResponseFeedbackRowIconEngine _shareEngine = new(ArcIcons.Share);
 
-    private readonly State<FeedbackRating> _rating = new(FeedbackRating.None);
-    private readonly State<bool> _panelOpen = new(false);
-    private readonly State<bool> _showThanks = new(false);
-    private readonly State<bool> _copied = new(false);
-    private readonly State<string> _comment = new("");
-    private readonly State<IReadOnlyList<string>> _selectedReasons = new(Array.Empty<string>());
-    private IDisposable? _timer;
+    private FeedbackActions? _actions;
+    private int _buildCount;
+
+    // ---- Backward-compatible public API ----
 
     public string? MessageId { get; set; } = "msg-42";
     public string ModelName { get; set; } = "Arc Assistant";
@@ -63,7 +42,7 @@ public sealed partial class ResponseFeedback : Component
     public IReadOnlyList<string>? NegativeReasons { get; set; }
     public bool AllowsRegenerate { get; set; } = true;
     public bool AllowComment { get; set; } = true;
-    public string PrivacyNote { get; set; } = "Feedback is used to improve response quality.";
+    public string? PrivacyNote { get; set; } = "Feedback is used to improve response quality.";
     public Action<FeedbackRating>? OnRatingChanged { get; set; }
     public Action<FeedbackSubmission>? OnSubmitFeedback { get; set; }
     public Action? OnRegenerate { get; set; }
@@ -71,268 +50,329 @@ public sealed partial class ResponseFeedback : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- 1:1 TKCode.Arc ResponseFeedback extensions ----
+
+    /// <summary>The model's 24×24 mark glyph drawn at 16 px; defaults to <see cref="ArcIcons.Sparkles"/>.</summary>
+    public SvgDocument? ModelMark { get; set; }
+
+    /// <summary>Plain text for the copy action; when null, falls back to <see cref="ReplyText"/>.</summary>
+    public string? CopyText { get; set; }
+
+    /// <summary>Shows the Copy → Check action button in the leading row.</summary>
+    public bool ShowCopyButton { get; set; } = true;
+
+    /// <summary>Shows an optional Share action button in the leading row.</summary>
+    public bool AllowsShare { get; set; }
+
+    /// <summary>Invoked when the Share button is clicked.</summary>
+    public Action<string>? OnShare { get; set; }
+
+    /// <summary>Optional content pinned to the end of the action row (e.g., timestamp or token count).</summary>
+    public Node? Trailing { get; set; }
+
+    /// <summary>Initial rating loaded from storage.</summary>
+    public FeedbackRating InitialRating { get; set; } = FeedbackRating.None;
+
+    /// <summary>Optional async persistence handler (null simulates sends).</summary>
+    public Func<FeedbackSubmission, CancellationToken, Task>? FeedbackHandler { get; set; }
+
+    /// <summary>Placeholder for the optional comment field.</summary>
+    public string CommentPlaceholder { get; set; } = "Add details (optional)";
+
+    /// <summary>Maximum character length for the optional comment field.</summary>
+    public int CommentMaxLength { get; set; } = 1000;
+
+    /// <summary>Optional override for the thank-you state's second line.</summary>
+    public string? ThanksMessage { get; set; }
+
+    /// <summary>How long the thank-you confirmation holds before folding back into the row.</summary>
+    public TimeSpan ThanksDuration { get; set; } =
+        TimeSpan.FromMilliseconds(ResponseFeedbackToken.DefaultThanksDurationMs);
+
+    /// <summary>Whether the rating thumbs are enabled (disable while reply is streaming).</summary>
+    public bool IsRatingEnabled { get; set; } = true;
+
+    /// <summary>When true, Submit/Send requires a selected chip or note (strict TKCode.Arc mode).</summary>
+    public bool RequireSelectionToSubmit { get; set; }
+
+    /// <summary>Shows an Undo button inside the thank-you state.</summary>
+    public bool AllowUndo { get; set; } = true;
+
+    /// <summary>Localized labels and screen-reader announcements.</summary>
+    public ResponseFeedbackLabels Labels { get; set; } = ResponseFeedbackLabels.Default;
+
+    /// <summary>Optional per-instance motion level override.</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Invoked for every submission (both rating and details stages) with simulated flag.</summary>
+    public Action<FeedbackSubmission, bool>? OnFeedbackSubmitted { get; set; }
+
+    /// <summary>Invoked when the user clicks Undo inside the thank-you state.</summary>
+    public Action? OnUndo { get; set; }
+
+    /// <summary>Invoked once mounted with this instance.</summary>
+    public Action<ResponseFeedback>? OnReady { get; set; }
+
+    /// <summary>The inner <see cref="FeedbackActions"/> control once mounted.</summary>
+    public FeedbackActions? Actions => _actions;
+
+    // ---- Internal test / telemetry hooks ----
+
+    internal int BuildCount => _buildCount;
+    internal int ActionsBuildCount => _actions?.BuildCount ?? 0;
+    internal bool HasActiveAnimationLoop => _actions?.HasActiveAnimationLoop ?? false;
+    internal bool HasActiveTimers => _actions?.HasActiveTimers ?? false;
+    internal bool IsCopied => _copyEngine.IsCopied;
+    internal double CopyMorphProgress => _copyEngine.MorphProgress;
+    internal double CopyPressScale => _copyEngine.PressScale;
+    internal int CopyPaintCount => _copyEngine.PaintCount;
+    internal int RegenPaintCount => _regenEngine.PaintCount;
+
+    protected override void OnMount()
+    {
+        OnReady?.Invoke(this);
+    }
+
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        _copyEngine.Reset();
+        _glyphs.Clear();
     }
+
+    private ArcMotionLevel EffectiveMotionLevel =>
+        MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
 
     protected override Node Build()
     {
-        var rating = _rating.Value;
-        bool panelOpen = _panelOpen.Value;
-        bool showThanks = _showThanks.Value;
-        bool copied = _copied.Value;
-        var selected = _selectedReasons.Value;
-        string comment = _comment.Value;
+        _buildCount++;
+        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var children = new NodeList(4);
 
-        var children = new NodeList(5);
-
+        // 1. Optional user prompt bubble (right-aligned, 18px radius, 48px left inset)
         if (!string.IsNullOrEmpty(PromptText))
         {
-            children.Add(new Div
+            var prompt = new Div
             {
-                Class = "self-end max-w-[88%] rounded-panel bg-surface-muted px-3.5 py-2 text-xs text-foreground",
+                Class = "self-end ml-12 rounded-[18px] bg-surface-muted px-3.5 py-[9px] text-[13px] leading-[22px] text-foreground",
                 Children = [new UIText(PromptText)],
-            });
+            };
+            prompt.Attributes["data-slot"] = "arc-response-feedback-prompt";
+            children.Add(prompt);
         }
+
+        // 2. Model mark + name + reply body
+        var modelChildren = new NodeList(2);
+        modelChildren.Add(ArcSpecialAiParts.Glyph(ModelMark ?? ArcIcons.Sparkles, "size-4 shrink-0 text-accent"));
+        if (!string.IsNullOrEmpty(ModelName))
+        {
+            modelChildren.Add(new UIText(ModelName) { Class = "text-[13px] font-medium text-foreground" });
+        }
+
+        var replyText = new UIText(ReplyText)
+        {
+            Class = "text-[13px] leading-[22px] text-foreground",
+        };
+        replyText.Attributes["data-slot"] = "arc-response-feedback-reply";
 
         children.Add(new Div
         {
-            Class = "flex items-center gap-1.5 text-xs font-medium text-secondary",
+            Class = "flex flex-col gap-2.5",
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent"),
-                new UIText(ModelName),
+                new Div { Class = "flex items-center gap-2", Children = modelChildren },
+                replyText,
             ],
         });
 
-        children.Add(new UIText(ReplyText)
+        // 3. Leading action buttons (Copy -> Check morph, Regenerate, optional Share + subtle divider)
+        var leadingChildren = new NodeList(4);
+        if (ShowCopyButton)
         {
-            Class = "text-xs leading-relaxed text-foreground",
-        });
-
-        var copyBtn = IconAction(
-            copied ? ArcIcons.Check : ArcIcons.Copy,
-            copied ? "Copied" : "Copy",
-            "arc-response-feedback-copy",
-            copied,
-            () =>
-            {
-                _copied.Value = true;
-                OnCopy?.Invoke(ReplyText);
-                Schedule(() => _copied.Value = false, 1600);
-            });
-
-        var upBtn = IconAction(
-            ArcIcons.ThumbsUp,
-            "Helpful",
-            "arc-response-feedback-up",
-            rating == FeedbackRating.Up,
-            () => ToggleRating(FeedbackRating.Up));
-
-        var downBtn = IconAction(
-            ArcIcons.ThumbsDown,
-            "Not helpful",
-            "arc-response-feedback-down",
-            rating == FeedbackRating.Down,
-            () => ToggleRating(FeedbackRating.Down));
-
-        var actionRow = new Div { Class = "flex items-center gap-1 pt-1" };
-        actionRow.Children.Add(copyBtn);
+            leadingChildren.Add(BuildCopyButton(labels));
+        }
         if (AllowsRegenerate)
         {
-            actionRow.Children.Add(IconAction(
-                ArcIcons.RefreshCw,
-                "Regenerate",
-                "arc-response-feedback-regenerate",
-                false,
-                () => OnRegenerate?.Invoke()));
-        }
-        actionRow.Children.Add(new Div { Class = "mx-1 h-3.5 w-px bg-border-subtle" });
-        actionRow.Children.Add(upBtn);
-        actionRow.Children.Add(downBtn);
-        children.Add(actionRow);
-
-        if (showThanks)
-        {
-            children.Add(new Div
-            {
-                Class = "flex items-center gap-2 rounded-control border border-border-subtle bg-success-subtle/60 px-3 py-2 text-xs text-success",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.CircleCheck, "size-3.5 shrink-0"),
-                    new UIText("Thanks for your feedback!"),
-                ],
-            });
-        }
-        else if (panelOpen && rating != FeedbackRating.None)
-        {
-            var reasons = rating == FeedbackRating.Up
-                ? (PositiveReasons ?? s_positiveReasons)
-                : (NegativeReasons ?? s_negativeReasons);
-
-            var chips = new Div { Class = "flex flex-wrap gap-1.5" };
-            for (int i = 0; i < reasons.Count; i++)
-            {
-                string reason = reasons[i];
-                bool isPicked = ContainsOrdinal(selected, reason);
-                var chip = new UIButton
+            leadingChildren.Add(BuildRowIconButton(
+                slot: "arc-response-feedback-regenerate",
+                label: labels.Regenerate,
+                surfaceRef: _regenSurfaceRef,
+                engine: _regenEngine,
+                onClick: () =>
                 {
-                    Class = ArcSpecialAiParts.Cn(
-                        "rounded-pill border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                        isPicked
-                            ? "border-accent bg-accent-subtle text-accent"
-                            : "border-border-subtle bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
-                    OnClick = _ => ToggleReason(reason),
-                    Children = [new UIText(reason)],
-                };
-                chip.Attributes["type"] = "button";
-                chip.Attributes["aria-pressed"] = isPicked ? "true" : "false";
-                chips.Children.Add(chip);
-            }
-
-            var panel = new Div
-            {
-                Class = "flex flex-col gap-2.5 rounded-control border border-border-subtle bg-surface-muted/50 p-3",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new UIText(rating == FeedbackRating.Up ? "What worked well?" : "What could be better?")
-                            {
-                                Class = "text-xs font-medium text-foreground",
-                            },
-                            BuildCloseButton(),
-                        ],
-                    },
-                    chips,
-                ],
-            };
-            panel.Attributes["data-slot"] = "arc-response-feedback-panel";
-
-            if (AllowComment)
-            {
-                var input = new UIInput
-                {
-                    Value = comment,
-                    Placeholder = "Add an optional note...",
-                    Class = "w-full rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted outline-none focus:border-accent",
-                    OnInput = e => _comment.Value = e.Value,
-                    OnSubmit = _ => Submit(),
-                };
-                input.Attributes["data-slot"] = "arc-response-feedback-comment";
-                panel.Children.Add(input);
-            }
-
-            var submitBtn = new UIButton
-            {
-                Class = "rounded-control bg-accent px-3 py-1 text-xs font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
-                OnClick = _ => Submit(),
-                Children = [new UIText("Submit")],
-            };
-            submitBtn.Attributes["type"] = "button";
-            submitBtn.Attributes["data-slot"] = "arc-response-feedback-submit";
-
-            panel.Children.Add(new Div
-            {
-                Class = "flex items-center justify-between gap-2",
-                Children =
-                [
-                    new UIText(PrivacyNote) { Class = "text-[11px] text-muted" },
-                    submitBtn,
-                ],
-            });
-            children.Add(panel);
+                    _regenEngine.TriggerSpin(EffectiveMotionLevel);
+                    _actions?.NotifyExternalAnimationNeeded();
+                    OnRegenerate?.Invoke();
+                }));
         }
+        if (AllowsShare)
+        {
+            leadingChildren.Add(BuildRowIconButton(
+                slot: "arc-response-feedback-share",
+                label: labels.Share,
+                surfaceRef: _shareSurfaceRef,
+                engine: _shareEngine,
+                onClick: () => OnShare?.Invoke(CopyText ?? ReplyText)));
+        }
+        if (leadingChildren.Count > 0)
+        {
+            leadingChildren.Add(new Div { Class = "mx-1 h-3.5 w-px bg-border-subtle" });
+        }
+
+        Node? leadingNode = leadingChildren.Count > 0
+            ? new Div { Class = "flex items-center gap-0.5", Children = leadingChildren }
+            : null;
+
+        // 4. Inner FeedbackActions (owns single UIClock loop + spring drawer + thumbs + form + thanks)
+        var actions = new FeedbackActions
+        {
+            Key = "rf-actions",
+            Leading = leadingNode,
+            Trailing = Trailing,
+            MessageId = MessageId,
+            InitialRating = InitialRating,
+            FeedbackHandler = FeedbackHandler,
+            NegativeReasons = NegativeReasons,
+            PositiveReasons = PositiveReasons,
+            AllowComment = AllowComment,
+            CommentPlaceholder = CommentPlaceholder,
+            CommentMaxLength = CommentMaxLength,
+            PrivacyNote = PrivacyNote,
+            ThanksMessage = ThanksMessage,
+            ThanksDuration = ThanksDuration,
+            IsRatingEnabled = IsRatingEnabled,
+            RequireSelectionToSubmit = RequireSelectionToSubmit,
+            AllowUndo = AllowUndo,
+            Labels = labels,
+            MotionLevelOverride = MotionLevelOverride,
+            OnRatingChanged = OnRatingChanged,
+            OnSubmitFeedback = OnSubmitFeedback,
+            OnFeedbackSubmitted = OnFeedbackSubmitted,
+            OnUndo = OnUndo,
+            OnReady = a =>
+            {
+                _actions = a;
+                a.RegisterLeadingEngines(
+                    ShowCopyButton ? _copyEngine : null,
+                    ShowCopyButton ? _copySurfaceRef : null,
+                    AllowsRegenerate ? _regenEngine : null,
+                    AllowsRegenerate ? _regenSurfaceRef : null,
+                    AllowsShare ? _shareEngine : null,
+                    AllowsShare ? _shareSurfaceRef : null);
+            },
+        };
+        children.Add(actions);
 
         return ArcSpecialAiParts.Style(
             new Div { Children = children },
             "arc-response-feedback",
-            "flex w-full max-w-[500px] flex-col gap-2.5 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "flex w-full max-w-[560px] flex-col gap-4 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
             Class,
             Rest);
     }
 
-    private UIButton BuildCloseButton()
+    private UIButton BuildCopyButton(ResponseFeedbackLabels labels)
     {
+        var surface = new DrawingSurface(ctx =>
+            _copyEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
+        {
+            Ref = _copySurfaceRef,
+            Class = "size-9 pointer-events-none",
+            Role = Role.Image,
+        };
+        surface.Attributes["aria-hidden"] = "true";
+
         var btn = new UIButton
         {
-            Class = "inline-flex size-6 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _panelOpen.Value = false,
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5")],
+            Ref = _copyBtnRef,
+            Class = "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
+            OnClick = _ =>
+            {
+                string payload = CopyText ?? ReplyText;
+                _copyEngine.TriggerCopied(EffectiveMotionLevel);
+                if (_copyBtnRef.Current is { } el)
+                {
+                    el.SetAttributeOverride("aria-label", labels.Copied);
+                }
+                _actions?.NotifyExternalAnimationNeeded();
+                OnCopy?.Invoke(payload);
+            },
+            OnPointerDown = _ =>
+            {
+                _copyEngine.Press(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerUp = _ =>
+            {
+                _copyEngine.Release(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerEnter = _ =>
+            {
+                _copyEngine.SetHovered(true, EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerLeave = _ =>
+            {
+                _copyEngine.SetHovered(false, EffectiveMotionLevel);
+                _copyEngine.Release(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            Children = [surface],
         };
         btn.Attributes["type"] = "button";
-        btn.Attributes["aria-label"] = "Close feedback panel";
+        btn.Attributes["aria-label"] = labels.CopyReply;
+        btn.Attributes["data-slot"] = "arc-response-feedback-copy";
         return btn;
     }
 
-    private void ToggleRating(FeedbackRating next)
+    private UIButton BuildRowIconButton(
+        string slot,
+        string label,
+        Ref<Element> surfaceRef,
+        ResponseFeedbackRowIconEngine engine,
+        Action onClick)
     {
-        var current = _rating.Peek();
-        var resolved = current == next ? FeedbackRating.None : next;
-        _rating.Value = resolved;
-        _selectedReasons.Value = Array.Empty<string>();
-        _comment.Value = "";
-        _showThanks.Value = false;
-        _panelOpen.Value = resolved != FeedbackRating.None;
-        OnRatingChanged?.Invoke(resolved);
-    }
+        var surface = new DrawingSurface(ctx =>
+            engine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
+        {
+            Ref = surfaceRef,
+            Class = "size-9 pointer-events-none",
+            Role = Role.Image,
+        };
+        surface.Attributes["aria-hidden"] = "true";
 
-    private void ToggleReason(string reason)
-    {
-        var list = new List<string>(_selectedReasons.Peek());
-        int idx = list.FindIndex(r => string.Equals(r, reason, StringComparison.Ordinal));
-        if (idx >= 0) list.RemoveAt(idx);
-        else list.Add(reason);
-        _selectedReasons.Value = list;
-    }
-
-    private void Submit()
-    {
-        string trimmed = _comment.Peek().Trim();
-        var payload = new FeedbackSubmission(
-            MessageId,
-            _rating.Peek(),
-            _selectedReasons.Peek(),
-            trimmed.Length > 0 ? trimmed : null);
-        OnSubmitFeedback?.Invoke(payload);
-        _panelOpen.Value = false;
-        _showThanks.Value = true;
-        Schedule(() => _showThanks.Value = false, 2400);
-    }
-
-    private void Schedule(Action action, int ms)
-    {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(ms), action);
-    }
-
-    private static UIButton IconAction(AwAUI.Svg.SvgDocument icon, string label, string slot, bool active, Action onClick)
-    {
         var btn = new UIButton
         {
-            Class = ArcSpecialAiParts.Cn(
-                "inline-flex items-center gap-1 rounded-control px-2 py-1 text-xs transition-colors cursor-pointer",
-                active ? "bg-accent-subtle text-accent" : "text-muted hover:bg-surface-muted hover:text-foreground"),
+            Class = "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
             OnClick = _ => onClick(),
-            Children = [ArcSpecialAiParts.Glyph(icon, "size-3.5 shrink-0")],
+            OnPointerDown = _ =>
+            {
+                engine.Press(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerUp = _ =>
+            {
+                engine.Release(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerEnter = _ =>
+            {
+                engine.SetHovered(true, EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            OnPointerLeave = _ =>
+            {
+                engine.SetHovered(false, EffectiveMotionLevel);
+                engine.Release(EffectiveMotionLevel);
+                _actions?.NotifyExternalAnimationNeeded();
+            },
+            Children = [surface],
         };
         btn.Attributes["type"] = "button";
         btn.Attributes["aria-label"] = label;
         btn.Attributes["data-slot"] = slot;
         return btn;
-    }
-
-    private static bool ContainsOrdinal(IReadOnlyList<string> list, string item)
-    {
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (string.Equals(list[i], item, StringComparison.Ordinal)) return true;
-        }
-        return false;
     }
 }

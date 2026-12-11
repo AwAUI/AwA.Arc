@@ -1000,6 +1000,14 @@ internal sealed class RealtimeStreamRenderer
 
     private void PaintExtraSeries(DrawingContext dc, Rect rect, in PlotPaintState state)
     {
+        double scale = rect.Width / (double)state.WindowTicks;
+        double axisLow = state.AxisLow;
+        double span = state.AxisHigh - axisLow;
+        double yScale = span == 0 ? 0 : rect.Height / span;
+        float bottom = rect.Bottom;
+        double bucketWidth = Math.Max(3.0, state.LineThickness * 1.75);
+        int maxDirect = Math.Max(64, (int)(rect.Width / bucketWidth));
+
         for (int s = 0; s < state.ExtraSeries.Count; s++)
         {
             var extra = state.ExtraSeries[s];
@@ -1011,15 +1019,75 @@ internal sealed class RealtimeStreamRenderer
             if (last <= first) continue;
 
             var pb = new PathBuilder();
-            float x0 = (float)XOf(buf.TicksAt(first), rect, state.HeadTicks, state.WindowTicks);
-            float y0 = (float)YOf(buf.ValueAt(first), rect, state.AxisLow, state.AxisHigh);
+            long head = state.HeadTicks;
+            float right = rect.Right;
+            float x0 = (float)(right - (head - buf.TicksAt(first)) * scale);
+            float y0 = (float)(bottom - (buf.ValueAt(first) - axisLow) * yScale);
             pb.MoveTo(x0, y0);
-            for (int i = first + 1; i <= last; i++)
+
+            int pointCount = last - first + 1;
+            if (pointCount <= maxDirect || rect.Width < 2f)
             {
-                float xi = (float)XOf(buf.TicksAt(i), rect, state.HeadTicks, state.WindowTicks);
-                float yi = (float)YOf(buf.ValueAt(i), rect, state.AxisLow, state.AxisHigh);
-                pb.LineTo(xi, yi);
+                float lastX = x0;
+                float lastY = y0;
+                for (int i = first + 1; i <= last; i++)
+                {
+                    float xi = (float)(right - (head - buf.TicksAt(i)) * scale);
+                    float yi = (float)(bottom - (buf.ValueAt(i) - axisLow) * yScale);
+                    if (i < last && MathF.Abs(xi - lastX) < 0.25f && MathF.Abs(yi - lastY) < 0.25f)
+                    {
+                        continue;
+                    }
+                    pb.LineTo(xi, yi);
+                    lastX = xi;
+                    lastY = yi;
+                }
             }
+            else
+            {
+                long baseTicks = buf.TicksAt(first);
+                double invBucket = 1.0 / bucketWidth;
+                int i = first + 1;
+                while (i < last)
+                {
+                    int bucket = (int)Math.Floor((buf.TicksAt(i) - baseTicks) * scale * invBucket);
+                    int minIdx = i;
+                    int maxIdx = i;
+                    double minVal = buf.ValueAt(i);
+                    double maxVal = minVal;
+                    i++;
+                    while (i < last && (int)Math.Floor((buf.TicksAt(i) - baseTicks) * scale * invBucket) == bucket)
+                    {
+                        double v = buf.ValueAt(i);
+                        if (v < minVal) { minVal = v; minIdx = i; }
+                        if (v > maxVal) { maxVal = v; maxIdx = i; }
+                        i++;
+                    }
+                    if (minIdx == maxIdx || (maxVal - minVal) * yScale < 0.75)
+                    {
+                        float px = (float)(right - (head - buf.TicksAt(maxIdx)) * scale);
+                        float py = (float)(bottom - ((minVal + maxVal) * 0.5 - axisLow) * yScale);
+                        pb.LineTo(px, py);
+                    }
+                    else
+                    {
+                        int firstIdx = minIdx < maxIdx ? minIdx : maxIdx;
+                        double firstVal = minIdx < maxIdx ? minVal : maxVal;
+                        int secondIdx = minIdx < maxIdx ? maxIdx : minIdx;
+                        double secondVal = minIdx < maxIdx ? maxVal : minVal;
+                        pb.LineTo(
+                            (float)(right - (head - buf.TicksAt(firstIdx)) * scale),
+                            (float)(bottom - (firstVal - axisLow) * yScale));
+                        pb.LineTo(
+                            (float)(right - (head - buf.TicksAt(secondIdx)) * scale),
+                            (float)(bottom - (secondVal - axisLow) * yScale));
+                    }
+                }
+                pb.LineTo(
+                    (float)(right - (head - buf.TicksAt(last)) * scale),
+                    (float)(bottom - (buf.ValueAt(last) - axisLow) * yScale));
+            }
+
             var stroke = extra.Dashed ? s_extraDashedStroke : s_extraSolidStroke;
             dc.StrokePath(pb.ToPath(), AdvChartParts.WithAlpha(extra.Color, 0.78f), stroke);
         }

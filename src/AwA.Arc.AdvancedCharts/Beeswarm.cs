@@ -747,7 +747,12 @@ public sealed partial class Beeswarm : Component
             return lf(value);
         }
         string unit = metric?.Unit ?? Unit;
-        return BeeswarmFormatting.Grouped(value).Replace("-", "−") + unit;
+        string grouped = BeeswarmFormatting.Grouped(value);
+        if (value < 0)
+        {
+            grouped = grouped.Replace("-", "−");
+        }
+        return string.IsNullOrEmpty(unit) ? grouped : grouped + unit;
     }
 
     internal string FormatMetricTick(double value)
@@ -780,9 +785,15 @@ public sealed partial class Beeswarm : Component
         string unit = metric?.Unit ?? Unit;
         if (Math.Abs(value) >= 1000.0)
         {
-            return BeeswarmFormatting.Compact(value) + unit;
+            string compact = BeeswarmFormatting.Compact(value);
+            return string.IsNullOrEmpty(unit) ? compact : compact + unit;
         }
-        return BeeswarmFormatting.Grouped(value).Replace("-", "−") + unit;
+        string grouped = BeeswarmFormatting.Grouped(value);
+        if (value < 0)
+        {
+            grouped = grouped.Replace("-", "−");
+        }
+        return string.IsNullOrEmpty(unit) ? grouped : grouped + unit;
     }
 
     private bool TryGetReferenceValue(BeeswarmPlacement placement, out double value, out string caption)

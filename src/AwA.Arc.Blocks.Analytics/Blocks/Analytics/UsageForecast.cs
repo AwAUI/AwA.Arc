@@ -83,8 +83,11 @@ public sealed partial class UsageForecast : Component
         Color budgetCol = overage > 0 ? dangerCol : okCol;
         Color gridCol = tokens.BorderSubtle;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 10f || bounds.Height <= 10f) return;
             float padL = 18f, padR = 18f, padT = 18f, padB = 14f;
             float pw = MathF.Max(1f, bounds.Width - padL - padR);
             float ph = MathF.Max(1f, bounds.Height - padT - padB);
@@ -163,6 +166,8 @@ public sealed partial class UsageForecast : Component
         {
             Width = 640f,
             Height = 240f,
+            PaintVersion = HashCode.Combine(budget, overage > 0, totalDays, maxY),
+            ClipToBounds = true,
             Style = "width: 100%; height: 240px;",
             Class = "block",
         };

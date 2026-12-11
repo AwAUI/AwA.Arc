@@ -100,7 +100,7 @@ public sealed partial class ScreenShell : Component
 
         rootChildren.Add(new Div
         {
-            Class = "flex flex-1 min-h-[420px]",
+            Class = "flex w-full min-h-[420px]",
             Children = bodyRow,
         });
 

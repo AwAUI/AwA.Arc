@@ -142,6 +142,14 @@ public sealed partial class PrizeWheel : Component
     private double _exitTime = -1.0;
     private bool _cardVisible;
 
+    private double _lastFaceRotation = double.NaN;
+    private double _lastFaceFlap = double.NaN;
+    private double _lastFaceHighlight = double.NaN;
+    private double _lastFaceCharge = double.NaN;
+    private double _lastFaceHubScale = double.NaN;
+    private double _lastFaceHubLabelOpacity = double.NaN;
+    private double _driftRenderElapsed;
+
     // --- Public API (1:1 official Arc + full backwards compatibility) ----------------------------------------
 
     /// <summary>The slices clockwise from 12 o'clock (six to ten read best).</summary>
@@ -360,6 +368,7 @@ public sealed partial class PrizeWheel : Component
     protected override void OnUnmount()
     {
         StopTimer();
+        _painter.ReleaseCaches();
     }
 
     // --- Simulation & Lifecycle ------------------------------------------------------------------------------
@@ -514,15 +523,58 @@ public sealed partial class PrizeWheel : Component
 
         bool hubMoving = StepHub(dt, full);
         bool cardMoving = StepCard(dt);
-        InvalidateWheel();
-
-        return _model.Drift != 0.0
+        bool keepRunning = _model.Drift != 0.0
             || _phase is Phase.Charging or Phase.Dragging or Phase.Spinning
             || _model.IsCoasting
             || _model.IsFlapMoving
             || (_resultIndex >= 0 && _highlight < 1.0)
             || hubMoving
             || cardMoving;
+        double charge = Charge;
+        bool faceChanged = double.IsNaN(_lastFaceRotation)
+            || Math.Abs(_model.Rotation - _lastFaceRotation) > 1e-6
+            || Math.Abs(_model.Flap - _lastFaceFlap) > 1e-5
+            || Math.Abs(_highlight - _lastFaceHighlight) > 1e-5
+            || Math.Abs(charge - _lastFaceCharge) > 1e-5
+            || Math.Abs(_hubScale - _lastFaceHubScale) > 1e-5
+            || Math.Abs(_hubLabelOpacity - _lastFaceHubLabelOpacity) > 1e-5;
+        if (faceChanged)
+        {
+            bool slowIdleDrift = keepRunning
+                && _phase == Phase.Idle
+                && _model.Drift != 0.0
+                && !_model.IsSpinning
+                && !_model.IsCoasting
+                && !_model.IsFlapMoving
+                && _resultIndex < 0
+                && !hubMoving;
+            if (slowIdleDrift)
+            {
+                _driftRenderElapsed += dt;
+                if (_driftRenderElapsed >= 1.0 / 30.0)
+                {
+                    _driftRenderElapsed = 0.0;
+                    CommitFaceVisual(charge);
+                }
+            }
+            else
+            {
+                _driftRenderElapsed = 0.0;
+                CommitFaceVisual(charge);
+            }
+        }
+        return keepRunning;
+    }
+
+    private void CommitFaceVisual(double charge)
+    {
+        _lastFaceRotation = _model.Rotation;
+        _lastFaceFlap = _model.Flap;
+        _lastFaceHighlight = _highlight;
+        _lastFaceCharge = charge;
+        _lastFaceHubScale = _hubScale;
+        _lastFaceHubLabelOpacity = _hubLabelOpacity;
+        InvalidateWheel();
     }
 
     private bool StepHub(double dt, bool full)

@@ -77,7 +77,7 @@ public sealed partial class BookingPillDemoShowcase : Component
         return new Div
         {
             Class = "flex w-full flex-col items-center gap-5 rounded-[16px] border border-border bg-background/60 p-6",
-            Style = "min-height: 520px;",
+            Style = "min-height: 600px;",
             Children =
             [
                 new Div
@@ -88,7 +88,7 @@ public sealed partial class BookingPillDemoShowcase : Component
                 new Div
                 {
                     Class = "flex w-full flex-1 flex-col items-center justify-start pt-4",
-                    Style = "min-height: 400px;",
+                    Style = "min-height: 480px;",
                     Children = [stage],
                 },
                 new UIText(Tabs[active].Caption)

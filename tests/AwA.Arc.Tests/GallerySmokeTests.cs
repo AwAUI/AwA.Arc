@@ -71,13 +71,13 @@ public sealed class GallerySmokeTests
         var slugs = allEntries.Select(e => e.Slug).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Assert.Equal(allEntries.Count, slugs.Count);
 
-        // Verify 100% coverage of Special (70), Special.Ai (51), Blocks & Screens (153), Apps/Media (11), Mobile (6 groups / 36 controls)
-        Assert.Equal(70, ComponentDemoRegistry.SpecialGroups.Values.Sum(items => items.Length));
+        // Verify 100% coverage of Special (71, incl. ServerRack), Special.Ai (51), Blocks & Screens (153), Apps/Media (11), Mobile (6 groups / 36 controls)
+        Assert.Equal(71, ComponentDemoRegistry.SpecialGroups.Values.Sum(items => items.Length));
         Assert.Equal(51, ComponentDemoRegistry.SpecialAiGroups.Values.Sum(items => items.Length));
         Assert.Equal(153, BlockCatalog.AllBlocks.Count);
         int SectionEntryCount(string code) => GalleryCatalog.Sections.Single(s => s.Code == code).Categories.Sum(c => c.Entries.Count);
         Assert.Equal(BlockCatalog.AllBlocks.Count, SectionEntryCount("Blocks") + SectionEntryCount("Screens"));
-        Assert.Equal(121, SectionEntryCount("Special"));
+        Assert.Equal(122, SectionEntryCount("Special"));
         Assert.Equal(51, GalleryCatalog.Categories.Single(c => c.Code == "Special.Ai").Entries.Count);
         Assert.Equal(6, GalleryCatalog.Categories.Single(c => c.Code == "Applications").Entries.Count);
         Assert.Equal(5, GalleryCatalog.Categories.Single(c => c.Code == "MediaAnd3D").Entries.Count);

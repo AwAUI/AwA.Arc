@@ -4,301 +4,1053 @@ using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
-using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Entity type represented in a <see cref="SocialProofEvent"/>.</summary>
-public enum SocialProofActor
-{
-    Person,
-    Company,
-}
-
-/// <summary>Anchor mode for <see cref="SocialProofToast"/>.</summary>
-public enum SocialProofToastPosition
-{
-    Inline,
-    BottomLeft,
-    BottomRight,
-    TopLeft,
-    TopRight,
-}
-
-/// <summary>Single activity event displayed by <see cref="SocialProofToast"/>.</summary>
-public sealed record SocialProofEvent(
-    string Id,
-    string Name,
-    string Action,
-    string? Meta = null,
-    string? TimeText = null,
-    SocialProofActor Actor = SocialProofActor.Person,
-    bool IsVerified = true,
-    string? VerifiedLabel = null);
-
 /// <summary>
-/// Depth-stacked live social proof notifications showing recent trials, upgrades, and purchases.
-/// Fans out on hover, pauses cycling while inspected, and lets visitors dismiss or select items.
+/// Depth-stacked live social proof notifications for landing and pricing pages
+/// (1:1 fidelity rebuild of official <c>TKCode.Arc.SocialProofToast</c>) engineered for extreme performance
+/// with strictly 0 per-frame DOM rebuilds and 0 idle timers:
+/// <list type="bullet">
+///   <item>Single retained <see cref="DrawingSurface"/> rendering the depth-stacked toast deck, avatar/monogram/logo marks, single-line title, meta/time + verified badge row, dismiss button, and subtle bottom dwell progress hairline.</item>
+///   <item>Bounce-free <c>MoveSpring (0.24 s, bounce 0)</c> for entrance rise (16 px), stepping back (10 px, -5% scale per depth), hover/focus fan-out (8 px gap), and gap closing on dismiss, with covered back-card content fading out in 160 ms.</item>
+///   <item>Hover and keyboard focus pause the dwell countdown while preserving remaining time and fan the stack out; <c>Escape</c> dismisses the focused or front toast and announces politely via <c>aria-live="polite"</c>.</item>
+///   <item>Supports real event feeds (<see cref="Events"/>), <see cref="Push"/> for live incoming events, <see cref="Simulation"/> passes with non-drifting relative times, <see cref="Prefill"/>, <see cref="Limit"/>, <see cref="Loop"/>, <see cref="Labels"/> localization, Light/Dark OKLCH parity, and <c>Full</c>/<c>Reduced</c>/<c>Off</c> motion compliance.</item>
+/// </list>
 /// </summary>
 public sealed partial class SocialProofToast : Component
 {
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
     private static readonly SocialProofEvent[] s_defaultEvents =
     [
         new("sp-1", "Claire Bennett", "started a Pro trial", "San Francisco", "Just now", SocialProofActor.Person, true, "Verified"),
         new("sp-2", "Northwind Labs", "upgraded to 16 seats", "Team plan", "3 min ago", SocialProofActor.Company, true, "Verified purchase"),
         new("sp-3", "Kenji Takahashi", "deployed 4 AI agents", "Tokyo", "8 min ago", SocialProofActor.Person, true, "Verified"),
         new("sp-4", "Kestrel Studio", "switched to Annual Pro", "London", "14 min ago", SocialProofActor.Company, true, "Verified purchase"),
+        new("sp-5", "Sofia Morales", "bought the Team plan", "Madrid", "19 min ago", SocialProofActor.Person, true, "Verified purchase"),
     ];
 
-    private readonly State<int> _cursor = new(2);
-    private readonly State<bool> _hovered = new(false);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<IReadOnlyList<string>> _dismissed = new(Array.Empty<string>());
-    private IDisposable? _timer;
+    // ---- Element Refs (imperative zero-DOM-rebuild updates) ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Ref<Element> _statusRef = new();
 
-    public IReadOnlyList<SocialProofEvent>? Events { get; set; }
-    public int MaxVisible { get; set; } = 3;
-    public int IntervalMs { get; set; } = 3600;
-    public SocialProofToastPosition Position { get; set; } = SocialProofToastPosition.Inline;
-    public bool AutoPlay { get; set; } = true;
-    public bool Loop { get; set; } = true;
+    // ---- Retained Engine ----
+    private readonly SocialProofToastEngine _engine = new();
+
+    // ---- Cached Delegates (zero per-frame allocations) ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintAction;
+
+    // ---- Backing fields for public properties ----
+    private IReadOnlyList<SocialProofEvent>? _events;
+    private bool _eventsExplicit;
+    private SocialProofToastSimulation? _simulation;
+    private bool _simulationExplicit;
+    private int _maxVisible = 3;
+    private int _prefill;
+    private bool _prefillExplicit;
+    private TimeSpan _interval = TimeSpan.FromMilliseconds(3600);
+    private TimeSpan _initialDelay = TimeSpan.FromMilliseconds(800);
+    private SocialProofToastPosition _position = SocialProofToastPosition.Inline;
+    private bool _autoPlay = true;
+    private bool _loop = true;
+    private bool _expandOnHover = true;
+    private int? _limit;
+    private bool _isPaused;
+    private bool _isSelectable;
+    private bool _isSelectableExplicit;
+    private bool _showDwellHairline = true;
+    private SocialProofToastLabels _labels = SocialProofToastLabels.Default;
+    private ArcMotionLevel? _motionLevelOverride;
+
+    // ---- Internal Mutable State (never triggers per-frame DOM rebuilds!) ----
+    private SocialProofEvent[]? _simulated;
+    private bool _started;
+    private bool _usingSimulation;
+    private double _remaining;
+    private double _currentCycleDuration = 3.6;
+    private int _next;
+    private int _shownCount;
+    private bool _hovered;
+    private bool _keyboardFocus;
+    private bool _pointerDownFocusing;
+    private bool _touch;
+    private int _hoveredCardIndex = -1;
+    private int _hoveredDismissIndex = -1;
+    private int _focusedIndex = -1;
+    private Size _lastSurfaceSize = new(SocialProofToastTokens.CornerWidth, SocialProofToastTokens.ReservedHeight(3));
+
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+    private bool _themeSubscribed;
+    private int _buildCount;
+    private string _lastAnnouncement = string.Empty;
+
+    public SocialProofToast()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintAction = PaintSurface;
+    }
+
+    // ---- Public Properties (100% backward compatible + 1:1 TKCode.Arc API) ----
+
+    /// <summary>The feed, oldest first. When unset and <see cref="Simulation"/> is null, uses a curated default feed.</summary>
+    public IReadOnlyList<SocialProofEvent>? Events
+    {
+        get => _events;
+        set
+        {
+            bool wasUsingSim = _usingSimulation;
+            _events = value;
+            _eventsExplicit = true;
+            if (IsMounted)
+            {
+                if (wasUsingSim || _events is null || _events.Count == 0)
+                {
+                    Restart();
+                }
+                else
+                {
+                    if (_next > _events.Count) _next = _events.Count;
+                    UpdateLoop();
+                    InvalidateSurface();
+                }
+            }
+        }
+    }
+
+    /// <summary>A simulated feed to play while <see cref="Events"/> is empty, with times measured back from each pass.</summary>
+    public SocialProofToastSimulation? Simulation
+    {
+        get => _simulation;
+        set
+        {
+            bool changed = !ReferenceEquals(_simulation, value) || !_simulationExplicit;
+            _simulation = value;
+            _simulationExplicit = true;
+            if (changed && IsMounted && (_events is null || _events.Count == 0))
+            {
+                Restart();
+            }
+        }
+    }
+
+    /// <summary>How many toasts stack at once (1..5, default 3). Older ones fade out from the back.</summary>
+    public int MaxVisible
+    {
+        get => _maxVisible;
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 5);
+            if (_maxVisible == clamped) return;
+            _maxVisible = clamped;
+            if (IsMounted)
+            {
+                UpdateSurfaceHeight();
+                _engine.TrimOverflow(_maxVisible, IsTopAnchored, IsFanned, EffectiveMotion);
+                Restack(animate: true);
+                UpdateLoop();
+            }
+        }
+    }
+
+    /// <summary>How many toasts already show when the stack appears, without an entrance.</summary>
+    public int Prefill
+    {
+        get => _prefill;
+        set
+        {
+            int coerced = Math.Max(0, value);
+            _prefill = coerced;
+            _prefillExplicit = true;
+        }
+    }
+
+    /// <summary>Time between toasts in milliseconds (default 3600). Synced with <see cref="Interval"/>.</summary>
+    public int IntervalMs
+    {
+        get => (int)Math.Round(_interval.TotalMilliseconds);
+        set => _interval = TimeSpan.FromMilliseconds(Math.Max(50, value));
+    }
+
+    /// <summary>Time between toasts (default 3.6 s). The countdown keeps its remaining time across hover and focus pauses.</summary>
+    public TimeSpan Interval
+    {
+        get => _interval;
+        set
+        {
+            var clamped = value < TimeSpan.FromMilliseconds(50) ? TimeSpan.FromMilliseconds(50) : value;
+            if (_interval == clamped) return;
+            _interval = clamped;
+        }
+    }
+
+    /// <summary>Time before the first toast when not prefilled (default 800 ms).</summary>
+    public TimeSpan InitialDelay
+    {
+        get => _initialDelay;
+        set => _initialDelay = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+    }
+
+    /// <summary>Inline in the layout (default), or pinned to a viewport corner 24px from the edges.</summary>
+    public SocialProofToastPosition Position
+    {
+        get => _position;
+        set
+        {
+            if (_position == value) return;
+            _position = value;
+            if (IsMounted)
+            {
+                ApplyRootPositionStyle();
+                Restack(animate: false);
+            }
+        }
+    }
+
+    /// <summary>Whether the stack automatically cycles through events (default true).</summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            if (_autoPlay == value) return;
+            _autoPlay = value;
+            if (IsMounted) UpdateLoop();
+        }
+    }
+
+    /// <summary>Starts the feed over when it ends. False stops after the last event (default true).</summary>
+    public bool Loop
+    {
+        get => _loop;
+        set
+        {
+            if (_loop == value) return;
+            _loop = value;
+            if (IsMounted) UpdateLoop();
+        }
+    }
+
+    /// <summary>Fans the stack out while it is hovered or holds keyboard focus (default true).</summary>
+    public bool ExpandOnHover
+    {
+        get => _expandOnHover;
+        set
+        {
+            if (_expandOnHover == value) return;
+            _expandOnHover = value;
+            if (IsMounted) Restack(animate: true);
+        }
+    }
+
+    /// <summary>Stops after this many toasts in a session, so the page stays calm. Null shows toasts indefinitely.</summary>
+    public int? Limit
+    {
+        get => _limit;
+        set
+        {
+            if (_limit == value) return;
+            _limit = value;
+            if (IsMounted) UpdateLoop();
+        }
+    }
+
+    /// <summary>Pauses the cycle from outside, for example while a modal or cookie banner is open.</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            if (_isPaused == value) return;
+            _isPaused = value;
+            if (IsMounted)
+            {
+                UpdateLoop();
+                InvalidateSurface();
+            }
+        }
+    }
+
+    /// <summary>Makes each toast clickable to raise <see cref="OnSelect"/>.</summary>
+    public bool IsSelectable
+    {
+        get => _isSelectable;
+        set
+        {
+            _isSelectable = value;
+            _isSelectableExplicit = true;
+            if (IsMounted) InvalidateSurface();
+        }
+    }
+
+    /// <summary>Shows a subtle dwell progress hairline along the bottom edge of the front toast (default true).</summary>
+    public bool ShowDwellHairline
+    {
+        get => _showDwellHairline;
+        set
+        {
+            if (_showDwellHairline == value) return;
+            _showDwellHairline = value;
+            if (IsMounted) InvalidateSurface();
+        }
+    }
+
+    /// <summary>Every word the stack shows or announces.</summary>
+    public SocialProofToastLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? SocialProofToastLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            if (IsMounted)
+            {
+                _rootRef.Current?.SetAttributeOverride("aria-label", _labels.Region);
+                _engine.RefreshAllCopy(_labels, Now());
+                InvalidateSurface();
+            }
+        }
+    }
+
+    /// <summary>Overrides the global <see cref="ArcMotionLevel"/> for this stack.</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotion == ArcMotionLevel.Off)
+                {
+                    _engine.SnapAll();
+                }
+                UpdateLoop();
+                InvalidateSurface();
+            }
+        }
+    }
+
+    /// <summary>Raised each time a toast appears, for impression tracking.</summary>
+    public Action<SocialProofEvent>? OnShown { get; set; }
+
+    /// <summary>Raised when a visitor clicks/activates a toast while selectable.</summary>
     public Action<SocialProofEvent>? OnSelect { get; set; }
+
+    /// <summary>Raised when a visitor dismisses a toast.</summary>
     public Action<SocialProofEvent>? OnDismiss { get; set; }
+
+    /// <summary>Optional callback invoked after mount with this instance (useful for imperative control &amp; tests).</summary>
+    public Action<SocialProofToast>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- Read-only State & Inspection API ----
+
+    /// <summary>The clock relative times are measured against (tests may replace it).</summary>
+    internal Func<DateTimeOffset> Now { get; set; } = static () => DateTimeOffset.Now;
+
+    /// <summary>The events currently on screen, front first (excluding exiting toasts).</summary>
+    public IReadOnlyList<SocialProofEvent> VisibleEvents
+    {
+        get
+        {
+            var cards = _engine.LiveCards;
+            if (cards.Count == 0) return [];
+            var arr = new SocialProofEvent[cards.Count];
+            for (int i = 0; i < cards.Count; i++) arr[i] = cards[i].Event;
+            return arr;
+        }
+    }
+
+    /// <summary>Whether the stack is currently fanned out due to hover or keyboard focus.</summary>
+    public bool IsFanned => _expandOnHover && (_hovered || _keyboardFocus) && _engine.LiveCards.Count > 0;
+
+    /// <summary>Whether the pointer is currently over the stack.</summary>
+    public bool IsHovered => _hovered;
+
+    /// <summary>Whether the cycle timer wants to run (nothing pauses it and the feed has more).</summary>
+    public bool IsCycling => _started && IsMounted && _autoPlay && !_isPaused && !_hovered && !_keyboardFocus && HasMore;
+
+    /// <summary>How many toasts this session has shown (prefilled and cycled ones; pushed ones do not count).</summary>
+    public int ShownCount => _shownCount;
+
+    /// <summary>The seconds until the next toast.</summary>
+    public double Remaining => _remaining;
+
+    /// <summary>Toasts currently fading away.</summary>
+    internal int ExitingCount => _engine.ExitingCount;
+
+    internal IReadOnlyList<SocialProofCardSlot> LiveCards => _engine.LiveCards;
+    internal SocialProofToastEngine Engine => _engine;
+    internal int BuildCount => _buildCount;
+    internal bool HasActiveLoop => _frameTimer is not null;
+    internal string LastAnnouncement => _lastAnnouncement;
+
+    private bool IsTopAnchored => _position is SocialProofToastPosition.TopLeft or SocialProofToastPosition.TopRight;
+    private bool EffectiveSelectable => _isSelectableExplicit ? _isSelectable : OnSelect is not null;
+    private ArcMotionLevel EffectiveMotion => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    private IReadOnlyList<SocialProofEvent> Feed
+    {
+        get
+        {
+            if (_events is { Count: > 0 })
+            {
+                return _events;
+            }
+            if (_eventsExplicit && _simulation is null)
+            {
+                return [];
+            }
+            if (_simulation is not null)
+            {
+                return _simulated ??= _simulation.Pass(Now());
+            }
+            if (_simulationExplicit)
+            {
+                return [];
+            }
+            return s_defaultEvents;
+        }
+    }
+
+    private bool HasMore
+    {
+        get
+        {
+            var feed = Feed;
+            if (feed.Count == 0)
+            {
+                return false;
+            }
+            if (_limit is { } limit && _shownCount >= limit)
+            {
+                return false;
+            }
+            return _loop || _next < feed.Count;
+        }
+    }
+
+    // ---- Public Imperative Commands (1:1 TKCode.Arc) ----
+
+    /// <summary>Shows <paramref name="socialProofEvent"/> at the front now, and resets the countdown to the next toast.</summary>
+    public void Push(SocialProofEvent socialProofEvent)
+    {
+        ArgumentNullException.ThrowIfNull(socialProofEvent);
+        ShowEvent(socialProofEvent, animate: true);
+        _remaining = _interval.TotalSeconds;
+        _currentCycleDuration = Math.Max(0.05, _interval.TotalSeconds);
+        UpdateLoop();
+    }
+
+    /// <summary>Clears the stack and starts the feed again from its first event (prefill, initial delay and limit included).</summary>
+    public void Restart()
+    {
+        _engine.Clear();
+        _started = false;
+        _simulated = null;
+        _hoveredCardIndex = -1;
+        _hoveredDismissIndex = -1;
+        _focusedIndex = -1;
+        if (IsMounted)
+        {
+            StartSession();
+            InvalidateSurface();
+        }
+    }
+
+    /// <summary>Dismisses the live toast at <paramref name="index"/> (0 = front).</summary>
+    public void DismissAt(int index)
+    {
+        var dismissed = _engine.DismissAt(index, _maxVisible, IsTopAnchored, IsFanned, EffectiveMotion);
+        if (dismissed is null)
+        {
+            return;
+        }
+        Announce(_labels.DismissedStatus(dismissed.Sentence));
+        if (_engine.LiveCards.Count == 0)
+        {
+            _focusedIndex = -1;
+            _hoveredCardIndex = -1;
+            _hoveredDismissIndex = -1;
+        }
+        else if (_focusedIndex >= _engine.LiveCards.Count)
+        {
+            _focusedIndex = _engine.LiveCards.Count - 1;
+        }
+        Restack(animate: true);
+        UpdateLoop();
+        OnDismiss?.Invoke(dismissed);
+    }
+
+    /// <summary>Dismisses the first live toast matching <paramref name="eventId"/>.</summary>
+    public void Dismiss(string eventId)
+    {
+        var cards = _engine.LiveCards;
+        for (int i = 0; i < cards.Count; i++)
+        {
+            if (string.Equals(cards[i].Event.Id, eventId, StringComparison.Ordinal))
+            {
+                DismissAt(i);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Advances the cycle by <paramref name="seconds"/> (deterministic test &amp; clock driver).</summary>
+    internal bool Advance(double seconds)
+    {
+        if (!HasMore)
+        {
+            UpdateLoop();
+            return false;
+        }
+        _remaining -= seconds;
+        if (_remaining > 0.0)
+        {
+            InvalidateSurface();
+            return true;
+        }
+        ShowNext();
+        _remaining = Math.Max(0.05, _interval.TotalSeconds);
+        _currentCycleDuration = _remaining;
+        if (!HasMore)
+        {
+            UpdateLoop();
+            return false;
+        }
+        return true;
+    }
+
+    internal Rect GetCardVisualRect(int index) =>
+        _engine.GetCardVisualRect(index, _lastSurfaceSize, IsTopAnchored);
+
+    internal Rect GetDismissVisualRect(int index) =>
+        _engine.GetDismissVisualRect(index, _lastSurfaceSize, IsTopAnchored);
+
+    internal void SetTouchMode(bool touch)
+    {
+        if (_touch == touch) return;
+        _touch = touch;
+        if (IsMounted)
+        {
+            _engine.UpdateDismissVisibility(_hoveredCardIndex, _keyboardFocus, _focusedIndex, _touch, IsFanned, EffectiveMotion);
+            InvalidateSurface();
+            UpdateLoop();
+        }
+    }
+
+    // ---- Lifecycle ----
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        if (!_started)
+        {
+            StartSession();
+        }
+        else
+        {
+            UpdateLoop();
+        }
+        InvalidateSurface();
+        OnReady?.Invoke(this);
+    }
+
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        StopLoop();
+        _engine.DisposeResources();
     }
+
+    // ---- Single-Pass Build (BuildCount == 1 across all frames & interactions!) ----
 
     protected override Node Build()
     {
-        var source = Events ?? s_defaultEvents;
-        var dismissed = _dismissed.Value;
-        bool hovered = _hovered.Value;
-        bool paused = _paused.Value;
-        int interval = Math.Max(1200, IntervalMs);
-        bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
-        bool running = AutoPlay && !paused && !hovered && fullMotion && source.Count > 1;
+        _buildCount++;
+        float reservedHeight = SocialProofToastTokens.ReservedHeight(_maxVisible);
 
-        UseEffect(() =>
+        var surface = new DrawingSurface(_paintAction)
         {
-            _timer?.Dispose();
-            _timer = null;
-            var clock = Root?.Clock;
-            if (!running || clock is null) return null;
-
-            void Tick()
-            {
-                int next = _cursor.Peek() + 1;
-                if (next >= source.Count)
-                {
-                    if (!Loop) return;
-                    next = 0;
-                }
-                _cursor.Value = next;
-                _timer = clock.Schedule(TimeSpan.FromMilliseconds(interval), Tick);
-            }
-
-            _timer = clock.Schedule(TimeSpan.FromMilliseconds(interval), Tick);
-            return () =>
-            {
-                _timer?.Dispose();
-                _timer = null;
-            };
-        }, running, interval, source.Count, Loop);
-
-        var visible = CollectVisible(source, _cursor.Value, Math.Clamp(MaxVisible, 1, 5), dismissed);
-        var stack = new Div
-        {
-            Class = "flex flex-col gap-2",
-            OnPointerEnter = _ => _hovered.Value = true,
-            OnPointerLeave = _ => _hovered.Value = false,
+            Ref = _surfaceRef,
+            Class = "block w-full select-none outline-none",
+            Style = FormattableString.Invariant($"height: {reservedHeight:0}px;"),
+            TabIndex = 0,
+            Role = Role.Image,
+            OnPointerEnter = OnSurfacePointerEnter,
+            OnPointerMove = OnSurfacePointerMove,
+            OnPointerLeave = OnSurfacePointerLeave,
+            OnPointerDown = OnSurfacePointerDown,
+            OnFocus = OnSurfaceFocus,
+            OnBlur = OnSurfaceBlur,
+            OnKeyDown = OnSurfaceKeyDown,
         };
-        stack.Attributes["data-slot"] = "arc-social-proof-toast-stack";
+        surface.Attributes["data-slot"] = "arc-social-proof-toast-stack";
+        surface.Attributes["aria-label"] = _labels.Region;
 
-        for (int i = 0; i < visible.Count; i++)
+        var status = new Div
         {
-            var ev = visible[i];
-            int depth = i;
-            double scale = hovered ? 1.0 : Math.Max(0.90, 1.0 - depth * 0.04);
-            double opacity = hovered ? 1.0 : Math.Max(0.55, 1.0 - depth * 0.18);
-            string transformStyle = FormattableString.Invariant($"transform: scale({scale:0.###}); opacity: {opacity:0.##};");
-
-            bool isCompany = ev.Actor == SocialProofActor.Company;
-            string markText = Initials(ev.Name, isCompany);
-
-            var closeBtn = new UIButton
-            {
-                Class = "inline-flex size-6 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
-                OnClick = _ => DismissEvent(ev),
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3")],
-            };
-            closeBtn.Attributes["type"] = "button";
-            closeBtn.Attributes["aria-label"] = "Dismiss notification";
-            closeBtn.Attributes["data-slot"] = "arc-social-proof-toast-dismiss";
-
-            var metaRow = new Div { Class = "flex flex-wrap items-center gap-1.5 text-[11px] text-muted" };
-            if (!string.IsNullOrEmpty(ev.Meta))
-            {
-                metaRow.Children.Add(new UIText(ev.Meta));
-                metaRow.Children.Add(new UIText("·"));
-            }
-            metaRow.Children.Add(new UIText(ev.TimeText ?? "Just now"));
-            if (ev.IsVerified || !string.IsNullOrEmpty(ev.VerifiedLabel))
-            {
-                metaRow.Children.Add(new Div
-                {
-                    Class = "inline-flex items-center gap-0.5 text-success font-medium",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.CircleCheck, "size-3 shrink-0"),
-                        new UIText(ev.VerifiedLabel ?? "Verified"),
-                    ],
-                });
-            }
-
-            var card = new Div
-            {
-                Class = "flex items-center gap-3 rounded-panel border border-border bg-surface p-3 shadow-raised transition-[transform,opacity] duration-200 cursor-pointer hover:border-border-strong",
-                Style = transformStyle,
-                OnClick = _ => OnSelect?.Invoke(ev),
-                Children =
-                [
-                    new Div
-                    {
-                        Class = ArcSpecialAiParts.Cn(
-                            "flex size-9 shrink-0 items-center justify-center text-xs font-semibold",
-                            isCompany
-                                ? "rounded-control bg-accent-subtle text-accent"
-                                : "rounded-pill bg-surface-muted text-foreground"),
-                        Children = [new UIText(markText)],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-1 flex-col gap-0.5 min-w-0",
-                        Children =
-                        [
-                            new UIText(ev.Name + " " + ev.Action) { Class = "truncate text-xs font-medium text-foreground" },
-                            metaRow,
-                        ],
-                    },
-                    closeBtn,
-                ],
-            };
-            card.Attributes["data-slot"] = "arc-social-proof-toast-card";
-            stack.Children.Add(card);
-        }
-
-        if (visible.Count == 0)
-        {
-            var resetBtn = new UIButton
-            {
-                Class = "self-start rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-medium text-secondary hover:text-foreground cursor-pointer",
-                OnClick = _ => _dismissed.Value = Array.Empty<string>(),
-                Children = [new UIText("Restore feed")],
-            };
-            resetBtn.Attributes["type"] = "button";
-            stack.Children.Add(resetBtn);
-        }
-
-        var pauseBtn = new UIButton
-        {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _paused.Value = !_paused.Peek(),
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(paused ? ArcIcons.Play : ArcIcons.Pause, "size-3 shrink-0"),
-                new UIText(paused ? "Resume" : "Live"),
-            ],
+            Ref = _statusRef,
+            Class = "sr-only",
+            Style = "position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none;",
         };
-        pauseBtn.Attributes["type"] = "button";
-        pauseBtn.Attributes["data-slot"] = "arc-social-proof-toast-toggle";
+        status.Attributes["role"] = "status";
+        status.Attributes["aria-live"] = "polite";
+        status.Attributes["data-slot"] = "arc-social-proof-toast-status";
 
-        var nextBtn = new UIButton
+        var root = new Div
         {
-            Class = "inline-flex items-center gap-1 rounded-pill border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-muted hover:text-foreground cursor-pointer",
-            OnClick = _ =>
-            {
-                if (source.Count > 0) _cursor.Value = (_cursor.Peek() + 1) % source.Count;
-            },
-            Children = [new UIText("Next"), ArcSpecialAiParts.Glyph(ArcIcons.ArrowRight, "size-3 shrink-0")],
+            Ref = _rootRef,
+            Children = [surface, status],
         };
-        nextBtn.Attributes["type"] = "button";
-        nextBtn.Attributes["data-slot"] = "arc-social-proof-toast-next";
-
-        string posClass = Position switch
-        {
-            SocialProofToastPosition.BottomLeft => "fixed bottom-6 left-6 z-40 w-[340px]",
-            SocialProofToastPosition.BottomRight => "fixed bottom-6 right-6 z-40 w-[340px]",
-            SocialProofToastPosition.TopLeft => "fixed top-6 left-6 z-40 w-[340px]",
-            SocialProofToastPosition.TopRight => "fixed top-6 right-6 z-40 w-[340px]",
-            _ => "flex w-full max-w-[360px] flex-col gap-2",
-        };
+        root.Attributes["role"] = "region";
+        root.Attributes["aria-label"] = _labels.Region;
 
         return ArcSpecialAiParts.Style(
-            new Div
-            {
-                Children =
-                [
-                    stack,
-                    new Div { Class = "flex items-center justify-end gap-1.5", Children = [pauseBtn, nextBtn] },
-                ],
-            },
+            root,
             "arc-social-proof-toast",
-            posClass,
+            PositionClasses(_position),
             Class,
             Rest);
     }
 
-    private void DismissEvent(SocialProofEvent ev)
+    // ---- Session & Cycle ----
+
+    private void StartSession()
     {
-        var next = new List<string>(_dismissed.Peek()) { ev.Id };
-        _dismissed.Value = next;
-        OnDismiss?.Invoke(ev);
+        _started = true;
+        _usingSimulation = (_events is null || _events.Count == 0) && _simulation is not null;
+        _next = 0;
+        _shownCount = 0;
+        var feed = Feed;
+
+        int defaultPrefill = _prefillExplicit
+            ? _prefill
+            : (_simulationExplicit ? 0 : Math.Min(3, _maxVisible));
+
+        int count = Math.Min(Math.Min(defaultPrefill, _maxVisible), feed.Count);
+        if (_limit is { } limit)
+        {
+            count = Math.Min(count, Math.Max(0, limit));
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ShowEvent(feed[i], animate: false);
+            _shownCount++;
+        }
+        _next = count;
+        _remaining = count > 0 ? _interval.TotalSeconds : _initialDelay.TotalSeconds;
+        _currentCycleDuration = Math.Max(0.05, _remaining);
+        UpdateLoop();
     }
 
-    private static List<SocialProofEvent> CollectVisible(
-        IReadOnlyList<SocialProofEvent> source,
-        int cursor,
-        int maxVisible,
-        IReadOnlyList<string> dismissed)
+    private void ShowNext()
     {
-        var list = new List<SocialProofEvent>(maxVisible);
-        if (source.Count == 0) return list;
-        int start = ((cursor % source.Count) + source.Count) % source.Count;
-        for (int offset = 0; offset < source.Count && list.Count < maxVisible; offset++)
+        var feed = Feed;
+        if (feed.Count == 0)
         {
-            int idx = ((start - offset) % source.Count + source.Count) % source.Count;
-            var item = source[idx];
-            if (!IsDismissed(dismissed, item.Id))
+            return;
+        }
+        if (_next >= feed.Count)
+        {
+            _next = 0;
+            if ((_events is null || _events.Count == 0) && _simulation is not null)
             {
-                list.Add(item);
+                // Simulation times are measured fresh on each pass so they never drift.
+                _simulated = _simulation.Pass(Now());
+                feed = _simulated;
+                if (feed.Count == 0)
+                {
+                    return;
+                }
             }
         }
-        return list;
+        var ev = feed[_next++];
+        _shownCount++;
+        ShowEvent(ev, animate: true);
     }
 
-    private static bool IsDismissed(IReadOnlyList<string> dismissed, string id)
+    private void ShowEvent(SocialProofEvent ev, bool animate)
     {
-        for (int i = 0; i < dismissed.Count; i++)
+        var motion = EffectiveMotion;
+        var now = Now();
+        _engine.InsertFront(ev, _labels, now, animate, IsTopAnchored, IsFanned, _touch, motion);
+        _engine.TrimOverflow(_maxVisible, IsTopAnchored, IsFanned, motion);
+        Restack(animate);
+        UpdateLoop();
+        OnShown?.Invoke(ev);
+    }
+
+    private void Restack(bool animate)
+    {
+        _engine.Restack(
+            animate,
+            IsTopAnchored,
+            IsFanned,
+            _hoveredCardIndex,
+            _keyboardFocus,
+            _focusedIndex,
+            _touch,
+            EffectiveMotion);
+        _rootRef.Current?.SetAttributeOverride("data-expanded", IsFanned ? "true" : "false");
+        InvalidateSurface();
+        UpdateLoop();
+    }
+
+    // ---- Pointer, Focus & Keyboard Handlers ----
+
+    private void OnSurfacePointerEnter(PointerEvent e)
+    {
+        if (!_hovered)
         {
-            if (string.Equals(dismissed[i], id, StringComparison.Ordinal)) return true;
+            _hovered = true;
+            OnPauseChanged();
         }
-        return false;
+        UpdatePointerHover(e);
     }
 
-    private static string Initials(string name, bool singleLetter)
+    private void OnSurfacePointerMove(PointerEvent e)
     {
-        if (string.IsNullOrWhiteSpace(name)) return "?";
-        if (singleLetter) return new string(char.ToUpperInvariant(name[0]), 1);
-        int space = name.IndexOf(' ', StringComparison.Ordinal);
-        return space > 0 && space + 1 < name.Length
-            ? string.Concat(char.ToUpperInvariant(name[0]), char.ToUpperInvariant(name[space + 1]))
-            : new string(char.ToUpperInvariant(name[0]), 1);
+        if (!_hovered)
+        {
+            _hovered = true;
+            OnPauseChanged();
+        }
+        UpdatePointerHover(e);
     }
+
+    private void OnSurfacePointerLeave(PointerEvent e)
+    {
+        bool changed = _hovered || _hoveredCardIndex != -1 || _hoveredDismissIndex != -1;
+        _hovered = false;
+        _hoveredCardIndex = -1;
+        _hoveredDismissIndex = -1;
+        if (changed)
+        {
+            OnPauseChanged();
+        }
+    }
+
+    private void OnSurfacePointerDown(PointerEvent e)
+    {
+        // A pointer click that focuses the surface must not keep the stack fanned out after the pointer leaves
+        // (1:1 TKCode.Arc SocialProofToast.OnStackGotFocus).
+        _pointerDownFocusing = true;
+        _keyboardFocus = false;
+        if (_surfaceRef.Current is not { } el)
+        {
+            return;
+        }
+        var bounds = el.GetBoundingClientRect();
+        var size = bounds.Width > 1f && bounds.Height > 1f ? new Size(bounds.Width, bounds.Height) : _lastSurfaceSize;
+        var local = new Point(e.Position.X - bounds.X, e.Position.Y - bounds.Y);
+
+        if (!_engine.HitTest(local, size, IsTopAnchored, out int cardIdx, out bool isDismiss))
+        {
+            return;
+        }
+
+        if (isDismiss)
+        {
+            DismissAt(cardIdx);
+            return;
+        }
+
+        if (EffectiveSelectable && (uint)cardIdx < (uint)_engine.LiveCards.Count)
+        {
+            var ev = _engine.LiveCards[cardIdx].Event;
+            OnSelect?.Invoke(ev);
+        }
+    }
+
+    private void UpdatePointerHover(PointerEvent e)
+    {
+        if (_surfaceRef.Current is not { } el)
+        {
+            return;
+        }
+        var bounds = el.GetBoundingClientRect();
+        var size = bounds.Width > 1f && bounds.Height > 1f ? new Size(bounds.Width, bounds.Height) : _lastSurfaceSize;
+        var local = new Point(e.Position.X - bounds.X, e.Position.Y - bounds.Y);
+
+        int nextCard = -1;
+        int nextDismiss = -1;
+        if (_engine.HitTest(local, size, IsTopAnchored, out int cardIdx, out bool isDismiss))
+        {
+            nextCard = cardIdx;
+            if (isDismiss) nextDismiss = cardIdx;
+        }
+
+        if (nextCard != _hoveredCardIndex || nextDismiss != _hoveredDismissIndex)
+        {
+            _hoveredCardIndex = nextCard;
+            _hoveredDismissIndex = nextDismiss;
+            _engine.UpdateDismissVisibility(_hoveredCardIndex, _keyboardFocus, _focusedIndex, _touch, IsFanned, EffectiveMotion);
+            bool pointerCursor = nextDismiss >= 0 || (nextCard >= 0 && EffectiveSelectable);
+            el.SetStyleOverride("cursor", pointerCursor ? "pointer" : "default");
+            InvalidateSurface();
+            UpdateLoop();
+        }
+    }
+
+    private void OnSurfaceFocus(FocusEvent e)
+    {
+        if (_pointerDownFocusing)
+        {
+            _pointerDownFocusing = false;
+            return;
+        }
+        if (!_keyboardFocus)
+        {
+            _keyboardFocus = true;
+            if (_focusedIndex < 0 && _engine.LiveCards.Count > 0)
+            {
+                _focusedIndex = 0;
+            }
+            OnPauseChanged();
+        }
+    }
+
+    private void OnSurfaceBlur(FocusEvent e)
+    {
+        _pointerDownFocusing = false;
+        if (_keyboardFocus)
+        {
+            _keyboardFocus = false;
+            _focusedIndex = -1;
+            OnPauseChanged();
+        }
+    }
+
+    private void OnSurfaceKeyDown(KeyEvent e)
+    {
+        int count = _engine.LiveCards.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        if (e.Key == "Escape")
+        {
+            int target = _focusedIndex >= 0 && _focusedIndex < count ? _focusedIndex : 0;
+            DismissAt(target);
+            e.PreventDefault();
+            return;
+        }
+
+        if (e.Key is "ArrowDown" or "ArrowUp")
+        {
+            int cur = _focusedIndex >= 0 && _focusedIndex < count ? _focusedIndex : 0;
+            int delta = e.Key == "ArrowDown" ? (IsTopAnchored ? 1 : -1) : (IsTopAnchored ? -1 : 1);
+            int next = Math.Clamp(cur + delta, 0, count - 1);
+            if (next != _focusedIndex)
+            {
+                _focusedIndex = next;
+                _engine.UpdateDismissVisibility(_hoveredCardIndex, _keyboardFocus, _focusedIndex, _touch, IsFanned, EffectiveMotion);
+                InvalidateSurface();
+                UpdateLoop();
+            }
+            e.PreventDefault();
+            return;
+        }
+
+        if ((e.Key == "Enter" || e.Key == " ") && EffectiveSelectable)
+        {
+            int target = _focusedIndex >= 0 && _focusedIndex < count ? _focusedIndex : 0;
+            OnSelect?.Invoke(_engine.LiveCards[target].Event);
+            e.PreventDefault();
+        }
+    }
+
+    private void OnPauseChanged()
+    {
+        Restack(animate: true);
+        UpdateLoop();
+    }
+
+    // ---- Retained Paint & Clock Loop (0 idle timers!) ----
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        var size = new Size(ctx.ContentBox.Width, ctx.ContentBox.Height);
+        if (size.Width > 1f && size.Height > 1f)
+        {
+            _lastSurfaceSize = size;
+        }
+
+        double dwellProgress = 0.0;
+        if (_showDwellHairline && _currentCycleDuration > 0.01 && HasMore && _autoPlay)
+        {
+            dwellProgress = Math.Clamp(1.0 - (_remaining / _currentCycleDuration), 0.0, 1.0);
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        _engine.Paint(
+            ctx.DrawingContext,
+            ctx.TextEngine,
+            size,
+            tokens,
+            IsTopAnchored,
+            EffectiveSelectable,
+            _keyboardFocus,
+            _focusedIndex,
+            _hoveredCardIndex,
+            _hoveredDismissIndex,
+            dwellProgress,
+            dwellPaused: _isPaused || _hovered || _keyboardFocus,
+            showDwellHairline: _showDwellHairline && HasMore && _autoPlay);
+    }
+
+    private void UpdateLoop()
+    {
+        bool needsLoop = IsMounted && (IsCycling || _engine.HasActiveAnimations);
+        if (needsLoop)
+        {
+            StartLoop();
+        }
+        else
+        {
+            StopLoop();
+        }
+    }
+
+    private void StartLoop()
+    {
+        if (_frameTimer is not null)
+        {
+            return;
+        }
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            return;
+        }
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopLoop()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void StepFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            return;
+        }
+        var clock = Root?.Clock;
+        double dt = 0.016;
+        if (clock is not null)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                double elapsed = (now - _lastClock).TotalSeconds;
+                if (elapsed > 0.0)
+                {
+                    dt = Math.Min(elapsed, 0.1);
+                }
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        bool dirty = _engine.Step(dt);
+
+        if (IsCycling)
+        {
+            Advance(dt);
+            dirty = true;
+        }
+
+        if (dirty)
+        {
+            InvalidateSurface();
+        }
+
+        if (IsCycling || _engine.HasActiveAnimations)
+        {
+            if (clock is not null)
+            {
+                _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            }
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted) return;
+        if (EffectiveMotion == ArcMotionLevel.Off)
+        {
+            _engine.SnapAll();
+        }
+        InvalidateSurface();
+    }
+
+    private void InvalidateSurface()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+    }
+
+    private void UpdateSurfaceHeight()
+    {
+        float h = SocialProofToastTokens.ReservedHeight(_maxVisible);
+        _surfaceRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{h:0}px"));
+    }
+
+    private void ApplyRootPositionStyle()
+    {
+        if (_rootRef.Current is not { } root) return;
+        bool isCorner = _position != SocialProofToastPosition.Inline;
+        root.SetStyleOverride("position", isCorner ? "fixed" : "relative");
+        root.SetStyleOverride("width", isCorner ? "360px" : "100%");
+    }
+
+    private void Announce(string message)
+    {
+        _lastAnnouncement = message ?? string.Empty;
+        _statusRef.Current?.SetAttributeOverride("aria-label", _lastAnnouncement);
+    }
+
+    private static string PositionClasses(SocialProofToastPosition position) => position switch
+    {
+        SocialProofToastPosition.BottomLeft => "fixed bottom-6 left-6 z-40 w-[360px] max-w-[calc(100%-32px)]",
+        SocialProofToastPosition.BottomRight => "fixed bottom-6 right-6 z-40 w-[360px] max-w-[calc(100%-32px)]",
+        SocialProofToastPosition.TopLeft => "fixed top-6 left-6 z-40 w-[360px] max-w-[calc(100%-32px)]",
+        SocialProofToastPosition.TopRight => "fixed top-6 right-6 z-40 w-[360px] max-w-[calc(100%-32px)]",
+        _ => "relative block w-full max-w-[400px]",
+    };
 }

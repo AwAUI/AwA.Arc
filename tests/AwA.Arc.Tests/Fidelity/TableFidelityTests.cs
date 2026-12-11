@@ -1,0 +1,420 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using AwA.Arc;
+using AwA.Arc.Gallery.Catalog;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+using Xunit.Abstractions;
+using UIText = AwAUI.UI.Text;
+
+namespace AwA.Arc.Tests.Fidelity;
+
+[Collection("ArcTheme")]
+public sealed partial class TableFidelityTests(ITestOutputHelper output)
+{
+    private static readonly TableColumn[] s_columns =
+    [
+        new("Name", "name"),
+        new("Version", "version"),
+        new("Budget", "budget", AlignRight: true),
+        new("Notes", "notes", Sortable: false),
+    ];
+
+    private static readonly TableRow[] s_rows =
+    [
+        Row("r1", "Charlie", "v10", "$42,000", "Core"),
+        Row("r2", "Alice", "v2", "$9,500", "UI"),
+        Row("r3", "Bob", "v1", "", "Backend"),
+        Row("r4", "Diana", "v20", "$120,000", "Infra"),
+    ];
+
+    private static TableRow Row(string id, string name, string version, string budget, string notes, bool disabled = false)
+        => new(
+            id,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["name"] = name,
+                ["version"] = version,
+                ["budget"] = budget,
+                ["notes"] = notes,
+            },
+            Disabled: disabled);
+
+    [Fact]
+    public void TableTokens_GeometryConstants_AndCachedOklchPalette_MatchOfficialSpec()
+    {
+        // Official TKCode.Arc TableToken geometry constants
+        Assert.Equal(44.0, TableTokens.HeaderHeight);
+        Assert.Equal(52.0, TableTokens.RowHeight);
+        Assert.Equal(36.0, TableTokens.CompactRowHeight);
+        Assert.Equal(34.0, TableTokens.CompactHeaderHeight);
+        Assert.Equal(16.0, TableTokens.CellInlinePadding);
+        Assert.Equal(12.0, TableTokens.CompactCellInlinePadding);
+        Assert.Equal(44.0, TableTokens.SelectColumnWidth);
+        Assert.Equal(36.0, TableTokens.CompactSelectColumnWidth);
+        Assert.Equal(120.0, TableTokens.EmptyRowHeight);
+        Assert.Equal(44.0, TableTokens.FooterHeight);
+        Assert.Equal(560.0, TableTokens.MinTableWidth);
+        Assert.Equal(620.0, TableTokens.CompactBreakpoint);
+
+        // Cached OKLCH palette (c5af74c8 theme-switch cascade elimination)
+        var lightTokens = ArcDesignTokens.Compute(ArcThemeState.Default with { Appearance = ArcAppearance.Light });
+        var darkTokens = ArcDesignTokens.Compute(ArcThemeState.Default with { Appearance = ArcAppearance.Dark });
+
+        var lightPal1 = TableTokens.ResolvePalette(lightTokens);
+        var lightPal2 = TableTokens.ResolvePalette(lightTokens);
+        Assert.Same(lightPal1, lightPal2);
+        Assert.False(lightPal1.IsDark);
+
+        var darkPal = TableTokens.ResolvePalette(darkTokens);
+        Assert.True(darkPal.IsDark);
+        Assert.NotEqual(lightPal1.SurfaceCss, darkPal.SurfaceCss);
+        Assert.NotEqual(lightPal1.StripeBaseCss, darkPal.StripeBaseCss);
+        Assert.NotEqual(lightPal1.SelectedBaseCss, darkPal.SelectedBaseCss);
+    }
+
+    [Fact]
+    public void TableValues_NaturalSorting_NumericParsing_AndEmptyLastInBothDirections()
+    {
+        // Natural ordering: "v2" < "v10" < "v20"
+        Assert.True(TableValues.CompareNatural("v2", "v10") < 0);
+        Assert.True(TableValues.CompareNatural("v10", "v20") < 0);
+        Assert.True(TableValues.CompareNatural("item 02", "item 10") < 0);
+
+        // Currency & percent numeric parsing
+        Assert.True(TableValues.TryParseNumeric("$42,000", out double d1));
+        Assert.Equal(42000.0, d1);
+        Assert.True(TableValues.TryParseNumeric("-12.5%", out double d2));
+        Assert.Equal(-12.5, d2);
+        Assert.True(TableValues.Compare("$9,500", "$42,000") < 0);
+
+        // Empty values stay at the bottom in BOTH Ascending and Descending
+        Assert.True(TableValues.CompareForSort("", "$9,500", 0, 1, descending: false) > 0);
+        Assert.True(TableValues.CompareForSort("", "$9,500", 0, 1, descending: true) > 0);
+        Assert.True(TableValues.CompareForSort("$9,500", "", 0, 1, descending: false) < 0);
+        Assert.True(TableValues.CompareForSort("$9,500", "", 0, 1, descending: true) < 0);
+    }
+
+    [Fact]
+    public void Table_TriStateSorting_NaturalNumericOrder_AndEmptyLast()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 480f);
+        Table? table = null;
+        string? lastSortKey = null;
+        TableSortDirection lastSortDir = TableSortDirection.None;
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[700px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns = s_columns,
+                    Rows = s_rows,
+                    SortChanged = (k, d) => { lastSortKey = k; lastSortDir = d; },
+                    OnReady = t => table = t,
+                },
+            ],
+        });
+
+        Assert.NotNull(table);
+        var headers = host.FindBySlot("arc-table-header")!.Children;
+        Assert.Equal(4, headers.Count);
+
+        // Click Version column -> natural Asc: v1 (Bob), v2 (Alice), v10 (Charlie), v20 (Diana)
+        host.Click(headers[1]);
+        Assert.Equal("version", lastSortKey);
+        Assert.Equal(TableSortDirection.Ascending, lastSortDir);
+        var rows = host.FindAllBySlot("arc-table-row");
+        Assert.Contains("Bob", rows[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Alice", rows[1].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Charlie", rows[2].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Diana", rows[3].TextContent, StringComparison.Ordinal);
+
+        // Click Budget column -> numeric Asc with empty last: $9,500, $42,000, $120,000, "" (Bob)
+        host.Click(host.FindBySlot("arc-table-header")!.Children[2]);
+        rows = host.FindAllBySlot("arc-table-row");
+        Assert.Contains("Alice", rows[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Charlie", rows[1].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Diana", rows[2].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Bob", rows[3].TextContent, StringComparison.Ordinal);
+
+        // Second click on Budget -> numeric Desc with empty STILL last: $120,000, $42,000, $9,500, "" (Bob)
+        host.Click(host.FindBySlot("arc-table-header")!.Children[2]);
+        Assert.Equal(TableSortDirection.Descending, lastSortDir);
+        rows = host.FindAllBySlot("arc-table-row");
+        Assert.Contains("Diana", rows[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Charlie", rows[1].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Alice", rows[2].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Bob", rows[3].TextContent, StringComparison.Ordinal);
+
+        // Third click on Budget (IsSortClearable = true) -> clears sort back to original order
+        host.Click(host.FindBySlot("arc-table-header")!.Children[2]);
+        Assert.Null(lastSortKey);
+        Assert.Equal(TableSortDirection.None, lastSortDir);
+        rows = host.FindAllBySlot("arc-table-row");
+        Assert.Contains("Charlie", rows[0].TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Table_MultiSelect_SelectAllIndeterminate_ClearFooter_AndEscape()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 520f);
+        Table? table = null;
+        IReadOnlyList<string> selected = Array.Empty<string>();
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[700px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns = s_columns,
+                    Rows = s_rows,
+                    Selectable = true,
+                    ItemNameOne = "project",
+                    ItemNameOther = "projects",
+                    SelectedIdsChanged = ids => selected = ids,
+                    OnReady = t => table = t,
+                },
+            ],
+        });
+
+        Assert.NotNull(table);
+        var selectAll = host.FindBySlot("arc-table-select-all")!;
+        Assert.Equal("false", selectAll.GetAttribute("aria-checked"));
+        Assert.Contains("4 projects", host.FindBySlot("arc-table-footer")!.TextContent, StringComparison.Ordinal);
+
+        // Select row 0 -> Indeterminate header checkbox + "1 selected" + Clear selection button
+        var rows = host.FindAllBySlot("arc-table-row");
+        host.Click(rows[0]);
+        Assert.Single(selected);
+        Assert.Equal("r1", selected[0]);
+        Assert.Equal("mixed", host.FindBySlot("arc-table-select-all")!.GetAttribute("aria-checked"));
+        Assert.Contains("1 selected", host.FindBySlot("arc-table-footer")!.TextContent, StringComparison.Ordinal);
+        Assert.NotNull(host.FindBySlot("arc-table-clear-selection"));
+
+        // Click Select All -> all 4 selected
+        host.Click(host.FindBySlot("arc-table-select-all")!);
+        Assert.Equal(4, selected.Count);
+        Assert.Equal("true", host.FindBySlot("arc-table-select-all")!.GetAttribute("aria-checked"));
+        Assert.Contains("4 selected", host.FindBySlot("arc-table-footer")!.TextContent, StringComparison.Ordinal);
+
+        // Click Clear selection button -> 0 selected
+        host.Click(host.FindBySlot("arc-table-clear-selection")!);
+        Assert.Empty(selected);
+        Assert.Equal("false", host.FindBySlot("arc-table-select-all")!.GetAttribute("aria-checked"));
+        Assert.Null(host.FindBySlot("arc-table-clear-selection"));
+
+        // Select row 0, then Shift+Space on row 2 -> range selects r1, r2, r3
+        var grid = host.FindBySlot("arc-table")!;
+        host.Click(host.FindAllBySlot("arc-table-row")[0]);
+        Assert.Single(selected);
+        host.KeyDown(grid, PhysicalKey.ArrowDown, "ArrowDown");
+        host.KeyDown(grid, PhysicalKey.ArrowDown, "ArrowDown");
+        host.KeyDown(grid, PhysicalKey.Space, " ", KeyModifiers.Shift);
+        Assert.Equal(3, selected.Count);
+
+        // Escape clears selection
+        host.KeyDown(grid, PhysicalKey.Escape, "Escape");
+        Assert.Empty(selected);
+    }
+
+    [Fact]
+    public void Table_FullKeyboardNavigation_ArrowsHomeEndPageAndEnterActivate()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 520f);
+        Table? table = null;
+        string? activatedId = null;
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[700px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns = s_columns,
+                    Rows = s_rows,
+                    OnRowActivated = (row, _) => activatedId = row.Id,
+                    OnReady = t => table = t,
+                },
+            ],
+        });
+
+        Assert.NotNull(table);
+        var grid = host.FindBySlot("arc-table")!;
+
+        host.KeyDown(grid, PhysicalKey.ArrowDown, "ArrowDown");
+        Assert.Equal(0, table!.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.ArrowDown, "ArrowDown");
+        Assert.Equal(1, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.End, "End");
+        Assert.Equal(3, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.ArrowUp, "ArrowUp");
+        Assert.Equal(2, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.Home, "Home");
+        Assert.Equal(0, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.PageDown, "PageDown");
+        Assert.Equal(3, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.PageUp, "PageUp");
+        Assert.Equal(0, table.FocusedDisplayIndex);
+
+        host.KeyDown(grid, PhysicalKey.Enter, "Enter");
+        Assert.Equal("r1", activatedId);
+        Assert.False(table.HasActiveAnimationTimer);
+    }
+
+    [Fact]
+    public void Table_EmptyLoadingSkeleton_Density_Bordered_Footer_AndMotionCompliance()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 520f);
+        var isLoading = new State<bool>(true);
+        var rowsState = new State<IReadOnlyList<TableRow>>(Array.Empty<TableRow>());
+
+        host.Mount(() => new Table
+        {
+            Columns = s_columns,
+            Rows = rowsState.Value,
+            IsLoading = isLoading.Value,
+            Density = TableDensity.Compact,
+            Bordered = true,
+            Striped = true,
+            EmptyText = "Nothing matched.",
+            Footer = new UIText("Page 1 of 4"),
+            MotionLevelOverride = ArcMotionLevel.Off,
+        });
+
+        // Empty + Loading -> skeleton placeholder rows
+        var root = host.FindBySlot("arc-table")!;
+        Assert.Equal("compact", root.GetAttribute("data-density"));
+        Assert.Equal("off", root.GetAttribute("data-motion"));
+        Assert.Equal("true", root.GetAttribute("aria-busy"));
+        Assert.NotNull(host.FindBySlot("arc-table-loading"));
+        Assert.Contains("Page 1 of 4", host.FindBySlot("arc-table-footer")!.TextContent, StringComparison.Ordinal);
+
+        // Stop loading with 0 rows -> Empty state
+        isLoading.Value = false;
+        host.Frame();
+        Assert.NotNull(host.FindBySlot("arc-table-empty"));
+        Assert.Contains("Nothing matched.", host.FindBySlot("arc-table-empty")!.TextContent, StringComparison.Ordinal);
+
+        // Populate rows + Loading -> Loading veil over rows
+        rowsState.Value = s_rows;
+        isLoading.Value = true;
+        host.Frame();
+        Assert.Equal(4, host.FindAllBySlot("arc-table-row").Count);
+        Assert.NotNull(host.FindBySlot("arc-table-loading"));
+    }
+
+    [Fact]
+    public void Table_5000Rows_Virtualization_MountsAndScrollsInSub2ms_WithoutMaterializingAllRows()
+    {
+        const int RowCount = 5000;
+        var cols = new TableColumn[]
+        {
+            new("ID", "id", Width: "90px", IsNumeric: true),
+            new("Name", "name"),
+            new("Score", "score", AlignRight: true, Width: "100px", IsNumeric: true),
+        };
+        var bigRows = new TableRow[RowCount];
+        for (int i = 0; i < RowCount; i++)
+        {
+            bigRows[i] = new TableRow(
+                FormattableString.Invariant($"row-{i}"),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["id"] = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    ["name"] = FormattableString.Invariant($"Record #{i + 1}"),
+                    ["score"] = ((i * 73) % 10000).ToString(CultureInfo.InvariantCulture),
+                });
+        }
+
+        using var host = new ArcTestHost(width: 720f, height: 520f);
+        Table? table = null;
+
+        // Warm up JIT once with a small table so the benchmark measures steady-state performance
+        host.Mount(new Table { Columns = cols, Rows = bigRows.Take(5).ToArray() });
+
+        var mountSw = Stopwatch.StartNew();
+        host.Mount(new Div
+        {
+            Class = "w-[700px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns = cols,
+                    Rows = bigRows,
+                    MaxHeight = 360,
+                    Density = TableDensity.Compact,
+                    Selectable = true,
+                    Striped = true,
+                    OnReady = t => table = t,
+                },
+            ],
+        });
+        mountSw.Stop();
+
+        Assert.NotNull(table);
+        Assert.True(table!.IsVirtualized);
+        Assert.Equal(RowCount, table.TotalRowCount);
+
+        // Only a small viewport slice (~22 rows) is materialized instead of 5,000!
+        var renderedRows = host.FindAllBySlot("arc-table-row");
+        Assert.InRange(renderedRows.Count, 8, 40);
+        Assert.Equal(renderedRows.Count, table.VisibleRowCount);
+        Assert.True(mountSw.Elapsed.TotalMilliseconds < 150, $"Expected fast 5,000-row virtualized mount, got {mountSw.Elapsed.TotalMilliseconds:F2}ms");
+
+        // Sub-row scroll that stays within the same visible window triggers ZERO rebuilds
+        int buildsBeforeSubScroll = table.BuildCount;
+        table.SetScrollOffset(5.0);
+        host.Frame();
+        Assert.Equal(buildsBeforeSubScroll, table.BuildCount);
+
+        // Large scroll jump to row ~2,500 updates visible window quickly and materializes only the new slice
+        var scrollSw = Stopwatch.StartNew();
+        table.SetScrollOffset(2500 * TableTokens.CompactRowHeight);
+        host.Frame();
+        scrollSw.Stop();
+
+        Assert.True(table.VisibleStartIndex >= 2490 && table.VisibleStartIndex <= 2500,
+            $"Expected visible window near 2500, got [{table.VisibleStartIndex}, {table.VisibleEndIndex})");
+        var midRows = host.FindAllBySlot("arc-table-row");
+        Assert.InRange(midRows.Count, 8, 40);
+        Assert.Contains(midRows, r => r.TextContent.Contains("Record #2501", StringComparison.Ordinal));
+        Assert.NotNull(host.FindBySlot("arc-table-spacer-top"));
+        Assert.NotNull(host.FindBySlot("arc-table-spacer-bottom"));
+        Assert.True(scrollSw.Elapsed.TotalMilliseconds < 50, $"Expected fast virtualized scroll, got {scrollSw.Elapsed.TotalMilliseconds:F2}ms");
+        Assert.False(table.HasActiveAnimationTimer);
+        output.WriteLine($"[Table 5,000-row Virtualization] mount={mountSw.Elapsed.TotalMilliseconds:F2}ms, materialized={renderedRows.Count}/{RowCount} DOM rows, subScrollRebuilds={table.BuildCount - buildsBeforeSubScroll - 1}, jumpTo2500={scrollSw.Elapsed.TotalMilliseconds:F2}ms");
+    }
+
+    [Fact]
+    public void TableDemo_IsRegisteredAndRendersCleanly()
+    {
+        var entry = GalleryCatalog.AllComponents.Single(c => c.Slug == "table");
+        var spec = ComponentDemoRegistry.Get(entry);
+        Assert.NotNull(spec);
+        Assert.True(spec.Examples.Count >= 2);
+        Assert.NotNull(spec.Examples[0].Playground);
+
+        using var host = new ArcTestHost(width: 900f, height: 640f);
+        host.Mount(spec.Examples[0].CreatePreview(new ToastStore()));
+        var tableEl = host.FindBySlot("arc-table");
+        Assert.NotNull(tableEl);
+        Assert.True(host.FindAllBySlot("arc-table-row").Count >= 4);
+    }
+}

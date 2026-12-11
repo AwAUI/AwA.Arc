@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
+using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Special.Ai;
+using AwAUI;
+using AwAUI.UI;
+
+namespace AwA.Arc.Gallery.Demos.Components;
+
+/// <summary>
+/// Dedicated 1:1 ArcGallery showcase and interactive Playground for <see cref="SmartFormFill"/>,
+/// overriding <c>"smart-form-fill"</c> and its <c>special-ai-creative-code</c> item via
+/// <see cref="ModuleInitializerAttribute"/>.
+/// </summary>
+public static partial class SmartFormFillDemo
+{
+#pragma warning disable CA2255
+    [ModuleInitializer]
+#pragma warning restore CA2255
+    internal static void Register()
+    {
+        ComponentDemoRegistry.RegisterComponent("smart-form-fill", BuildSpec);
+        ComponentDemoRegistry.RegisterSpecialItem(
+            "special-ai-creative-code",
+            "SmartFormFill",
+            new SpecialDemoItem(
+                "SmartFormFill",
+                "1:1 Arc AI paste-to-fill form card: sample paste pills, highlighted source text view with hover/focus sync, staggered 140 ms field extraction with 900 ms accent tint breath, confidence & review badges, company monogram logo slot, inline editing, per-field clear, Undo/Reset/Save workflow, and strictly 0 per-frame DOM rebuilds.",
+                static () => new SmartFormFill
+                {
+                    Simulation = SmartFormFillSimulation.CreateDefault(),
+                    AutoPlay = true,
+                }));
+    }
+
+    public static ComponentPageSpec BuildSpec()
+    {
+        var playground = new ComponentPlaygroundSpec(
+            "SmartFormFill",
+            [
+                new PlaygroundKnob(
+                    "Preset",
+                    PlaygroundKnobKind.Choice,
+                    "Contact",
+                    Group: "Data",
+                    Choices:
+                    [
+                        new("Contact", "Contact · 6 fields"),
+                        new("Invoice", "Invoice · 6 fields"),
+                    ]),
+                new PlaygroundKnob("AutoPlay", PlaygroundKnobKind.Switch, true, Group: "Playback"),
+                new PlaygroundKnob(
+                    "ReviewThreshold",
+                    PlaygroundKnobKind.Choice,
+                    "0.80",
+                    Group: "Behavior",
+                    Choices:
+                    [
+                        new("0.70", "70% (lenient)"),
+                        new("0.80", "80% (default)"),
+                        new("0.95", "95% (strict)"),
+                    ]),
+                new PlaygroundKnob(
+                    "Layout",
+                    PlaygroundKnobKind.Choice,
+                    "SideBySide",
+                    Group: "Layout",
+                    Choices:
+                    [
+                        new("SideBySide", "Side by side (≥720 px)"),
+                        new("Stacked", "Stacked (<720 px)"),
+                        new("SingleColumn", "Single column (<440 px)"),
+                    ]),
+                new PlaygroundKnob(
+                    "Motion",
+                    PlaygroundKnobKind.Choice,
+                    "Full",
+                    Group: "Motion",
+                    Choices:
+                    [
+                        new("Full", "Full"),
+                        new("Reduced", "Reduced"),
+                        new("Off", "Off"),
+                    ]),
+            ],
+            (values, _) =>
+            {
+                string preset = KnobString(values, "Preset", "Contact");
+                bool autoPlay = KnobBool(values, "AutoPlay", true);
+                double threshold = double.TryParse(KnobString(values, "ReviewThreshold", "0.80"), System.Globalization.CultureInfo.InvariantCulture, out double t) ? t : 0.80;
+                var layout = ParseLayout(KnobString(values, "Layout", "SideBySide"));
+                var motion = ParseMotion(KnobString(values, "Motion", "Full"));
+
+                var sim = string.Equals(preset, "Invoice", StringComparison.OrdinalIgnoreCase)
+                    ? SmartFormFillSimulation.CreateInvoice()
+                    : SmartFormFillSimulation.CreateDefault();
+
+                return new SmartFormFill
+                {
+                    Key = FormattableString.Invariant($"sff-pg-{preset}-{autoPlay}-{threshold:0.00}-{layout}-{motion}"),
+                    Simulation = sim,
+                    AutoPlay = autoPlay,
+                    ReviewThreshold = threshold,
+                    LayoutOverride = layout,
+                    MotionLevelOverride = motion,
+                };
+            },
+            values =>
+            {
+                string preset = KnobString(values, "Preset", "Contact");
+                bool autoPlay = KnobBool(values, "AutoPlay", true);
+                string threshold = KnobString(values, "ReviewThreshold", "0.80");
+                string layout = KnobString(values, "Layout", "SideBySide");
+                string motion = KnobString(values, "Motion", "Full");
+                string simCall = preset == "Invoice"
+                    ? "SmartFormFillSimulation.CreateInvoice()"
+                    : "SmartFormFillSimulation.CreateDefault()";
+
+                var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc.Special.Ai");
+                sb.AppendLine();
+                sb.AppendLine("<SmartFormFill");
+                sb.AppendLine($"    Simulation=\"{simCall}\"");
+                if (!autoPlay) sb.AppendLine("    AutoPlay=\"false\"");
+                if (threshold != "0.80") sb.AppendLine($"    ReviewThreshold=\"{threshold}\"");
+                if (layout != "SideBySide") sb.AppendLine($"    LayoutOverride=\"SmartFormFillLayout.{layout}\"");
+                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
+                sb.Append("/>");
+                return sb.ToString();
+            },
+            values =>
+            {
+                string preset = KnobString(values, "Preset", "Contact");
+                bool autoPlay = KnobBool(values, "AutoPlay", true);
+                string threshold = KnobString(values, "ReviewThreshold", "0.80");
+                string layout = KnobString(values, "Layout", "SideBySide");
+                string motion = KnobString(values, "Motion", "Full");
+                string simCall = preset == "Invoice"
+                    ? "SmartFormFillSimulation.CreateInvoice()"
+                    : "SmartFormFillSimulation.CreateDefault()";
+
+                var sb = new StringBuilder();
+                sb.AppendLine("new SmartFormFill");
+                sb.AppendLine("{");
+                sb.AppendLine($"    Simulation = {simCall},");
+                if (!autoPlay) sb.AppendLine("    AutoPlay = false,");
+                if (threshold != "0.80") sb.AppendLine($"    ReviewThreshold = {threshold},");
+                if (layout != "SideBySide") sb.AppendLine($"    LayoutOverride = SmartFormFillLayout.{layout},");
+                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
+                sb.Append("};");
+                return sb.ToString();
+            });
+
+        return new ComponentPageSpec(
+            [
+                new ComponentDemoSection(
+                    "Paste-to-fill AI contact card",
+                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: paste an email signature, CRM handoff note, or forwarded intro; AI reads it with a shimmering scanline, populates fields staggered 140 ms apart with 900 ms accent tint breaths, highlights each field's source range on hover/focus, and holds Save until low-confidence fields are checked or edited.",
+                    _ => new Div
+                    {
+                        Class = "flex w-full justify-center py-2",
+                        Children =
+                        [
+                            new SmartFormFill
+                            {
+                                Simulation = SmartFormFillSimulation.CreateDefault(),
+                                AutoPlay = true,
+                            },
+                        ],
+                    },
+                    """
+                    new SmartFormFill
+                    {
+                        Simulation = SmartFormFillSimulation.CreateDefault(),
+                        AutoPlay = true,
+                    };
+                    """,
+                    IsHero: true,
+                    Playground: playground),
+                new ComponentDemoSection(
+                    "Invoice & billing extraction",
+                    "Custom field schemas work seamlessly with the same extraction, confidence review, and source highlight pipeline. Click any sample pill or paste your own text and press Fill (or Cmd/Ctrl+Enter).",
+                    _ => new Div
+                    {
+                        Class = "flex w-full justify-center py-2",
+                        Children =
+                        [
+                            new SmartFormFill
+                            {
+                                Simulation = SmartFormFillSimulation.CreateInvoice(),
+                                AutoPlay = false,
+                            },
+                        ],
+                    },
+                    """
+                    new SmartFormFill
+                    {
+                        Simulation = SmartFormFillSimulation.CreateInvoice(),
+                        AutoPlay = false,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Stacked & narrow responsive layouts",
+                    "Below 720 px content width the paste well stacks above the 2-column form grid; below 440 px every field spans full width and the footer stacks cleanly.",
+                    _ => new Div
+                    {
+                        Class = "flex w-full flex-wrap items-start justify-center gap-6 py-2",
+                        Children =
+                        [
+                            new SmartFormFill
+                            {
+                                Simulation = SmartFormFillSimulation.CreateDefault(),
+                                AutoPlay = false,
+                                LayoutOverride = SmartFormFillLayout.Stacked,
+                            },
+                            new SmartFormFill
+                            {
+                                Simulation = SmartFormFillSimulation.CreateDefault(),
+                                AutoPlay = false,
+                                LayoutOverride = SmartFormFillLayout.SingleColumn,
+                            },
+                        ],
+                    },
+                    """
+                    new SmartFormFill { LayoutOverride = SmartFormFillLayout.Stacked };
+                    new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn };
+                    """),
+            ],
+            [
+                new ApiPropSpec("Title", "string", "\"New contact\"", "Card title (falls back to Simulation.Title when not explicitly set)."),
+                new ApiPropSpec("Description", "string", "\"Paste a signature or notes...\"", "Subtitle under the title; empty hides it."),
+                new ApiPropSpec("Fields", "IReadOnlyList<SmartFormFillField>?", "ContactFields()", "Form field schema with Kind, Placeholder, and FullSpan."),
+                new ApiPropSpec("Samples", "IReadOnlyList<SmartFormFillSample>?", "DefaultContactSamples()", "Sample paste snippets shown as pills and cycled by Try sample."),
+                new ApiPropSpec("ReviewThreshold", "double", "0.80", "Confidence threshold below which a field asks for review and blocks Save."),
+                new ApiPropSpec("Extractor", "Func<string, IReadOnlyDictionary<string, SmartFormFillValue>>?", "null", "Synchronous extractor callback."),
+                new ApiPropSpec("ExtractAsync", "Func<string, CancellationToken, Task<SmartFormFillResult>>?", "null", "Async extractor with cancellation support (Stop/Escape cancels)."),
+                new ApiPropSpec("Simulation", "SmartFormFillSimulation?", "null", "Built-in simulation preset played when no extractor is wired."),
+                new ApiPropSpec("AutoPlay", "bool?", "null", "Loops paste, fill, review, undo, and clear until user interaction."),
+                new ApiPropSpec("ModelName", "string?", "\"Claude Sonnet 4\"", "Model name shown beside the paste well."),
+                new ApiPropSpec("Labels", "SmartFormFillLabels", "SmartFormFillLabels.Default", "Localization strings and formatters."),
+                new ApiPropSpec("LayoutOverride", "SmartFormFillLayout?", "null", "Overrides responsive layout (SideBySide, Stacked, SingleColumn)."),
+                new ApiPropSpec("MotionLevelOverride", "ArcMotionLevel?", "null", "Overrides theme motion level (Full, Reduced, Off)."),
+                new ApiPropSpec("OnFilled", "Action<IReadOnlyDictionary<string, string>>?", "null", "Fired when extraction completes."),
+                new ApiPropSpec("OnSubmitted", "Action<IReadOnlyDictionary<string, string>>?", "null", "Fired when the form is saved."),
+                new ApiPropSpec("OnUndone", "Action<IReadOnlyDictionary<string, string>>?", "null", "Fired after Undo restores prior values."),
+            ]);
+    }
+
+    private static string KnobString(IReadOnlyDictionary<string, object> values, string key, string fallback) =>
+        values.TryGetValue(key, out var raw) && raw is not null ? raw.ToString() ?? fallback : fallback;
+
+    private static bool KnobBool(IReadOnlyDictionary<string, object> values, string key, bool fallback) =>
+        values.TryGetValue(key, out var raw) && raw is bool b ? b : fallback;
+
+    private static SmartFormFillLayout ParseLayout(string raw) => raw switch
+    {
+        "Stacked" => SmartFormFillLayout.Stacked,
+        "SingleColumn" => SmartFormFillLayout.SingleColumn,
+        _ => SmartFormFillLayout.SideBySide,
+    };
+
+    private static ArcMotionLevel ParseMotion(string raw) => raw switch
+    {
+        "Reduced" => ArcMotionLevel.Reduced,
+        "Off" => ArcMotionLevel.Off,
+        _ => ArcMotionLevel.Full,
+    };
+}

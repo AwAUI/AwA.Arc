@@ -1,0 +1,129 @@
+using System;
+using AwAUI;
+
+namespace AwA.Arc.Special.Ai;
+
+/// <summary>
+/// The land of a <see cref="LiveVisitors"/> map (1:1 port of official <c>TKCode.Arc.LiveVisitorsLand</c>): a coarse
+/// equirectangular dot grid, one dot per 4° cell from 80°N to 56°S (90 columns by 34 rows), derived from Natural Earth
+/// 1:110m land mask, plus latitude/longitude projection and precomputed cell centers for fast <c>DisplayList</c> baking.
+/// </summary>
+internal static class LiveVisitorsLand
+{
+    /// <summary>Degrees per cell.</summary>
+    public const double Step = 4;
+
+    /// <summary>The latitude of the grid's top edge.</summary>
+    public const double North = 80;
+
+    /// <summary>The latitude of the grid's bottom edge.</summary>
+    public const double South = -56;
+
+    /// <summary>The dot radius of a land cell, as a share of the cell pitch (0.28: round dots with clear gaps).</summary>
+    public const double DotRadius = 0.28;
+
+    /// <summary>Rows from north to south, columns from 180°W eastward; '#' is land.</summary>
+    internal static readonly string[] Rows =
+    [
+        ".....................#####.#############........##...................##...................",
+        "..............#####.#####......#########..................##.....##########.#...#.........",
+        "....######.########.########...########..........#####....#.##############################",
+        "##.######################.###...####...##.......##########################################",
+        "....##################...###....###...........###########################################.",
+        ".....##...############...#####.................##..##############################...##....",
+        "............###################............##.###################################...#.....",
+        ".............##################.............#####################################.........",
+        "..............################..............####################################..........",
+        "..............#############................###.#####.#.##.####################..#.........",
+        "..............############.................##.....#.#######################.#..##.........",
+        "...............###########.................#####......#####################..###..........",
+        "................#########.................##################################..............",
+        ".................####...#................##################################...............",
+        "..................###....#...............###################..############................",
+        "...................####..................##################....###..####..................",
+        "......................##.................#################.....##....###...#..............",
+        "........................#.####...........#################......#......#..................",
+        ".........................#######..........###############.............#...#...............",
+        ".........................########..............##########............##.###...............",
+        ".........................##########............########...............#.####..##..........",
+        ".........................###########............#######................#.......###........",
+        ".........................###########............#######...................................",
+        "..........................##########............#######..#..................###.#.........",
+        "...........................########.............#######.##.................#######........",
+        "...........................########.............######..#.................#########.......",
+        "...........................######................#####...................##########.......",
+        "...........................######................####.....................##########......",
+        "...........................#####.................###......................##...####.......",
+        "..........................#####.................................................##......#.",
+        "..........................###....................................................#......#.",
+        "..........................###..........................................................#..",
+        "..........................##..............................................................",
+        "...........................#..............................................................",
+    ];
+
+    internal readonly record struct LandCell(float Cx, float Cy);
+
+    private static readonly LandCell[] s_cells = BuildCells();
+
+    /// <summary>Columns of the grid (90).</summary>
+    public static int Columns => Rows[0].Length;
+
+    /// <summary>Rows of the grid (34).</summary>
+    public static int RowCount => Rows.Length;
+
+    /// <summary>The grid's height over its width (34 / 90).</summary>
+    public static double Aspect => (double)RowCount / Columns;
+
+    /// <summary>How many land dots there are.</summary>
+    public static int DotCount => s_cells.Length;
+
+    /// <summary>Precomputed grid-space cell centers (<c>x + 0.5, y + 0.5</c>) for zero-scan <c>DisplayList</c> baking.</summary>
+    public static ReadOnlySpan<LandCell> Cells => s_cells;
+
+    /// <summary>Whether the cell under a latitude and longitude is land.</summary>
+    public static bool IsLand(double latitude, double longitude)
+    {
+        var (px, py) = Project(latitude, longitude);
+        int x = Math.Clamp((int)px, 0, Columns - 1);
+        int y = Math.Clamp((int)py, 0, RowCount - 1);
+        return Rows[y][x] == '#';
+    }
+
+    /// <summary>A latitude and longitude in grid units (latitudes outside the grid are held at its edge).</summary>
+    public static (double X, double Y) Project(double latitude, double longitude)
+    {
+        double lat = Math.Clamp(double.IsFinite(latitude) ? latitude : 0, South, North);
+        double lon = double.IsFinite(longitude) ? longitude : 0;
+        lon = ((lon + 180) % 360 + 360) % 360;
+        return (lon / Step, (North - lat) / Step);
+    }
+
+    private static LandCell[] BuildCells()
+    {
+        int count = 0;
+        for (int y = 0; y < Rows.Length; y++)
+        {
+            string row = Rows[y];
+            for (int x = 0; x < row.Length; x++)
+            {
+                if (row[x] == '#') count++;
+            }
+        }
+
+        var cells = new LandCell[count];
+        int idx = 0;
+        for (int y = 0; y < Rows.Length; y++)
+        {
+            string row = Rows[y];
+            float cy = y + 0.5f;
+            for (int x = 0; x < row.Length; x++)
+            {
+                if (row[x] == '#')
+                {
+                    cells[idx++] = new LandCell(x + 0.5f, cy);
+                }
+            }
+        }
+        return cells;
+    }
+}

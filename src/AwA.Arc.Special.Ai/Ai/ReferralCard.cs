@@ -1,394 +1,1317 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
 using UIInput = AwAUI.UI.Input;
+using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Progress stage of an invited friend in <see cref="ReferralCard"/>.</summary>
-public enum ReferralStage
-{
-    Invited,
-    SignedUp,
-    Earned,
-}
-
-/// <summary>Share destination channel for <see cref="ReferralCard"/>.</summary>
-public enum ReferralShareChannel
-{
-    Post,
-    Network,
-    Email,
-}
-
-/// <summary>A single referral record displayed inside <see cref="ReferralCard"/>.</summary>
-public sealed record ReferralEntry(
-    string Id,
-    string Email,
-    ReferralStage Stage,
-    string? Name = null,
-    string? InvitedLabel = null);
-
-/// <summary>Bonus milestone unlocked after reaching a target count of earned referrals.</summary>
-public sealed record ReferralMilestone(int Goal, string Reward, string? Detail = null);
-
 /// <summary>
-/// Referral program card with copyable invite link, quick share channels, email invite composer,
-/// segmented milestone progress bar, funnel counters, and live friend status list.
+/// SaaS give-and-get referral reward card (1:1 fidelity rebuild of official <c>TKCode.Arc.ReferralCard</c>
+/// with extreme performance: retained <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/>
+/// loop, strictly 0 per-frame DOM rebuilds, and 0 idle timers when settled or unmounted).
 /// </summary>
 public sealed partial class ReferralCard : Component
 {
-    private static readonly ReferralEntry[] s_defaultReferrals =
-    [
-        new("r-1", "elena@northstar.io", ReferralStage.Earned, "Elena Park", "2d ago"),
-        new("r-2", "marcus@studio42.dev", ReferralStage.Earned, "Marcus Lin", "5d ago"),
-        new("r-3", "priya@kestrel.ai", ReferralStage.SignedUp, "Priya Nair", "1d ago"),
-        new("r-4", "devon@fieldwork.co", ReferralStage.Invited, null, "4h ago"),
-    ];
+    private static readonly ReferralShareChannel[] s_channels =
+        [ReferralShareChannel.Post, ReferralShareChannel.Network, ReferralShareChannel.Email];
 
     private static readonly ReferralMilestone s_defaultMilestone =
         new(5, "3 months free Pro", "Applied automatically to your next invoice");
 
-    private readonly State<bool> _copied = new(false);
-    private readonly State<string> _inviteEmail = new("");
-    private readonly State<string?> _statusNote = new((string?)null);
-    private readonly State<IReadOnlyList<ReferralEntry>?> _extraReferrals = new((IReadOnlyList<ReferralEntry>?)null);
-    private IDisposable? _timer;
+    // Retained element refs (updated imperatively with 0 DOM rebuilds)
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element>[] _shareSurfaceRefs = [new(), new(), new()];
+    private readonly Ref<Element> _emailFrameRef = new();
+    private readonly Ref<Element> _chipSurfaceRef = new();
+    private readonly Ref<Element> _emailInputRef = new();
+    private readonly Ref<Element> _sendBtnRef = new();
+    private readonly Ref<Element> _sendSurfaceRef = new();
+    private readonly Ref<Element> _hintSurfaceRef = new();
+    private readonly Ref<Element> _funnelSurfaceRef = new();
+    private readonly Ref<Element> _milestoneSurfaceRef = new();
+    private readonly Ref<Element> _listSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    public string Title { get; set; } = "Give 1 month, get 1 month";
-    public string Description { get; set; } = "Share your invite link with teammates. When they subscribe, you both earn credits.";
-    public string InviteLink { get; set; } = "https://arc.app/r/maya-84k2";
+    // Retained painting engines
+    private readonly ReferralGlyphCache _glyphs = new();
+    private readonly ReferralCopyMorphEngine _copyEngine = new();
+    private readonly ReferralShareButtonEngine[] _shareEngines =
+    [
+        new(ReferralShareChannel.Post),
+        new(ReferralShareChannel.Network),
+        new(ReferralShareChannel.Email),
+    ];
+    private readonly ReferralSendButtonEngine _sendEngine = new();
+    private readonly ReferralChipStripEngine _chipEngine = new();
+    private readonly ReferralHintEngine _hintEngine = new();
+    private readonly ReferralFunnelEngine _funnelEngine = new();
+    private readonly ReferralMilestoneEngine _milestoneEngine = new();
+    private readonly ReferralListEngine _listEngine = new();
+
+    // Live referral & invite state (no State<T> -> 0 per-frame DOM rebuilds)
+    private readonly List<ReferralEntry> _items = new(16);
+    private readonly List<ReferralChipItem> _chips = new(12);
+    private string _emailDraft = string.Empty;
+    private bool _itemsReady;
+    private bool _sending;
+    private int? _shownPaid;
+    private bool _milestoneFired;
+    private string? _lastAnnouncement;
+    private int _localIds;
+    private int _buildCount;
+    private bool _mounted;
+
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
+    // Single UIClock loop & deterministic simulation schedulers
+    private IDisposable? _frameHandle;
+    private TimeSpan? _lastFrameTime;
+    private Action? _stepFrameAction;
+    private bool _inFrame;
+    private CancellationTokenSource? _sendCts;
+
+    private sealed class PendingStageStep
+    {
+        public string Id = string.Empty;
+        public ReferralStage NextStage;
+        public double RemainingSeconds;
+    }
+
+    private sealed class PendingSimulatedSend
+    {
+        public List<string> Emails = [];
+        public double RemainingSeconds;
+        public TaskCompletionSource Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly List<PendingStageStep> _pendingStages = new(4);
+    private PendingSimulatedSend? _pendingSimSend;
+    private int _simBeatIndex;
+    private double _simBeatRemaining;
+    private bool _simProgramRunning;
+    private bool _simProgramStarted;
+
+    // Backing fields for properties with default values
+    private string _inviteLink = "https://arc.app/r/maya-84k2";
+    private ReferralCardSimulation? _simulation = ReferralCardSimulation.CreateDefault();
+    private int _reward = 20;
+    private int _maxInvites = 10;
+
+    // ---- Backward-compatible public API ----
+
+    /// <summary>Heading text. When null, computed from <see cref="Reward"/> and <see cref="Labels"/> ("Give $20, get $20").</summary>
+    public string? Title { get; set; }
+
+    /// <summary>Subtitle under the heading. When null, computed from <see cref="Reward"/> and <see cref="Labels"/>.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>Shareable invite URL. The domain renders muted and the code in full foreground color.</summary>
+    public string InviteLink
+    {
+        get => _inviteLink;
+        set => _inviteLink = value ?? string.Empty;
+    }
+
+    /// <summary>Alias for <see cref="InviteLink"/> matching official <c>TKCode.Arc.ReferralCard.Link</c>.</summary>
+    public string Link
+    {
+        get => _inviteLink;
+        set => _inviteLink = value ?? string.Empty;
+    }
+
+    /// <summary>Explicit referrals list (newest first). When null, shows <see cref="Simulation"/> or empty state.</summary>
     public IReadOnlyList<ReferralEntry>? Referrals { get; set; }
+
+    /// <summary>Bonus milestone unlocked after reaching a target count of earned referrals.</summary>
     public ReferralMilestone? Milestone { get; set; }
+
+    /// <summary>Invoked when the user copies the invite link.</summary>
     public Action<string>? OnCopyLink { get; set; }
+
+    /// <summary>Invoked when a share channel button is clicked.</summary>
     public Action<ReferralShareChannel, string>? OnShare { get; set; }
+
+    /// <summary>Invoked for each email address sent via the invite composer.</summary>
     public Action<string>? OnInvite { get; set; }
+
+    /// <summary>Invoked once when earned referrals cross the milestone goal.</summary>
     public Action<ReferralMilestone>? OnMilestoneReached { get; set; }
+
     public string? Class { get; set; }
-    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    [CaptureUnmatchedAttributes]
+    public AttributeDictionary? Rest { get; set; }
+
+    // ---- 1:1 TKCode.Arc ReferralCard extensions ----
+
+    /// <summary>Credit each side earns in whole currency units (default 20 → "$20"). Set 0 to omit amounts.</summary>
+    public int Reward
+    {
+        get => _reward;
+        set => _reward = Math.Max(0, value);
+    }
+
+    /// <summary>ISO 4217 currency code used to format <see cref="Reward"/> and earned totals (default "USD").</summary>
+    public string Currency { get; set; } = "USD";
+
+    /// <summary>Optional message accompanying the link in share channels.</summary>
+    public string? ShareMessage { get; set; }
+
+    /// <summary>Optional email subject when sharing via <see cref="ReferralShareChannel.Email"/>.</summary>
+    public string? EmailSubject { get; set; }
+
+    /// <summary>URL template for <see cref="ReferralShareChannel.Post"/> supporting <c>{url}</c> and <c>{text}</c>.</summary>
+    public string? PostShareUrlFormat { get; set; }
+
+    /// <summary>URL template for <see cref="ReferralShareChannel.Network"/> supporting <c>{url}</c> and <c>{text}</c>.</summary>
+    public string? NetworkShareUrlFormat { get; set; }
+
+    /// <summary>Maximum number of email chips allowed in a single invite batch (default 10).</summary>
+    public int MaxInvites
+    {
+        get => _maxInvites;
+        set => _maxInvites = Math.Max(1, value);
+    }
+
+    /// <summary>Whether to play simulation beats and advance simulated sends through funnel stages. Null defaults to true when using <see cref="Simulation"/>.</summary>
+    public bool? Simulate { get; set; }
+
+    /// <summary>Simulation program shown while <see cref="Referrals"/> is null. Set explicitly to null for an empty card.</summary>
+    public ReferralCardSimulation? Simulation
+    {
+        get => _simulation;
+        set => _simulation = value;
+    }
+
+    /// <summary>Async invite handler. When null, sends are simulated on the <see cref="UIClock"/>.</summary>
+    public Func<IReadOnlyList<string>, CancellationToken, Task>? InviteHandler { get; set; }
+
+    /// <summary>Localized strings and screen-reader announcements.</summary>
+    public ReferralCardLabels Labels { get; set; } = ReferralCardLabels.Default;
+
+    /// <summary>Shows or hides the milestone bar section (default true).</summary>
+    public bool ShowMilestone { get; set; } = true;
+
+    /// <summary>Optional per-instance motion level override (<see cref="ArcMotionLevel.Full"/>, <see cref="ArcMotionLevel.Reduced"/>, or <see cref="ArcMotionLevel.Off"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Raised when a share button is clicked with a ready URL; set <see cref="ReferralShareEventArgs.Handled"/> to mark as handled.</summary>
+    public Action<ReferralShareEventArgs>? OnShareRequested { get; set; }
+
+    /// <summary>Raised after an invite batch is sent (or simulated).</summary>
+    public Action<ReferralInvitesEventArgs>? OnInvitesSent { get; set; }
+
+    /// <summary>Invoked once mounted with this component instance.</summary>
+    public Action<ReferralCard>? OnReady { get; set; }
+
+    /// <summary>Builds a channel share URL matching official <c>TKCode.Arc.ReferralCard.BuildShareUrl</c>.</summary>
+    public static string BuildShareUrl(
+        ReferralShareChannel channel,
+        string link,
+        string? message = null,
+        string? urlFormat = null,
+        string? subject = null) =>
+        ReferralCardFormat.ShareUrl(channel, link, message, urlFormat, subject);
+
+    // ---- Internal state & test inspection hooks ----
+
+    internal int BuildCount => _buildCount;
+    internal bool HasActiveLoop => _frameHandle is not null;
+    internal bool IsCopied => _copyEngine.IsCopied;
+    internal bool IsSending => _sending;
+    internal string? LastAnnouncement => _lastAnnouncement;
+    internal ReferralCardSimulation? ShownSimulation => Referrals is null ? _simulation : null;
+    internal bool Simulates => Simulate ?? ShownSimulation is not null;
+    internal string RewardText => ReferralCardFormat.Money(Reward, Currency);
+    internal string DisplayedTitle => Title ?? (Reward > 0 ? EffectiveLabels.Title(RewardText) : EffectiveLabels.TitleWithoutReward);
+    internal string DisplayedDescription => Description ?? (Reward > 0 ? EffectiveLabels.Description(RewardText) : EffectiveLabels.DescriptionWithoutReward);
+    internal IReadOnlyList<ReferralEntry> Items { get { EnsureItems(); return _items; } }
+    internal IReadOnlyList<ReferralChipItem> Chips => _chips;
+    internal IReadOnlyList<string> ChipEmails
+    {
+        get
+        {
+            var list = new List<string>(_chips.Count);
+            for (int i = 0; i < _chips.Count; i++) list.Add(_chips[i].Email);
+            return list;
+        }
+    }
+    internal (ReferralCardHintKind Kind, string Text) Hint => (_hintEngine.Kind, _hintEngine.Text);
+    internal (int Invited, int SignedUp, long EarnedTotal) Funnel
+    {
+        get
+        {
+            var (invited, signed, earned) = ReferralCardFormat.Count(Items);
+            return (invited, signed, (long)earned * Reward);
+        }
+    }
+    internal int Paid => ReferralCardFormat.Count(Items).Earned;
+    internal ReferralMilestone? EffectiveMilestone => ShowMilestone ? (Milestone ?? s_defaultMilestone) : null;
+    internal bool IsUnlocked => EffectiveMilestone is { } m && Paid >= Math.Max(1, m.Goal);
+    internal ReferralCopyMorphEngine CopyEngine => _copyEngine;
+    internal ReferralFunnelEngine FunnelEngine => _funnelEngine;
+    internal ReferralMilestoneEngine MilestoneEngine => _milestoneEngine;
+    internal ReferralListEngine ListEngine => _listEngine;
+    internal ReferralHintEngine HintEngine => _hintEngine;
+    internal ReferralSendButtonEngine SendEngine => _sendEngine;
+
+    private ReferralCardLabels EffectiveLabels => Labels ?? ReferralCardLabels.Default;
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+    private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        EnsureItems();
+        SyncAllEngines(animate: false);
+        StartSimulationBeatsIfNeeded();
+        OnReady?.Invoke(this);
+    }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        _mounted = false;
+        StopLoop();
+        _sendCts?.Cancel();
+        _sendCts?.Dispose();
+        _sendCts = null;
+        _pendingSimSend?.Completion.TrySetCanceled();
+        _pendingSimSend = null;
+        _pendingStages.Clear();
+        _simProgramRunning = false;
+        _copyEngine.Reset();
+        for (int i = 0; i < _shareEngines.Length; i++) _shareEngines[i].Reset();
+        _sendEngine.Reset();
+        _listEngine.Reset();
+        _glyphs.Clear();
     }
 
     protected override Node Build()
     {
-        var baseList = Referrals ?? s_defaultReferrals;
-        var extras = _extraReferrals.Value;
-        var all = Combine(baseList, extras);
-        var milestone = Milestone ?? s_defaultMilestone;
+        _buildCount++;
+        EnsureItems();
+        var labels = EffectiveLabels;
 
-        int invited = all.Count;
-        int signedUp = 0;
-        int earned = 0;
-        for (int i = 0; i < all.Count; i++)
+        _copyEngine.SetLabels(labels.Copy, labels.Copied);
+        _sendEngine.SetLabel(labels.Send);
+        SyncAllEngines(animate: false);
+
+        // 1. Header: Gift mark (40x40 AccentSubtle badge) + Title + Description
+        var header = new Div
         {
-            if (all[i].Stage == ReferralStage.SignedUp) signedUp++;
-            else if (all[i].Stage == ReferralStage.Earned)
-            {
-                signedUp++;
-                earned++;
-            }
-        }
-
-        int goal = Math.Max(1, milestone.Goal);
-        int segments = Math.Min(goal, 12);
-        int filledSegments = (int)Math.Floor(Math.Min(1.0, (double)earned / goal) * segments);
-        bool unlocked = earned >= goal;
-        bool copied = _copied.Value;
-        string emailInput = _inviteEmail.Value;
-        string? note = _statusNote.Value;
-
-        var segBar = new Div { Class = "flex items-center gap-1" };
-        segBar.Attributes["data-slot"] = "arc-referral-card-progress";
-        for (int i = 0; i < segments; i++)
-        {
-            segBar.Children.Add(new Div
-            {
-                Class = ArcSpecialAiParts.Cn(
-                    "h-2 flex-1 rounded-pill transition-colors",
-                    i < filledSegments ? "bg-accent" : "bg-control-track"),
-            });
-        }
-
-        var milestoneBox = new Div
-        {
-            Class = "flex flex-col gap-2 rounded-control border border-border-subtle bg-surface-muted/60 p-3",
+            Class = "flex items-start gap-3.5",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center justify-between gap-2",
+                    Class = "flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-accent-subtle text-accent",
+                    Children = [ArcSpecialAiParts.Glyph(ReferralGlyphCache.Gift, "size-5 shrink-0")],
+                },
+                new Div
+                {
+                    Class = "flex min-w-0 flex-1 flex-col gap-1",
                     Children =
                     [
-                        new Div
-                        {
-                            Class = "flex items-center gap-1.5 text-xs font-medium text-foreground",
-                            Children =
-                            [
-                                ArcSpecialAiParts.Glyph(ArcIcons.Trophy, "size-3.5 shrink-0 text-accent"),
-                                new UIText(milestone.Reward),
-                            ],
-                        },
-                        new UIText(FormattableString.Invariant($"{earned}/{goal} earned"))
-                        {
-                            Class = ArcSpecialAiParts.Cn(
-                                "text-[11px] font-medium tabular-nums",
-                                unlocked ? "text-success" : "text-muted"),
-                        },
+                        new UIText(DisplayedTitle) { Class = "text-[18px] leading-[24px] font-semibold text-foreground" },
+                        new UIText(DisplayedDescription) { Class = "text-[13px] leading-[20px] text-secondary" },
                     ],
                 },
-                segBar,
             ],
         };
-        if (unlocked && !string.IsNullOrEmpty(milestone.Detail))
+
+        // 2. Invite link field (muted domain + foreground code + Copy -> Check morph button) + 3 Share buttons
+        var (domain, code) = ReferralCardFormat.SplitLink(InviteLink);
+        var linkText = new Div
         {
-            milestoneBox.Children.Add(new UIText(milestone.Detail) { Class = "text-[11px] text-success" });
-        }
+            Class = "flex min-w-0 flex-1 items-center overflow-hidden text-[13px] font-mono font-medium",
+            Children =
+            [
+                !string.IsNullOrEmpty(domain)
+                    ? new UIText(domain) { Class = "truncate text-muted" }
+                    : null,
+                new UIText(code) { Class = "shrink-0 text-foreground" },
+            ],
+        };
+
+        var copySurface = new DrawingSurface(ctx =>
+            _copyEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
+        {
+            Ref = _copySurfaceRef,
+            Class = "h-9 w-[86px] pointer-events-none",
+            Role = Role.Image,
+        };
+        copySurface.Attributes["aria-hidden"] = "true";
 
         var copyBtn = new UIButton
         {
-            Class = ArcSpecialAiParts.Cn(
-                "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0",
-                copied ? "bg-success-subtle text-success" : "bg-accent text-accent-foreground hover:bg-accent-strong"),
-            OnClick = _ => HandleCopy(),
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(copied ? ArcIcons.Check : ArcIcons.Copy, "size-3.5 shrink-0"),
-                new UIText(copied ? "Copied" : "Copy link"),
-            ],
+            Ref = _copyBtnRef,
+            Class = "inline-flex h-9 w-[86px] shrink-0 items-center justify-center rounded-[8px] bg-transparent p-0 cursor-pointer outline-none",
+            OnClick = _ => TriggerCopy(),
+            OnPointerDown = _ => { _copyEngine.Press(EffectiveMotionLevel); RequestLoop(); },
+            OnPointerUp = _ => { _copyEngine.Release(EffectiveMotionLevel); RequestLoop(); },
+            OnPointerEnter = _ => { _copyEngine.SetHovered(true); Invalidate(_copySurfaceRef); },
+            OnPointerLeave = _ => { _copyEngine.SetHovered(false); _copyEngine.Release(EffectiveMotionLevel); RequestLoop(); },
+            Children = [copySurface],
         };
         copyBtn.Attributes["type"] = "button";
+        copyBtn.Attributes["aria-label"] = labels.CopyLink;
         copyBtn.Attributes["data-slot"] = "arc-referral-card-copy";
 
-        var linkRow = new Div
+        var linkField = new Div
         {
-            Class = "flex items-center gap-2 rounded-control border border-border bg-surface-muted/40 pl-3 pr-1.5 py-1.5",
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.Link, "size-3.5 shrink-0 text-muted"),
-                new UIText(InviteLink) { Class = "flex-1 truncate text-xs font-mono text-secondary" },
-                copyBtn,
-            ],
+            Class = "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-control bg-surface-muted pl-3 pr-1",
+            Children = [linkText, copyBtn],
         };
 
         var shareRow = new Div
         {
-            Class = "flex items-center gap-1.5",
+            Class = "flex shrink-0 items-center gap-2",
             Children =
             [
-                BuildShareButton(ReferralShareChannel.Post, "Post", ArcIcons.Send),
-                BuildShareButton(ReferralShareChannel.Network, "Network", ArcIcons.Users),
-                BuildShareButton(ReferralShareChannel.Email, "Email", ArcIcons.MessageSquare),
+                BuildShareButton(0, ReferralShareChannel.Post, labels.SharePost),
+                BuildShareButton(1, ReferralShareChannel.Network, labels.ShareNetwork),
+                BuildShareButton(2, ReferralShareChannel.Email, labels.ShareEmail),
             ],
         };
 
-        var inviteInput = new UIInput
+        var linkSection = new Div
         {
-            Value = emailInput,
-            Placeholder = "teammate@company.com",
-            Class = "flex-1 min-w-0 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted outline-none focus:border-accent",
-            OnInput = e => _inviteEmail.Value = e.Value,
-            OnSubmit = _ => HandleInvite(milestone, earned),
+            Class = "flex flex-col gap-1.5",
+            Children =
+            [
+                new UIText(labels.LinkLabel) { Class = "text-[12px] font-medium text-secondary" },
+                new Div { Class = "flex flex-wrap items-center gap-2", Children = [linkField, shareRow] },
+            ],
         };
-        inviteInput.Attributes["data-slot"] = "arc-referral-card-email";
+
+        // 3. Invite by email composer: retained chip strip + real UIInput + retained Send button + crossfading Hint
+        var chipSurface = new DrawingSurface(ctx =>
+            _chipEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), _chips, CurrentTokens, _glyphs))
+        {
+            Ref = _chipSurfaceRef,
+            Measure = ctx => _chipEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, _chips),
+            Class = "w-full cursor-pointer",
+            Role = Role.Image,
+            OnPointerDown = e =>
+            {
+                if (_sending) return;
+                float left = _chipSurfaceRef.Current is { } el ? el.GetBoundingClientRect().Left : 0f;
+                float top = _chipSurfaceRef.Current is { } el2 ? el2.GetBoundingClientRect().Top : 0f;
+                int hit = _chipEngine.HitTestRemove(e.Position.X - left, e.Position.Y - top);
+                if (hit >= 0)
+                {
+                    RemoveChipAt(hit);
+                }
+            },
+        };
+        chipSurface.Attributes["data-slot"] = "arc-referral-card-chips";
+
+        var emailInput = new UIInput
+        {
+            Ref = _emailInputRef,
+            Value = _emailDraft,
+            Placeholder = labels.EmailPlaceholder,
+            Class = "h-9 min-w-[140px] flex-1 bg-transparent px-2 text-[13px] text-foreground placeholder:text-muted outline-none",
+            OnInput = e => HandleEmailInput(e.Value ?? string.Empty),
+            OnKeyDown = HandleEmailKeyDown,
+            OnSubmit = _ => HandleEmailEnter(),
+            OnBlur = _ =>
+            {
+                if (!_sending && !string.IsNullOrWhiteSpace(_emailDraft))
+                {
+                    CommitDraft();
+                }
+            },
+        };
+        emailInput.Attributes["data-slot"] = "arc-referral-card-email";
+        emailInput.Attributes["aria-label"] = labels.EmailLabel;
+
+        var emailFrame = new Div
+        {
+            Ref = _emailFrameRef,
+            Class = "flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-1 rounded-control border border-border bg-surface px-1.5 py-1 transition-colors",
+            Children = [chipSurface, emailInput],
+        };
+
+        var sendSurface = new DrawingSurface(ctx =>
+            _sendEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
+        {
+            Ref = _sendSurfaceRef,
+            Class = "h-11 w-[78px] pointer-events-none",
+            Role = Role.Image,
+        };
+        sendSurface.Attributes["aria-hidden"] = "true";
 
         var sendBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control border border-border bg-surface-raised px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer shrink-0",
-            OnClick = _ => HandleInvite(milestone, earned),
-            Children = [new UIText("Send invite")],
+            Ref = _sendBtnRef,
+            Class = "inline-flex h-11 w-[78px] shrink-0 items-center justify-center rounded-[10px] bg-transparent p-0 cursor-pointer outline-none",
+            OnClick = ev => { _ = SendAsync(); },
+            OnPointerEnter = _ => { _sendEngine.SetHovered(true); Invalidate(_sendSurfaceRef); },
+            OnPointerLeave = _ => { _sendEngine.SetHovered(false); Invalidate(_sendSurfaceRef); },
+            Children = [sendSurface],
         };
         sendBtn.Attributes["type"] = "button";
+        sendBtn.Attributes["aria-label"] = labels.Send;
         sendBtn.Attributes["data-slot"] = "arc-referral-card-send";
 
-        var statsRow = new Div
+        var hintSurface = new DrawingSurface(ctx =>
+            _hintEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
         {
-            Class = "grid grid-cols-3 gap-2",
+            Ref = _hintSurfaceRef,
+            Class = "h-5 w-full pointer-events-none",
+            Role = Role.Image,
+        };
+        hintSurface.Attributes["data-slot"] = "arc-referral-card-hint";
+
+        var emailSection = new Div
+        {
+            Class = "flex flex-col gap-1.5",
             Children =
             [
-                StatTile("Invited", invited, "text-foreground"),
-                StatTile("Signed up", signedUp, "text-secondary"),
-                StatTile("Earned", earned, "text-success"),
+                new UIText(labels.EmailLabel) { Class = "text-[12px] font-medium text-secondary" },
+                new Div { Class = "flex items-start gap-2", Children = [emailFrame, sendBtn] },
+                hintSurface,
             ],
         };
 
-        var list = new Div { Class = "flex flex-col divide-y divide-border-subtle" };
-        list.Attributes["data-slot"] = "arc-referral-card-list";
-        int shown = Math.Min(all.Count, 5);
-        for (int i = 0; i < shown; i++)
-        {
-            var entry = all[i];
-            string display = !string.IsNullOrEmpty(entry.Name) ? entry.Name : entry.Email;
-            string initials = Initials(display);
-            (string stageText, string stageClass) = entry.Stage switch
-            {
-                ReferralStage.Earned => ("Earned", "bg-success-subtle text-success"),
-                ReferralStage.SignedUp => ("Signed up", "bg-accent-subtle text-accent"),
-                _ => ("Invited", "bg-surface-muted text-muted"),
-            };
+        // 4. Hairline divider
+        var hairline = new Div { Class = "h-px w-full bg-border-subtle" };
 
-            list.Children.Add(new Div
+        // 5. Rolling odometer funnel (Invited / Signed up / Earned)
+        var funnelSurface = new DrawingSurface(ctx =>
+            _funnelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
+        {
+            Ref = _funnelSurfaceRef,
+            Class = "h-[48px] w-full pointer-events-none",
+            Role = Role.Image,
+        };
+        funnelSurface.Attributes["data-slot"] = "arc-referral-card-funnel";
+
+        // 6. Segmented milestone bar + status line
+        Node? milestoneNode = null;
+        if (EffectiveMilestone is not null)
+        {
+            var milestoneSurface = new DrawingSurface(ctx =>
+                _milestoneEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
             {
-                Class = "flex items-center justify-between gap-2.5 py-2",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-2.5 min-w-0",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex size-7 shrink-0 items-center justify-center rounded-pill bg-surface-muted text-[11px] font-semibold text-secondary",
-                                Children = [new UIText(initials)],
-                            },
-                            new Div
-                            {
-                                Class = "flex flex-col min-w-0",
-                                Children =
-                                [
-                                    new UIText(display) { Class = "truncate text-xs font-medium text-foreground" },
-                                    new UIText(entry.InvitedLabel ?? entry.Email) { Class = "truncate text-[11px] text-muted" },
-                                ],
-                            },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = ArcSpecialAiParts.Cn("rounded-pill px-2 py-0.5 text-[11px] font-medium shrink-0", stageClass),
-                        Children = [new UIText(stageText)],
-                    },
-                ],
-            });
+                Ref = _milestoneSurfaceRef,
+                Class = "h-[46px] w-full pointer-events-none",
+                Role = Role.Image,
+            };
+            milestoneSurface.Attributes["data-slot"] = "arc-referral-card-progress";
+            milestoneSurface.Attributes["aria-label"] = labels.MilestoneName;
+            milestoneNode = milestoneSurface;
         }
+
+        // 7. Fixed-height friends status list (214px)
+        var listSurface = new DrawingSurface(ctx =>
+            _listEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
+        {
+            Ref = _listSurfaceRef,
+            Class = "h-[214px] w-full",
+            Role = Role.Image,
+            OnWheel = e =>
+            {
+                _listEngine.ScrollBy(e.DeltaY * 0.6f);
+                Invalidate(_listSurfaceRef);
+            },
+        };
+        listSurface.Attributes["data-slot"] = "arc-referral-card-list";
+        listSurface.Attributes["aria-label"] = labels.ListLabel;
+
+        var listSection = new Div
+        {
+            Class = "flex flex-col gap-1.5",
+            Children =
+            [
+                new UIText(labels.ListLabel) { Class = "text-[12px] font-medium text-secondary" },
+                listSurface,
+            ],
+        };
+
+        // Polite live announcer (visually hidden)
+        var announcer = new Div { Ref = _announcerRef, Class = "sr-only" };
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["data-slot"] = "arc-referral-card-status";
 
         var children = new NodeList(8)
         {
-            new Div
-            {
-                Class = "flex flex-col gap-0.5",
-                Children =
-                [
-                    new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                    new UIText(Description) { Class = "text-xs text-muted leading-relaxed" },
-                ],
-            },
-            milestoneBox,
-            linkRow,
-            shareRow,
-            new Div { Class = "flex items-center gap-2", Children = [inviteInput, sendBtn] },
-            !string.IsNullOrEmpty(note) ? new UIText(note) { Class = "text-[11px] text-accent" } : null,
-            statsRow,
-            list,
+            header,
+            linkSection,
+            emailSection,
+            hairline,
+            funnelSurface,
+            milestoneNode,
+            listSection,
+            announcer,
         };
 
         return ArcSpecialAiParts.Style(
             new Div { Children = children },
             "arc-referral-card",
-            "flex w-full max-w-[440px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "flex w-full max-w-[560px] flex-col gap-5 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
             Class,
             Rest);
     }
 
-    private UIButton BuildShareButton(ReferralShareChannel channel, string label, AwAUI.Svg.SvgDocument icon)
+    private UIButton BuildShareButton(int index, ReferralShareChannel channel, string label)
     {
+        var surface = new DrawingSurface(ctx =>
+            _shareEngines[index].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
+        {
+            Ref = _shareSurfaceRefs[index],
+            Class = "size-11 pointer-events-none",
+            Role = Role.Image,
+        };
+        surface.Attributes["aria-hidden"] = "true";
+
         var btn = new UIButton
         {
-            Class = "inline-flex flex-1 items-center justify-center gap-1.5 rounded-control border border-border-subtle bg-surface-muted/40 px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
-            OnClick = _ =>
-            {
-                OnShare?.Invoke(channel, InviteLink);
-                SetTransientNote(FormattableString.Invariant($"Ready to share via {label}"));
-            },
-            Children = [ArcSpecialAiParts.Glyph(icon, "size-3.5 shrink-0"), new UIText(label)],
+            Class = "inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-transparent p-0 cursor-pointer outline-none",
+            OnClick = _ => Share(channel),
+            OnPointerDown = _ => { _shareEngines[index].Press(EffectiveMotionLevel); RequestLoop(); },
+            OnPointerUp = _ => { _shareEngines[index].Release(EffectiveMotionLevel); RequestLoop(); },
+            OnPointerEnter = _ => { _shareEngines[index].SetHovered(true); Invalidate(_shareSurfaceRefs[index]); },
+            OnPointerLeave = _ => { _shareEngines[index].SetHovered(false); _shareEngines[index].Release(EffectiveMotionLevel); RequestLoop(); },
+            Children = [surface],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-label"] = label;
         btn.Attributes["data-slot"] = "arc-referral-card-share";
         return btn;
     }
 
-    private void HandleCopy()
+    // ---- Interactions ----
+
+    internal void TriggerCopy()
     {
-        _copied.Value = true;
-        OnCopyLink?.Invoke(InviteLink);
-        ScheduleReset(() => _copied.Value = false, 1800);
+        var labels = EffectiveLabels;
+        string link = InviteLink ?? string.Empty;
+        _copyEngine.TriggerCopied(EffectiveMotionLevel);
+        _copyBtnRef.Current?.SetAttributeOverride("aria-label", labels.Copied);
+        Announce(labels.LinkCopied);
+        OnCopyLink?.Invoke(link);
+        Invalidate(_copySurfaceRef);
+        RequestLoop();
     }
 
-    private void HandleInvite(ReferralMilestone milestone, int currentEarned)
+    internal void Share(ReferralShareChannel channel)
     {
-        string email = _inviteEmail.Peek().Trim();
-        if (email.Length < 4 || !email.Contains('@', StringComparison.Ordinal))
+        var labels = EffectiveLabels;
+        string link = InviteLink ?? string.Empty;
+        string? format = channel switch
         {
-            SetTransientNote("Enter a valid email address.");
+            ReferralShareChannel.Post => PostShareUrlFormat,
+            ReferralShareChannel.Network => NetworkShareUrlFormat,
+            _ => null,
+        };
+        string url = ReferralCardFormat.ShareUrl(channel, link, ShareMessage, format, EmailSubject);
+        var args = new ReferralShareEventArgs(channel, url, link, ShareMessage);
+        OnShareRequested?.Invoke(args);
+        OnShare?.Invoke(channel, link);
+
+        string channelName = channel switch
+        {
+            ReferralShareChannel.Network => labels.ShareNetwork,
+            ReferralShareChannel.Email => labels.ShareEmail,
+            _ => labels.SharePost,
+        };
+        Announce(args.Handled ? labels.Shared(channelName) : labels.ShareSimulated);
+
+        int idx = Array.IndexOf(s_channels, channel);
+        if (idx >= 0)
+        {
+            _shareEngines[idx].TriggerConfirmed(EffectiveMotionLevel);
+            Invalidate(_shareSurfaceRefs[idx]);
+            RequestLoop();
+        }
+    }
+
+    internal bool IsShareConfirmed(ReferralShareChannel channel)
+    {
+        int idx = Array.IndexOf(s_channels, channel);
+        return idx >= 0 && _shareEngines[idx].IsConfirmed;
+    }
+
+    internal void SetEmailDraft(string value)
+    {
+        _emailDraft = value ?? string.Empty;
+        _emailInputRef.Current?.SetAttributeOverride("value", _emailDraft);
+    }
+
+    private void HandleEmailInput(string value)
+    {
+        if (_sending)
+        {
+            _emailInputRef.Current?.SetAttributeOverride("value", _emailDraft);
+            return;
+        }
+        if (value.IndexOfAny(ReferralCardFormat.Separators) >= 0)
+        {
+            _emailDraft = string.Empty;
+            _emailInputRef.Current?.SetAttributeOverride("value", string.Empty);
+            AddAddresses(ReferralCardFormat.Split(value));
+            return;
+        }
+        _emailDraft = value;
+    }
+
+    private void HandleEmailKeyDown(KeyEvent e)
+    {
+        if (_sending) return;
+        if (e.PhysicalKey == PhysicalKey.Enter || string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            HandleEmailEnter();
+            e.PreventDefault();
+        }
+        else if ((e.PhysicalKey == PhysicalKey.Tab || string.Equals(e.Key, "Tab", StringComparison.Ordinal))
+            && (e.Modifiers & KeyModifiers.Shift) == 0 && !string.IsNullOrWhiteSpace(_emailDraft))
+        {
+            CommitDraft();
+            e.PreventDefault();
+        }
+        else if ((e.PhysicalKey == PhysicalKey.Backspace || string.Equals(e.Key, "Backspace", StringComparison.Ordinal))
+            && _emailDraft.Length == 0 && _chips.Count > 0)
+        {
+            RemoveChipAt(_chips.Count - 1);
+            e.PreventDefault();
+        }
+    }
+
+    private void HandleEmailEnter()
+    {
+        if (_sending) return;
+        if (!string.IsNullOrWhiteSpace(_emailDraft))
+        {
+            CommitDraft();
+        }
+        else
+        {
+            _ = SendAsync();
+        }
+    }
+
+    internal void CommitDraft()
+    {
+        string draft = _emailDraft;
+        _emailDraft = string.Empty;
+        _emailInputRef.Current?.SetAttributeOverride("value", string.Empty);
+        AddAddresses(ReferralCardFormat.Split(draft));
+    }
+
+    internal int AddAddresses(IReadOnlyList<string> addresses)
+    {
+        EnsureItems();
+        var labels = EffectiveLabels;
+        string? error = null;
+        int added = 0;
+
+        for (int i = 0; i < addresses.Count; i++)
+        {
+            string address = addresses[i];
+            if (ContainsChip(address))
+            {
+                error ??= labels.ErrorDuplicate(address);
+                continue;
+            }
+            if (ContainsItemEmail(address))
+            {
+                error ??= labels.ErrorAlreadyInvited(address);
+                continue;
+            }
+            if (_chips.Count >= MaxInvites)
+            {
+                error = labels.ErrorLimit(MaxInvites);
+                break;
+            }
+            bool valid = ReferralCardFormat.IsEmail(address);
+            _chips.Add(new ReferralChipItem(address, valid));
+            added++;
+            if (!valid)
+            {
+                error ??= labels.ErrorInvalid(address);
+            }
+        }
+
+        if (error is not null)
+        {
+            SetHint(ReferralCardHintKind.Error, error);
+        }
+        else if (added > 0 || _hintEngine.Kind != ReferralCardHintKind.Error)
+        {
+            SetHint(_chips.Count > 0 ? ReferralCardHintKind.Ready : ReferralCardHintKind.Idle, null);
+        }
+
+        if (added > 0)
+        {
+            InvalidateChipStrip();
+        }
+        return added;
+    }
+
+    internal void RemoveChipAt(int index)
+    {
+        if (_sending || index < 0 || index >= _chips.Count) return;
+        _chips.RemoveAt(index);
+
+        ReferralChipItem? invalid = null;
+        for (int i = 0; i < _chips.Count; i++)
+        {
+            if (!_chips[i].IsValid)
+            {
+                invalid = _chips[i];
+                break;
+            }
+        }
+
+        if (invalid is not null)
+        {
+            SetHint(ReferralCardHintKind.Error, EffectiveLabels.ErrorInvalid(invalid.Email));
+        }
+        else
+        {
+            SetHint(_chips.Count > 0 ? ReferralCardHintKind.Ready : ReferralCardHintKind.Idle, null);
+        }
+        InvalidateChipStrip();
+    }
+
+    internal async Task SendAsync()
+    {
+        if (_sending) return;
+        if (!string.IsNullOrWhiteSpace(_emailDraft))
+        {
+            CommitDraft();
+        }
+
+        var labels = EffectiveLabels;
+        if (_chips.Count == 0)
+        {
+            if (_hintEngine.Kind != ReferralCardHintKind.Error)
+            {
+                SetHint(ReferralCardHintKind.Error, labels.ErrorEmpty);
+            }
             return;
         }
 
-        var next = new List<ReferralEntry>();
-        next.Add(new ReferralEntry(ArcSpecialAiParts.NextId("ref"), email, ReferralStage.Invited, null, "Just now"));
-        if (_extraReferrals.Peek() is { } existing)
+        for (int i = 0; i < _chips.Count; i++)
         {
-            next.AddRange(existing);
-        }
-        _extraReferrals.Value = next;
-        _inviteEmail.Value = "";
-        OnInvite?.Invoke(email);
-        if (currentEarned >= milestone.Goal)
-        {
-            OnMilestoneReached?.Invoke(milestone);
-        }
-        SetTransientNote("Invite sent to " + email);
-    }
-
-    private void SetTransientNote(string message)
-    {
-        _statusNote.Value = message;
-        ScheduleReset(() => _statusNote.Value = null, 2400);
-    }
-
-    private void ScheduleReset(Action action, int ms)
-    {
-        _timer?.Dispose();
-        _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(ms), action);
-    }
-
-    private static Div StatTile(string label, int value, string valueClass) => new()
-    {
-        Class = "flex flex-col rounded-control border border-border-subtle bg-surface-muted/30 px-2.5 py-2",
-        Children =
-        [
-            new UIText(value.ToString(CultureInfo.InvariantCulture))
+            if (!_chips[i].IsValid)
             {
-                Class = ArcSpecialAiParts.Cn("text-base font-semibold tabular-nums leading-tight", valueClass),
-            },
-            new UIText(label) { Class = "text-[11px] text-muted" },
-        ],
+                SetHint(ReferralCardHintKind.Error, labels.ErrorFixChips);
+                return;
+            }
+        }
+
+        var emails = new List<string>(_chips.Count);
+        for (int i = 0; i < _chips.Count; i++) emails.Add(_chips[i].Email);
+
+        var handler = InviteHandler;
+        SetSendingState(true);
+        SetHint(ReferralCardHintKind.Sending, labels.HintSending(emails.Count));
+
+        if (handler is not null)
+        {
+            var cts = new CancellationTokenSource();
+            _sendCts = cts;
+            try
+            {
+                await handler(emails, cts.Token);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                FinishCustomSend(cts);
+                SetHint(_chips.Count > 0 ? ReferralCardHintKind.Ready : ReferralCardHintKind.Idle, null);
+                return;
+            }
+            catch (Exception ex)
+            {
+                FinishCustomSend(cts);
+                SetHint(ReferralCardHintKind.Error, string.IsNullOrWhiteSpace(ex.Message) ? labels.ErrorSend : ex.Message);
+                return;
+            }
+            FinishCustomSend(cts);
+            CompleteSend(emails, simulated: false);
+            return;
+        }
+
+        // Simulated send driven deterministically on UIClock
+        var sim = new PendingSimulatedSend
+        {
+            Emails = emails,
+            RemainingSeconds = EffectiveMotionLevel == ArcMotionLevel.Off ? 0.0 : ReferralCardToken.SimulatedSendSeconds,
+        };
+        _pendingSimSend = sim;
+        if (sim.RemainingSeconds <= 0.0)
+        {
+            _pendingSimSend = null;
+            SetSendingState(false);
+            CompleteSend(emails, simulated: true);
+            sim.Completion.TrySetResult();
+            return;
+        }
+
+        RequestLoop();
+        await sim.Completion.Task;
+    }
+
+    private void FinishCustomSend(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_sendCts, cts))
+        {
+            _sendCts = null;
+        }
+        cts.Dispose();
+        SetSendingState(false);
+    }
+
+    private void CompleteSend(List<string> emails, bool simulated)
+    {
+        var labels = EffectiveLabels;
+        _chips.Clear();
+        InvalidateChipStrip();
+
+        EnsureItems();
+        var now = DateTimeOffset.Now;
+        var fresh = new List<ReferralEntry>(emails.Count);
+        for (int i = 0; i < emails.Count; i++)
+        {
+            fresh.Add(new ReferralEntry("local-" + (++_localIds), emails[i], ReferralStage.Invited, null, "Just now")
+            {
+                InvitedAt = now,
+            });
+        }
+        _items.InsertRange(0, fresh);
+
+        _sendEngine.TriggerSentCheck(EffectiveMotionLevel);
+        Invalidate(_sendSurfaceRef);
+        SetHint(ReferralCardHintKind.Sent, simulated ? labels.HintSimulated(emails.Count) : labels.HintSent(emails.Count));
+        _listEngine.ScrollToTop();
+        SyncAllEngines(animate: true);
+
+        for (int i = 0; i < emails.Count; i++)
+        {
+            OnInvite?.Invoke(emails[i]);
+        }
+        OnInvitesSent?.Invoke(new ReferralInvitesEventArgs(emails, simulated));
+
+        if (simulated && Simulates && fresh.Count > 0)
+        {
+            double stepDelay = PaceSeconds(ReferralCardToken.SimulatedStageStepSeconds);
+            _pendingStages.Add(new PendingStageStep
+            {
+                Id = fresh[0].Id,
+                NextStage = ReferralStage.SignedUp,
+                RemainingSeconds = stepDelay,
+            });
+            RequestLoop();
+        }
+    }
+
+    private void SetSendingState(bool sending)
+    {
+        _sending = sending;
+        _sendEngine.SetSending(sending);
+        _sendBtnRef.Current?.SetAttributeOverride("aria-busy", sending ? "true" : "false");
+        Invalidate(_sendSurfaceRef);
+        if (sending) RequestLoop();
+    }
+
+    // ---- Items & Engine Synchronization ----
+
+    private void EnsureItems()
+    {
+        if (_itemsReady) return;
+        _itemsReady = true;
+        _items.Clear();
+        if (Referrals is { } explicitList)
+        {
+            for (int i = 0; i < explicitList.Count; i++)
+            {
+                if (explicitList[i] is { } item) _items.Add(item);
+            }
+        }
+        else if (_simulation is { } sim)
+        {
+            for (int i = 0; i < sim.Referrals.Count; i++)
+            {
+                if (sim.Referrals[i] is { } item) _items.Add(item);
+            }
+        }
+    }
+
+    internal bool ReplaceItem(ReferralEntry next)
+    {
+        EnsureItems();
+        int idx = -1;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (string.Equals(_items[i].Id, next.Id, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return false;
+        _items[idx] = next;
+        SyncAllEngines(animate: true);
+        return true;
+    }
+
+    private void SyncAllEngines(bool animate)
+    {
+        EnsureItems();
+        var labels = EffectiveLabels;
+        var level = EffectiveMotionLevel;
+
+        var (invited, signed, earnedCount) = ReferralCardFormat.Count(_items);
+        long earnedTotal = (long)earnedCount * Reward;
+
+        if (_funnelEngine.SetValues(invited, signed, earnedTotal, Currency, labels, animate, level))
+        {
+            Invalidate(_funnelSurfaceRef);
+        }
+
+        if (EffectiveMilestone is { } milestone)
+        {
+            int goal = Math.Max(1, milestone.Goal);
+            bool unlocked = earnedCount >= goal;
+            string lineText = unlocked
+                ? labels.MilestoneUnlocked(milestone.Reward)
+                : labels.MilestoneToGo(goal - earnedCount, milestone.Reward);
+
+            if (_milestoneEngine.Set(
+                ReferralCardFormat.Segments(goal),
+                ReferralCardFormat.Filled(earnedCount, goal),
+                unlocked,
+                lineText,
+                milestone.Detail,
+                animate,
+                level))
+            {
+                Invalidate(_milestoneSurfaceRef);
+            }
+
+            if (_shownPaid is { } before && before < goal && unlocked && !_milestoneFired)
+            {
+                _milestoneFired = true;
+                Announce(labels.MilestoneAnnouncement(milestone.Reward));
+                OnMilestoneReached?.Invoke(milestone);
+            }
+            _shownPaid = earnedCount;
+        }
+
+        if (_listEngine.Sync(_items, stage => StageWord(stage, labels), entry => DateWord(entry, labels), labels.ListEmpty, animate, level))
+        {
+            Invalidate(_listSurfaceRef);
+        }
+
+        if (animate && AnyEngineAnimating())
+        {
+            RequestLoop();
+        }
+    }
+
+    private void SetHint(ReferralCardHintKind kind, string? text)
+    {
+        var labels = EffectiveLabels;
+        string resolved = kind switch
+        {
+            ReferralCardHintKind.Ready => labels.HintReady(_chips.Count),
+            ReferralCardHintKind.Idle => labels.HintIdle,
+            _ => text ?? string.Empty,
+        };
+
+        bool isError = kind == ReferralCardHintKind.Error;
+        if (_emailFrameRef.Current is { } frame)
+        {
+            var tokens = CurrentTokens;
+            frame.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(isError ? tokens.Danger : tokens.Border));
+        }
+
+        if (_hintEngine.Set(kind, resolved, animate: _mounted, EffectiveMotionLevel))
+        {
+            Invalidate(_hintSurfaceRef);
+            if (_hintEngine.IsAnimating) RequestLoop();
+        }
+
+        if (kind is ReferralCardHintKind.Error or ReferralCardHintKind.Sent or ReferralCardHintKind.Sending)
+        {
+            Announce(resolved);
+        }
+    }
+
+    private void Announce(string text)
+    {
+        _lastAnnouncement = text;
+        _announcerRef.Current?.SetAttributeOverride("aria-label", text);
+    }
+
+    private string StageWord(ReferralStage stage, ReferralCardLabels labels) => stage switch
+    {
+        ReferralStage.SignedUp => labels.StageSignedUp,
+        ReferralStage.Earned => Reward > 0 ? labels.StageEarned(RewardText) : labels.Earned,
+        _ => labels.StageInvited,
     };
 
-    private static IReadOnlyList<ReferralEntry> Combine(IReadOnlyList<ReferralEntry> primary, IReadOnlyList<ReferralEntry>? extra)
+    private static string DateWord(ReferralEntry entry, ReferralCardLabels labels)
     {
-        if (extra is null || extra.Count == 0) return primary;
-        var list = new List<ReferralEntry>(extra.Count + primary.Count);
-        for (int i = 0; i < extra.Count; i++) list.Add(extra[i]);
-        for (int i = 0; i < primary.Count; i++) list.Add(primary[i]);
-        return list;
+        if (!string.IsNullOrEmpty(entry.InvitedLabel)) return entry.InvitedLabel;
+        if (entry.InvitedAt is { } dt) return labels.Date(dt);
+        return string.Empty;
     }
 
-    private static string Initials(string name)
+    private bool ContainsChip(string email)
     {
-        if (string.IsNullOrWhiteSpace(name)) return "?";
-        int space = name.IndexOf(' ', StringComparison.Ordinal);
-        if (space > 0 && space + 1 < name.Length)
+        for (int i = 0; i < _chips.Count; i++)
         {
-            return string.Concat(char.ToUpperInvariant(name[0]), char.ToUpperInvariant(name[space + 1]));
+            if (string.Equals(_chips[i].Email, email, StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return new string(char.ToUpperInvariant(name[0]), 1);
+        return false;
     }
+
+    private bool ContainsItemEmail(string email)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (string.Equals(_items[i].Email, email, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    // ---- Simulation Beats & Single UIClock Loop ----
+
+    private double PaceSeconds(double seconds) => EffectiveMotionLevel switch
+    {
+        ArcMotionLevel.Off => 0.0,
+        ArcMotionLevel.Reduced => seconds * 0.5,
+        _ => seconds,
+    };
+
+    private void StartSimulationBeatsIfNeeded()
+    {
+        if (_simProgramStarted || !Simulates || ShownSimulation is not { Beats.Count: > 0 } sim)
+        {
+            return;
+        }
+        _simProgramStarted = true;
+        _simBeatIndex = 0;
+        _simBeatRemaining = PaceSeconds(sim.Beats[0].Delay.TotalSeconds);
+        _simProgramRunning = true;
+        if (_simBeatRemaining <= 0.0 && EffectiveMotionLevel == ArcMotionLevel.Off)
+        {
+            // Under Off motion, apply beats cleanly on next tick or immediately
+            RunImmediateBeats(sim);
+            return;
+        }
+        RequestLoop();
+    }
+
+    private void RunImmediateBeats(ReferralCardSimulation sim)
+    {
+        _simProgramRunning = false;
+        for (int i = 0; i < sim.Beats.Count; i++)
+        {
+            var beat = sim.Beats[i];
+            MoveTo(beat.Id, beat.Stage, beat.Name);
+        }
+    }
+
+    private bool MoveTo(string id, ReferralStage stage, string? name)
+    {
+        EnsureItems();
+        ReferralEntry? current = null;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (string.Equals(_items[i].Id, id, StringComparison.Ordinal))
+            {
+                current = _items[i];
+                break;
+            }
+        }
+        if (current is null) return false;
+
+        var next = current.WithStage(stage);
+        if (name is not null && string.IsNullOrWhiteSpace(next.Name))
+        {
+            next = next.WithName(name);
+        }
+        Announce(EffectiveLabels.StageAnnouncement(ReferralCardFormat.Who(next), StageWord(stage, EffectiveLabels)));
+        return ReplaceItem(next);
+    }
+
+    private bool AnyEngineAnimating()
+    {
+        var level = EffectiveMotionLevel;
+        if (_copyEngine.IsAnimating(level)) return true;
+        for (int i = 0; i < _shareEngines.Length; i++)
+        {
+            if (_shareEngines[i].IsAnimating(level)) return true;
+        }
+        if (_sendEngine.IsAnimating) return true;
+        if (_hintEngine.IsAnimating) return true;
+        if (_funnelEngine.IsAnimating) return true;
+        if (_milestoneEngine.IsAnimating) return true;
+        if (_listEngine.IsAnimating) return true;
+        if (_pendingSimSend is not null) return true;
+        if (_pendingStages.Count > 0) return true;
+        if (_simProgramRunning) return true;
+        return false;
+    }
+
+    private void RequestLoop()
+    {
+        if (!_mounted || _inFrame || _frameHandle is not null) return;
+        var clock = Root?.Clock;
+        if (clock is null) return;
+        _lastFrameTime = clock.Now;
+        _stepFrameAction ??= StepFrame;
+        _frameHandle = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopLoop()
+    {
+        _frameHandle?.Dispose();
+        _frameHandle = null;
+        _lastFrameTime = null;
+    }
+
+    private void StepFrame()
+    {
+        _frameHandle = null;
+        if (!_mounted) return;
+        _inFrame = true;
+        try
+        {
+            StepFrameCore();
+        }
+        finally
+        {
+            _inFrame = false;
+        }
+    }
+
+    private void StepFrameCore()
+    {
+        var clock = Root?.Clock;
+        TimeSpan now = clock?.Now ?? TimeSpan.Zero;
+
+        double dt = _lastFrameTime is { } prev
+            ? Math.Clamp((now - prev).TotalSeconds, 0.0, 0.05)
+            : 1.0 / 60.0;
+        if (dt <= 0.0) dt = 1.0 / 60.0;
+        _lastFrameTime = now;
+
+        var level = EffectiveMotionLevel;
+
+        // 1. Step simulated send delay
+        if (_pendingSimSend is { } simSend)
+        {
+            simSend.RemainingSeconds -= dt;
+            if (simSend.RemainingSeconds <= 0.0)
+            {
+                _pendingSimSend = null;
+                SetSendingState(false);
+                CompleteSend(simSend.Emails, simulated: true);
+                simSend.Completion.TrySetResult();
+            }
+        }
+
+        // 2. Step simulated invite stage progression
+        for (int i = _pendingStages.Count - 1; i >= 0; i--)
+        {
+            var step = _pendingStages[i];
+            step.RemainingSeconds -= dt;
+            if (step.RemainingSeconds <= 0.0)
+            {
+                _pendingStages.RemoveAt(i);
+                if (MoveTo(step.Id, step.NextStage, null) && step.NextStage == ReferralStage.SignedUp)
+                {
+                    _pendingStages.Add(new PendingStageStep
+                    {
+                        Id = step.Id,
+                        NextStage = ReferralStage.Earned,
+                        RemainingSeconds = PaceSeconds(ReferralCardToken.SimulatedStageStepSeconds),
+                    });
+                }
+            }
+        }
+
+        // 3. Step simulation program beats
+        if (_simProgramRunning && ShownSimulation is { Beats.Count: > 0 } sim)
+        {
+            _simBeatRemaining -= dt;
+            if (_simBeatRemaining <= 0.0)
+            {
+                var beat = sim.Beats[_simBeatIndex];
+                MoveTo(beat.Id, beat.Stage, beat.Name);
+                _simBeatIndex++;
+                if (_simBeatIndex < sim.Beats.Count)
+                {
+                    _simBeatRemaining = PaceSeconds(sim.Beats[_simBeatIndex].Delay.TotalSeconds);
+                }
+                else
+                {
+                    _simProgramRunning = false;
+                }
+            }
+        }
+
+        // 4. Step all retained DrawingSurface engines
+        bool wasCopied = _copyEngine.IsCopied;
+        if (_copyEngine.Step(dt, level))
+        {
+            if (wasCopied && !_copyEngine.IsCopied)
+            {
+                _copyBtnRef.Current?.SetAttributeOverride("aria-label", EffectiveLabels.CopyLink);
+            }
+            Invalidate(_copySurfaceRef);
+        }
+
+        for (int i = 0; i < _shareEngines.Length; i++)
+        {
+            if (_shareEngines[i].Step(dt, level))
+            {
+                Invalidate(_shareSurfaceRefs[i]);
+            }
+        }
+
+        if (_sendEngine.Step(dt, level)) Invalidate(_sendSurfaceRef);
+        if (_hintEngine.Step(dt, level)) Invalidate(_hintSurfaceRef);
+        if (_funnelEngine.Step(dt, level)) Invalidate(_funnelSurfaceRef);
+        if (_milestoneEngine.Step(dt, level)) Invalidate(_milestoneSurfaceRef);
+        if (_listEngine.Step(dt, level)) Invalidate(_listSurfaceRef);
+
+        // 5. Continue only while work remains; strictly 0 idle timers when settled
+        if (AnyEngineAnimating())
+        {
+            if (clock is not null)
+            {
+                _frameHandle = clock.Schedule(s_frameInterval, _stepFrameAction!);
+            }
+        }
+        else
+        {
+            _lastFrameTime = null;
+        }
+    }
+
+    private void InvalidateChipStrip()
+    {
+        if (_chipSurfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidatePaint();
+        }
+    }
+
+    private static void Invalidate(Ref<Element> surfaceRef)
+        => (surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 }

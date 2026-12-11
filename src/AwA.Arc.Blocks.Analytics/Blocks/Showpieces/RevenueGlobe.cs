@@ -2,9 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwA.Arc.Motion;
 using AwAUI;
-using AwAUI.Graphics;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
@@ -13,70 +14,146 @@ namespace AwA.Arc.Blocks;
 public sealed record GlobeCityFlow(string City, string Region, double LonDeg, double LatDeg, double BaseHourlyUsd, int PeakHourUtc);
 
 /// <summary>
-/// Global live payments globe showing origin-to-HQ arcs over a dotted projection,
-/// a 24-hour timeline scrubber with play/pause stepping, regional filter pills,
-/// and a live revenue, region mix, and top-cities sidebar.
+/// Global live payments globe (1:1 port of official <c>TKCode.Arc/Blocks/Showpieces/RevenueGlobe</c>):
+/// <para>
+/// Renders Natural Earth 1:110m Fibonacci land &amp; ocean dot lattices on a retained <see cref="DrawingSurface"/>,
+/// true 3D great-circle Slerp lifted payment arcs with animated flight heads and launch/arrival geodesic rings,
+/// interactive drag-to-orbit with inertia, smooth camera fly-to on city/region selection, a 24-hour UTC timeline
+/// scrubber with play/pause replay, regional filter pills, and a live revenue &amp; top-cities sidebar — with
+/// 0 per-frame DOM rebuilds and 0 idle timers.
+/// </para>
 /// </summary>
 public sealed partial class RevenueGlobe : Component
 {
     private static readonly string[] Regions = ["All", "Americas", "EMEA", "APAC"];
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private readonly State<int> _hourUtc = new(15);
     private readonly State<string> _region = new("All");
+    private readonly State<string?> _selectedCity = new((string?)null);
     private readonly State<bool> _playing = new(false);
     private readonly State<string> _announcement = new("");
-    private IDisposable? _timer;
+
+    private readonly RevenueGlobeEngine _engine = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Ref<Element> _hoverBadgeRef = new();
+
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private IDisposable? _frameSchedule;
+    private Action? _tickAction;
+    private double _hourAdvanceAccum;
+    private int _paintVersion;
+    private bool _readyFired;
+
+    // ---- Diagnostics for fidelity & perf verification ----
+    internal int BuildCount { get; private set; }
+    internal int PaintCount { get; private set; }
+    internal int FrameTickCount { get; private set; }
+    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal RevenueGlobeEngine Engine => _engine;
 
     public string Title { get; set; } = "Global live revenue globe";
     public string Subtitle { get; set; } = "Payment arcs streaming from customer cities to San Francisco HQ across 24 UTC hours.";
     public IReadOnlyList<GlobeCityFlow> Cities { get; set; } = DefaultCities;
+
+    /// <summary>Optional custom Fibonacci land/sea lattice. Defaults to embedded Natural Earth 1:110m.</summary>
+    public RevenueGlobeLand? Land { get; set; }
+
+    /// <summary>Headquarters latitude in degrees (default: San Francisco 37.7749°).</summary>
+    public double HeadquartersLatDeg { get; set; } = 37.7749;
+
+    /// <summary>Headquarters longitude in degrees (default: San Francisco -122.4194°).</summary>
+    public double HeadquartersLonDeg { get; set; } = -122.4194;
+
+    /// <summary>Optional motion level override.</summary>
+    public ArcMotionLevel? MotionLevel { get; set; }
+
+    /// <summary>Optional lifecycle callback invoked when mounted.</summary>
+    public Action<RevenueGlobe>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
+    public int CurrentHourUtc => _hourUtc.Peek();
+    public string ActiveRegion => _region.Peek();
+    public string? ActiveCity => _selectedCity.Peek();
+    public bool IsPlaying => _playing.Peek();
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+
+    /// <summary>Selects a city and smoothly flies the globe camera to face it.</summary>
+    public void SelectCity(string? cityName)
     {
-        StopTimer();
+        _selectedCity.Value = cityName;
+        _engine.SelectedCity = cityName;
+        if (!string.IsNullOrEmpty(cityName))
+        {
+            var cities = Cities ?? Array.Empty<GlobeCityFlow>();
+            for (int i = 0; i < cities.Count; i++)
+            {
+                if (string.Equals(cities[i].City, cityName, StringComparison.Ordinal))
+                {
+                    _engine.FlyToLatLon(cities[i].LatDeg, cities[i].LonDeg, EffectiveMotionLevel == ArcMotionLevel.Full);
+                    _engine.LaunchSamplePayment(i);
+                    _announcement.Value = "Focused globe on " + cityName;
+                    break;
+                }
+            }
+        }
+        EnsureAnimationLoopIfNeeded();
+        InvalidateSurface();
     }
 
-    private void StopTimer()
+    /// <summary>Filters active arcs by region and flies the camera to that region's revenue-weighted centroid.</summary>
+    public void SelectRegion(string region)
     {
-        _timer?.Dispose();
-        _timer = null;
+        _region.Value = region;
+        _selectedCity.Value = null;
+        _engine.SelectedCity = null;
+        _announcement.Value = "Filtered globe arcs to " + region;
+        _engine.FlyToActiveCentroid(EffectiveMotionLevel == ArcMotionLevel.Full);
+        EnsureAnimationLoopIfNeeded();
+        InvalidateSurface();
+    }
+
+    /// <summary>Toggles live day replay playback.</summary>
+    public void TogglePlayback()
+    {
+        bool next = !_playing.Peek();
+        _playing.Value = next;
+        if (next)
+        {
+            _hourAdvanceAccum = 0;
+            EnsureAnimationLoop();
+        }
+    }
+
+    /// <summary>Sets the active UTC hour (0–23) and pauses playback.</summary>
+    public void SetHour(int hourUtc)
+    {
+        _playing.Value = false;
+        _hourUtc.Value = Math.Clamp(hourUtc, 0, 23);
+        InvalidateSurface();
+    }
+
+    protected override void OnUnmount()
+    {
+        StopAnimationLoop();
     }
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
+        BuildCount++;
         var cities = Cities ?? Array.Empty<GlobeCityFlow>();
         int hour = Math.Clamp(_hourUtc.Value, 0, 23);
         string region = _region.Value;
+        string? selectedCity = _selectedCity.Value;
         bool playing = _playing.Value;
-
-        UseEffect(() =>
-        {
-            StopTimer();
-            if (!playing || Root?.Clock is not { } clock) return null;
-
-            void ScheduleNext()
-            {
-                _timer = clock.Schedule(TimeSpan.FromMilliseconds(460), () =>
-                {
-                    _timer = null;
-                    if (!IsMounted || !_playing.Peek()) return;
-                    _hourUtc.Value = (_hourUtc.Peek() + 1) % 24;
-                    ScheduleNext();
-                });
-            }
-
-            ScheduleNext();
-            return StopTimer;
-        }, playing);
 
         var activeCities = region == "All"
             ? cities.ToArray()
             : cities.Where(c => string.Equals(c.Region, region, StringComparison.Ordinal)).ToArray();
 
-        // Compute cumulative day revenue up to current UTC hour
         double hourlyNow = 0;
         double cumulativeDay = 0;
         var cityTotals = new (GlobeCityFlow City, double DayUsd, double HourUsd)[activeCities.Length];
@@ -96,128 +173,97 @@ public sealed partial class RevenueGlobe : Component
             cityTotals[i] = (c, daySum, nowVal);
         }
 
+        _engine.SetHeadquarters(HeadquartersLatDeg, HeadquartersLonDeg);
+        _engine.SelectedCity = selectedCity;
+        _engine.SyncCities(cityTotals);
+
         var topCities = cityTotals.OrderByDescending(x => x.DayUsd).Take(5).ToArray();
+
+        UseEffect(() =>
+        {
+            if (!_readyFired)
+            {
+                _readyFired = true;
+                OnReady?.Invoke(this);
+            }
+            EnsureAnimationLoopIfNeeded();
+            return StopAnimationLoop;
+        });
 
         // Region pills
         var pills = new NodeList(Regions.Length);
         for (int i = 0; i < Regions.Length; i++)
         {
             string r = Regions[i];
-            pills.Add(BlockParts.PillButton(r, string.Equals(region, r, StringComparison.Ordinal), () =>
-            {
-                _region.Value = r;
-                _announcement.Value = "Filtered globe arcs to " + r;
-            }));
+            pills.Add(BlockParts.PillButton(r, string.Equals(region, r, StringComparison.Ordinal), () => SelectRegion(r)));
         }
 
-        // Globe PaintSurface with dotted land/graticule sphere + arcs to HQ (SF: -122, 37)
-        Color globeFill = tokens.SurfaceMuted;
-        Color gridCol = tokens.Border;
-        Color arcCol = tokens.Series1;
-        Color hqCol = tokens.Success;
-        Color pulseCol = tokens.Accent;
-        double rotationLon = -45.0 + (hour - 12) * 3.2;
-
-        var surface = new PaintSurface((dc, bounds) =>
+        // Retained DrawingSurface for 3D orthographic Natural Earth globe (0 per-frame DOM rebuilds!)
+        _paintDelegate ??= PaintSurface;
+        var surface = new DrawingSurface(_paintDelegate)
         {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.5f;
-            float radius = MathF.Min(bounds.Width, bounds.Height) * 0.43f;
-
-            // Globe disc
-            dc.FillCircle(new Point(cx, cy), radius, ArcColor.WithOpacity(globeFill, 0.75));
-            dc.StrokePath(
-                VectorPath.FromEllipse(new Rect(cx - radius, cy - radius, radius * 2f, radius * 2f)),
-                tokens.BorderStrong,
-                new Stroke(1.4f));
-
-            // Dotted globe latitude/longitude mesh
-            for (int lat = -60; lat <= 60; lat += 20)
-            {
-                for (int lon = -180; lon < 180; lon += 15)
-                {
-                    if (ProjectSphere(lon, lat, rotationLon, cx, cy, radius, out var pt, out float z))
-                    {
-                        dc.FillCircle(pt, z > 0.35f ? 1.5f : 1.0f, ArcColor.WithOpacity(gridCol, 0.40 + z * 0.45));
-                    }
-                }
-            }
-
-            // HQ point (San Francisco)
-            bool hqVisible = ProjectSphere(-122.4, 37.8, rotationLon, cx, cy, radius, out var hqPt, out _);
-            if (!hqVisible)
-            {
-                hqPt = new Point(cx - radius * 0.72f, cy - radius * 0.28f);
-            }
-
-            // Great-circle style quadratic arcs from active cities to HQ
-            for (int i = 0; i < cityTotals.Length; i++)
-            {
-                var (c, _, nowVal) = cityTotals[i];
-                if (!ProjectSphere(c.LonDeg, c.LatDeg, rotationLon, cx, cy, radius, out var pt, out _))
-                {
-                    // Project back-side cities gently onto the limb
-                    double radLon = (c.LonDeg - rotationLon) * (Math.PI / 180.0);
-                    double radLat = c.LatDeg * (Math.PI / 180.0);
-                    pt = new Point(
-                        cx + (float)(Math.Sin(radLon) * Math.Cos(radLat) * radius * 0.88),
-                        cy - (float)(Math.Sin(radLat) * radius * 0.88));
-                }
-
-                float midX = (pt.X + hqPt.X) * 0.5f;
-                float midY = (pt.Y + hqPt.Y) * 0.5f - 36f;
-
-                var pb = new PathBuilder();
-                pb.MoveTo(pt);
-                pb.QuadTo(new Point(midX, midY), hqPt);
-                float weight = 1.4f + (float)Math.Min(2.4, nowVal / 4500.0);
-                dc.StrokePath(pb.ToPath(), ArcColor.WithOpacity(arcCol, 0.68), new Stroke(weight, StrokeCap.Round));
-
-                // Animated pulse bead moving along curve based on hour
-                float u = ((hour * 0.19f + i * 0.23f) % 1.0f);
-                float inv = 1f - u;
-                float bx = inv * inv * pt.X + 2f * inv * u * midX + u * u * hqPt.X;
-                float by = inv * inv * pt.Y + 2f * inv * u * midY + u * u * hqPt.Y;
-                dc.FillCircle(new Point(bx, by), 3.4f, pulseCol);
-
-                // Origin city node
-                dc.FillCircle(pt, 3.8f, arcCol);
-            }
-
-            // HQ glow beacon
-            dc.FillCircle(hqPt, 9.5f, ArcColor.WithOpacity(hqCol, 0.25));
-            dc.FillCircle(hqPt, 4.8f, hqCol);
-        })
-        {
+            Ref = _surfaceRef,
             Width = 500f,
-            Height = 300f,
-            Style = "width: 100%; height: 300px;",
-            Class = "block",
+            Height = 320f,
+            PaintVersion = _paintVersion,
+            ClipToBounds = true,
+            Style = "width: 100%; height: 320px;",
+            Class = "block select-none",
         };
+        surface.Attributes["data-slot"] = "arc-revenue-globe-surface";
 
-        // Top cities sidebar
+        var hoverBadge = new Div
+        {
+            Ref = _hoverBadgeRef,
+            Class = "pointer-events-none absolute left-3 top-3 rounded-pill border border-border bg-surface/90 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-resting",
+            Children = [new UIText(selectedCity ?? "Drag to orbit · Click a city")],
+        };
+        hoverBadge.Attributes["data-slot"] = "arc-revenue-globe-readout";
+
+        var stage = new Div
+        {
+            Class = "relative w-full overflow-hidden rounded-control cursor-grab active:cursor-grabbing select-none",
+            OnPointerDown = OnStagePointerDown,
+            OnPointerMove = OnStagePointerMove,
+            OnPointerUp = OnStagePointerUp,
+            Children = [surface, hoverBadge],
+        };
+        stage.Attributes["data-slot"] = "arc-revenue-globe-stage";
+
+        // Top cities sidebar (clickable -> flies camera to city!)
         double maxCityUsd = topCities.Length > 0 ? topCities[0].DayUsd : 1;
         var cityRows = new NodeList(topCities.Length);
         for (int i = 0; i < topCities.Length; i++)
         {
             var item = topCities[i];
-            cityRows.Add(new Div
+            string cityName = item.City.City;
+            bool isSel = string.Equals(selectedCity, cityName, StringComparison.Ordinal);
+
+            var rowBtn = new UIButton
             {
-                Class = "flex flex-col gap-1",
+                Key = cityName,
+                Class = BlockParts.Cn(
+                    "flex w-full flex-col gap-1 rounded-control px-2 py-1.5 text-left transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    isSel ? "bg-accent-subtle/60" : "hover:bg-surface-muted/60"),
+                OnClick = _ => SelectCity(isSel ? null : cityName),
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex items-center justify-between text-xs gap-2",
+                        Class = "flex w-full items-center justify-between text-xs gap-2",
                         Children =
                         [
                             new UIText(item.City.City + " · " + item.City.Region) { Class = "font-medium text-foreground truncate" },
                             new UIText(BlockParts.FormatCurrency(item.DayUsd)) { Class = "font-semibold text-foreground tabular-nums shrink-0" },
                         ],
                     },
-                    BlockParts.ProgressBar(item.DayUsd / Math.Max(1, maxCityUsd), i == 0 ? "bg-accent" : "bg-series-2", "h-1.5"),
+                    BlockParts.ProgressBar(item.DayUsd / Math.Max(1, maxCityUsd), i == 0 || isSel ? "bg-accent" : "bg-series-2", "h-1.5"),
                 ],
-            });
+            };
+            rowBtn.Attributes["type"] = "button";
+            rowBtn.Attributes["data-slot"] = "arc-revenue-globe-city-row";
+            rowBtn.Attributes["data-city"] = cityName;
+            cityRows.Add(rowBtn);
         }
 
         // Day timeline scrubber
@@ -226,7 +272,7 @@ public sealed partial class RevenueGlobe : Component
             Class = "flex items-center gap-3 flex-wrap rounded-panel border border-border bg-surface-raised px-4 py-3",
             Children =
             [
-                BlockParts.PillButton(playing ? "Pause" : "Replay day", playing, () => _playing.Value = !playing, icon: playing ? ArcIcons.Pause : ArcIcons.Play),
+                BlockParts.PillButton(playing ? "Pause" : "Replay day", playing, TogglePlayback, icon: playing ? ArcIcons.Pause : ArcIcons.Play),
                 new Div
                 {
                     Class = "flex-1 min-w-[160px]",
@@ -238,11 +284,7 @@ public sealed partial class RevenueGlobe : Component
                             Max = 23,
                             Step = 1,
                             Value = hour,
-                            ValueChanged = v =>
-                            {
-                                _playing.Value = false;
-                                _hourUtc.Value = Math.Clamp((int)Math.Round(v), 0, 23);
-                            },
+                            ValueChanged = v => SetHour((int)Math.Round(v)),
                         },
                     ],
                 },
@@ -273,7 +315,7 @@ public sealed partial class RevenueGlobe : Component
                                 new Div
                                 {
                                     Class = "flex flex-1 flex-col gap-3 rounded-panel border border-border bg-surface-raised p-4 min-w-0",
-                                    Children = [surface, scrubber],
+                                    Children = [stage, scrubber],
                                 },
                                 new Div
                                 {
@@ -283,7 +325,7 @@ public sealed partial class RevenueGlobe : Component
                                         BlockParts.KpiTile("Cumulative revenue (00:00–" + hour.ToString("00", CultureInfo.InvariantCulture) + ":00)", BlockParts.FormatCurrency(cumulativeDay), "Run rate " + BlockParts.FormatCurrency(hourlyNow) + "/hr", true),
                                         new Div
                                         {
-                                            Class = "flex flex-col gap-2.5 rounded-panel border border-border bg-surface-raised p-4 flex-1",
+                                            Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-4 flex-1",
                                             Children =
                                             [
                                                 new Div
@@ -295,7 +337,7 @@ public sealed partial class RevenueGlobe : Component
                                                         new UIText(region) { Class = "text-[11px] text-muted" },
                                                     ],
                                                 },
-                                                new Div { Class = "flex flex-col gap-2.5", Children = cityRows },
+                                                new Div { Class = "flex flex-col gap-1.5", Children = cityRows },
                                             ],
                                         },
                                     ],
@@ -308,17 +350,119 @@ public sealed partial class RevenueGlobe : Component
             ]);
     }
 
-    private static bool ProjectSphere(double lonDeg, double latDeg, double centerLonDeg, float cx, float cy, float radius, out Point pt, out float z)
+    // ---- Pointer Interaction (Zero DOM Rebuilds During Drag!) ----
+
+    private Point ToLocalPoint(PointerEvent e)
     {
-        double lon = (lonDeg - centerLonDeg) * (Math.PI / 180.0);
-        double lat = latDeg * (Math.PI / 180.0);
-        double cosLat = Math.Cos(lat);
-        double x = cosLat * Math.Sin(lon);
-        double y = Math.Sin(lat);
-        double zv = cosLat * Math.Cos(lon);
-        z = (float)zv;
-        pt = new Point(cx + (float)(x * radius), cy - (float)(y * radius));
-        return zv >= 0.0;
+        if (_surfaceRef.Current is { } el)
+        {
+            var rect = el.GetBoundingClientRect();
+            return new Point(e.Position.X - rect.Left, e.Position.Y - rect.Top);
+        }
+        return e.Position;
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        var pt = ToLocalPoint(e);
+        if (_engine.HitTestCity(pt) is { } hitCity)
+        {
+            SelectCity(hitCity);
+            return;
+        }
+        _engine.BeginDrag(pt);
+        EnsureAnimationLoop();
+    }
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        var pt = ToLocalPoint(e);
+        if (_engine.IsDragging)
+        {
+            _engine.MoveDrag(pt);
+            InvalidateSurface();
+            return;
+        }
+        if (_engine.UpdateHover(pt))
+        {
+            InvalidateSurface();
+        }
+    }
+
+    private void OnStagePointerUp(PointerEvent e)
+    {
+        if (_engine.IsDragging)
+        {
+            _engine.EndDrag();
+            EnsureAnimationLoopIfNeeded();
+        }
+    }
+
+    // ---- Shared UIClock Animation Loop (Zero Idle Timers!) ----
+
+    private void EnsureAnimationLoopIfNeeded()
+    {
+        if (_playing.Peek() || _engine.HasActiveMotion)
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    private void EnsureAnimationLoop()
+    {
+        if (_frameSchedule is not null || !IsMounted) return;
+        var clock = Root?.Clock;
+        if (clock is null) return;
+        _tickAction ??= OnFrameTick;
+        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+    }
+
+    private void StopAnimationLoop()
+    {
+        _frameSchedule?.Dispose();
+        _frameSchedule = null;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameSchedule = null;
+        if (!IsMounted) return;
+
+        FrameTickCount++;
+        const double dt = 1.0 / 60.0;
+        bool playing = _playing.Peek();
+        var motion = EffectiveMotionLevel;
+
+        bool moving = _engine.Step(dt, playing, motion);
+        InvalidateSurface();
+
+        if (playing)
+        {
+            _hourAdvanceAccum += dt;
+            if (_hourAdvanceAccum >= 0.90)
+            {
+                _hourAdvanceAccum = 0;
+                _hourUtc.Value = (_hourUtc.Peek() + 1) % 24;
+            }
+            moving = true;
+        }
+
+        if (moving)
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        PaintCount++;
+        _engine.Paint(ctx, Land ?? RevenueGlobeLand.Default, EffectiveMotionLevel, _playing.Peek());
+    }
+
+    private void InvalidateSurface()
+    {
+        _paintVersion++;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private static double ComputeCityHourUsd(GlobeCityFlow city, int hourUtc)

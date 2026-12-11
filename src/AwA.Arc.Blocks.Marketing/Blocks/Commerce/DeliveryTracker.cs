@@ -93,12 +93,18 @@ public sealed partial class DeliveryTracker : Component
         }
 
         // Route graphic canvas
-        var tokens = ArcThemeManager.Tokens;
-        var routeCanvas = new PaintSurface((dc, bounds) => DrawRoute(dc, bounds, progress, stage, tokens))
+        var routeCanvas = new DrawingSurface(ctx =>
+        {
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+            DrawRoute(ctx.DrawingContext, bounds, progress, stage, ArcThemeManager.PeekTokens());
+        })
         {
             Width = 560f,
             Height = 112f,
-            Class = "w-full h-28 block",
+            PaintVersion = stage * 1000 + (int)Math.Round(progress * 100),
+            ClipToBounds = true,
+            Class = "w-full h-28 block select-none",
         };
 
         var routeCard = new Div

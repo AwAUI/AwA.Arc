@@ -19,6 +19,20 @@ internal sealed partial class GradientMeshColorPicker : Component
     private const float PadHeight = 136f;
     private const float HueHeight = 14f;
 
+    private static readonly Stroke s_padBorderStroke = new(1f);
+    private static readonly Stroke s_thumbStroke = new(2f);
+    private static readonly GradientStop[] s_darkStops = [new(0f, new Color(0f, 0f, 0f, 0f)), new(1f, Color.Black)];
+    private static readonly GradientStop[] s_spectrumStops =
+    [
+        new(0f, new Color(1f, 0f, 0f, 1f)),
+        new(1f / 6f, new Color(1f, 1f, 0f, 1f)),
+        new(2f / 6f, new Color(0f, 1f, 0f, 1f)),
+        new(3f / 6f, new Color(0f, 1f, 1f, 1f)),
+        new(4f / 6f, new Color(0f, 0f, 1f, 1f)),
+        new(5f / 6f, new Color(1f, 0f, 1f, 1f)),
+        new(1f, new Color(1f, 0f, 0f, 1f)),
+    ];
+
     private readonly Ref<Element> _padRef = new();
     private readonly Ref<Element> _hueRef = new();
 
@@ -32,6 +46,17 @@ internal sealed partial class GradientMeshColorPicker : Component
     private long _padPointerId = -1;
     private long _huePointerId = -1;
     private string _hexText = "#FF5F3A";
+    private int _paintVersion;
+
+    // Cached gradient brushes to eliminate per-drag allocations
+    private Rect _cachedPadRect;
+    private double _cachedPadHue = double.NaN;
+    private Paint _cachedHorizPaint;
+    private Paint _cachedVertPaint;
+    private bool _hasVertPaint;
+    private Rect _cachedHueRect;
+    private Paint _cachedSpectrumPaint;
+    private bool _hasSpectrumPaint;
 
     public Color Value { get; set; } = Color.Parse("#FF5F3A");
     public Action<Color>? OnColorChanged { get; set; }
@@ -53,6 +78,7 @@ internal sealed partial class GradientMeshColorPicker : Component
             _lastSyncedColor = Value;
             (_hue, _sat, _val) = GradientMeshHsv.FromColor(Value, _hue);
             _hexText = GradientMeshDefaults.ToHex(Value);
+            _paintVersion++;
         }
     }
 
@@ -67,7 +93,7 @@ internal sealed partial class GradientMeshColorPicker : Component
             Ref = _padRef,
             Width = PadWidth,
             Height = PadHeight,
-            AlwaysRepaint = true,
+            PaintVersion = _paintVersion,
             ClipToBounds = false,
             TabIndex = 0,
             Class = "block cursor-crosshair outline-none",
@@ -86,7 +112,7 @@ internal sealed partial class GradientMeshColorPicker : Component
             Ref = _hueRef,
             Width = PadWidth,
             Height = HueHeight,
-            AlwaysRepaint = true,
+            PaintVersion = _paintVersion,
             ClipToBounds = false,
             TabIndex = 0,
             Class = "block cursor-pointer outline-none",
@@ -270,27 +296,35 @@ internal sealed partial class GradientMeshColorPicker : Component
         if (rect.Width <= 1f || rect.Height <= 1f) return;
 
         var rr = new RoundRect(rect, 8f);
-        var pure = GradientMeshHsv.ToColor(_hue, 1.0, 1.0);
+        bool rectChanged = rect != _cachedPadRect;
+        if (rectChanged || !_hasVertPaint)
+        {
+            _cachedPadRect = rect;
+            _cachedVertPaint = new Paint(new LinearGradientBrush(
+                new Point(rect.Center.X, rect.Top),
+                new Point(rect.Center.X, rect.Bottom),
+                s_darkStops));
+            _hasVertPaint = true;
+            _cachedPadHue = double.NaN;
+        }
+        if (double.IsNaN(_cachedPadHue) || Math.Abs(_cachedPadHue - _hue) > 0.01)
+        {
+            _cachedPadHue = _hue;
+            var pure = GradientMeshHsv.ToColor(_hue, 1.0, 1.0);
+            _cachedHorizPaint = new Paint(new LinearGradientBrush(
+                new Point(rect.Left, rect.Center.Y),
+                new Point(rect.Right, rect.Center.Y),
+                [new GradientStop(0f, Color.White), new GradientStop(1f, pure)]));
+        }
 
         dc.Save();
         dc.ClipRoundRect(rr);
-
-        var horiz = new LinearGradientBrush(
-            new Point(rect.Left, rect.Center.Y),
-            new Point(rect.Right, rect.Center.Y),
-            [new GradientStop(0f, Color.White), new GradientStop(1f, pure)]);
-        dc.FillRect(rect, new Paint(horiz));
-
-        var vert = new LinearGradientBrush(
-            new Point(rect.Center.X, rect.Top),
-            new Point(rect.Center.X, rect.Bottom),
-            [new GradientStop(0f, new Color(0f, 0f, 0f, 0f)), new GradientStop(1f, Color.Black)]);
-        dc.FillRect(rect, new Paint(vert));
-
+        dc.FillRect(rect, _cachedHorizPaint);
+        dc.FillRect(rect, _cachedVertPaint);
         dc.Restore();
 
         // Subtle rim border around pad
-        dc.StrokeRoundRect(new RoundRect(rect.Inflate(-0.5f), 7.5f), new Color(0f, 0f, 0f, 0.14f), new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(rect.Inflate(-0.5f), 7.5f), new Color(0f, 0f, 0f, 0.14f), s_padBorderStroke);
 
         // Thumb circle
         var thumbCenter = new Point(
@@ -299,9 +333,10 @@ internal sealed partial class GradientMeshColorPicker : Component
         var current = GradientMeshHsv.ToColor(_hue, _sat, _val);
         dc.FillCircle(new Point(thumbCenter.X, thumbCenter.Y + 1f), 7.5f, new Color(0f, 0f, 0f, 0.25f));
         dc.FillCircle(thumbCenter, 6.5f, current);
-        var ring = new PathBuilder();
-        ring.AddCircle(thumbCenter, 6.5f);
-        dc.StrokePath(ring.ToPath(), Color.White, new Stroke(2f));
+        dc.StrokeRoundRect(
+            new RoundRect(new Rect(thumbCenter.X - 6.5f, thumbCenter.Y - 6.5f, 13f, 13f), 6.5f),
+            Color.White,
+            s_thumbStroke);
     }
 
     private void DrawHueBar(DrawingSurfacePaintContext ctx)
@@ -312,28 +347,27 @@ internal sealed partial class GradientMeshColorPicker : Component
 
         float radius = rect.Height * 0.5f;
         var rr = new RoundRect(rect, radius);
-        var spectrum = new LinearGradientBrush(
-            new Point(rect.Left, rect.Center.Y),
-            new Point(rect.Right, rect.Center.Y),
-            [
-                new GradientStop(0f, new Color(1f, 0f, 0f, 1f)),
-                new GradientStop(1f / 6f, new Color(1f, 1f, 0f, 1f)),
-                new GradientStop(2f / 6f, new Color(0f, 1f, 0f, 1f)),
-                new GradientStop(3f / 6f, new Color(0f, 1f, 1f, 1f)),
-                new GradientStop(4f / 6f, new Color(0f, 0f, 1f, 1f)),
-                new GradientStop(5f / 6f, new Color(1f, 0f, 1f, 1f)),
-                new GradientStop(1f, new Color(1f, 0f, 0f, 1f)),
-            ]);
-        dc.FillRoundRect(rr, new Paint(spectrum));
+        if (!_hasSpectrumPaint || rect != _cachedHueRect)
+        {
+            _cachedHueRect = rect;
+            _cachedSpectrumPaint = new Paint(new LinearGradientBrush(
+                new Point(rect.Left, rect.Center.Y),
+                new Point(rect.Right, rect.Center.Y),
+                s_spectrumStops));
+            _hasSpectrumPaint = true;
+        }
+        dc.FillRoundRect(rr, _cachedSpectrumPaint);
 
         float x = rect.Left + (float)Math.Clamp(_hue / 360.0, 0.0, 1.0) * rect.Width;
         x = Math.Clamp(x, rect.Left + radius, Math.Max(rect.Left + radius, rect.Right - radius));
         var center = new Point(x, rect.Center.Y);
         var pure = GradientMeshHsv.ToColor(_hue, 1.0, 1.0);
+        float thumbR = MathF.Max(2f, radius - 1f);
         dc.FillCircle(new Point(center.X, center.Y + 1f), radius, new Color(0f, 0f, 0f, 0.24f));
-        dc.FillCircle(center, MathF.Max(2f, radius - 1f), pure);
-        var ring = new PathBuilder();
-        ring.AddCircle(center, MathF.Max(2f, radius - 1f));
-        dc.StrokePath(ring.ToPath(), Color.White, new Stroke(2f));
+        dc.FillCircle(center, thumbR, pure);
+        dc.StrokeRoundRect(
+            new RoundRect(new Rect(center.X - thumbR, center.Y - thumbR, thumbR * 2f, thumbR * 2f), thumbR),
+            Color.White,
+            s_thumbStroke);
     }
 }

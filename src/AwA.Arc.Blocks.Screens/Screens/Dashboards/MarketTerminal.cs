@@ -62,7 +62,6 @@ public sealed partial class MarketTerminal : Component
     private readonly State<List<MarketWatchItem>> _watchlist = new(CreateDefaultWatchlist);
     private readonly State<string> _selectedSymbol = new("ARCA");
     private readonly State<string> _timeframe = new("1M");
-    private readonly State<int> _hoveredCandle = new(-1);
     private readonly State<string> _orderSide = new("Buy");
     private readonly State<string> _orderType = new("Limit");
     private readonly State<string> _quantityText = new("25");
@@ -71,6 +70,17 @@ public sealed partial class MarketTerminal : Component
     private readonly State<int> _tickVersion = new(0);
     private readonly State<string> _announcement = new("");
     private readonly Ref<Element> _chartRef = new();
+    private readonly Ref<Element> _ohlcLabelRef = new();
+    private readonly Ref<Element> _ohlcValuesRef = new();
+
+    private Action<DrawingSurfacePaintContext>? _chartPaintDelegate;
+    private List<MarketCandle> _lastCandles = new();
+    private int _hoveredCandleIdx = -1;
+    private int _chartPaintVersion;
+
+    internal int BuildCount { get; private set; }
+    internal int ChartPaintCount { get; private set; }
+    internal int HoveredCandleIndex => _hoveredCandleIdx;
 
     public string Title { get; set; } = "Market terminal";
     public string? Class { get; set; }
@@ -78,12 +88,14 @@ public sealed partial class MarketTerminal : Component
 
     protected override Node Build()
     {
+        BuildCount++;
         var watchlist = _watchlist.Value;
         var active = watchlist.FirstOrDefault(w => string.Equals(w.Symbol, _selectedSymbol.Value, StringComparison.Ordinal))
             ?? watchlist[0];
         string timeframe = _timeframe.Value;
         var candles = BuildCandles(active, timeframe, _tickVersion.Value);
-        int hoveredIdx = _hoveredCandle.Value >= 0 && _hoveredCandle.Value < candles.Count ? _hoveredCandle.Value : candles.Count - 1;
+        _lastCandles = candles;
+        int hoveredIdx = _hoveredCandleIdx >= 0 && _hoveredCandleIdx < candles.Count ? _hoveredCandleIdx : candles.Count - 1;
         var focusCandle = candles[hoveredIdx];
 
         var actions = new Div
@@ -98,7 +110,7 @@ public sealed partial class MarketTerminal : Component
                     ValueChanged = tf =>
                     {
                         _timeframe.Value = tf;
-                        _hoveredCandle.Value = -1;
+                        _hoveredCandleIdx = -1;
                         _announcement.Value = "Switched chart timeframe to " + tf;
                     },
                     Size = ControlSize.Small,
@@ -124,7 +136,7 @@ public sealed partial class MarketTerminal : Component
 
         var mainGrid = new Div
         {
-            Class = "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_310px] gap-5 items-start",
+            Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_310px] gap-5 items-start",
             Children =
             [
                 new Div { Class = "flex flex-col gap-4 min-w-0", Children = [chartPanel, openOrders] },
@@ -231,22 +243,30 @@ public sealed partial class MarketTerminal : Component
 
     private Div BuildCandlestickPanel(MarketWatchItem active, MarketCandle focus, List<MarketCandle> candles, string timeframe)
     {
-        var tokens = ArcThemeManager.Tokens;
         bool up = active.ChangePercent >= 0;
-        int hovered = _hoveredCandle.Value;
         const float chartW = 540f;
         const float chartH = 240f;
 
-        var surface = new PaintSurface((dc, bounds) => DrawCandles(
-            dc, bounds, candles, hovered, tokens.Success, tokens.Danger, tokens.BorderSubtle, tokens.Border, tokens.Accent))
+        _chartPaintVersion++;
+        _chartPaintDelegate ??= PaintCandlestickSurface;
+        var surface = new DrawingSurface(_chartPaintDelegate)
         {
             Ref = _chartRef,
             Width = chartW,
             Height = chartH,
+            PaintVersion = _chartPaintVersion,
+            ClipToBounds = true,
             Style = "width: 100%; height: 240px;",
-            Class = "block cursor-crosshair",
-            OnPointerMove = e => UpdateCandleHover(e, candles.Count),
-            OnPointerLeave = _ => _hoveredCandle.Value = -1,
+            Class = "block select-none",
+        };
+        surface.Attributes["data-slot"] = "arc-market-terminal-chart";
+
+        var chartWrap = new Div
+        {
+            Class = "overflow-hidden rounded-control border border-border-subtle bg-surface p-2 cursor-crosshair select-none",
+            OnPointerMove = e => UpdateCandleHoverImperative(e),
+            OnPointerLeave = _ => SetHoveredCandleImperative(-1),
+            Children = [surface],
         };
 
         return new Div
@@ -294,20 +314,13 @@ public sealed partial class MarketTerminal : Component
                             Class = "flex items-center gap-3 rounded-control border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-secondary tabular-nums flex-wrap",
                             Children =
                             [
-                                new Span { Class = "font-semibold text-foreground", Children = [new UIText(focus.Label)] },
-                                new UIText("O " + focus.Open.ToString("0.00", CultureInfo.InvariantCulture)),
-                                new UIText("H " + focus.High.ToString("0.00", CultureInfo.InvariantCulture)),
-                                new UIText("L " + focus.Low.ToString("0.00", CultureInfo.InvariantCulture)),
-                                new UIText("C " + focus.Close.ToString("0.00", CultureInfo.InvariantCulture)),
+                                new Span { Class = "font-semibold text-foreground", Children = [new UIText(focus.Label) { Ref = _ohlcLabelRef }] },
+                                new UIText(FormatOhlc(focus)) { Ref = _ohlcValuesRef },
                             ],
                         },
                     ],
                 },
-                new Div
-                {
-                    Class = "overflow-hidden rounded-control border border-border-subtle bg-surface p-2",
-                    Children = [surface],
-                },
+                chartWrap,
             ],
         };
     }
@@ -496,7 +509,7 @@ public sealed partial class MarketTerminal : Component
     {
         _selectedSymbol.Value = item.Symbol;
         _limitPriceText.Value = item.Price.ToString("0.00", CultureInfo.InvariantCulture);
-        _hoveredCandle.Value = -1;
+        _hoveredCandleIdx = -1;
         _announcement.Value = "Selected " + item.Symbol + " at " + BlockParts.FormatCurrency(item.Price, decimals: 2);
     }
 
@@ -536,11 +549,12 @@ public sealed partial class MarketTerminal : Component
         _announcement.Value = "Cancelled order";
     }
 
-    private void UpdateCandleHover(PointerEvent e, int count)
+    private void UpdateCandleHoverImperative(PointerEvent e)
     {
+        int count = _lastCandles.Count;
         if (count <= 0 || _chartRef.Current is not { } el)
         {
-            _hoveredCandle.Value = -1;
+            SetHoveredCandleImperative(-1);
             return;
         }
         var rect = el.BoundingRect;
@@ -550,11 +564,39 @@ public sealed partial class MarketTerminal : Component
         float localX = e.Position.X - rect.Left - pad;
         if (localX < 0 || localX > plotW)
         {
-            _hoveredCandle.Value = -1;
+            SetHoveredCandleImperative(-1);
             return;
         }
-        _hoveredCandle.Value = Math.Clamp((int)(localX / (plotW / count)), 0, count - 1);
+        SetHoveredCandleImperative(Math.Clamp((int)(localX / (plotW / count)), 0, count - 1));
     }
+
+    internal void SetHoveredCandleImperative(int next)
+    {
+        if (next == _hoveredCandleIdx) return;
+        _hoveredCandleIdx = next;
+        _chartPaintVersion++;
+        (_chartRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+        if (_lastCandles.Count > 0)
+        {
+            int idx = next >= 0 && next < _lastCandles.Count ? next : _lastCandles.Count - 1;
+            var focus = _lastCandles[idx];
+            _chartRef.Current?.SetAttributeOverride("data-hovered-candle", idx.ToString(CultureInfo.InvariantCulture));
+            _chartRef.Current?.SetAttributeOverride("data-ohlc", focus.Label + " " + FormatOhlc(focus));
+        }
+    }
+
+    private void PaintCandlestickSurface(DrawingSurfacePaintContext ctx)
+    {
+        ChartPaintCount++;
+        var tokens = ArcThemeManager.PeekTokens();
+        DrawCandles(ctx.DrawingContext, ctx.ContentBox, _lastCandles, _hoveredCandleIdx,
+            tokens.Success, tokens.Danger, tokens.BorderSubtle, tokens.Border, tokens.Accent);
+    }
+
+    private static string FormatOhlc(MarketCandle focus) =>
+        string.Format(CultureInfo.InvariantCulture, "O {0:0.00}   H {1:0.00}   L {2:0.00}   C {3:0.00}",
+            focus.Open, focus.High, focus.Low, focus.Close);
 
     private static void DrawCandles(
         DrawingContext dc,

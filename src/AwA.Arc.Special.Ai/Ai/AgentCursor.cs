@@ -1,388 +1,1142 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Lifecycle phase of an <see cref="AgentCursor"/> editing session.</summary>
-public enum AgentCursorPhase
-{
-    Idle,
-    Editing,
-    Review,
-    Accepted,
-    Undone,
-}
-
-/// <summary>Structural role of a document block in <see cref="AgentCursor"/>.</summary>
-public enum AgentCursorBlockKind
-{
-    Title,
-    Heading,
-    Paragraph,
-}
-
-/// <summary>Kind of edit applied by the agent in <see cref="AgentCursor"/>.</summary>
-public enum AgentCursorEditKind
-{
-    Rewrite,
-    Insert,
-    Fix,
-}
-
-/// <summary>One block of text inside an <see cref="AgentCursor"/> document.</summary>
-public sealed record AgentCursorBlock(
-    string Id,
-    AgentCursorBlockKind Kind,
-    string Text);
-
-/// <summary>A proposed edit applied to a block inside <see cref="AgentCursor"/>.</summary>
-public sealed record AgentCursorEdit(
-    string BlockId,
-    AgentCursorEditKind Kind,
-    string NewText,
-    string? Note = null);
-
 /// <summary>
-/// Collaborative document card with a live AI agent cursor that rewrites, fixes, and inserts paragraphs
-/// alongside a teammate presence indicator, inline diff highlights, and Accept / Undo / Replay review controls.
+/// A live collaborative document where an AI agent edits like a teammate (1:1 fidelity rebuild of official
+/// <c>TKCode.Arc.AgentCursor</c>) built on retained <see cref="DrawingSurface"/> layers driven by a single
+/// <see cref="UIClock"/> loop with 0 per-frame DOM rebuilds and 0 idle timers:
+/// <list type="bullet">
+///   <item>Header with overlapping agent &amp; collaborator avatars, crossfading status icon + shimmering label,
+///     and interactive Pause / Take over / Ask / Stop / Run again / Retry controls.</item>
+///   <item>Retained document surface (<see cref="AgentCursorDocumentEngine"/>) with title, meta, headings and paragraphs,
+///     bounce-free 0.24 s height springs, rounded per-line drag-selection sweep &amp; change tints, quadratic-bezier wavy
+///     typo flag, 110 ms / 160 ms text fades, 140 ms per-chunk glyph fade-in (zero text re-layout), blinking agent caret,
+///     and direct click-to-take-over live keyboard editing.</item>
+///   <item>Card-spanning multiplayer cursor overlay (<see cref="AgentCursorOverlayEngine"/>) with quadratic Bezier arc
+///     flights, velocity-preserving spring follow, teammate idle drift, presence scale/fade out of the header avatar,
+///     luminance-adaptive pill tags, and automatic right-edge left-flip.</item>
+///   <item>Floating bottom review bar rising 8 px over 200 ms with Undo &amp; Accept changes, compact &lt; 480 px mode,
+///     Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.</item>
+/// </list>
 /// </summary>
 public sealed partial class AgentCursor : Component
 {
-    private static readonly TimeSpan StepInterval = TimeSpan.FromMilliseconds(900);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly AgentCursorAgent s_noAgent = new(string.Empty);
+    private static readonly AgentCursorCollaborator s_noCollaborator = new(string.Empty);
 
-    private static readonly AgentCursorBlock[] s_defaultBlocks =
-    [
-        new("title", AgentCursorBlockKind.Title, "Q3 launch readiness brief"),
-        new("h1", AgentCursorBlockKind.Heading, "Rollout & safeguards"),
-        new("p1", AgentCursorBlockKind.Paragraph, "We will ship the new billing portal to all workspaces on Friday afternoon after smoke tests finish."),
-        new("p2", AgentCursorBlockKind.Paragraph, "Support has a draft macro ready for invoice questions and the status page will stay green unless errors exceed 5%."),
-    ];
+    // Element refs (imperative updates -> 0 per-frame DOM rebuilds)
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _headerSurfaceRef = new();
+    private readonly Ref<Element> _pauseBtnRef = new();
+    private readonly Ref<Element> _pauseLabelSurfaceRef = new();
+    private readonly Ref<Element> _takeOverBtnRef = new();
+    private readonly Ref<Element> _takeOverLabelSurfaceRef = new();
+    private readonly Ref<Element> _actionBtnRef = new();
+    private readonly Ref<Element> _actionLabelSurfaceRef = new();
+    private readonly Ref<Element> _docSurfaceRef = new();
+    private readonly Ref<Element> _overlaySurfaceRef = new();
+    private readonly Ref<Element> _reviewBarRef = new();
+    private readonly Ref<Element> _reviewTextSurfaceRef = new();
+    private readonly Ref<Element> _undoBtnRef = new();
+    private readonly Ref<Element> _undoLabelSurfaceRef = new();
+    private readonly Ref<Element> _acceptBtnRef = new();
+    private readonly Ref<Element> _acceptLabelSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    private static readonly AgentCursorEdit[] s_defaultEdits =
-    [
-        new("p1", AgentCursorEditKind.Rewrite, "We will roll out the new billing portal in three cohorts (5% → 25% → 100%) starting Tuesday morning after automated canary checks pass.", "Safer staged rollout"),
-        new("p2", AgentCursorEditKind.Fix, "Support has verified invoice macros ready, and automated rollback triggers if 5xx error rates exceed 0.5% for 3 minutes.", "Tighter SLO threshold"),
-    ];
+    // Retained DrawingSurface engines
+    private readonly AgentCursorHeaderEngine _header = new();
+    private readonly AgentCursorDocumentEngine _doc = new();
+    private readonly AgentCursorOverlayEngine _overlay = new();
+    private readonly AgentCursorLabelEngine _pauseLabel = new(12f, FontWeight.Medium);
+    private readonly AgentCursorLabelEngine _takeOverLabel = new(12f, FontWeight.Medium);
+    private readonly AgentCursorLabelEngine _actionLabel = new(12f, FontWeight.Medium);
+    private readonly AgentCursorLabelEngine _reviewLabel = new(13f, FontWeight.Medium);
+    private readonly AgentCursorLabelEngine _undoLabel = new(12f, FontWeight.Medium);
+    private readonly AgentCursorLabelEngine _acceptLabel = new(12f, FontWeight.Medium);
 
-    private readonly State<AgentCursorPhase> _phase = new(AgentCursorPhase.Idle);
-    private readonly State<int> _appliedCount = new(0);
-    private readonly State<bool> _initialized = new(false);
+    // Cached delegates (zero per-build allocations)
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHeader;
+    private readonly Action<DrawingSurfacePaintContext> _paintHeader;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureDoc;
+    private readonly Action<DrawingSurfacePaintContext> _paintDoc;
+    private readonly Action<DrawingSurfacePaintContext> _paintOverlay;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePauseLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintPauseLabel;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureTakeOverLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintTakeOverLabel;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureActionLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintActionLabel;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureReviewLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintReviewLabel;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureUndoLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintUndoLabel;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureAcceptLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintAcceptLabel;
 
-    private IDisposable? _timer;
+    // Public property backing fields
+    private IReadOnlyList<AgentCursorBlock>? _blocksProp;
+    private IReadOnlyList<AgentCursorEdit>? _editsProp;
+    private Func<CancellationToken, Task<IReadOnlyList<AgentCursorEdit>>>? _runProp;
+    private AgentCursorSimulation? _simulation;
+    private bool _simulationExplicit;
+    private AgentCursorSimulation? _defaultSimulation;
+    private string? _metaProp;
+    private bool _metaExplicit;
+    private AgentCursorAgent? _agentProp;
+    private string? _agentNameProp;
+    private bool _agentNameExplicit;
+    private AgentCursorCollaborator? _collaboratorProp;
+    private string? _collaboratorNameProp;
+    private bool _collaboratorNameExplicit;
+    private bool _isCollaboratorVisible = true;
+    private bool _autoPlay = true;
+    private bool? _loopProp;
+    private double _speed = 1.0;
+    private bool? _isSimulatedProp;
+    private AgentCursorLabels _labels = AgentCursorLabels.Default;
+    private bool _showPlaybackControls = true;
+    private ArcMotionLevel? _motionLevelOverride;
+    private double? _containerWidthOverride;
 
-    public IReadOnlyList<AgentCursorBlock>? Blocks { get; set; }
-    public IReadOnlyList<AgentCursorEdit>? Edits { get; set; }
-    public string Meta { get; set; } = "Owner: Maya Lin · Target Oct 18";
-    public string AgentName { get; set; } = "Arc Writer";
-    public string CollaboratorName { get; set; } = "Maya";
-    public bool IsCollaboratorVisible { get; set; } = true;
-    public bool AutoPlay { get; set; } = true;
+    // Runtime state
+    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private AgentCursorPalette _palette = new(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private AgentCursorPhase _phase = AgentCursorPhase.Idle;
+    private int _pendingChanges;
+    private int _shownChanges;
+    private bool _isCompact;
+    private float _stageWidth = AgentCursorTokens.CardMaxWidth;
+    private bool _isPointerOver;
+    private bool _isFocusWithin;
+    private bool _isPaused;
+    private bool _isTakenOver;
+    private bool _actionIsPrimary;
+    private bool _initialized;
+    private bool _readyFired;
+    private bool _themeSubscribed;
+    private bool _unmounting;
+
+    private string _statusText = string.Empty;
+    private SvgDocument _statusGlyph = ArcIcons.Sparkles;
+    private bool _statusShimmers;
+    private string _lastAnnouncement = string.Empty;
+    private readonly List<string> _announcements = new(16);
+
+    private int _buildCount;
+
+    public AgentCursor()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+
+        _measureHeader = ctx => _header.Measure(ctx.AvailableWidth);
+        _paintHeader = ctx => _header.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette, EffectiveMotionLevel);
+
+        _measureDoc = ctx => _doc.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintDoc = ctx => _doc.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, AgentColor, _palette, EffectiveMotionLevel);
+
+        _paintOverlay = ctx => _overlay.Paint(ctx.DrawingContext, ctx.TextEngine, _palette);
+
+        _measurePauseLabel = ctx => _pauseLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintPauseLabel = ctx => _pauseLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette.Foreground);
+
+        _measureTakeOverLabel = ctx => _takeOverLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintTakeOverLabel = ctx => _takeOverLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _isTakenOver ? _tokens.AccentForeground : _palette.Foreground);
+
+        _measureActionLabel = ctx => _actionLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintActionLabel = ctx => _actionLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _actionIsPrimary ? _tokens.AccentForeground : _palette.Foreground);
+
+        _measureReviewLabel = ctx => _reviewLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintReviewLabel = ctx => _reviewLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette.Foreground);
+
+        _measureUndoLabel = ctx => _undoLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintUndoLabel = ctx => _undoLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette.TextSecondary);
+
+        _measureAcceptLabel = ctx => _acceptLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintAcceptLabel = ctx => _acceptLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _tokens.AccentForeground);
+
+        _overlay.AgentFlight.Moved += OnAgentMoved;
+    }
+
+    // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
+
+    /// <summary>Document blocks (Title, Heading, Paragraph with stable ids); null uses the active <see cref="Simulation"/> or shows empty.</summary>
+    public IReadOnlyList<AgentCursorBlock>? Blocks
+    {
+        get => _blocksProp;
+        set
+        {
+            _blocksProp = value;
+            if (IsMounted && _initialized)
+            {
+                OnDocumentInputChanged();
+                ApplyIdentityAndColors();
+                RefreshChrome();
+                RefreshStatus();
+            }
+        }
+    }
+
+    /// <summary>Edits to play in order (Rewrite, Insert, Fix); ignored when <see cref="Run"/> is set.</summary>
+    public IReadOnlyList<AgentCursorEdit>? Edits
+    {
+        get => _editsProp;
+        set
+        {
+            _editsProp = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshChrome();
+                RefreshStatus();
+            }
+        }
+    }
+
+    /// <summary>Async delegate fetching edits from a live agent; token cancels on Stop; failures show Retry.</summary>
+    public Func<CancellationToken, Task<IReadOnlyList<AgentCursorEdit>>>? Run
+    {
+        get => _runProp;
+        set => _runProp = value;
+    }
+
+    /// <summary>
+    /// Built-in simulation played when no <see cref="Blocks"/>, <see cref="Edits"/> or <see cref="Run"/> are supplied.
+    /// Defaults to <see cref="AgentCursorSimulation.CreateDefault"/>; set explicitly to <c>null</c> for an empty document.
+    /// </summary>
+    public AgentCursorSimulation? Simulation
+    {
+        get => _simulationExplicit ? _simulation : (_defaultSimulation ??= AgentCursorSimulation.CreateDefault());
+        set
+        {
+            bool changed = !_simulationExplicit || !ReferenceEquals(_simulation, value);
+            _simulationExplicit = true;
+            _simulation = value;
+            if (changed && IsMounted && _initialized)
+            {
+                OnSimulationChanged();
+            }
+        }
+    }
+
+    /// <summary>Muted line under the title (owner / target date). Null uses the simulation's meta line.</summary>
+    public string? Meta
+    {
+        get => _metaExplicit ? _metaProp : EffectiveMeta;
+        set
+        {
+            _metaExplicit = true;
+            if (string.Equals(_metaProp, value, StringComparison.Ordinal)) return;
+            _metaProp = value;
+            if (IsMounted && _initialized)
+            {
+                OnDocumentInputChanged();
+            }
+        }
+    }
+
+    /// <summary>Agent identity (name, 24×24 SVG mark, cursor/tint color). Null uses the simulation's agent.</summary>
+    public AgentCursorAgent? Agent
+    {
+        get => _agentProp;
+        set
+        {
+            if (Equals(_agentProp, value)) return;
+            _agentProp = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshStatus();
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Display name of the agent (backward-compatible string property; overrides <see cref="Agent"/> name if explicitly set).</summary>
+    public string AgentName
+    {
+        get => ResolveAgentName();
+        set
+        {
+            _agentNameExplicit = true;
+            if (string.Equals(_agentNameProp, value, StringComparison.Ordinal)) return;
+            _agentNameProp = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshStatus();
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Human collaborator shown as a second cursor with initials and first name.</summary>
+    public AgentCursorCollaborator? Collaborator
+    {
+        get => _collaboratorProp;
+        set
+        {
+            if (Equals(_collaboratorProp, value)) return;
+            _collaboratorProp = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshStatus();
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Display name of the collaborator (backward-compatible string property).</summary>
+    public string CollaboratorName
+    {
+        get => _collaboratorNameExplicit ? (_collaboratorNameProp ?? string.Empty) : EffectiveCollaborator.Name;
+        set
+        {
+            _collaboratorNameExplicit = true;
+            if (string.Equals(_collaboratorNameProp, value, StringComparison.Ordinal)) return;
+            _collaboratorNameProp = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshStatus();
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Whether the collaborator cursor and avatar are shown.</summary>
+    public bool IsCollaboratorVisible
+    {
+        get => _isCollaboratorVisible;
+        set
+        {
+            if (_isCollaboratorVisible == value) return;
+            _isCollaboratorVisible = value;
+            if (IsMounted && _initialized)
+            {
+                ApplyIdentityAndColors();
+                RefreshStatus();
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Starts the run automatically on mount; when false, the header offers an Ask button.</summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            if (_autoPlay == value) return;
+            _autoPlay = value;
+            if (IsMounted && _initialized)
+            {
+                RefreshChrome();
+                StartAutoPlay();
+            }
+        }
+    }
+
+    /// <summary>Replays the run after the teammate accepts in Full motion. Null loops only while a Simulation plays.</summary>
+    public bool? Loop
+    {
+        get => _loopProp;
+        set => _loopProp = value;
+    }
+
+    /// <summary>Playback speed multiplier for cursor travel, streaming and pauses (must be &gt; 0).</summary>
+    public double Speed
+    {
+        get => _speed;
+        set => _speed = double.IsFinite(value) && value > 0.0 ? value : 1.0;
+    }
+
+    /// <summary>Appends "Simulated, nothing was saved" to announcements. Null follows PlayingSimulation.</summary>
+    public bool? IsSimulated
+    {
+        get => _isSimulatedProp;
+        set => _isSimulatedProp = value;
+    }
+
+    /// <summary>Localized labels and format functions for every visible string and announcement.</summary>
+    public AgentCursorLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            _labels = value ?? AgentCursorLabels.Default;
+            if (IsMounted && _initialized)
+            {
+                RefreshStatus(animate: false);
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Shows interactive Pause/Resume and Take over buttons in the header alongside Stop/Replay.</summary>
+    public bool ShowPlaybackControls
+    {
+        get => _showPlaybackControls;
+        set
+        {
+            if (_showPlaybackControls == value) return;
+            _showPlaybackControls = value;
+            if (IsMounted && _initialized)
+            {
+                RefreshChrome();
+            }
+        }
+    }
+
+    /// <summary>Per-instance motion level override (<see cref="ArcMotionLevel.Full"/>/<see cref="ArcMotionLevel.Reduced"/>/<see cref="ArcMotionLevel.Off"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted && _initialized)
+            {
+                SyncAllSurfaces();
+                UpdateFrameClock();
+            }
+        }
+    }
+
+    /// <summary>Optional container width override for responsive testing.</summary>
+    public double? ContainerWidthOverride
+    {
+        get => _containerWidthOverride;
+        set
+        {
+            _containerWidthOverride = value;
+            if (value.HasValue && value.Value > 0.0)
+            {
+                UpdateStageWidth((float)value.Value);
+            }
+        }
+    }
+
+    /// <summary>Raised when <see cref="Phase"/> changes (backward-compatible callback).</summary>
     public Action<AgentCursorPhase>? OnPhaseChanged { get; set; }
+
+    /// <summary>Raised with both old and new phases when <see cref="Phase"/> changes (1:1 TKCode.Arc PhaseChanged).</summary>
+    public Action<AgentCursorPhaseChange>? OnPhaseTransition { get; set; }
+
+    /// <summary>Raised with the edited document blocks when changes are accepted.</summary>
     public Action<IReadOnlyList<AgentCursorBlock>>? OnAccepted { get; set; }
+
+    /// <summary>Raised when changes are undone (backward-compatible callback).</summary>
     public Action? OnUndone { get; set; }
+
+    /// <summary>Raised with the restored document blocks when changes are undone (1:1 TKCode.Arc Undone).</summary>
+    public Action<IReadOnlyList<AgentCursorBlock>>? OnUndoneDocument { get; set; }
+
+    /// <summary>Raised when the user edits document text directly in Take-over mode.</summary>
+    public Action<IReadOnlyList<AgentCursorBlock>>? OnDocumentEdited { get; set; }
+
+    /// <summary>Raised once after mount with the mounted component instance.</summary>
+    public Action<AgentCursor>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ------------------------------------------------------------------ Read-only state & diagnostics
+
+    public AgentCursorPhase Phase => _phase;
+    public int PendingChanges => _pendingChanges;
+    public bool IsPaused => _isPaused;
+    public bool IsTakenOver => _isTakenOver;
+    public bool IsCompact => _isCompact;
+    public bool IsPlaying => _script is not null;
+    public bool IsReviewBarShown => _barShown;
+    public string StatusText => _statusText;
+    public bool StatusShimmers => _statusShimmers;
+
+    /// <summary>Active simulation when no app-provided Blocks, Edits or Run exist.</summary>
+    public AgentCursorSimulation? PlayingSimulation =>
+        _blocksProp is null && _editsProp is null && _runProp is null ? Simulation : null;
+
+    public bool EffectiveSimulated => _isSimulatedProp ?? PlayingSimulation is not null;
+
+    public bool EffectiveLoop => (_loopProp ?? PlayingSimulation is not null) && EffectiveMotionLevel == ArcMotionLevel.Full;
+
+    public bool TeammateShown => _isCollaboratorVisible && !string.IsNullOrWhiteSpace(EffectiveCollaborator.Name);
+
+    public ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    /// <summary>Current document snapshot on screen.</summary>
+    public IReadOnlyList<AgentCursorBlock> CurrentDocument() => _doc.CurrentDocument();
+
+    // Internal test/inspection properties
+    internal int BuildCount => _buildCount;
+    internal bool HasActiveTimer => _frameTimer is not null;
+    internal IReadOnlyList<AgentCursorLiveBlock> LiveBlocks => _doc.Blocks;
+    internal AgentCursorFlight AgentFlight => _overlay.AgentFlight;
+    internal AgentCursorFlight TeammateFlight => _overlay.TeammateFlight;
+    internal AgentCursorDocumentEngine DocumentEngine => _doc;
+    internal AgentCursorOverlayEngine OverlayEngine => _overlay;
+    internal AgentCursorHeaderEngine HeaderEngine => _header;
+    internal IReadOnlyList<string> Announcements => _announcements;
+    internal string ReviewText => _reviewLabel.Text;
+    internal string ActionText => _actionLabel.Text;
+    internal bool IsActionVisible => ComputeActionLabel() is not null;
+
+    internal AgentCursorAgent EffectiveAgent
+    {
+        get
+        {
+            var baseAgent = _agentProp ?? PlayingSimulation?.Agent ?? s_noAgent;
+            if (_agentNameExplicit)
+            {
+                return baseAgent with { Name = _agentNameProp ?? string.Empty };
+            }
+            return baseAgent;
+        }
+    }
+
+    internal AgentCursorCollaborator EffectiveCollaborator
+    {
+        get
+        {
+            if (_collaboratorProp is not null) return _collaboratorProp;
+            if (_collaboratorNameExplicit) return new AgentCursorCollaborator(_collaboratorNameProp ?? string.Empty);
+            return PlayingSimulation?.Collaborator ?? s_noCollaborator;
+        }
+    }
+
+    internal IReadOnlyList<AgentCursorBlock> EffectiveBlocks =>
+        _blocksProp is not null ? _blocksProp : PlayingSimulation?.Blocks ?? [];
+
+    internal IReadOnlyList<AgentCursorEdit> EffectiveEdits =>
+        _editsProp is not null ? _editsProp : _blocksProp is null ? PlayingSimulation?.Edits ?? [] : [];
+
+    internal string? EffectiveMeta =>
+        _metaExplicit ? _metaProp : PlayingSimulation?.Meta;
+
+    internal Color AgentColor => EffectiveAgent.MarkColor ?? _palette.Accent;
+    internal Color TeammateColor => EffectiveCollaborator.Color ?? _palette.Series2;
+
+    private string ResolveAgentName()
+    {
+        string name = EffectiveAgent.Name;
+        return string.IsNullOrWhiteSpace(name) ? _labels.Agent : name;
+    }
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    protected override void OnMount()
+    {
+        _unmounting = false;
+        if (!_themeSubscribed)
+        {
+            _themeSubscribed = true;
+            ArcThemeManager.Changed += _onThemeChanged;
+        }
+        RefreshThemeTokens();
+        EnsureInitialized();
+        if (_containerWidthOverride.HasValue && _containerWidthOverride.Value > 0.0)
+        {
+            UpdateStageWidth((float)_containerWidthOverride.Value);
+        }
+        ApplyIdentityAndColors();
+        RefreshChrome();
+        RefreshStatus(animate: false);
+        SyncRootAttributes();
+        SyncReviewBarStyles();
+
+        if (!_readyFired)
+        {
+            _readyFired = true;
+            OnReady?.Invoke(this);
+        }
+
+        StartAutoPlay();
+        UpdateFrameClock();
+    }
+
     protected override void OnUnmount()
     {
-        StopTimer();
-    }
-
-    private void StopTimer()
-    {
-        _timer?.Dispose();
-        _timer = null;
-    }
-
-    private void StartSimulation(int totalEdits)
-    {
-        StopTimer();
-        _appliedCount.Value = 0;
-        SetPhase(AgentCursorPhase.Editing);
-
-        if (totalEdits <= 0)
+        _unmounting = true;
+        if (_themeSubscribed)
         {
-            SetPhase(AgentCursorPhase.Review);
-            return;
+            _themeSubscribed = false;
+            ArcThemeManager.Changed -= _onThemeChanged;
         }
-
-        void ScheduleStep()
-        {
-            if (!IsMounted || Root?.Clock is not { } clock) return;
-            _timer = clock.Schedule(StepInterval, () =>
-            {
-                _timer = null;
-                if (!IsMounted) return;
-                int next = _appliedCount.Peek() + 1;
-                _appliedCount.Value = next;
-                if (next >= totalEdits)
-                {
-                    SetPhase(AgentCursorPhase.Review);
-                }
-                else
-                {
-                    ScheduleStep();
-                }
-            });
-        }
-
-        ScheduleStep();
+        EndScript();
+        StopFrameClock();
     }
 
-    private void SetPhase(AgentCursorPhase next)
+    private void EnsureInitialized()
     {
-        if (_phase.Peek() == next) return;
-        _phase.Value = next;
-        OnPhaseChanged?.Invoke(next);
+        if (_initialized) return;
+        _initialized = true;
+        RefreshThemeTokens();
+        LoadDocument(EffectiveBlocks);
+        ApplyIdentityAndColors();
+        RefreshStatus(animate: false);
     }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (_unmounting) return;
+        RefreshThemeTokens();
+        ApplyIdentityAndColors();
+        RefreshChrome();
+        RefreshStatus(animate: false);
+        SyncAllSurfaces();
+        UpdateFrameClock();
+    }
+
+    private void RefreshThemeTokens()
+    {
+        _tokens = ArcThemeManager.PeekTokens();
+        _palette = new AgentCursorPalette(_tokens);
+    }
+
+    // ------------------------------------------------------------------ Build (single structural pass -> 0 per-frame rebuilds!)
 
     protected override Node Build()
     {
-        var blocks = Blocks is { Count: > 0 } b ? b : s_defaultBlocks;
-        var edits = Edits is { Count: > 0 } e ? e : s_defaultEdits;
-        var phase = _phase.Value;
-        int applied = _appliedCount.Value;
+        _buildCount++;
+        EnsureInitialized();
+        RefreshThemeTokens();
+        ApplyIdentityAndColors();
+        RefreshStatus(animate: false);
 
-        UseEffect(() =>
+        // 1. Header DrawingSurface (avatars + crossfading shimmering status line)
+        var headerSurface = new DrawingSurface(_paintHeader)
         {
-            if (!_initialized.Peek())
-            {
-                _initialized.Value = true;
-                if (AutoPlay) StartSimulation(edits.Count);
-            }
-            return null;
-        });
+            Ref = _headerSurfaceRef,
+            Measure = _measureHeader,
+            ClipToBounds = false,
+            Class = "block flex-1 min-w-0 h-[28px] select-none",
+        };
+        headerSurface.Attributes["data-slot"] = "arc-agent-cursor-header";
 
-        // Map active edits by block ID
-        var editMap = new Dictionary<string, AgentCursorEdit>(StringComparer.Ordinal);
-        int limit = phase == AgentCursorPhase.Undone ? 0 : Math.Min(applied, edits.Count);
-        string? activeBlockId = null;
-        for (int i = 0; i < limit; i++)
-        {
-            editMap[edits[i].BlockId] = edits[i];
-            if (phase == AgentCursorPhase.Editing && i == limit - 1)
-            {
-                activeBlockId = edits[i].BlockId;
-            }
-        }
-        if (phase == AgentCursorPhase.Editing && limit < edits.Count)
-        {
-            activeBlockId = edits[limit].BlockId;
-        }
+        // Header interactive controls (pre-mounted once, toggled imperatively)
+        var pauseBtn = CreatePillButton(
+            _pauseBtnRef,
+            _pauseLabelSurfaceRef,
+            _measurePauseLabel,
+            _paintPauseLabel,
+            "arc-agent-cursor-pause",
+            _ => TogglePause(),
+            "border border-border bg-surface text-foreground hover:bg-surface-muted");
 
-        // Top presence & status header
-        var presenceItems = new NodeList
-        {
-            new Span
+        var takeOverBtn = CreatePillButton(
+            _takeOverBtnRef,
+            _takeOverLabelSurfaceRef,
+            _measureTakeOverLabel,
+            _paintTakeOverLabel,
+            "arc-agent-cursor-takeover",
+            _ =>
             {
-                Class = "inline-flex items-center gap-1.5 rounded-pill border border-accent/30 bg-accent-subtle px-2.5 py-0.5 text-[11px] font-medium text-accent",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, ArcSpecialAiParts.Cn("size-3", phase == AgentCursorPhase.Editing ? "arc-ai-pulse" : null)),
-                    new UIText(AgentName),
-                ],
+                if (_isTakenOver) HandBack();
+                else TakeOver();
+            },
+            "border border-border bg-surface text-foreground hover:bg-surface-muted");
+
+        var actionBtn = CreatePillButton(
+            _actionBtnRef,
+            _actionLabelSurfaceRef,
+            _measureActionLabel,
+            _paintActionLabel,
+            "arc-agent-cursor-action",
+            _ => OnActionClick(),
+            "border border-border bg-surface text-foreground hover:bg-surface-muted");
+
+        var headerControls = new Div
+        {
+            Class = "flex items-center gap-1.5 shrink-0",
+            Children = [pauseBtn, takeOverBtn, actionBtn],
+        };
+
+        var headerBar = new Div
+        {
+            Class = "flex items-center gap-2.5 border-b border-border-subtle pl-4 pr-3 py-3",
+            Children = [headerSurface, headerControls],
+        };
+
+        // 2. Document DrawingSurface (all blocks, selection sweep, change tints, wavy flag, chunk fades, live caret)
+        var docSurface = new DrawingSurface(_paintDoc)
+        {
+            Ref = _docSurfaceRef,
+            Measure = _measureDoc,
+            ClipToBounds = false,
+            Role = Role.Group,
+            AriaLabel = _labels.Document,
+            TabIndex = 0,
+            Class = "block w-full select-none outline-none cursor-text",
+            OnPointerDown = OnDocumentPointerDown,
+            OnKeyDown = OnDocumentKeyDown,
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width > 0f && !_containerWidthOverride.HasValue)
+                {
+                    UpdateStageWidth(box.Width);
+                }
             },
         };
-        if (IsCollaboratorVisible && !string.IsNullOrEmpty(CollaboratorName))
-        {
-            presenceItems.Add(new Span
-            {
-                Class = "inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-secondary",
-                Children =
-                [
-                    new Span { Class = "size-1.5 rounded-pill bg-success" },
-                    new UIText(CollaboratorName),
-                ],
-            });
-        }
+        docSurface.Attributes["data-slot"] = "arc-agent-cursor-document";
 
-        var header = new Div
+        // 3. Floating bottom review bar (rises 8px + fades over 200ms imperatively)
+        var reviewLabelSurface = new DrawingSurface(_paintReviewLabel)
         {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3",
-            Children =
-            [
-                new Div { Class = "flex items-center gap-2", Children = presenceItems },
-                new Span(PhaseBadge(phase, limit, edits.Count))
-                {
-                    Class = ArcSpecialAiParts.Cn(
-                        "rounded-pill px-2 py-0.5 text-[11px] font-medium",
-                        phase == AgentCursorPhase.Accepted
-                            ? "bg-success-subtle text-success"
-                            : phase == AgentCursorPhase.Editing
-                                ? "bg-accent-subtle text-accent"
-                                : "bg-surface-muted text-muted"),
-                },
-            ],
+            Ref = _reviewTextSurfaceRef,
+            Measure = _measureReviewLabel,
+            ClipToBounds = false,
+            Class = "block shrink min-w-0 mr-1.5 select-none",
+        };
+        reviewLabelSurface.Attributes["data-slot"] = "arc-agent-cursor-review-text";
+
+        var undoBtn = CreatePillButton(
+            _undoBtnRef,
+            _undoLabelSurfaceRef,
+            _measureUndoLabel,
+            _paintUndoLabel,
+            "arc-agent-cursor-undo",
+            _ => Undo(),
+            "border-0 bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground");
+
+        var acceptBtn = CreatePillButton(
+            _acceptBtnRef,
+            _acceptLabelSurfaceRef,
+            _measureAcceptLabel,
+            _paintAcceptLabel,
+            "arc-agent-cursor-accept",
+            _ => Accept(),
+            "border-0 bg-accent text-accent-foreground hover:bg-accent-strong");
+
+        var reviewPill = new Div
+        {
+            Ref = _reviewBarRef,
+            Role = Role.Toolbar,
+            AriaLabel = _labels.Review,
+            Class = "pointer-events-auto inline-flex h-[44px] max-w-full items-center gap-1.5 rounded-pill border border-border bg-surface-raised pl-3.5 pr-1.5 shadow-floating",
+            Style = "opacity:0;transform:translateY(8px);pointer-events:none;display:none;",
+            Children = [reviewLabelSurface, undoBtn, acceptBtn],
+        };
+        reviewPill.Attributes["data-slot"] = "arc-agent-cursor-review-bar";
+
+        var reviewWrap = new Div
+        {
+            Class = "pointer-events-none absolute inset-x-4 bottom-4 z-10 flex justify-center",
+            Children = [reviewPill],
         };
 
-        // Document body blocks
-        var docNodes = new NodeList(blocks.Count + 1);
-        for (int i = 0; i < blocks.Count; i++)
+        // 4. Card-spanning multiplayer cursor overlay (agent + collaborator cursors)
+        var overlaySurface = new DrawingSurface(_paintOverlay)
         {
-            var blk = blocks[i];
-            bool hasEdit = editMap.TryGetValue(blk.Id, out var edit);
-            bool isCursorHere = string.Equals(activeBlockId, blk.Id, StringComparison.Ordinal);
-
-            if (blk.Kind == AgentCursorBlockKind.Title)
-            {
-                docNodes.Add(new UIText(blk.Text) { Class = "text-base font-semibold tracking-tight text-foreground" });
-                if (!string.IsNullOrEmpty(Meta))
-                {
-                    docNodes.Add(new UIText(Meta) { Class = "text-xs text-muted -mt-1.5" });
-                }
-                continue;
-            }
-
-            if (blk.Kind == AgentCursorBlockKind.Heading)
-            {
-                docNodes.Add(new UIText(blk.Text) { Class = "pt-1 text-xs font-semibold uppercase tracking-wider text-secondary" });
-                continue;
-            }
-
-            var paraChildren = new NodeList();
-            if (isCursorHere && phase == AgentCursorPhase.Editing)
-            {
-                paraChildren.Add(new Span
-                {
-                    Class = "inline-flex items-center gap-1 rounded-pill bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-foreground mb-1",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-2.5"),
-                        new UIText(AgentName + " is editing..."),
-                    ],
-                });
-            }
-
-            if (hasEdit && edit is not null)
-            {
-                if (phase == AgentCursorPhase.Accepted)
-                {
-                    paraChildren.Add(new UIText(edit.NewText) { Class = "text-sm leading-relaxed text-foreground" });
-                }
-                else
-                {
-                    paraChildren.Add(new UIText(blk.Text) { Class = "text-xs leading-relaxed text-muted line-through decoration-danger/60" });
-                    paraChildren.Add(new Div
-                    {
-                        Class = "mt-1 rounded-control border border-accent/25 bg-accent-subtle/50 px-2.5 py-1.5 text-sm leading-relaxed text-foreground",
-                        Children =
-                        [
-                            new UIText(edit.NewText),
-                            !string.IsNullOrEmpty(edit.Note)
-                                ? new Span(edit.Note) { Class = "mt-1 inline-block rounded-pill bg-surface px-1.5 py-0.5 text-[10px] font-medium text-accent" }
-                                : new Span(),
-                        ],
-                    });
-                }
-            }
-            else
-            {
-                paraChildren.Add(new UIText(blk.Text) { Class = "text-sm leading-relaxed text-secondary" });
-            }
-
-            var blockEl = new Div
-            {
-                Key = blk.Id,
-                Class = ArcSpecialAiParts.Cn(
-                    "flex flex-col rounded-control p-2 -mx-2 transition-colors",
-                    isCursorHere ? "bg-accent-subtle/30 ring-1 ring-accent/30" : null),
-                Children = paraChildren,
-            };
-            blockEl.Attributes["data-slot"] = "arc-agent-cursor-block";
-            docNodes.Add(blockEl);
-        }
-
-        // Action bar
-        var actions = new NodeList();
-        if (phase == AgentCursorPhase.Review)
-        {
-            var acceptBtn = new UIButton
-            {
-                Class = "inline-flex h-8 items-center gap-1.5 rounded-control border-0 bg-accent px-3 text-xs font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
-                OnClick = _ =>
-                {
-                    SetPhase(AgentCursorPhase.Accepted);
-                    var resolved = new List<AgentCursorBlock>(blocks.Count);
-                    for (int i = 0; i < blocks.Count; i++)
-                    {
-                        var blk = blocks[i];
-                        resolved.Add(editMap.TryGetValue(blk.Id, out var ed) ? blk with { Text = ed.NewText } : blk);
-                    }
-                    OnAccepted?.Invoke(resolved);
-                },
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3.5"), new UIText("Accept changes")],
-            };
-            acceptBtn.Attributes["type"] = "button";
-            acceptBtn.Attributes["data-slot"] = "arc-agent-cursor-accept";
-
-            var undoBtn = new UIButton
-            {
-                Class = "inline-flex h-8 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
-                OnClick = _ =>
-                {
-                    SetPhase(AgentCursorPhase.Undone);
-                    OnUndone?.Invoke();
-                },
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5"), new UIText("Undo")],
-            };
-            undoBtn.Attributes["type"] = "button";
-            undoBtn.Attributes["data-slot"] = "arc-agent-cursor-undo";
-
-            actions.Add(acceptBtn);
-            actions.Add(undoBtn);
-        }
-        else
-        {
-            var replayBtn = new UIButton
-            {
-                Class = "inline-flex h-8 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer",
-                Disabled = phase == AgentCursorPhase.Editing,
-                OnClick = _ => StartSimulation(edits.Count),
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Play, "size-3.5"), new UIText(phase == AgentCursorPhase.Idle ? "Run edits" : "Replay edits")],
-            };
-            replayBtn.Attributes["type"] = "button";
-            replayBtn.Attributes["data-slot"] = "arc-agent-cursor-replay";
-            actions.Add(replayBtn);
-        }
-
-        var footer = new Div
-        {
-            Class = "flex items-center justify-between gap-2 border-t border-border-subtle pt-3",
-            Children =
-            [
-                new UIText(FormattableString.Invariant($"{limit} of {edits.Count} edits staged")) { Class = "text-xs text-muted tabular-nums" },
-                new Div { Class = "flex items-center gap-2", Children = actions },
-            ],
+            Ref = _overlaySurfaceRef,
+            ClipToBounds = false,
+            Class = "pointer-events-none absolute inset-0 z-20 block",
         };
+        overlaySurface.Attributes["aria-hidden"] = "true";
+        overlaySurface.Attributes["data-slot"] = "arc-agent-cursor-overlay";
+
+        // 5. Polite live region announcer
+        var announcer = new Span
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            AriaLabel = _lastAnnouncement,
+        };
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+        announcer.Attributes["data-slot"] = "arc-agent-cursor-announcer";
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Role = Role.Region,
+            AriaLabel = _labels.Document,
+            OnPointerEnter = _ => _isPointerOver = true,
+            OnPointerLeave = _ => _isPointerOver = false,
+            OnFocusIn = _ => _isFocusWithin = true,
+            OnFocusOut = _ => _isFocusWithin = false,
+            Children = [headerBar, docSurface, reviewWrap, overlaySurface, announcer],
+        };
+        ApplyInitialRootAttributes(root);
 
         return ArcSpecialAiParts.Style(
-            new Div
-            {
-                Children =
-                [
-                    header,
-                    new Div { Class = "flex flex-col gap-2.5", Children = docNodes },
-                    footer,
-                ],
-            },
+            root,
             "arc-agent-cursor",
-            "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground",
+            "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[26px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }
 
-    private static string PhaseBadge(AgentCursorPhase phase, int done, int total) => phase switch
+    private static UIButton CreatePillButton(
+        Ref<Element> buttonRef,
+        Ref<Element> labelRef,
+        Func<DrawingSurfaceMeasureContext, Size> measure,
+        Action<DrawingSurfacePaintContext> paint,
+        string slot,
+        Action<PointerEvent> onClick,
+        string variantClasses)
     {
-        AgentCursorPhase.Editing => FormattableString.Invariant($"Editing {done}/{total}"),
-        AgentCursorPhase.Review => FormattableString.Invariant($"{total} pending review"),
-        AgentCursorPhase.Accepted => "Accepted",
-        AgentCursorPhase.Undone => "Reverted",
-        _ => "Ready",
+        var labelSurface = new DrawingSurface(paint)
+        {
+            Ref = labelRef,
+            Measure = measure,
+            ClipToBounds = false,
+            Class = "pointer-events-none block select-none",
+        };
+
+        var btn = new UIButton
+        {
+            Ref = buttonRef,
+            Class = ArcSpecialAiParts.Cn(
+                "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center rounded-pill px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                variantClasses),
+            OnClick = onClick,
+            Children = [labelSurface],
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["data-slot"] = slot;
+        return btn;
+    }
+
+    // ------------------------------------------------------------------ Chrome, status & imperative sync
+
+    private void ApplyIdentityAndColors()
+    {
+        var agent = EffectiveAgent;
+        var teammate = EffectiveCollaborator;
+        Color agentColor = AgentColor;
+        Color teammateColor = TeammateColor;
+
+        _header.SetIdentity(
+            agent.Mark ?? ArcIcons.Sparkles,
+            agentColor,
+            teammateColor,
+            AgentCursorText.Initials(teammate.Name),
+            TeammateShown);
+
+        _overlay.AgentFlight.Pointer.Color = agentColor;
+        _overlay.AgentFlight.Pointer.Label = ResolveAgentName();
+
+        _overlay.TeammateFlight.Pointer.Color = teammateColor;
+        _overlay.TeammateFlight.Pointer.Label = AgentCursorText.FirstName(teammate.Name);
+        _overlay.TeammateFlight.Pointer.Initials = AgentCursorText.Initials(teammate.Name);
+        if (!TeammateShown)
+        {
+            _overlay.TeammateFlight.SetShown(false, EffectiveMotionLevel);
+        }
+
+        RefreshReviewText();
+        InvalidateHeaderPaint();
+        InvalidateDocPaint();
+        InvalidateOverlayPaint();
+    }
+
+    private string? ComputeActionLabel() => _phase switch
+    {
+        AgentCursorPhase.Idle => _autoPlay ? null : _labels.Ask(ResolveAgentName()),
+        AgentCursorPhase.Thinking or AgentCursorPhase.Editing => _labels.Stop,
+        AgentCursorPhase.Review => null,
+        AgentCursorPhase.Error => _labels.Retry,
+        _ => _labels.RunAgain,
     };
+
+    private void RefreshChrome()
+    {
+        bool busy = _phase is AgentCursorPhase.Thinking or AgentCursorPhase.Editing;
+        string? actionText = ComputeActionLabel();
+        _actionIsPrimary = _phase == AgentCursorPhase.Idle;
+
+        if (_actionBtnRef.Current is { } actionEl)
+        {
+            if (actionText is null)
+            {
+                actionEl.SetStyleOverride("display", "none");
+            }
+            else
+            {
+                actionEl.SetStyleOverride("display", "inline-flex");
+                actionEl.SetAttributeOverride("aria-label", actionText);
+                if (_actionIsPrimary)
+                {
+                    actionEl.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(_tokens.Accent));
+                    actionEl.SetStyleOverride("border-color", "transparent");
+                }
+                else
+                {
+                    actionEl.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(_tokens.Surface));
+                    actionEl.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(_tokens.Border));
+                }
+            }
+        }
+        _actionLabel.Text = actionText ?? string.Empty;
+        InvalidateLabelSurface(_actionLabelSurfaceRef);
+
+        // Pause / Resume button (visible while busy when ShowPlaybackControls is enabled and not compact)
+        bool showPause = _showPlaybackControls && busy && !_isTakenOver && !_isCompact;
+        string pauseText = _isPaused ? _labels.Resume : _labels.Pause;
+        if (_pauseBtnRef.Current is { } pauseEl)
+        {
+            pauseEl.SetStyleOverride("display", showPause ? "inline-flex" : "none");
+            pauseEl.SetAttributeOverride("aria-label", pauseText);
+            pauseEl.SetAttributeOverride("aria-pressed", _isPaused ? "true" : "false");
+        }
+        _pauseLabel.Text = pauseText;
+        InvalidateLabelSurface(_pauseLabelSurfaceRef);
+
+        // Take over / Hand back button (visible when busy or in review or taken over, if ShowPlaybackControls & blocks exist)
+        bool showTakeOver = _showPlaybackControls && _doc.Blocks.Count > 0 && !_isCompact
+            && (busy || _phase == AgentCursorPhase.Review || _isTakenOver);
+        string takeOverText = _isTakenOver ? _labels.Resume : _labels.TakeOver;
+        if (_takeOverBtnRef.Current is { } toEl)
+        {
+            toEl.SetStyleOverride("display", showTakeOver ? "inline-flex" : "none");
+            toEl.SetAttributeOverride("aria-label", takeOverText);
+            toEl.SetAttributeOverride("aria-pressed", _isTakenOver ? "true" : "false");
+            if (_isTakenOver)
+            {
+                toEl.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(_tokens.Accent));
+                toEl.SetStyleOverride("border-color", "transparent");
+            }
+            else
+            {
+                toEl.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(_tokens.Surface));
+                toEl.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(_tokens.Border));
+            }
+        }
+        _takeOverLabel.Text = takeOverText;
+        InvalidateLabelSurface(_takeOverLabelSurfaceRef);
+
+        // Review bar buttons
+        _undoLabel.Text = _labels.Undo;
+        _acceptLabel.Text = _labels.Accept;
+        if (_undoBtnRef.Current is { } undoEl) undoEl.SetAttributeOverride("aria-label", _labels.Undo);
+        if (_acceptBtnRef.Current is { } acceptEl) acceptEl.SetAttributeOverride("aria-label", _labels.Accept);
+        InvalidateLabelSurface(_undoLabelSurfaceRef);
+        InvalidateLabelSurface(_acceptLabelSurfaceRef);
+
+        if (_docSurfaceRef.Current is { } docEl)
+        {
+            docEl.SetAttributeOverride("aria-label", _labels.Document);
+            docEl.SetAttributeOverride("aria-busy", busy && !_isPaused && !_isTakenOver ? "true" : "false");
+        }
+        if (_reviewBarRef.Current is { } rbEl)
+        {
+            rbEl.SetAttributeOverride("aria-label", _labels.Review);
+        }
+
+        RefreshReviewText();
+        SyncRootAttributes();
+    }
+
+    private void RefreshReviewText()
+    {
+        int count = Math.Max(_pendingChanges, _shownChanges);
+        string text = _isCompact
+            ? _labels.Changes(count)
+            : _labels.Changes(count) + " " + _labels.By(ResolveAgentName());
+        if (!string.Equals(_reviewLabel.Text, text, StringComparison.Ordinal))
+        {
+            _reviewLabel.Text = text;
+            InvalidateLabelSurface(_reviewTextSurfaceRef);
+        }
+    }
+
+    private void RefreshStatus(bool animate = true)
+    {
+        string text;
+        SvgDocument glyph;
+        Color? tone;
+        bool working;
+
+        if (_isTakenOver)
+        {
+            text = _labels.TakenOver;
+            glyph = ArcIcons.PenLine;
+            tone = null;
+            working = false;
+        }
+        else if (_isPaused && _phase is AgentCursorPhase.Thinking or AgentCursorPhase.Editing)
+        {
+            text = _labels.Paused;
+            glyph = ArcIcons.Pause;
+            tone = _palette.TextMuted;
+            working = false;
+        }
+        else
+        {
+            string agentName = ResolveAgentName();
+            (text, glyph, tone, working) = _phase switch
+            {
+                AgentCursorPhase.Idle => (_labels.Idle(agentName), EffectiveAgent.Mark ?? ArcIcons.Sparkles, (Color?)null, false),
+                AgentCursorPhase.Thinking => (_labels.Reading(agentName), ArcIcons.ScanText, null, true),
+                AgentCursorPhase.Editing => (_editStatus ?? _labels.Rewriting, ArcIcons.PenLine, null, true),
+                AgentCursorPhase.Review => (_labels.Ready(_pendingChanges), ArcIcons.ListChecks, null, false),
+                AgentCursorPhase.Accepted => (_acceptedBy is { } who ? _labels.AcceptedBy(who) : _labels.Accepted, ArcIcons.Check, _palette.Success, false),
+                AgentCursorPhase.Undone => (_labels.Reverted, ArcIcons.Undo2, _palette.TextMuted, false),
+                AgentCursorPhase.Stopped => (_labels.Stopped, ArcIcons.Square, _palette.TextMuted, false),
+                AgentCursorPhase.Empty => (_labels.Empty, ArcIcons.CircleCheck, _palette.TextMuted, false),
+                _ => (_labels.Error, ArcIcons.CircleAlert, _palette.Danger, false),
+            };
+        }
+
+        _statusText = text;
+        _statusGlyph = glyph;
+        _statusShimmers = working;
+        _header.SetStatus(text, glyph, tone, working, EffectiveMotionLevel, animate);
+        InvalidateHeaderPaint();
+    }
+
+    private void SetPhase(AgentCursorPhase next)
+    {
+        var old = _phase;
+        if (old == next)
+        {
+            RefreshStatus();
+            return;
+        }
+        _phase = next;
+        RefreshChrome();
+        RefreshStatus();
+        if (!string.IsNullOrEmpty(_statusText))
+        {
+            Announce(_statusText);
+        }
+        OnPhaseChanged?.Invoke(next);
+        OnPhaseTransition?.Invoke(new AgentCursorPhaseChange(old, next));
+    }
+
+    private void Announce(string text)
+    {
+        string msg = EffectiveSimulated ? text + ". " + _labels.Simulated : text;
+        _lastAnnouncement = msg;
+        _announcements.Add(msg);
+        if (_announcements.Count > 64)
+        {
+            _announcements.RemoveAt(0);
+        }
+        _announcerRef.Current?.SetAttributeOverride("aria-label", msg);
+    }
+
+    private void UpdateStageWidth(float width)
+    {
+        if (width <= 0f) return;
+        _stageWidth = width;
+        _overlay.SetStageWidth(width);
+
+        bool compact = width < AgentCursorTokens.CompactWidth;
+        if (compact != _isCompact)
+        {
+            _isCompact = compact;
+            _doc.SetCompact(compact);
+            RefreshChrome();
+            InvalidateDocLayoutAndPaint();
+        }
+
+        _overlay.AgentFlight.Reanchor();
+        if (_overlay.TeammateFlight.IsShown)
+        {
+            _overlay.TeammateFlight.Reanchor();
+        }
+        else if (_script is not null || _phase != AgentCursorPhase.Idle)
+        {
+            ShowTeammate();
+        }
+        InvalidateOverlayPaint();
+    }
+
+    private void ApplyInitialRootAttributes(Div root)
+    {
+        root.Attributes["data-phase"] = PhaseAttribute(_phase);
+        root.Attributes["data-compact"] = _isCompact ? "true" : "false";
+        root.Attributes["data-busy"] = _phase is AgentCursorPhase.Thinking or AgentCursorPhase.Editing ? "true" : "false";
+        root.Attributes["data-review"] = _barShown ? "true" : "false";
+        root.Attributes["data-paused"] = _isPaused ? "true" : "false";
+        root.Attributes["data-taken-over"] = _isTakenOver ? "true" : "false";
+        root.Attributes["data-simulated"] = EffectiveSimulated ? "true" : "false";
+    }
+
+    private void SyncRootAttributes()
+    {
+        if (_rootRef.Current is not { } root) return;
+        root.SetAttributeOverride("data-phase", PhaseAttribute(_phase));
+        root.SetAttributeOverride("data-compact", _isCompact ? "true" : "false");
+        root.SetAttributeOverride("data-busy", _phase is AgentCursorPhase.Thinking or AgentCursorPhase.Editing ? "true" : "false");
+        root.SetAttributeOverride("data-review", _barShown ? "true" : "false");
+        root.SetAttributeOverride("data-paused", _isPaused ? "true" : "false");
+        root.SetAttributeOverride("data-taken-over", _isTakenOver ? "true" : "false");
+        root.SetAttributeOverride("data-simulated", EffectiveSimulated ? "true" : "false");
+    }
+
+    private static string PhaseAttribute(AgentCursorPhase phase) => phase switch
+    {
+        AgentCursorPhase.Idle => "idle",
+        AgentCursorPhase.Thinking => "thinking",
+        AgentCursorPhase.Editing => "editing",
+        AgentCursorPhase.Review => "review",
+        AgentCursorPhase.Accepted => "accepted",
+        AgentCursorPhase.Undone => "reverted",
+        AgentCursorPhase.Stopped => "stopped",
+        AgentCursorPhase.Empty => "empty",
+        AgentCursorPhase.Error => "error",
+        _ => "idle",
+    };
+
+    private void InvalidateHeaderPaint()
+        => (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void InvalidateDocPaint()
+        => (_docSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void InvalidateDocLayoutAndPaint()
+    {
+        if (_docSurfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidateLayout();
+            el.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateOverlayPaint()
+        => (_overlaySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private static void InvalidateLabelSurface(Ref<Element> surfaceRef)
+    {
+        if (surfaceRef.Current is DrawingSurfaceElement el)
+        {
+            el.InvalidateLayout();
+            el.InvalidatePaint();
+        }
+    }
+
+    private void SyncAllSurfaces()
+    {
+        InvalidateHeaderPaint();
+        InvalidateDocLayoutAndPaint();
+        InvalidateOverlayPaint();
+        InvalidateLabelSurface(_pauseLabelSurfaceRef);
+        InvalidateLabelSurface(_takeOverLabelSurfaceRef);
+        InvalidateLabelSurface(_actionLabelSurfaceRef);
+        InvalidateLabelSurface(_reviewTextSurfaceRef);
+        InvalidateLabelSurface(_undoLabelSurfaceRef);
+        InvalidateLabelSurface(_acceptLabelSurfaceRef);
+        SyncReviewBarStyles();
+    }
 }

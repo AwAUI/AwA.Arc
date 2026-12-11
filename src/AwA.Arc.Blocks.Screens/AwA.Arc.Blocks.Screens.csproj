@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/arc-blocks-screens.css" ClassName="ArcBlocksScreensTailwind" />
+    <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
   </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

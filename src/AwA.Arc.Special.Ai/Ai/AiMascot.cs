@@ -3,87 +3,468 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
-using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>What the assistant behind an <see cref="AiMascot"/> is doing.</summary>
-public enum AiMascotStatus
-{
-    Idle,
-    Listening,
-    Thinking,
-    Writing,
-    Done,
-    Error,
-}
-
-/// <summary>Where an <see cref="AiMascot"/>'s body color comes from.</summary>
-public enum AiMascotTone
-{
-    Accent,
-    Ink,
-    Soft,
-}
-
-/// <summary>When an <see cref="AiMascot"/>'s eyes follow the pointer.</summary>
-public enum AiMascotPointerFollow
-{
-    Hover,
-    Page,
-    Never,
-}
-
 /// <summary>
-/// Animated Arc AI pebble mascot with pill eyes, subtle form shade, contact shadow, and expressive companion dot.
-/// Leave <see cref="Status"/> unset to tour through every state on a loop.
+/// A small assistant character that shows what an AI is doing (1:1 port of official <c>TKCode.Arc.AiMascot</c>):
+/// a soft pebble with pill eyes, a quiet analytical crescent form shade, contact shadow, and expressive companion dot.
+/// Idle breathes, floats, blinks and glances around. Listening leans in with wider eyes while the dot pulses like a
+/// voice level. Thinking tilts the head and looks up as the dot orbits behind and in front. Writing looks down and
+/// reads along a seamless line the dot writes, then the pen lifts and returns. Done squints happily as the dot turns
+/// into a 4-point sparkle. Error shakes once and shows worried brows.
+/// <para>
+/// Set <see cref="Status"/> from your assistant's phases; leave it <see langword="null"/> to play through every state
+/// on a loop. The mascot is a fixed square of <see cref="Size"/> px (from 8 px up; below 56 px a compact framing takes
+/// over). Powered by a retained <see cref="DrawingSurface"/> and a single <see cref="UIClock"/> loop with zero
+/// per-frame DOM rebuilds and zero per-frame heap allocations.
+/// </para>
 /// </summary>
 public sealed partial class AiMascot : Component
 {
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(33);
-    private static readonly AiMascotStatus[] s_tour =
-    [
-        AiMascotStatus.Idle,
-        AiMascotStatus.Listening,
-        AiMascotStatus.Thinking,
-        AiMascotStatus.Writing,
-        AiMascotStatus.Done,
-        AiMascotStatus.Error,
-    ];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _tick = new(0);
-    private readonly State<int> _tourIndex = new(0);
-    private readonly State<float> _gazeX = new(0f);
-    private readonly State<float> _gazeY = new(0f);
-    private readonly Ref<Element> _stageRef = new();
+    private readonly AiMascotEngine _engine = new();
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+    private readonly List<string> _announcements = new();
+
+    private readonly Action<DrawingSurfacePaintContext> _drawSurface;
+    private readonly Action<PointerEvent> _onPointerMove;
+    private readonly Action<PointerEvent> _onPointerLeave;
+    private readonly Action<PointerEvent> _onClick;
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<PointerEvent> _onPagePointerDown;
+
+    private AiMascotStatus _displayedStatus = AiMascotSamples.Tour[0].Status;
+    private AiMascotStatus? _lastControlledStatus;
+    private bool _hasLastControlledStatus;
+    private string _accessibleLabel = string.Empty;
+    private int _tourIndex;
+    private double _tourElapsed;
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
     private bool _hasClock;
-    private double _elapsed;
-    private double _phaseTime;
+    private bool _themeSubscribed;
+    private UIRoot? _pagePointerRoot;
+    private bool _initialized;
 
+    // Track visual prop changes across Build() calls so we invalidate paint without recreating elements.
+    private (AiMascotTone Tone, Color? Body, Color? Eye, Color? Dot, bool Companion, bool Ground, float Size, ArcMotionLevel Motion, bool Paused) _lastVisualProps;
+
+    /// <summary>Creates a mascot that plays its tour until <see cref="Status"/> is set.</summary>
+    public AiMascot()
+    {
+        _drawSurface = PaintSurface;
+        _onPointerMove = HandlePointerMove;
+        _onPointerLeave = HandlePointerLeave;
+        _onClick = HandleClick;
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _onPagePointerDown = HandlePagePointerDown;
+        UpdateAccessibleLabel(syncDom: false);
+    }
+
+    // ------------------------------------------------------------------ Public API
+
+    /// <summary>What the assistant is doing. Leave it <see langword="null"/> to play through every state on a loop.</summary>
     public AiMascotStatus? Status { get; set; }
+
+    /// <summary>Width and height in px, from 24 (inline) to 160 (empty state). Below 56 the compact drawing takes over.</summary>
     public float Size { get; set; } = 96f;
+
+    /// <summary>Where the body color comes from: the accent, the foreground ink or a muted surface with a border.</summary>
     public AiMascotTone Tone { get; set; } = AiMascotTone.Accent;
+
+    /// <summary>Any color for the body. Overrides <see cref="Tone"/>; the eyes become a dark OKLab mix unless <see cref="EyeColor"/> is set.</summary>
     public Color? BodyColor { get; set; }
+
+    /// <summary>Any color for the eyes, the squint and the brows.</summary>
     public Color? EyeColor { get; set; }
+
+    /// <summary>Any color for the companion dot and the sparkle; follows body color (foreground for Soft) by default.</summary>
     public Color? DotColor { get; set; }
+
+    /// <summary>When the eyes follow the pointer: over the mascot, anywhere in the window or never. Touch is ignored.</summary>
     public AiMascotPointerFollow FollowPointer { get; set; } = AiMascotPointerFollow.Hover;
+
+    /// <summary>Shows the companion dot that floats, pulses, orbits, writes and becomes the done sparkle.</summary>
     public bool ShowCompanion { get; set; } = true;
+
+    /// <summary>Shows the soft contact shadow and the writing line under the mascot (drawn only at 56 px and up).</summary>
     public bool ShowGround { get; set; } = true;
+
+    /// <summary>Freezes the mascot on the current frame and resumes without a jump.</summary>
     public bool IsPaused { get; set; }
-    public string AssistantName { get; set; } = "Arc";
+
+    /// <summary>The assistant's name in the accessible label ("Assistant, thinking"); <see cref="AiMascotLabels.DefaultName"/> when null.</summary>
+    public string? AssistantName { get; set; }
+
+    /// <summary>Overrides the whole accessible label.</summary>
     public string? Label { get; set; }
+
+    /// <summary>Every word the mascot says. Uses <see cref="AiMascotLabels.Default"/> when null.</summary>
+    public AiMascotLabels? Labels { get; set; }
+
+    /// <summary>Announces status changes in a polite live region when enabled.</summary>
+    public bool Announce { get; set; }
+
+    /// <summary>Optional duration override for the critically damped status-blend spring (default 420 ms).</summary>
+    public TimeSpan? BlendDuration { get; set; }
+
+    /// <summary>Optional per-instance motion level override (e.g. for Reduced or Off motion previews).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Invoked when the component mounts so callers can inspect or drive it programmatically.</summary>
+    public Action<AiMascot>? OnReady { get; set; }
+
+    /// <summary>Callback invoked when the self-playing tour moves to the next state.</summary>
     public Action<AiMascotStatus>? OnStatusChanged { get; set; }
+
+    /// <summary>Raised when the self-playing tour (<see cref="Status"/> null) moves to the next state.</summary>
+    public event EventHandler<AiMascotStatusChangedEventArgs>? StatusChanged;
+
+    /// <summary>Additional Tailwind classes merged onto the root container.</summary>
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>The state shown now: <see cref="Status"/>, or the self-playing tour's state while it is null.</summary>
+    public AiMascotStatus DisplayedStatus => _displayedStatus;
+
+    /// <summary>The accessible label in use, for example "Assistant, thinking".</summary>
+    public string AccessibleLabel => _accessibleLabel;
+
+    /// <summary>Whether the drawing currently uses the compact frame (<see cref="Size"/> &lt; 56 px).</summary>
+    public bool IsCompact => AiMascotEngine.FrameFor(EffectiveSize).Compact;
+
+    /// <summary>Polite live-region announcements emitted while <see cref="Announce"/> is enabled.</summary>
+    public IReadOnlyList<string> AnnouncementHistory => _announcements;
+
+    // ------------------------------------------------------------------ Internal inspection (tests)
+
+    internal int BuildCount { get; private set; }
+
+    internal bool IsLooping => _timer is not null;
+
+    internal int FramesRequested => _engine.FramesRequested;
+
+    internal double Now => _engine.Now;
+
+    internal double LiveMix => _engine.LiveMix;
+
+    internal Point Gaze => _engine.Gaze;
+
+    internal AiMascotPose CurrentPose => _engine.ComputeCurrentPose(EffectiveSize, IsFullMotion, FollowPointer);
+
+    internal (Color Body, Color Eye, Color Dot) ResolvedColors
+        => _engine.GetResolvedColors(ArcThemeManager.PeekTokens(), Tone, BodyColor, EyeColor, DotColor);
+
+    internal double WeightOf(AiMascotStatus status) => _engine.WeightOf(status);
+
+    // ------------------------------------------------------------------ Public programmatic helpers
+
+    /// <summary>Restarts the self-playing tour from its first state.</summary>
+    public void RestartTour()
+    {
+        _tourIndex = 0;
+        _tourElapsed = 0;
+        if (Status is null)
+        {
+            ShowStatusInternal(AiMascotSamples.Tour[0].Status, raiseEvent: false);
+        }
+    }
+
+    /// <summary>Moves the self-playing tour on by <paramref name="seconds"/>.</summary>
+    public void AdvanceTour(double seconds)
+    {
+        if (Status is not null || seconds <= 0.0)
+        {
+            return;
+        }
+        _tourElapsed += seconds;
+        var tour = AiMascotSamples.Tour;
+        while (_tourElapsed >= tour[_tourIndex].Seconds)
+        {
+            _tourElapsed -= tour[_tourIndex].Seconds;
+            _tourIndex = (_tourIndex + 1) % tour.Length;
+            ShowStatusInternal(tour[_tourIndex].Status, raiseEvent: true);
+        }
+    }
+
+    /// <summary>Triggers a subtle playful squash/hop + blink tap reaction (Full motion only).</summary>
+    public void TriggerTap()
+    {
+        _engine.TriggerTap(IsFullMotion);
+        InvalidateSurface();
+    }
+
+    /// <summary>Points the eyes at <paramref name="localPoint"/> in mascot-local coordinates; null clears tracking.</summary>
+    public void SetPointer(Point? localPoint)
+    {
+        if (FollowPointer == AiMascotPointerFollow.Never)
+        {
+            _engine.SetPointer(null);
+            return;
+        }
+        _engine.SetPointer(localPoint);
+    }
+
+    /// <summary>
+    /// Forwards a viewport/client-coordinate pointer position (e.g. for <see cref="AiMascotPointerFollow.Page"/> mode).
+    /// Touch pointers are ignored.
+    /// </summary>
+    public void TrackClientPointer(Point clientPoint, PointerType pointerType = PointerType.Mouse)
+    {
+        if (FollowPointer == AiMascotPointerFollow.Never || pointerType == PointerType.Touch)
+        {
+            return;
+        }
+        var el = _surfaceRef.Current ?? _rootRef.Current;
+        if (el is null)
+        {
+            return;
+        }
+        var rect = el.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f)
+        {
+            rect = el.GetBoundingClientRect();
+        }
+        if (!rect.IsFinite || rect.Width <= 0f)
+        {
+            return;
+        }
+        _engine.SetPointer(new Point(clientPoint.X - rect.Left, clientPoint.Y - rect.Top));
+    }
+
+    /// <summary>Deterministically advances the mascot by <paramref name="dt"/> seconds (frame loop &amp; tests).</summary>
+    internal bool Step(double dt)
+    {
+        dt = Math.Clamp(dt, 0.0, 0.1);
+        var motion = EffectiveMotionLevel;
+        if (motion == ArcMotionLevel.Off)
+        {
+            _engine.SnapForStillPose();
+            return false;
+        }
+
+        if (Status is null)
+        {
+            AdvanceTour(dt);
+        }
+
+        bool full = motion == ArcMotionLevel.Full;
+        bool needsRepaint = _engine.Step(dt, EffectiveSize, full, FollowPointer, EffectiveBlendDuration);
+        if (needsRepaint)
+        {
+            InvalidateSurface();
+        }
+        return needsRepaint;
+    }
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    private float EffectiveSize => float.IsNaN(Size) || float.IsInfinity(Size) || Size < 8f ? 8f : Size;
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    private bool IsFullMotion => EffectiveMotionLevel == ArcMotionLevel.Full;
+
+    private TimeSpan EffectiveBlendDuration
+    {
+        get
+        {
+            var d = BlendDuration ?? AiMascotTokens.DefaultBlendDuration;
+            return d <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(10) : d;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        SyncPagePointerHook();
+        SyncLoop();
+        OnReady?.Invoke(this);
+    }
 
     protected override void OnUnmount()
     {
         StopLoop();
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        DetachPagePointerHook();
+        _engine.SetPointer(null);
+    }
+
+    protected override Node Build()
+    {
+        BuildCount++;
+
+        float px = EffectiveSize;
+        var motion = EffectiveMotionLevel;
+        bool full = motion == ArcMotionLevel.Full;
+
+        // Sync controlled vs tour status.
+        if (!_initialized)
+        {
+            _initialized = true;
+            _hasLastControlledStatus = true;
+            _lastControlledStatus = Status;
+            if (Status is { } initial)
+            {
+                _displayedStatus = initial;
+                _engine.ShowStatus(initial, fullMotion: false, EffectiveBlendDuration);
+            }
+            else
+            {
+                _tourIndex = 0;
+                _tourElapsed = 0;
+                _displayedStatus = AiMascotSamples.Tour[0].Status;
+                _engine.ShowStatus(_displayedStatus, fullMotion: false, EffectiveBlendDuration);
+            }
+            UpdateAccessibleLabel(syncDom: false);
+        }
+        else if (!_hasLastControlledStatus || _lastControlledStatus != Status)
+        {
+            _hasLastControlledStatus = true;
+            _lastControlledStatus = Status;
+            if (Status is { } controlled)
+            {
+                ShowStatusInternal(controlled, raiseEvent: false, syncDom: false);
+            }
+            else
+            {
+                _tourIndex = 0;
+                _tourElapsed = 0;
+                ShowStatusInternal(AiMascotSamples.Tour[0].Status, raiseEvent: false, syncDom: false);
+            }
+        }
+
+        if (!full)
+        {
+            _engine.SnapForStillPose();
+        }
+
+        if (FollowPointer == AiMascotPointerFollow.Never)
+        {
+            _engine.SetPointer(null);
+        }
+
+        UpdateAccessibleLabel(syncDom: false);
+
+        var visualProps = (Tone, BodyColor, EyeColor, DotColor, ShowCompanion, ShowGround, px, motion, IsPaused);
+        if (visualProps != _lastVisualProps)
+        {
+            _lastVisualProps = visualProps;
+            _engine.InvalidatePalette();
+            if (IsMounted)
+            {
+                InvalidateSurface();
+            }
+        }
+
+        if (IsMounted)
+        {
+            SyncPagePointerHook();
+            SyncLoop();
+        }
+
+        bool compact = AiMascotEngine.FrameFor(px).Compact;
+        string sizeStyle = FormattableString.Invariant(
+            $"width:{px:0.##}px;height:{px:0.##}px;min-width:{px:0.##}px;min-height:{px:0.##}px;max-width:{px:0.##}px;max-height:{px:0.##}px;");
+        string statusKey = StatusKey(_displayedStatus);
+
+        var surface = new DrawingSurface(_drawSurface)
+        {
+            Ref = _surfaceRef,
+            Width = px,
+            Height = px,
+            ClipToBounds = false,
+            Class = "block shrink-0",
+            Style = sizeStyle,
+            OnPointerMove = _onPointerMove,
+            OnPointerLeave = _onPointerLeave,
+            OnClick = _onClick,
+        };
+        surface.Attributes["data-slot"] = "arc-ai-mascot-stage";
+        surface.Attributes["data-status"] = statusKey;
+        surface.AriaLabel = _accessibleLabel;
+
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only pointer-events-none",
+            Style = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;",
+        };
+        announcer.Attributes["data-slot"] = "arc-ai-mascot-announcer";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+        if (_announcements.Count > 0)
+        {
+            announcer.Attributes["aria-label"] = _announcements[_announcements.Count - 1];
+        }
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Role = Role.Image,
+            AriaLabel = _accessibleLabel,
+            Style = sizeStyle,
+            Children = [surface, announcer],
+        };
+        root.Attributes["data-status"] = statusKey;
+        root.Attributes["data-compact"] = compact ? "true" : "false";
+
+        return ArcSpecialAiParts.Style(
+            root,
+            "arc-ai-mascot",
+            "relative inline-flex items-center justify-center shrink-0 select-none",
+            Class,
+            Rest);
+    }
+
+    // ------------------------------------------------------------------ Frame loop & Theme/Pointer hooks
+
+    private bool ShouldRunLoop()
+    {
+        if (!IsMounted || IsPaused || Root?.Clock is null)
+        {
+            return false;
+        }
+        return EffectiveMotionLevel switch
+        {
+            ArcMotionLevel.Full => true,
+            ArcMotionLevel.Reduced => Status is null, // Tour advances in place under Reduced; fixed status holds still.
+            _ => false, // MotionLevel.Off stops the clock cleanly.
+        };
+    }
+
+    private void SyncLoop()
+    {
+        if (!ShouldRunLoop())
+        {
+            StopLoop();
+            return;
+        }
+        if (_timer is not null || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
     }
 
     private void StopLoop()
@@ -93,362 +474,194 @@ public sealed partial class AiMascot : Component
         _hasClock = false;
     }
 
-    private void EnsureLoop()
+    private void StepFrame()
     {
-        if (_timer is not null || !IsMounted || IsPaused || Root?.Clock is not { } clock) return;
-        _lastClock = clock.Now;
-        _hasClock = true;
-
-        void ScheduleNext() => _timer = clock.Schedule(FrameInterval, OnFrame);
-
-        void OnFrame()
+        _timer = null;
+        if (!ShouldRunLoop() || Root?.Clock is not { } clock)
         {
-            _timer = null;
-            if (!IsMounted || IsPaused || Root?.Clock is not { } clk) return;
-            double dt = _hasClock ? (clk.Now - _lastClock).TotalSeconds : 0.033;
-            _lastClock = clk.Now;
-            if (dt <= 0.0001 || dt > 0.2) dt = 0.033;
-
-            _elapsed += dt;
-            if (!Status.HasValue)
-            {
-                _phaseTime += dt;
-                if (_phaseTime >= 2.8)
-                {
-                    _phaseTime = 0;
-                    int next = (_tourIndex.Peek() + 1) % s_tour.Length;
-                    _tourIndex.Value = next;
-                    OnStatusChanged?.Invoke(s_tour[next]);
-                }
-            }
-            _tick.Value = _tick.Peek() + 1;
-            ScheduleNext();
+            _hasClock = false;
+            return;
         }
 
-        ScheduleNext();
+        double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
+        _lastClock = clock.Now;
+        if (dt <= 0.0001 || dt > 0.2)
+        {
+            dt = s_frameInterval.TotalSeconds;
+        }
+
+        Step(dt);
+
+        if (ShouldRunLoop())
+        {
+            _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+        }
     }
 
-    protected override Node Build()
+    private void HandleThemeChanged(ArcThemeState next)
     {
-        var tokens = ArcThemeManager.Tokens;
-        _ = _tick.Value;
-        int tourIdx = _tourIndex.Value;
-        float gx = _gazeX.Value;
-        float gy = _gazeY.Value;
-
-        UseEffect(() =>
+        if (!IsMounted)
         {
-            if (IsPaused) StopLoop();
-            else EnsureLoop();
-            return null;
-        }, IsPaused, Status);
-
-        var activeStatus = Status ?? s_tour[tourIdx % s_tour.Length];
-        float px = Math.Clamp(Size, 24f, 200f);
-        bool compact = px < 56f;
-        double t = ArcThemeManager.MotionLevel == ArcMotionLevel.Off ? 0.0 : _elapsed;
-
-        var (bodyCol, eyeCol, dotCol, strokeCol) = ResolveColors(tokens, Tone, BodyColor, EyeColor, DotColor);
-        if (activeStatus == AiMascotStatus.Error)
-        {
-            dotCol = tokens.Danger;
+            return;
         }
-
-        var canvas = new PaintSurface((dc, rect) =>
+        _engine.InvalidatePalette();
+        if (!IsFullMotion)
         {
-            dc.Save();
-            dc.Translate(rect.X, rect.Y);
-            float scale = MathF.Min(rect.Width, rect.Height) / 100f;
-            float ox = (rect.Width - 100f * scale) * 0.5f;
-            float oy = (rect.Height - 100f * scale) * 0.5f;
-            dc.Translate(ox, oy);
-
-            // Compute status animation kinematics
-            float bobY = activeStatus switch
-            {
-                AiMascotStatus.Idle => (float)(Math.Sin(t * 2.2) * 2.0),
-                AiMascotStatus.Listening => (float)(Math.Sin(t * 3.4) * 1.4 - 1.5),
-                AiMascotStatus.Thinking => (float)(Math.Sin(t * 2.6) * 2.4 - 1.0),
-                AiMascotStatus.Writing => (float)(Math.Sin(t * 5.0) * 0.8 + 1.8),
-                AiMascotStatus.Done => (float)(-Math.Abs(Math.Sin(t * 3.0)) * 2.6),
-                AiMascotStatus.Error => 0f,
-                _ => 0f,
-            };
-            float shakeX = activeStatus == AiMascotStatus.Error
-                ? (float)(Math.Sin(t * 22.0) * 3.2 * Math.Exp(-((t % 2.4) * 2.2)))
-                : 0f;
-
-            // Ground shadow & writing line
-            if (ShowGround)
-            {
-                float shadowScale = Math.Clamp(1f - bobY * 0.025f, 0.78f, 1.12f);
-                float sw = 44f * shadowScale * scale;
-                float sh = 7f * shadowScale * scale;
-                dc.FillEllipse(
-                    new Rect((50f - sw / scale * 0.5f) * scale, 86.5f * scale, sw, sh),
-                    ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.22f : 0.10f));
-
-                if (activeStatus == AiMascotStatus.Writing)
-                {
-                    float progress = (float)((t * 0.55) % 1.0);
-                    float lx0 = 24f * scale;
-                    float lx1 = (24f + 52f * progress) * scale;
-                    dc.DrawLine(
-                        new Point(lx0, 91f * scale),
-                        new Point(lx1, 91f * scale),
-                        ArcSpecialAiParts.WithAlpha(dotCol, 0.65f),
-                        new Stroke(MathF.Max(1.5f, 2.2f * scale), StrokeCap.Round));
-                }
-            }
-
-            // Companion dot position (orbits behind/in front during Thinking)
-            float dotX = 85f;
-            float dotY = 30f + (float)(Math.Sin(t * 2.5) * 3.5);
-            float dotR = compact ? 5.2f : 4.4f;
-            bool dotBehind = false;
-
-            if (activeStatus == AiMascotStatus.Listening)
-            {
-                dotR = 4.6f + (float)(Math.Abs(Math.Sin(t * 6.0)) * 3.2);
-                dotX = 84f;
-                dotY = 34f;
-            }
-            else if (activeStatus == AiMascotStatus.Thinking)
-            {
-                double ang = t * 2.7;
-                dotX = 50f + (float)(Math.Cos(ang) * 39.0);
-                dotY = 44f + (float)(Math.Sin(ang) * 14.0);
-                dotBehind = Math.Sin(ang) < 0;
-                dotR = dotBehind ? 3.5f : 5.0f;
-            }
-            else if (activeStatus == AiMascotStatus.Writing)
-            {
-                float prog = (float)((t * 0.55) % 1.0);
-                dotX = 24f + 52f * prog;
-                dotY = 85f + (float)(Math.Sin(t * 14.0) * 1.4);
-                dotR = 3.8f;
-            }
-            else if (activeStatus == AiMascotStatus.Done)
-            {
-                dotX = 84f;
-                dotY = 26f + (float)(Math.Sin(t * 3.2) * 1.6);
-            }
-            else if (activeStatus == AiMascotStatus.Error)
-            {
-                dotX = 83f;
-                dotY = 64f;
-                dotR = 3.6f;
-            }
-
-            if (ShowCompanion && dotBehind)
-            {
-                ArcSpecialAiParts.DrawCircle(dc, dotX * scale, dotY * scale, dotR * scale, ArcSpecialAiParts.WithAlpha(dotCol, 0.72f));
-            }
-
-            // Pebble body path
-            float bx = shakeX;
-            float by = bobY;
-            var bodyPb = new PathBuilder();
-            bodyPb.MoveTo((50f + bx) * scale, (30f + by) * scale);
-            bodyPb.CubicTo(new Point((69f + bx) * scale, (30f + by) * scale), new Point((81f + bx) * scale, (42f + by) * scale), new Point((81f + bx) * scale, (58f + by) * scale));
-            bodyPb.CubicTo(new Point((81f + bx) * scale, (74f + by) * scale), new Point((68f + bx) * scale, (82f + by) * scale), new Point((50f + bx) * scale, (82f + by) * scale));
-            bodyPb.CubicTo(new Point((32f + bx) * scale, (82f + by) * scale), new Point((19f + bx) * scale, (74f + by) * scale), new Point((19f + bx) * scale, (58f + by) * scale));
-            bodyPb.CubicTo(new Point((19f + bx) * scale, (42f + by) * scale), new Point((31f + bx) * scale, (30f + by) * scale), new Point((50f + bx) * scale, (30f + by) * scale));
-            bodyPb.Close();
-            var bodyPath = bodyPb.ToPath();
-            dc.FillPath(bodyPath, bodyCol);
-
-            // Subtle lower-right form shade highlight
-            dc.FillEllipse(
-                new Rect((30f + bx) * scale, (35f + by) * scale, 26f * scale, 12f * scale),
-                ArcSpecialAiParts.WithAlpha(eyeCol, Tone == AiMascotTone.Soft ? 0.08f : 0.14f));
-
-            if (strokeCol.HasValue)
-            {
-                dc.StrokePath(bodyPath, strokeCol.Value, new Stroke(MathF.Max(1f, 1.5f * scale)));
-            }
-
-            // Eyes & expressions
-            float eyeOffX = gx * 4.2f + activeStatus switch
-            {
-                AiMascotStatus.Thinking => (float)(Math.Cos(t * 2.7) * 2.4),
-                AiMascotStatus.Writing => -4.5f + 9f * (float)((t * 0.55) % 1.0),
-                _ => (float)(Math.Sin(t * 0.7) * 1.4),
-            };
-            float eyeOffY = gy * 3.0f + activeStatus switch
-            {
-                AiMascotStatus.Thinking => -4.2f,
-                AiMascotStatus.Writing => 5.0f,
-                AiMascotStatus.Listening => -1.5f,
-                _ => 0f,
-            };
-
-            float leftEyeX = 39.5f + bx + eyeOffX;
-            float rightEyeX = 60.5f + bx + eyeOffX;
-            float eyeY = 54.5f + by + eyeOffY;
-
-            if (activeStatus == AiMascotStatus.Done)
-            {
-                var squintStroke = new Stroke(MathF.Max(1.6f, 2.8f * scale), StrokeCap.Round, StrokeJoin.Round);
-                DrawSquintArc(dc, leftEyeX, eyeY, scale, eyeCol, squintStroke);
-                DrawSquintArc(dc, rightEyeX, eyeY, scale, eyeCol, squintStroke);
-            }
-            else
-            {
-                bool blinking = (t % 3.9) > 3.74;
-                float eyeW = activeStatus == AiMascotStatus.Listening ? 6.6f : 5.8f;
-                float eyeH = blinking ? 1.8f : (activeStatus == AiMascotStatus.Listening ? 12.2f : 10.4f);
-                dc.FillRoundRect(
-                    new RoundRect(new Rect((leftEyeX - eyeW * 0.5f) * scale, (eyeY - eyeH * 0.5f) * scale, eyeW * scale, eyeH * scale), eyeW * 0.5f * scale),
-                    eyeCol);
-                dc.FillRoundRect(
-                    new RoundRect(new Rect((rightEyeX - eyeW * 0.5f) * scale, (eyeY - eyeH * 0.5f) * scale, eyeW * scale, eyeH * scale), eyeW * 0.5f * scale),
-                    eyeCol);
-
-                if (activeStatus == AiMascotStatus.Error)
-                {
-                    var browStroke = new Stroke(MathF.Max(1.4f, 2.4f * scale), StrokeCap.Round);
-                    dc.DrawLine(new Point((leftEyeX - 4.5f) * scale, (eyeY - 8.5f) * scale), new Point((leftEyeX + 3.5f) * scale, (eyeY - 11.0f) * scale), eyeCol, browStroke);
-                    dc.DrawLine(new Point((rightEyeX + 4.5f) * scale, (eyeY - 8.5f) * scale), new Point((rightEyeX - 3.5f) * scale, (eyeY - 11.0f) * scale), eyeCol, browStroke);
-                }
-            }
-
-            // Foreground companion dot or sparkle
-            if (ShowCompanion && !dotBehind)
-            {
-                if (activeStatus == AiMascotStatus.Done)
-                {
-                    DrawSparkleStar(dc, dotX * scale, dotY * scale, 7.5f * scale, dotCol);
-                }
-                else
-                {
-                    if (activeStatus == AiMascotStatus.Listening)
-                    {
-                        ArcSpecialAiParts.DrawCircle(dc, dotX * scale, dotY * scale, (dotR + 3.4f) * scale, ArcSpecialAiParts.WithAlpha(dotCol, 0.22f));
-                    }
-                    ArcSpecialAiParts.DrawCircle(dc, dotX * scale, dotY * scale, dotR * scale, dotCol);
-                }
-            }
-
-            dc.Restore();
-        })
-        {
-            Width = px,
-            Height = px,
-            Class = "block shrink-0",
-        };
-
-        string statusText = Label ?? StatusText(activeStatus);
-        var stage = new Div
-        {
-            Ref = _stageRef,
-            Class = "relative inline-flex items-center justify-center rounded-surface cursor-pointer select-none",
-            OnPointerMove = FollowPointer == AiMascotPointerFollow.Never ? null : HandlePointerMove,
-            OnPointerLeave = _ =>
-            {
-                _gazeX.Value = 0f;
-                _gazeY.Value = 0f;
-            },
-            OnClick = _ =>
-            {
-                int next = (_tourIndex.Peek() + 1) % s_tour.Length;
-                _tourIndex.Value = next;
-                _phaseTime = 0;
-                OnStatusChanged?.Invoke(s_tour[next]);
-            },
-            Children = [canvas],
-        };
-        stage.Attributes["data-slot"] = "arc-ai-mascot-stage";
-        stage.Attributes["data-status"] = StatusKey(activeStatus);
-        stage.AriaLabel = FormattableString.Invariant($"{AssistantName}: {statusText}");
-
-        var rootChildren = new NodeList { stage };
-        if (!compact)
-        {
-            var badge = new Span(statusText)
-            {
-                Class = ArcSpecialAiParts.Cn(
-                    "inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-[11px] font-medium",
-                    activeStatus == AiMascotStatus.Error
-                        ? "border-danger/30 bg-danger-subtle text-danger"
-                        : "border-border-subtle bg-surface-muted/70 text-secondary"),
-            };
-            badge.Attributes["data-slot"] = "arc-ai-mascot-label";
-            rootChildren.Add(badge);
+            _engine.SnapForStillPose();
         }
+        SyncLoop();
+        InvalidateSurface();
+    }
 
-        return ArcSpecialAiParts.Style(
-            new Div { Children = rootChildren },
-            "arc-ai-mascot",
-            "inline-flex flex-col items-center gap-2 text-foreground",
-            Class,
-            Rest);
+    private void SyncPagePointerHook()
+    {
+        var want = IsMounted && FollowPointer == AiMascotPointerFollow.Page ? Root : null;
+        if (ReferenceEquals(want, _pagePointerRoot))
+        {
+            return;
+        }
+        DetachPagePointerHook();
+        _pagePointerRoot = want;
+        if (_pagePointerRoot is not null)
+        {
+            _pagePointerRoot.Input.PreviewPointerDown += _onPagePointerDown;
+        }
+    }
+
+    private void DetachPagePointerHook()
+    {
+        if (_pagePointerRoot is not null)
+        {
+            _pagePointerRoot.Input.PreviewPointerDown -= _onPagePointerDown;
+            _pagePointerRoot = null;
+        }
     }
 
     private void HandlePointerMove(PointerEvent e)
     {
-        if (_stageRef.Current is not { } el) return;
-        var rect = el.BoundingRect;
-        if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
-        float cx = rect.Left + rect.Width * 0.5f;
-        float cy = rect.Top + rect.Height * 0.5f;
-        float nx = Math.Clamp((e.Position.X - cx) / MathF.Max(20f, rect.Width * 0.5f), -1f, 1f);
-        float ny = Math.Clamp((e.Position.Y - cy) / MathF.Max(20f, rect.Height * 0.5f), -1f, 1f);
-        _gazeX.Value = nx;
-        _gazeY.Value = ny;
-    }
-
-    private static (Color Body, Color Eye, Color Dot, Color? Border) ResolveColors(
-        ArcDesignTokens tokens, AiMascotTone tone, Color? body, Color? eye, Color? dot)
-    {
-        var (b, e, d, border) = tone switch
+        if (FollowPointer == AiMascotPointerFollow.Never || e.PointerType == PointerType.Touch)
         {
-            AiMascotTone.Ink => (tokens.Foreground, tokens.Background, tokens.Accent, (Color?)null),
-            AiMascotTone.Soft => (tokens.SurfaceMuted, tokens.Foreground, tokens.Accent, (Color?)tokens.Border),
-            _ => (tokens.Accent, tokens.AccentForeground, tokens.Accent, (Color?)null),
-        };
-        return (body ?? b, eye ?? e, dot ?? d, border);
+            return;
+        }
+        TrackClientPointer(e.Position, e.PointerType);
     }
 
-    private static void DrawSquintArc(DrawingContext dc, float cx, float cy, float scale, Color color, Stroke stroke)
+    private void HandlePointerLeave(PointerEvent e)
     {
-        var pb = new PathBuilder();
-        pb.MoveTo((cx - 4.8f) * scale, (cy + 1.6f) * scale);
-        pb.QuadTo(new Point(cx * scale, (cy - 4.8f) * scale), new Point((cx + 4.8f) * scale, (cy + 1.6f) * scale));
-        dc.StrokePath(pb.ToPath(), color, stroke);
+        if (FollowPointer == AiMascotPointerFollow.Hover)
+        {
+            _engine.SetPointer(null);
+        }
     }
 
-    private static void DrawSparkleStar(DrawingContext dc, float cx, float cy, float r, Color color)
+    private void HandlePagePointerDown(PointerEvent e)
     {
-        var pb = new PathBuilder();
-        pb.MoveTo(cx, cy - r);
-        pb.CubicTo(new Point(cx + r * 0.14f, cy - r * 0.24f), new Point(cx + r * 0.24f, cy - r * 0.14f), new Point(cx + r, cy));
-        pb.CubicTo(new Point(cx + r * 0.24f, cy + r * 0.14f), new Point(cx + r * 0.14f, cy + r * 0.24f), new Point(cx, cy + r));
-        pb.CubicTo(new Point(cx - r * 0.14f, cy + r * 0.24f), new Point(cx - r * 0.24f, cy + r * 0.14f), new Point(cx - r, cy));
-        pb.CubicTo(new Point(cx - r * 0.24f, cy - r * 0.14f), new Point(cx - r * 0.14f, cy - r * 0.24f), new Point(cx, cy - r));
-        pb.Close();
-        dc.FillPath(pb.ToPath(), color);
+        if (FollowPointer == AiMascotPointerFollow.Page && e.PointerType != PointerType.Touch)
+        {
+            TrackClientPointer(e.Position, e.PointerType);
+        }
     }
 
-    private static string StatusKey(AiMascotStatus s) => s switch
+    private void HandleClick(PointerEvent e)
     {
-        AiMascotStatus.Idle => "idle",
+        _engine.TriggerTap(IsFullMotion);
+        if (Status is null)
+        {
+            var tour = AiMascotSamples.Tour;
+            _tourIndex = (_tourIndex + 1) % tour.Length;
+            _tourElapsed = 0;
+            ShowStatusInternal(tour[_tourIndex].Status, raiseEvent: true);
+        }
+        InvalidateSurface();
+    }
+
+    // ------------------------------------------------------------------ Status, Accessibility & Paint
+
+    private void ShowStatusInternal(AiMascotStatus status, bool raiseEvent, bool syncDom = true)
+    {
+        var previous = _displayedStatus;
+        _engine.ShowStatus(status, IsFullMotion, EffectiveBlendDuration);
+        if (previous == status)
+        {
+            return;
+        }
+
+        _displayedStatus = status;
+        UpdateAccessibleLabel(syncDom);
+
+        if (Announce)
+        {
+            _announcements.Add(_accessibleLabel);
+            if (syncDom && _announcerRef.Current is { } announcerEl)
+            {
+                announcerEl.SetAttributeOverride("aria-label", _accessibleLabel);
+            }
+        }
+
+        if (syncDom)
+        {
+            string key = StatusKey(status);
+            _rootRef.Current?.SetAttributeOverride("data-status", key);
+            _surfaceRef.Current?.SetAttributeOverride("data-status", key);
+            InvalidateSurface();
+        }
+
+        if (raiseEvent)
+        {
+            OnStatusChanged?.Invoke(status);
+            StatusChanged?.Invoke(this, new AiMascotStatusChangedEventArgs(status, previous));
+        }
+    }
+
+    private void UpdateAccessibleLabel(bool syncDom)
+    {
+        var labels = Labels ?? AiMascotLabels.Default;
+        string name = string.IsNullOrWhiteSpace(AssistantName) ? labels.DefaultName : AssistantName!;
+        string next = string.IsNullOrWhiteSpace(Label)
+            ? labels.Label(name, labels.StatusWord(_displayedStatus))
+            : Label!;
+
+        if (string.Equals(_accessibleLabel, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _accessibleLabel = next;
+        if (syncDom)
+        {
+            _rootRef.Current?.SetAttributeOverride("aria-label", next);
+            _surfaceRef.Current?.SetAttributeOverride("aria-label", next);
+        }
+    }
+
+    private void InvalidateSurface()
+    {
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        _engine.Paint(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            ArcThemeManager.PeekTokens(),
+            EffectiveSize,
+            Tone,
+            BodyColor,
+            EyeColor,
+            DotColor,
+            FollowPointer,
+            ShowCompanion,
+            ShowGround,
+            IsFullMotion);
+    }
+
+    private static string StatusKey(AiMascotStatus status) => status switch
+    {
         AiMascotStatus.Listening => "listening",
         AiMascotStatus.Thinking => "thinking",
         AiMascotStatus.Writing => "writing",
         AiMascotStatus.Done => "done",
         AiMascotStatus.Error => "error",
         _ => "idle",
-    };
-
-    private static string StatusText(AiMascotStatus s) => s switch
-    {
-        AiMascotStatus.Idle => "Idle",
-        AiMascotStatus.Listening => "Listening",
-        AiMascotStatus.Thinking => "Thinking",
-        AiMascotStatus.Writing => "Writing",
-        AiMascotStatus.Done => "Done",
-        AiMascotStatus.Error => "Error",
-        _ => "Idle",
     };
 }

@@ -32,7 +32,15 @@ public sealed partial class SemanticZoom : Component
     private readonly State<bool> _tourActive = new(false);
     private readonly State<int> _tourStep = new(0);
     private readonly State<string> _announcement = new("");
+    private readonly Ref<Element> _minimapRef = new();
+    private Action<DrawingSurfacePaintContext>? _minimapPaintDelegate;
+    private IReadOnlyList<SemanticTeam> _lastTeams = Array.Empty<SemanticTeam>();
+    private int _lastActiveTeamIdx;
+    private int _lastDepth;
+    private int _minimapPaintVersion;
     private IDisposable? _tourTimer;
+
+    internal int MinimapPaintCount { get; private set; }
 
     public string Title { get; set; } = "Semantic organization zoom";
     public string Subtitle { get; set; } = "Zoom smoothly through three semantic levels of detail: Teams → Projects → Tasks.";
@@ -155,44 +163,35 @@ public sealed partial class SemanticZoom : Component
             _ => BuildTasksLevel(activeTeam, activeProject),
         };
 
-        // Minimap overview on PaintSurface
-        Color bgCol = tokens.SurfaceMuted;
-        Color borderCol = tokens.Border;
-        Color accentCol = tokens.Accent;
+        // Minimap overview on retained DrawingSurface (clickable team selection, 0 PaintSurface!)
         int activeTeamIdx = 0;
         for (int i = 0; i < teams.Count; i++)
         {
             if (string.Equals(teams[i].Id, activeTeam.Id, StringComparison.Ordinal)) { activeTeamIdx = i; break; }
         }
+        _lastTeams = teams;
+        _lastActiveTeamIdx = activeTeamIdx;
+        _lastDepth = depth;
+        _minimapPaintVersion++;
 
-        var minimap = new PaintSurface((dc, bounds) =>
+        _minimapPaintDelegate ??= PaintMinimap;
+        var minimapSurface = new DrawingSurface(_minimapPaintDelegate)
         {
-            dc.FillRoundRect(new RoundRect(bounds, 8f), ArcColor.WithOpacity(bgCol, 0.7));
-            int cols = teams.Count;
-            float cellW = (bounds.Width - 16f) / Math.Max(1, cols);
-            for (int i = 0; i < cols; i++)
-            {
-                float x = bounds.Left + 8f + i * cellW + 2f;
-                var rect = new Rect(x, bounds.Top + 10f, MathF.Max(10f, cellW - 4f), bounds.Height - 20f);
-                Color col = BlockParts.SeriesColor(teams[i].ColorIndex);
-                dc.FillRoundRect(new RoundRect(rect, 4f), ArcColor.WithOpacity(col, i == activeTeamIdx ? 0.55 : 0.22));
-                dc.StrokeRoundRect(new RoundRect(rect, 4f), borderCol, new Stroke(1f));
-            }
-
-            // Viewport indicator box shrinking as zoom increases
-            Rect viewRect = depth switch
-            {
-                0 => new Rect(bounds.Left + 4f, bounds.Top + 4f, bounds.Width - 8f, bounds.Height - 8f),
-                1 => new Rect(bounds.Left + 8f + activeTeamIdx * cellW, bounds.Top + 6f, cellW, bounds.Height - 12f),
-                _ => new Rect(bounds.Left + 11f + activeTeamIdx * cellW, bounds.Top + 14f, MathF.Max(12f, cellW - 6f), (bounds.Height - 28f) * 0.6f),
-            };
-            dc.StrokeRoundRect(new RoundRect(viewRect, 5f), accentCol, new Stroke(2f));
-        })
-        {
+            Ref = _minimapRef,
             Width = 220f,
             Height = 76f,
+            PaintVersion = _minimapPaintVersion,
+            ClipToBounds = true,
             Style = "width: 100%; height: 76px;",
-            Class = "block",
+            Class = "block select-none",
+        };
+        minimapSurface.Attributes["data-slot"] = "arc-semantic-zoom-minimap";
+
+        var minimap = new Div
+        {
+            Class = "w-full cursor-pointer select-none",
+            OnPointerDown = OnMinimapPointerDown,
+            Children = [minimapSurface],
         };
 
         var zoomFooter = new Div
@@ -434,6 +433,55 @@ public sealed partial class SemanticZoom : Component
                 new Div { Class = "flex flex-col gap-2", Children = rows },
             ],
         };
+    }
+
+    private void OnMinimapPointerDown(PointerEvent e)
+    {
+        if (_lastTeams.Count == 0 || _minimapRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        if (rect.Width <= 16f) return;
+        float relX = e.Position.X - rect.Left - 8f;
+        float cellW = (rect.Width - 16f) / _lastTeams.Count;
+        int idx = Math.Clamp((int)(relX / MathF.Max(1f, cellW)), 0, _lastTeams.Count - 1);
+        var chosen = _lastTeams[idx];
+        _tourActive.Value = false;
+        _selectedTeamId.Value = chosen.Id;
+        if (chosen.Projects.Count > 0) _selectedProjectId.Value = chosen.Projects[0].Id;
+        if (_zoomPct.Peek() < 38) _zoomPct.Value = 54;
+        _announcement.Value = "Selected " + chosen.Name + " from minimap.";
+    }
+
+    private void PaintMinimap(DrawingSurfacePaintContext ctx)
+    {
+        MinimapPaintCount++;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        var teams = _lastTeams;
+        int activeTeamIdx = _lastActiveTeamIdx;
+        int depth = _lastDepth;
+
+        dc.FillRoundRect(new RoundRect(bounds, 8f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.7));
+        int cols = teams.Count;
+        float cellW = (bounds.Width - 16f) / Math.Max(1, cols);
+        for (int i = 0; i < cols; i++)
+        {
+            float x = bounds.Left + 8f + i * cellW + 2f;
+            var rect = new Rect(x, bounds.Top + 10f, MathF.Max(10f, cellW - 4f), bounds.Height - 20f);
+            Color col = BlockParts.SeriesColor(teams[i].ColorIndex);
+            dc.FillRoundRect(new RoundRect(rect, 4f), ArcColor.WithOpacity(col, i == activeTeamIdx ? 0.55 : 0.22));
+            dc.StrokeRoundRect(new RoundRect(rect, 4f), tokens.Border, new Stroke(1f));
+        }
+
+        Rect viewRect = depth switch
+        {
+            0 => new Rect(bounds.Left + 4f, bounds.Top + 4f, bounds.Width - 8f, bounds.Height - 8f),
+            1 => new Rect(bounds.Left + 8f + activeTeamIdx * cellW, bounds.Top + 6f, cellW, bounds.Height - 12f),
+            _ => new Rect(bounds.Left + 11f + activeTeamIdx * cellW, bounds.Top + 14f, MathF.Max(12f, cellW - 6f), (bounds.Height - 28f) * 0.6f),
+        };
+        dc.StrokeRoundRect(new RoundRect(viewRect, 5f), tokens.Accent, new Stroke(2f));
     }
 
     private static string DepthLabel(int depth) => depth switch

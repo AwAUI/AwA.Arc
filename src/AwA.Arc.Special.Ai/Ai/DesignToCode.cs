@@ -1,425 +1,2635 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Pipeline phase of a <see cref="DesignToCode"/> conversion.</summary>
-public enum DesignToCodePhase
-{
-    Empty,
-    Ready,
-    Analyzing,
-    Writing,
-    Done,
-    Stopped,
-    Error,
-}
-
-/// <summary>Output tab shown on the right side of <see cref="DesignToCode"/>.</summary>
-public enum DesignToCodeView
-{
-    Code,
-    Preview,
-}
-
-/// <summary>Detected UI region on the design canvas of <see cref="DesignToCode"/>.</summary>
-public sealed record DesignToCodeRegion(
-    string Id,
-    string Label,
-    float X,
-    float Y,
-    float W,
-    float H);
-
 /// <summary>
-/// Split Design-to-Code generator: left pane renders the UI design wireframe with animated scanline and
-/// interactive detected region overlays; right pane streams generated component code or switches to a live preview.
+/// Split Design-to-Code generator (1:1 fidelity rebuild of official <c>TKCode.Arc.DesignToCode</c>) built on retained
+/// <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop with 0 per-frame DOM rebuilds and
+/// 0 idle timers:
+/// <list type="bullet">
+///   <item>Design pane: theme-aware 240 × 300 Pricing Card sketch or dropped bitmap fitted with aspect ratio preserved, 1 px Accent scan line + 28 px trailing band, detected region callout boxes + positioned tags with 160 ms fade-in, drop zone with file validation, drag cover, Remove, Choose file, and Use sample.</item>
+///   <item>Output pane: file header with model mark &amp; name, Code / Preview segmented toggle, optional framework target tabs (React / Tailwind, AwAUI C#, HTML / CSS), morphing Copy → Check button (1.9 s hold), retained syntax-highlighted streaming code view (OKLCH Light/Dark palette, cached per-line <c>TextLayout</c>s, hanging indent, line-number gutter, region row tinting, 140 ms per-chunk fades, bidirectional hover/click region linking), and crossfading live interactive Preview.</item>
+///   <item>Footer: retained crossfading status bar, Import design file action, and Quick-spring Generate / Stop / Regenerate / Try again action.</item>
+///   <item>Responsive <c>640 / 520 / 440 px</c> breakpoints, <c>Full / Reduced / Off</c> motion compliance, and 100% backward compatibility with existing AwA.Arc properties, callbacks, and <c>data-slot</c> attributes.</item>
+/// </list>
 /// </summary>
 public sealed partial class DesignToCode : Component
 {
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(45);
-    private static readonly Stroke s_dashedStroke = new(1f, dashes: [3f, 3f]);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private static readonly DesignToCodeRegion[] s_defaultRegions =
-    [
-        new("header", "Header", 0.08f, 0.08f, 0.84f, 0.16f),
-        new("price", "Price Hero", 0.08f, 0.28f, 0.84f, 0.26f),
-        new("perks", "Feature List", 0.08f, 0.58f, 0.84f, 0.18f),
-        new("cta", "Primary CTA", 0.08f, 0.80f, 0.84f, 0.12f),
-    ];
+    private enum AutoStage : byte
+    {
+        Idle,
+        Running,
+        HoldCode,
+        HoldPreview,
+        Finished,
+    }
 
-    private static readonly string[] s_defaultCodeLines =
-    [
-        "public sealed class ProPlanCard : Component",
-        "{",
-        "    protected override Node Build() => new Div",
-        "    {",
-        "        Class = \"rounded-surface border border-border bg-surface p-5\",",
-        "        Children =",
-        "        [",
-        "            new Span(\"Pro Plan\") { Class = \"text-xs font-semibold text-accent\" },",
-        "            new Text(\"$29 / seat\") { Class = \"text-2xl font-bold text-foreground\" },",
-        "            new Text(\"Unlimited agents, SSO, and priority support.\"),",
-        "            new Button(\"Upgrade now\") { Class = \"bg-accent text-accent-foreground\" },",
-        "        ],",
-        "    };",
-        "}",
-    ];
+    // ---- Element Refs (zero-DOM-rebuild imperative updates) ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _measureProbeRef = new();
+    private readonly Ref<Element> _splitRef = new();
+    private readonly Ref<Element> _designPaneRef = new();
+    private readonly Ref<Element> _outputPaneRef = new();
+    private readonly Ref<Element> _sourceNameRef = new();
+    private readonly Ref<Element> _sourceKindPillRef = new();
+    private readonly Ref<Element> _sourceKindTextRef = new();
+    private readonly Ref<Element> _removeBtnRef = new();
+    private readonly Ref<Element> _canvasWrapRef = new();
+    private readonly Ref<Element> _canvasSurfaceRef = new();
+    private readonly Ref<Element> _dropZoneRef = new();
+    private readonly Ref<Element> _dropErrorRef = new();
+    private readonly Ref<Element> _dragCoverRef = new();
+    private readonly Ref<Element> _modelNameRef = new();
+    private readonly Ref<Element> _codeTabRef = new();
+    private readonly Ref<Element> _previewTabRef = new();
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element> _codeLayerRef = new();
+    private readonly Ref<Element> _codeSurfaceRef = new();
+    private readonly Ref<Element> _previewLayerRef = new();
+    private readonly Ref<Element> _previewReadyHostRef = new();
+    private readonly Ref<Element> _previewNoteHostRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _importBtnRef = new();
+    private readonly Ref<Element> _importLabelRef = new();
+    private readonly Ref<Element> _mainBtnRef = new();
+    private readonly Ref<Element> _mainLabelSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    private readonly State<DesignToCodePhase> _phase = new(DesignToCodePhase.Analyzing);
-    private readonly State<DesignToCodeView> _view = new(DesignToCodeView.Code);
-    private readonly State<float> _scanY = new(0f);
-    private readonly State<int> _visibleLines = new(0);
-    private readonly State<string?> _activeRegionId = new((string?)null);
-    private readonly State<bool> _initialized = new(false);
+    // ---- Retained Rendering Engines ----
+    private readonly DesignToCodeIconCache _icons = new();
+    private readonly DesignToCodeCanvasEngine _canvasEngine = new();
+    private readonly DesignToCodeCodeEngine _codeEngine = new();
+    private readonly DesignToCodeStatusEngine _statusEngine = new();
+    private readonly DesignToCodeCopyEngine _copyEngine = new();
+    private readonly DesignToCodeMainLabelEngine _mainLabelEngine = new();
 
-    private IDisposable? _timer;
+    // ---- Cached Delegates (zero per-frame delegate allocation) ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintMeasureProbe;
+    private readonly Action<DrawingSurfacePaintContext> _paintCanvas;
+    private readonly Action<DrawingSurfacePaintContext> _paintCode;
+    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureMainLabel;
+    private readonly Action<DrawingSurfacePaintContext> _paintMainLabel;
 
-    public string SourceName { get; set; } = "pricing-card.fig";
-    public string FileName { get; set; } = "ProPlanCard.cs";
-    public string ModelName { get; set; } = "Claude Sonnet · Vision";
-    public IReadOnlyList<DesignToCodeRegion>? Regions { get; set; }
-    public IReadOnlyList<string>? CodeLines { get; set; }
-    public bool AutoPlay { get; set; } = true;
+    // ---- Run & Simulation State ----
+    private readonly List<DesignToCodeRegion> _detectedRegions = new(8);
+    private readonly StringBuilder _received = new(2048);
+    private readonly List<(int Start, string? Region)> _marks = new(16);
+    private readonly DesignToCodeWordPacer _pacer = new();
+    private CancellationTokenSource? _runCts;
+    private CancellationTokenSource? _importCts;
+    private int _runId;
+    private double _now;
+    private double _runStart;
+    private bool _simulated;
+    private bool _partMode;
+    private bool _fullMotion;
+    private bool _generatorDone;
+    private int _shown;
+    private double _partClock;
+    private double _simulationFed;
+    private int _doneLines;
+    private TimeSpan _doneElapsed;
+    private DesignToCodeSource? _runSource;
+    private DesignToCodeSimulation? _runSimulation;
+    private IReadOnlyList<DesignToCodeSimulationPart>? _runParts;
+    private string _runFullCode = string.Empty;
+    private AutoStage _autoStage;
+    private double _autoClock;
+    private bool _autoStopped;
+    private bool _previewActed;
+
+    // ---- Layer Crossfade State ----
+    private double _codeLayerOpacity = 1.0;
+    private double _codeLayerTarget = 1.0;
+    private double _codeLayerDuration = DesignToCodeToken.LayerInSeconds;
+    private double _previewLayerOpacity = 0.0;
+    private double _previewLayerTarget = 0.0;
+    private double _previewLayerDuration = DesignToCodeToken.LayerOutSeconds;
+    private bool _layersAnimating;
+
+    // ---- Interactive / UI State ----
+    private DesignToCodePhase _phase = DesignToCodePhase.Ready;
+    private DesignToCodeView _view = DesignToCodeView.Code;
+    private string _code = string.Empty;
+    private string? _errorMessage;
+    private bool _sourceCleared;
+    private bool _dragging;
+    private bool _copyHovered;
+    private string? _canvasHover;
+    private string? _codeHover;
+    private string? _focusRegion;
+    private int _keyboardRegionIndex = -1;
+    private bool _isStacked;
+    private bool _isCompact;
+    private bool _isNarrow;
+    private float _cardWidth = 820f;
+    private bool _themeSubscribed;
+    private bool _initialized;
+    private bool _readyFired;
+    private int _buildCount;
+    private string? _lastAnnouncement;
+    private string? _lastCopiedCode;
+    private DesignToCodePricingPreview? _pricingPreview;
+    private Node? _customPreviewNode;
+    private string? _customPreviewKey;
+
+    // ---- Single UIClock Loop ----
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+
+    // ---- Property Backing Fields ----
+    private DesignToCodeSource? _source;
+    private bool _sourceExplicit;
+    private DesignToCodeSimulation? _simulation;
+    private bool _simulationExplicit;
+    private DesignToCodeSimulation? _defaultSimulation;
+    private Func<DesignToCodeSource, DesignToCodeContext, Task>? _generator;
+    private Func<CancellationToken, Task<DesignToCodeSource?>>? _designFileImporter;
+    private Func<string, DesignToCodeSource, Node?>? _previewFactory;
+    private DesignToCodeLabels _labels = DesignToCodeLabels.Default;
+    private DesignToCodeModel? _model;
+    private string _sourceName = "pricing-card.png";
+    private bool _sourceNameExplicit;
+    private string _fileName = "PricingCard.tsx";
+    private bool _fileNameExplicit;
+    private string _modelName = "Claude Sonnet · Vision";
+    private bool _modelNameExplicit;
+    private string _language = "tsx";
+    private bool _languageExplicit;
+    private bool _autoPlay = true;
+    private bool _autoPlayExplicit;
+    private string _acceptedFileTypes = "image/png,image/jpeg,image/webp";
+    private long _maxFileSize = 10L * 1024 * 1024;
+    private IReadOnlyList<DesignToCodeRegion>? _regionsProp;
+    private IReadOnlyList<string>? _codeLinesProp;
+    private IReadOnlyList<DesignToCodeTarget>? _targetsProp;
+    private string? _selectedTargetId;
+    private bool _showTargetTabs;
+    private ArcMotionLevel? _motionLevelOverride;
+
+    public DesignToCode()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintMeasureProbe = static _ => { };
+        _paintCanvas = PaintCanvasSurface;
+        _paintCode = PaintCodeSurface;
+        _paintStatus = PaintStatusSurface;
+        _paintCopy = PaintCopySurface;
+        _measureMainLabel = ctx => _mainLabelEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        _paintMainLabel = PaintMainLabelSurface;
+    }
+
+    // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
+
+    /// <summary>The design source shown. Set explicitly to <c>null</c> to open on the drop zone.</summary>
+    public DesignToCodeSource? Source
+    {
+        get => _source;
+        set
+        {
+            bool wasExplicit = _sourceExplicit;
+            var old = _source;
+            _sourceExplicit = true;
+            if (wasExplicit && ReferenceEquals(old, value)) return;
+            _source = value;
+            if (value is not null)
+            {
+                _sourceCleared = false;
+                _errorMessage = null;
+            }
+            if (IsMounted)
+            {
+                if (old is not null || value is not null)
+                {
+                    StopAutoPlay();
+                }
+                ResetRun(announce: false);
+                Invalidate();
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>The active output view (<see cref="DesignToCodeView.Code"/> or <see cref="DesignToCodeView.Preview"/>).</summary>
+    public DesignToCodeView View
+    {
+        get => _view;
+        set
+        {
+            if (_view == value) return;
+            SetViewCore(value, animate: IsMounted);
+        }
+    }
+
+    /// <summary>Legacy/convenience design display name (overrides sample source name when set explicitly).</summary>
+    public string SourceName
+    {
+        get => _sourceNameExplicit ? _sourceName : (EffectiveSource?.Name ?? _sourceName);
+        set
+        {
+            _sourceNameExplicit = true;
+            _sourceName = value ?? string.Empty;
+            if (IsMounted)
+            {
+                SyncAllImperative(animate: false);
+            }
+        }
+    }
+
+    /// <summary>The generated file name shown in the code header, status line, and copy button label.</summary>
+    public string FileName
+    {
+        get => _fileNameExplicit ? _fileName : EffectiveFileName;
+        set
+        {
+            _fileNameExplicit = true;
+            _fileName = value ?? string.Empty;
+            if (IsMounted)
+            {
+                RefreshStatus(animate: false);
+                SyncCodePlaceholder(animate: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Syntax highlighting language (e.g. <c>tsx</c>, <c>cs</c>, <c>html</c>, <c>vue</c>).</summary>
+    public string Language
+    {
+        get => _languageExplicit ? _language : EffectiveLanguage;
+        set
+        {
+            _languageExplicit = true;
+            _language = value ?? "tsx";
+            _codeEngine.Language = EffectiveLanguage;
+            if (IsMounted)
+            {
+                InvalidateCodeSurface();
+            }
+        }
+    }
+
+    /// <summary>Legacy/convenience model display name.</summary>
+    public string ModelName
+    {
+        get => _modelNameExplicit ? _modelName : (EffectiveModel?.Name ?? string.Empty);
+        set
+        {
+            _modelNameExplicit = true;
+            _modelName = value ?? string.Empty;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Model credited in the output header (display name, SVG mark, optional tint).</summary>
+    public DesignToCodeModel? Model
+    {
+        get => _model;
+        set
+        {
+            _model = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Plays the built-in <see cref="Simulation"/> automatically while mounted (loops under Full motion, plays once under
+    /// Reduced/Off, stops on first pointer or key interaction). Defaults to <c>true</c> when no <see cref="Generator"/> is set.
+    /// </summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            _autoPlayExplicit = true;
+            _autoPlay = value;
+            if (IsMounted)
+            {
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Accepted image file types (MIME types, <c>image/*</c>, or extensions).</summary>
+    public string AcceptedFileTypes
+    {
+        get => _acceptedFileTypes;
+        set
+        {
+            _acceptedFileTypes = value ?? string.Empty;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Maximum accepted file size in bytes (10 MB by default).</summary>
+    public long MaxFileSize
+    {
+        get => _maxFileSize;
+        set
+        {
+            _maxFileSize = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Custom async code generator delegate. When set, wins over <see cref="Simulation"/>.</summary>
+    public Func<DesignToCodeSource, DesignToCodeContext, Task>? Generator
+    {
+        get => _generator;
+        set
+        {
+            if (ReferenceEquals(_generator, value)) return;
+            _generator = value;
+            if (IsMounted)
+            {
+                if (_phase is DesignToCodePhase.Empty or DesignToCodePhase.Ready)
+                {
+                    ResetRun(announce: false);
+                }
+                Invalidate();
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Custom async design-file importer for the footer Import button.</summary>
+    public Func<CancellationToken, Task<DesignToCodeSource?>>? DesignFileImporter
+    {
+        get => _designFileImporter;
+        set => _designFileImporter = value;
+    }
+
+    /// <summary>Custom live preview renderer invoked when the Preview tab opens after a finished run.</summary>
+    public Func<string, DesignToCodeSource, Node?>? PreviewFactory
+    {
+        get => _previewFactory;
+        set
+        {
+            _previewFactory = value;
+            _customPreviewKey = null;
+            _customPreviewNode = null;
+            if (IsMounted)
+            {
+                RefreshPreview();
+            }
+        }
+    }
+
+    /// <summary>Simulation played when no <see cref="Generator"/> is wired. Set explicitly to <c>null</c> for an empty drop-zone card.</summary>
+    public DesignToCodeSimulation? Simulation
+    {
+        get => _simulationExplicit ? _simulation : (_defaultSimulation ??= DesignToCodeSimulation.CreateDefault());
+        set
+        {
+            _simulationExplicit = true;
+            _simulation = value;
+            if (IsMounted)
+            {
+                if ((_simulated && IsRunning) || _source is null)
+                {
+                    ResetRun(announce: false);
+                }
+                Invalidate();
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>All localizable labels, status formatters, and screen-reader announcements.</summary>
+    public DesignToCodeLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            _labels = value ?? DesignToCodeLabels.Default;
+            if (IsMounted)
+            {
+                RefreshStatus(animate: false);
+                SyncMainAction(animate: false);
+                SyncCodePlaceholder(animate: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Legacy/convenience custom regions list used during built-in simulation runs.</summary>
+    public IReadOnlyList<DesignToCodeRegion>? Regions
+    {
+        get => _regionsProp;
+        set => _regionsProp = value;
+    }
+
+    /// <summary>Legacy/convenience custom code lines list used during built-in simulation runs.</summary>
+    public IReadOnlyList<string>? CodeLines
+    {
+        get => _codeLinesProp;
+        set => _codeLinesProp = value;
+    }
+
+    /// <summary>Optional output framework target tabs (defaults to simulation targets when <see cref="ShowTargetTabs"/> is true).</summary>
+    public IReadOnlyList<DesignToCodeTarget>? Targets
+    {
+        get => _targetsProp;
+        set
+        {
+            _targetsProp = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Selected target id (e.g. <c>"tsx"</c>, <c>"awaui"</c>, <c>"html"</c>).</summary>
+    public string? SelectedTargetId
+    {
+        get => _selectedTargetId;
+        set
+        {
+            if (string.Equals(_selectedTargetId, value, StringComparison.Ordinal)) return;
+            SelectTarget(value ?? string.Empty);
+        }
+    }
+
+    /// <summary>Shows the framework/target tab switcher bar in the output pane.</summary>
+    public bool ShowTargetTabs
+    {
+        get => _showTargetTabs;
+        set
+        {
+            if (_showTargetTabs == value) return;
+            _showTargetTabs = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    _codeEngine.SettleFades();
+                }
+                UpdateClock();
+            }
+        }
+    }
+
+    // ---- Callbacks ----
     public Action<DesignToCodePhase>? OnPhaseChanged { get; set; }
     public Action<string>? OnCompleted { get; set; }
+    public Action<DesignToCodeCompletedEventArgs>? OnCompletedArgs { get; set; }
+    public Action<DesignToCodeView>? OnViewChanged { get; set; }
+    public Func<bool>? OnChooseFileRequested { get; set; }
+    public Action<string>? OnCopied { get; set; }
+    public Action<DesignToCodeTarget>? OnTargetChanged { get; set; }
+    public Action<DesignToCode>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
-    {
-        StopTimer();
-    }
+    // ---- Read-only Runtime Properties ----
+    public DesignToCodePhase Phase => _phase;
+    public string Code => _code;
+    public string? ErrorMessage => _errorMessage;
+    public IReadOnlyList<DesignToCodeRegion> DetectedRegions => _detectedRegions;
 
-    private void StopTimer()
-    {
-        _timer?.Dispose();
-        _timer = null;
-    }
+    // ---- Internal Inspection / Test Hooks ----
+    internal int BuildCount => _buildCount;
+    internal bool IsClockActive => _frameTimer is not null;
+    internal bool UsesManualTime { get; set; }
+    internal bool IsRunning => _phase is DesignToCodePhase.Analyzing or DesignToCodePhase.Writing;
+    internal bool IsSimulated => _simulated;
+    internal bool IsAutoPlayStopped => _autoStopped;
+    internal bool IsDragging => _dragging;
+    internal bool IsStackedLayout => _isStacked;
+    internal bool IsCompactLayout => _isCompact;
+    internal bool IsNarrowLayout => _isNarrow;
+    internal string? HighlightedRegion => _canvasHover ?? _codeHover ?? _focusRegion;
+    internal string? LastAnnouncement => _lastAnnouncement;
+    internal string? LastCopiedCode => _lastCopiedCode;
+    internal DesignToCodeStatusParts StatusParts => _statusEngine.Current;
+    internal DesignToCodeCanvasEngine CanvasEngine => _canvasEngine;
+    internal DesignToCodeCodeEngine CodeEngine => _codeEngine;
+    internal DesignToCodeStatusEngine StatusEngine => _statusEngine;
+    internal DesignToCodeCopyEngine CopyEngine => _copyEngine;
+    internal DesignToCodeMainLabelEngine MainLabelEngine => _mainLabelEngine;
+    internal DesignToCodePricingPreview? PricingPreview => _pricingPreview;
+    internal Node? CustomPreviewContent => _customPreviewNode;
+    internal bool HasPreviewReady => _phase == DesignToCodePhase.Done && EffectiveSource is not null && (_previewFactory is not null || (_simulated && _runSimulation is not null));
+    internal double CodeLayerOpacity => _codeLayerOpacity;
+    internal double PreviewLayerOpacity => _previewLayerOpacity;
 
-    private void StartGeneration(IReadOnlyList<string> lines, IReadOnlyList<DesignToCodeRegion> regions)
-    {
-        StopTimer();
-        _scanY.Value = 0f;
-        _visibleLines.Value = 0;
-        _activeRegionId.Value = regions.Count > 0 ? regions[0].Id : null;
-        SetPhase(DesignToCodePhase.Analyzing);
+    internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
 
-        if (Root?.Clock is not { } clock || ArcThemeManager.MotionLevel == ArcMotionLevel.Off)
+    internal bool CanSimulate => _generator is null && EffectiveSimulation is not null;
+
+    private DesignToCodeSimulation? EffectiveSimulation =>
+        _simulationExplicit ? _simulation : (_defaultSimulation ??= DesignToCodeSimulation.CreateDefault());
+
+    internal DesignToCodeSource? EffectiveSource
+    {
+        get
         {
-            _scanY.Value = 1f;
-            _visibleLines.Value = lines.Count;
-            SetPhase(DesignToCodePhase.Done);
-            OnCompleted?.Invoke(string.Join('\n', lines));
+            if (_source is not null) return _source;
+            if (_sourceCleared || _sourceExplicit || _generator is not null) return null;
+            var sample = EffectiveSimulation?.Source;
+            if (sample is null) return null;
+            if (_sourceNameExplicit && !string.Equals(sample.Name, _sourceName, StringComparison.Ordinal))
+            {
+                return new DesignToCodeSource(_sourceName, sample.Image, sample.Kind)
+                {
+                    Sketch = sample.Sketch,
+                    SketchSize = sample.SketchSize,
+                    Size = sample.Size,
+                };
+            }
+            return sample;
+        }
+    }
+
+    internal IReadOnlyList<DesignToCodeTarget> EffectiveTargets
+        => _targetsProp ?? EffectiveSimulation?.Targets ?? [];
+
+    internal DesignToCodeTarget? ActiveTarget
+    {
+        get
+        {
+            var targets = EffectiveTargets;
+            if (targets.Count == 0) return null;
+            if (!string.IsNullOrEmpty(_selectedTargetId))
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (string.Equals(targets[i].Id, _selectedTargetId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return targets[i];
+                    }
+                }
+            }
+            return targets[0];
+        }
+    }
+
+    internal string EffectiveFileName
+    {
+        get
+        {
+            if (_fileNameExplicit && _fileName.Length > 0) return _fileName;
+            if (ActiveTarget is { FileName.Length: > 0 } target && CanSimulate) return target.FileName;
+            if (CanSimulate && EffectiveSimulation?.FileName is { Length: > 0 } simFile) return simFile;
+            return _fileNameExplicit ? _fileName : string.Empty;
+        }
+    }
+
+    internal string EffectiveLanguage
+    {
+        get
+        {
+            if (_languageExplicit && _language.Length > 0) return _language;
+            if (ActiveTarget is { Language.Length: > 0 } target && CanSimulate) return target.Language;
+            if (CanSimulate && EffectiveSimulation?.Language is { Length: > 0 } simLang) return simLang;
+            return DesignToCodeHighlighter.NormalizeLanguage(null, EffectiveFileName);
+        }
+    }
+
+    internal DesignToCodeModel? EffectiveModel
+    {
+        get
+        {
+            if (_model is not null) return _model;
+            if (_modelNameExplicit) return string.IsNullOrEmpty(_modelName) ? null : new DesignToCodeModel(_modelName, ArcIcons.Sparkles);
+            return CanSimulate ? EffectiveSimulation?.Model : null;
+        }
+    }
+
+    internal bool EffectiveAutoPlay => _autoPlayExplicit ? _autoPlay : (_generator is null && CanSimulate);
+
+    // ------------------------------------------------------------------ Public Commands
+
+    /// <summary>Starts a conversion run on the current design (replacing any active run).</summary>
+    public void Generate()
+    {
+        var source = EffectiveSource;
+        if (source is null || (_generator is null && EffectiveSimulation is null))
+        {
             return;
         }
 
-        void ScheduleNext()
+        CancelRun();
+        ClearRunState();
+        _runId++;
+        int run = _runId;
+        _runCts = new CancellationTokenSource();
+        _runSource = source;
+        _runStart = _now;
+        _simulated = _generator is null;
+        _runSimulation = _simulated ? EffectiveSimulation : null;
+        _runParts = _simulated ? BuildSimulationParts() : null;
+        _runFullCode = _simulated && _runParts is not null ? JoinParts(_runParts) : string.Empty;
+
+        var motion = EffectiveMotionLevel;
+        _fullMotion = motion == ArcMotionLevel.Full;
+        _partMode = !_fullMotion;
+        _errorMessage = null;
+        _codeEngine.Language = EffectiveLanguage;
+        _codeEngine.ResetScroll(follow: true);
+
+        if (_pricingPreview is not null)
         {
-            _timer = clock.Schedule(FrameInterval, () =>
-            {
-                _timer = null;
-                if (!IsMounted) return;
-                var cur = _phase.Peek();
-                if (cur == DesignToCodePhase.Analyzing)
-                {
-                    float nextScan = _scanY.Peek() + 0.055f;
-                    _scanY.Value = Math.Min(1f, nextScan);
-                    if (nextScan >= 1f)
-                    {
-                        SetPhase(DesignToCodePhase.Writing);
-                    }
-                    ScheduleNext();
-                }
-                else if (cur == DesignToCodePhase.Writing)
-                {
-                    int nextLines = Math.Min(lines.Count, _visibleLines.Peek() + 1);
-                    _visibleLines.Value = nextLines;
-                    if (regions.Count > 0)
-                    {
-                        int rIdx = Math.Clamp((int)((nextLines / (double)Math.Max(1, lines.Count)) * regions.Count), 0, regions.Count - 1);
-                        _activeRegionId.Value = regions[rIdx].Id;
-                    }
-                    if (nextLines >= lines.Count)
-                    {
-                        SetPhase(DesignToCodePhase.Done);
-                        OnCompleted?.Invoke(string.Join('\n', lines));
-                    }
-                    else
-                    {
-                        ScheduleNext();
-                    }
-                }
-            });
+            _pricingPreview.IsYearly = false;
         }
 
-        ScheduleNext();
+        SetPhase(DesignToCodePhase.Analyzing);
+        if (_view != DesignToCodeView.Code)
+        {
+            SetViewCore(DesignToCodeView.Code, animate: IsMounted);
+        }
+
+        Announce(_simulated ? _labels.AnnounceAnalyzing + " " + _labels.SimulationNote : _labels.AnnounceAnalyzing);
+
+        if (_simulated)
+        {
+            var regions = ResolveSimulationRegions();
+            for (int i = 0; i < regions.Count; i++)
+            {
+                if (regions[i] is { } rg)
+                {
+                    AcceptRegion(run, rg);
+                }
+            }
+        }
+        else if (_generator is { } gen)
+        {
+            _ = RunGeneratorAsync(gen, source, run, _runCts.Token);
+        }
+
+        UpdateScan();
+        SyncAllImperative(animate: true);
+        UpdateClock();
+    }
+
+    /// <summary>Stops an active Analyzing or Writing run and preserves partial generated code.</summary>
+    public void Stop()
+    {
+        if (!IsRunning) return;
+        CancelRun();
+        _canvasEngine.RevealAll(animate: false);
+        EndWritingVisuals();
+        SetPhase(DesignToCodePhase.Stopped);
+        Announce(_labels.AnnounceStopped);
+        SyncAllImperative(animate: true);
+        UpdateClock();
+    }
+
+    /// <summary>Restores the simulation's sample design.</summary>
+    public void UseSample()
+    {
+        if (EffectiveSimulation?.Source is not { } sample) return;
+        StopAutoPlay();
+        _sourceCleared = false;
+        _sourceExplicit = true;
+        _source = sample;
+        _errorMessage = null;
+        ResetRun(announce: true);
+        if (IsMounted) Invalidate();
+        UpdateClock();
+    }
+
+    /// <summary>Removes the current design and returns to the drop zone.</summary>
+    public void RemoveDesign()
+    {
+        StopAutoPlay();
+        _sourceCleared = true;
+        _sourceExplicit = true;
+        _source = null;
+        _errorMessage = null;
+        ResetRun(announce: false);
+        if (IsMounted) Invalidate();
+        UpdateClock();
+    }
+
+    /// <summary>Validates and loads a design file (returns false and sets <see cref="ErrorMessage"/> if rejected).</summary>
+    public bool LoadFile(string name, Bitmap? image, long? size = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        StopAutoPlay();
+        string? err = CheckFile(name, size);
+        if (err is not null)
+        {
+            Reject(err);
+            return false;
+        }
+        _sourceCleared = false;
+        _sourceExplicit = true;
+        _source = new DesignToCodeSource(name, image, DesignToCodeSourceKind.File) { Size = size };
+        _errorMessage = null;
+        ResetRun(announce: true);
+        if (IsMounted) Invalidate();
+        UpdateClock();
+        return true;
+    }
+
+    /// <summary>Runs the configured <see cref="DesignFileImporter"/> or simulates importing a design frame.</summary>
+    public async Task ImportDesignFileAsync()
+    {
+        StopAutoPlay();
+        if (IsRunning) Stop();
+
+        if (_designFileImporter is not { } importer)
+        {
+            if (EffectiveSimulation is { Source: { } sample } sim)
+            {
+                string name = !string.IsNullOrEmpty(sim.FrameName) ? sim.FrameName! : sample.Name;
+                _sourceCleared = false;
+                _sourceExplicit = true;
+                _source = new DesignToCodeSource(name, sample.Image, DesignToCodeSourceKind.DesignFile)
+                {
+                    Sketch = sample.Sketch,
+                    SketchSize = sample.SketchSize,
+                };
+                _errorMessage = null;
+                ResetRun(announce: false);
+                Announce(_labels.AnnounceSource(name) + " " + _labels.SimulationNote);
+                if (IsMounted) Invalidate();
+                UpdateClock();
+            }
+            return;
+        }
+
+        _importCts?.Cancel();
+        _importCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _importCts = cts;
+        try
+        {
+            var imported = await importer(cts.Token);
+            if (cts.IsCancellationRequested || !ReferenceEquals(_importCts, cts)) return;
+            if (imported is not null)
+            {
+                _sourceCleared = false;
+                _sourceExplicit = true;
+                _source = imported;
+                _errorMessage = null;
+                ResetRun(announce: false);
+                Announce(_labels.AnnounceSource(imported.Name));
+                if (IsMounted) Invalidate();
+                UpdateClock();
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Cancelled by newer import or unmount.
+        }
+        catch (Exception ex)
+        {
+            Reject(_labels.ImportFailed(ex.Message));
+        }
+    }
+
+    /// <summary>Copies the currently generated code to the clipboard and triggers the Copy → Check morph.</summary>
+    public void CopyCode()
+    {
+        if (_code.Length == 0) return;
+        StopAutoPlay();
+        _lastCopiedCode = _code;
+        try
+        {
+            if (Root?.Input.Clipboard is { } clipboard)
+            {
+                _ = clipboard.SetTextAsync(_code);
+            }
+        }
+        catch
+        {
+            // Headless environments without system clipboard still confirm copy state.
+        }
+
+        _copyEngine.TriggerCopied(EffectiveMotionLevel);
+        InvalidateCopySurface();
+        Announce(_labels.Copy(EffectiveFileName) + ": " + _labels.Copied);
+        OnCopied?.Invoke(_code);
+        UpdateClock();
+    }
+
+    /// <summary>Switches the active output framework target (e.g. <c>"tsx"</c>, <c>"awaui"</c>, <c>"html"</c>).</summary>
+    public void SelectTarget(string targetId)
+    {
+        var targets = EffectiveTargets;
+        DesignToCodeTarget? found = null;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (string.Equals(targets[i].Id, targetId, StringComparison.OrdinalIgnoreCase))
+            {
+                found = targets[i];
+                break;
+            }
+        }
+        if (found is null) return;
+        if (string.Equals(_selectedTargetId, found.Id, StringComparison.OrdinalIgnoreCase)) return;
+
+        StopAutoPlay();
+        _selectedTargetId = found.Id;
+        _codeEngine.Language = EffectiveLanguage;
+        OnTargetChanged?.Invoke(found);
+
+        if (_phase == DesignToCodePhase.Done && _simulated && found.Parts is { Count: > 0 } nextParts)
+        {
+            // Instant swap of syntax-highlighted target code when already Done
+            _marks.Clear();
+            _received.Clear();
+            for (int i = 0; i < nextParts.Count; i++)
+            {
+                var pt = nextParts[i];
+                if (_marks.Count == 0 || _marks[^1].Region != pt.RegionId)
+                {
+                    _marks.Add((_received.Length, pt.RegionId));
+                }
+                _received.Append(pt.Text);
+            }
+            _shown = _received.Length;
+            _code = _received.ToString();
+            _doneLines = DesignToCodeFormat.LineCount(_code);
+            _codeEngine.SetCode(_code, RegionAt, fade: false, isWriting: false);
+            _codeEngine.RefreshRegions();
+            SyncAllImperative(animate: false);
+        }
+        else if (IsRunning && _simulated)
+        {
+            Generate();
+        }
+        else
+        {
+            SyncAllImperative(animate: false);
+        }
+
+        if (IsMounted) Invalidate();
+    }
+
+    /// <summary>Shows or hides the drag-and-drop cover over the design pane.</summary>
+    public void SetDragging(bool dragging)
+    {
+        if (_dragging == dragging) return;
+        _dragging = dragging;
+        SyncDragCoverImperative();
+    }
+
+    /// <summary>Validates a candidate file name and optional byte size against <see cref="AcceptedFileTypes"/> and <see cref="MaxFileSize"/>.</summary>
+    internal string? CheckFile(string name, long? size)
+    {
+        if (!DesignToCodeFormat.Accepts(_acceptedFileTypes, name))
+        {
+            return _labels.WrongType(DesignToCodeFormat.TypesText(_acceptedFileTypes));
+        }
+        if (size is { } bytes && bytes > _maxFileSize)
+        {
+            return _labels.TooLarge(DesignToCodeFormat.SizeText(_maxFileSize));
+        }
+        return null;
+    }
+
+    /// <summary>Shows a validation or import error without discarding an existing source.</summary>
+    internal void Reject(string error)
+    {
+        if (IsRunning) Stop();
+        _errorMessage = error;
+        Announce(error);
+        SyncAllImperative(animate: true);
+        if (IsMounted && EffectiveSource is null) Invalidate();
+        UpdateClock();
+    }
+
+    /// <summary>The region id linked to character offset <paramref name="offset"/> in the generated code.</summary>
+    internal string? RegionAt(int offset)
+    {
+        string? region = null;
+        for (int i = 0; i < _marks.Count; i++)
+        {
+            if (_marks[i].Start > offset) break;
+            region = _marks[i].Region;
+        }
+        return region;
+    }
+
+    /// <summary>Stops the autoplay loop (letting any active run finish cleanly).</summary>
+    internal void StopAutoPlay()
+    {
+        if (_autoStopped) return;
+        _autoStopped = true;
+        UpdateClock();
+    }
+
+    /// <summary>Advances the simulation and visual engines deterministically by <paramref name="seconds"/> in 60 Hz steps (tests).</summary>
+    internal void Advance(double seconds)
+    {
+        const double frame = 1.0 / 60.0;
+        while (seconds > 1e-9)
+        {
+            double dt = Math.Min(frame, seconds);
+            Step(dt);
+            seconds -= dt;
+        }
+    }
+
+    /// <summary>Runs one simulation &amp; visual animation frame of <paramref name="dt"/> seconds.</summary>
+    internal void Step(double dt)
+    {
+        dt = Math.Max(0.0, dt);
+        _now += dt;
+        var motion = EffectiveMotionLevel;
+
+        bool canvasDirty = _canvasEngine.Step(dt, motion);
+        bool codeDirty = _codeEngine.Step(dt, motion);
+        bool statusDirty = _statusEngine.Step(dt, motion);
+        bool copyDirty = _copyEngine.Step(dt, motion);
+        bool mainDirty = _mainLabelEngine.Step(dt, motion);
+        bool layerDirty = StepLayers(dt, motion);
+
+        if (IsRunning)
+        {
+            double t = _now - _runStart;
+            if (_simulated)
+            {
+                FeedSimulation(t);
+            }
+            if (_phase == DesignToCodePhase.Analyzing)
+            {
+                UpdateScan();
+                canvasDirty = true;
+                if (_received.Length > 0 && (t >= DesignToCodeToken.SweepSeconds || !_fullMotion))
+                {
+                    StartWriting();
+                    canvasDirty = true;
+                    statusDirty = true;
+                }
+            }
+            if (_phase == DesignToCodePhase.Writing)
+            {
+                if (Release(dt))
+                {
+                    codeDirty = true;
+                    canvasDirty = true;
+                    statusDirty = true;
+                }
+                if (_generatorDone && _shown >= _received.Length)
+                {
+                    Finish();
+                    codeDirty = true;
+                    canvasDirty = true;
+                    statusDirty = true;
+                    mainDirty = true;
+                }
+            }
+        }
+
+        StepAutoPlay(dt);
+
+        if (canvasDirty) InvalidateCanvasSurface();
+        if (codeDirty) InvalidateCodeSurface();
+        if (statusDirty) InvalidateStatusSurface();
+        if (copyDirty) InvalidateCopySurface();
+        if (mainDirty)
+        {
+            if (_mainLabelSurfaceRef.Current is DrawingSurfaceElement mEl)
+            {
+                mEl.InvalidateLayout();
+                mEl.InvalidatePaint();
+            }
+        }
+        if (layerDirty) SyncLayerStylesImperative();
+
+        if (!NeedsClock() && _frameTimer is not null)
+        {
+            StopClock();
+        }
+    }
+
+    /// <summary>Updates responsive layout breakpoints directly (also used in tests).</summary>
+    internal void SetWidthForTest(float width) => UpdateBreakpoints(width);
+
+    /// <summary>Simulates invoking a region box or tag (switches to Code if in Preview and scrolls region lines into view).</summary>
+    internal void InvokeRegion(string regionId)
+    {
+        StopAutoPlay();
+        _focusRegion = regionId;
+        UpdateHighlight();
+        if (_view != DesignToCodeView.Code)
+        {
+            SetViewCore(DesignToCodeView.Code, animate: IsMounted);
+        }
+        if (_codeEngine.ScrollRegionIntoView(regionId))
+        {
+            InvalidateCodeSurface();
+        }
+    }
+
+    // ------------------------------------------------------------------ Component Lifecycle
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+
+        if (!_initialized)
+        {
+            _initialized = true;
+            _phase = EffectiveSource is null ? DesignToCodePhase.Empty : DesignToCodePhase.Ready;
+            _canvasEngine.Source = EffectiveSource;
+            _codeEngine.Language = EffectiveLanguage;
+            if (_view == DesignToCodeView.Preview)
+            {
+                _codeLayerOpacity = 0.0;
+                _codeLayerTarget = 0.0;
+                _previewLayerOpacity = 1.0;
+                _previewLayerTarget = 1.0;
+            }
+        }
+
+        SyncAllImperative(animate: false);
+        if (!_readyFired)
+        {
+            _readyFired = true;
+            OnReady?.Invoke(this);
+        }
+        UpdateClock();
+    }
+
+    protected override void OnUnmount()
+    {
+        StopClock();
+        CancelRun();
+        _importCts?.Cancel();
+        _importCts?.Dispose();
+        _importCts = null;
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        _icons.Clear();
+        InvalidateAllSurfaces();
+        SyncMainButtonVisuals();
+    }
+
+    // ------------------------------------------------------------------ Internal Run Engine
+
+    private async Task RunGeneratorAsync(Func<DesignToCodeSource, DesignToCodeContext, Task> generator, DesignToCodeSource source, int run, CancellationToken token)
+    {
+        try
+        {
+            await generator(source, new DesignToCodeContext(this, run, token));
+            if (run == _runId && IsRunning)
+            {
+                _generatorDone = true;
+                _pacer.Complete();
+                UpdateClock();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Stopped or replaced.
+        }
+        catch (Exception ex)
+        {
+            if (run == _runId && IsRunning)
+            {
+                Fail(ex.Message);
+            }
+        }
+    }
+
+    internal void AcceptRegion(int run, DesignToCodeRegion region)
+    {
+        if (run != _runId || !IsRunning || string.IsNullOrEmpty(region.Id))
+        {
+            return;
+        }
+        int existing = -1;
+        for (int i = 0; i < _detectedRegions.Count; i++)
+        {
+            if (string.Equals(_detectedRegions[i].Id, region.Id, StringComparison.Ordinal))
+            {
+                existing = i;
+                break;
+            }
+        }
+        if (existing >= 0) _detectedRegions[existing] = region;
+        else _detectedRegions.Add(region);
+
+        var view = _canvasEngine.SetRegion(region);
+        if (_phase == DesignToCodePhase.Writing || !_fullMotion || (_now - _runStart) >= DesignToCodeToken.SweepSeconds)
+        {
+            _canvasEngine.Reveal(view, animate: _fullMotion);
+        }
+        _codeEngine.RefreshRegions();
+        RefreshStatus(animate: true);
+        InvalidateCanvasSurface();
+    }
+
+    internal void AcceptChunk(int run, string chunk, string? regionId)
+    {
+        if (run != _runId || !IsRunning || string.IsNullOrEmpty(chunk))
+        {
+            return;
+        }
+        if (_marks.Count == 0 || !string.Equals(_marks[^1].Region, regionId, StringComparison.Ordinal))
+        {
+            _marks.Add((_received.Length, regionId));
+        }
+        _received.Append(chunk);
+        if (!_partMode)
+        {
+            _pacer.Push(chunk);
+        }
+        UpdateClock();
+    }
+
+    private void FeedSimulation(double t)
+    {
+        if (_generatorDone) return;
+        var parts = _runParts;
+        int total = _runFullCode.Length;
+        int target = (int)Math.Min(total, Math.Max(0.0, t - DesignToCodeToken.SweepSeconds) * DesignToCodeToken.SimulationCharsPerSecond);
+        int fed = (int)_simulationFed;
+        if (target <= fed)
+        {
+            if (target >= total)
+            {
+                _generatorDone = true;
+                _pacer.Complete();
+            }
+            return;
+        }
+        if (parts is not null)
+        {
+            int offset = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                if (part is null || string.IsNullOrEmpty(part.Text)) continue;
+                int from = Math.Max(fed, offset);
+                int to = Math.Min(target, offset + part.Text.Length);
+                if (to > from)
+                {
+                    AcceptChunk(_runId, part.Text.Substring(from - offset, to - from), part.RegionId);
+                }
+                offset += part.Text.Length;
+            }
+        }
+        _simulationFed = target;
+        if (target >= total)
+        {
+            _generatorDone = true;
+            _pacer.Complete();
+        }
+    }
+
+    private void UpdateScan()
+    {
+        if (_phase != DesignToCodePhase.Analyzing || !_fullMotion)
+        {
+            _canvasEngine.ScanPosition = double.NaN;
+            if (_phase == DesignToCodePhase.Analyzing)
+            {
+                _canvasEngine.RevealAll(animate: false);
+            }
+            return;
+        }
+        double t = _now - _runStart;
+        double position = (t % DesignToCodeToken.SweepSeconds) / DesignToCodeToken.SweepSeconds;
+        _canvasEngine.ScanPosition = position;
+        var views = _canvasEngine.Views;
+        for (int i = 0; i < views.Count; i++)
+        {
+            var v = views[i];
+            if (!v.IsRevealed && (t >= DesignToCodeToken.SweepSeconds || v.Region.Fraction.Y <= position))
+            {
+                _canvasEngine.Reveal(v, animate: true);
+            }
+        }
+    }
+
+    private void StartWriting()
+    {
+        SetPhase(DesignToCodePhase.Writing);
+        _canvasEngine.ScanPosition = double.NaN;
+        _canvasEngine.RevealAll(animate: _fullMotion);
+        var regionLabels = new List<string>(_detectedRegions.Count);
+        for (int i = 0; i < _detectedRegions.Count; i++)
+        {
+            regionLabels.Add(_detectedRegions[i].Label);
+        }
+        Announce(_labels.AnnounceRegions(regionLabels));
+        SyncAllImperative(animate: true);
+    }
+
+    private bool Release(double dt)
+    {
+        int before = _shown;
+        if (_partMode)
+        {
+            _partClock += dt;
+            if (_partClock >= DesignToCodeToken.PartSeconds || _shown == 0)
+            {
+                int next = -1;
+                for (int i = 0; i < _marks.Count; i++)
+                {
+                    if (_marks[i].Start > _shown)
+                    {
+                        next = _marks[i].Start;
+                        break;
+                    }
+                }
+                if (next > 0)
+                {
+                    _shown = next;
+                }
+                else if (_generatorDone)
+                {
+                    _shown = _received.Length;
+                }
+                if (_shown != before)
+                {
+                    _partClock = 0.0;
+                }
+            }
+        }
+        else
+        {
+            int batchLen = _pacer.TickLength(TimeSpan.FromSeconds(_now));
+            if (batchLen > 0)
+            {
+                _shown = Math.Min(_received.Length, _shown + batchLen);
+            }
+        }
+
+        if (_shown != before)
+        {
+            ShowCode(fade: _fullMotion);
+            return true;
+        }
+        return false;
+    }
+
+    private void ShowCode(bool fade)
+    {
+        _code = _received.ToString(0, _shown);
+        _codeEngine.SetCode(_code, RegionAt, fade, isWriting: true);
+        string? writing = _shown > 0 ? RegionAt(_shown - 1) : null;
+        _canvasEngine.Active = writing;
+        _codeEngine.WritingRegion = writing;
+        SyncCodeActionsImperative();
+        RefreshStatus(animate: false);
+    }
+
+    private void Finish()
+    {
+        _runCts?.Dispose();
+        _runCts = null;
+        EndWritingVisuals();
+        _doneLines = DesignToCodeFormat.LineCount(_code);
+        _doneElapsed = TimeSpan.FromSeconds(Math.Max(0.0, _now - _runStart));
+        SetPhase(DesignToCodePhase.Done);
+        Announce(_labels.AnnounceDone(_doneLines, _doneElapsed));
+        SyncAllImperative(animate: true);
+
+        if (_autoStage == AutoStage.Running)
+        {
+            _autoStage = AutoStage.HoldCode;
+            _autoClock = 0.0;
+        }
+        UpdateClock();
+
+        OnCompleted?.Invoke(_code);
+        OnCompletedArgs?.Invoke(new DesignToCodeCompletedEventArgs(_code, _runSource ?? new DesignToCodeSource(), _doneLines, _doneElapsed));
+    }
+
+    private void Fail(string reason)
+    {
+        CancelRun();
+        _canvasEngine.RevealAll(animate: false);
+        EndWritingVisuals();
+        _errorMessage = _labels.Failed(reason);
+        SetPhase(DesignToCodePhase.Error);
+        Announce(_errorMessage);
+        SyncAllImperative(animate: true);
+        UpdateClock();
+    }
+
+    private void EndWritingVisuals()
+    {
+        _canvasEngine.Active = null;
+        _canvasEngine.ScanPosition = double.NaN;
+        _codeEngine.WritingRegion = null;
+    }
+
+    private void CancelRun()
+    {
+        if (_runCts is not null)
+        {
+            _runCts.Cancel();
+            _runCts.Dispose();
+            _runCts = null;
+        }
+        _runId++;
+    }
+
+    private void ClearRunState()
+    {
+        _detectedRegions.Clear();
+        _received.Clear();
+        _marks.Clear();
+        _pacer.Reset();
+        _shown = 0;
+        _partClock = 0.0;
+        _simulationFed = 0.0;
+        _generatorDone = false;
+        _canvasHover = null;
+        _codeHover = null;
+        _focusRegion = null;
+        _keyboardRegionIndex = -1;
+        _canvasEngine.ClearRegions();
+        EndWritingVisuals();
+        _code = string.Empty;
+        _codeEngine.SetCode(string.Empty, RegionAt, fade: false, isWriting: false);
+        _customPreviewKey = null;
+        _customPreviewNode = null;
+        UpdateHighlight();
+    }
+
+    private void ResetRun(bool announce)
+    {
+        CancelRun();
+        ClearRunState();
+        var src = EffectiveSource;
+        _canvasEngine.Source = src;
+        SetPhase(src is null ? DesignToCodePhase.Empty : DesignToCodePhase.Ready);
+        if (_view != DesignToCodeView.Code)
+        {
+            SetViewCore(DesignToCodeView.Code, animate: false);
+        }
+        if (announce && src is not null)
+        {
+            Announce(_labels.AnnounceSource(src.Name));
+        }
+        SyncAllImperative(animate: false);
     }
 
     private void SetPhase(DesignToCodePhase next)
     {
-        _phase.Value = next;
+        if (_phase == next) return;
+        _phase = next;
         OnPhaseChanged?.Invoke(next);
     }
 
-    protected override Node Build()
+    private void StepAutoPlay(double dt)
     {
-        var tokens = ArcThemeManager.Tokens;
-        var regions = Regions is { Count: > 0 } r ? r : s_defaultRegions;
-        var lines = CodeLines is { Count: > 0 } l ? l : s_defaultCodeLines;
-        var phase = _phase.Value;
-        var view = _view.Value;
-        float scanY = _scanY.Value;
-        int visLines = _visibleLines.Value;
-        string? activeRegion = _activeRegionId.Value;
-
-        UseEffect(() =>
+        if (_autoStopped || !EffectiveAutoPlay) return;
+        bool loops = EffectiveMotionLevel == ArcMotionLevel.Full;
+        switch (_autoStage)
         {
-            if (!_initialized.Peek())
-            {
-                _initialized.Value = true;
-                if (AutoPlay) StartGeneration(lines, regions);
-                else
+            case AutoStage.Idle:
+                if (_phase == DesignToCodePhase.Ready && EffectiveSource is not null)
                 {
-                    _scanY.Value = 1f;
-                    _visibleLines.Value = lines.Count;
-                    _phase.Value = DesignToCodePhase.Done;
+                    _autoStage = AutoStage.Running;
+                    Generate();
                 }
-            }
-            return null;
-        });
-
-        // Left design canvas with wireframe mockup + scanline + region highlights
-        var sketchCanvas = new PaintSurface((dc, rect) =>
-        {
-            dc.Save();
-            dc.Translate(rect.X, rect.Y);
-            float w = rect.Width;
-            float h = rect.Height;
-
-            dc.FillRoundRect(new RoundRect(new Rect(0, 0, w, h), 12f), tokens.SurfaceMuted);
-            dc.StrokeRoundRect(new RoundRect(new Rect(0.5f, 0.5f, w - 1f, h - 1f), 12f), tokens.Border, new Stroke(1f));
-
-            // Inner pricing card wireframe
-            var card = new Rect(w * 0.08f, h * 0.07f, w * 0.84f, h * 0.86f);
-            dc.FillRoundRect(new RoundRect(card, 10f), tokens.Surface);
-            dc.StrokeRoundRect(new RoundRect(card, 10f), tokens.BorderSubtle, new Stroke(1f));
-
-            // Mockup UI elements inside card
-            dc.FillRoundRect(new RoundRect(new Rect(card.X + 12f, card.Y + 12f, 48f, 12f), 6f), ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.25f));
-            dc.FillRoundRect(new RoundRect(new Rect(card.X + 12f, card.Y + 34f, card.Width * 0.45f, 16f), 4f), ArcSpecialAiParts.WithAlpha(tokens.Foreground, 0.65f));
-            dc.FillRoundRect(new RoundRect(new Rect(card.X + 12f, card.Y + 56f, card.Width * 0.72f, 7f), 3f), ArcSpecialAiParts.WithAlpha(tokens.Foreground, 0.22f));
-            for (int k = 0; k < 3; k++)
-            {
-                float fy = card.Y + 80f + k * 15f;
-                ArcSpecialAiParts.DrawCircle(dc, card.X + 16f, fy + 3f, 3.5f, ArcSpecialAiParts.WithAlpha(tokens.Success, 0.75f));
-                dc.FillRoundRect(new RoundRect(new Rect(card.X + 25f, fy, card.Width * (0.58f - k * 0.07f), 6f), 3f), ArcSpecialAiParts.WithAlpha(tokens.Foreground, 0.25f));
-            }
-            dc.FillRoundRect(new RoundRect(new Rect(card.X + 12f, card.Bottom - 32f, card.Width - 24f, 20f), 6f), tokens.Accent);
-
-            // Region overlays
-            for (int i = 0; i < regions.Count; i++)
-            {
-                var rg = regions[i];
-                bool isHot = string.Equals(activeRegion, rg.Id, StringComparison.Ordinal);
-                var rr = new RoundRect(new Rect(rg.X * w, rg.Y * h, rg.W * w, rg.H * h), 6f);
-                if (isHot)
+                break;
+            case AutoStage.Running:
+                if (!IsRunning && _phase != DesignToCodePhase.Done)
                 {
-                    dc.FillRoundRect(rr, ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.12f));
-                    dc.StrokeRoundRect(rr, tokens.Accent, new Stroke(1.5f));
+                    _autoStage = AutoStage.Finished;
                 }
-                else if (phase != DesignToCodePhase.Analyzing || scanY >= rg.Y)
+                break;
+            case AutoStage.HoldCode:
+                _autoClock += dt;
+                if (_autoClock >= DesignToCodeToken.HoldCodeSeconds)
                 {
-                    dc.StrokeRoundRect(rr, ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.32f), s_dashedStroke);
-                }
-            }
-
-            // Active scanline during Analyzing
-            if (phase == DesignToCodePhase.Analyzing)
-            {
-                float sy = scanY * h;
-                dc.FillRect(new Rect(0, MathF.Max(0, sy - 16f), w, 16f), ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.14f));
-                dc.DrawLine(new Point(0, sy), new Point(w, sy), tokens.Accent, new Stroke(2f));
-            }
-
-            dc.Restore();
-        })
-        {
-            Width = 210f,
-            Height = 200f,
-            Class = "block w-full",
-        };
-        sketchCanvas.Attributes["data-slot"] = "arc-design-to-code-canvas";
-
-        // Region selector pills
-        var regionPills = new NodeList(regions.Count);
-        for (int i = 0; i < regions.Count; i++)
-        {
-            var rg = regions[i];
-            bool hot = string.Equals(activeRegion, rg.Id, StringComparison.Ordinal);
-            var btn = new UIButton(rg.Label)
-            {
-                Key = rg.Id,
-                Class = ArcSpecialAiParts.Cn(
-                    "rounded-pill border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
-                    hot ? "border-accent bg-accent-subtle text-accent" : "border-border-subtle bg-surface-muted/50 text-secondary hover:text-foreground"),
-                OnClick = _ => _activeRegionId.Value = hot ? null : rg.Id,
-            };
-            btn.Attributes["type"] = "button";
-            regionPills.Add(btn);
-        }
-
-        // Right output pane (Code vs Live Preview)
-        Node outputBody;
-        if (view == DesignToCodeView.Preview)
-        {
-            outputBody = new Div
-            {
-                Class = "flex flex-col gap-2.5 rounded-panel border border-border bg-surface p-4 shadow-resting",
-                Children =
-                [
-                    new Span("Pro Plan") { Class = "self-start rounded-pill bg-accent-subtle px-2 py-0.5 text-[10px] font-semibold text-accent" },
-                    new UIText("$29 / seat") { Class = "text-lg font-bold tracking-tight text-foreground" },
-                    new UIText("Unlimited agents, SSO, and priority support.") { Class = "text-xs text-secondary" },
-                    new UIButton("Upgrade now")
+                    if (!loops)
                     {
-                        Class = "mt-1 inline-flex h-8 items-center justify-center rounded-control border-0 bg-accent px-3 text-xs font-medium text-accent-foreground",
-                    },
-                ],
-            };
+                        _autoStage = AutoStage.Finished;
+                        break;
+                    }
+                    _autoStage = AutoStage.HoldPreview;
+                    _autoClock = 0.0;
+                    _previewActed = false;
+                    SetViewCore(DesignToCodeView.Preview, animate: true);
+                }
+                break;
+            case AutoStage.HoldPreview:
+                _autoClock += dt;
+                if (!_previewActed && _autoClock >= DesignToCodeToken.PreviewActionSeconds)
+                {
+                    _previewActed = true;
+                    if (_pricingPreview is not null && _runSimulation?.PreviewAction is { } act)
+                    {
+                        act(_pricingPreview);
+                    }
+                }
+                if (_autoClock >= DesignToCodeToken.HoldPreviewSeconds)
+                {
+                    _autoStage = AutoStage.Running;
+                    Generate();
+                }
+                break;
+        }
+    }
+
+    private IReadOnlyList<DesignToCodeRegion> ResolveSimulationRegions()
+    {
+        if (_regionsProp is { Count: > 0 } custom) return custom;
+        if (_runSimulation?.Regions is { Count: > 0 } sim) return (IReadOnlyList<DesignToCodeRegion>)sim;
+        return DesignToCodeSimulation.DefaultRegions;
+    }
+
+    private IReadOnlyList<DesignToCodeSimulationPart> BuildSimulationParts()
+    {
+        if (_codeLinesProp is { Count: > 0 } lines)
+        {
+            var regions = ResolveSimulationRegions();
+            var list = new List<DesignToCodeSimulationPart>(lines.Count);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string? rid = regions.Count > 0
+                    ? regions[Math.Clamp((int)((i / (double)lines.Count) * regions.Count), 0, regions.Count - 1)].Id
+                    : null;
+                list.Add(new DesignToCodeSimulationPart(lines[i] + "\n", rid));
+            }
+            return list;
+        }
+        if (ActiveTarget is { Parts: { Count: > 0 } targetParts })
+        {
+            return targetParts;
+        }
+        if (_runSimulation?.Parts is { Count: > 0 } simParts)
+        {
+            return (IReadOnlyList<DesignToCodeSimulationPart>)simParts;
+        }
+        return DesignToCodeSimulation.DefaultReactParts;
+    }
+
+    private static string JoinParts(IReadOnlyList<DesignToCodeSimulationPart> parts)
+    {
+        var sb = new StringBuilder(1024);
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (parts[i]?.Text is { Length: > 0 } t) sb.Append(t);
+        }
+        return sb.ToString();
+    }
+
+    // ------------------------------------------------------------------ Layer Crossfade & Preview
+
+    private void SetViewCore(DesignToCodeView next, bool animate)
+    {
+        if (_view == next) return;
+        _view = next;
+        OnViewChanged?.Invoke(next);
+
+        bool showPreview = next == DesignToCodeView.Preview;
+        var motion = EffectiveMotionLevel;
+        if (!animate || motion == ArcMotionLevel.Off)
+        {
+            _codeLayerOpacity = showPreview ? 0.0 : 1.0;
+            _codeLayerTarget = _codeLayerOpacity;
+            _previewLayerOpacity = showPreview ? 1.0 : 0.0;
+            _previewLayerTarget = _previewLayerOpacity;
+            _layersAnimating = false;
         }
         else
         {
-            int count = Math.Clamp(visLines, 0, lines.Count);
-            string codeText = count > 0
-                ? JoinFirstLines(lines, count) + (phase == DesignToCodePhase.Writing ? " ▍" : "")
-                : "// Scanning design layout...";
-            outputBody = new Div
+            bool reduced = motion == ArcMotionLevel.Reduced;
+            _codeLayerTarget = showPreview ? 0.0 : 1.0;
+            _previewLayerTarget = showPreview ? 1.0 : 0.0;
+            _codeLayerDuration = reduced ? DesignToCodeToken.LayerReducedSeconds : (showPreview ? DesignToCodeToken.LayerOutSeconds : DesignToCodeToken.LayerInSeconds);
+            _previewLayerDuration = reduced ? DesignToCodeToken.LayerReducedSeconds : (showPreview ? DesignToCodeToken.LayerInSeconds : DesignToCodeToken.LayerOutSeconds);
+            _layersAnimating = true;
+        }
+
+        RefreshPreview();
+        SyncViewToggleImperative();
+        SyncLayerStylesImperative();
+        UpdateClock();
+    }
+
+    private bool StepLayers(double dt, ArcMotionLevel motion)
+    {
+        if (!_layersAnimating) return false;
+        if (motion == ArcMotionLevel.Off)
+        {
+            _codeLayerOpacity = _codeLayerTarget;
+            _previewLayerOpacity = _previewLayerTarget;
+            _layersAnimating = false;
+            return true;
+        }
+        _codeLayerOpacity = MoveToward(_codeLayerOpacity, _codeLayerTarget, dt / Math.Max(0.001, _codeLayerDuration));
+        _previewLayerOpacity = MoveToward(_previewLayerOpacity, _previewLayerTarget, dt / Math.Max(0.001, _previewLayerDuration));
+        if (Math.Abs(_codeLayerOpacity - _codeLayerTarget) < 0.002 && Math.Abs(_previewLayerOpacity - _previewLayerTarget) < 0.002)
+        {
+            _codeLayerOpacity = _codeLayerTarget;
+            _previewLayerOpacity = _previewLayerTarget;
+            _layersAnimating = false;
+        }
+        return true;
+    }
+
+    private static double MoveToward(double cur, double target, double step)
+        => target > cur ? Math.Min(target, cur + step) : Math.Max(target, cur - step);
+
+    private void RefreshPreview()
+    {
+        bool ready = _phase == DesignToCodePhase.Done && EffectiveSource is not null;
+        if (ready && _previewFactory is { } factory && _view == DesignToCodeView.Preview)
+        {
+            string key = FormattableString.Invariant($"{_runId}:{_code.Length}:{EffectiveFileName}");
+            if (!string.Equals(_customPreviewKey, key, StringComparison.Ordinal))
             {
-                Class = "min-h-[168px] rounded-panel border border-border-subtle bg-surface-muted/50 p-3 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap",
-                Children = [new UIText(codeText)],
+                _customPreviewKey = key;
+                _customPreviewNode = factory(_code, EffectiveSource!);
+                if (IsMounted) Invalidate();
+            }
+        }
+        else if (ready && _simulated && _runSimulation?.PreviewFactory is { } simFactory && _view == DesignToCodeView.Preview)
+        {
+            string key = FormattableString.Invariant($"sim:{_runId}:{_code.Length}");
+            if (!string.Equals(_customPreviewKey, key, StringComparison.Ordinal))
+            {
+                _customPreviewKey = key;
+                _customPreviewNode = simFactory(_code, EffectiveSource!);
+                if (IsMounted) Invalidate();
+            }
+        }
+        SyncPreviewVisibilityImperative();
+    }
+
+    // ------------------------------------------------------------------ Imperative Zero-Rebuild Sync
+
+    private void SyncAllImperative(bool animate)
+    {
+        SyncRootAttributesImperative();
+        SyncDesignPaneImperative();
+        SyncCodePlaceholder(animate);
+        SyncCodeActionsImperative();
+        SyncViewToggleImperative();
+        SyncLayerStylesImperative();
+        SyncPreviewVisibilityImperative();
+        RefreshStatus(animate);
+        SyncMainAction(animate);
+        SyncBreakpointsImperative();
+        InvalidateAllSurfaces();
+    }
+
+    private void SyncRootAttributesImperative()
+    {
+        if (_rootRef.Current is not { } root) return;
+        root.SetAttributeOverride("data-phase", PhaseAttribute(_phase));
+        root.SetAttributeOverride("data-view", _view == DesignToCodeView.Preview ? "preview" : "code");
+        root.SetAttributeOverride("data-running", IsRunning ? "true" : "false");
+        root.SetAttributeOverride("data-empty", EffectiveSource is null ? "true" : "false");
+        root.SetAttributeOverride("data-has-code", _code.Length > 0 ? "true" : "false");
+        root.SetAttributeOverride("data-error", _errorMessage is not null ? "true" : "false");
+        root.SetAttributeOverride("data-stacked", _isStacked ? "true" : "false");
+        root.SetAttributeOverride("data-compact", _isCompact ? "true" : "false");
+        root.SetAttributeOverride("data-narrow", _isNarrow ? "true" : "false");
+        root.SetAttributeOverride("data-dragging", _dragging ? "true" : "false");
+    }
+
+    private void SyncDesignPaneImperative()
+    {
+        var source = EffectiveSource;
+        bool hasSource = source is not null;
+        _canvasEngine.Source = source;
+
+        if (_canvasWrapRef.Current is { } cw)
+        {
+            cw.SetStyleOverride("display", hasSource ? "block" : "none");
+        }
+        if (_dropZoneRef.Current is { } dz)
+        {
+            dz.SetStyleOverride("display", hasSource ? "none" : "flex");
+        }
+        if (_removeBtnRef.Current is { } rm)
+        {
+            rm.SetStyleOverride("display", hasSource ? "inline-flex" : "none");
+        }
+        if (_dropErrorRef.Current is { } derr)
+        {
+            derr.SetStyleOverride("display", !hasSource && _errorMessage is not null ? "block" : "none");
+        }
+        if (_canvasSurfaceRef.Current is { } cs && source is not null)
+        {
+            cs.SetAttributeOverride("aria-label", _labels.Screenshot(source.Name));
+        }
+        SyncDragCoverImperative();
+    }
+
+    private void SyncDragCoverImperative()
+    {
+        if (_rootRef.Current is { } root)
+        {
+            root.SetAttributeOverride("data-dragging", _dragging ? "true" : "false");
+        }
+        if (_dragCoverRef.Current is { } cover)
+        {
+            cover.SetStyleOverride("display", _dragging ? "flex" : "none");
+        }
+    }
+
+    private void SyncCodePlaceholder(bool animate)
+    {
+        string? text = _code.Length > 0
+            ? null
+            : EffectiveSource is null
+                ? _labels.PlaceholderEmpty
+                : _phase switch
+                {
+                    DesignToCodePhase.Analyzing or DesignToCodePhase.Writing => _labels.PlaceholderAnalyzing,
+                    DesignToCodePhase.Error => _errorMessage,
+                    _ => _labels.PlaceholderReady(EffectiveFileName),
+                };
+        _codeEngine.SetPlaceholder(text, EffectiveMotionLevel, animate);
+        InvalidateCodeSurface();
+    }
+
+    private void SyncCodeActionsImperative()
+    {
+        bool hasCode = _code.Length > 0;
+        if (_copyBtnRef.Current is { } copyBtn)
+        {
+            copyBtn.SetAttributeOverride("aria-disabled", hasCode ? "false" : "true");
+            copyBtn.SetAttributeOverride("aria-label", _labels.Copy(EffectiveFileName));
+            copyBtn.SetStyleOverride("opacity", hasCode ? "1" : "0.45");
+            copyBtn.SetStyleOverride("pointer-events", hasCode ? "auto" : "none");
+        }
+        if (_codeSurfaceRef.Current is { } codeEl)
+        {
+            codeEl.SetAttributeOverride("aria-label", _labels.CodeArea(EffectiveFileName));
+            codeEl.SetAttributeOverride("aria-busy", _phase == DesignToCodePhase.Writing ? "true" : "false");
+            codeEl.SetAttributeOverride("data-busy", _phase == DesignToCodePhase.Writing ? _labels.Busy : string.Empty);
+        }
+        InvalidateCopySurface();
+    }
+
+    private void SyncViewToggleImperative()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        bool isCode = _view == DesignToCodeView.Code;
+        ApplySegmentStyle(_codeTabRef.Current, isCode, tokens);
+        ApplySegmentStyle(_previewTabRef.Current, !isCode, tokens);
+    }
+
+    private static void ApplySegmentStyle(Element? el, bool active, ArcDesignTokens tokens)
+    {
+        if (el is null) return;
+        el.SetAttributeOverride("aria-selected", active ? "true" : "false");
+        el.SetAttributeOverride("data-state", active ? "active" : "inactive");
+        el.SetStyleOverride("background-color", active ? ArcSpecialAiParts.CssColor(tokens.Surface) : "transparent");
+        el.SetStyleOverride("color", active ? ArcSpecialAiParts.CssColor(tokens.Foreground) : ArcSpecialAiParts.CssColor(tokens.TextMuted));
+    }
+
+    private void SyncLayerStylesImperative()
+    {
+        bool showPreview = _view == DesignToCodeView.Preview;
+        if (_codeLayerRef.Current is { } cl)
+        {
+            cl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_codeLayerOpacity, 0.0, 1.0):0.###}"));
+            cl.SetStyleOverride("pointer-events", !showPreview ? "auto" : "none");
+            cl.SetStyleOverride("visibility", _codeLayerOpacity <= 0.002 ? "hidden" : "visible");
+        }
+        if (_previewLayerRef.Current is { } pl)
+        {
+            pl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_previewLayerOpacity, 0.0, 1.0):0.###}"));
+            pl.SetStyleOverride("pointer-events", showPreview ? "auto" : "none");
+            pl.SetStyleOverride("visibility", _previewLayerOpacity <= 0.002 ? "hidden" : "visible");
+        }
+    }
+
+    private void SyncPreviewVisibilityImperative()
+    {
+        bool ready = _phase == DesignToCodePhase.Done && EffectiveSource is not null;
+        bool hasBuiltInOrFactory = ready && (_customPreviewNode is not null || _previewFactory is not null || (_simulated && _runSimulation is not null && _runSimulation.PreviewFactory is null));
+        if (_previewReadyHostRef.Current is { } rh)
+        {
+            rh.SetStyleOverride("display", hasBuiltInOrFactory ? "flex" : "none");
+        }
+        if (_previewNoteHostRef.Current is { } nh)
+        {
+            nh.SetStyleOverride("display", hasBuiltInOrFactory ? "none" : "flex");
+        }
+    }
+
+    private void RefreshStatus(bool animate)
+    {
+        var source = EffectiveSource;
+        int regions = _detectedRegions.Count;
+        DesignToCodeStatusParts next;
+
+        if (_errorMessage is { } error)
+        {
+            next = new(ArcIcons.CircleAlert, error, null, null, DesignToCodeStatusTone.Danger, IsError: true);
+        }
+        else
+        {
+            next = _phase switch
+            {
+                DesignToCodePhase.Empty => new(ArcIcons.Upload, _labels.StatusEmpty, null, null, DesignToCodeStatusTone.Muted, false),
+                DesignToCodePhase.Analyzing => new(ArcIcons.ScanText, _labels.StatusAnalyzing, _isCompact ? null : source?.Name,
+                    _isNarrow || regions <= 0 ? null : _labels.Regions(regions), DesignToCodeStatusTone.Accent, false),
+                DesignToCodePhase.Writing => new(ArcIcons.Code, _labels.StatusWriting, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : _labels.Regions(regions), DesignToCodeStatusTone.Accent, false),
+                DesignToCodePhase.Done => new(ArcIcons.CircleCheck, _labels.StatusDone, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : _labels.DoneMeta(_doneLines, _doneElapsed), DesignToCodeStatusTone.Success, false),
+                DesignToCodePhase.Stopped => new(ArcIcons.Square, _labels.StatusStopped, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : _labels.StoppedMeta, DesignToCodeStatusTone.Muted, false),
+                _ => new(ArcIcons.Image, _labels.StatusReady, _isCompact ? null : source?.Name, null, DesignToCodeStatusTone.Muted, false),
             };
         }
 
-        // Header toolbar
-        var codeTab = MakeTab("Code", view == DesignToCodeView.Code, "arc-design-to-code-view-code", () => _view.Value = DesignToCodeView.Code);
-        var previewTab = MakeTab("Preview", view == DesignToCodeView.Preview, "arc-design-to-code-view-preview", () => _view.Value = DesignToCodeView.Preview);
-
-        bool busy = phase is DesignToCodePhase.Analyzing or DesignToCodePhase.Writing;
-        var runBtn = new UIButton
+        if (_statusEngine.Update(next, EffectiveMotionLevel, animate))
         {
-            Class = "inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+            InvalidateStatusSurface();
+        }
+    }
+
+    private void SyncMainAction(bool animate)
+    {
+        bool running = IsRunning;
+        string label = running
+            ? _labels.Stop
+            : _phase switch
+            {
+                DesignToCodePhase.Done or DesignToCodePhase.Stopped => _labels.Regenerate,
+                DesignToCodePhase.Error => _labels.TryAgain,
+                _ => _labels.Generate,
+            };
+
+        if (_mainLabelEngine.Update(label, isSecondary: running, EffectiveMotionLevel, animate))
+        {
+            if (_mainLabelSurfaceRef.Current is DrawingSurfaceElement el)
+            {
+                el.InvalidateLayout();
+                el.InvalidatePaint();
+            }
+        }
+        SyncMainButtonVisuals();
+    }
+
+    private void SyncMainButtonVisuals()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        bool running = IsRunning;
+        bool enabled = running || EffectiveSource is not null;
+
+        if (_mainBtnRef.Current is { } btn)
+        {
+            btn.SetAttributeOverride("aria-label", _mainLabelEngine.Label);
+            btn.SetAttributeOverride("aria-disabled", enabled ? "false" : "true");
+            btn.SetAttributeOverride("data-variant", running ? "secondary" : "primary");
+            btn.SetStyleOverride("background-color", running ? ArcSpecialAiParts.CssColor(tokens.Surface) : ArcSpecialAiParts.CssColor(tokens.Accent));
+            btn.SetStyleOverride("color", running ? ArcSpecialAiParts.CssColor(tokens.Foreground) : ArcSpecialAiParts.CssColor(tokens.AccentForeground));
+            btn.SetStyleOverride("border-color", running ? ArcSpecialAiParts.CssColor(tokens.Border) : "transparent");
+            btn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
+            btn.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
+        }
+        if (_importBtnRef.Current is { } imp)
+        {
+            imp.SetAttributeOverride("aria-disabled", running ? "true" : "false");
+            imp.SetStyleOverride("opacity", running ? "0.45" : "1");
+            imp.SetStyleOverride("pointer-events", running ? "none" : "auto");
+        }
+    }
+
+    private void UpdateBreakpoints(float width)
+    {
+        if (width <= 1f) return;
+        _cardWidth = width;
+        bool stacked = width < DesignToCodeToken.SplitWidth;
+        bool compact = width < DesignToCodeToken.CompactWidth;
+        bool narrow = width < DesignToCodeToken.NarrowWidth;
+        if (stacked == _isStacked && compact == _isCompact && narrow == _isNarrow)
+        {
+            return;
+        }
+        _isStacked = stacked;
+        _isCompact = compact;
+        _isNarrow = narrow;
+        SyncBreakpointsImperative();
+        RefreshStatus(animate: false);
+    }
+
+    private void SyncBreakpointsImperative()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        SyncRootAttributesImperative();
+
+        if (_splitRef.Current is { } split)
+        {
+            split.SetStyleOverride("flex-direction", _isStacked ? "column" : "row");
+        }
+        if (_designPaneRef.Current is { } dp)
+        {
+            dp.SetStyleOverride("width", _isStacked ? "100%" : FormattableString.Invariant($"{DesignToCodeToken.DesignPaneWidth:0}px"));
+            dp.SetStyleOverride("flex-shrink", _isStacked ? "1" : "0");
+        }
+        if (_outputPaneRef.Current is { } op)
+        {
+            string borderColor = ArcSpecialAiParts.CssColor(tokens.Border);
+            op.SetStyleOverride("border-left", _isStacked ? "0px solid transparent" : $"1px solid {borderColor}");
+            op.SetStyleOverride("border-top", _isStacked ? $"1px solid {borderColor}" : "0px solid transparent");
+        }
+        if (_sourceNameRef.Current is { } sn)
+        {
+            sn.SetStyleOverride("display", _isNarrow || EffectiveSource is null ? "none" : "block");
+        }
+        if (_modelNameRef.Current is { } mn)
+        {
+            mn.SetStyleOverride("display", _isNarrow || EffectiveModel is null ? "none" : "block");
+        }
+        if (_importLabelRef.Current is { } il)
+        {
+            il.SetStyleOverride("display", _isCompact ? "none" : "inline");
+        }
+    }
+
+    private void UpdateHighlight()
+    {
+        string? region = HighlightedRegion;
+        bool cChanged = !string.Equals(_canvasEngine.Highlighted, region, StringComparison.Ordinal);
+        bool kChanged = !string.Equals(_codeEngine.HighlightedRegion, region, StringComparison.Ordinal);
+        _canvasEngine.Highlighted = region;
+        _codeEngine.HighlightedRegion = region;
+        if (cChanged) InvalidateCanvasSurface();
+        if (kChanged) InvalidateCodeSurface();
+    }
+
+    private void Announce(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _lastAnnouncement = text;
+        if (_announcerRef.Current is { } el)
+        {
+            el.SetAttributeOverride("aria-label", text);
+        }
+    }
+
+    // ------------------------------------------------------------------ Single UIClock Loop (0 idle timers!)
+
+    private bool NeedsClock()
+    {
+        if (!IsMounted) return false;
+        if (IsRunning) return true;
+        if (EffectiveAutoPlay && !_autoStopped && _autoStage != AutoStage.Finished && EffectiveSource is not null) return true;
+        var motion = EffectiveMotionLevel;
+        return _layersAnimating
+            || _canvasEngine.IsAnimating(motion)
+            || _codeEngine.IsAnimating(motion)
+            || _statusEngine.IsAnimating(motion)
+            || _copyEngine.IsAnimating(motion)
+            || _mainLabelEngine.IsAnimating(motion);
+    }
+
+    private void UpdateClock()
+    {
+        if (!NeedsClock())
+        {
+            StopClock();
+            return;
+        }
+        if (_frameTimer is not null) return;
+        if (Root?.Clock is not { } clock) return;
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopClock()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void StepFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+
+        double dt = 0.016;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                dt = Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1);
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        if (!UsesManualTime)
+        {
+            Step(dt);
+        }
+
+        if (NeedsClock() && Root?.Clock is { } nextClock)
+        {
+            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ Surface Paint & Invalidation
+
+    private void PaintCanvasSurface(DrawingSurfacePaintContext ctx)
+        => _canvasEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+
+    private void PaintCodeSurface(DrawingSurfacePaintContext ctx)
+        => _codeEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), _icons);
+
+    private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
+        => _statusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), _icons);
+
+    private void PaintCopySurface(DrawingSurfacePaintContext ctx)
+        => _copyEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _copyHovered, disabled: _code.Length == 0, _icons);
+
+    private void PaintMainLabelSurface(DrawingSurfacePaintContext ctx)
+        => _mainLabelEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctx.TextEngine, ArcThemeManager.PeekTokens());
+
+    private void InvalidateCanvasSurface() => (_canvasSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateCodeSurface() => (_codeSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateStatusSurface() => (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateCopySurface() => (_copySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateCanvasSurface();
+        InvalidateCodeSurface();
+        InvalidateStatusSurface();
+        InvalidateCopySurface();
+        (_mainLabelSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    // ------------------------------------------------------------------ Input Handlers
+
+    private void HandleRootPointerDown(PointerEvent _) => StopAutoPlay();
+
+    private void HandleRootKeyDown(KeyEvent e)
+    {
+        StopAutoPlay();
+        if ((e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)) && IsRunning)
+        {
+            Stop();
+            e.PreventDefault();
+        }
+    }
+
+    private void HandleCanvasPointerMove(PointerEvent e)
+    {
+        if (_canvasSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
+        var local = new Point(e.Position.X - el.BoundingRect.X, e.Position.Y - el.BoundingRect.Y);
+        string? hit = _canvasEngine.HitTest(local);
+        if (!string.Equals(_canvasHover, hit, StringComparison.Ordinal))
+        {
+            _canvasHover = hit;
+            UpdateHighlight();
+        }
+    }
+
+    private void HandleCanvasPointerLeave(PointerEvent _)
+    {
+        if (_canvasHover is not null)
+        {
+            _canvasHover = null;
+            UpdateHighlight();
+        }
+    }
+
+    private void HandleCanvasPointerDown(PointerEvent e)
+    {
+        StopAutoPlay();
+        if (_canvasSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
+        var local = new Point(e.Position.X - el.BoundingRect.X, e.Position.Y - el.BoundingRect.Y);
+        if (_canvasEngine.HitTest(local) is { } regionId)
+        {
+            InvokeRegion(regionId);
+        }
+    }
+
+    private void HandleCanvasKeyDown(KeyEvent e)
+    {
+        StopAutoPlay();
+        if (_detectedRegions.Count == 0) return;
+        bool next = e.PhysicalKey == PhysicalKey.ArrowDown || e.PhysicalKey == PhysicalKey.ArrowRight
+            || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal) || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal);
+        bool prev = e.PhysicalKey == PhysicalKey.ArrowUp || e.PhysicalKey == PhysicalKey.ArrowLeft
+            || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal) || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal);
+        if (next || prev)
+        {
+            _keyboardRegionIndex = next
+                ? (_keyboardRegionIndex + 1) % _detectedRegions.Count
+                : (_keyboardRegionIndex <= 0 ? _detectedRegions.Count - 1 : _keyboardRegionIndex - 1);
+            InvokeRegion(_detectedRegions[_keyboardRegionIndex].Id);
+            e.PreventDefault();
+        }
+    }
+
+    private void HandleCodePointerMove(PointerEvent e)
+    {
+        if (_codeSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
+        float localY = e.Position.Y - el.BoundingRect.Y;
+        string? hit = _codeEngine.RegionAtY(localY);
+        if (!string.Equals(_codeHover, hit, StringComparison.Ordinal))
+        {
+            _codeHover = hit;
+            UpdateHighlight();
+        }
+    }
+
+    private void HandleCodePointerLeave(PointerEvent _)
+    {
+        if (_codeHover is not null)
+        {
+            _codeHover = null;
+            UpdateHighlight();
+        }
+    }
+
+    private void HandleCodeWheel(WheelEvent e)
+    {
+        StopAutoPlay();
+        if (_codeEngine.ScrollBy(e.DeltaY))
+        {
+            InvalidateCodeSurface();
+            e.PreventDefault();
+        }
+    }
+
+    private void HandleChooseFileClick()
+    {
+        StopAutoPlay();
+        bool handled = OnChooseFileRequested?.Invoke() ?? false;
+        if (!handled && EffectiveSimulation?.Source is { } sample)
+        {
+            UseSample();
+            Announce(_labels.AnnounceSource(sample.Name) + " " + _labels.SimulationNote);
+        }
+    }
+
+    // ------------------------------------------------------------------ Build (structural shell only — 0 per-frame rebuilds!)
+
+    protected override Node Build()
+    {
+        _buildCount++;
+        var tokens = ArcThemeManager.PeekTokens();
+        var source = EffectiveSource;
+        var model = EffectiveModel;
+        bool hasSource = source is not null;
+        bool running = IsRunning;
+        bool isCode = _view == DesignToCodeView.Code;
+
+        // Pre-sync retained engines so initial paint is 100% accurate on frame 0
+        _canvasEngine.Source = source;
+        _codeEngine.Language = EffectiveLanguage;
+        SyncCodePlaceholder(animate: false);
+        RefreshStatus(animate: false);
+        SyncMainAction(animate: false);
+
+        // Zero-rebuild card width observer
+        var widthProbe = new DrawingSurface(_paintMeasureProbe)
+        {
+            Ref = _measureProbeRef,
+            Class = "pointer-events-none absolute inset-0 block",
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width > 1f) UpdateBreakpoints(box.Width);
+            },
+        };
+        widthProbe.Attributes["aria-hidden"] = "true";
+
+        // ---- Left: Design Pane ----
+        string? kindLabel = source?.Kind switch
+        {
+            DesignToCodeSourceKind.Sample => _labels.Sample,
+            DesignToCodeSourceKind.DesignFile => _labels.DesignFile,
+            _ => null,
+        };
+
+        var removeBtn = new UIButton
+        {
+            Ref = _removeBtnRef,
+            AriaLabel = _labels.Remove,
+            Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-colors hover:bg-surface hover:text-foreground",
+            Style = hasSource ? "display:inline-flex;" : "display:none;",
+            OnClick = _ => RemoveDesign(),
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-4 pointer-events-none")],
+        };
+        removeBtn.Attributes["type"] = "button";
+        removeBtn.Attributes["data-slot"] = "arc-design-to-code-remove";
+
+        var designHeaderChildren = new NodeList(5)
+        {
+            ArcSpecialAiParts.Glyph(ArcIcons.Image, "size-4 shrink-0 text-muted pointer-events-none"),
+            new UIText(_labels.Design) { Class = "shrink-0 text-[13px] font-medium text-foreground" },
+            new UIText(source?.Name ?? string.Empty)
+            {
+                Ref = _sourceNameRef,
+                Class = "min-w-0 flex-1 truncate text-xs text-secondary",
+                Style = hasSource && !_isNarrow ? "display:block;" : "display:none;",
+            },
+        };
+        if (kindLabel is not null)
+        {
+            var pill = new Div
+            {
+                Ref = _sourceKindPillRef,
+                Class = "shrink-0 rounded-full border border-border bg-surface px-[7px] py-[1px]",
+                Children = [new UIText(kindLabel) { Ref = _sourceKindTextRef, Class = "text-[11px] text-muted" }],
+            };
+            designHeaderChildren.Add(pill);
+        }
+        designHeaderChildren.Add(removeBtn);
+
+        var designHeader = new Div
+        {
+            Class = "flex h-[44px] shrink-0 items-center gap-2 pl-[14px] pr-[8px]",
+            Children = designHeaderChildren,
+        };
+
+        var canvasSurface = new DrawingSurface(_paintCanvas)
+        {
+            Ref = _canvasSurfaceRef,
+            Role = Role.Image,
+            AriaLabel = source is not null ? _labels.Screenshot(source.Name) : _labels.Design,
+            TabIndex = 0,
+            Class = "block size-full cursor-pointer outline-none",
+            OnPointerMove = HandleCanvasPointerMove,
+            OnPointerLeave = HandleCanvasPointerLeave,
+            OnPointerDown = HandleCanvasPointerDown,
+            OnKeyDown = HandleCanvasKeyDown,
+        };
+        canvasSurface.Attributes["data-slot"] = "arc-design-to-code-canvas";
+
+        var canvasWrap = new Div
+        {
+            Ref = _canvasWrapRef,
+            Class = "relative flex-1 min-h-0 w-full",
+            Style = hasSource ? "display:block;" : "display:none;",
+            Children = [canvasSurface],
+        };
+
+        // Drop zone
+        var chooseFileBtn = new UIButton(_labels.ChooseFile)
+        {
+            Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
+            OnClick = _ => HandleChooseFileClick(),
+        };
+        chooseFileBtn.Attributes["type"] = "button";
+        chooseFileBtn.Attributes["data-slot"] = "arc-design-to-code-choose-file";
+
+        var dropButtons = new NodeList(2) { chooseFileBtn };
+        if (EffectiveSimulation?.Source is not null)
+        {
+            var useSampleBtn = new UIButton(_labels.UseSample)
+            {
+                Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-3.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                OnClick = _ => UseSample(),
+            };
+            useSampleBtn.Attributes["type"] = "button";
+            useSampleBtn.Attributes["data-slot"] = "arc-design-to-code-use-sample";
+            dropButtons.Add(useSampleBtn);
+        }
+
+        var dropZone = new Div
+        {
+            Ref = _dropZoneRef,
+            Class = "m-[14px] mt-0 flex flex-1 flex-col items-center justify-center gap-1.5 rounded-[14px] border border-dashed border-border-strong bg-surface p-4 text-center",
+            Style = hasSource ? "display:none;" : "display:flex;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "mb-1.5 inline-flex size-10 items-center justify-center rounded-[12px] bg-accent-subtle text-accent",
+                    Children = [ArcSpecialAiParts.Glyph(ArcIcons.Upload, "size-5 pointer-events-none")],
+                },
+                new UIText(_labels.DropTitle) { Class = "text-[13px] font-medium text-foreground" },
+                new UIText(_labels.DropHint(DesignToCodeFormat.TypesText(_acceptedFileTypes), DesignToCodeFormat.SizeText(_maxFileSize)))
+                {
+                    Class = "text-xs text-muted",
+                },
+                new Div { Class = "mt-2 flex flex-wrap items-center justify-center gap-2", Children = dropButtons },
+                new UIText(_errorMessage ?? string.Empty)
+                {
+                    Ref = _dropErrorRef,
+                    Class = "mt-1.5 max-w-[260px] text-xs text-danger",
+                    Style = !hasSource && _errorMessage is not null ? "display:block;" : "display:none;",
+                },
+            ],
+        };
+        dropZone.Attributes["data-slot"] = "arc-design-to-code-drop-zone";
+
+        // Drag cover
+        var dragCover = new Div
+        {
+            Ref = _dragCoverRef,
+            Class = "pointer-events-none absolute inset-[14px] top-0 flex flex-col items-center justify-center gap-2 rounded-[14px] border-[1.5px] border-dashed border-accent bg-accent-subtle/95 text-accent-strong",
+            Style = _dragging ? "display:flex;" : "display:none;",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Upload, "size-5 text-accent pointer-events-none"),
+                new UIText(_labels.DropCover) { Class = "text-[13px] font-medium text-accent-strong" },
+            ],
+        };
+        dragCover.Attributes["data-slot"] = "arc-design-to-code-drag-cover";
+
+        var designPane = new Div
+        {
+            Ref = _designPaneRef,
+            AriaLabel = _labels.Design,
+            Class = "flex h-[352px] flex-col bg-surface-muted",
+            Style = _isStacked
+                ? "width:100%;flex-shrink:1;"
+                : FormattableString.Invariant($"width:{DesignToCodeToken.DesignPaneWidth:0}px;flex-shrink:0;"),
+            Children =
+            [
+                designHeader,
+                new Div
+                {
+                    Class = "relative flex flex-1 min-h-0 flex-col",
+                    Children = [canvasWrap, dropZone, dragCover],
+                },
+            ],
+        };
+        designPane.Attributes["data-slot"] = "arc-design-to-code-design-pane";
+
+        // ---- Right: Output Pane ----
+        var codeTab = new UIButton(_labels.Code)
+        {
+            Ref = _codeTabRef,
+            Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
+            Style = isCode
+                ? FormattableString.Invariant($"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};")
+                : FormattableString.Invariant($"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};"),
             OnClick = _ =>
             {
-                if (busy)
-                {
-                    StopTimer();
-                    SetPhase(DesignToCodePhase.Stopped);
-                }
-                else
-                {
-                    StartGeneration(lines, regions);
-                }
+                StopAutoPlay();
+                SetViewCore(DesignToCodeView.Code, animate: true);
             },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(busy ? ArcIcons.Pause : ArcIcons.RotateCcw, "size-3"),
-                new UIText(busy ? "Stop" : "Regenerate"),
-            ],
         };
-        runBtn.Attributes["type"] = "button";
-        runBtn.Attributes["data-slot"] = "arc-design-to-code-run";
+        codeTab.Attributes["type"] = "button";
+        codeTab.Attributes["role"] = "tab";
+        codeTab.Attributes["aria-selected"] = isCode ? "true" : "false";
+        codeTab.Attributes["data-slot"] = "arc-design-to-code-view-code";
 
-        var header = new Div
+        var previewTab = new UIButton(_labels.Preview)
         {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3",
+            Ref = _previewTabRef,
+            Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
+            Style = !isCode
+                ? FormattableString.Invariant($"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};")
+                : FormattableString.Invariant($"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};"),
+            OnClick = _ =>
+            {
+                StopAutoPlay();
+                SetViewCore(DesignToCodeView.Preview, animate: true);
+            },
+        };
+        previewTab.Attributes["type"] = "button";
+        previewTab.Attributes["role"] = "tab";
+        previewTab.Attributes["aria-selected"] = !isCode ? "true" : "false";
+        previewTab.Attributes["data-slot"] = "arc-design-to-code-view-preview";
+
+        var viewToggle = new Div
+        {
+            AriaLabel = _labels.ViewToggle,
+            Class = "inline-flex shrink-0 items-center rounded-full bg-surface-muted p-0.5",
+            Children = [codeTab, previewTab],
+        };
+        viewToggle.Attributes["role"] = "tablist";
+        viewToggle.Attributes["data-slot"] = "arc-design-to-code-view-toggle";
+
+        var copySurface = new DrawingSurface(_paintCopy)
+        {
+            Ref = _copySurfaceRef,
+            Measure = static _ => new Size(16f, 16f),
+            Class = "block size-4 pointer-events-none",
+        };
+        copySurface.Attributes["aria-hidden"] = "true";
+
+        var copyBtn = new UIButton
+        {
+            Ref = _copyBtnRef,
+            AriaLabel = _labels.Copy(EffectiveFileName),
+            Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+            Style = _code.Length > 0 ? "opacity:1;pointer-events:auto;" : "opacity:0.45;pointer-events:none;",
+            OnPointerEnter = _ => { _copyHovered = true; InvalidateCopySurface(); },
+            OnPointerLeave = _ => { _copyHovered = false; InvalidateCopySurface(); },
+            OnClick = _ => CopyCode(),
+            Children = [copySurface],
+        };
+        copyBtn.Attributes["type"] = "button";
+        copyBtn.Attributes["data-slot"] = "arc-design-to-code-copy";
+
+        var outHeaderChildren = new NodeList(6)
+        {
+            ArcSpecialAiParts.Glyph(ArcIcons.FileCode, "size-4 shrink-0 text-muted pointer-events-none"),
+            new UIText(EffectiveFileName) { Class = "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" },
+        };
+        if (model is not null)
+        {
+            var markGlyph = ArcSpecialAiParts.Glyph(model.Mark ?? ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent pointer-events-none");
+            if (model.MarkColor is { } mc)
+            {
+                markGlyph.Style = "color:" + ArcSpecialAiParts.CssColor(mc) + ";";
+            }
+            outHeaderChildren.Add(markGlyph);
+            outHeaderChildren.Add(new UIText(model.Name)
+            {
+                Ref = _modelNameRef,
+                Class = "-ml-1 shrink-0 text-xs text-muted",
+                Style = _isNarrow ? "display:none;" : "display:block;",
+            });
+        }
+        outHeaderChildren.Add(viewToggle);
+        outHeaderChildren.Add(copyBtn);
+
+        var outputHeader = new Div
+        {
+            Class = "flex h-[44px] shrink-0 items-center gap-2 border-b border-border-subtle pl-[14px] pr-[8px]",
+            Children = outHeaderChildren,
+        };
+
+        // Optional framework target tabs bar
+        Node? targetBar = null;
+        var targets = EffectiveTargets;
+        if (_showTargetTabs && targets.Count > 1)
+        {
+            var activeTarget = ActiveTarget;
+            var tabNodes = new NodeList(targets.Count);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var tgt = targets[i];
+                bool selected = activeTarget is not null && string.Equals(activeTarget.Id, tgt.Id, StringComparison.OrdinalIgnoreCase);
+                var tBtn = new UIButton(tgt.Label)
+                {
+                    Key = tgt.Id,
+                    Class = ArcSpecialAiParts.Cn(
+                        "h-6 cursor-pointer rounded-full border px-2.5 text-[11px] font-medium transition-colors",
+                        selected
+                            ? "border-accent bg-accent-subtle text-accent-strong"
+                            : "border-transparent bg-transparent text-muted hover:bg-surface-muted hover:text-foreground"),
+                    OnClick = _ => SelectTarget(tgt.Id),
+                };
+                tBtn.Attributes["type"] = "button";
+                tBtn.Attributes["aria-pressed"] = selected ? "true" : "false";
+                tBtn.Attributes["data-slot"] = "arc-design-to-code-target-" + tgt.Id;
+                tabNodes.Add(tBtn);
+            }
+            targetBar = new Div
+            {
+                Class = "flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle bg-surface-muted/40 px-3 py-1.5",
+                Children = tabNodes,
+            };
+            ((ElementNode)targetBar).Attributes["data-slot"] = "arc-design-to-code-target-tabs";
+        }
+
+        // Code Layer (retained DrawingSurface — 0 DOM rebuilds while streaming!)
+        var codeSurface = new DrawingSurface(_paintCode)
+        {
+            Ref = _codeSurfaceRef,
+            AriaLabel = _labels.CodeArea(EffectiveFileName),
+            TabIndex = 0,
+            Class = "block size-full outline-none",
+            OnPointerMove = HandleCodePointerMove,
+            OnPointerLeave = HandleCodePointerLeave,
+            OnWheel = HandleCodeWheel,
+        };
+        codeSurface.Attributes["data-slot"] = "arc-design-to-code-code-surface";
+        codeSurface.Attributes["aria-busy"] = _phase == DesignToCodePhase.Writing ? "true" : "false";
+
+        var codeLayer = new Div
+        {
+            Ref = _codeLayerRef,
+            Class = "absolute inset-0 flex flex-col",
+            Style = FormattableString.Invariant($"opacity:{_codeLayerOpacity:0.###};pointer-events:{(isCode ? "auto" : "none")};visibility:{(_codeLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
+            Children = [codeSurface],
+        };
+        codeLayer.Attributes["data-slot"] = "arc-design-to-code-code-layer";
+
+        // Preview Layer (mounted alongside Code layer for zero-cost crossfade)
+        bool previewReady = _phase == DesignToCodePhase.Done && source is not null && (_customPreviewNode is not null || _previewFactory is not null || (_simulated && _runSimulation is not null));
+        Node readyPreviewContent = _customPreviewNode ?? new DesignToCodePricingPreview
+        {
+            Key = "default-pricing-preview",
+            OnReady = p => _pricingPreview = p,
+        };
+        string previewNoteText = _phase == DesignToCodePhase.Done ? _labels.PreviewUnavailable : _labels.PreviewPending;
+
+        var previewReadyHost = new Div
+        {
+            Ref = _previewReadyHostRef,
+            Class = "flex min-h-full w-full items-center justify-center p-4",
+            Style = previewReady ? "display:flex;" : "display:none;",
+            Children = [readyPreviewContent],
+        };
+        previewReadyHost.Attributes["data-slot"] = "arc-design-to-code-preview-host";
+
+        var previewNoteHost = new Div
+        {
+            Ref = _previewNoteHostRef,
+            Class = "flex min-h-full w-full flex-col items-center justify-center gap-2.5 p-6 text-center",
+            Style = previewReady ? "display:none;" : "display:flex;",
             Children =
             [
-                new Div
-                {
-                    Class = "flex items-center gap-2 min-w-0",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, ArcSpecialAiParts.Cn("size-4 text-accent shrink-0", busy ? "arc-ai-pulse" : null)),
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new UIText(FormattableString.Invariant($"{SourceName} → {FileName}")) { Class = "truncate text-xs font-semibold text-foreground" },
-                                new UIText(FormattableString.Invariant($"{ModelName} · {phase}")) { Class = "truncate text-[10px] text-muted" },
-                            ],
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-2 shrink-0",
-                    Children =
-                    [
-                        new Div { Class = "flex items-center gap-1 rounded-pill bg-surface-muted p-0.5", Children = [codeTab, previewTab] },
-                        runBtn,
-                    ],
-                },
+                ArcSpecialAiParts.Glyph(ArcIcons.Eye, "size-5 text-muted pointer-events-none"),
+                new UIText(previewNoteText) { Class = "max-w-[260px] text-[13px] text-muted" },
             ],
         };
 
-        return ArcSpecialAiParts.Style(
+        var previewLayer = new Div
+        {
+            Ref = _previewLayerRef,
+            Class = "absolute inset-0 overflow-y-auto",
+            Style = FormattableString.Invariant($"opacity:{_previewLayerOpacity:0.###};pointer-events:{(!isCode ? "auto" : "none")};visibility:{(_previewLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
+            Children = [previewReadyHost, previewNoteHost],
+        };
+        previewLayer.Attributes["data-slot"] = "arc-design-to-code-preview-layer";
+
+        var outputBodyChildren = new NodeList(3) { outputHeader };
+        if (targetBar is not null) outputBodyChildren.Add(targetBar);
+        outputBodyChildren.Add(new Div
+        {
+            Class = "relative flex-1 min-h-0 overflow-hidden",
+            Children = [codeLayer, previewLayer],
+        });
+
+        string borderCss = ArcSpecialAiParts.CssColor(tokens.Border);
+        var outputPane = new Div
+        {
+            Ref = _outputPaneRef,
+            AriaLabel = _labels.Output,
+            Class = "flex h-[352px] min-w-0 flex-1 flex-col bg-surface",
+            Style = _isStacked
+                ? $"border-top:1px solid {borderCss};border-left:0px solid transparent;"
+                : $"border-left:1px solid {borderCss};border-top:0px solid transparent;",
+            Children = outputBodyChildren,
+        };
+        outputPane.Attributes["data-slot"] = "arc-design-to-code-output-pane";
+
+        // ---- Footer ----
+        var statusSurface = new DrawingSurface(_paintStatus)
+        {
+            Ref = _statusSurfaceRef,
+            Class = "block h-7 min-w-0 flex-1",
+        };
+        statusSurface.Attributes["data-slot"] = "arc-design-to-code-status";
+
+        var importBtn = new UIButton
+        {
+            Ref = _importBtnRef,
+            AriaLabel = _labels.Import,
+            Class = "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
+            Style = running ? "opacity:0.45;pointer-events:none;" : "opacity:1;pointer-events:auto;",
+            OnClick = e => { _ = ImportDesignFileAsync(); },
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.LayoutTemplate, "size-4 shrink-0 pointer-events-none"),
+                new Span(_labels.Import)
+                {
+                    Ref = _importLabelRef,
+                    Style = _isCompact ? "display:none;" : "display:inline;",
+                },
+            ],
+        };
+        importBtn.Attributes["type"] = "button";
+        importBtn.Attributes["data-slot"] = "arc-design-to-code-import";
+
+        var mainLabelSurface = new DrawingSurface(_paintMainLabel)
+        {
+            Ref = _mainLabelSurfaceRef,
+            Measure = _measureMainLabel,
+            Class = "block h-5 pointer-events-none",
+        };
+        mainLabelSurface.Attributes["aria-hidden"] = "true";
+
+        bool mainEnabled = running || hasSource;
+        var mainBtn = new UIButton
+        {
+            Ref = _mainBtnRef,
+            AriaLabel = _mainLabelEngine.Label,
+            Class = "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-control border px-3.5 text-[13px] font-medium transition-colors",
+            Style =
+                $"background-color:{ArcSpecialAiParts.CssColor(running ? tokens.Surface : tokens.Accent)};" +
+                $"color:{ArcSpecialAiParts.CssColor(running ? tokens.Foreground : tokens.AccentForeground)};" +
+                $"border-color:{(running ? ArcSpecialAiParts.CssColor(tokens.Border) : "transparent")};" +
+                $"opacity:{(mainEnabled ? "1" : "0.45")};pointer-events:{(mainEnabled ? "auto" : "none")};",
+            OnClick = _ =>
+            {
+                StopAutoPlay();
+                if (IsRunning) Stop();
+                else Generate();
+            },
+            Children = [mainLabelSurface],
+        };
+        mainBtn.Attributes["type"] = "button";
+        mainBtn.Attributes["data-slot"] = "arc-design-to-code-run";
+
+        var footer = new Div
+        {
+            Class = "flex min-h-[56px] shrink-0 items-center gap-2 border-t border-border bg-surface py-[10px] pl-[14px] pr-[10px]",
+            Children = [statusSurface, importBtn, mainBtn],
+        };
+        footer.Attributes["data-slot"] = "arc-design-to-code-footer";
+
+        var split = new Div
+        {
+            Ref = _splitRef,
+            Class = "flex w-full min-w-0",
+            Style = _isStacked ? "flex-direction:column;" : "flex-direction:row;",
+            Children = [designPane, outputPane],
+        };
+
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            AriaLabel = _lastAnnouncement ?? string.Empty,
+            Class = "sr-only",
+        };
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["role"] = "status";
+
+        var root = ArcSpecialAiParts.Style(
             new Div
             {
-                Children =
-                [
-                    header,
-                    new Div
-                    {
-                        Class = "grid grid-cols-1 gap-4 md:grid-cols-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex flex-col gap-2",
-                                Children =
-                                [
-                                    sketchCanvas,
-                                    new Div { Class = "flex flex-wrap items-center gap-1", Children = regionPills },
-                                ],
-                            },
-                            new Div { Class = "flex flex-col gap-2", Children = [outputBody] },
-                        ],
-                    },
-                ],
+                Ref = _rootRef,
+                AriaLabel = _labels.Title,
+                OnPointerDown = HandleRootPointerDown,
+                OnKeyDown = HandleRootKeyDown,
+                Children = [widthProbe, split, footer, announcer],
             },
             "arc-design-to-code",
-            "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground",
+            "relative flex w-full flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
+
+        root.Attributes["data-phase"] = PhaseAttribute(_phase);
+        root.Attributes["data-view"] = isCode ? "code" : "preview";
+        root.Attributes["data-running"] = running ? "true" : "false";
+        root.Attributes["data-empty"] = hasSource ? "false" : "true";
+        root.Attributes["data-has-code"] = _code.Length > 0 ? "true" : "false";
+        root.Attributes["data-error"] = _errorMessage is not null ? "true" : "false";
+        root.Attributes["data-stacked"] = _isStacked ? "true" : "false";
+        root.Attributes["data-compact"] = _isCompact ? "true" : "false";
+        root.Attributes["data-narrow"] = _isNarrow ? "true" : "false";
+        root.Attributes["data-dragging"] = _dragging ? "true" : "false";
+        return root;
     }
 
-    private static string JoinFirstLines(IReadOnlyList<string> lines, int count)
+    private static string PhaseAttribute(DesignToCodePhase phase) => phase switch
     {
-        if (count <= 0) return "";
-        var arr = new string[count];
-        for (int i = 0; i < count; i++) arr[i] = lines[i];
-        return string.Join('\n', arr);
-    }
-
-    private static UIButton MakeTab(string label, bool active, string slot, Action onClick)
-    {
-        var btn = new UIButton(label)
-        {
-            Class = ArcSpecialAiParts.Cn(
-                "rounded-pill border-0 px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                active ? "bg-surface text-foreground shadow-resting" : "bg-transparent text-muted hover:text-foreground"),
-            OnClick = _ => onClick(),
-        };
-        btn.Attributes["type"] = "button";
-        btn.Attributes["data-slot"] = slot;
-        return btn;
-    }
+        DesignToCodePhase.Empty => "empty",
+        DesignToCodePhase.Ready => "ready",
+        DesignToCodePhase.Analyzing => "analyzing",
+        DesignToCodePhase.Writing => "writing",
+        DesignToCodePhase.Done => "done",
+        DesignToCodePhase.Stopped => "stopped",
+        _ => "error",
+    };
 }

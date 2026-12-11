@@ -21,6 +21,8 @@
   </ItemGroup>
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/arc-blocks-analytics.css" ClassName="ArcBlocksAnalyticsTailwind" />
+    <EmbeddedResource Include="Blocks/Showpieces/RevenueGlobe/Resources/land-mask.bin" LogicalName="AwA.Arc.Blocks.RevenueGlobe.LandMask" />
+    <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
   </ItemGroup>
   <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

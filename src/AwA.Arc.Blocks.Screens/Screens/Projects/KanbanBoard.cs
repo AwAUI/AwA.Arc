@@ -173,7 +173,7 @@ public sealed partial class KanbanBoard : Component
         Node body = inspected is not null
             ? new Div
             {
-                Class = "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start",
+                Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start",
                 Children = [boardGrid, BuildInspector(inspected)],
             }
             : boardGrid;

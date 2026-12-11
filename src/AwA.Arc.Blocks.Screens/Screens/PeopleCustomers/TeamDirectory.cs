@@ -136,7 +136,7 @@ public sealed partial class TeamDirectory : Component
 
         var split = new Div
         {
-            Class = "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start",
+            Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start",
             Children = [BuildMemberList(filtered, selected.Person.Id), BuildProfilePane(selected)],
         };
 

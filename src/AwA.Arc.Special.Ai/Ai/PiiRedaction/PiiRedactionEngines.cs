@@ -1,0 +1,1849 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Text;
+
+namespace AwA.Arc.Special.Ai;
+
+/// <summary>Which node of the 3-node flow strip is currently active.</summary>
+internal enum PiiFlowActiveNode
+{
+    None = 0,
+    You = 1,
+    Guard = 2,
+    Model = 3,
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild rolling redacted-count badge renderer (e.g. <c>4 masked</c>).
+/// Rolls smoothly when the count changes under <c>Full</c> motion; snaps under <c>Reduced</c>/<c>Off</c>.
+/// </summary>
+internal sealed class PiiRedactionCountBadgeEngine
+{
+    private int _count;
+    private double _displayCount;
+    private double _vel;
+    private string _text = "0 masked";
+    private Func<int, string> _formatter = PiiRedactionLabels.Default.MaskedBadge;
+
+    public int Count => _count;
+    public double DisplayCount => _displayCount;
+    public string Text => _text;
+    public int PaintCount { get; private set; }
+
+    public bool IsAnimating =>
+        Math.Abs(_displayCount - _count) > 0.01 || Math.Abs(_vel) > 0.01;
+
+    public void Update(int count, Func<int, string> formatter, ArcMotionLevel level, bool animate)
+    {
+        _count = Math.Max(0, count);
+        _formatter = formatter;
+        _text = formatter(_count);
+        if (!animate || level != ArcMotionLevel.Full)
+        {
+            _displayCount = _count;
+            _vel = 0.0;
+        }
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        if (!IsAnimating) return false;
+        if (level != ArcMotionLevel.Full)
+        {
+            _displayCount = _count;
+            _vel = 0.0;
+            return true;
+        }
+        return PiiRedactionToken.StepCriticallyDamped(
+            ref _displayCount, ref _vel, _count, dt, PiiRedactionToken.BadgeOmega, 0.01, 0.01);
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        bool hasMasked = _count > 0;
+        Color bg = hasMasked ? tokens.SuccessSubtle : tokens.SurfaceMuted;
+        Color fg = hasMasked ? tokens.Success : tokens.TextSecondary;
+        float radius = bounds.Height * 0.5f;
+
+        dc.FillRoundRect(new RoundRect(bounds, radius), bg);
+
+        if (textEngine is null) return;
+
+        int rounded = Math.Max(0, (int)Math.Round(_displayCount));
+        double frac = _displayCount - Math.Floor(_displayCount);
+        string shown = _formatter(rounded);
+        float rollOffset = IsAnimating ? (float)((frac - 0.5) * 4.0) : 0f;
+
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = 11f,
+            FontWeight = FontWeight.Medium,
+            Color = fg,
+        };
+        var layout = textEngine.CreateLayout(
+            shown,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            MathF.Max(1f, bounds.Width - 12f));
+        float x = (bounds.Width - layout.Width) * 0.5f;
+        float y = (bounds.Height - layout.Height) * 0.5f + rollOffset;
+        dc.Save();
+        dc.ClipRoundRect(new RoundRect(bounds, radius));
+        layout.Paint(dc, new Point(x, y));
+        dc.Restore();
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild crossfading section label (<c>Message</c> / <c>Safe prompt</c> / <c>Original message</c>).
+/// </summary>
+internal sealed class PiiRedactionLabelEngine
+{
+    private string _current = "Message";
+    private string? _previous;
+    private double _fade = 1.0;
+
+    public string Text => _current;
+    public int PaintCount { get; private set; }
+    public bool IsAnimating => _fade < 1.0;
+
+    public void SetText(string text, ArcMotionLevel level, bool instant)
+    {
+        if (string.Equals(_current, text, StringComparison.Ordinal)) return;
+        if (instant || level == ArcMotionLevel.Off)
+        {
+            _previous = null;
+            _current = text;
+            _fade = 1.0;
+            return;
+        }
+        _previous = _current;
+        _current = text;
+        _fade = 0.0;
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        if (!IsAnimating) return false;
+        if (level == ArcMotionLevel.Off)
+        {
+            _fade = 1.0;
+            _previous = null;
+            return true;
+        }
+        _fade = Math.Min(1.0, _fade + dt / PiiRedactionToken.LayerInSeconds);
+        if (_fade >= 1.0) _previous = null;
+        return true;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (textEngine is null || bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        float aCur = (float)Math.Clamp(_fade, 0.0, 1.0);
+        if (_previous is not null && aCur < 0.99f)
+        {
+            PaintText(dc, bounds, _previous, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine);
+        }
+        PaintText(dc, bounds, _current, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, aCur), textEngine);
+    }
+
+    private static void PaintText(DrawingContext dc, Rect bounds, string text, Color color, TextEngine textEngine)
+    {
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = 12f,
+            FontWeight = FontWeight.Medium,
+            Color = color,
+        };
+        var layout = textEngine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            bounds.Width);
+        layout.Paint(dc, new Point(0f, (bounds.Height - layout.Height) * 0.5f));
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild Arc <c>Show original</c> toggle switch with critically damped spring thumb.
+/// </summary>
+internal sealed class PiiRedactionSwitchEngine
+{
+    private bool _checked;
+    private bool _enabled;
+    private double _pos;
+    private double _vel;
+    private string _label = "Show original";
+
+    public bool IsChecked => _checked;
+    public bool IsEnabled => _enabled;
+    public double ThumbPosition => _pos;
+    public int PaintCount { get; private set; }
+
+    public bool IsAnimating =>
+        Math.Abs(_pos - (_checked ? 1.0 : 0.0)) > 0.005 || Math.Abs(_vel) > 0.005;
+
+    public void Update(bool isChecked, bool enabled, string label, ArcMotionLevel level, bool animate)
+    {
+        _checked = isChecked;
+        _enabled = enabled;
+        _label = string.IsNullOrEmpty(label) ? "Show original" : label;
+        double target = isChecked ? 1.0 : 0.0;
+        if (!animate || level != ArcMotionLevel.Full)
+        {
+            _pos = target;
+            _vel = 0.0;
+        }
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        if (!IsAnimating) return false;
+        double target = _checked ? 1.0 : 0.0;
+        if (level != ArcMotionLevel.Full)
+        {
+            _pos = target;
+            _vel = 0.0;
+            return true;
+        }
+        return PiiRedactionToken.StepCriticallyDamped(
+            ref _pos, ref _vel, target, dt, PiiRedactionToken.SwitchOmega, 0.005, 0.005);
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        float alpha = _enabled ? 1f : 0.55f;
+        float trackW = 32f;
+        float trackH = 18f;
+        float trackY = (bounds.Height - trackH) * 0.5f;
+        float trackX = bounds.Width - trackW;
+
+        if (textEngine is not null)
+        {
+            var style = new TextStyle
+            {
+                FontFamilies = PiiRedactionToken.UiFonts,
+                FontSize = 12f,
+                FontWeight = FontWeight.Medium,
+                Color = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha),
+            };
+            var layout = textEngine.CreateLayout(
+                _label,
+                new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+                MathF.Max(1f, trackX - 8f));
+            float tx = MathF.Max(0f, trackX - 8f - layout.Width);
+            layout.Paint(dc, new Point(tx, (bounds.Height - layout.Height) * 0.5f));
+        }
+
+        float t = (float)Math.Clamp(_pos, 0.0, 1.0);
+        Color trackBg = PiiRedactionToken.LerpColor(tokens.Border, tokens.Accent, t);
+        dc.FillRoundRect(
+            new RoundRect(new Rect(trackX, trackY, trackW, trackH), trackH * 0.5f),
+            ArcSpecialAiParts.WithAlpha(trackBg, alpha));
+
+        float thumbR = 6.5f;
+        float thumbCx = trackX + 9f + t * (trackW - 18f);
+        float thumbCy = trackY + trackH * 0.5f;
+        ArcSpecialAiParts.DrawCircle(dc, thumbCx, thumbCy, thumbR, ArcSpecialAiParts.WithAlpha(tokens.Surface, alpha));
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild message renderer for <see cref="PiiRedaction"/>:
+/// renders the marked original layer (with staggered 160 ms per-entity mark tinting during scan)
+/// and the redacted layer (colored <c>[TOKEN]</c> pills or animated black-bar / <c>[REDACTED]</c> wipe-over),
+/// crossfades cleanly between them (100 ms out / 160 ms in), and supports click-to-temporarily-peek
+/// individual redacted spans with accurate layout hit-testing.
+/// </summary>
+internal sealed class PiiRedactionMessageEngine
+{
+    internal readonly record struct EntityHitRect(int EntityIndex, Rect Bounds);
+
+    private string _message = string.Empty;
+    private PiiRedactionResult? _result;
+    private PiiMaskStyle _maskStyle = PiiMaskStyle.Token;
+
+    private double _originalOpacity;
+    private double _originalTarget;
+    private double _redactedOpacity = 1.0;
+    private double _redactedTarget = 1.0;
+
+    private double[] _markOpacities = [];
+    private double[] _markTargets = [];
+    private double _wipeProgress = 1.0;
+    private double _wipeTarget = 1.0;
+
+    private int _peekEntityIndex = -1;
+    private double _peekRemaining;
+    private double _lastWidth = 560.0;
+    private double _naturalHeight = PiiRedactionToken.MessageMinHeight;
+    private readonly List<EntityHitRect> _entityHitRects = new(8);
+
+    public double OriginalOpacity => _originalOpacity;
+    public double RedactedOpacity => _redactedOpacity;
+    public double WipeProgress => _wipeProgress;
+    public int PeekEntityIndex => _peekEntityIndex;
+    public double PeekRemaining => _peekRemaining;
+    public double NaturalHeight => _naturalHeight;
+    public IReadOnlyList<EntityHitRect> EntityHitRects => _entityHitRects;
+    public int PaintCount { get; private set; }
+
+    public double GetMarkOpacity(int index)
+        => index >= 0 && index < _markOpacities.Length ? _markOpacities[index] : 0.0;
+
+    public bool IsAnimating
+    {
+        get
+        {
+            if (Math.Abs(_originalOpacity - _originalTarget) > 0.005) return true;
+            if (Math.Abs(_redactedOpacity - _redactedTarget) > 0.005) return true;
+            if (Math.Abs(_wipeProgress - _wipeTarget) > 0.005) return true;
+            if (_peekEntityIndex >= 0 && _peekRemaining > 0.0) return true;
+            for (int i = 0; i < _markOpacities.Length; i++)
+            {
+                if (Math.Abs(_markOpacities[i] - _markTargets[i]) > 0.005) return true;
+            }
+            return false;
+        }
+    }
+
+    public void SetData(string message, PiiRedactionResult? result, PiiMaskStyle maskStyle, bool marksInitiallyShown)
+    {
+        _message = message ?? string.Empty;
+        _result = result;
+        _maskStyle = maskStyle;
+        _peekEntityIndex = -1;
+        _peekRemaining = 0.0;
+
+        int count = result?.Entities.Count ?? 0;
+        _markOpacities = new double[count];
+        _markTargets = new double[count];
+        double initial = marksInitiallyShown ? 1.0 : 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            _markOpacities[i] = initial;
+            _markTargets[i] = initial;
+        }
+    }
+
+    public void SetMaskStyle(PiiMaskStyle maskStyle, ArcMotionLevel level)
+    {
+        if (_maskStyle == maskStyle) return;
+        _maskStyle = maskStyle;
+        if (maskStyle == PiiMaskStyle.BlackBar && level == ArcMotionLevel.Full)
+        {
+            _wipeProgress = 0.0;
+            _wipeTarget = 1.0;
+        }
+        else
+        {
+            _wipeProgress = 1.0;
+            _wipeTarget = 1.0;
+        }
+    }
+
+    public void StartMarkTint(int index, ArcMotionLevel level)
+    {
+        if (index < 0 || index >= _markTargets.Length) return;
+        _markTargets[index] = 1.0;
+        if (level != ArcMotionLevel.Full)
+        {
+            _markOpacities[index] = 1.0;
+        }
+    }
+
+    public void FinishAllMarks()
+    {
+        for (int i = 0; i < _markOpacities.Length; i++)
+        {
+            _markOpacities[i] = 1.0;
+            _markTargets[i] = 1.0;
+        }
+    }
+
+    public void TriggerWipe(ArcMotionLevel level)
+    {
+        _wipeTarget = 1.0;
+        _wipeProgress = level == ArcMotionLevel.Full ? 0.0 : 1.0;
+    }
+
+    public void SetLayers(bool showOriginal, bool showRedacted, ArcMotionLevel level, bool instant)
+    {
+        _originalTarget = showOriginal ? 1.0 : 0.0;
+        _redactedTarget = showRedacted ? 1.0 : 0.0;
+        if (!showRedacted)
+        {
+            _peekEntityIndex = -1;
+            _peekRemaining = 0.0;
+        }
+
+        if (instant || level == ArcMotionLevel.Off)
+        {
+            _originalOpacity = _originalTarget;
+            _redactedOpacity = _redactedTarget;
+        }
+    }
+
+    public bool TogglePeek(int entityIndex)
+    {
+        if (_result is null || entityIndex < 0 || entityIndex >= _result.Entities.Count)
+        {
+            return false;
+        }
+        if (_peekEntityIndex == entityIndex)
+        {
+            _peekEntityIndex = -1;
+            _peekRemaining = 0.0;
+            return false;
+        }
+        _peekEntityIndex = entityIndex;
+        _peekRemaining = PiiRedactionToken.PeekDurationSeconds;
+        return true;
+    }
+
+    public int HitTestEntity(Point localPoint)
+    {
+        if (_redactedTarget < 0.5) return -1;
+        for (int i = 0; i < _entityHitRects.Count; i++)
+        {
+            var r = _entityHitRects[i].Bounds;
+            if (localPoint.X >= r.X - 3f && localPoint.X <= r.Right + 3f
+                && localPoint.Y >= r.Y - 3f && localPoint.Y <= r.Bottom + 3f)
+            {
+                return _entityHitRects[i].EntityIndex;
+            }
+        }
+        return -1;
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        bool changed = false;
+
+        if (_peekEntityIndex >= 0)
+        {
+            _peekRemaining -= dt;
+            changed = true;
+            if (_peekRemaining <= 0.0)
+            {
+                _peekEntityIndex = -1;
+                _peekRemaining = 0.0;
+            }
+        }
+
+        if (level == ArcMotionLevel.Off)
+        {
+            if (_originalOpacity != _originalTarget || _redactedOpacity != _redactedTarget)
+            {
+                _originalOpacity = _originalTarget;
+                _redactedOpacity = _redactedTarget;
+                changed = true;
+            }
+            if (_wipeProgress != _wipeTarget)
+            {
+                _wipeProgress = _wipeTarget;
+                changed = true;
+            }
+            for (int i = 0; i < _markOpacities.Length; i++)
+            {
+                if (_markOpacities[i] != _markTargets[i])
+                {
+                    _markOpacities[i] = _markTargets[i];
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        if (StepLinear(ref _originalOpacity, _originalTarget, dt)) changed = true;
+        if (StepLinear(ref _redactedOpacity, _redactedTarget, dt)) changed = true;
+
+        if (Math.Abs(_wipeProgress - _wipeTarget) > 0.005)
+        {
+            if (level != ArcMotionLevel.Full)
+            {
+                _wipeProgress = _wipeTarget;
+            }
+            else
+            {
+                _wipeProgress = Math.Min(_wipeTarget, _wipeProgress + dt / PiiRedactionToken.WipeDurationSeconds);
+            }
+            changed = true;
+        }
+
+        for (int i = 0; i < _markOpacities.Length; i++)
+        {
+            if (Math.Abs(_markOpacities[i] - _markTargets[i]) > 0.005)
+            {
+                if (level != ArcMotionLevel.Full)
+                {
+                    _markOpacities[i] = _markTargets[i];
+                }
+                else
+                {
+                    _markOpacities[i] = Math.Min(_markTargets[i], _markOpacities[i] + dt / PiiRedactionToken.LayerInSeconds);
+                }
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool StepLinear(ref double current, double target, double dt)
+    {
+        if (Math.Abs(current - target) <= 0.005)
+        {
+            if (current != target)
+            {
+                current = target;
+                return true;
+            }
+            return false;
+        }
+        double duration = target > current ? PiiRedactionToken.LayerInSeconds : PiiRedactionToken.LayerOutSeconds;
+        double delta = dt / duration;
+        current = target > current ? Math.Min(target, current + delta) : Math.Max(target, current - delta);
+        return true;
+    }
+
+    public void Paint(
+        DrawingContext dc,
+        Rect bounds,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine,
+        Func<PiiType, Color> colorForType)
+    {
+        PaintCount++;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+        _lastWidth = bounds.Width;
+        _entityHitRects.Clear();
+
+        float maxHeight = PiiRedactionToken.MessageMinHeight;
+        float markTintAlpha = PiiRedactionToken.MarkTintOpacity(tokens);
+
+        if (_originalOpacity > 0.01)
+        {
+            float hOrig = PaintInlineText(
+                dc,
+                bounds.Width,
+                tokens,
+                textEngine,
+                colorForType,
+                isRedactedLayer: false,
+                layerAlpha: (float)_originalOpacity,
+                markTintAlpha: markTintAlpha);
+            if (hOrig > maxHeight) maxHeight = hOrig;
+        }
+
+        if (_redactedOpacity > 0.01)
+        {
+            float hRed = PaintInlineText(
+                dc,
+                bounds.Width,
+                tokens,
+                textEngine,
+                colorForType,
+                isRedactedLayer: true,
+                layerAlpha: (float)_redactedOpacity,
+                markTintAlpha: markTintAlpha);
+            if (hRed > maxHeight) maxHeight = hRed;
+        }
+
+        _naturalHeight = Math.Max(PiiRedactionToken.MessageMinHeight, maxHeight);
+    }
+
+    private float PaintInlineText(
+        DrawingContext dc,
+        float maxWidth,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine,
+        Func<PiiType, Color> colorForType,
+        bool isRedactedLayer,
+        float layerAlpha,
+        float markTintAlpha)
+    {
+        var entities = _result?.Entities;
+        string source = _message;
+        float x = 0f;
+        float y = 0f;
+        float lineHeight = PiiRedactionToken.TextLineHeight;
+        bool dark = PiiRedactionToken.IsDarkPalette(tokens);
+
+        var bodyStyle = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.TextFontSize,
+            FontWeight = FontWeight.Normal,
+            Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
+        };
+
+        void DrawPlainSegment(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            int idx = 0;
+            while (idx < text.Length)
+            {
+                if (text[idx] == '\n')
+                {
+                    x = 0f;
+                    y += lineHeight;
+                    idx++;
+                    continue;
+                }
+
+                // Split into word + trailing spaces for clean wrapping
+                int start = idx;
+                while (idx < text.Length && text[idx] != '\n' && !char.IsWhiteSpace(text[idx])) idx++;
+                while (idx < text.Length && text[idx] != '\n' && char.IsWhiteSpace(text[idx])) idx++;
+                string word = text.Substring(start, idx - start);
+                float w = MeasureRun(word, bodyStyle, textEngine);
+
+                if (x > 0.5f && x + w > maxWidth)
+                {
+                    x = 0f;
+                    y += lineHeight;
+                    word = word.TrimStart(' ');
+                    if (word.Length == 0) continue;
+                    w = MeasureRun(word, bodyStyle, textEngine);
+                }
+
+                if (textEngine is not null)
+                {
+                    var layout = textEngine.CreateLayout(
+                        word,
+                        new ParagraphStyle { TextStyle = bodyStyle, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
+                        MathF.Max(w + 4f, maxWidth));
+                    layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f));
+                }
+                x += w;
+            }
+        }
+
+        if (entities is null || entities.Count == 0)
+        {
+            DrawPlainSegment(source);
+            return y + lineHeight;
+        }
+
+        int cursor = 0;
+        for (int i = 0; i < entities.Count; i++)
+        {
+            var e = entities[i];
+            if (e.Start > cursor)
+            {
+                DrawPlainSegment(source.Substring(cursor, e.Start - cursor));
+            }
+
+            Color typeColor = colorForType(e.Type);
+            bool isPeeked = isRedactedLayer && _peekEntityIndex == i;
+            bool useBlackBar = isRedactedLayer && !isPeeked && _maskStyle == PiiMaskStyle.BlackBar;
+
+            string displayText = !isRedactedLayer || isPeeked
+                ? e.Value
+                : useBlackBar
+                    ? "[REDACTED]"
+                    : e.Placeholder;
+
+            bool useMono = isRedactedLayer && !isPeeked;
+            var spanStyle = new TextStyle
+            {
+                FontFamilies = useMono ? PiiRedactionToken.MonoFonts : PiiRedactionToken.UiFonts,
+                FontSize = useMono ? PiiRedactionToken.TextFontSize - 1.5f : PiiRedactionToken.TextFontSize,
+                FontWeight = isRedactedLayer ? FontWeight.Medium : FontWeight.Normal,
+                Color = isRedactedLayer
+                    ? (isPeeked
+                        ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha)
+                        : useBlackBar
+                            ? ArcSpecialAiParts.WithAlpha(dark ? tokens.Background : Color.White, layerAlpha)
+                            : ArcSpecialAiParts.WithAlpha(typeColor, layerAlpha))
+                    : ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
+            };
+
+            float padX = isRedactedLayer ? 5f : PiiRedactionToken.MarkOutsetX;
+            float textW = MeasureRun(displayText, spanStyle, textEngine);
+            float pillW = textW + padX * 2f;
+
+            if (x > 0.5f && x + pillW > maxWidth)
+            {
+                x = 0f;
+                y += lineHeight;
+            }
+
+            var markRect = new Rect(x, y + 1.5f, pillW, lineHeight - 3f);
+            if (isRedactedLayer)
+            {
+                _entityHitRects.Add(new EntityHitRect(i, markRect));
+            }
+
+            float markA = isRedactedLayer ? 1f : (float)GetMarkOpacity(i);
+            if (markA > 0.01f)
+            {
+                if (useBlackBar)
+                {
+                    float wipe = (float)PiiRedactionToken.EaseOutCubic(_wipeProgress);
+                    float barW = MathF.Max(2f, markRect.Width * wipe);
+                    Color barColor = dark ? tokens.Foreground : new Color(0.11f, 0.12f, 0.14f, 1f);
+                    // Subtle underlying accent tint before bar completes
+                    dc.FillRoundRect(
+                        new RoundRect(markRect, PiiRedactionToken.MarkCornerRadius),
+                        ArcSpecialAiParts.WithAlpha(typeColor, markTintAlpha * layerAlpha));
+                    dc.FillRoundRect(
+                        new RoundRect(new Rect(markRect.X, markRect.Y, barW, markRect.Height), PiiRedactionToken.MarkCornerRadius),
+                        ArcSpecialAiParts.WithAlpha(barColor, 0.92f * layerAlpha));
+                }
+                else
+                {
+                    dc.FillRoundRect(
+                        new RoundRect(markRect, PiiRedactionToken.MarkCornerRadius),
+                        ArcSpecialAiParts.WithAlpha(typeColor, markTintAlpha * markA * layerAlpha));
+
+                    if (isPeeked)
+                    {
+                        dc.StrokeRoundRect(
+                            new RoundRect(markRect, PiiRedactionToken.MarkCornerRadius),
+                            ArcSpecialAiParts.WithAlpha(typeColor, 0.75f * layerAlpha),
+                            new Stroke(1.2f));
+                        // Countdown underline showing remaining temporary peek
+                        float frac = (float)Math.Clamp(_peekRemaining / PiiRedactionToken.PeekDurationSeconds, 0.0, 1.0);
+                        dc.FillRect(
+                            new Rect(markRect.X + 2f, markRect.Bottom - 2f, MathF.Max(0f, (markRect.Width - 4f) * frac), 1.8f),
+                            ArcSpecialAiParts.WithAlpha(typeColor, 0.9f * layerAlpha));
+                    }
+                }
+            }
+
+            if (textEngine is not null)
+            {
+                var layout = textEngine.CreateLayout(
+                    displayText,
+                    new ParagraphStyle { TextStyle = spanStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+                    MathF.Max(textW + 4f, maxWidth));
+                layout.Paint(dc, new Point(x + padX, y + (lineHeight - layout.Height) * 0.5f));
+            }
+
+            x += pillW + 1f;
+            cursor = e.End;
+        }
+
+        if (cursor < source.Length)
+        {
+            DrawPlainSegment(source.Substring(cursor));
+        }
+
+        return y + lineHeight;
+    }
+
+    private static float MeasureRun(string text, TextStyle style, TextEngine? textEngine)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        if (textEngine is null)
+        {
+            return text.Length * style.FontSize * 0.54f;
+        }
+        var layout = textEngine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
+            10000f);
+        return layout.Width;
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild PII category cell renderer (1:1 port of <c>PiiRedactionTypeCell</c>):
+/// colored dot, type name, monospace value (<c>Not checked</c>, shimmering <c>Checking</c>,
+/// <c>EMAIL_1</c> / <c>EMAIL_1 +1</c>, <c>None found</c>, or <c>Filter off</c>), and animated found tint.
+/// </summary>
+internal sealed class PiiRedactionCellEngine
+{
+    private string _typeName = string.Empty;
+    private string _value = "Not checked";
+    private PiiRedactionCellKind _kind = PiiRedactionCellKind.NotChecked;
+    private double _tintOpacity;
+    private double _shimmerPhase;
+
+    public string Value => _value;
+    public PiiRedactionCellKind Kind => _kind;
+    public double TintOpacity => _tintOpacity;
+    public int PaintCount { get; private set; }
+
+    public bool IsAnimating(ArcMotionLevel level)
+    {
+        double targetTint = _kind == PiiRedactionCellKind.Found ? 1.0 : 0.0;
+        if (Math.Abs(_tintOpacity - targetTint) > 0.01) return true;
+        return _kind == PiiRedactionCellKind.Checking && level == ArcMotionLevel.Full;
+    }
+
+    public void Update(string typeName, string value, PiiRedactionCellKind kind, ArcMotionLevel level, bool instant)
+    {
+        _typeName = typeName;
+        _value = value;
+        _kind = kind;
+        double targetTint = kind == PiiRedactionCellKind.Found ? 1.0 : 0.0;
+        if (instant || level != ArcMotionLevel.Full)
+        {
+            _tintOpacity = targetTint;
+        }
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        bool changed = false;
+        double targetTint = _kind == PiiRedactionCellKind.Found ? 1.0 : 0.0;
+        if (Math.Abs(_tintOpacity - targetTint) > 0.005)
+        {
+            if (level != ArcMotionLevel.Full)
+            {
+                _tintOpacity = targetTint;
+            }
+            else
+            {
+                double step = dt / PiiRedactionToken.LayerInSeconds;
+                _tintOpacity = targetTint > _tintOpacity
+                    ? Math.Min(targetTint, _tintOpacity + step)
+                    : Math.Max(targetTint, _tintOpacity - step);
+            }
+            changed = true;
+        }
+
+        if (_kind == PiiRedactionCellKind.Checking && level == ArcMotionLevel.Full)
+        {
+            _shimmerPhase = (_shimmerPhase + dt * 1.6) % 1.0;
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine, Color typeColor)
+    {
+        PaintCount++;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        bool isDisabled = _kind == PiiRedactionCellKind.Disabled;
+        float cellAlpha = isDisabled ? 0.52f : 1f;
+        var rr = new RoundRect(bounds, PiiRedactionToken.CellRadius);
+
+        // Found tint fill
+        if (_tintOpacity > 0.01)
+        {
+            float tintA = PiiRedactionToken.CellTintOpacity(tokens) * (float)_tintOpacity;
+            dc.FillRoundRect(rr, ArcSpecialAiParts.WithAlpha(typeColor, tintA));
+        }
+        else if (isDisabled)
+        {
+            dc.FillRoundRect(rr, ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, 0.5f));
+        }
+
+        // Border frame
+        Color borderColor = _kind == PiiRedactionCellKind.Found
+            ? ArcSpecialAiParts.WithAlpha(typeColor, 0.35f)
+            : tokens.BorderSubtle;
+        dc.StrokeRoundRect(rr, borderColor, new Stroke(1f));
+
+        float padX = 10f;
+        float topY = 9f;
+
+        // Category dot
+        float dotR = PiiRedactionToken.CellDotSize * 0.5f;
+        if (isDisabled)
+        {
+            ArcSpecialAiParts.StrokeCircle(dc, padX + dotR, topY + 6.5f, dotR, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.8f), new Stroke(1.2f));
+        }
+        else
+        {
+            ArcSpecialAiParts.DrawCircle(dc, padX + dotR, topY + 6.5f, dotR, typeColor);
+        }
+
+        if (textEngine is null) return;
+
+        // Type name
+        var nameStyle = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.CellFontSize,
+            FontWeight = FontWeight.Normal,
+            Color = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, cellAlpha),
+        };
+        var nameLayout = textEngine.CreateLayout(
+            _typeName,
+            new ParagraphStyle { TextStyle = nameStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            MathF.Max(1f, bounds.Width - padX * 2f - 12f));
+        nameLayout.Paint(dc, new Point(padX + 12f, topY - 1f));
+
+        // Monospace value
+        Color valColor = _kind switch
+        {
+            PiiRedactionCellKind.Found => tokens.Foreground,
+            PiiRedactionCellKind.Checking => PiiRedactionToken.LerpColor(
+                tokens.TextMuted,
+                tokens.Foreground,
+                (float)(0.5 + 0.5 * Math.Sin(_shimmerPhase * Math.PI * 2.0))),
+            _ => ArcSpecialAiParts.WithAlpha(tokens.TextMuted, cellAlpha),
+        };
+
+        var valStyle = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.MonoFonts,
+            FontSize = PiiRedactionToken.CellFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = valColor,
+        };
+        var valLayout = textEngine.CreateLayout(
+            _value,
+            new ParagraphStyle { TextStyle = valStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            MathF.Max(1f, bounds.Width - padX * 2f));
+        valLayout.Paint(dc, new Point(padX, topY + 18f));
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild 3-node flow strip renderer (1:1 port of <c>PiiRedactionFlowPanel</c>
+/// + <c>PiiRedactionFlowNode</c> + <c>PiiRedactionConnector</c>):
+/// <c>You ——(dot)—— PII guard ——(dot)—— Model</c>.
+/// </summary>
+internal sealed class PiiRedactionFlowEngine
+{
+    private string _youLabel = "You";
+    private string _guardLabel = "PII guard";
+    private string _modelLabel = "Model";
+    private PiiFlowActiveNode _activeNode = PiiFlowActiveNode.None;
+    private double _shimmerPhase;
+
+    // Connector 1 (You <-> Guard)
+    private double _outProgress;
+    private bool _outDotVisible;
+    private bool _outReversed;
+
+    // Connector 2 (Guard <-> Model)
+    private double _inProgress;
+    private bool _inDotVisible;
+    private bool _inReversed;
+
+    public PiiFlowActiveNode ActiveNode => _activeNode;
+    public double OutProgress => _outProgress;
+    public bool OutDotVisible => _outDotVisible;
+    public bool OutReversed => _outReversed;
+    public double InProgress => _inProgress;
+    public bool InDotVisible => _inDotVisible;
+    public bool InReversed => _inReversed;
+    public int PaintCount { get; private set; }
+
+    public bool IsAnimating(ArcMotionLevel level)
+        => _outDotVisible || _inDotVisible || (_activeNode != PiiFlowActiveNode.None && level == ArcMotionLevel.Full);
+
+    public void SetLabels(string you, string guard, string model)
+    {
+        _youLabel = string.IsNullOrEmpty(you) ? "You" : you;
+        _guardLabel = string.IsNullOrEmpty(guard) ? "PII guard" : guard;
+        _modelLabel = string.IsNullOrEmpty(model) ? "Model" : model;
+    }
+
+    public void SetActive(PiiFlowActiveNode node) => _activeNode = node;
+
+    public void SetOutConnector(bool visible, double progress, bool reversed)
+    {
+        _outDotVisible = visible;
+        _outProgress = Math.Clamp(progress, 0.0, 1.0);
+        _outReversed = reversed;
+    }
+
+    public void SetInConnector(bool visible, double progress, bool reversed)
+    {
+        _inDotVisible = visible;
+        _inProgress = Math.Clamp(progress, 0.0, 1.0);
+        _inReversed = reversed;
+    }
+
+    public void ClearFlow()
+    {
+        _activeNode = PiiFlowActiveNode.None;
+        _outDotVisible = false;
+        _inDotVisible = false;
+        _outProgress = 0.0;
+        _inProgress = 0.0;
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        if (_activeNode != PiiFlowActiveNode.None && level == ArcMotionLevel.Full)
+        {
+            _shimmerPhase = (_shimmerPhase + dt * 1.5) % 1.0;
+            return true;
+        }
+        return false;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (bounds.Width <= 40f || bounds.Height <= 4f) return;
+
+        float cy = bounds.Height * 0.5f;
+        float glyphSize = PiiRedactionToken.FlowGlyphSize;
+        float gap = 8f;
+
+        float youW = MeasureNodeWidth(_youLabel, glyphSize, textEngine);
+        float guardW = MeasureNodeWidth(_guardLabel, glyphSize, textEngine);
+        float rawModelW = MeasureNodeWidth(_modelLabel, glyphSize, textEngine);
+
+        float fixedW = youW + guardW + 4f * gap + 48f;
+        float modelRoom = MathF.Max(40f, bounds.Width - fixedW);
+        float modelW = MathF.Min(modelRoom, rawModelW);
+        float connW = MathF.Max(24f, (bounds.Width - youW - guardW - modelW - 4f * gap) * 0.5f);
+
+        float x = 0f;
+
+        // 1. You node
+        PaintNode(dc, x, cy, youW, PiiFlowActiveNode.You, _youLabel, tokens, textEngine);
+        x += youW + gap;
+
+        // 2. Connector Out (You <-> Guard)
+        PaintConnector(dc, x, cy, connW, _outDotVisible, _outProgress, _outReversed, tokens);
+        x += connW + gap;
+
+        // 3. Guard node
+        PaintNode(dc, x, cy, guardW, PiiFlowActiveNode.Guard, _guardLabel, tokens, textEngine);
+        x += guardW + gap;
+
+        // 4. Connector In (Guard <-> Model)
+        PaintConnector(dc, x, cy, connW, _inDotVisible, _inProgress, _inReversed, tokens);
+        x += connW + gap;
+
+        // 5. Model node
+        PaintNode(dc, x, cy, MathF.Max(20f, bounds.Width - x), PiiFlowActiveNode.Model, _modelLabel, tokens, textEngine);
+    }
+
+    private float MeasureNodeWidth(string label, float glyphSize, TextEngine? textEngine)
+    {
+        float textW = label.Length * 6.8f;
+        if (textEngine is not null)
+        {
+            var style = new TextStyle
+            {
+                FontFamilies = PiiRedactionToken.UiFonts,
+                FontSize = PiiRedactionToken.CellFontSize,
+                FontWeight = FontWeight.Medium,
+                Color = Color.Black,
+            };
+            var layout = textEngine.CreateLayout(
+                label,
+                new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+                300f);
+            textW = layout.Width;
+        }
+        return glyphSize + 6f + textW;
+    }
+
+    private void PaintNode(
+        DrawingContext dc,
+        float x,
+        float cy,
+        float width,
+        PiiFlowActiveNode node,
+        string label,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine)
+    {
+        bool active = _activeNode == node;
+        Color glyphColor = active ? tokens.Accent : tokens.TextMuted;
+        Color labelColor = active
+            ? PiiRedactionToken.LerpColor(tokens.TextSecondary, tokens.Foreground, (float)(0.5 + 0.5 * Math.Sin(_shimmerPhase * Math.PI * 2.0)))
+            : tokens.TextSecondary;
+
+        float gx = x + PiiRedactionToken.FlowGlyphSize * 0.5f;
+        DrawNodeGlyph(dc, node, gx, cy, glyphColor);
+
+        if (textEngine is null) return;
+        float tx = x + PiiRedactionToken.FlowGlyphSize + 6f;
+        float room = MathF.Max(1f, width - PiiRedactionToken.FlowGlyphSize - 6f);
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.CellFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = labelColor,
+        };
+        var layout = textEngine.CreateLayout(
+            label,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            room);
+        layout.Paint(dc, new Point(tx, cy - layout.Height * 0.5f));
+    }
+
+    private static void DrawNodeGlyph(DrawingContext dc, PiiFlowActiveNode node, float cx, float cy, Color color)
+    {
+        var stroke = new Stroke(1.4f);
+        switch (node)
+        {
+            case PiiFlowActiveNode.You:
+                ArcSpecialAiParts.StrokeCircle(dc, cx, cy - 2.6f, 2.6f, color, stroke);
+                dc.DrawLine(new Point(cx - 4.2f, cy + 4.8f), new Point(cx - 2.6f, cy + 2.0f), color, stroke);
+                dc.DrawLine(new Point(cx - 2.6f, cy + 2.0f), new Point(cx + 2.6f, cy + 2.0f), color, stroke);
+                dc.DrawLine(new Point(cx + 2.6f, cy + 2.0f), new Point(cx + 4.2f, cy + 4.8f), color, stroke);
+                break;
+
+            case PiiFlowActiveNode.Guard:
+                // Shield outline + mini check
+                dc.DrawLine(new Point(cx, cy - 5.5f), new Point(cx + 4.5f, cy - 3.6f), color, stroke);
+                dc.DrawLine(new Point(cx + 4.5f, cy - 3.6f), new Point(cx + 4.2f, cy + 1.2f), color, stroke);
+                dc.DrawLine(new Point(cx + 4.2f, cy + 1.2f), new Point(cx, cy + 5.5f), color, stroke);
+                dc.DrawLine(new Point(cx, cy + 5.5f), new Point(cx - 4.2f, cy + 1.2f), color, stroke);
+                dc.DrawLine(new Point(cx - 4.2f, cy + 1.2f), new Point(cx - 4.5f, cy - 3.6f), color, stroke);
+                dc.DrawLine(new Point(cx - 4.5f, cy - 3.6f), new Point(cx, cy - 5.5f), color, stroke);
+                dc.DrawLine(new Point(cx - 2.0f, cy + 0.2f), new Point(cx - 0.5f, cy + 1.8f), color, stroke);
+                dc.DrawLine(new Point(cx - 0.5f, cy + 1.8f), new Point(cx + 2.2f, cy - 1.4f), color, stroke);
+                break;
+
+            case PiiFlowActiveNode.Model:
+                // 4-point sparkle star
+                dc.DrawLine(new Point(cx, cy - 5.2f), new Point(cx, cy + 5.2f), color, stroke);
+                dc.DrawLine(new Point(cx - 5.2f, cy), new Point(cx + 5.2f, cy), color, stroke);
+                dc.DrawLine(new Point(cx - 2.8f, cy - 2.8f), new Point(cx + 2.8f, cy + 2.8f), color, new Stroke(1.1f));
+                dc.DrawLine(new Point(cx + 2.8f, cy - 2.8f), new Point(cx - 2.8f, cy + 2.8f), color, new Stroke(1.1f));
+                break;
+        }
+    }
+
+    private static void PaintConnector(
+        DrawingContext dc,
+        float x,
+        float cy,
+        float width,
+        bool dotVisible,
+        double progress,
+        bool reversed,
+        ArcDesignTokens tokens)
+    {
+        dc.DrawLine(
+            new Point(x, cy),
+            new Point(x + width, cy),
+            tokens.Border,
+            new Stroke(PiiRedactionToken.FlowLineWidth));
+
+        if (dotVisible)
+        {
+            float r = PiiRedactionToken.FlowDotSize * 0.5f;
+            float span = MathF.Max(0f, width - PiiRedactionToken.FlowDotSize);
+            double eased = PiiRedactionToken.EaseInOut(progress);
+            float dotX = x + r + span * (float)(reversed ? 1.0 - eased : eased);
+            // Soft halo + crisp dot
+            ArcSpecialAiParts.DrawCircle(dc, dotX, cy, r + 2.5f, ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.22f));
+            ArcSpecialAiParts.DrawCircle(dc, dotX, cy, r, tokens.Accent);
+        }
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild reply renderer (1:1 port of <c>PiiRedactionStreamText</c> + <c>PART_Restored</c>):
+/// reserves simulation reply height, crossfades from placeholder → 3–6 word chunked streaming raw reply
+/// (160 ms per-chunk linear fades) → locally restored reply with colored mark highlights.
+/// </summary>
+internal sealed class PiiRedactionReplyEngine
+{
+    private string _placeholder = PiiRedactionLabels.Default.ReplyPlaceholder;
+    private string _reserveText = string.Empty;
+    private string _rawReply = string.Empty;
+    private string _restoredText = string.Empty;
+    private List<PiiRestoredRange> _restoredRanges = [];
+
+    private List<int> _chunkEnds = [];
+    private double[] _chunkOpacities = [];
+    private int _revealedChunks;
+
+    private double _placeholderOpacity = 1.0;
+    private double _placeholderTarget = 1.0;
+    private double _streamOpacity;
+    private double _streamTarget;
+    private double _restoredOpacity;
+    private double _restoredTarget;
+    private double _naturalHeight = PiiRedactionToken.TextLineHeight * 2.5;
+
+    public double PlaceholderOpacity => _placeholderOpacity;
+    public double StreamOpacity => _streamOpacity;
+    public double RestoredOpacity => _restoredOpacity;
+    public int RevealedChunks => _revealedChunks;
+    public int TotalChunks => _chunkEnds.Count;
+    public double NaturalHeight => _naturalHeight;
+    public int PaintCount { get; private set; }
+
+    public bool IsAnimating
+    {
+        get
+        {
+            if (Math.Abs(_placeholderOpacity - _placeholderTarget) > 0.005) return true;
+            if (Math.Abs(_streamOpacity - _streamTarget) > 0.005) return true;
+            if (Math.Abs(_restoredOpacity - _restoredTarget) > 0.005) return true;
+            for (int i = 0; i < _revealedChunks && i < _chunkOpacities.Length; i++)
+            {
+                if (_chunkOpacities[i] < 0.995) return true;
+            }
+            return false;
+        }
+    }
+
+    public void SetPlaceholderAndReserve(string placeholder, string reserveText)
+    {
+        _placeholder = placeholder;
+        _reserveText = reserveText ?? string.Empty;
+    }
+
+    public void Clear(ArcMotionLevel level, bool instant)
+    {
+        _rawReply = string.Empty;
+        _restoredText = string.Empty;
+        _restoredRanges = [];
+        _chunkEnds = [];
+        _chunkOpacities = [];
+        _revealedChunks = 0;
+        SetLayerTargets(placeholder: true, stream: false, restored: false, level, instant);
+    }
+
+    public void PrepareReply(string rawReply, string restoredText, List<PiiRestoredRange> restoredRanges)
+    {
+        _rawReply = rawReply ?? string.Empty;
+        _restoredText = restoredText ?? string.Empty;
+        _restoredRanges = restoredRanges ?? [];
+        _chunkEnds = PiiRedactor.StreamChunks(_rawReply);
+        _chunkOpacities = new double[_chunkEnds.Count];
+        _revealedChunks = 0;
+    }
+
+    public void RevealNextChunk(ArcMotionLevel level)
+    {
+        if (_revealedChunks >= _chunkEnds.Count) return;
+        int idx = _revealedChunks++;
+        _chunkOpacities[idx] = level == ArcMotionLevel.Full ? 0.0 : 1.0;
+    }
+
+    public void RevealAllChunks()
+    {
+        _revealedChunks = _chunkEnds.Count;
+        for (int i = 0; i < _chunkOpacities.Length; i++)
+        {
+            _chunkOpacities[i] = 1.0;
+        }
+    }
+
+    public void SetLayerTargets(bool placeholder, bool stream, bool restored, ArcMotionLevel level, bool instant)
+    {
+        _placeholderTarget = placeholder ? 1.0 : 0.0;
+        _streamTarget = stream ? 1.0 : 0.0;
+        _restoredTarget = restored ? 1.0 : 0.0;
+        if (instant || level == ArcMotionLevel.Off)
+        {
+            _placeholderOpacity = _placeholderTarget;
+            _streamOpacity = _streamTarget;
+            _restoredOpacity = _restoredTarget;
+        }
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        bool changed = false;
+        if (level == ArcMotionLevel.Off)
+        {
+            if (_placeholderOpacity != _placeholderTarget || _streamOpacity != _streamTarget || _restoredOpacity != _restoredTarget)
+            {
+                _placeholderOpacity = _placeholderTarget;
+                _streamOpacity = _streamTarget;
+                _restoredOpacity = _restoredTarget;
+                changed = true;
+            }
+            for (int i = 0; i < _revealedChunks && i < _chunkOpacities.Length; i++)
+            {
+                if (_chunkOpacities[i] < 1.0)
+                {
+                    _chunkOpacities[i] = 1.0;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        if (StepLinear(ref _placeholderOpacity, _placeholderTarget, dt)) changed = true;
+        if (StepLinear(ref _streamOpacity, _streamTarget, dt)) changed = true;
+        if (StepLinear(ref _restoredOpacity, _restoredTarget, dt)) changed = true;
+
+        for (int i = 0; i < _revealedChunks && i < _chunkOpacities.Length; i++)
+        {
+            if (_chunkOpacities[i] < 1.0)
+            {
+                _chunkOpacities[i] = level == ArcMotionLevel.Full
+                    ? Math.Min(1.0, _chunkOpacities[i] + dt / PiiRedactionToken.ChunkFadeSeconds)
+                    : 1.0;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool StepLinear(ref double current, double target, double dt)
+    {
+        if (Math.Abs(current - target) <= 0.005)
+        {
+            if (current != target)
+            {
+                current = target;
+                return true;
+            }
+            return false;
+        }
+        double dur = target > current ? PiiRedactionToken.LayerInSeconds : PiiRedactionToken.LayerOutSeconds;
+        double delta = dt / dur;
+        current = target > current ? Math.Min(target, current + delta) : Math.Max(target, current - delta);
+        return true;
+    }
+
+    public void Paint(
+        DrawingContext dc,
+        Rect bounds,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine,
+        Func<PiiType, Color> colorForType)
+    {
+        PaintCount++;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+
+        float maxH = PiiRedactionToken.TextLineHeight * 2f;
+        if (!string.IsNullOrEmpty(_reserveText))
+        {
+            float rh = MeasureWrappedHeight(_reserveText, bounds.Width, textEngine);
+            if (rh > maxH) maxH = rh;
+        }
+
+        if (_placeholderOpacity > 0.01 && textEngine is not null)
+        {
+            var style = new TextStyle
+            {
+                FontFamilies = PiiRedactionToken.UiFonts,
+                FontSize = PiiRedactionToken.TextFontSize,
+                FontWeight = FontWeight.Normal,
+                Color = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, (float)_placeholderOpacity),
+            };
+            var layout = textEngine.CreateLayout(
+                _placeholder,
+                new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.Normal },
+                bounds.Width);
+            layout.Paint(dc, new Point(0f, 0f));
+            if (layout.Height > maxH) maxH = layout.Height;
+        }
+
+        if (_streamOpacity > 0.01 && _revealedChunks > 0 && !string.IsNullOrEmpty(_rawReply))
+        {
+            float sh = PaintStreamingReply(dc, bounds.Width, tokens, textEngine, (float)_streamOpacity);
+            if (sh > maxH) maxH = sh;
+        }
+
+        if (_restoredOpacity > 0.01 && !string.IsNullOrEmpty(_restoredText))
+        {
+            float rh = PaintRestoredReply(dc, bounds.Width, tokens, textEngine, colorForType, (float)_restoredOpacity);
+            if (rh > maxH) maxH = rh;
+        }
+
+        _naturalHeight = maxH;
+    }
+
+    private float PaintStreamingReply(
+        DrawingContext dc,
+        float maxWidth,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine,
+        float layerAlpha)
+    {
+        float x = 0f;
+        float y = 0f;
+        float lineHeight = PiiRedactionToken.TextLineHeight;
+        int prevEnd = 0;
+
+        for (int c = 0; c < _revealedChunks && c < _chunkEnds.Count; c++)
+        {
+            int end = _chunkEnds[c];
+            float chunkAlpha = layerAlpha * (float)Math.Clamp(_chunkOpacities[c], 0.0, 1.0);
+            string segment = _rawReply.Substring(prevEnd, end - prevEnd);
+            prevEnd = end;
+
+            var style = new TextStyle
+            {
+                FontFamilies = PiiRedactionToken.UiFonts,
+                FontSize = PiiRedactionToken.TextFontSize,
+                FontWeight = FontWeight.Normal,
+                Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, chunkAlpha),
+            };
+
+            DrawWrappedWords(dc, segment, style, textEngine, maxWidth, lineHeight, ref x, ref y);
+        }
+
+        return y + lineHeight;
+    }
+
+    private float PaintRestoredReply(
+        DrawingContext dc,
+        float maxWidth,
+        ArcDesignTokens tokens,
+        TextEngine? textEngine,
+        Func<PiiType, Color> colorForType,
+        float layerAlpha)
+    {
+        float x = 0f;
+        float y = 0f;
+        float lineHeight = PiiRedactionToken.TextLineHeight;
+        float tintAlpha = PiiRedactionToken.MarkTintOpacity(tokens);
+
+        var bodyStyle = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.TextFontSize,
+            FontWeight = FontWeight.Normal,
+            Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
+        };
+
+        int cursor = 0;
+        for (int i = 0; i < _restoredRanges.Count; i++)
+        {
+            var r = _restoredRanges[i];
+            if (r.Start > cursor)
+            {
+                DrawWrappedWords(dc, _restoredText.Substring(cursor, r.Start - cursor), bodyStyle, textEngine, maxWidth, lineHeight, ref x, ref y);
+            }
+
+            string val = _restoredText.Substring(r.Start, r.Length);
+            float padX = PiiRedactionToken.MarkOutsetX;
+            float w = MeasureRun(val, bodyStyle, textEngine);
+            float pillW = w + padX * 2f;
+            if (x > 0.5f && x + pillW > maxWidth)
+            {
+                x = 0f;
+                y += lineHeight;
+            }
+
+            Color col = colorForType(r.Type);
+            dc.FillRoundRect(
+                new RoundRect(new Rect(x, y + 1.5f, pillW, lineHeight - 3f), PiiRedactionToken.MarkCornerRadius),
+                ArcSpecialAiParts.WithAlpha(col, tintAlpha * layerAlpha));
+
+            if (textEngine is not null)
+            {
+                var layout = textEngine.CreateLayout(
+                    val,
+                    new ParagraphStyle { TextStyle = bodyStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+                    MathF.Max(w + 4f, maxWidth));
+                layout.Paint(dc, new Point(x + padX, y + (lineHeight - layout.Height) * 0.5f));
+            }
+
+            x += pillW;
+            cursor = r.Start + r.Length;
+        }
+
+        if (cursor < _restoredText.Length)
+        {
+            DrawWrappedWords(dc, _restoredText.Substring(cursor), bodyStyle, textEngine, maxWidth, lineHeight, ref x, ref y);
+        }
+
+        return y + lineHeight;
+    }
+
+    private static void DrawWrappedWords(
+        DrawingContext dc,
+        string text,
+        TextStyle style,
+        TextEngine? textEngine,
+        float maxWidth,
+        float lineHeight,
+        ref float x,
+        ref float y)
+    {
+        int idx = 0;
+        while (idx < text.Length)
+        {
+            if (text[idx] == '\n')
+            {
+                x = 0f;
+                y += lineHeight;
+                idx++;
+                continue;
+            }
+            int start = idx;
+            while (idx < text.Length && text[idx] != '\n' && !char.IsWhiteSpace(text[idx])) idx++;
+            while (idx < text.Length && text[idx] != '\n' && char.IsWhiteSpace(text[idx])) idx++;
+            string word = text.Substring(start, idx - start);
+            float w = MeasureRun(word, style, textEngine);
+            if (x > 0.5f && x + w > maxWidth)
+            {
+                x = 0f;
+                y += lineHeight;
+                word = word.TrimStart(' ');
+                if (word.Length == 0) continue;
+                w = MeasureRun(word, style, textEngine);
+            }
+            if (textEngine is not null)
+            {
+                var layout = textEngine.CreateLayout(
+                    word,
+                    new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
+                    MathF.Max(w + 4f, maxWidth));
+                layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f));
+            }
+            x += w;
+        }
+    }
+
+    private static float MeasureWrappedHeight(string text, float maxWidth, TextEngine? textEngine)
+    {
+        if (textEngine is null)
+        {
+            int approxLines = Math.Max(1, (int)Math.Ceiling(text.Length * 7.5f / MathF.Max(80f, maxWidth)));
+            return approxLines * PiiRedactionToken.TextLineHeight;
+        }
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.TextFontSize,
+            FontWeight = FontWeight.Normal,
+            Color = Color.Black,
+        };
+        var layout = textEngine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.Normal },
+            MathF.Max(40f, maxWidth));
+        return MathF.Max(PiiRedactionToken.TextLineHeight, layout.Height);
+    }
+
+    private static float MeasureRun(string text, TextStyle style, TextEngine? textEngine)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        if (textEngine is null) return text.Length * style.FontSize * 0.54f;
+        var layout = textEngine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
+            10000f);
+        return layout.Width;
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild footer status renderer: semantic phase icon + crossfading shimmering status text.
+/// </summary>
+internal sealed class PiiRedactionStatusEngine
+{
+    private PiiRedactionPhase _phase = PiiRedactionPhase.Redacted;
+    private bool _stopped;
+    private string _text = string.Empty;
+    private string? _previousText;
+    private double _fade = 1.0;
+    private double _shimmerPhase;
+
+    public string Text => _text;
+    public int PaintCount { get; private set; }
+
+    public bool IsWorking => _phase is PiiRedactionPhase.Scanning
+        or PiiRedactionPhase.Sending
+        or PiiRedactionPhase.Thinking
+        or PiiRedactionPhase.Streaming
+        or PiiRedactionPhase.Restoring;
+
+    public bool IsAnimating(ArcMotionLevel level)
+        => _fade < 1.0 || (IsWorking && level == ArcMotionLevel.Full);
+
+    public void Update(PiiRedactionPhase phase, bool stopped, string text, ArcMotionLevel level, bool instant)
+    {
+        _phase = phase;
+        _stopped = stopped;
+        if (!string.Equals(_text, text, StringComparison.Ordinal))
+        {
+            if (instant || level == ArcMotionLevel.Off)
+            {
+                _previousText = null;
+                _text = text;
+                _fade = 1.0;
+            }
+            else
+            {
+                _previousText = _text;
+                _text = text;
+                _fade = 0.0;
+            }
+        }
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        bool changed = false;
+        if (_fade < 1.0)
+        {
+            _fade = level == ArcMotionLevel.Off
+                ? 1.0
+                : Math.Min(1.0, _fade + dt / PiiRedactionToken.LayerInSeconds);
+            if (_fade >= 1.0) _previousText = null;
+            changed = true;
+        }
+        if (IsWorking && level == ArcMotionLevel.Full)
+        {
+            _shimmerPhase = (_shimmerPhase + dt * 1.6) % 1.0;
+            changed = true;
+        }
+        return changed;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+
+        float cy = bounds.Height * 0.5f;
+        Color glyphColor = _phase switch
+        {
+            PiiRedactionPhase.Error => tokens.Danger,
+            PiiRedactionPhase.Done or PiiRedactionPhase.Redacted when !_stopped => tokens.Success,
+            _ when IsWorking => tokens.Accent,
+            _ => tokens.TextSecondary,
+        };
+
+        DrawPhaseGlyph(dc, _phase, _stopped, 8f, cy, glyphColor);
+
+        if (textEngine is null) return;
+        float tx = 22f;
+        float room = MathF.Max(1f, bounds.Width - tx);
+        Color baseTextColor = _phase == PiiRedactionPhase.Error
+            ? tokens.Danger
+            : IsWorking
+                ? PiiRedactionToken.LerpColor(tokens.TextMuted, tokens.Foreground, (float)(0.5 + 0.5 * Math.Sin(_shimmerPhase * Math.PI * 2.0)))
+                : tokens.TextSecondary;
+
+        float aCur = (float)Math.Clamp(_fade, 0.0, 1.0);
+        if (_previousText is not null && aCur < 0.99f)
+        {
+            PaintLabel(dc, tx, cy, room, _previousText, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine);
+        }
+        PaintLabel(dc, tx, cy, room, _text, ArcSpecialAiParts.WithAlpha(baseTextColor, aCur), textEngine);
+    }
+
+    private static void PaintLabel(DrawingContext dc, float x, float cy, float room, string text, Color color, TextEngine textEngine)
+    {
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.StatusFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = color,
+        };
+        var layout = textEngine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            room);
+        layout.Paint(dc, new Point(x, cy - layout.Height * 0.5f));
+    }
+
+    private static void DrawPhaseGlyph(DrawingContext dc, PiiRedactionPhase phase, bool stopped, float cx, float cy, Color color)
+    {
+        var stroke = new Stroke(1.5f);
+        if (phase == PiiRedactionPhase.Error)
+        {
+            ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.5f, color, stroke);
+            dc.DrawLine(new Point(cx, cy - 2.6f), new Point(cx, cy + 0.6f), color, stroke);
+            ArcSpecialAiParts.DrawCircle(dc, cx, cy + 2.6f, 0.9f, color);
+            return;
+        }
+        if (stopped && phase is PiiRedactionPhase.Idle or PiiRedactionPhase.Redacted)
+        {
+            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 4.2f, cy - 4.2f, 8.4f, 8.4f), 1.6f), color, stroke);
+            return;
+        }
+        if (phase is PiiRedactionPhase.Done or PiiRedactionPhase.Redacted)
+        {
+            ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.5f, color, stroke);
+            dc.DrawLine(new Point(cx - 2.4f, cy + 0.2f), new Point(cx - 0.6f, cy + 2.0f), color, stroke);
+            dc.DrawLine(new Point(cx - 0.6f, cy + 2.0f), new Point(cx + 2.8f, cy - 1.8f), color, stroke);
+            return;
+        }
+        // Working / Idle shield-dot indicator
+        ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.2f, color, stroke);
+        ArcSpecialAiParts.DrawCircle(dc, cx, cy, 2.0f, color);
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild Copy → Check spring morph renderer for copying the safe redacted prompt.
+/// </summary>
+internal sealed class PiiRedactionCopyEngine
+{
+    private bool _copied;
+    private bool _enabled = true;
+    private double _holdElapsed;
+    private double _morph;
+    private double _morphVel;
+    private string _copyLabel = "Copy";
+    private string _copiedLabel = "Copied";
+
+    public bool IsCopied => _copied;
+    public double MorphProgress => _morph;
+    public int PaintCount { get; private set; }
+
+    public void Update(string copyLabel, string copiedLabel, bool enabled)
+    {
+        _copyLabel = string.IsNullOrEmpty(copyLabel) ? "Copy" : copyLabel;
+        _copiedLabel = string.IsNullOrEmpty(copiedLabel) ? "Copied" : copiedLabel;
+        _enabled = enabled;
+    }
+
+    public bool IsAnimating(ArcMotionLevel level)
+    {
+        if (_copied) return true;
+        return level == ArcMotionLevel.Full && (Math.Abs(_morph) > 0.01 || Math.Abs(_morphVel) > 0.01);
+    }
+
+    public void TriggerCopied(ArcMotionLevel level)
+    {
+        _copied = true;
+        _holdElapsed = 0.0;
+        if (level != ArcMotionLevel.Full)
+        {
+            _morph = 1.0;
+            _morphVel = 0.0;
+        }
+    }
+
+    public void Reset()
+    {
+        _copied = false;
+        _holdElapsed = 0.0;
+        _morph = 0.0;
+        _morphVel = 0.0;
+    }
+
+    public bool Step(double dt, ArcMotionLevel level)
+    {
+        bool changed = false;
+        if (_copied)
+        {
+            _holdElapsed += dt;
+            if (_holdElapsed >= PiiRedactionToken.CopyHoldSeconds)
+            {
+                _copied = false;
+                _holdElapsed = 0.0;
+                changed = true;
+            }
+        }
+
+        double target = _copied ? 1.0 : 0.0;
+        if (level != ArcMotionLevel.Full)
+        {
+            if (_morph != target)
+            {
+                _morph = target;
+                _morphVel = 0.0;
+                changed = true;
+            }
+        }
+        else if (PiiRedactionToken.StepCriticallyDamped(
+            ref _morph, ref _morphVel, target, dt, PiiRedactionToken.CopyMorphOmega, 0.005, 0.005))
+        {
+            changed = true;
+        }
+        return changed;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        float alpha = _enabled ? 1f : 0.45f;
+        float m = (float)Math.Clamp(_morph, 0.0, 1.0);
+        float glyphSize = PiiRedactionToken.ActionGlyphSize;
+        float cx = glyphSize * 0.5f;
+        float cy = bounds.Height * 0.5f;
+
+        Color copyCol = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha);
+        Color checkCol = ArcSpecialAiParts.WithAlpha(tokens.Success, alpha);
+
+        float copyA = 1f - m;
+        if (copyA > 0.02f)
+        {
+            float s = 0.72f + 0.28f * copyA;
+            var stroke = new Stroke(1.3f);
+            Color c = ArcSpecialAiParts.WithAlpha(copyCol, copyA);
+            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 1.4f * s, cy - 1.8f * s, 6.8f * s, 7.4f * s), 1.6f * s), c, stroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy + 2.2f * s), new Point(cx - 4.4f * s, cy - 4.6f * s), c, stroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy - 4.6f * s), new Point(cx + 1.8f * s, cy - 4.6f * s), c, stroke);
+        }
+
+        if (m > 0.02f)
+        {
+            float s = 0.72f + 0.28f * m;
+            var stroke = new Stroke(1.6f);
+            Color c = ArcSpecialAiParts.WithAlpha(checkCol, m);
+            dc.DrawLine(new Point(cx - 3.6f * s, cy + 0.2f * s), new Point(cx - 1.0f * s, cy + 2.8f * s), c, stroke);
+            dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, stroke);
+        }
+
+        if (textEngine is null) return;
+        float textX = glyphSize + 5f;
+        float room = MathF.Max(1f, bounds.Width - textX);
+        string activeLabel = m >= 0.5f ? _copiedLabel : _copyLabel;
+        Color textCol = m >= 0.5f ? checkCol : copyCol;
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.ActionFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = textCol,
+        };
+        var layout = textEngine.CreateLayout(
+            activeLabel,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            room);
+        layout.Paint(dc, new Point(textX, (bounds.Height - layout.Height) * 0.5f));
+    }
+}
+
+/// <summary>
+/// Retained zero-DOM-rebuild label renderer for the primary action button
+/// (<c>Scan</c> / <c>Stop</c> / <c>Send</c> / <c>Run again</c> / <c>Retry</c>).
+/// </summary>
+internal sealed class PiiRedactionPrimaryButtonEngine
+{
+    private string _label = "Send";
+    private bool _enabled = true;
+
+    public string Label => _label;
+    public int PaintCount { get; private set; }
+
+    public void Update(string label, bool enabled)
+    {
+        _label = label;
+        _enabled = enabled;
+    }
+
+    public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, TextEngine? textEngine)
+    {
+        PaintCount++;
+        if (textEngine is null || bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        var style = new TextStyle
+        {
+            FontFamilies = PiiRedactionToken.UiFonts,
+            FontSize = PiiRedactionToken.ActionFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = ArcSpecialAiParts.WithAlpha(tokens.AccentForeground, _enabled ? 1f : 0.6f),
+        };
+        var layout = textEngine.CreateLayout(
+            _label,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
+            bounds.Width);
+        layout.Paint(dc, new Point((bounds.Width - layout.Width) * 0.5f, (bounds.Height - layout.Height) * 0.5f));
+    }
+}

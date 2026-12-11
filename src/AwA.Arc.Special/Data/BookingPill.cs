@@ -745,17 +745,10 @@ public sealed partial class BookingPill : Component
             _ => BuildGuestsPicker(),
         };
 
-        double swapEased = BookingPillMath.EaseEnter(_swapProgress);
-        double swapRise = _swapActive ? (1.0 - swapEased) * BookingPillMath.SwapRisePx : 0.0;
-        double swapOp = _swapActive ? swapEased : 1.0;
-
         var swapWrap = new Div
         {
             Ref = _swapBodyRef,
             Class = "w-full",
-            Style = _swapActive
-                ? FormattableString.Invariant($"opacity: {swapOp:0.###}; transform: translateY({swapRise:0.##}px);")
-                : null,
             Children = [pickerBody],
         };
         swapWrap.Attributes["data-slot"] = "arc-booking-pill-swap";
@@ -779,10 +772,7 @@ public sealed partial class BookingPill : Component
             };
         }
 
-        string enterStyle = _popupEnterActive
-            ? FormattableString.Invariant(
-                $"opacity: {_popupEnterOpacity:0.###}; transform: translateY({_popupEnterY:0.##}px) scale({_popupEnterScale:0.####}); transform-origin: {originX:0.#}% 0%;")
-            : FormattableString.Invariant($"transform-origin: {originX:0.#}% 0%;");
+        string originStyle = FormattableString.Invariant($"transform-origin: {originX:0.#}% 0%;");
 
         var panel = new Div
         {
@@ -790,7 +780,7 @@ public sealed partial class BookingPill : Component
             Ref = _panelRef,
             Class = "absolute z-50 rounded-panel border border-border-subtle bg-surface-raised shadow-floating text-foreground",
             Style = FormattableString.Invariant(
-                $"top: {top:0.##}px; width: {panelW:0.##}px; padding: {BookingPillMetrics.PanelPadding:0.##}px; {posStyle} {enterStyle}"),
+                $"top: {top:0.##}px; width: {panelW:0.##}px; padding: {BookingPillMetrics.PanelPadding:0.##}px; {posStyle} {originStyle}"),
             OnPointerDown = _ => _pointerInput = true,
             OnKeyDown = OnRootKeyDown,
             Children = [swapWrap],

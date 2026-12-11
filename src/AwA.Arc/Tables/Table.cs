@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Platform;
+using AwAUI.Tailwind;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -8,243 +10,1659 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc;
 
 /// <summary>Column specification for <see cref="Table"/>.</summary>
-public sealed record TableColumn(string Header, string Key, bool AlignRight = false, bool Sortable = true);
+public sealed record TableColumn(
+    string Header,
+    string Key,
+    bool AlignRight = false,
+    bool Sortable = true,
+    TableColumnAlignment? Alignment = null,
+    string? Width = null,
+    double? MinWidth = null,
+    bool Resizable = false,
+    bool? IsNumeric = null,
+    Func<string, string, int>? Comparer = null)
+{
+    /// <summary>Resolved horizontal alignment, honoring <see cref="Alignment"/> then <see cref="AlignRight"/>.</summary>
+    public TableColumnAlignment EffectiveAlignment =>
+        Alignment ?? (AlignRight || IsNumeric == true ? TableColumnAlignment.Right : TableColumnAlignment.Left);
+}
 
 /// <summary>Row specification for <see cref="Table"/> with string cell values and optional custom <see cref="Node"/> overrides.</summary>
 public sealed record TableRow(
     string Id,
     IReadOnlyDictionary<string, string> Cells,
-    IReadOnlyDictionary<string, Node>? CellNodes = null);
+    IReadOnlyDictionary<string, Node>? CellNodes = null,
+    bool Disabled = false);
 
 /// <summary>
-/// Arc-framed data table with sortable column headers, optional zebra striping, hover highlight, and row selection.
+/// 1:1 Arc sortable data table with sticky headers, tri-state natural/numeric sorting, single &amp; multi-row
+/// selection (header Select-All / Indeterminate checkbox + Shift-click range selection), optional column resizing,
+/// density/bordered/striped modes, empty &amp; loading skeleton states, footer summary / pagination slot,
+/// full keyboard navigation, cached Light/Dark OKLCH palette, and O(1)-windowed viewport virtualization for
+/// 5,000+ rows.
 /// </summary>
 public sealed partial class Table : Component
 {
-    private readonly State<string?> _sortKey = new((string?)null);
-    private readonly State<bool> _sortDesc = new(false);
-    private readonly State<int> _uncontrolledSelected = new(-1);
+    private readonly State<string?> _uncontrolledSortKey = new((string?)null);
+    private readonly State<TableSortDirection> _uncontrolledSortDir = new(TableSortDirection.None);
+    private readonly State<int> _uncontrolledSelectedIndex = new(-1);
+    private readonly State<int> _selectionVersion = new(0);
+    private readonly State<int> _focusedDisplayIndex = new(-1);
+    private readonly State<int> _windowRevision = new(0);
+    private readonly State<int> _columnWidthVersion = new(0);
 
+    private readonly HashSet<string> _uncontrolledSelectedIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _resizedWidths = new(StringComparer.Ordinal);
+    private readonly TableViewIndex _viewIndex = new();
+    private readonly ScrollController _scrollController = new();
+
+    private string? _anchorRowId;
+    private double _scrollTop;
+    private int _lastWindowStart = -1;
+    private int _lastWindowEnd = -1;
+    private int _lastTotalRows;
+    private bool _lastVirtualized;
+    private int _buildCount;
+    private bool _readyNotified;
+
+    // Column resize drag state
+    private string? _resizingColumnKey;
+    private double _resizeStartX;
+    private double _resizeStartWidth;
+
+    /// <summary>Column definitions rendered in the header and each row.</summary>
     public IReadOnlyList<TableColumn> Columns { get; set; } = Array.Empty<TableColumn>();
+
+    /// <summary>Row items displayed by the table.</summary>
     public IReadOnlyList<TableRow> Rows { get; set; } = Array.Empty<TableRow>();
+
+    /// <summary>Alternates subtle OKLCH zebra shading across visible rows.</summary>
     public bool Striped { get; set; }
+
+    /// <summary>Adds vertical cell dividers between columns.</summary>
+    public bool Bordered { get; set; }
+
+    /// <summary>Highlights rows on pointer hover (default <c>true</c>).</summary>
     public bool Hoverable { get; set; } = true;
+
+    /// <summary>Row and header density preset (Default / Compact / Comfortable).</summary>
+    public TableDensity Density { get; set; } = TableDensity.Default;
+
+    /// <summary>Keeps the header pinned above the scrollable table body (default <c>true</c>).</summary>
+    public bool StickyHeader { get; set; } = true;
+
+    /// <summary>Enables pointer-drag column resizing on headers.</summary>
+    public bool ResizableColumns { get; set; }
+
+    /// <summary>Controlled single-selected source row index.</summary>
     public int? SelectedIndex { get; set; }
+
+    /// <summary>Invoked when a row is selected in single-select mode (passes the original source index).</summary>
     public Action<int>? SelectedIndexChanged { get; set; }
+
+    /// <summary>Enables the checkbox column, multi-select, Shift-click range selection, and footer count/Clear bar.</summary>
+    public bool Selectable { get; set; }
+
+    /// <summary>Explicit selection mode override. Defaults to Multiple when <see cref="Selectable"/> is true, else Single when <see cref="SelectedIndex"/> or <see cref="SelectedIndexChanged"/> is set.</summary>
+    public TableSelectionMode? SelectionMode { get; set; }
+
+    /// <summary>When true (default), clicking anywhere on a row toggles selection; when false, only the checkbox does.</summary>
+    public bool SelectsOnRowClick { get; set; } = true;
+
+    /// <summary>Controlled set of selected row IDs for multi-select mode.</summary>
+    public IReadOnlyCollection<string>? SelectedIds { get; set; }
+
+    /// <summary>Invoked whenever the multi-selection changes, passing selected row IDs in display order.</summary>
+    public Action<IReadOnlyList<string>>? SelectedIdsChanged { get; set; }
+
+    /// <summary>Invoked when a row is activated via Enter or double-click (passes row and original source index).</summary>
+    public Action<TableRow, int>? OnRowActivated { get; set; }
+
+    /// <summary>Controlled active sort column key.</summary>
+    public string? SortKey { get; set; }
+
+    /// <summary>Controlled active sort direction.</summary>
+    public TableSortDirection? SortDirection { get; set; }
+
+    /// <summary>Invoked when the user changes sort column or direction.</summary>
+    public Action<string?, TableSortDirection>? SortChanged { get; set; }
+
+    /// <summary>When true (default), a third click on a sorted column clears the sort; when false, toggles Asc/Desc.</summary>
+    public bool IsSortClearable { get; set; } = true;
+
+    /// <summary>Optional substring filter applied across row IDs and cell values (cached in view index).</summary>
+    public string? FilterQuery { get; set; }
+
+    /// <summary>Optional predicate filter applied before sorting (cached in view index).</summary>
+    public Func<TableRow, bool>? FilterPredicate { get; set; }
+
+    /// <summary>Message shown when there are no visible rows.</summary>
     public string EmptyText { get; set; } = "No rows to display.";
+
+    /// <summary>Displays a loading skeleton (when empty) or a loading veil over existing rows.</summary>
+    public bool IsLoading { get; set; }
+
+    /// <summary>Label shown alongside the loading indicator.</summary>
+    public string LoadingMessage { get; set; } = "Loading rows";
+
+    /// <summary>Number of skeleton placeholder rows rendered when loading with no data.</summary>
+    public int SkeletonRows { get; set; } = 5;
+
+    /// <summary>Accessible table caption / aria-label.</summary>
+    public string Caption { get; set; } = "Data table";
+
+    /// <summary>Singular item noun in the footer count line (default <c>"row"</c>).</summary>
+    public string ItemNameOne { get; set; } = "row";
+
+    /// <summary>Plural item noun in the footer count line (default <c>"rows"</c>).</summary>
+    public string ItemNameOther { get; set; } = "rows";
+
+    /// <summary>Noun used when rows are selected in the footer count line (default <c>"selected"</c>).</summary>
+    public string SelectedNoun { get; set; } = "selected";
+
+    /// <summary>Accessible name of the Select-All checkbox in the header.</summary>
+    public string SelectAllLabel { get; set; } = "Select all rows";
+
+    /// <summary>Label of the Clear selection button in the footer.</summary>
+    public string ClearSelectionLabel { get; set; } = "Clear selection";
+
+    /// <summary>Controls footer visibility. Null shows the footer automatically when <see cref="Selectable"/> is true or <see cref="Footer"/> is provided.</summary>
+    public bool? ShowFooter { get; set; }
+
+    /// <summary>Optional custom footer summary or pagination node rendered inside the footer bar.</summary>
+    public Node? Footer { get; set; }
+
+    /// <summary>Optional fixed viewport height (in logical pixels) for internal vertical scrolling.</summary>
+    public double? MaxHeight { get; set; }
+
+    /// <summary>Controls viewport row virtualization. Null enables virtualization automatically above <see cref="TableTokens.VirtualizationThreshold"/> rows.</summary>
+    public bool? Virtualize { get; set; }
+
+    /// <summary>Optional fixed row height override used by the virtualizer.</summary>
+    public double? EstimatedRowHeight { get; set; }
+
+    /// <summary>Number of overscan rows materialized above and below the visible viewport.</summary>
+    public int OverscanRows { get; set; } = TableTokens.DefaultOverscanRows;
+
+    /// <summary>Optional per-instance motion level override (<see cref="ArcMotionLevel.Full"/>, <see cref="ArcMotionLevel.Reduced"/>, or <see cref="ArcMotionLevel.Off"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Optional callback invoked once after the first build with this <see cref="Table"/> instance.</summary>
+    public Action<Table>? OnReady { get; set; }
+
+    /// <summary>Additional Tailwind classes merged onto the outer table container.</summary>
     public string? Class { get; set; }
+
+    /// <summary>Additional unmatched HTML/ARIA attributes merged onto the outer table container.</summary>
+    [CaptureUnmatchedAttributes]
     public AttributeDictionary? Rest { get; set; }
+
+    // --- Diagnostic & programmatic inspection properties ---
+
+    /// <summary>Number of times <see cref="Build"/> has executed on this instance.</summary>
+    public int BuildCount => _buildCount;
+
+    /// <summary>Number of row nodes currently materialized in the DOM.</summary>
+    public int VisibleRowCount => Math.Max(0, _lastWindowEnd - _lastWindowStart);
+
+    /// <summary>First materialized display row index (inclusive).</summary>
+    public int VisibleStartIndex => Math.Max(0, _lastWindowStart);
+
+    /// <summary>Last materialized display row index (exclusive).</summary>
+    public int VisibleEndIndex => Math.Max(0, _lastWindowEnd);
+
+    /// <summary>Total number of rows after filtering.</summary>
+    public int TotalRowCount => _lastTotalRows;
+
+    /// <summary>True when viewport row virtualization is currently active.</summary>
+    public bool IsVirtualized => _lastVirtualized;
+
+    /// <summary>Current active sort column key (controlled or uncontrolled).</summary>
+    public string? ActiveSortKey => SortKey ?? _uncontrolledSortKey.Peek();
+
+    /// <summary>Current active sort direction (controlled or uncontrolled).</summary>
+    public TableSortDirection ActiveSortDirection => ResolveSortDirection(ActiveSortKey);
+
+    /// <summary>Current keyboard-focused display row index, or -1 if none.</summary>
+    public int FocusedDisplayIndex => _focusedDisplayIndex.Peek();
+
+    /// <summary>Number of currently selected rows.</summary>
+    public int SelectedCount
+    {
+        get
+        {
+            var mode = ResolveSelectionMode();
+            if (mode == TableSelectionMode.Multiple)
+            {
+                return CountSelectedInView(ResolveSelectedIdSet());
+            }
+            if (mode == TableSelectionMode.Single)
+            {
+                int idx = SelectedIndex ?? _uncontrolledSelectedIndex.Peek();
+                return idx >= 0 && idx < (Rows?.Count ?? 0) ? 1 : 0;
+            }
+            return 0;
+        }
+    }
+
+    /// <summary>Always <c>false</c>: <see cref="Table"/> uses zero idle animation timers.</summary>
+    public bool HasActiveAnimationTimer => false;
+
+    protected override void OnUnmount()
+    {
+        _uncontrolledSelectedIds.Clear();
+        _resizedWidths.Clear();
+        _scrollController.Stop();
+        _anchorRowId = null;
+        _resizingColumnKey = null;
+        _readyNotified = false;
+    }
+
+    /// <summary>Programmatically sets the sort column and direction.</summary>
+    public void Sort(string? key, TableSortDirection direction)
+    {
+        TableSortDirection normalizedDir = string.IsNullOrEmpty(key) ? TableSortDirection.None : direction;
+        string? normalizedKey = normalizedDir == TableSortDirection.None ? null : key;
+
+        if (SortKey is null && SortDirection is null)
+        {
+            _uncontrolledSortKey.Value = normalizedKey;
+            _uncontrolledSortDir.Value = normalizedDir;
+        }
+        SortChanged?.Invoke(normalizedKey, normalizedDir);
+    }
+
+    /// <summary>Selects all enabled visible rows in multi-select mode.</summary>
+    public void SelectAll()
+    {
+        if (ResolveSelectionMode() != TableSelectionMode.Multiple)
+        {
+            return;
+        }
+        var rows = Rows ?? Array.Empty<TableRow>();
+        var order = _viewIndex.Order;
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < order.Length; i++)
+        {
+            var row = rows[order[i]];
+            if (!row.Disabled)
+            {
+                next.Add(row.Id);
+            }
+        }
+        CommitMultiSelection(next);
+    }
+
+    /// <summary>Clears all row selections.</summary>
+    public void ClearSelection()
+    {
+        var mode = ResolveSelectionMode();
+        if (mode == TableSelectionMode.Multiple)
+        {
+            CommitMultiSelection(new HashSet<string>(StringComparer.Ordinal));
+            _anchorRowId = null;
+        }
+        else if (mode == TableSelectionMode.Single)
+        {
+            if (SelectedIndex is null)
+            {
+                _uncontrolledSelectedIndex.Value = -1;
+            }
+            SelectedIndexChanged?.Invoke(-1);
+        }
+    }
+
+    /// <summary>Scrolls the virtualized viewport so <paramref name="displayIndex"/> is visible.</summary>
+    public void ScrollToRow(int displayIndex)
+    {
+        if (displayIndex < 0 || displayIndex >= _lastTotalRows)
+        {
+            return;
+        }
+        double rowHeight = ResolveRowHeight();
+        double viewportHeight = ResolveViewportHeight();
+        double rowTop = displayIndex * rowHeight;
+        double rowBottom = rowTop + rowHeight;
+
+        double targetTop = _scrollTop;
+        if (rowTop < _scrollTop)
+        {
+            targetTop = rowTop;
+        }
+        else if (rowBottom > _scrollTop + viewportHeight)
+        {
+            targetTop = rowBottom - viewportHeight;
+        }
+        SetScrollOffset(targetTop);
+    }
+
+    /// <summary>Programmatically sets the vertical scroll offset (in logical pixels) and updates the virtualized window.</summary>
+    public void SetScrollOffset(double offsetY)
+    {
+        double rowHeight = ResolveRowHeight();
+        double viewportHeight = ResolveViewportHeight();
+        double maxOffset = Math.Max(0.0, _lastTotalRows * rowHeight - viewportHeight);
+        double clamped = Math.Clamp(offsetY, 0.0, maxOffset);
+        _scrollTop = clamped;
+        _scrollController.JumpTo(0, clamped);
+        UpdateVirtualWindowIfChanged(clamped);
+    }
 
     protected override Node Build()
     {
+        _buildCount++;
+
         var columns = Columns ?? Array.Empty<TableColumn>();
         var rows = Rows ?? Array.Empty<TableRow>();
-        string? sortKey = _sortKey.Value;
-        bool sortDesc = _sortDesc.Value;
-        int selected = SelectedIndex ?? _uncontrolledSelected.Value;
+        var palette = TableTokens.ResolvePalette(ArcThemeManager.Tokens);
+        var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
 
-        var ordered = new List<(TableRow Row, int OriginalIndex)>(rows.Count);
-        for (int i = 0; i < rows.Count; i++)
-        {
-            ordered.Add((rows[i], i));
-        }
+        // Subscribe to reactive state
+        string? sortKey = SortKey ?? _uncontrolledSortKey.Value;
+        TableSortDirection uncontrolledSortDir = _uncontrolledSortDir.Value;
+        TableSortDirection sortDir = ResolveSortDirection(sortKey, uncontrolledSortDir);
+        int singleSelected = SelectedIndex ?? _uncontrolledSelectedIndex.Value;
+        _ = _selectionVersion.Value;
+        int focusedIdx = _focusedDisplayIndex.Value;
+        _ = _windowRevision.Value;
+        _ = _columnWidthVersion.Value;
 
-        if (!string.IsNullOrEmpty(sortKey))
+        var selectionMode = ResolveSelectionMode();
+        bool isMultiSelect = selectionMode == TableSelectionMode.Multiple;
+        bool isSingleSelect = selectionMode == TableSelectionMode.Single;
+        var selectedIds = isMultiSelect ? ResolveSelectedIdSet() : null;
+
+        // Resolve custom comparer for active sort column
+        Func<string, string, int>? sortComparer = null;
+        int sortedColumnIndex = -1;
+        if (!string.IsNullOrEmpty(sortKey) && sortDir != TableSortDirection.None)
         {
-            string key = sortKey;
-            ordered.Sort((a, b) =>
+            for (int ci = 0; ci < columns.Count; ci++)
             {
-                string sa = a.Row.Cells.TryGetValue(key, out var va) ? va ?? "" : "";
-                string sb = b.Row.Cells.TryGetValue(key, out var vb) ? vb ?? "" : "";
-                int cmp = CompareCellValues(sa, sb);
-                if (cmp == 0)
+                if (string.Equals(columns[ci].Key, sortKey, StringComparison.Ordinal))
                 {
-                    cmp = a.OriginalIndex.CompareTo(b.OriginalIndex);
+                    sortedColumnIndex = ci;
+                    sortComparer = columns[ci].Comparer;
+                    break;
                 }
-                return sortDesc ? -cmp : cmp;
-            });
+            }
         }
 
-        var headerCells = new NodeList(columns.Count);
+        // Memoized O(1) cache hit when rows/sort/filter are unchanged
+        _viewIndex.Ensure(rows, sortKey, sortDir, sortComparer, FilterQuery, FilterPredicate);
+        int[] order = _viewIndex.Order;
+        int totalRows = order.Length;
+        _lastTotalRows = totalRows;
+
+        double rowHeight = ResolveRowHeight();
+        double headerHeight = TableTokens.HeaderHeightFor(Density);
+        double viewportHeight = ResolveViewportHeight();
+        bool isVirtualized = Virtualize ?? (totalRows > TableTokens.VirtualizationThreshold);
+        _lastVirtualized = isVirtualized;
+
+        TableViewportWindow window;
+        if (isVirtualized && totalRows > 0)
+        {
+            window = TableViewIndex.ComputeWindow(totalRows, _scrollTop, viewportHeight, rowHeight, OverscanRows);
+        }
+        else
+        {
+            window = new TableViewportWindow(0, totalRows, 0, 0, totalRows * rowHeight);
+        }
+        _lastWindowStart = window.StartIndex;
+        _lastWindowEnd = window.EndIndex;
+
+        string transitionClass = motion == ArcMotionLevel.Off ? "" : "transition-colors duration-150";
+        string padXClass = Density switch
+        {
+            TableDensity.Compact => "px-3",
+            TableDensity.Comfortable => "px-[18px]",
+            _ => "px-4",
+        };
+        string headerPyClass = Density switch
+        {
+            TableDensity.Compact => "py-2",
+            TableDensity.Comfortable => "py-3",
+            _ => "py-2.5",
+        };
+        string rowPyClass = Density switch
+        {
+            TableDensity.Compact => "py-1.5",
+            TableDensity.Comfortable => "py-3.5",
+            _ => "py-3",
+        };
+        string borderCellClass = Bordered ? "border-r border-border-subtle last:border-r-0" : "";
+
+        // 1. Header row
+        int selectedInViewCount = isMultiSelect ? CountSelectedInView(selectedIds!) : 0;
+        int selectableRowCount = isMultiSelect ? CountSelectableInView(rows, order) : 0;
+        bool allSelected = isMultiSelect && selectableRowCount > 0 && selectedInViewCount == selectableRowCount;
+        bool isIndeterminate = isMultiSelect && selectedInViewCount > 0 && selectedInViewCount < selectableRowCount;
+
+        var headerRow = BuildHeaderRow(
+            columns,
+            sortedColumnIndex,
+            sortDir,
+            isMultiSelect,
+            allSelected,
+            isIndeterminate,
+            palette,
+            motion,
+            transitionClass,
+            padXClass,
+            headerPyClass,
+            borderCellClass,
+            headerHeight);
+
+        // 2. Body (empty, loading skeleton, or normal/virtualized rows)
+        var bodyChildren = new NodeList(Math.Max(1, window.VisibleCount + 2));
+
+        if (totalRows == 0)
+        {
+            if (IsLoading)
+            {
+                BuildLoadingSkeletonRows(bodyChildren, columns, isMultiSelect, palette, motion, padXClass, rowPyClass);
+            }
+            else
+            {
+                var emptyNode = new Div
+                {
+                    Class = "flex flex-col items-center justify-center gap-2 px-4 text-sm text-muted",
+                    Style = FormattableString.Invariant($"min-height: {TableTokens.EmptyRowHeight:F0}px;"),
+                    Children = [new UIText(EmptyText ?? "")],
+                };
+                emptyNode.Attributes["data-slot"] = "arc-table-empty";
+                bodyChildren.Add(emptyNode);
+            }
+        }
+        else
+        {
+            if (window.TopSpacerHeight > 0.5)
+            {
+                var topSpacer = new Div
+                {
+                    Key = "__spacer-top",
+                    Class = "shrink-0 pointer-events-none",
+                    Style = FormattableString.Invariant($"height: {window.TopSpacerHeight:F1}px;"),
+                };
+                topSpacer.Attributes["aria-hidden"] = "true";
+                topSpacer.Attributes["data-slot"] = "arc-table-spacer-top";
+                bodyChildren.Add(topSpacer);
+            }
+
+            for (int displayIdx = window.StartIndex; displayIdx < window.EndIndex; displayIdx++)
+            {
+                int originalIndex = order[displayIdx];
+                var row = rows[originalIndex];
+                bool isSelected = isMultiSelect
+                    ? selectedIds!.Contains(row.Id)
+                    : (isSingleSelect && singleSelected == originalIndex);
+                bool isFocused = focusedIdx == displayIdx;
+                bool isStriped = Striped && (displayIdx % 2 == 1);
+
+                bodyChildren.Add(BuildDataRow(
+                    row,
+                    displayIdx,
+                    originalIndex,
+                    columns,
+                    sortedColumnIndex,
+                    isMultiSelect,
+                    isSingleSelect,
+                    isSelected,
+                    isFocused,
+                    isStriped,
+                    palette,
+                    motion,
+                    transitionClass,
+                    padXClass,
+                    rowPyClass,
+                    borderCellClass,
+                    isVirtualized ? rowHeight : (double?)null));
+            }
+
+            if (window.BottomSpacerHeight > 0.5)
+            {
+                var bottomSpacer = new Div
+                {
+                    Key = "__spacer-bottom",
+                    Class = "shrink-0 pointer-events-none",
+                    Style = FormattableString.Invariant($"height: {window.BottomSpacerHeight:F1}px;"),
+                };
+                bottomSpacer.Attributes["aria-hidden"] = "true";
+                bottomSpacer.Attributes["data-slot"] = "arc-table-spacer-bottom";
+                bodyChildren.Add(bottomSpacer);
+            }
+        }
+
+        // Scrollable body container
+        bool scrollableBody = isVirtualized || MaxHeight.HasValue;
+        var bodyDiv = new Div
+        {
+            Role = Role.Group,
+            Class = ArcParts.Cn(
+                "relative flex flex-col",
+                scrollableBody ? "overflow-y-auto overscroll-contain" : null),
+            Style = scrollableBody
+                ? FormattableString.Invariant($"height: {viewportHeight:F0}px; max-height: {viewportHeight:F0}px;")
+                : null,
+            ScrollController = scrollableBody ? _scrollController : null,
+            OnScroll = scrollableBody ? HandleScroll : null,
+            Children = bodyChildren,
+        };
+        bodyDiv.Attributes["data-slot"] = "arc-table-body";
+
+        // Loading veil over existing rows (matches TKCode.Arc EnsureLoading)
+        Node bodySection;
+        if (IsLoading && totalRows > 0)
+        {
+            var loadingVeil = BuildLoadingVeil(palette, motion);
+            bodySection = new Div
+            {
+                Class = "relative flex flex-col",
+                Children = [bodyDiv, loadingVeil],
+            };
+        }
+        else
+        {
+            bodySection = bodyDiv;
+        }
+
+        // 3. Optional footer (selection count + Clear selection + custom Footer slot)
+        bool showFooter = ShowFooter ?? (isMultiSelect || Footer is not null);
+        var rootChildren = new NodeList(showFooter ? 3 : 2);
+        rootChildren.Add(headerRow);
+        rootChildren.Add(bodySection);
+
+        if (showFooter)
+        {
+            rootChildren.Add(BuildFooter(
+                totalRows,
+                selectedInViewCount,
+                isMultiSelect,
+                palette,
+                motion,
+                transitionClass));
+        }
+
+        var tableRoot = new Div
+        {
+            Role = Role.Grid,
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children = rootChildren,
+        };
+        tableRoot.Attributes["aria-label"] = Caption;
+        tableRoot.Attributes["aria-rowcount"] = (totalRows + 1).ToString(CultureInfo.InvariantCulture);
+        tableRoot.Attributes["aria-colcount"] = (columns.Count + (isMultiSelect ? 1 : 0)).ToString(CultureInfo.InvariantCulture);
+        tableRoot.Attributes["data-density"] = Density.ToString().ToLowerInvariant();
+        tableRoot.Attributes["data-motion"] = motion.ToString().ToLowerInvariant();
+        if (isVirtualized)
+        {
+            tableRoot.Attributes["data-virtualized"] = "true";
+        }
+        if (IsLoading)
+        {
+            tableRoot.Attributes["aria-busy"] = "true";
+            tableRoot.Attributes["data-loading"] = "true";
+        }
+        if (totalRows == 0)
+        {
+            tableRoot.Attributes["data-empty"] = "true";
+        }
+        if (selectedInViewCount > 0 || (isSingleSelect && singleSelected >= 0))
+        {
+            tableRoot.Attributes["data-has-selection"] = "true";
+        }
+
+        if (!_readyNotified && OnReady is not null)
+        {
+            _readyNotified = true;
+            OnReady(this);
+        }
+
+        return ArcParts.Style(
+            tableRoot,
+            "arc-table",
+            "flex flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-resting outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class,
+            Rest);
+    }
+
+    private Div BuildHeaderRow(
+        IReadOnlyList<TableColumn> columns,
+        int sortedColumnIndex,
+        TableSortDirection sortDir,
+        bool isMultiSelect,
+        bool allSelected,
+        bool isIndeterminate,
+        TablePalette palette,
+        ArcMotionLevel motion,
+        string transitionClass,
+        string padXClass,
+        string headerPyClass,
+        string borderCellClass,
+        double headerHeight)
+    {
+        var headerCells = new NodeList(columns.Count + (isMultiSelect ? 1 : 0));
+
+        if (isMultiSelect)
+        {
+            double selectWidth = TableTokens.SelectColumnWidthFor(Density);
+            var checkboxBtn = BuildCheckboxButton(
+                key: "__select-all",
+                isChecked: allSelected,
+                isIndeterminate: isIndeterminate,
+                disabled: _lastTotalRows == 0,
+                ariaLabel: SelectAllLabel,
+                slot: "arc-table-select-all",
+                motion: motion,
+                onClick: _ => ToggleSelectAll());
+
+            var selectCell = new Div
+            {
+                Key = "__hdr-select",
+                Class = ArcParts.Cn("flex shrink-0 items-center justify-center", borderCellClass),
+                Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
+                Children = [checkboxBtn],
+            };
+            selectCell.Attributes["role"] = "columnheader";
+            headerCells.Add(selectCell);
+        }
+
         for (int ci = 0; ci < columns.Count; ci++)
         {
             var col = columns[ci];
-            bool isSorted = string.Equals(sortKey, col.Key, StringComparison.Ordinal);
+            bool isSorted = ci == sortedColumnIndex && sortDir != TableSortDirection.None;
+            bool isDescending = isSorted && sortDir == TableSortDirection.Descending;
+            bool canResize = ResizableColumns || col.Resizable;
+            var align = col.EffectiveAlignment;
+            string alignClass = align switch
+            {
+                TableColumnAlignment.Right => "justify-end text-right",
+                TableColumnAlignment.Center => "justify-center text-center",
+                _ => "justify-start text-left",
+            };
+            string? widthStyle = ResolveColumnWidthStyle(col);
+            string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
+            string? sortedBgStyle = isSorted
+                ? $"background-color: {palette.ColumnTintCss};"
+                : null;
+            string? cellStyle = CombineStyles(widthStyle, sortedBgStyle);
 
             if (col.Sortable)
             {
                 string colKey = col.Key;
-                var sortIcon = !isSorted
-                    ? ArcIcons.ArrowUpDown
-                    : (sortDesc ? ArcIcons.ArrowDown : ArcIcons.ArrowUp);
+                var sortGlyph = BuildSortGlyph(isSorted, isDescending, motion);
 
-                var btn = new UIButton
+                var labelAndGlyph = align == TableColumnAlignment.Right
+                    ? new NodeList { sortGlyph, new UIText(col.Header) { Class = "truncate" } }
+                    : new NodeList { new UIText(col.Header) { Class = "truncate" }, sortGlyph };
+
+                if (!canResize)
                 {
-                    Class = ArcParts.Cn(
-                        "flex-1 min-w-0 inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
-                        col.AlignRight ? "justify-end text-right" : "justify-start text-left",
-                        isSorted ? "text-foreground" : "text-secondary hover:text-foreground"),
-                    OnClick = _ => ToggleSort(colKey),
-                    Children =
-                    [
-                        new UIText(col.Header) { Class = "truncate" },
-                        ArcParts.Glyph(sortIcon, ArcParts.Cn("size-3.5 shrink-0 pointer-events-none", isSorted ? "text-accent" : "opacity-50")),
-                    ],
-                };
-                btn.Attributes["type"] = "button";
-                headerCells.Add(btn);
+                    var btn = new UIButton
+                    {
+                        Key = "hdr-" + col.Key,
+                        Class = TailwindMerge.Cn(
+                            flexClass,
+                            "inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
+                            transitionClass,
+                            alignClass,
+                            isSorted ? "text-foreground" : "text-secondary hover:text-foreground",
+                            borderCellClass),
+                        Style = cellStyle,
+                        OnClick = _ => ToggleSort(colKey),
+                        Children = labelAndGlyph,
+                    };
+                    btn.Attributes["type"] = "button";
+                    btn.Attributes["role"] = "columnheader";
+                    btn.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
+                    headerCells.Add(btn);
+                }
+                else
+                {
+                    var btn = new UIButton
+                    {
+                        Class = TailwindMerge.Cn(
+                            "flex-1 min-w-0 inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded",
+                            transitionClass,
+                            alignClass,
+                            isSorted ? "text-foreground" : "text-secondary hover:text-foreground"),
+                        OnClick = _ => ToggleSort(colKey),
+                        Children = labelAndGlyph,
+                    };
+                    btn.Attributes["type"] = "button";
+
+                    var wrapper = new Div
+                    {
+                        Key = "hdr-" + col.Key,
+                        Class = ArcParts.Cn(flexClass, "relative flex items-center", borderCellClass),
+                        Style = cellStyle,
+                        Children = [btn, BuildResizeHandle(col)],
+                    };
+                    wrapper.Attributes["role"] = "columnheader";
+                    wrapper.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
+                    headerCells.Add(wrapper);
+                }
             }
             else
             {
-                headerCells.Add(new Div
+                var nonSortChildren = canResize
+                    ? new NodeList { new UIText(col.Header) { Class = "truncate flex-1 min-w-0" }, BuildResizeHandle(col) }
+                    : new NodeList { new UIText(col.Header) { Class = "truncate" } };
+
+                var nonSortHeader = new Div
                 {
+                    Key = "hdr-" + col.Key,
                     Class = ArcParts.Cn(
-                        "flex-1 min-w-0 flex items-center text-xs font-medium text-secondary",
-                        col.AlignRight ? "justify-end text-right" : "justify-start text-left"),
-                    Children = [new UIText(col.Header) { Class = "truncate" }],
-                });
+                        flexClass,
+                        "relative flex items-center text-xs font-medium text-secondary",
+                        alignClass,
+                        borderCellClass),
+                    Style = cellStyle,
+                    Children = nonSortChildren,
+                };
+                nonSortHeader.Attributes["role"] = "columnheader";
+                headerCells.Add(nonSortHeader);
             }
         }
 
         var headerRow = new Div
         {
             Role = Role.Row,
-            Class = "flex items-center gap-4 border-b border-border bg-surface-muted/75 px-4 py-2.5",
+            Class = ArcParts.Cn(
+                "flex items-center gap-4 border-b border-border bg-surface-muted/75",
+                padXClass,
+                headerPyClass,
+                StickyHeader ? "sticky top-0 z-10" : null),
+            Style = FormattableString.Invariant($"min-height: {headerHeight:F0}px;"),
             Children = headerCells,
         };
         headerRow.Attributes["data-slot"] = "arc-table-header";
+        return headerRow;
+    }
 
-        var bodyChildren = new NodeList(Math.Max(1, ordered.Count));
-        if (ordered.Count == 0)
+    private Div BuildDataRow(
+        TableRow row,
+        int displayIndex,
+        int originalIndex,
+        IReadOnlyList<TableColumn> columns,
+        int sortedColumnIndex,
+        bool isMultiSelect,
+        bool isSingleSelect,
+        bool isSelected,
+        bool isFocused,
+        bool isStriped,
+        TablePalette palette,
+        ArcMotionLevel motion,
+        string transitionClass,
+        string padXClass,
+        string rowPyClass,
+        string borderCellClass,
+        double? fixedRowHeight)
+    {
+        var cellNodes = new NodeList(columns.Count + (isMultiSelect ? 1 : 0));
+
+        if (isMultiSelect)
         {
-            bodyChildren.Add(new Div
+            double selectWidth = TableTokens.SelectColumnWidthFor(Density);
+            string rowId = row.Id;
+            bool rowDisabled = row.Disabled;
+            var checkboxBtn = BuildCheckboxButton(
+                key: "chk-" + row.Id,
+                isChecked: isSelected,
+                isIndeterminate: false,
+                disabled: rowDisabled,
+                ariaLabel: $"Select row {row.Id}",
+                slot: "arc-table-checkbox",
+                motion: motion,
+                onClick: e =>
+                {
+                    e.StopPropagation();
+                    if (!rowDisabled)
+                    {
+                        ToggleMultiRow(rowId, displayIndex, extendRange: e.Modifiers.HasFlag(KeyModifiers.Shift));
+                    }
+                });
+
+            cellNodes.Add(new Div
             {
-                Class = "flex items-center justify-center px-4 py-10 text-sm text-muted",
-                Children = [new UIText(EmptyText ?? "")],
+                Key = "sel-" + row.Id,
+                Role = Role.Cell,
+                Class = ArcParts.Cn("flex shrink-0 items-center justify-center", borderCellClass),
+                Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
+                Children = [checkboxBtn],
             });
         }
-        else
+
+        for (int ci = 0; ci < columns.Count; ci++)
         {
-            for (int ri = 0; ri < ordered.Count; ri++)
+            var col = columns[ci];
+            var align = col.EffectiveAlignment;
+            string alignClass = align switch
             {
-                var (row, originalIndex) = ordered[ri];
-                bool isSelected = selected == originalIndex;
-                bool isStriped = Striped && (ri % 2 == 1);
+                TableColumnAlignment.Right => "justify-end text-right",
+                TableColumnAlignment.Center => "justify-center text-center",
+                _ => "justify-start text-left",
+            };
+            string? widthStyle = ResolveColumnWidthStyle(col);
+            string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
 
-                var cellNodes = new NodeList(columns.Count);
-                for (int ci = 0; ci < columns.Count; ci++)
+            Node content;
+            if (row.CellNodes is not null && row.CellNodes.TryGetValue(col.Key, out var customNode) && customNode is not null)
+            {
+                content = customNode;
+            }
+            else
+            {
+                string text = row.Cells.TryGetValue(col.Key, out var val) ? val ?? "" : "";
+                content = new UIText(text)
                 {
-                    var col = columns[ci];
-                    Node content;
-                    if (row.CellNodes is not null && row.CellNodes.TryGetValue(col.Key, out var customNode) && customNode is not null)
-                    {
-                        content = customNode;
-                    }
-                    else
-                    {
-                        string text = row.Cells.TryGetValue(col.Key, out var val) ? val ?? "" : "";
-                        content = new UIText(text)
-                        {
-                            Class = ArcParts.Cn("truncate", col.AlignRight ? "tabular-nums" : null),
-                        };
-                    }
-
-                    cellNodes.Add(new Div
-                    {
-                        Role = Role.Cell,
-                        Class = ArcParts.Cn(
-                            "flex-1 min-w-0 flex items-center text-sm text-foreground",
-                            col.AlignRight ? "justify-end text-right" : "justify-start text-left"),
-                        Children = [content],
-                    });
-                }
-
-                int selectIdx = originalIndex;
-                var rowEl = new Div
-                {
-                    Key = row.Id,
-                    Role = Role.Row,
-                    Class = ArcParts.Cn(
-                        "flex items-center gap-4 border-b border-border-subtle last:border-b-0 px-4 py-3 transition-colors",
-                        isSelected
-                            ? "bg-accent-subtle"
-                            : isStriped
-                                ? "bg-surface-muted/35"
-                                : "bg-transparent",
-                        Hoverable && !isSelected ? "hover:bg-surface-muted/70" : null,
-                        SelectedIndexChanged is not null || SelectedIndex.HasValue ? "cursor-pointer" : null),
-                    OnClick = _ => SelectRow(selectIdx),
-                    Children = cellNodes,
+                    Class = ArcParts.Cn("truncate", align == TableColumnAlignment.Right || col.IsNumeric == true ? "tabular-nums" : null),
                 };
-                rowEl.Attributes["data-slot"] = "arc-table-row";
-                if (isSelected)
+            }
+
+            string? colTint = null;
+            if (ci == sortedColumnIndex && !isSelected)
+            {
+                colTint = isStriped
+                    ? $"background-color: {palette.StripeColumnCss};"
+                    : $"background-color: {palette.ColumnTintCss};";
+            }
+
+            cellNodes.Add(new Div
+            {
+                Key = "c-" + col.Key,
+                Role = Role.Cell,
+                Class = ArcParts.Cn(
+                    flexClass,
+                    "flex items-center text-sm text-foreground",
+                    alignClass,
+                    borderCellClass),
+                Style = CombineStyles(widthStyle, colTint),
+                Children = [content],
+            });
+        }
+
+        // Compute OKLCH row fill
+        string? bgStyle = null;
+        if (isSelected)
+        {
+            bgStyle = $"background-color: {palette.SelectedBaseCss};";
+        }
+        else if (isStriped)
+        {
+            bgStyle = $"background-color: {palette.StripeBaseCss};";
+        }
+
+        string? heightStyle = fixedRowHeight.HasValue
+            ? FormattableString.Invariant($"height: {fixedRowHeight.Value:F0}px; box-sizing: border-box;")
+            : null;
+
+        int capturedOriginal = originalIndex;
+        int capturedDisplay = displayIndex;
+        string capturedId = row.Id;
+        bool capturedDisabled = row.Disabled;
+        bool clickable = !capturedDisabled && ((isMultiSelect && SelectsOnRowClick) || isSingleSelect || OnRowActivated is not null);
+
+        var rowEl = new Div
+        {
+            Key = row.Id,
+            Role = Role.Row,
+            Class = TailwindMerge.Cn(
+                "flex items-center gap-4 border-b border-border-subtle last:border-b-0",
+                padXClass,
+                rowPyClass,
+                transitionClass,
+                Hoverable && !isSelected && !capturedDisabled ? "hover:bg-surface-muted/70" : null,
+                isFocused ? "ring-2 ring-inset ring-focus-ring" : null,
+                capturedDisabled ? "opacity-45 cursor-not-allowed" : (clickable ? "cursor-pointer" : null)),
+            Style = CombineStyles(bgStyle, heightStyle),
+            OnClick = e => HandleRowClick(e, row, capturedDisplay, capturedOriginal),
+            Children = cellNodes,
+        };
+        rowEl.Attributes["data-slot"] = "arc-table-row";
+        rowEl.Attributes["aria-rowindex"] = (displayIndex + 2).ToString(CultureInfo.InvariantCulture);
+        if (isSelected)
+        {
+            rowEl.Attributes["data-selected"] = "true";
+            rowEl.Attributes["aria-selected"] = "true";
+        }
+        if (isFocused)
+        {
+            rowEl.Attributes["data-focused"] = "true";
+        }
+        if (capturedDisabled)
+        {
+            rowEl.Attributes["aria-disabled"] = "true";
+        }
+
+        return rowEl;
+    }
+
+    private static Node BuildSortGlyph(bool isSorted, bool isDescending, ArcMotionLevel motion)
+    {
+        var icon = isSorted ? ArcIcons.ArrowUp : ArcIcons.ArrowUpDown;
+        string? transformStyle = null;
+        if (isSorted)
+        {
+            string deg = isDescending ? "180deg" : "0deg";
+            transformStyle = motion switch
+            {
+                ArcMotionLevel.Off => $"transform: rotate({deg});",
+                ArcMotionLevel.Reduced => $"transform: rotate({deg}); transition: opacity 120ms ease;",
+                _ => $"transform: rotate({deg}); transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 150ms ease;",
+            };
+        }
+
+        var svg = ArcParts.Glyph(
+            icon,
+            ArcParts.Cn("size-3.5 shrink-0 pointer-events-none", isSorted ? "text-accent" : "opacity-50"));
+        if (transformStyle is not null)
+        {
+            svg.Style = transformStyle;
+        }
+        svg.Attributes["data-slot"] = "arc-table-sort-icon";
+        svg.Attributes["data-direction"] = !isSorted ? "none" : (isDescending ? "desc" : "asc");
+        return svg;
+    }
+
+    private static UIButton BuildCheckboxButton(
+        string key,
+        bool isChecked,
+        bool isIndeterminate,
+        bool disabled,
+        string ariaLabel,
+        string slot,
+        ArcMotionLevel motion,
+        Action<PointerEvent> onClick)
+    {
+        bool isOn = isChecked || isIndeterminate;
+        var children = new NodeList(isOn ? 1 : 0);
+        if (isIndeterminate)
+        {
+            children.Add(ArcParts.Glyph(ArcIcons.Minus, "size-3 pointer-events-none"));
+        }
+        else if (isChecked)
+        {
+            children.Add(ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none"));
+        }
+
+        var btn = new UIButton
+        {
+            Key = key,
+            Role = Role.CheckBox,
+            Disabled = disabled,
+            Class = ArcParts.Cn(
+                "inline-flex items-center justify-center rounded-[5px] border outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                motion == ArcMotionLevel.Off ? null : "transition-colors duration-150",
+                disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer",
+                isOn
+                    ? "border-accent bg-accent text-accent-foreground"
+                    : "border-border-strong bg-surface hover:border-foreground"),
+            Style = FormattableString.Invariant($"width: {TableTokens.CheckboxExtent:F0}px; height: {TableTokens.CheckboxExtent:F0}px;"),
+            OnClick = onClick,
+            Children = children,
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["aria-label"] = ariaLabel;
+        btn.Attributes["aria-checked"] = isIndeterminate ? "mixed" : (isChecked ? "true" : "false");
+        btn.Attributes["data-slot"] = slot;
+        btn.Attributes["data-state"] = isIndeterminate ? "indeterminate" : (isChecked ? "checked" : "unchecked");
+        return btn;
+    }
+
+    private Div BuildResizeHandle(TableColumn col)
+    {
+        string colKey = col.Key;
+        double minWidth = col.MinWidth ?? TableTokens.MinColumnWidth;
+        var handle = new Div
+        {
+            Class = "w-2 self-stretch shrink-0 cursor-col-resize hover:bg-accent/35 rounded-sm ml-1",
+            OnPointerDown = e =>
+            {
+                e.StopPropagation();
+                _resizingColumnKey = colKey;
+                _resizeStartX = e.Position.X;
+                _resizeStartWidth = _resizedWidths.TryGetValue(colKey, out double existing)
+                    ? existing
+                    : ParseWidthOrDefault(col.Width, Math.Max(minWidth, 140.0));
+            },
+            OnPointerMove = e =>
+            {
+                if (!string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal))
                 {
-                    rowEl.Attributes["data-selected"] = "true";
+                    return;
                 }
-                bodyChildren.Add(rowEl);
+                e.StopPropagation();
+                double next = Math.Max(minWidth, _resizeStartWidth + (e.Position.X - _resizeStartX));
+                if (!_resizedWidths.TryGetValue(colKey, out double prev) || Math.Abs(prev - next) >= 1.0)
+                {
+                    _resizedWidths[colKey] = next;
+                    _columnWidthVersion.Value = _columnWidthVersion.Peek() + 1;
+                }
+            },
+            OnPointerUp = e =>
+            {
+                if (string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal))
+                {
+                    e.StopPropagation();
+                    _resizingColumnKey = null;
+                }
+            },
+        };
+        handle.Attributes["data-slot"] = "arc-table-resize-handle";
+        handle.Attributes["aria-hidden"] = "true";
+        return handle;
+    }
+
+    private void BuildLoadingSkeletonRows(
+        NodeList bodyChildren,
+        IReadOnlyList<TableColumn> columns,
+        bool isMultiSelect,
+        TablePalette palette,
+        ArcMotionLevel motion,
+        string padXClass,
+        string rowPyClass)
+    {
+        int count = Math.Clamp(SkeletonRows, 1, 12);
+        var container = new Div
+        {
+            Class = "flex flex-col",
+            Children = new NodeList(count),
+        };
+        container.Attributes["data-slot"] = "arc-table-loading";
+
+        for (int r = 0; r < count; r++)
+        {
+            var cells = new NodeList(columns.Count + (isMultiSelect ? 1 : 0));
+            if (isMultiSelect)
+            {
+                double selectWidth = TableTokens.SelectColumnWidthFor(Density);
+                cells.Add(new Div
+                {
+                    Key = "sk-sel",
+                    Class = "flex shrink-0 items-center justify-center",
+                    Style = FormattableString.Invariant($"width: {selectWidth:F0}px;"),
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "rounded-[5px]",
+                            Style = FormattableString.Invariant($"width: 18px; height: 18px; background-color: {palette.SkeletonBaseCss};"),
+                        },
+                    ],
+                });
+            }
+
+            for (int c = 0; c < columns.Count; c++)
+            {
+                var col = columns[c];
+                int pct = 52 + ((r * 17 + c * 23) % 36);
+                string? widthStyle = ResolveColumnWidthStyle(col);
+                string flexClass = widthStyle is null ? "flex-1 min-w-0" : "shrink-0 min-w-0";
+                cells.Add(new Div
+                {
+                    Key = "sk-" + col.Key,
+                    Class = ArcParts.Cn(flexClass, "flex items-center", col.EffectiveAlignment == TableColumnAlignment.Right ? "justify-end" : "justify-start"),
+                    Style = widthStyle,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = ArcParts.Cn("h-3.5 rounded", motion == ArcMotionLevel.Full ? "animate-pulse" : null),
+                            Style = FormattableString.Invariant($"width: {pct}%; background-color: {palette.SkeletonBaseCss};"),
+                        },
+                    ],
+                });
+            }
+
+            container.Children.Add(new Div
+            {
+                Key = FormattableString.Invariant($"sk-row-{r}"),
+                Class = ArcParts.Cn("flex items-center gap-4 border-b border-border-subtle last:border-b-0", padXClass, rowPyClass),
+                Children = cells,
+            });
+        }
+
+        bodyChildren.Add(container);
+    }
+
+    private Div BuildLoadingVeil(TablePalette palette, ArcMotionLevel motion)
+    {
+        var veil = new Div
+        {
+            Class = "absolute inset-0 z-20 flex items-center justify-center gap-2.5 backdrop-blur-[1px]",
+            Style = $"background-color: {Oklch.ToCssHex(Oklch.WithAlpha(palette.Surface, 0.72))};",
+            Children =
+            [
+                ArcParts.Glyph(
+                    ArcIcons.LoaderCircle,
+                    ArcParts.Cn("size-4 text-accent", motion == ArcMotionLevel.Off ? null : "animate-spin")),
+                new UIText(LoadingMessage ?? "Loading rows") { Class = "text-sm font-medium text-muted" },
+            ],
+        };
+        veil.Attributes["data-slot"] = "arc-table-loading";
+        return veil;
+    }
+
+    private Div BuildFooter(
+        int totalRows,
+        int selectedCount,
+        bool isMultiSelect,
+        TablePalette palette,
+        ArcMotionLevel motion,
+        string transitionClass)
+    {
+        double footerHeight = TableTokens.FooterHeightFor(Density);
+        string padClass = Density == TableDensity.Compact ? "px-3" : "px-4";
+        var footerChildren = new NodeList(3);
+
+        if (isMultiSelect)
+        {
+            bool hasSelection = selectedCount > 0;
+            string countText = hasSelection
+                ? FormattableString.Invariant($"{selectedCount} {SelectedNoun}")
+                : FormattableString.Invariant($"{totalRows} {(totalRows == 1 ? ItemNameOne : ItemNameOther)}");
+
+            footerChildren.Add(new UIText(countText)
+            {
+                Key = "__footer-count",
+                Class = ArcParts.Cn(
+                    "text-xs font-medium tabular-nums",
+                    hasSelection ? "text-foreground" : "text-muted"),
+            });
+
+            if (hasSelection)
+            {
+                var clearBtn = new UIButton
+                {
+                    Key = "__footer-clear",
+                    Class = ArcParts.Cn(
+                        "inline-flex items-center rounded-control px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        transitionClass),
+                    Style = FormattableString.Invariant($"height: {(Density == TableDensity.Compact ? TableTokens.CompactClearButtonHeight : TableTokens.ClearButtonHeight):F0}px;"),
+                    OnClick = _ => ClearSelection(),
+                    Children = [new UIText(ClearSelectionLabel)],
+                };
+                clearBtn.Attributes["type"] = "button";
+                clearBtn.Attributes["data-slot"] = "arc-table-clear-selection";
+                footerChildren.Add(clearBtn);
             }
         }
 
-        var tableRoot = new Div
+        if (Footer is not null)
         {
-            Role = Role.Grid,
-            Children =
-            [
-                headerRow,
-                new Div
-                {
-                    Class = "flex flex-col",
-                    Children = bodyChildren,
-                },
-            ],
-        };
+            footerChildren.Add(new Div
+            {
+                Key = "__footer-custom",
+                Class = "ml-auto flex items-center gap-2",
+                Children = [Footer],
+            });
+        }
 
-        return ArcParts.Style(
-            tableRoot,
-            "arc-table",
-            "flex flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-resting",
-            Class,
-            Rest);
+        var footer = new Div
+        {
+            Class = ArcParts.Cn(
+                "flex items-center justify-between gap-3 border-t border-border bg-surface",
+                padClass),
+            Style = FormattableString.Invariant($"min-height: {footerHeight:F0}px;"),
+            Children = footerChildren,
+        };
+        footer.Attributes["data-slot"] = "arc-table-footer";
+        return footer;
+    }
+
+    // --- Event handlers ---
+
+    private void HandleScroll(ScrollEvent e)
+    {
+        _scrollTop = Math.Max(0.0, e.Offset.Y);
+        UpdateVirtualWindowIfChanged(_scrollTop);
+    }
+
+    private void UpdateVirtualWindowIfChanged(double scrollTop)
+    {
+        if (!_lastVirtualized || _lastTotalRows <= 0)
+        {
+            return;
+        }
+        var next = TableViewIndex.ComputeWindow(
+            _lastTotalRows,
+            scrollTop,
+            ResolveViewportHeight(),
+            ResolveRowHeight(),
+            OverscanRows);
+
+        if (next.StartIndex != _lastWindowStart || next.EndIndex != _lastWindowEnd)
+        {
+            _lastWindowStart = next.StartIndex;
+            _lastWindowEnd = next.EndIndex;
+            _windowRevision.Value = _windowRevision.Peek() + 1;
+        }
     }
 
     private void ToggleSort(string key)
     {
-        if (string.Equals(_sortKey.Peek(), key, StringComparison.Ordinal))
+        string? currentKey = SortKey ?? _uncontrolledSortKey.Peek();
+        TableSortDirection currentDir = ResolveSortDirection(currentKey);
+        bool sameColumn = string.Equals(currentKey, key, StringComparison.Ordinal);
+
+        TableSortDirection nextDir;
+        string? nextKey;
+        if (!sameColumn || currentDir == TableSortDirection.None)
         {
-            if (!_sortDesc.Peek())
+            nextKey = key;
+            nextDir = TableSortDirection.Ascending;
+        }
+        else if (currentDir == TableSortDirection.Ascending)
+        {
+            nextKey = key;
+            nextDir = TableSortDirection.Descending;
+        }
+        else if (IsSortClearable)
+        {
+            nextKey = null;
+            nextDir = TableSortDirection.None;
+        }
+        else
+        {
+            nextKey = key;
+            nextDir = TableSortDirection.Ascending;
+        }
+
+        if (SortKey is null && SortDirection is null)
+        {
+            _uncontrolledSortKey.Value = nextKey;
+            _uncontrolledSortDir.Value = nextDir;
+        }
+        SortChanged?.Invoke(nextKey, nextDir);
+    }
+
+    private void HandleRowClick(PointerEvent e, TableRow row, int displayIndex, int originalIndex)
+    {
+        if (row.Disabled)
+        {
+            return;
+        }
+
+        _focusedDisplayIndex.Value = displayIndex;
+
+        var mode = ResolveSelectionMode();
+        if (mode == TableSelectionMode.Multiple)
+        {
+            if (SelectsOnRowClick)
             {
-                _sortDesc.Value = true;
+                ToggleMultiRow(row.Id, displayIndex, extendRange: e.Modifiers.HasFlag(KeyModifiers.Shift));
             }
-            else
+        }
+        else if (mode == TableSelectionMode.Single || SelectedIndexChanged is not null || SelectedIndex.HasValue)
+        {
+            if (SelectedIndex is null)
             {
-                _sortKey.Value = null;
-                _sortDesc.Value = false;
+                _uncontrolledSelectedIndex.Value = originalIndex;
+            }
+            SelectedIndexChanged?.Invoke(originalIndex);
+        }
+        else
+        {
+            // Keep original fallback: clicking any row updates uncontrolled selected index
+            _uncontrolledSelectedIndex.Value = originalIndex;
+        }
+    }
+
+    private void ToggleSelectAll()
+    {
+        var rows = Rows ?? Array.Empty<TableRow>();
+        var order = _viewIndex.Order;
+        var current = ResolveSelectedIdSet();
+        int selectableCount = CountSelectableInView(rows, order);
+        int selectedCount = CountSelectedInView(current);
+
+        if (selectableCount > 0 && selectedCount == selectableCount)
+        {
+            CommitMultiSelection(new HashSet<string>(StringComparer.Ordinal));
+        }
+        else
+        {
+            SelectAll();
+        }
+    }
+
+    private void ToggleMultiRow(string rowId, int displayIndex, bool extendRange)
+    {
+        var rows = Rows ?? Array.Empty<TableRow>();
+        var order = _viewIndex.Order;
+        var current = ResolveSelectedIdSet();
+        var next = new HashSet<string>(current, StringComparer.Ordinal);
+        bool shouldSelect = !current.Contains(rowId);
+
+        int fromDisplay = -1;
+        if (extendRange && _anchorRowId is not null && _viewIndex.TryGetDisplayIndex(_anchorRowId, out int anchorIdx))
+        {
+            fromDisplay = anchorIdx;
+        }
+
+        if (fromDisplay >= 0 && displayIndex >= 0 && displayIndex < order.Length)
+        {
+            int lo = Math.Min(fromDisplay, displayIndex);
+            int hi = Math.Max(fromDisplay, displayIndex);
+            for (int d = lo; d <= hi; d++)
+            {
+                var r = rows[order[d]];
+                if (r.Disabled)
+                {
+                    continue;
+                }
+                if (shouldSelect)
+                {
+                    next.Add(r.Id);
+                }
+                else
+                {
+                    next.Remove(r.Id);
+                }
             }
         }
         else
         {
-            _sortKey.Value = key;
-            _sortDesc.Value = false;
+            if (shouldSelect)
+            {
+                next.Add(rowId);
+            }
+            else
+            {
+                next.Remove(rowId);
+            }
+        }
+
+        _anchorRowId = rowId;
+        CommitMultiSelection(next);
+    }
+
+    private void CommitMultiSelection(HashSet<string> next)
+    {
+        var rows = Rows ?? Array.Empty<TableRow>();
+        var order = _viewIndex.Order;
+
+        if (SelectedIds is null)
+        {
+            _uncontrolledSelectedIds.Clear();
+            foreach (var id in next)
+            {
+                _uncontrolledSelectedIds.Add(id);
+            }
+            _selectionVersion.Value = _selectionVersion.Peek() + 1;
+        }
+
+        if (SelectedIdsChanged is not null)
+        {
+            var orderedIds = new List<string>(next.Count);
+            for (int i = 0; i < order.Length; i++)
+            {
+                string id = rows[order[i]].Id;
+                if (next.Contains(id))
+                {
+                    orderedIds.Add(id);
+                }
+            }
+            SelectedIdsChanged(orderedIds);
         }
     }
 
-    private void SelectRow(int index)
+    private void HandleKeyDown(KeyEvent e)
     {
-        if (SelectedIndex is null)
+        int total = _viewIndex.Count;
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
-            _uncontrolledSelected.Value = index;
+            if (SelectedCount > 0)
+            {
+                e.PreventDefault();
+                ClearSelection();
+            }
+            return;
         }
-        SelectedIndexChanged?.Invoke(index);
+
+        if (e.HasPrimaryModifier && (e.PhysicalKey == PhysicalKey.KeyA || string.Equals(e.Key, "a", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (ResolveSelectionMode() == TableSelectionMode.Multiple && total > 0)
+            {
+                e.PreventDefault();
+                SelectAll();
+            }
+            return;
+        }
+
+        if (total == 0)
+        {
+            return;
+        }
+
+        int current = _focusedDisplayIndex.Peek();
+        int page = Math.Max(1, (int)(ResolveViewportHeight() / ResolveRowHeight()) - 1);
+
+        int? nextFocus = null;
+        if (e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal))
+        {
+            nextFocus = current < 0 ? 0 : Math.Min(total - 1, current + 1);
+        }
+        else if (e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
+        {
+            nextFocus = current < 0 ? 0 : Math.Max(0, current - 1);
+        }
+        else if (e.PhysicalKey == PhysicalKey.Home || string.Equals(e.Key, "Home", StringComparison.Ordinal))
+        {
+            nextFocus = 0;
+        }
+        else if (e.PhysicalKey == PhysicalKey.End || string.Equals(e.Key, "End", StringComparison.Ordinal))
+        {
+            nextFocus = total - 1;
+        }
+        else if (e.PhysicalKey == PhysicalKey.PageDown || string.Equals(e.Key, "PageDown", StringComparison.Ordinal))
+        {
+            nextFocus = current < 0 ? Math.Min(total - 1, page) : Math.Min(total - 1, current + page);
+        }
+        else if (e.PhysicalKey == PhysicalKey.PageUp || string.Equals(e.Key, "PageUp", StringComparison.Ordinal))
+        {
+            nextFocus = current < 0 ? 0 : Math.Max(0, current - page);
+        }
+        else if (e.PhysicalKey == PhysicalKey.Space || string.Equals(e.Key, " ", StringComparison.Ordinal))
+        {
+            int target = current < 0 ? 0 : Math.Min(total - 1, current);
+            int originalIdx = _viewIndex.Order[target];
+            var row = (Rows ?? Array.Empty<TableRow>())[originalIdx];
+            if (!row.Disabled)
+            {
+                e.PreventDefault();
+                _focusedDisplayIndex.Value = target;
+                var mode = ResolveSelectionMode();
+                if (mode == TableSelectionMode.Multiple)
+                {
+                    ToggleMultiRow(row.Id, target, extendRange: e.Modifiers.HasFlag(KeyModifiers.Shift));
+                }
+                else
+                {
+                    if (SelectedIndex is null)
+                    {
+                        _uncontrolledSelectedIndex.Value = originalIdx;
+                    }
+                    SelectedIndexChanged?.Invoke(originalIdx);
+                }
+            }
+            return;
+        }
+        else if (e.PhysicalKey == PhysicalKey.Enter || e.PhysicalKey == PhysicalKey.NumpadEnter || string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            int target = current < 0 ? 0 : Math.Min(total - 1, current);
+            int originalIdx = _viewIndex.Order[target];
+            var row = (Rows ?? Array.Empty<TableRow>())[originalIdx];
+            if (!row.Disabled)
+            {
+                e.PreventDefault();
+                _focusedDisplayIndex.Value = target;
+                if (OnRowActivated is not null)
+                {
+                    OnRowActivated(row, originalIdx);
+                }
+                else if (ResolveSelectionMode() == TableSelectionMode.Multiple)
+                {
+                    ToggleMultiRow(row.Id, target, extendRange: e.Modifiers.HasFlag(KeyModifiers.Shift));
+                }
+                else
+                {
+                    if (SelectedIndex is null)
+                    {
+                        _uncontrolledSelectedIndex.Value = originalIdx;
+                    }
+                    SelectedIndexChanged?.Invoke(originalIdx);
+                }
+            }
+            return;
+        }
+
+        if (nextFocus.HasValue)
+        {
+            e.PreventDefault();
+            _focusedDisplayIndex.Value = nextFocus.Value;
+            if (_lastVirtualized || MaxHeight.HasValue)
+            {
+                ScrollToRow(nextFocus.Value);
+            }
+        }
     }
 
-    private static int CompareCellValues(string a, string b)
-    {
-        if (double.TryParse(a, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double da) &&
-            double.TryParse(b, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double db))
-        {
-            return da.CompareTo(db);
-        }
+    // --- Helpers ---
 
-        return StringComparer.CurrentCultureIgnoreCase.Compare(a, b);
+    private TableSelectionMode ResolveSelectionMode()
+    {
+        if (SelectionMode.HasValue)
+        {
+            return SelectionMode.Value;
+        }
+        if (Selectable)
+        {
+            return TableSelectionMode.Multiple;
+        }
+        if (SelectedIndex.HasValue || SelectedIndexChanged is not null)
+        {
+            return TableSelectionMode.Single;
+        }
+        return TableSelectionMode.None;
+    }
+
+    private TableSortDirection ResolveSortDirection(string? activeKey)
+        => ResolveSortDirection(activeKey, _uncontrolledSortDir.Peek());
+
+    private TableSortDirection ResolveSortDirection(string? activeKey, TableSortDirection uncontrolled)
+    {
+        if (string.IsNullOrEmpty(activeKey))
+        {
+            return TableSortDirection.None;
+        }
+        if (SortDirection.HasValue)
+        {
+            return SortDirection.Value;
+        }
+        return uncontrolled == TableSortDirection.None && SortKey is not null
+            ? TableSortDirection.Ascending
+            : uncontrolled;
+    }
+
+    private HashSet<string> ResolveSelectedIdSet()
+    {
+        if (SelectedIds is null)
+        {
+            return _uncontrolledSelectedIds;
+        }
+        if (SelectedIds is HashSet<string> hs)
+        {
+            return hs;
+        }
+        return new HashSet<string>(SelectedIds, StringComparer.Ordinal);
+    }
+
+    private int CountSelectedInView(HashSet<string> selectedIds)
+    {
+        if (selectedIds.Count == 0)
+        {
+            return 0;
+        }
+        var rows = Rows ?? Array.Empty<TableRow>();
+        var order = _viewIndex.Order;
+        int count = 0;
+        for (int i = 0; i < order.Length; i++)
+        {
+            var row = rows[order[i]];
+            if (!row.Disabled && selectedIds.Contains(row.Id))
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int CountSelectableInView(IReadOnlyList<TableRow> rows, int[] order)
+    {
+        int count = 0;
+        for (int i = 0; i < order.Length; i++)
+        {
+            if (!rows[order[i]].Disabled)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private double ResolveRowHeight() => EstimatedRowHeight ?? TableTokens.RowHeightFor(Density);
+
+    private double ResolveViewportHeight()
+    {
+        if (MaxHeight.HasValue && MaxHeight.Value > 0)
+        {
+            return MaxHeight.Value;
+        }
+        double measured = _scrollController.ViewportSize.Height;
+        return measured > 32 ? measured : TableTokens.DefaultViewportHeight;
+    }
+
+    private string? ResolveColumnWidthStyle(TableColumn col)
+    {
+        if (_resizedWidths.TryGetValue(col.Key, out double px))
+        {
+            return FormattableString.Invariant($"width: {px:F0}px; flex: 0 0 {px:F0}px;");
+        }
+        if (!string.IsNullOrWhiteSpace(col.Width))
+        {
+            return $"width: {col.Width}; flex: 0 0 {col.Width};";
+        }
+        if (col.MinWidth.HasValue)
+        {
+            return FormattableString.Invariant($"min-width: {col.MinWidth.Value:F0}px;");
+        }
+        return null;
+    }
+
+    private static double ParseWidthOrDefault(string? width, double fallback)
+    {
+        if (string.IsNullOrWhiteSpace(width))
+        {
+            return fallback;
+        }
+        ReadOnlySpan<char> span = width.AsSpan().Trim();
+        if (span.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[..^2].TrimEnd();
+        }
+        return double.TryParse(span, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0
+            ? v
+            : fallback;
+    }
+
+    private static string? CombineStyles(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a)) return b;
+        if (string.IsNullOrEmpty(b)) return a;
+        return a + " " + b;
     }
 }

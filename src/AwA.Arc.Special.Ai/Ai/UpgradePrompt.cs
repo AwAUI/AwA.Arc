@@ -1,49 +1,32 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Billing cadence toggle for <see cref="UpgradePrompt"/>.</summary>
-public enum UpgradePromptInterval
-{
-    Monthly,
-    Yearly,
-}
-
-/// <summary>Presentation state of <see cref="UpgradePrompt"/>.</summary>
-public enum UpgradePromptState
-{
-    Offer,
-    Processing,
-    Success,
-    Reminder,
-}
-
-/// <summary>Plan unlock bullet shown inside <see cref="UpgradePrompt"/>.</summary>
-public sealed record UpgradePromptFeature(string Id, string Label);
-
-/// <summary>Target plan details offered by <see cref="UpgradePrompt"/>.</summary>
-public sealed record UpgradePromptPlan(
-    string Name,
-    decimal MonthlyPrice,
-    decimal YearlyPrice,
-    double NewLimit,
-    IReadOnlyList<UpgradePromptFeature> Features,
-    string CurrencySymbol = "$");
-
 /// <summary>
-/// Quota-limit upgrade card with live usage progress meter, monthly/yearly billing toggle with
-/// automatic savings badge, unlock feature list, and Offer → Processing → Success / Reminder flow.
+/// Contextual SaaS quota-limit upgrade card (1:1 fidelity rebuild of official <c>TKCode.Arc.UpgradePrompt</c>)
+/// engineered for extreme performance with strictly 0 per-frame DOM rebuilds and 0 idle timers:
+/// <list type="bullet">
+///   <item>Retained <see cref="DrawingSurface"/> header (36 px tinted badge with pop-swapped glyph, 18/24 semibold title, 2-line 14/20 description crossfading in place).</item>
+///   <item>Retained <see cref="DrawingSurface"/> usage quota meter with 8 px clipped pill bar animating on <c>FillSpring (0.5 s, bounce 0)</c> so the rounded end never stretches, settling to the new plan limit in <c>Success</c> green upon upgrade.</item>
+///   <item>Retained <see cref="DrawingSurface"/> rolling price odometer (<c>PriceRoll = Spring(0.28 s, bounce 0)</c>) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge.</item>
+///   <item>Constant-height overlapping grid cell for Offer / Success / Reminder body and footer panels (100 ms exit, 100 ms delay + 160 ms enter with 4 px rise) so the card never changes size across states.</item>
+///   <item>Async <see cref="UpgradeHandler"/> with rotating <c>LoaderCircle</c> spinner, cancellation on unmount/reset, error recovery (<c>Try again</c>) in the reserved billing-note slot, deterministic <see cref="UIClock"/> simulation, Light/Dark OKLCH parity, and <c>Full</c>/<c>Reduced</c>/<c>Off</c> motion compliance.</item>
+/// </list>
 /// </summary>
 public sealed partial class UpgradePrompt : Component
 {
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
     private static readonly UpgradePromptPlan s_defaultPlan = new(
         "Pro",
         24m,
@@ -53,295 +36,1471 @@ public sealed partial class UpgradePrompt : Component
             new("f-1", "2,000 AI credits every month"),
             new("f-2", "Priority frontier reasoning models"),
             new("f-3", "Unlimited workspace workflows & webhooks"),
+        ],
+        CurrencySymbol: "$",
+        Limits:
+        [
+            new("AI credits", "2,000 / month"),
+            new("Reasoning models", "Priority frontier"),
+            new("Workflows & webhooks", "Unlimited"),
         ]);
 
-    private readonly State<UpgradePromptInterval> _interval = new(UpgradePromptInterval.Yearly);
-    private readonly State<UpgradePromptState> _state = new(UpgradePromptState.Offer);
-    private IDisposable? _timer;
+    private static readonly UpgradePromptPlan s_noPlan = new(
+        string.Empty,
+        0m,
+        0m,
+        0.0,
+        [],
+        CurrencySymbol: "$",
+        Limits: []);
 
-    public double Used { get; set; } = 480.0;
-    public double Limit { get; set; } = 500.0;
-    public string Unit { get; set; } = "AI credits";
-    public string ResetsOn { get; set; } = "Nov 1";
-    public UpgradePromptPlan? Plan { get; set; }
+    // ---- Element Refs (imperative zero-DOM-rebuild updates) ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _headerSurfaceRef = new();
+    private readonly Ref<Element> _meterBlockRef = new();
+    private readonly Ref<Element> _meterSurfaceRef = new();
+    private readonly Ref<Element> _hairlineRef = new();
+    private readonly Ref<Element> _bodyHostRef = new();
+    private readonly Ref<Element> _priceRowRef = new();
+    private readonly Ref<Element> _priceSurfaceRef = new();
+    private readonly Ref<Element> _toggleWrapRef = new();
+    private readonly Ref<Element> _togglePillSurfaceRef = new();
+    private readonly Ref<Element> _monthlyBtnRef = new();
+    private readonly Ref<Element> _yearlyBtnRef = new();
+    private readonly Ref<Element> _noteErrorSurfaceRef = new();
+    private readonly Ref<Element> _offerBodyRef = new();
+    private readonly Ref<Element> _successBodyRef = new();
+    private readonly Ref<Element> _successNoteSurfaceRef = new();
+    private readonly Ref<Element> _reminderBodyRef = new();
+    private readonly Ref<Element> _offerFooterRef = new();
+    private readonly Ref<Element> _successFooterRef = new();
+    private readonly Ref<Element> _reminderFooterRef = new();
+    private readonly Ref<Element> _laterBtnRef = new();
+    private readonly Ref<Element> _upgradeBtnRef = new();
+    private readonly Ref<Element> _upgradeCtaSurfaceRef = new();
+    private readonly Ref<Element> _continueBtnRef = new();
+    private readonly Ref<Element> _reopenBtnRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+
+    // ---- Retained Rendering Engines ----
+    private readonly UpgradePromptIconCache _iconCache = new();
+    private readonly UpgradePromptHeaderEngine _headerEngine = new();
+    private readonly UpgradePromptMeterEngine _meterEngine = new();
+    private readonly UpgradePromptPriceEngine _priceEngine = new();
+    private readonly UpgradePromptTogglePillEngine _togglePillEngine = new();
+    private readonly UpgradePromptNoteErrorEngine _noteErrorEngine = new();
+    private readonly UpgradePromptUpgradeCtaEngine _ctaEngine = new();
+    private readonly UpgradePromptSuccessNoteEngine _successNoteEngine = new();
+    private readonly UpgradePromptPanelChannel _bodyPanels = new();
+    private readonly UpgradePromptPanelChannel _footerPanels = new();
+
+    // ---- Cached Delegates (zero per-frame allocations) ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintHeaderAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintMeterAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintPriceAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintTogglePillAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintNoteErrorAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintUpgradeCtaAction;
+    private readonly Action<DrawingSurfacePaintContext> _paintSuccessNoteAction;
+
+    // ---- Backing fields for public properties ----
+    private double _used = 480.0;
+    private double _limit = 500.0;
+    private string _unit = "AI credits";
+    private string _resetsOn = "Nov 1";
+    private UpgradePromptPlan? _plan;
+    private bool _planExplicit;
+    private UpgradePromptInterval _interval = UpgradePromptInterval.Yearly;
+    private string? _title;
+    private string? _description;
+    private UpgradePromptLabels _labels = UpgradePromptLabels.Default;
+    private ArcMotionLevel? _motionLevelOverride;
+    private double? _containerWidthOverride;
+
+    // ---- Internal Mutable State (never triggers per-frame DOM rebuilds!) ----
+    private UpgradePromptState _state = UpgradePromptState.Offer;
+    private string? _errorMessage;
+    private UpgradePromptSelection? _lastSelection;
+    private bool _lastSimulated;
+    private CancellationTokenSource? _upgradeCts;
+    private double _simRemaining;
+    private UpgradePromptSelection? _simSelection;
+    private TaskCompletionSource? _simTcs;
+
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+    private bool _themeSubscribed;
+    private int _buildCount;
+    private bool _isNarrow;
+    private string _lastAnnouncement = string.Empty;
+    private readonly List<string> _announcements = [];
+
+    public UpgradePrompt()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintHeaderAction = PaintHeader;
+        _paintMeterAction = PaintMeter;
+        _paintPriceAction = PaintPrice;
+        _paintTogglePillAction = PaintTogglePill;
+        _paintNoteErrorAction = PaintNoteError;
+        _paintUpgradeCtaAction = PaintUpgradeCta;
+        _paintSuccessNoteAction = PaintSuccessNote;
+    }
+
+    // ---- Public Properties (100% backward compatible + 1:1 TKCode.Arc API) ----
+
+    /// <summary>How much of the limit is used (default 480).</summary>
+    public double Used
+    {
+        get => _used;
+        set
+        {
+            if (Math.Abs(_used - value) < 1e-9) return;
+            _used = value;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>The current plan's limit (default 500). At or over it the meter reads Limit reached.</summary>
+    public double Limit
+    {
+        get => _limit;
+        set
+        {
+            if (Math.Abs(_limit - value) < 1e-9) return;
+            _limit = value;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>What is counted, plural ("AI credits", "seats", "generations").</summary>
+    public string Unit
+    {
+        get => _unit;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_unit, next, StringComparison.Ordinal)) return;
+            _unit = next;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>When the current limit resets ("Nov 1").</summary>
+    public string ResetsOn
+    {
+        get => _resetsOn;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_resetsOn, next, StringComparison.Ordinal)) return;
+            _resetsOn = next;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>
+    /// The plan offered. When unset, defaults to a curated Pro plan for plug-and-play usage;
+    /// set explicitly to <c>null</c> to display the 1:1 empty card ("No plan to offer").
+    /// </summary>
+    public UpgradePromptPlan? Plan
+    {
+        get => _plan;
+        set
+        {
+            bool changed = !ReferenceEquals(_plan, value) || !_planExplicit;
+            _plan = value;
+            _planExplicit = true;
+            if (changed && IsMounted)
+            {
+                RefreshImperative(animate: false);
+            }
+        }
+    }
+
+    /// <summary>The billing interval (Yearly by default).</summary>
+    public UpgradePromptInterval Interval
+    {
+        get => _interval;
+        set => SetInterval(value, animate: true);
+    }
+
+    /// <summary>Replaces the limit title of the offer. Null writes it from the usage.</summary>
+    public string? Title
+    {
+        get => _title;
+        set
+        {
+            if (string.Equals(_title, value, StringComparison.Ordinal)) return;
+            _title = value;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>Replaces the line under the offer's title. Null writes it from the plan and reset date.</summary>
+    public string? Description
+    {
+        get => _description;
+        set
+        {
+            if (string.Equals(_description, value, StringComparison.Ordinal)) return;
+            _description = value;
+            if (IsMounted) RefreshImperative(animate: true);
+        }
+    }
+
+    /// <summary>Every word the prompt shows or announces.</summary>
+    public UpgradePromptLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? UpgradePromptLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            if (IsMounted) RefreshImperative(animate: false);
+        }
+    }
+
+    /// <summary>
+    /// Async handler started when upgrading with <see cref="CurrentSelection"/>. Complete when the plan is active;
+    /// throw to display the exception's message under the price with <c>Try again</c>. Null simulates an upgrade
+    /// lasting <see cref="SimulatedDuration"/> that charges nothing.
+    /// </summary>
+    public Func<UpgradePromptSelection, CancellationToken, Task>? UpgradeHandler { get; set; }
+
+    /// <summary>Duration of the built-in simulated upgrade when <see cref="UpgradeHandler"/> is null (default 1.1 s).</summary>
+    public TimeSpan SimulatedDuration { get; set; } = TimeSpan.FromMilliseconds(1100);
+
+    /// <summary>Raised when the billing interval button is clicked.</summary>
     public Action<UpgradePromptInterval>? OnIntervalChanged { get; set; }
+
+    /// <summary>Backward-compatible callback invoked when an upgrade starts.</summary>
     public Action<UpgradePromptPlan, UpgradePromptInterval>? OnUpgrade { get; set; }
+
+    /// <summary>Raised once the upgrade succeeds, after entering <see cref="UpgradePromptState.Success"/>.</summary>
+    public Action<UpgradePromptSelection>? OnUpgraded { get; set; }
+
+    /// <summary>Raised when <see cref="UpgradeHandler"/> throws.</summary>
+    public Action<UpgradePromptSelection, Exception>? OnUpgradeFailed { get; set; }
+
+    /// <summary>Raised by Maybe later when entering <see cref="UpgradePromptState.Reminder"/>.</summary>
     public Action? OnDismiss { get; set; }
+
+    /// <summary>Raised by Continue on the success state (resets to offer unless <see cref="KeepSuccessOnContinue"/> is true).</summary>
     public Action? OnContinue { get; set; }
+
+    /// <summary>When true, clicking Continue invokes <see cref="OnContinue"/> without resetting back to Offer.</summary>
+    public bool KeepSuccessOnContinue { get; set; }
+
+    /// <summary>Optional callback invoked after mount with this instance (useful for imperative control &amp; tests).</summary>
+    public Action<UpgradePrompt>? OnReady { get; set; }
+
+    /// <summary>Overrides the global <see cref="ArcMotionLevel"/> for this card.</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotion == ArcMotionLevel.Off)
+                {
+                    SnapAllAnimations();
+                }
+                RefreshImperative(animate: false);
+            }
+        }
+    }
+
+    /// <summary>Optional explicit width override (in px) for deterministic narrow-breakpoint testing (&lt; 420 px).</summary>
+    public double? ContainerWidthOverride
+    {
+        get => _containerWidthOverride;
+        set
+        {
+            if (_containerWidthOverride == value) return;
+            _containerWidthOverride = value;
+            if (IsMounted) ApplyResponsiveBreakpoint();
+        }
+    }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- Read-only State & Inspection API ----
+
+    /// <summary>Current presentation state (Offer, Processing, Error, Success, Reminder).</summary>
+    public UpgradePromptState State => _state;
+
+    /// <summary>The message of the last failed upgrade while in <see cref="UpgradePromptState.Error"/>, otherwise null.</summary>
+    public string? ErrorMessage => _errorMessage;
+
+    /// <summary>True when <see cref="Plan"/> was explicitly set to null (empty card state).</summary>
+    public bool IsEmpty => _planExplicit && _plan is null;
+
+    /// <summary>The plan shown on screen (<see cref="Plan"/>, default Pro plan when unset, or an empty stand-in when explicitly null).</summary>
+    public UpgradePromptPlan ShownPlan => IsEmpty ? s_noPlan : (_plan ?? s_defaultPlan);
+
+    /// <summary>What Upgrade would start now: the plan, interval, today's charge, and ISO currency code.</summary>
+    public UpgradePromptSelection CurrentSelection
+    {
+        get
+        {
+            var plan = ShownPlan;
+            return new UpgradePromptSelection(
+                plan,
+                _interval,
+                UpgradePromptFormat.Charge(plan, _interval),
+                UpgradePromptFormat.CurrencyCode(plan.EffectiveCurrency));
+        }
+    }
+
+    /// <summary>True when the card width is below the 420 px narrow breakpoint.</summary>
+    public bool IsNarrow => _isNarrow;
+
+    // ---- Internal Inspection Properties for Fidelity & Performance Tests ----
+
+    internal int BuildCount => _buildCount;
+    internal bool HasActiveLoop => _frameTimer is not null;
+    internal string LastAnnouncement => _lastAnnouncement;
+    internal IReadOnlyList<string> Announcements => _announcements;
+    internal UpgradePromptHeaderEngine HeaderEngine => _headerEngine;
+    internal UpgradePromptMeterEngine MeterEngine => _meterEngine;
+    internal UpgradePromptPriceEngine PriceEngine => _priceEngine;
+    internal UpgradePromptTogglePillEngine TogglePillEngine => _togglePillEngine;
+    internal UpgradePromptNoteErrorEngine NoteErrorEngine => _noteErrorEngine;
+    internal UpgradePromptUpgradeCtaEngine CtaEngine => _ctaEngine;
+    internal UpgradePromptSuccessNoteEngine SuccessNoteEngine => _successNoteEngine;
+    internal UpgradePromptPanelChannel BodyPanels => _bodyPanels;
+    internal UpgradePromptPanelChannel FooterPanels => _footerPanels;
+
+    private ArcMotionLevel EffectiveMotion => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    // ---- Public Imperative Commands (1:1 TKCode.Arc) ----
+
+    /// <summary>Switches the billing interval with smooth pill glide &amp; rolling price odometer (0 DOM rebuilds).</summary>
+    public void SetInterval(UpgradePromptInterval interval, bool animate = true)
+    {
+        if (_interval == interval) return;
+        _interval = interval;
+        if (IsMounted)
+        {
+            RefreshImperative(animate);
+        }
+    }
+
+    /// <summary>
+    /// Starts the upgrade with <see cref="CurrentSelection"/>: enters <see cref="UpgradePromptState.Processing"/>,
+    /// runs <see cref="UpgradeHandler"/> (or deterministic <see cref="UIClock"/> simulation), and settles into
+    /// <see cref="UpgradePromptState.Success"/> or <see cref="UpgradePromptState.Error"/> with 0 DOM rebuilds.
+    /// </summary>
+    public async Task UpgradeAsync()
+    {
+        if (IsEmpty || _state is UpgradePromptState.Processing or UpgradePromptState.Success)
+        {
+            return;
+        }
+
+        var selection = CurrentSelection;
+        var handler = UpgradeHandler;
+        OnUpgrade?.Invoke(selection.Plan, selection.Interval);
+
+        var cts = new CancellationTokenSource();
+        _upgradeCts = cts;
+        _errorMessage = null;
+        SetStateInternal(UpgradePromptState.Processing, animate: true);
+        Announce(handler is null
+            ? _labels.AnnounceSimulating(selection.Plan.Name)
+            : _labels.AnnounceUpgrading(selection.Plan.Name));
+
+        if (handler is null)
+        {
+            double durSec = Math.Max(0.0, SimulatedDuration.TotalSeconds);
+            if (durSec <= 0.0 || Root?.Clock is null)
+            {
+                if (_upgradeCts == cts) _upgradeCts = null;
+                cts.Dispose();
+                CompleteUpgradeSuccess(selection, simulated: true);
+                return;
+            }
+
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _simRemaining = durSec;
+            _simSelection = selection;
+            _simTcs = tcs;
+            EnsureLoopIfNeeded();
+            await tcs.Task;
+            return;
+        }
+
+        try
+        {
+            await handler(selection, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            if (_upgradeCts == cts) _upgradeCts = null;
+            cts.Dispose();
+            if (_state == UpgradePromptState.Processing)
+            {
+                SetStateInternal(UpgradePromptState.Offer, animate: false);
+            }
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (_upgradeCts == cts) _upgradeCts = null;
+            cts.Dispose();
+            _errorMessage = string.IsNullOrWhiteSpace(ex.Message) ? _labels.GenericError : ex.Message;
+            SetStateInternal(UpgradePromptState.Error, animate: true);
+            Announce(_labels.AnnounceFailed(_errorMessage));
+            OnUpgradeFailed?.Invoke(selection, ex);
+            return;
+        }
+
+        if (_upgradeCts == cts) _upgradeCts = null;
+        cts.Dispose();
+        CompleteUpgradeSuccess(selection, simulated: false);
+    }
+
+    /// <summary>Maybe later: raises <see cref="OnDismiss"/> and transitions to <see cref="UpgradePromptState.Reminder"/>.</summary>
+    public void Dismiss()
+    {
+        if (IsEmpty || _state is UpgradePromptState.Processing or UpgradePromptState.Success or UpgradePromptState.Reminder)
+        {
+            return;
+        }
+        _errorMessage = null;
+        SetStateInternal(UpgradePromptState.Reminder, animate: true);
+        Announce(_labels.AnnounceReminder(_resetsOn));
+        OnDismiss?.Invoke();
+    }
+
+    /// <summary>See Pro again: returns from <see cref="UpgradePromptState.Reminder"/> to <see cref="UpgradePromptState.Offer"/>.</summary>
+    public void ShowOffer()
+    {
+        if (_state != UpgradePromptState.Reminder)
+        {
+            return;
+        }
+        SetStateInternal(UpgradePromptState.Offer, animate: true);
+    }
+
+    /// <summary>Resets back to <see cref="UpgradePromptState.Offer"/> from any state, cancelling any running upgrade.</summary>
+    public void Reset()
+    {
+        AbortUpgrade();
+        _errorMessage = null;
+        _lastSelection = null;
+        _lastSimulated = false;
+        SetStateInternal(UpgradePromptState.Offer, animate: true);
+    }
+
+    // ---- Lifecycle ----
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        RefreshImperative(animate: false);
+        ApplyResponsiveBreakpoint();
+        OnReady?.Invoke(this);
+    }
+
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        AbortUpgrade();
+        StopLoop();
+        _priceEngine.DisposeLayouts();
+        _iconCache.Clear();
     }
+
+    // ---- Single-Pass Build (BuildCount == 1 across all interactions & frames!) ----
 
     protected override Node Build()
     {
-        var plan = Plan ?? s_defaultPlan;
-        var interval = _interval.Value;
-        var state = _state.Value;
+        _buildCount++;
+        var plan = ShownPlan;
+        var labels = _labels;
+        int savePct = UpgradePromptFormat.SavingPercent(plan);
+        var tokens = ArcThemeManager.PeekTokens();
+        string markTileCss = ArcSpecialAiParts.CssColor(UpgradePromptTokens.MarkTileFill(tokens));
 
-        double activeLimit = state == UpgradePromptState.Success ? Math.Max(Limit, plan.NewLimit) : Math.Max(1.0, Limit);
-        int usedPct = (int)Math.Clamp(Math.Round((Used / activeLimit) * 100.0), 0.0, 100.0);
-        bool nearLimit = usedPct >= 85 && state != UpgradePromptState.Success;
-
-        var meter = new Div
+        // 1. Header DrawingSurface
+        var headerSurface = new DrawingSurface(_paintHeaderAction)
         {
-            Class = "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-surface-muted/40 p-3",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-2 text-xs",
-                    Children =
-                    [
-                        new UIText(FormattableString.Invariant($"{Used:0} / {activeLimit:0} {Unit}"))
-                        {
-                            Class = "font-semibold tabular-nums text-foreground",
-                        },
-                        new UIText(state == UpgradePromptState.Success ? "Limit expanded" : FormattableString.Invariant($"Resets {ResetsOn}"))
-                        {
-                            Class = ArcSpecialAiParts.Cn("text-[11px]", state == UpgradePromptState.Success ? "text-success font-medium" : "text-muted"),
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "h-2 w-full overflow-hidden rounded-pill bg-control-track",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = ArcSpecialAiParts.Cn(
-                                "h-full rounded-pill transition-[width] duration-300",
-                                state == UpgradePromptState.Success ? "bg-success" : nearLimit ? "bg-warning" : "bg-accent"),
-                            Style = FormattableString.Invariant($"width: {usedPct}%;"),
-                        },
-                    ],
-                },
-            ],
+            Ref = _headerSurfaceRef,
+            Class = "block w-full",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.HeaderHeight:0}px;"),
         };
-        meter.Attributes["data-slot"] = "arc-upgrade-prompt-meter";
+        headerSurface.Attributes["data-slot"] = "arc-upgrade-prompt-header";
+        headerSurface.Attributes["role"] = "img";
+        headerSurface.Attributes["aria-label"] = IsEmpty ? labels.EmptyTitle : labels.Region(plan.Name);
 
-        if (state == UpgradePromptState.Reminder)
+        // 2. Meter block (DrawingSurface)
+        var meterSurface = new DrawingSurface(_paintMeterAction)
         {
-            var reopenBtn = new UIButton
-            {
-                Class = "inline-flex items-center gap-1 rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-                OnClick = _ => _state.Value = UpgradePromptState.Offer,
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 text-accent"), new UIText("See " + plan.Name + " again")],
-            };
-            reopenBtn.Attributes["type"] = "button";
-            reopenBtn.Attributes["data-slot"] = "arc-upgrade-prompt-reopen";
-
-            return ArcSpecialAiParts.Style(
-                new Div
-                {
-                    Children =
-                    [
-                        new UIText(FormattableString.Invariant($"Your {Unit} reset on {ResetsOn}."))
-                        {
-                            Class = "text-xs font-medium text-foreground",
-                        },
-                        meter,
-                        reopenBtn,
-                    ],
-                },
-                "arc-upgrade-prompt",
-                "flex w-full max-w-[400px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
-                Class,
-                Rest);
-        }
-
-        if (state == UpgradePromptState.Success)
-        {
-            var contBtn = new UIButton
-            {
-                Class = "inline-flex items-center justify-center gap-1.5 rounded-control bg-accent px-3.5 py-2 text-xs font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer",
-                OnClick = _ =>
-                {
-                    _state.Value = UpgradePromptState.Offer;
-                    OnContinue?.Invoke();
-                },
-                Children = [new UIText("Continue"), ArcSpecialAiParts.Glyph(ArcIcons.ArrowRight, "size-3.5")],
-            };
-            contBtn.Attributes["type"] = "button";
-            contBtn.Attributes["data-slot"] = "arc-upgrade-prompt-continue";
-
-            return ArcSpecialAiParts.Style(
-                new Div
-                {
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-2 text-sm font-semibold text-success",
-                            Children =
-                            [
-                                ArcSpecialAiParts.Glyph(ArcIcons.CircleCheck, "size-4 shrink-0"),
-                                new UIText("Welcome to " + plan.Name),
-                            ],
-                        },
-                        new UIText(FormattableString.Invariant($"Your workspace now has {plan.NewLimit:0} {Unit} per month."))
-                        {
-                            Class = "text-xs text-muted",
-                        },
-                        meter,
-                        contBtn,
-                    ],
-                },
-                "arc-upgrade-prompt",
-                "flex w-full max-w-[400px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
-                Class,
-                Rest);
-        }
-
-        decimal unitPrice = interval == UpgradePromptInterval.Yearly ? plan.YearlyPrice : plan.MonthlyPrice;
-        int savePct = plan.MonthlyPrice > 0m
-            ? (int)Math.Round((double)((plan.MonthlyPrice - plan.YearlyPrice) / plan.MonthlyPrice) * 100.0)
-            : 0;
-
-        var billingToggle = new Div
-        {
-            Class = "inline-flex items-center rounded-control border border-border-subtle bg-surface-muted/60 p-0.5",
-            Children =
-            [
-                IntervalButton(UpgradePromptInterval.Monthly, "Monthly", interval),
-                IntervalButton(UpgradePromptInterval.Yearly, savePct > 0 ? FormattableString.Invariant($"Yearly (-{savePct}%)") : "Yearly", interval),
-            ],
+            Ref = _meterSurfaceRef,
+            Class = "block w-full",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.MeterSurfaceHeight:0}px;"),
         };
-        billingToggle.Attributes["data-slot"] = "arc-upgrade-prompt-interval";
+        var meterBlock = new Div
+        {
+            Ref = _meterBlockRef,
+            Class = "w-full",
+            Children = [meterSurface],
+        };
+        meterBlock.Attributes["data-slot"] = "arc-upgrade-prompt-meter";
+        meterBlock.Attributes["role"] = "progressbar";
+
+        // 3. Hairline divider
+        var hairline = new Div
+        {
+            Ref = _hairlineRef,
+            Class = "h-px w-full bg-border-subtle",
+        };
+        hairline.Attributes["aria-hidden"] = "true";
+
+        // 4. Offer Body Panel
+        var priceSurface = new DrawingSurface(_paintPriceAction)
+        {
+            Ref = _priceSurfaceRef,
+            Class = "block flex-1 min-w-[140px]",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.PriceSurfaceHeight:0}px;"),
+        };
+        priceSurface.Attributes["data-slot"] = "arc-upgrade-prompt-price";
+        priceSurface.Attributes["role"] = "img";
+
+        var togglePillSurface = new DrawingSurface(_paintTogglePillAction)
+        {
+            Ref = _togglePillSurfaceRef,
+            Class = "pointer-events-none absolute inset-0",
+        };
+        togglePillSurface.Attributes["aria-hidden"] = "true";
+
+        var monthlyBtn = new UIButton
+        {
+            Ref = _monthlyBtnRef,
+            Class = "relative z-10 inline-flex items-center justify-center rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer bg-transparent border-0",
+            OnClick = _ => HandleIntervalClick(UpgradePromptInterval.Monthly),
+            Children = [new UIText(labels.Monthly)],
+        };
+        monthlyBtn.Attributes["type"] = "button";
+        monthlyBtn.Attributes["aria-pressed"] = _interval == UpgradePromptInterval.Monthly ? "true" : "false";
+
+        var yearlyChildren = new NodeList { new UIText(labels.Yearly) };
+        if (savePct > 0)
+        {
+            var badge = new Span
+            {
+                Class = "ml-1.5 inline-flex items-center rounded-full bg-accent-subtle px-1.5 py-0.5 text-[10px] font-semibold text-accent leading-none",
+                Children = [new UIText(labels.SavePercent(savePct))],
+            };
+            yearlyChildren.Add(badge);
+        }
+        var yearlyBtn = new UIButton
+        {
+            Ref = _yearlyBtnRef,
+            Class = "relative z-10 inline-flex items-center justify-center rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer bg-transparent border-0",
+            OnClick = _ => HandleIntervalClick(UpgradePromptInterval.Yearly),
+            Children = yearlyChildren,
+        };
+        yearlyBtn.Attributes["type"] = "button";
+        yearlyBtn.Attributes["aria-pressed"] = _interval == UpgradePromptInterval.Yearly ? "true" : "false";
+
+        // IMPORTANT: data-slot="arc-upgrade-prompt-interval" strictly has Children = [monthlyBtn, yearlyBtn]
+        // so existing tests accessing intervalEl.Children[0] / Children[1] always hit Monthly / Yearly!
+        var intervalButtons = new Div
+        {
+            Class = "relative z-10 inline-flex items-center",
+            Children = [monthlyBtn, yearlyBtn],
+        };
+        intervalButtons.Attributes["data-slot"] = "arc-upgrade-prompt-interval";
+        intervalButtons.Attributes["role"] = "group";
+        intervalButtons.Attributes["aria-label"] = labels.BillingPeriod;
+
+        var toggleWrap = new Div
+        {
+            Ref = _toggleWrapRef,
+            Class = "relative inline-flex shrink-0 items-center rounded-full border border-border-subtle bg-surface-muted/70 p-0.5",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.ToggleHeight:0}px;"),
+            Children = [togglePillSurface, intervalButtons],
+        };
 
         var priceRow = new Div
         {
-            Class = "flex items-baseline justify-between gap-2",
+            Ref = _priceRowRef,
+            Class = "flex flex-wrap items-center justify-between gap-3",
+            Children = [priceSurface, toggleWrap],
+        };
+
+        var noteErrorSurface = new DrawingSurface(_paintNoteErrorAction)
+        {
+            Ref = _noteErrorSurfaceRef,
+            Class = "block w-full",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.NoteSurfaceHeight:0}px;"),
+        };
+        noteErrorSurface.Attributes["data-slot"] = "arc-upgrade-prompt-error";
+
+        var featuresList = new Div
+        {
+            Class = "flex flex-col gap-2.5",
+        };
+        featuresList.Attributes["data-slot"] = "arc-upgrade-prompt-features";
+        featuresList.Attributes["role"] = "list";
+        for (int i = 0; i < plan.Features.Count; i++)
+        {
+            var feature = plan.Features[i];
+            var iconDoc = feature.Mark ?? ArcIcons.Check;
+            var iconGlyph = ArcSpecialAiParts.Glyph(iconDoc, "size-4 shrink-0 pointer-events-none text-accent");
+            if (feature.MarkColor.HasValue)
+            {
+                iconGlyph.Style = FormattableString.Invariant($"color: {ArcSpecialAiParts.CssColor(feature.MarkColor.Value)};");
+            }
+            var tile = new Div
+            {
+                Class = "flex size-7 shrink-0 items-center justify-center rounded-lg",
+                Style = FormattableString.Invariant($"background-color: {markTileCss};"),
+                Children = [iconGlyph],
+            };
+            tile.Attributes["aria-hidden"] = "true";
+
+            var row = new Div
+            {
+                Class = "flex min-h-[28px] items-center gap-3 text-[13px] text-foreground",
+                Children =
+                [
+                    tile,
+                    new UIText(feature.Label) { Class = "truncate text-[13px] leading-[18px] text-foreground" },
+                ],
+            };
+            row.Attributes["role"] = "listitem";
+            featuresList.Children.Add(row);
+        }
+
+        var offerBody = new Div
+        {
+            Ref = _offerBodyRef,
+            Class = "flex flex-col gap-5",
+            Style = "grid-column: 1; grid-row: 1;",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-baseline gap-1",
+                    Class = "flex flex-col gap-1.5",
+                    Children = [priceRow, noteErrorSurface],
+                },
+                new Div
+                {
+                    Class = "flex flex-col gap-2.5",
                     Children =
                     [
-                        new UIText(FormattableString.Invariant($"{plan.CurrencySymbol}{unitPrice:0}"))
-                        {
-                            Class = "text-2xl font-bold tabular-nums text-foreground",
-                        },
-                        new UIText("/ month") { Class = "text-xs text-muted" },
+                        new UIText(labels.Unlocks(plan.Name)) { Class = "text-[12px] font-medium leading-[16px] text-muted" },
+                        featuresList,
                     ],
                 },
-                billingToggle,
             ],
         };
 
-        var featureList = new Div { Class = "flex flex-col gap-1.5" };
-        for (int i = 0; i < plan.Features.Count; i++)
+        // 5. Success Body Panel (overlapping in exact same grid cell!)
+        var effectiveLimits = ResolveLimits(plan);
+        var limitsList = new Div
         {
-            featureList.Children.Add(new Div
-            {
-                Class = "flex items-center gap-2 text-xs text-secondary",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3.5 shrink-0 text-accent"),
-                    new UIText(plan.Features[i].Label),
-                ],
-            });
-        }
-
-        bool busy = state == UpgradePromptState.Processing;
-
-        var laterBtn = new UIButton
-        {
-            Class = ArcSpecialAiParts.Cn(
-                "flex-1 rounded-control border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors",
-                busy ? "opacity-50 pointer-events-none" : "cursor-pointer"),
-            OnClick = _ =>
-            {
-                _state.Value = UpgradePromptState.Reminder;
-                OnDismiss?.Invoke();
-            },
-            Children = [new UIText("Maybe later")],
+            Class = "flex flex-col gap-2.5",
         };
-        laterBtn.Attributes["type"] = "button";
-        laterBtn.Attributes["data-slot"] = "arc-upgrade-prompt-dismiss";
-
-        var upgradeBtn = new UIButton
+        limitsList.Attributes["data-slot"] = "arc-upgrade-prompt-limits";
+        limitsList.Attributes["role"] = "list";
+        for (int i = 0; i < effectiveLimits.Count; i++)
         {
-            Class = "flex-1 inline-flex items-center justify-center gap-1.5 rounded-control bg-accent px-3 py-2 text-xs font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
-            OnClick = _ => TriggerUpgrade(plan, interval),
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, ArcSpecialAiParts.Cn("size-3.5 shrink-0", busy ? "arc-ai-pulse" : null)),
-                new UIText(busy ? "Upgrading..." : "Upgrade to " + plan.Name),
-            ],
-        };
-        upgradeBtn.Attributes["type"] = "button";
-        upgradeBtn.Attributes["data-slot"] = "arc-upgrade-prompt-upgrade";
-
-        return ArcSpecialAiParts.Style(
-            new Div
+            var lim = effectiveLimits[i];
+            var checkTile = new Div
             {
+                Class = "flex size-7 shrink-0 items-center justify-center rounded-lg",
+                Style = FormattableString.Invariant($"background-color: {markTileCss};"),
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-4 shrink-0 pointer-events-none text-success")],
+            };
+            checkTile.Attributes["aria-hidden"] = "true";
+
+            var valueChildren = new NodeList();
+            if (lim.Mark is not null)
+            {
+                var limGlyph = ArcSpecialAiParts.Glyph(lim.Mark, "size-4 shrink-0 pointer-events-none text-foreground");
+                if (lim.MarkColor.HasValue)
+                {
+                    limGlyph.Style = FormattableString.Invariant($"color: {ArcSpecialAiParts.CssColor(lim.MarkColor.Value)};");
+                }
+                valueChildren.Add(limGlyph);
+            }
+            valueChildren.Add(new UIText(lim.Value) { Class = "text-[13px] font-medium tabular-nums text-foreground" });
+
+            var row = new Div
+            {
+                Class = "flex min-h-[28px] items-center justify-between gap-3",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex flex-col gap-0.5",
+                        Class = "flex min-w-0 items-center gap-3",
                         Children =
                         [
-                            new UIText("Approaching your " + Unit + " limit") { Class = "text-sm font-semibold text-foreground" },
-                            new UIText("Upgrade to " + plan.Name + " to keep running without interruption.") { Class = "text-xs text-muted" },
+                            checkTile,
+                            new UIText(lim.Label) { Class = "truncate text-[13px] text-secondary" },
                         ],
                     },
-                    meter,
-                    priceRow,
-                    featureList,
-                    new Div { Class = "flex items-center gap-2 pt-1", Children = [laterBtn, upgradeBtn] },
+                    new Div
+                    {
+                        Class = "flex shrink-0 items-center gap-1.5",
+                        Children = valueChildren,
+                    },
                 ],
-            },
+            };
+            row.Attributes["role"] = "listitem";
+            limitsList.Children.Add(row);
+        }
+
+        var successNoteSurface = new DrawingSurface(_paintSuccessNoteAction)
+        {
+            Ref = _successNoteSurfaceRef,
+            Class = "block w-full",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.NoteSurfaceHeight:0}px;"),
+        };
+
+        var successBody = new Div
+        {
+            Ref = _successBodyRef,
+            Class = "flex flex-col gap-2.5",
+            Style = "grid-column: 1; grid-row: 1; opacity: 0; pointer-events: none;",
+            Children =
+            [
+                new UIText(labels.NewLimits) { Class = "text-[12px] font-medium leading-[16px] text-muted" },
+                limitsList,
+                successNoteSurface,
+            ],
+        };
+        successBody.Attributes["aria-hidden"] = "true";
+
+        // 6. Reminder Body Panel (overlapping in exact same grid cell!)
+        var clockTile = new Div
+        {
+            Class = "flex size-7 shrink-0 items-center justify-center rounded-lg",
+            Style = FormattableString.Invariant($"background-color: {markTileCss};"),
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Clock, "size-4 shrink-0 pointer-events-none text-secondary")],
+        };
+        clockTile.Attributes["aria-hidden"] = "true";
+
+        var reminderBody = new Div
+        {
+            Ref = _reminderBodyRef,
+            Class = "flex items-start gap-3",
+            Style = "grid-column: 1; grid-row: 1; opacity: 0; pointer-events: none;",
+            Children =
+            [
+                clockTile,
+                new Div
+                {
+                    Class = "flex flex-col gap-1",
+                    Children =
+                    [
+                        new UIText(labels.ReminderLine(_unit)) { Class = "text-[14px] leading-[20px] text-foreground" },
+                        new UIText(labels.ReminderHint(plan.Name)) { Class = "text-[12px] leading-[16px] text-muted" },
+                    ],
+                },
+            ],
+        };
+        reminderBody.Attributes["data-slot"] = "arc-upgrade-prompt-reminder";
+        reminderBody.Attributes["aria-hidden"] = "true";
+
+        var bodyHost = new Div
+        {
+            Ref = _bodyHostRef,
+            Class = "grid w-full",
+            Style = "grid-template-columns: minmax(0, 1fr);",
+            Children = [offerBody, successBody, reminderBody],
+        };
+
+        // 7. Footer Panels (constant-height overlapping grid cell!)
+        var laterBtn = new UIButton
+        {
+            Ref = _laterBtnRef,
+            Class = "inline-flex items-center justify-center rounded-control border border-border-subtle bg-surface px-3.5 py-2 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+            OnClick = _ => Dismiss(),
+            Children = [new UIText(labels.MaybeLater)],
+        };
+        laterBtn.Attributes["type"] = "button";
+        laterBtn.Attributes["data-slot"] = "arc-upgrade-prompt-dismiss";
+
+        var upgradeCtaSurface = new DrawingSurface(_paintUpgradeCtaAction)
+        {
+            Ref = _upgradeCtaSurfaceRef,
+            Class = "pointer-events-none block w-full",
+            Style = FormattableString.Invariant($"height: {UpgradePromptTokens.CtaSurfaceHeight:0}px;"),
+        };
+        upgradeCtaSurface.Attributes["aria-hidden"] = "true";
+
+        var upgradeBtn = new UIButton
+        {
+            Ref = _upgradeBtnRef,
+            Class = "flex-1 inline-flex items-center justify-center rounded-control bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
+            OnClick = ev => { _ = UpgradeAsync(); },
+            Children = [upgradeCtaSurface],
+        };
+        upgradeBtn.Attributes["type"] = "button";
+        upgradeBtn.Attributes["data-slot"] = "arc-upgrade-prompt-upgrade";
+
+        var offerFooter = new Div
+        {
+            Ref = _offerFooterRef,
+            Class = "flex items-center gap-2.5",
+            Style = "grid-column: 1; grid-row: 1;",
+            Children = [laterBtn, upgradeBtn],
+        };
+
+        var continueBtn = new UIButton
+        {
+            Ref = _continueBtnRef,
+            Class = "w-full inline-flex items-center justify-center gap-1.5 rounded-control bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
+            OnClick = _ => HandleContinueClick(),
+            Children =
+            [
+                new UIText(labels.Continue),
+                ArcSpecialAiParts.Glyph(ArcIcons.ArrowRight, "size-3.5 shrink-0 pointer-events-none"),
+            ],
+        };
+        continueBtn.Attributes["type"] = "button";
+        continueBtn.Attributes["data-slot"] = "arc-upgrade-prompt-continue";
+
+        var successFooter = new Div
+        {
+            Ref = _successFooterRef,
+            Class = "flex items-center",
+            Style = "grid-column: 1; grid-row: 1; opacity: 0; pointer-events: none;",
+            Children = [continueBtn],
+        };
+        successFooter.Attributes["aria-hidden"] = "true";
+
+        var reopenBtn = new UIButton
+        {
+            Ref = _reopenBtnRef,
+            Class = "w-full inline-flex items-center justify-center gap-1.5 rounded-control border border-border bg-surface px-3.5 py-2 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer",
+            OnClick = _ => ShowOffer(),
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0 pointer-events-none text-accent"),
+                new UIText(labels.SeeAgain(plan.Name)),
+            ],
+        };
+        reopenBtn.Attributes["type"] = "button";
+        reopenBtn.Attributes["data-slot"] = "arc-upgrade-prompt-reopen";
+
+        var reminderFooter = new Div
+        {
+            Ref = _reminderFooterRef,
+            Class = "flex items-center",
+            Style = "grid-column: 1; grid-row: 1; opacity: 0; pointer-events: none;",
+            Children = [reopenBtn],
+        };
+        reminderFooter.Attributes["aria-hidden"] = "true";
+
+        var footerHost = new Div
+        {
+            Class = "grid w-full",
+            Style = "grid-template-columns: minmax(0, 1fr);",
+            Children = [offerFooter, successFooter, reminderFooter],
+        };
+
+        // 8. Polite Live Region Announcer
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            Style = "position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none;",
+        };
+        announcer.Attributes["data-slot"] = "arc-upgrade-prompt-announcer";
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Children = [headerSurface, meterBlock, hairline, bodyHost, footerHost, announcer],
+        };
+        root.Attributes["role"] = "region";
+        root.Attributes["aria-label"] = IsEmpty ? labels.EmptyTitle : labels.Region(plan.Name);
+
+        return ArcSpecialAiParts.Style(
+            root,
             "arc-upgrade-prompt",
-            "flex w-full max-w-[400px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "relative flex w-full max-w-[440px] flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-resting",
             Class,
             Rest);
     }
 
-    private UIButton IntervalButton(UpgradePromptInterval target, string label, UpgradePromptInterval current)
+    // ---- Internal State & Imperative Synchronization (Zero DOM Rebuilds) ----
+
+    private void HandleIntervalClick(UpgradePromptInterval target)
     {
-        bool active = target == current;
-        var btn = new UIButton
+        if (IsEmpty || _state == UpgradePromptState.Processing)
         {
-            Class = ArcSpecialAiParts.Cn(
-                "rounded-control px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                active ? "bg-surface text-foreground shadow-resting" : "text-muted hover:text-foreground"),
-            OnClick = _ =>
-            {
-                _interval.Value = target;
-                OnIntervalChanged?.Invoke(target);
-            },
-            Children = [new UIText(label)],
-        };
-        btn.Attributes["type"] = "button";
-        btn.Attributes["aria-pressed"] = active ? "true" : "false";
-        return btn;
+            return;
+        }
+        bool changed = _interval != target;
+        _interval = target;
+        if (changed && IsMounted)
+        {
+            RefreshImperative(animate: true);
+        }
+        // Always invoke OnIntervalChanged so existing callers/tests listening for clicks receive it.
+        OnIntervalChanged?.Invoke(target);
     }
 
-    private void TriggerUpgrade(UpgradePromptPlan plan, UpgradePromptInterval interval)
+    private void HandleContinueClick()
     {
-        if (_state.Peek() == UpgradePromptState.Processing) return;
-        OnUpgrade?.Invoke(plan, interval);
-        _state.Value = UpgradePromptState.Processing;
-        _timer?.Dispose();
+        if (_state != UpgradePromptState.Success)
+        {
+            return;
+        }
+        OnContinue?.Invoke();
+        if (!KeepSuccessOnContinue)
+        {
+            Reset();
+        }
+    }
 
+    private void CompleteUpgradeSuccess(UpgradePromptSelection selection, bool simulated)
+    {
+        _lastSelection = selection;
+        _lastSimulated = simulated;
+        SetStateInternal(UpgradePromptState.Success, animate: true);
+        Announce(_labels.AnnounceUpgraded(selection.Plan.Name, UpgradePromptFormat.Count(selection.Plan.NewLimit), _unit));
+        OnUpgraded?.Invoke(selection);
+    }
+
+    private void AbortUpgrade()
+    {
+        var cts = _upgradeCts;
+        _upgradeCts = null;
+        if (cts is not null)
+        {
+            if (!cts.IsCancellationRequested)
+            {
+                cts.Cancel();
+            }
+            cts.Dispose();
+        }
+        _simRemaining = 0.0;
+        _simSelection = null;
+        var tcs = _simTcs;
+        _simTcs = null;
+        tcs?.TrySetResult();
+    }
+
+    private void SetStateInternal(UpgradePromptState next, bool animate)
+    {
+        _state = next;
+        if (IsMounted)
+        {
+            RefreshImperative(animate);
+        }
+    }
+
+    private (double Used, double Limit) MeterValues() =>
+        _state == UpgradePromptState.Success ? (_used, Math.Max(1.0, ShownPlan.NewLimit)) : (_used, _limit);
+
+    private IReadOnlyList<UpgradePromptLimit> ResolveLimits(UpgradePromptPlan plan)
+    {
+        if (plan.Limits is not null)
+        {
+            return plan.Limits;
+        }
+        if (plan.NewLimit <= 0.0)
+        {
+            return [];
+        }
+        return
+        [
+            new UpgradePromptLimit(
+                UpgradePromptLabels.Capitalize(_unit),
+                FormattableString.Invariant($"{UpgradePromptFormat.Count(plan.NewLimit)} / month")),
+        ];
+    }
+
+    private void RefreshImperative(bool animate)
+    {
+        var plan = ShownPlan;
+        var labels = _labels;
+        var state = _state;
+        var motion = EffectiveMotion;
+        bool empty = IsEmpty;
+        var (used, limit) = MeterValues();
+        bool atLimit = UpgradePromptFormat.IsAtLimit(used, limit);
+        string left = UpgradePromptFormat.Count(UpgradePromptFormat.Left(used, limit));
+
+        // 0. Root accessibility & empty visibility
+        _rootRef.Current?.SetAttributeOverride("aria-label", empty ? labels.EmptyTitle : labels.Region(plan.Name));
+        _rootRef.Current?.SetAttributeOverride("data-state", state.ToString().ToLowerInvariant());
+        _meterBlockRef.Current?.SetStyleOverride("display", empty ? "none" : "block");
+        _hairlineRef.Current?.SetStyleOverride("display", empty ? "none" : "block");
+        _bodyHostRef.Current?.SetStyleOverride("display", empty ? "none" : "grid");
+
+        // 1. Header Engine
+        string title;
+        string description;
+        SvgDocument badgeGlyph;
+        UpgradePromptToneKind badgeTone;
+        switch (state)
+        {
+            case UpgradePromptState.Success:
+                title = labels.SuccessTitle(plan.Name);
+                description = labels.SuccessDescription;
+                badgeGlyph = ArcIcons.Check;
+                badgeTone = UpgradePromptToneKind.Success;
+                break;
+            case UpgradePromptState.Reminder:
+                title = labels.ReminderTitle;
+                description = labels.ReminderDescription(_unit, _resetsOn);
+                badgeGlyph = ArcIcons.Clock;
+                badgeTone = UpgradePromptToneKind.Neutral;
+                break;
+            case var _ when empty:
+                title = _title ?? labels.EmptyTitle;
+                description = _description ?? string.Empty;
+                badgeGlyph = ArcIcons.Zap;
+                badgeTone = UpgradePromptToneKind.Neutral;
+                break;
+            default:
+                title = _title ?? (atLimit
+                    ? labels.TitleAtLimit(UpgradePromptFormat.Count(limit), _unit)
+                    : labels.TitleBelowLimit(left, _unit));
+                description = _description ?? labels.Description(plan.Name, UpgradePromptFormat.Count(plan.NewLimit), _unit, _resetsOn);
+                badgeGlyph = ArcIcons.Zap;
+                badgeTone = atLimit ? UpgradePromptToneKind.Warning : UpgradePromptToneKind.Accent;
+                break;
+        }
+        if (_headerEngine.Update(title, description, badgeGlyph, badgeTone, animate, motion))
+        {
+            InvalidateSurface(_headerSurfaceRef);
+        }
+
+        // 2. Meter Engine
+        string usedText = UpgradePromptFormat.Count(used);
+        string limitText = UpgradePromptFormat.Count(limit);
+        SvgDocument statusGlyph;
+        string statusText;
+        UpgradePromptToneKind meterTone;
+        if (atLimit)
+        {
+            statusGlyph = ArcIcons.CircleAlert;
+            statusText = labels.LimitReached;
+            meterTone = UpgradePromptToneKind.Warning;
+        }
+        else if (state == UpgradePromptState.Success)
+        {
+            statusGlyph = ArcIcons.CircleCheck;
+            statusText = labels.Left(left, _unit);
+            meterTone = UpgradePromptToneKind.Success;
+        }
+        else
+        {
+            statusGlyph = ArcIcons.Gauge;
+            statusText = labels.Left(left, _unit);
+            meterTone = UpgradePromptToneKind.Accent;
+        }
+        string meterNote = state == UpgradePromptState.Success
+            ? labels.PlanLimit(plan.Name)
+            : string.IsNullOrEmpty(_resetsOn) ? string.Empty : labels.ResetsOn(_resetsOn);
+        double fillShare = UpgradePromptFormat.Fill(used, limit);
+        if (_meterEngine.Update(
+                labels.MeterLabel(_unit),
+                labels.MeterCount(usedText, limitText),
+                fillShare,
+                statusGlyph,
+                statusText,
+                meterNote,
+                meterTone,
+                animate,
+                motion))
+        {
+            InvalidateSurface(_meterSurfaceRef);
+        }
+        if (_meterBlockRef.Current is { } meterEl)
+        {
+            meterEl.SetAttributeOverride("aria-label", labels.MeterValue(usedText, limitText, _unit));
+            meterEl.SetAttributeOverride("aria-valuenow", Math.Round(fillShare * 100.0).ToString(CultureInfo.InvariantCulture));
+            meterEl.SetAttributeOverride("aria-valuemin", "0");
+            meterEl.SetAttributeOverride("aria-valuemax", "100");
+        }
+
+        // 3. Price Odometer & Billing Toggle
+        int decimals = UpgradePromptFormat.Decimals(plan);
+        decimal perMonth = UpgradePromptFormat.PerMonth(plan, _interval);
+        decimal charge = UpgradePromptFormat.Charge(plan, _interval);
+        string prefix = UpgradePromptFormat.Symbol(plan.EffectiveCurrency);
+        if (_priceEngine.Update(plan.Name, prefix, perMonth, decimals, labels.PerMonth, animate, motion))
+        {
+            InvalidateSurface(_priceSurfaceRef);
+        }
+
+        string note = _interval == UpgradePromptInterval.Yearly
+            ? labels.BilledYearly(UpgradePromptFormat.Money(charge, plan.EffectiveCurrency, decimals))
+            : labels.BilledMonthly;
+        string? errText = state == UpgradePromptState.Error && !string.IsNullOrEmpty(_errorMessage) ? _errorMessage : null;
+        if (_noteErrorEngine.Update(note, errText, animate, motion))
+        {
+            InvalidateSurface(_noteErrorSurfaceRef);
+        }
+        _priceSurfaceRef.Current?.SetAttributeOverride(
+            "aria-label",
+            labels.PriceText(UpgradePromptFormat.Money(perMonth, plan.EffectiveCurrency, decimals), note));
+
+        SyncTogglePill(animate, motion);
+
+        // 4. Success charged note
+        string charged = _lastSelection is null
+            ? string.Empty
+            : _lastSimulated
+                ? labels.SimulatedCharge
+                : labels.Charged(UpgradePromptFormat.Money(_lastSelection.Amount, _lastSelection.Currency));
+        if (_successNoteEngine.Update(charged))
+        {
+            InvalidateSurface(_successNoteSurfaceRef);
+        }
+
+        // 5. Footer buttons & CTA spinner/label
+        bool busy = state == UpgradePromptState.Processing;
+        if (_laterBtnRef.Current is { } laterEl)
+        {
+            bool laterDisabled = empty || busy;
+            laterEl.SetAttributeOverride("aria-disabled", laterDisabled ? "true" : "false");
+            laterEl.SetStyleOverride("opacity", laterDisabled ? "0.5" : "1");
+            laterEl.SetStyleOverride("pointer-events", laterDisabled ? "none" : "auto");
+        }
+
+        string ctaLabel = empty
+            ? labels.EmptyUpgrade
+            : state switch
+            {
+                UpgradePromptState.Processing => labels.Upgrading,
+                UpgradePromptState.Error => labels.TryAgain,
+                _ => labels.Upgrade(plan.Name),
+            };
+        if (_ctaEngine.Update(ctaLabel, loading: busy, showSparkle: !empty && state != UpgradePromptState.Error, animate, motion))
+        {
+            InvalidateSurface(_upgradeCtaSurfaceRef);
+        }
+        if (_upgradeBtnRef.Current is { } upEl)
+        {
+            upEl.SetAttributeOverride("aria-label", ctaLabel);
+            upEl.SetAttributeOverride("aria-busy", busy ? "true" : "false");
+            upEl.SetAttributeOverride("aria-disabled", empty ? "true" : "false");
+            upEl.SetStyleOverride("opacity", empty ? "0.5" : "1");
+            upEl.SetStyleOverride("pointer-events", empty ? "none" : "auto");
+        }
+
+        // 6. Overlapping Body & Footer Panel Channels (constant height!)
+        int panel = UpgradePromptPanelChannel.PanelOf(state);
+        _bodyPanels.Show(panel, animate, motion);
+        _footerPanels.Show(panel, animate, motion);
+        ApplyPanelStyles();
+
+        EnsureLoopIfNeeded();
+    }
+
+    private void SyncTogglePill(bool animate, ArcMotionLevel motion)
+    {
+        bool busy = _state == UpgradePromptState.Processing;
+        bool isYearly = _interval == UpgradePromptInterval.Yearly;
+        var tokens = ArcThemeManager.PeekTokens();
+        string activeColor = ArcSpecialAiParts.CssColor(tokens.Foreground);
+        string mutedColor = ArcSpecialAiParts.CssColor(tokens.TextMuted);
+
+        if (_monthlyBtnRef.Current is { } mBtn)
+        {
+            mBtn.SetAttributeOverride("aria-pressed", !isYearly ? "true" : "false");
+            mBtn.SetStyleOverride("color", !isYearly ? activeColor : mutedColor);
+        }
+        if (_yearlyBtnRef.Current is { } yBtn)
+        {
+            yBtn.SetAttributeOverride("aria-pressed", isYearly ? "true" : "false");
+            yBtn.SetStyleOverride("color", isYearly ? activeColor : mutedColor);
+        }
+        if (_toggleWrapRef.Current is { } wrap)
+        {
+            wrap.SetStyleOverride("opacity", busy ? "0.55" : "1");
+            wrap.SetStyleOverride("pointer-events", busy ? "none" : "auto");
+            wrap.SetAttributeOverride("aria-disabled", busy ? "true" : "false");
+        }
+
+        // Try reading exact layout geometry for pixel-accurate pill glide
+        float pillX = 0f;
+        float pillW = 0f;
+        bool hasExact = false;
+        var activeBtn = isYearly ? _yearlyBtnRef.Current : _monthlyBtnRef.Current;
+        var otherBtn = isYearly ? _monthlyBtnRef.Current : _yearlyBtnRef.Current;
+        if (activeBtn is not null && _toggleWrapRef.Current is { } wrapEl)
+        {
+            var btnRect = activeBtn.BoundingRect;
+            var wrapRect = wrapEl.BoundingRect;
+            if (btnRect.Width > 2f && wrapRect.Width > 4f)
+            {
+                if (!_togglePillEngine.HasExactBounds && animate && otherBtn is not null)
+                {
+                    var otherRect = otherBtn.BoundingRect;
+                    if (otherRect.Width > 2f && Math.Abs(_togglePillEngine.Normalized - (isYearly ? 1.0 : 0.0)) > 0.5)
+                    {
+                        _togglePillEngine.SeedExactBounds(otherRect.X - wrapRect.X, otherRect.Width);
+                    }
+                }
+                pillX = btnRect.X - wrapRect.X;
+                pillW = btnRect.Width;
+                hasExact = true;
+            }
+        }
+        _togglePillEngine.SetTarget(_interval, pillX, pillW, hasExact, animate, motion);
+        InvalidateSurface(_togglePillSurfaceRef);
+    }
+
+    private void ApplyPanelStyles()
+    {
+        ApplyOnePanel(_offerBodyRef.Current, _bodyPanels, UpgradePromptPanelChannel.OfferPanel);
+        ApplyOnePanel(_successBodyRef.Current, _bodyPanels, UpgradePromptPanelChannel.SuccessPanel);
+        ApplyOnePanel(_reminderBodyRef.Current, _bodyPanels, UpgradePromptPanelChannel.ReminderPanel);
+
+        ApplyOnePanel(_offerFooterRef.Current, _footerPanels, UpgradePromptPanelChannel.OfferPanel);
+        ApplyOnePanel(_successFooterRef.Current, _footerPanels, UpgradePromptPanelChannel.SuccessPanel);
+        ApplyOnePanel(_reminderFooterRef.Current, _footerPanels, UpgradePromptPanelChannel.ReminderPanel);
+    }
+
+    private static void ApplyOnePanel(Element? el, UpgradePromptPanelChannel channel, int index)
+    {
+        if (el is null) return;
+        bool active = channel.Active == index;
+        double opacity = channel.OpacityOf(index);
+        double rise = channel.RiseOf(index);
+        bool visible = active || opacity > 0.005;
+        el.SetStyleOverride("opacity", FormattableString.Invariant($"{opacity:0.###}"));
+        el.SetStyleOverride("visibility", visible ? "visible" : "hidden");
+        el.SetStyleOverride("pointer-events", active ? "auto" : "none");
+        el.SetAttributeOverride("aria-hidden", active ? "false" : "true");
+        el.SetStyleOverride("transform", Math.Abs(rise) > 0.02
+            ? FormattableString.Invariant($"translateY({rise:0.##}px)")
+            : "none");
+    }
+
+    private void ApplyResponsiveBreakpoint()
+    {
+        double width = _containerWidthOverride ?? _rootRef.Current?.BoundingRect.Width ?? 0.0;
+        bool narrow = width > 0.0 && width < UpgradePromptTokens.NarrowWidth;
+        _isNarrow = narrow;
+        if (_rootRef.Current is { } root)
+        {
+            root.SetStyleOverride("padding", narrow ? "20px" : "24px");
+            root.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
+        }
+        if (_priceRowRef.Current is { } row)
+        {
+            row.SetStyleOverride("flex-direction", narrow ? "column" : "row");
+            row.SetStyleOverride("align-items", narrow ? "flex-start" : "center");
+        }
+    }
+
+    private void Announce(string message)
+    {
+        _lastAnnouncement = message;
+        _announcements.Add(message);
+        _announcerRef.Current?.SetAttributeOverride("aria-label", message);
+    }
+
+    // ---- Single UIClock Animation Loop (0 Idle Timers!) ----
+
+    private bool HasAnyActiveWork()
+    {
+        if (_simRemaining > 0.0) return true;
+        if (_headerEngine.IsAnimating) return true;
+        if (_meterEngine.IsAnimating) return true;
+        if (_priceEngine.IsRolling) return true;
+        if (_togglePillEngine.IsAnimating) return true;
+        if (_noteErrorEngine.IsAnimating) return true;
+        if (_ctaEngine.IsAnimating) return true;
+        if (_bodyPanels.IsAnimating || _footerPanels.IsAnimating) return true;
+        return false;
+    }
+
+    private void EnsureLoopIfNeeded()
+    {
+        if (!IsMounted || !HasAnyActiveWork())
+        {
+            StopLoop();
+            return;
+        }
+        if (_frameTimer is not null)
+        {
+            return;
+        }
         var clock = Root?.Clock;
         if (clock is null)
         {
-            _state.Value = UpgradePromptState.Success;
             return;
         }
-        _timer = clock.Schedule(TimeSpan.FromMilliseconds(700), () =>
-        {
-            _state.Value = UpgradePromptState.Success;
-            _timer = null;
-        });
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
     }
+
+    private void StopLoop()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void StepFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            StopLoop();
+            return;
+        }
+
+        var clock = Root?.Clock;
+        double dt = 0.016;
+        if (clock is not null)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                dt = Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1);
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        var motion = EffectiveMotion;
+
+        // 1. Step deterministic simulated upgrade timer
+        if (_simRemaining > 0.0)
+        {
+            _simRemaining -= dt;
+            if (_simRemaining <= 0.0)
+            {
+                _simRemaining = 0.0;
+                var sel = _simSelection;
+                var tcs = _simTcs;
+                _simSelection = null;
+                _simTcs = null;
+                var cts = _upgradeCts;
+                _upgradeCts = null;
+                cts?.Dispose();
+                if (sel is not null && _state == UpgradePromptState.Processing)
+                {
+                    CompleteUpgradeSuccess(sel, simulated: true);
+                }
+                tcs?.TrySetResult();
+            }
+        }
+
+        // 2. Step all retained visual engines (zero DOM rebuilds)
+        if (_headerEngine.Step(dt, motion)) InvalidateSurface(_headerSurfaceRef);
+        if (_meterEngine.Step(dt, motion)) InvalidateSurface(_meterSurfaceRef);
+        if (_priceEngine.Step(dt, motion)) InvalidateSurface(_priceSurfaceRef);
+        if (_togglePillEngine.Step(dt, motion)) InvalidateSurface(_togglePillSurfaceRef);
+        if (_noteErrorEngine.Step(dt, motion)) InvalidateSurface(_noteErrorSurfaceRef);
+        if (_ctaEngine.Step(dt, motion)) InvalidateSurface(_upgradeCtaSurfaceRef);
+
+        bool panelsChanged = _bodyPanels.Step(dt, motion) | _footerPanels.Step(dt, motion);
+        if (panelsChanged)
+        {
+            ApplyPanelStyles();
+        }
+
+        if (HasAnyActiveWork() && IsMounted && Root?.Clock is { } nextClock)
+        {
+            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            StopLoop();
+        }
+    }
+
+    private void SnapAllAnimations()
+    {
+        _headerEngine.Snap();
+        _meterEngine.Snap();
+        _priceEngine.Snap();
+        _togglePillEngine.Snap();
+        _noteErrorEngine.Snap();
+        _ctaEngine.Snap();
+        _bodyPanels.Snap();
+        _footerPanels.Snap();
+        ApplyPanelStyles();
+        InvalidateAllSurfaces();
+        if (_simRemaining <= 0.0)
+        {
+            StopLoop();
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted) return;
+        _iconCache.Clear();
+        SyncTogglePill(animate: false, EffectiveMotion);
+        InvalidateAllSurfaces();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateSurface(_headerSurfaceRef);
+        InvalidateSurface(_meterSurfaceRef);
+        InvalidateSurface(_priceSurfaceRef);
+        InvalidateSurface(_togglePillSurfaceRef);
+        InvalidateSurface(_noteErrorSurfaceRef);
+        InvalidateSurface(_upgradeCtaSurfaceRef);
+        InvalidateSurface(_successNoteSurfaceRef);
+    }
+
+    private static void InvalidateSurface(Ref<Element> surfaceRef)
+    {
+        (surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    // ---- Paint Callbacks (Cached Delegates, Zero Per-Frame Allocations) ----
+
+    private void PaintHeader(DrawingSurfacePaintContext ctx)
+        => _headerEngine.Paint(ctx, ArcThemeManager.PeekTokens(), _iconCache);
+
+    private void PaintMeter(DrawingSurfacePaintContext ctx)
+        => _meterEngine.Paint(ctx, ArcThemeManager.PeekTokens(), _iconCache);
+
+    private void PaintPrice(DrawingSurfacePaintContext ctx)
+        => _priceEngine.Paint(ctx, ArcThemeManager.PeekTokens());
+
+    private void PaintTogglePill(DrawingSurfacePaintContext ctx)
+        => _togglePillEngine.Paint(ctx, ArcThemeManager.PeekTokens());
+
+    private void PaintNoteError(DrawingSurfacePaintContext ctx)
+        => _noteErrorEngine.Paint(ctx, ArcThemeManager.PeekTokens(), _iconCache);
+
+    private void PaintUpgradeCta(DrawingSurfacePaintContext ctx)
+        => _ctaEngine.Paint(ctx, ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotion);
+
+    private void PaintSuccessNote(DrawingSurfacePaintContext ctx)
+        => _successNoteEngine.Paint(ctx, ArcThemeManager.PeekTokens());
 }

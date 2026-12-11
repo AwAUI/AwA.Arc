@@ -134,7 +134,7 @@ public sealed partial class MonthCalendar : Component
 
         var splitLayout = new Div
         {
-            Class = "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start",
+            Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start",
             Children = [gridSection, dayPanel],
         };
 

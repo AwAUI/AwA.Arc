@@ -1,419 +1,1956 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
+using AwAUI.Graphics;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Processing status of <see cref="MeetingSummary"/>.</summary>
-public enum MeetingSummaryStatus
-{
-    Summarizing = 0,
-    Ready = 1,
-    Error = 2,
-}
-
-/// <summary>Meeting participant displayed as an avatar chip.</summary>
-public sealed record MeetingAttendee(string Id, string Name, string? Role = null);
-
-/// <summary>Transcript quote backing a summary point, decision, or action item.</summary>
-public sealed record MeetingSummaryQuote(string SpeakerId, string Timestamp, string Text);
-
-/// <summary>One bullet in the summary or decisions list.</summary>
-public sealed record MeetingSummaryPoint(string Id, string Text, MeetingSummaryQuote? Quote = null);
-
-/// <summary>Action item extracted from the call with owner, due date, and completion flag.</summary>
-public sealed record MeetingActionItem(
-    string Id,
-    string Text,
-    string? OwnerId = null,
-    string? Due = null,
-    bool IsDone = false,
-    MeetingSummaryQuote? Quote = null);
-
-/// <summary>Structured summary payload for one meeting.</summary>
-public sealed record MeetingSummaryData(
-    string Title,
-    string DateLabel,
-    string DurationLabel,
-    IReadOnlyList<MeetingAttendee> Attendees,
-    IReadOnlyList<MeetingSummaryPoint> Summary,
-    IReadOnlyList<MeetingSummaryPoint> Decisions,
-    IReadOnlyList<MeetingActionItem> ActionItems);
-
 /// <summary>
-/// AI meeting summary card with attendees, summary bullets, key decisions, interactive action items
-/// with checkboxes &amp; tracker export, and clickable transcript timestamp citations.
+/// 1:1 fidelity rebuild of official <c>TKCode.Arc.MeetingSummary</c> engineered for extreme performance
+/// (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe):
+/// <list type="bullet">
+///   <item>Structured header with 36 px platform mark tile, title, platform/date/duration metadata, and attendee avatar stack.</item>
+///   <item>Summarizing pass with retained shimmering label + 3 breathing skeleton bars, followed by word-chunk streaming (<see cref="MeetingSummaryStream"/>, 3–8 words / 34 ms tick, 140 ms per-chunk fade-in).</item>
+///   <item>Summary, Decisions, and interactive Action items with 16 px stroke-drawn checkboxes (160 ms fill, 200 ms check draw-in, 240 ms left-to-right 1 px strikethrough sweep, 200 ms muted color ease, 120 ms reverse), rolling tabular completion counter, multi-target Send buttons (Idle → Sending spinner → Sent chip / Failed Retry), and clickable timestamped transcript quotes.</item>
+///   <item>Footer crediting the model &amp; transcript word count with Copy → Check morph button and Regenerate control, plus Error (+ Try again) and Empty (no-transcript) states, polite live-region announcements, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.</item>
+/// </list>
 /// </summary>
 public sealed partial class MeetingSummary : Component
 {
-    private static readonly MeetingSummaryData s_defaultMeeting = new(
-        "Q3 Design System & SDK Sync",
-        "Oct 29 · 10:00 AM",
-        "32 min",
-        [
-            new("maya", "Maya Lin", "Design"),
-            new("alex", "Alex Rivera", "Platform"),
-            new("sam", "Sam Patel", "Product"),
-        ],
-        [
-            new("sum-1", "Reviewed v2.4 component token coverage and confirmed dark-mode contrast meets AA across all AI cards.", new("maya", "04:18", "All 17 special AI cards passed AA contrast on both neutral and slate dark themes.")),
-            new("sum-2", "Benchmarked AOT trimming size after migrating to source-generated serialization; binary shrank by 31%.", new("alex", "14:52", "Turning on IsAotCompatible cut the published API image down by roughly a third.")),
-        ],
-        [
-            new("dec-1", "Freeze public component props by Friday and ship the preview NuGet package Monday morning.", new("sam", "21:05", "Let's lock the prop names Friday EOD so docs and demos stay in sync.")),
-            new("dec-2", "Default all animated AI widgets to respect reduced-motion tokens automatically.", new("maya", "25:40", "If motion is reduced or off, every mascot and chart holds a clean resting pose.")),
-        ],
-        [
-            new("act-1", "Publish updated interactive gallery snippets for Special.Ai", "maya", "Fri", false, new("maya", "27:10", "I'll push the updated gallery examples before noon Friday.")),
-            new("act-2", "Run cross-platform AOT smoke tests on macOS and Linux", "alex", "Thu", true, new("alex", "28:34", "Linux x64 smoke suite is already green; running macOS next.")),
-            new("act-3", "Draft changelog announcement for enterprise customers", "sam", "Mon", false, new("sam", "30:12", "I'll circulate the draft changelog right after the freeze.")),
-        ]);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<MeetingSummaryStatus> _simStatus = new(MeetingSummaryStatus.Ready);
-    private readonly State<string?> _expandedQuoteId = new((string?)null);
-    private readonly State<int> _revision = new(0);
-    private readonly Dictionary<string, bool> _doneOverrides = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _sentRefs = new(StringComparer.Ordinal);
-    private IDisposable? _timer;
-    private int _issueCounter = 410;
+    private sealed class LineRowController
+    {
+        public required string Id { get; set; }
+        public required string Text { get; set; }
+        public MeetingSummaryQuote? Quote { get; set; }
+        public MeetingSummaryPoint? Point { get; set; }
+        public MeetingActionItem? ActionItem { get; set; }
+        public required MeetingSummaryLineEngine LineEngine { get; init; }
+        public required Ref<Element> RowRef { get; init; }
+        public required Ref<Element> LineSurfaceRef { get; init; }
+        public Ref<Element>? QuoteBtnRef { get; set; }
+        public Ref<Element>? QuoteCardRef { get; set; }
+        public bool IsActionItem { get; init; }
+        public MeetingSummaryCheckEngine? CheckEngine { get; init; }
+        public Ref<Element>? CheckBtnRef { get; set; }
+        public Ref<Element>? CheckSurfaceRef { get; set; }
+        public Ref<Element>? MetaRef { get; set; }
+        public List<SendButtonController> Sends { get; } = [];
+        public bool IsStreaming { get; set; }
+    }
 
-    /// <summary>Structured meeting notes; defaults to realistic sample notes when null.</summary>
-    public MeetingSummaryData? Meeting { get; set; }
+    private sealed class SendButtonController
+    {
+        public required MeetingActionItem Item { get; set; }
+        public required MeetingSummarySendEngine Engine { get; init; }
+        public required Ref<Element> ButtonRef { get; init; }
+        public required Ref<Element> SurfaceRef { get; init; }
+    }
 
-    /// <summary>Explicit status override. Leave null to let Regenerate animate summarizing.</summary>
+    // ---- Refs for zero-DOM-rebuild imperative updates ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _loadingPanelRef = new();
+    private readonly Ref<Element> _loadingSurfaceRef = new();
+    private readonly Ref<Element> _notesPanelRef = new();
+    private readonly Ref<Element> _summarySectionRef = new();
+    private readonly Ref<Element> _decisionsSectionRef = new();
+    private readonly Ref<Element> _actionsSectionRef = new();
+    private readonly Ref<Element> _errorPanelRef = new();
+    private readonly Ref<Element> _errorMessageRef = new();
+    private readonly Ref<Element> _emptyPanelRef = new();
+    private readonly Ref<Element> _counterSurfaceRef = new();
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element> _regenBtnRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+
+    // ---- Retained engines & caches ----
+    private readonly MeetingSummaryIconCache _iconCache = new();
+    private readonly MeetingSummaryLoadingEngine _loadingEngine = new();
+    private readonly MeetingSummaryCounterEngine _counterEngine = new();
+    private readonly MeetingSummaryCopyEngine _copyEngine = new();
+    private readonly MeetingSummaryStream _stream = new();
+
+    private readonly List<LineRowController> _rows = [];
+    private readonly List<LineRowController> _actionRows = [];
+    private readonly HashSet<string> _doneIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seededIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string ItemId, string TargetId), (MeetingSummarySendState State, MeetingSummarySendResult? Result)> _sendStates = new();
+    private readonly List<IDisposable> _sendTimers = [];
+    private readonly List<string> _announcementHistory = [];
+
+    // ---- Backing fields with explicit-set tracking ----
+    private MeetingSummaryData? _meeting;
+    private bool _meetingExplicit;
+    private MeetingSummarySimulation? _simulation;
+    private bool _simulationExplicit;
+    private MeetingSummarySimulation? _cachedDefaultSim;
+    private MeetingSummaryData? _snapshot;
+
+    // ---- Runtime state (no per-frame State<T>!) ----
+    private readonly State<int> _structuralRevision = new(0);
+    private MeetingSummaryStatus _ownStatus = MeetingSummaryStatus.Ready;
+    private string? _ownError;
+    private string? _expandedQuoteId;
+    private bool _streamSession;
+    private bool _summarizerRunning;
+    private bool _interacted;
+    private bool _sampleMovesPlayed;
+    private int _simulatedSendCounter;
+    private string? _lastCopiedText;
+
+    // Panel fade-in animation state
+    private double _panelFadeElapsed = MeetingSummaryTokens.PanelFadeSeconds;
+    private bool _panelFading;
+    private MeetingSummaryStatus _lastShownPanelStatus = MeetingSummaryStatus.Ready;
+    private bool _lastShownEmpty;
+
+    // Unified UIClock loop + one-shot timers
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private IDisposable? _animLoop;
+    private IDisposable? _passTimer;
+    private IDisposable? _streamTimer;
+    private IDisposable? _sampleTimer;
+    private CancellationTokenSource _lifetime = new();
+    private TimeSpan _lastFrameTime;
+    private bool _hasLastFrameTime;
+    private bool _themeSubscribed;
+
+    public MeetingSummary()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = OnThemeChanged;
+    }
+
+    // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
+
+    /// <summary>Structured meeting notes; defaults to realistic sample notes when null (unless <see cref="Simulation"/> is explicitly set to null).</summary>
+    public MeetingSummaryData? Meeting
+    {
+        get => _meeting;
+        set
+        {
+            _meeting = value;
+            _meetingExplicit = true;
+        }
+    }
+
+    /// <summary>Explicit status override. Leave null to let AutoPlay / Regenerate / Summarizer drive the status.</summary>
     public MeetingSummaryStatus? Status { get; set; }
 
     /// <summary>Error message when status is <see cref="MeetingSummaryStatus.Error"/>.</summary>
     public string? ErrorText { get; set; }
 
-    /// <summary>Model name shown in the footer.</summary>
+    /// <summary>Model name credited in the footer.</summary>
     public string ModelName { get; set; } = "Claude Sonnet 4";
 
-    /// <summary>Issue tracker target label shown on Send buttons.</summary>
+    /// <summary>Issue tracker target label shown on the primary Send button when <see cref="SendTargets"/> is null.</summary>
     public string SendTargetName { get; set; } = "Linear";
+
+    /// <summary>Optional transcript word count override; falls back to <see cref="MeetingSummaryData.TranscriptWords"/>.</summary>
+    public int TranscriptWords { get; set; }
+
+    /// <summary>When true and <see cref="Status"/> is null, plays the summarizing pass + word stream automatically on mount.</summary>
+    public bool AutoPlay { get; set; } = false;
+
+    /// <summary>Stream notes in a few words at a time when transitioning from Summarizing to Ready (Full motion).</summary>
+    public bool StreamIn { get; set; } = true;
+
+    /// <summary>Destinations where action items can be sent. Defaults to primary tracker (<see cref="SendTargetName"/>) and <see cref="MeetingSummarySendTarget.Docs"/>.</summary>
+    public IReadOnlyList<MeetingSummarySendTarget>? SendTargets { get; set; }
+
+    /// <summary>Optional async streaming summarizer producing progressive <see cref="MeetingSummaryData"/> snapshots.</summary>
+    public Func<CancellationToken, IAsyncEnumerable<MeetingSummaryData>>? Summarizer { get; set; }
+
+    /// <summary>Optional async send handler for action items. When null, sends are simulated on <see cref="UIClock"/>.</summary>
+    public Func<MeetingActionItem, MeetingSummarySendTarget, CancellationToken, Task<MeetingSummarySendResult?>>? SendHandler { get; set; }
+
+    /// <summary>Simulation played when <see cref="Meeting"/> and <see cref="Summarizer"/> are null. Explicitly set to null to show the Empty (no-transcript) state.</summary>
+    public MeetingSummarySimulation? Simulation
+    {
+        get => _simulation;
+        set
+        {
+            _simulation = value;
+            _simulationExplicit = true;
+        }
+    }
+
+    /// <summary>Localizable labels and announcement formatters.</summary>
+    public MeetingSummaryLabels Labels { get; set; } = MeetingSummaryLabels.Default;
+
+    /// <summary>Optional motion level override (defaults to current <see cref="ArcThemeManager.Current"/> motion level).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
 
     /// <summary>Invoked when an action item is checked or unchecked.</summary>
     public Action<MeetingActionItem, bool>? OnActionItemChanged { get; set; }
 
-    /// <summary>Invoked when an action item is exported to the tracker.</summary>
+    /// <summary>Invoked when an action item is exported to the tracker (legacy 2-arg callback).</summary>
     public Action<MeetingActionItem, string>? OnSendActionItem { get; set; }
 
-    /// <summary>Invoked when the user clicks Regenerate.</summary>
+    /// <summary>Invoked when an action item send completes (full TKCode.Arc signature).</summary>
+    public Action<MeetingActionItem, MeetingSummarySendTarget, MeetingSummarySendResult?, bool>? OnActionItemSent { get; set; }
+
+    /// <summary>Invoked when the user clicks Regenerate or Try again.</summary>
     public Action? OnRegenerate { get; set; }
+
+    /// <summary>Invoked when the user copies the plain-text notes.</summary>
+    public Action<string>? OnCopy { get; set; }
+
+    /// <summary>Invoked when a transcript quote is opened.</summary>
+    public Action<MeetingSummaryPoint, MeetingSummaryQuote>? OnQuoteOpened { get; set; }
+
+    /// <summary>Invoked once the component is mounted.</summary>
+    public Action<MeetingSummary>? OnReady { get; set; }
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
+    // ---- Internal inspection surface for fidelity & performance tests ----
+    internal int BuildCount { get; private set; }
+    internal bool IsStreaming => _streamSession;
+    internal MeetingSummaryStream Stream => _stream;
+    internal MeetingSummaryStatus EffectiveStatus => Status ?? _ownStatus;
+    internal string? ExpandedQuoteId => _expandedQuoteId;
+    internal string? LastAnnouncement => _announcementHistory.Count > 0 ? _announcementHistory[^1] : null;
+    internal IReadOnlyList<string> AnnouncementHistory => _announcementHistory;
+    internal string? LastCopiedText => _lastCopiedText;
+    internal bool IsCopiedVisual => _copyEngine.IsCopied;
+    internal int DoneCount => _counterEngine.DoneCount;
+    internal int ActionItemCount => _actionRows.Count;
+    internal bool HasActiveAnimationLoop => _animLoop is not null;
+    internal bool HasActiveTimers => _passTimer is not null || _streamTimer is not null || _sampleTimer is not null || _sendTimers.Count > 0;
+    internal bool IsDone(string actionItemId) => _doneIds.Contains(actionItemId);
+    internal double GetActionStrikeProgress(string actionItemId) => FindActionRow(actionItemId)?.LineEngine.StrikeProgress ?? 0.0;
+    internal double GetActionCheckFillProgress(string actionItemId) => FindActionRow(actionItemId)?.CheckEngine?.FillProgress ?? 0.0;
+    internal double GetActionCheckDrawProgress(string actionItemId) => FindActionRow(actionItemId)?.CheckEngine?.DrawProgress ?? 0.0;
+    internal string GetRowShownText(int rowIndex) => rowIndex >= 0 && rowIndex < _rows.Count ? _rows[rowIndex].LineEngine.ShownText : string.Empty;
+    internal MeetingSummarySendState GetSendState(string itemId, string targetId)
+        => _sendStates.TryGetValue((itemId, targetId), out var rec) ? rec.State : MeetingSummarySendState.Idle;
+    internal string? GetSendReference(string itemId, string targetId)
+        => _sendStates.TryGetValue((itemId, targetId), out var rec) ? rec.Result?.Reference : null;
+
+    internal MeetingSummarySimulation? EffectiveSimulation
     {
-        _timer?.Dispose();
-        _timer = null;
+        get
+        {
+            if (_meeting is not null || Summarizer is not null) return null;
+            if (_simulationExplicit) return _simulation;
+            if (_meetingExplicit) return null;
+            return _cachedDefaultSim ??= MeetingSummaryFormat.CreateDefaultSimulation();
+        }
     }
 
-    private void TriggerRegenerate()
+    internal MeetingSummaryData EffectiveMeeting
     {
-        OnRegenerate?.Invoke();
-        if (Status is not null) return;
+        get
+        {
+            if (_snapshot is not null) return _snapshot;
+            if (_meeting is not null) return _meeting;
+            if (EffectiveSimulation is { Meeting: not null } sim) return sim.Meeting;
+            if (!_meetingExplicit && !_simulationExplicit && Summarizer is null) return MeetingSummaryFormat.DefaultMeeting;
+            return MeetingSummaryFormat.EmptyMeeting;
+        }
+    }
 
-        _timer?.Dispose();
-        _timer = null;
-        _simStatus.Value = MeetingSummaryStatus.Summarizing;
+    internal string EffectiveModelName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ModelName)) return ModelName;
+            return EffectiveSimulation?.ModelName ?? string.Empty;
+        }
+    }
+
+    internal IReadOnlyList<MeetingSummarySendTarget> EffectiveSendTargets
+    {
+        get
+        {
+            if (SendTargets is not null) return SendTargets;
+            string primaryName = string.IsNullOrWhiteSpace(SendTargetName) ? "Linear" : SendTargetName;
+            return
+            [
+                new MeetingSummarySendTarget("issues", primaryName, ArcIcons.CircleDot),
+                MeetingSummarySendTarget.Docs,
+            ];
+        }
+    }
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    // ---- Lifecycle ----
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        if (_lifetime.IsCancellationRequested)
+        {
+            _lifetime = new CancellationTokenSource();
+        }
+
+        if (Status is null && AutoPlay && (EffectiveMeeting is { IsEmpty: false } || Summarizer is not null))
+        {
+            StartPass();
+        }
+        else
+        {
+            _ownStatus = Status ?? MeetingSummaryStatus.Ready;
+            ApplyStatusToDom(animate: false);
+            if (EffectiveStatus == MeetingSummaryStatus.Summarizing)
+            {
+                EnsureAnimLoop();
+            }
+        }
+
+        OnReady?.Invoke(this);
+    }
+
+    protected override void OnUnmount()
+    {
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        CancelAllWork();
+        _iconCache.Clear();
+    }
+
+    private void OnThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted) return;
+        InvalidateAllSurfaces();
+        ApplyQuoteStylesToDom();
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            SnapAllAnimations();
+            if (!HasAnyActiveAnimation())
+            {
+                StopAnimLoop();
+            }
+        }
+    }
+
+    // ---- Public Commands ----
+
+    /// <summary>Raises <see cref="OnRegenerate"/> and replays the summarizing + streaming pass when status is self-driven.</summary>
+    public void Regenerate()
+    {
+        _interacted = true;
+        CloseQuote();
+        OnRegenerate?.Invoke();
+        if (Status is not null)
+        {
+            return;
+        }
+
+        CancelAllWork();
+        _doneIds.Clear();
+        _seededIds.Clear();
+        _sendStates.Clear();
+        _simulatedSendCounter = 0;
+        _snapshot = null;
+        _ownError = null;
+
+        // Reset row visual states in-place (0 DOM rebuilds!)
+        var data = EffectiveMeeting;
+        for (int i = 0; i < _actionRows.Count; i++)
+        {
+            var row = _actionRows[i];
+            var item = row.ActionItem!;
+            if (_seededIds.Add(item.Id) && item.IsDone)
+            {
+                _doneIds.Add(item.Id);
+            }
+            bool done = _doneIds.Contains(item.Id);
+            row.CheckEngine?.SetChecked(done, animate: false, EffectiveMotionLevel);
+            row.LineEngine.SetDone(done, animate: false, EffectiveMotionLevel);
+            row.CheckBtnRef?.Current?.SetAttributeOverride("aria-checked", done ? "true" : "false");
+            for (int s = 0; s < row.Sends.Count; s++)
+            {
+                row.Sends[s].Engine.SetState(MeetingSummarySendState.Idle, null, Labels, EffectiveMotionLevel);
+                UpdateSendButtonDom(row.Sends[s]);
+            }
+        }
+        UpdateDoneCounter(animate: false);
+        StartPass();
+    }
+
+    /// <summary>Copies the formatted plain-text notes, triggers the Copy → Check morph, and invokes <see cref="OnCopy"/>.</summary>
+    public void CopyNotes()
+    {
+        var data = EffectiveMeeting;
+        if (EffectiveStatus != MeetingSummaryStatus.Ready || data.IsEmpty)
+        {
+            return;
+        }
+        _interacted = true;
+        string plain = MeetingSummaryFormat.PlainText(data, Labels, item => _doneIds.Contains(item.Id));
+        _lastCopiedText = plain;
+        _copyEngine.Trigger(EffectiveMotionLevel);
+        InvalidateSurface(_copySurfaceRef);
+        EnsureAnimLoop();
+        Announce(Labels.AnnounceCopied);
+        OnCopy?.Invoke(plain);
+    }
+
+    /// <summary>Toggles an action item's checked state by id (0 DOM rebuilds).</summary>
+    public void ToggleActionItem(string actionItemId)
+    {
+        var row = FindActionRow(actionItemId);
+        if (row is null) return;
+        _interacted = true;
+        ToggleActionRow(row, raiseEvent: true);
+    }
+
+    /// <summary>Triggers sending an action item to a target by ids (0 DOM rebuilds).</summary>
+    public void SendActionItem(string actionItemId, string targetId)
+    {
+        var row = FindActionRow(actionItemId);
+        if (row is null) return;
+        for (int i = 0; i < row.Sends.Count; i++)
+        {
+            if (string.Equals(row.Sends[i].Engine.Target.Id, targetId, StringComparison.Ordinal))
+            {
+                _interacted = true;
+                TriggerSend(row.Sends[i]);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Opens or toggles a transcript quote by point/action id (0 DOM rebuilds).</summary>
+    public void ToggleQuote(string pointId)
+    {
+        _interacted = true;
+        if (string.Equals(_expandedQuoteId, pointId, StringComparison.Ordinal))
+        {
+            CloseQuote();
+            return;
+        }
+        OpenQuote(pointId);
+    }
+
+    /// <summary>Closes any open transcript quote (0 DOM rebuilds).</summary>
+    public void CloseQuote()
+    {
+        if (_expandedQuoteId is null) return;
+        _expandedQuoteId = null;
+        ApplyQuoteStylesToDom();
+    }
+
+    // ---- Pass, Streaming & Summarizer ----
+
+    private void StartPass()
+    {
+        var before = EffectiveStatus;
+        _ownError = null;
+        _ownStatus = MeetingSummaryStatus.Summarizing;
+        _loadingEngine.Label = Labels.Summarizing;
+        _loadingEngine.Reset();
+        ApplyStatusToDom(animate: before != MeetingSummaryStatus.Summarizing);
+        Announce(Labels.AnnounceSummarizing);
+        EnsureAnimLoop();
+
+        if (Summarizer is { } summarizer)
+        {
+            RunSummarizerAsync(summarizer, _lifetime.Token);
+            return;
+        }
+
         var clock = Root?.Clock;
         if (clock is null)
         {
-            _simStatus.Value = MeetingSummaryStatus.Ready;
+            TransitionToReady(fromSummarizing: true);
             return;
         }
-        _timer = clock.Schedule(TimeSpan.FromMilliseconds(750), () =>
+
+        _passTimer?.Dispose();
+        _passTimer = clock.Schedule(MeetingSummaryTokens.PassDuration, () =>
         {
-            _timer = null;
-            if (IsMounted) _simStatus.Value = MeetingSummaryStatus.Ready;
+            _passTimer = null;
+            if (!IsMounted || Status is not null) return;
+            TransitionToReady(fromSummarizing: true);
         });
     }
 
-    private static string Initials(string name)
+    private async void RunSummarizerAsync(Func<CancellationToken, IAsyncEnumerable<MeetingSummaryData>> summarizer, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(name)) return "?";
-        string[] parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 1) return parts[0].Substring(0, Math.Min(2, parts[0].Length)).ToUpperInvariant();
-        return string.Concat(char.ToUpperInvariant(parts[0][0]), char.ToUpperInvariant(parts[^1][0]));
+        bool first = true;
+        _summarizerRunning = true;
+        try
+        {
+            await foreach (var snapshot in summarizer(token).WithCancellation(token))
+            {
+                if (token.IsCancellationRequested || !IsMounted) return;
+                _snapshot = snapshot;
+                int incomingRows = snapshot.Summary.Count + snapshot.Decisions.Count + snapshot.ActionItems.Count;
+                if (incomingRows != _rows.Count)
+                {
+                    _structuralRevision.Value = _structuralRevision.Peek() + 1;
+                }
+                else
+                {
+                    RetargetRowsInPlace(snapshot);
+                }
+
+                if (first)
+                {
+                    first = false;
+                    TransitionToReady(fromSummarizing: true);
+                }
+                else if (_streamSession)
+                {
+                    RetargetStream();
+                }
+            }
+            _summarizerRunning = false;
+            if (token.IsCancellationRequested || !IsMounted) return;
+            if (first)
+            {
+                TransitionToReady(fromSummarizing: true);
+            }
+            else if (!_streamSession)
+            {
+                AnnounceReady();
+            }
+            else if (_stream.IsDone)
+            {
+                FinishStream();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _summarizerRunning = false;
+        }
+        catch (Exception ex)
+        {
+            _summarizerRunning = false;
+            if (token.IsCancellationRequested || !IsMounted) return;
+            StopStream(finish: true);
+            _ownError = ex.Message;
+            _ownStatus = MeetingSummaryStatus.Error;
+            ApplyStatusToDom(animate: true);
+            Announce(Labels.AnnounceError);
+        }
     }
 
-    private static MeetingAttendee? FindAttendee(MeetingSummaryData data, string? id)
+    private void RetargetRowsInPlace(MeetingSummaryData snapshot)
     {
-        if (string.IsNullOrEmpty(id)) return null;
-        for (int i = 0; i < data.Attendees.Count; i++)
+        int idx = 0;
+        for (int i = 0; i < snapshot.Summary.Count && idx < _rows.Count; i++, idx++)
         {
-            if (string.Equals(data.Attendees[i].Id, id, StringComparison.Ordinal)) return data.Attendees[i];
+            var pt = snapshot.Summary[i];
+            _rows[idx].Id = pt.Id;
+            _rows[idx].Text = pt.Text;
+            _rows[idx].Quote = pt.Quote;
+            _rows[idx].Point = pt;
+        }
+        for (int i = 0; i < snapshot.Decisions.Count && idx < _rows.Count; i++, idx++)
+        {
+            var pt = snapshot.Decisions[i];
+            _rows[idx].Id = pt.Id;
+            _rows[idx].Text = pt.Text;
+            _rows[idx].Quote = pt.Quote;
+            _rows[idx].Point = pt;
+        }
+        for (int i = 0; i < snapshot.ActionItems.Count && idx < _rows.Count; i++, idx++)
+        {
+            var item = snapshot.ActionItems[i];
+            _rows[idx].Id = item.Id;
+            _rows[idx].Text = item.Text;
+            _rows[idx].Quote = item.Quote;
+            _rows[idx].ActionItem = item;
+        }
+    }
+
+    private void TransitionToReady(bool fromSummarizing)
+    {
+        _ownStatus = MeetingSummaryStatus.Ready;
+        ApplyStatusToDom(animate: fromSummarizing);
+
+        var data = EffectiveMeeting;
+        bool shouldStream = fromSummarizing && StreamIn && EffectiveMotionLevel == ArcMotionLevel.Full && !data.IsEmpty && _rows.Count > 0;
+        if (!shouldStream)
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                _rows[i].LineEngine.SetText(_rows[i].Text);
+                _rows[i].IsStreaming = false;
+                ApplyRowStreamingDom(_rows[i]);
+                InvalidateSurface(_rows[i].LineSurfaceRef);
+            }
+            if (!_summarizerRunning)
+            {
+                AnnounceReady();
+                ScheduleSampleMoves();
+            }
+            return;
+        }
+
+        _streamSession = true;
+        var targets = new List<string>(_rows.Count);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            targets.Add(_rows[i].Text);
+        }
+        _stream.Start(targets);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            _rows[i].LineEngine.SetText(string.Empty);
+            _rows[i].IsStreaming = !_stream.IsLineDone(i);
+            ApplyRowStreamingDom(_rows[i]);
+            InvalidateSurface(_rows[i].LineSurfaceRef);
+        }
+        ScheduleStreamTick();
+        EnsureAnimLoop();
+    }
+
+    private void RetargetStream()
+    {
+        var targets = new List<string>(_rows.Count);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            targets.Add(_rows[i].Text);
+        }
+        _stream.Retarget(targets);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            string shown = _stream.ShownText(i);
+            if (!string.Equals(_rows[i].LineEngine.ShownText, shown, StringComparison.Ordinal))
+            {
+                _rows[i].LineEngine.SetText(shown);
+                InvalidateSurface(_rows[i].LineSurfaceRef);
+            }
+            bool streaming = !_stream.IsLineDone(i);
+            if (_rows[i].IsStreaming != streaming)
+            {
+                _rows[i].IsStreaming = streaming;
+                ApplyRowStreamingDom(_rows[i]);
+            }
+        }
+        if (_streamTimer is null && !_stream.IsDone)
+        {
+            ScheduleStreamTick();
+        }
+    }
+
+    private void ScheduleStreamTick()
+    {
+        _streamTimer?.Dispose();
+        _streamTimer = null;
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            FinishStream();
+            return;
+        }
+        _streamTimer = clock.Schedule(MeetingSummaryStream.Interval, StreamTick);
+    }
+
+    internal void StreamTick()
+    {
+        _streamTimer = null;
+        if (!_streamSession || !IsMounted) return;
+
+        var level = EffectiveMotionLevel;
+        var chunks = _stream.Tick();
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            var (lineIdx, text) = chunks[i];
+            if (lineIdx < _rows.Count)
+            {
+                var row = _rows[lineIdx];
+                row.LineEngine.Append(text, fade: true, level);
+                if (row.LineSurfaceRef.Current is DrawingSurfaceElement dse)
+                {
+                    dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+                }
+            }
+        }
+
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            bool streaming = !_stream.IsLineDone(i);
+            if (_rows[i].IsStreaming != streaming)
+            {
+                _rows[i].IsStreaming = streaming;
+                ApplyRowStreamingDom(_rows[i]);
+            }
+        }
+
+        EnsureAnimLoop();
+
+        if (!_stream.IsDone)
+        {
+            ScheduleStreamTick();
+        }
+        else if (!_summarizerRunning)
+        {
+            FinishStream();
+        }
+    }
+
+    private void FinishStream()
+    {
+        StopStream(finish: true);
+        AnnounceReady();
+        ScheduleSampleMoves();
+    }
+
+    private void StopStream(bool finish)
+    {
+        _streamTimer?.Dispose();
+        _streamTimer = null;
+        if (!_streamSession) return;
+        _streamSession = false;
+        if (finish)
+        {
+            _stream.Finish();
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                _rows[i].LineEngine.SetText(_rows[i].Text);
+                _rows[i].IsStreaming = false;
+                ApplyRowStreamingDom(_rows[i]);
+                if (_rows[i].LineSurfaceRef.Current is DrawingSurfaceElement dse)
+                {
+                    dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+                }
+            }
+        }
+    }
+
+    private void ScheduleSampleMoves()
+    {
+        if (EffectiveSimulation is null || Status is not null || !AutoPlay || _interacted || _sampleMovesPlayed || _actionRows.Count < 2)
+        {
+            return;
+        }
+        var clock = Root?.Clock;
+        if (clock is null) return;
+
+        _sampleMovesPlayed = true;
+        _sampleTimer?.Dispose();
+        _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleCheckDelay, () =>
+        {
+            _sampleTimer = null;
+            if (!IsMounted || _interacted || _actionRows.Count < 2) return;
+            var second = _actionRows[1];
+            if (!_doneIds.Contains(second.ActionItem!.Id))
+            {
+                ToggleActionRow(second, raiseEvent: false);
+            }
+            _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleSendDelay, () =>
+            {
+                _sampleTimer = null;
+                if (!IsMounted || _interacted || _actionRows.Count == 0 || _actionRows[0].Sends.Count == 0) return;
+                TriggerSend(_actionRows[0].Sends[0]);
+            });
+        });
+    }
+
+    // ---- Interactions (all 0-DOM-rebuild) ----
+
+    private void ToggleActionRow(LineRowController row, bool raiseEvent)
+    {
+        var item = row.ActionItem;
+        if (item is null) return;
+
+        bool next = !_doneIds.Contains(item.Id);
+        if (next) _doneIds.Add(item.Id);
+        else _doneIds.Remove(item.Id);
+
+        var level = EffectiveMotionLevel;
+        row.CheckEngine?.SetChecked(next, animate: true, level);
+        row.LineEngine.SetDone(next, animate: true, level);
+        row.CheckBtnRef?.Current?.SetAttributeOverride("aria-checked", next ? "true" : "false");
+
+        InvalidateSurface(row.CheckSurfaceRef);
+        InvalidateSurface(row.LineSurfaceRef);
+        UpdateDoneCounter(animate: true);
+        EnsureAnimLoop();
+
+        if (raiseEvent)
+        {
+            OnActionItemChanged?.Invoke(item, next);
+        }
+        Announce(Labels.AnnounceChecked(item.Text, next));
+    }
+
+    private void TriggerSend(SendButtonController ctrl)
+    {
+        if (ctrl.Engine.State is MeetingSummarySendState.Sending or MeetingSummarySendState.Sent)
+        {
+            return;
+        }
+
+        var item = ctrl.Item;
+        var target = ctrl.Engine.Target;
+        var key = (item.Id, target.Id);
+        var level = EffectiveMotionLevel;
+
+        if (SendHandler is { } handler)
+        {
+            SetSendState(ctrl, key, MeetingSummarySendState.Sending, null, level);
+            RunCustomSendAsync(ctrl, key, handler, _lifetime.Token);
+            return;
+        }
+
+        // Simulated send
+        var clock = Root?.Clock;
+        if (clock is null)
+        {
+            CompleteSimulatedSend(ctrl, key);
+            return;
+        }
+
+        SetSendState(ctrl, key, MeetingSummarySendState.Sending, null, level);
+        IDisposable? timer = null;
+        timer = clock.Schedule(MeetingSummaryTokens.SimulatedSend, () =>
+        {
+            if (timer is not null) _sendTimers.Remove(timer);
+            if (!IsMounted) return;
+            CompleteSimulatedSend(ctrl, key);
+        });
+        _sendTimers.Add(timer);
+    }
+
+    private void CompleteSimulatedSend(SendButtonController ctrl, (string ItemId, string TargetId) key)
+    {
+        var target = ctrl.Engine.Target;
+        string refKey;
+        if (EffectiveSimulation is { } sim)
+        {
+            int num = sim.FirstReferenceNumber + _simulatedSendCounter++;
+            refKey = sim.Reference(target, num) ?? FormattableString.Invariant($"ARC-{num}");
+        }
+        else
+        {
+            int num = 411 + _simulatedSendCounter++;
+            refKey = string.Equals(target.Id, "docs", StringComparison.OrdinalIgnoreCase)
+                ? FormattableString.Invariant($"DOC-{num}")
+                : FormattableString.Invariant($"ARC-{num}");
+        }
+
+        var result = new MeetingSummarySendResult(refKey);
+        SetSendState(ctrl, key, MeetingSummarySendState.Sent, result, EffectiveMotionLevel);
+        OnSendActionItem?.Invoke(ctrl.Item, refKey);
+        OnActionItemSent?.Invoke(ctrl.Item, target, result, true);
+        Announce(Labels.AnnounceSent(target.Name, refKey) + " " + Labels.AnnounceSimulated);
+    }
+
+    private async void RunCustomSendAsync(
+        SendButtonController ctrl,
+        (string ItemId, string TargetId) key,
+        Func<MeetingActionItem, MeetingSummarySendTarget, CancellationToken, Task<MeetingSummarySendResult?>> handler,
+        CancellationToken token)
+    {
+        try
+        {
+            var result = await handler(ctrl.Item, ctrl.Engine.Target, token);
+            if (token.IsCancellationRequested || !IsMounted) return;
+            SetSendState(ctrl, key, MeetingSummarySendState.Sent, result, EffectiveMotionLevel);
+            string refStr = result?.Reference ?? Labels.Sent;
+            OnSendActionItem?.Invoke(ctrl.Item, refStr);
+            OnActionItemSent?.Invoke(ctrl.Item, ctrl.Engine.Target, result, false);
+            Announce(Labels.AnnounceSent(ctrl.Engine.Target.Name, result?.Reference));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _sendStates.Remove(key);
+            if (IsMounted)
+            {
+                ctrl.Engine.SetState(MeetingSummarySendState.Idle, null, Labels, EffectiveMotionLevel);
+                UpdateSendButtonDom(ctrl);
+            }
+        }
+        catch (Exception)
+        {
+            if (token.IsCancellationRequested || !IsMounted) return;
+            SetSendState(ctrl, key, MeetingSummarySendState.Failed, null, EffectiveMotionLevel);
+            Announce(Labels.AnnounceFailed(ctrl.Engine.Target.Name));
+        }
+    }
+
+    private void SetSendState(
+        SendButtonController ctrl,
+        (string ItemId, string TargetId) key,
+        MeetingSummarySendState state,
+        MeetingSummarySendResult? result,
+        ArcMotionLevel level)
+    {
+        _sendStates[key] = (state, result);
+        ctrl.Engine.SetState(state, result, Labels, level);
+        UpdateSendButtonDom(ctrl);
+        EnsureAnimLoop();
+    }
+
+    private void UpdateSendButtonDom(SendButtonController ctrl)
+    {
+        var state = ctrl.Engine.State;
+        if (ctrl.ButtonRef.Current is { } btn)
+        {
+            btn.SetAttributeOverride("data-state", state.ToString().ToLowerInvariant());
+            btn.SetAttributeOverride("aria-busy", state == MeetingSummarySendState.Sending ? "true" : "false");
+            var tokens = ArcThemeManager.PeekTokens();
+            switch (state)
+            {
+                case MeetingSummarySendState.Sent:
+                    btn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.SuccessSubtle));
+                    btn.SetStyleOverride("border-color", "transparent");
+                    break;
+                case MeetingSummarySendState.Failed:
+                    btn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.DangerSubtle));
+                    btn.SetStyleOverride("border-color", "transparent");
+                    break;
+                default:
+                    btn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.SurfaceMuted));
+                    btn.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(tokens.BorderSubtle));
+                    break;
+            }
+        }
+        if (ctrl.SurfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+        }
+    }
+
+    private void OpenQuote(string pointId)
+    {
+        _expandedQuoteId = pointId;
+        ApplyQuoteStylesToDom();
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            if (string.Equals(_rows[i].Id, pointId, StringComparison.Ordinal) && _rows[i].Quote is { } q)
+            {
+                var pt = _rows[i].Point ?? new MeetingSummaryPoint(_rows[i].Id, _rows[i].Text, q);
+                OnQuoteOpened?.Invoke(pt, q);
+                break;
+            }
+        }
+    }
+
+    private void ApplyQuoteStylesToDom()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        string accentBg = ArcSpecialAiParts.CssColor(tokens.Accent);
+        string accentFg = ArcSpecialAiParts.CssColor(tokens.AccentForeground);
+        string mutedBg = ArcSpecialAiParts.CssColor(tokens.SurfaceMuted);
+        string mutedFg = ArcSpecialAiParts.CssColor(tokens.TextMuted);
+        string rowHighlight = ArcSpecialAiParts.CssColor(tokens.SurfaceMuted, 0.55f);
+
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            bool open = row.Quote is not null && string.Equals(_expandedQuoteId, row.Id, StringComparison.Ordinal);
+            row.QuoteCardRef?.Current?.SetStyleOverride("display", open ? "flex" : "none");
+            if (row.QuoteBtnRef?.Current is { } btn)
+            {
+                btn.SetAttributeOverride("aria-expanded", open ? "true" : "false");
+                btn.SetStyleOverride("background-color", open ? accentBg : mutedBg);
+                btn.SetStyleOverride("color", open ? accentFg : mutedFg);
+            }
+            if (!row.IsActionItem && row.RowRef.Current is { } rowEl)
+            {
+                rowEl.SetStyleOverride("background-color", open ? rowHighlight : "transparent");
+            }
+        }
+    }
+
+    private void ApplyRowStreamingDom(LineRowController row)
+    {
+        string opacity = row.IsStreaming ? "0" : "1";
+        string pe = row.IsStreaming ? "none" : "auto";
+        if (row.QuoteBtnRef?.Current is { } qBtn)
+        {
+            qBtn.SetStyleOverride("opacity", opacity);
+            qBtn.SetStyleOverride("pointer-events", pe);
+        }
+        if (row.MetaRef?.Current is { } meta)
+        {
+            meta.SetStyleOverride("opacity", opacity);
+        }
+        if (row.CheckBtnRef?.Current is { } cBtn)
+        {
+            cBtn.SetStyleOverride("opacity", opacity);
+            cBtn.SetStyleOverride("pointer-events", pe);
+        }
+        for (int i = 0; i < row.Sends.Count; i++)
+        {
+            if (row.Sends[i].ButtonRef.Current is { } sBtn)
+            {
+                sBtn.SetStyleOverride("opacity", opacity);
+                sBtn.SetStyleOverride("pointer-events", pe);
+            }
+        }
+    }
+
+    private void ApplyStatusToDom(bool animate)
+    {
+        var status = EffectiveStatus;
+        var data = EffectiveMeeting;
+        bool isEmpty = status == MeetingSummaryStatus.Ready && data.IsEmpty;
+
+        bool panelChanged = status != _lastShownPanelStatus || isEmpty != _lastShownEmpty;
+        _lastShownPanelStatus = status;
+        _lastShownEmpty = isEmpty;
+
+        _rootRef.Current?.SetAttributeOverride("data-status", isEmpty ? "empty" : status.ToString().ToLowerInvariant());
+
+        _loadingPanelRef.Current?.SetStyleOverride("display", status == MeetingSummaryStatus.Summarizing ? "flex" : "none");
+        _notesPanelRef.Current?.SetStyleOverride("display", status == MeetingSummaryStatus.Ready && !isEmpty ? "flex" : "none");
+        _errorPanelRef.Current?.SetStyleOverride("display", status == MeetingSummaryStatus.Error ? "flex" : "none");
+        _emptyPanelRef.Current?.SetStyleOverride("display", isEmpty ? "flex" : "none");
+
+        if (_errorMessageRef.Current is { } errEl)
+        {
+            errEl.SetAttributeOverride("data-error", ErrorText ?? _ownError ?? Labels.ErrorFallback);
+        }
+
+        if (_regenBtnRef.Current is { } regenEl)
+        {
+            regenEl.SetAttributeOverride("aria-disabled", status == MeetingSummaryStatus.Summarizing ? "true" : "false");
+            regenEl.SetStyleOverride("opacity", status == MeetingSummaryStatus.Summarizing ? "0.45" : "1");
+            regenEl.SetStyleOverride("pointer-events", status == MeetingSummaryStatus.Summarizing ? "none" : "auto");
+        }
+
+        bool copyEnabled = status == MeetingSummaryStatus.Ready && !isEmpty;
+        if (_copyBtnRef.Current is { } copyEl)
+        {
+            copyEl.SetAttributeOverride("aria-disabled", copyEnabled ? "false" : "true");
+            copyEl.SetStyleOverride("opacity", copyEnabled ? "1" : "0.4");
+            copyEl.SetStyleOverride("pointer-events", copyEnabled ? "auto" : "none");
+        }
+
+        if (panelChanged && animate && EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _panelFadeElapsed = 0.0;
+            _panelFading = true;
+            ApplyActivePanelOpacity(0f);
+            EnsureAnimLoop();
+        }
+        else
+        {
+            _panelFading = false;
+            _panelFadeElapsed = MeetingSummaryTokens.PanelFadeSeconds;
+            ApplyActivePanelOpacity(1f);
+        }
+    }
+
+    private void ApplyActivePanelOpacity(float opacity)
+    {
+        string op = opacity.ToString("0.###", CultureInfo.InvariantCulture);
+        var status = EffectiveStatus;
+        bool isEmpty = status == MeetingSummaryStatus.Ready && EffectiveMeeting.IsEmpty;
+        if (status == MeetingSummaryStatus.Summarizing) _loadingPanelRef.Current?.SetStyleOverride("opacity", op);
+        else if (status == MeetingSummaryStatus.Error) _errorPanelRef.Current?.SetStyleOverride("opacity", op);
+        else if (isEmpty) _emptyPanelRef.Current?.SetStyleOverride("opacity", op);
+        else _notesPanelRef.Current?.SetStyleOverride("opacity", op);
+    }
+
+    private void UpdateDoneCounter(bool animate)
+    {
+        int done = 0;
+        for (int i = 0; i < _actionRows.Count; i++)
+        {
+            if (_doneIds.Contains(_actionRows[i].ActionItem!.Id))
+            {
+                done++;
+            }
+        }
+        _counterEngine.SetCounts(done, _actionRows.Count, animate, EffectiveMotionLevel);
+        InvalidateSurface(_counterSurfaceRef);
+    }
+
+    private void AnnounceReady()
+    {
+        var data = EffectiveMeeting;
+        Announce(data.IsEmpty
+            ? Labels.AnnounceEmpty
+            : Labels.AnnounceReady(data.Summary.Count, data.Decisions.Count, data.ActionItems.Count));
+    }
+
+    private void Announce(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return;
+        _announcementHistory.Add(message);
+        if (_announcementHistory.Count > 64)
+        {
+            _announcementHistory.RemoveAt(0);
+        }
+        _announcerRef.Current?.SetAttributeOverride("aria-label", message);
+    }
+
+    // ---- Unified UIClock Animation Loop (0 idle timers when settled!) ----
+
+    private bool HasAnyActiveAnimation()
+    {
+        var level = EffectiveMotionLevel;
+        if (EffectiveStatus == MeetingSummaryStatus.Summarizing && level == ArcMotionLevel.Full) return true;
+        if (_panelFading && level == ArcMotionLevel.Full) return true;
+        if (_copyEngine.IsAnimating(level)) return true;
+        if (_counterEngine.IsAnimating(level)) return true;
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            if (row.LineEngine.IsAnimating(level)) return true;
+            if (row.CheckEngine is { } chk && chk.IsAnimating(level)) return true;
+            for (int s = 0; s < row.Sends.Count; s++)
+            {
+                if (row.Sends[s].Engine.IsAnimating(level)) return true;
+            }
+        }
+        return false;
+    }
+
+    private void EnsureAnimLoop()
+    {
+        if (_animLoop is not null || !IsMounted) return;
+        if (!HasAnyActiveAnimation()) return;
+        var clock = Root?.Clock;
+        if (clock is null) return;
+        _hasLastFrameTime = false;
+        _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopAnimLoop()
+    {
+        _animLoop?.Dispose();
+        _animLoop = null;
+        _hasLastFrameTime = false;
+    }
+
+    private void StepFrame()
+    {
+        _animLoop = null;
+        if (!IsMounted)
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        var clock = Root?.Clock;
+        TimeSpan now = clock?.Now ?? TimeSpan.Zero;
+        double dt = _hasLastFrameTime ? Math.Clamp((now - _lastFrameTime).TotalSeconds, 0.001, 0.05) : 0.016;
+        _lastFrameTime = now;
+        _hasLastFrameTime = true;
+
+        var level = EffectiveMotionLevel;
+
+        if (EffectiveStatus == MeetingSummaryStatus.Summarizing)
+        {
+            if (_loadingEngine.Step(dt, level))
+            {
+                InvalidateSurface(_loadingSurfaceRef);
+            }
+        }
+
+        if (_panelFading)
+        {
+            if (level != ArcMotionLevel.Full)
+            {
+                _panelFading = false;
+                _panelFadeElapsed = MeetingSummaryTokens.PanelFadeSeconds;
+                ApplyActivePanelOpacity(1f);
+            }
+            else
+            {
+                _panelFadeElapsed += dt;
+                double p = Math.Clamp(_panelFadeElapsed / MeetingSummaryTokens.PanelFadeSeconds, 0.0, 1.0);
+                ApplyActivePanelOpacity((float)MeetingSummaryEasing.Standard(p));
+                if (p >= 1.0)
+                {
+                    _panelFading = false;
+                }
+            }
+        }
+
+        if (_copyEngine.Step(dt, level))
+        {
+            InvalidateSurface(_copySurfaceRef);
+        }
+
+        if (_counterEngine.Step(dt, level))
+        {
+            InvalidateSurface(_counterSurfaceRef);
+        }
+
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            if (row.LineEngine.Step(dt, level))
+            {
+                InvalidateSurface(row.LineSurfaceRef);
+            }
+            if (row.CheckEngine is { } chk && chk.Step(dt, level))
+            {
+                InvalidateSurface(row.CheckSurfaceRef);
+            }
+            for (int s = 0; s < row.Sends.Count; s++)
+            {
+                if (row.Sends[s].Engine.Step(dt, level))
+                {
+                    InvalidateSurface(row.Sends[s].SurfaceRef);
+                }
+            }
+        }
+
+        if (HasAnyActiveAnimation() && clock is not null)
+        {
+            _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasLastFrameTime = false;
+        }
+    }
+
+    private void SnapAllAnimations()
+    {
+        _panelFading = false;
+        ApplyActivePanelOpacity(1f);
+        _counterEngine.Snap();
+        InvalidateSurface(_counterSurfaceRef);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            row.LineEngine.Snap();
+            InvalidateSurface(row.LineSurfaceRef);
+            row.CheckEngine?.Snap();
+            InvalidateSurface(row.CheckSurfaceRef);
+            for (int s = 0; s < row.Sends.Count; s++)
+            {
+                row.Sends[s].Engine.Snap();
+                InvalidateSurface(row.Sends[s].SurfaceRef);
+            }
+        }
+    }
+
+    private void CancelAllWork()
+    {
+        StopAnimLoop();
+        _passTimer?.Dispose();
+        _passTimer = null;
+        _streamTimer?.Dispose();
+        _streamTimer = null;
+        _sampleTimer?.Dispose();
+        _sampleTimer = null;
+        for (int i = 0; i < _sendTimers.Count; i++)
+        {
+            _sendTimers[i].Dispose();
+        }
+        _sendTimers.Clear();
+        _streamSession = false;
+        _summarizerRunning = false;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _lifetime = new CancellationTokenSource();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateSurface(_loadingSurfaceRef);
+        InvalidateSurface(_counterSurfaceRef);
+        InvalidateSurface(_copySurfaceRef);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            InvalidateSurface(_rows[i].LineSurfaceRef);
+            InvalidateSurface(_rows[i].CheckSurfaceRef);
+            for (int s = 0; s < _rows[i].Sends.Count; s++)
+            {
+                InvalidateSurface(_rows[i].Sends[s].SurfaceRef);
+            }
+        }
+    }
+
+    private static void InvalidateSurface(Ref<Element>? r)
+        => (r?.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private LineRowController? FindActionRow(string id)
+    {
+        for (int i = 0; i < _actionRows.Count; i++)
+        {
+            if (string.Equals(_actionRows[i].ActionItem?.Id, id, StringComparison.Ordinal))
+            {
+                return _actionRows[i];
+            }
         }
         return null;
     }
 
+    // ---- Single-Pass Build (0 per-frame DOM rebuilds) ----
+
     protected override Node Build()
     {
-        _ = _revision.Value;
-        var data = Meeting ?? s_defaultMeeting;
-        var status = Status ?? _simStatus.Value;
-        string? expandedQuoteId = _expandedQuoteId.Value;
+        _ = _structuralRevision.Value;
+        BuildCount++;
 
-        var attendeeChips = new NodeList();
-        for (int i = 0; i < data.Attendees.Count; i++)
-        {
-            var att = data.Attendees[i];
-            attendeeChips.Add(new Div
-            {
-                Class = "inline-flex items-center gap-1.5 rounded-pill border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] text-secondary",
-                Children =
-                [
-                    new Span
-                    {
-                        Class = "inline-flex size-4 items-center justify-center rounded-pill bg-accent-subtle text-[9px] font-semibold text-accent",
-                        Children = [new UIText(Initials(att.Name))],
-                    },
-                    new UIText(att.Name),
-                ],
-            });
-        }
+        var data = EffectiveMeeting;
+        var labels = Labels;
+        var status = EffectiveStatus;
+        bool isEmpty = status == MeetingSummaryStatus.Ready && data.IsEmpty;
+        var targets = EffectiveSendTargets;
 
-        var regenBtn = new UIButton
+        _rows.Clear();
+        _actionRows.Clear();
+        _loadingEngine.Label = labels.Summarizing;
+
+        // ---- Header ----
+        var platformGlyph = data.PlatformMark ?? MeetingSummaryTokens.VideoGlyph;
+        var markTile = new Div
         {
-            Disabled = status == MeetingSummaryStatus.Summarizing,
-            Class = "inline-flex h-7 items-center gap-1 rounded-pill border border-border-subtle bg-surface-muted px-2.5 text-[11px] font-medium text-secondary hover:text-foreground disabled:opacity-50 cursor-pointer",
-            OnClick = _ => TriggerRegenerate(),
+            Class = "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-subtle text-accent",
+            Children = [ArcSpecialAiParts.Glyph(platformGlyph, "size-[18px] shrink-0 pointer-events-none")],
+        };
+        markTile.Attributes["data-slot"] = "arc-meeting-summary-mark";
+
+        string metaText = MeetingSummaryFormat.HeaderMeta(data, labels);
+        var titleCol = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col gap-0.5",
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-3 shrink-0"),
-                new UIText(status == MeetingSummaryStatus.Summarizing ? "Summarizing..." : "Regenerate"),
+                new UIText(data.Title) { Class = "truncate text-[15px] font-semibold leading-[22px] text-foreground" },
+                new UIText(metaText) { Class = "truncate text-xs text-muted tabular-nums" },
             ],
         };
-        regenBtn.Attributes["data-slot"] = "arc-meeting-summary-regenerate";
+
+        var attendeeStack = BuildAttendeeStack(data.Attendees, labels);
 
         var header = new Div
         {
-            Class = "flex flex-col gap-2 border-b border-border-subtle pb-3",
+            Class = "flex flex-wrap items-center gap-3 border-b border-border-subtle px-5 py-4",
+            Children = [markTile, titleCol, attendeeStack],
+        };
+        header.Attributes["data-slot"] = "arc-meeting-summary-header";
+
+        // ---- Body: 1. Loading Panel (retained DrawingSurface shimmer + 3 skeletons) ----
+        var loadingSurface = new DrawingSurface(ctx =>
+        {
+            _loadingEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _iconCache);
+        })
+        {
+            Ref = _loadingSurfaceRef,
+            Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1f ? ctx.AvailableWidth : 480f, 100f),
+            Role = Role.Image,
+            Class = "block w-full select-none pointer-events-none",
+        };
+        loadingSurface.Attributes["aria-hidden"] = "true";
+
+        var loadingPanel = new Div
+        {
+            Ref = _loadingPanelRef,
+            Class = "flex flex-col gap-2",
+            Children = [loadingSurface],
+        };
+        loadingPanel.Attributes["data-slot"] = "arc-meeting-summary-loading";
+        loadingPanel.Attributes["style"] = status == MeetingSummaryStatus.Summarizing ? "display:flex;" : "display:none;";
+
+        // ---- Body: 2. Notes Panel (Summary, Decisions, Action Items) ----
+        var summaryNodes = new NodeList();
+        for (int i = 0; i < data.Summary.Count; i++)
+        {
+            summaryNodes.Add(BuildPointRow(data, data.Summary[i], isDecision: false, labels));
+        }
+
+        var decisionNodes = new NodeList();
+        for (int i = 0; i < data.Decisions.Count; i++)
+        {
+            decisionNodes.Add(BuildPointRow(data, data.Decisions[i], isDecision: true, labels));
+        }
+
+        var actionNodes = new NodeList();
+        int initialDone = 0;
+        for (int i = 0; i < data.ActionItems.Count; i++)
+        {
+            var item = data.ActionItems[i];
+            if (_seededIds.Add(item.Id) && item.IsDone)
+            {
+                _doneIds.Add(item.Id);
+            }
+            bool done = _doneIds.Contains(item.Id);
+            if (done) initialDone++;
+            actionNodes.Add(BuildActionRow(data, item, done, targets, labels));
+        }
+        _counterEngine.SetCounts(initialDone, data.ActionItems.Count, animate: false, EffectiveMotionLevel);
+
+        var counterSurface = new DrawingSurface(ctx =>
+        {
+            _counterEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = _counterSurfaceRef,
+            Measure = ctx => _counterEngine.Measure(ctx.TextEngine),
+            Role = Role.Image,
+            Class = "block shrink-0 select-none pointer-events-none",
+        };
+        counterSurface.Attributes["data-slot"] = "arc-meeting-summary-counter";
+
+        var summarySection = new Div
+        {
+            Ref = _summarySectionRef,
+            Class = "flex flex-col gap-1.5",
+            Children =
+            [
+                new UIText(labels.Summary) { Class = "text-xs font-medium text-muted" },
+                new Div { Class = "flex flex-col gap-1", Children = summaryNodes },
+            ],
+        };
+        if (data.Summary.Count == 0) summarySection.Attributes["style"] = "display:none;";
+
+        var decisionsSection = new Div
+        {
+            Ref = _decisionsSectionRef,
+            Class = "flex flex-col gap-1.5",
+            Children =
+            [
+                new UIText(labels.Decisions) { Class = "text-xs font-medium text-muted" },
+                new Div { Class = "flex flex-col gap-1", Children = decisionNodes },
+            ],
+        };
+        if (data.Decisions.Count == 0) decisionsSection.Attributes["style"] = "display:none;";
+
+        var actionsSection = new Div
+        {
+            Ref = _actionsSectionRef,
+            Class = "flex flex-col gap-1.5",
             Children =
             [
                 new Div
                 {
-                    Class = "flex flex-wrap items-start justify-between gap-2",
+                    Class = "flex items-center justify-between gap-2",
                     Children =
                     [
-                        new Div
-                        {
-                            Class = "flex flex-col gap-0.5",
-                            Children =
-                            [
-                                new UIText(data.Title) { Class = "text-sm font-semibold text-foreground" },
-                                new UIText(FormattableString.Invariant($"{data.DateLabel} · {data.DurationLabel}")) { Class = "text-xs text-muted tabular-nums" },
-                            ],
-                        },
-                        regenBtn,
+                        new UIText(labels.ActionItems) { Class = "text-xs font-medium text-muted" },
+                        counterSurface,
                     ],
                 },
-                new Div { Class = "flex flex-wrap items-center gap-1.5", Children = attendeeChips },
+                new Div { Class = "flex flex-col gap-1.5", Children = actionNodes },
+            ],
+        };
+        if (data.ActionItems.Count == 0) actionsSection.Attributes["style"] = "display:none;";
+
+        var notesPanel = new Div
+        {
+            Ref = _notesPanelRef,
+            Class = "flex flex-col gap-4",
+            Children = [summarySection, decisionsSection, actionsSection],
+        };
+        notesPanel.Attributes["data-slot"] = "arc-meeting-summary-notes";
+        notesPanel.Attributes["style"] = status == MeetingSummaryStatus.Ready && !isEmpty ? "display:flex;" : "display:none;";
+
+        // ---- Body: 3. Error Panel ----
+        var tryAgainBtn = new UIButton
+        {
+            Class = "ml-6 mt-1 inline-flex h-7 w-fit items-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-xs font-medium text-foreground hover:bg-surface cursor-pointer",
+            OnClick = _ => Regenerate(),
+            Children = [new UIText(labels.TryAgain)],
+        };
+        tryAgainBtn.Attributes["data-slot"] = "arc-meeting-summary-try-again";
+
+        var errorPanel = new Div
+        {
+            Ref = _errorPanelRef,
+            Class = "flex flex-col gap-1.5 py-2",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex items-center gap-2",
+                    Children =
+                    [
+                        ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-4 shrink-0 text-danger pointer-events-none"),
+                        new UIText(labels.ErrorTitle) { Class = "text-[13.5px] font-medium text-foreground" },
+                    ],
+                },
+                new Div
+                {
+                    Ref = _errorMessageRef,
+                    Class = "ml-6 text-xs leading-relaxed text-secondary",
+                    Children = [new UIText(ErrorText ?? _ownError ?? labels.ErrorFallback)],
+                },
+                tryAgainBtn,
+            ],
+        };
+        errorPanel.Attributes["data-slot"] = "arc-meeting-summary-error";
+        errorPanel.Attributes["style"] = status == MeetingSummaryStatus.Error ? "display:flex;" : "display:none;";
+
+        // ---- Body: 4. Empty Panel ----
+        var emptyPanel = new Div
+        {
+            Ref = _emptyPanelRef,
+            Class = "flex flex-col gap-1 py-2",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex items-center gap-2",
+                    Children =
+                    [
+                        ArcSpecialAiParts.Glyph(ArcIcons.FileText, "size-4 shrink-0 text-muted pointer-events-none"),
+                        new UIText(labels.EmptyTitle) { Class = "text-[13.5px] font-medium text-foreground" },
+                    ],
+                },
+                new UIText(labels.EmptyText) { Class = "ml-6 text-xs leading-relaxed text-secondary" },
+            ],
+        };
+        emptyPanel.Attributes["data-slot"] = "arc-meeting-summary-empty";
+        emptyPanel.Attributes["style"] = isEmpty ? "display:flex;" : "display:none;";
+
+        var body = new Div
+        {
+            Class = "px-5 py-4",
+            Children = [loadingPanel, notesPanel, errorPanel, emptyPanel],
+        };
+
+        // ---- Footer ----
+        int words = TranscriptWords > 0 ? TranscriptWords : data.TranscriptWords;
+        string creditText = MeetingSummaryFormat.FooterCredit(EffectiveModelName, words, labels);
+        var creditRow = new Div
+        {
+            Class = "flex min-w-0 flex-1 items-center gap-1.5",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent pointer-events-none"),
+                new UIText(creditText) { Class = "truncate text-xs text-muted tabular-nums" },
             ],
         };
 
-        Node body;
-        if (status == MeetingSummaryStatus.Summarizing)
+        var copySurface = new DrawingSurface(ctx =>
         {
-            body = new Div
-            {
-                Class = "flex items-center gap-2 py-8 justify-center text-xs text-accent arc-ai-pulse",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-4 shrink-0"),
-                    new UIText("Synthesizing transcript, decisions, and action items..."),
-                ],
-            };
-        }
-        else if (status == MeetingSummaryStatus.Error)
+            _copyEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _iconCache);
+        })
         {
-            body = new Div
-            {
-                Class = "flex items-center gap-2 rounded-control bg-danger-subtle px-3 py-2.5 text-xs text-danger",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-4 shrink-0"),
-                    new UIText(ErrorText ?? "Could not summarize transcript."),
-                ],
-            };
-        }
-        else
+            Ref = _copySurfaceRef,
+            Measure = _ => new Size(16f, 16f),
+            Role = Role.Image,
+            Class = "block size-4 shrink-0 pointer-events-none select-none",
+        };
+        copySurface.Attributes["aria-hidden"] = "true";
+
+        var copyBtn = new UIButton
         {
-            // Summary bullets
-            var summaryNodes = new NodeList();
-            foreach (var pt in data.Summary)
-            {
-                summaryNodes.Add(BuildPointRow(data, pt, expandedQuoteId));
-            }
+            Ref = _copyBtnRef,
+            Class = "inline-flex size-8 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => CopyNotes(),
+            Children = [copySurface],
+        };
+        copyBtn.Attributes["data-slot"] = "arc-meeting-summary-copy";
+        copyBtn.Attributes["aria-label"] = labels.Copy;
+        copyBtn.Attributes["title"] = labels.Copy;
 
-            // Decisions
-            var decisionNodes = new NodeList();
-            foreach (var pt in data.Decisions)
-            {
-                decisionNodes.Add(BuildPointRow(data, pt, expandedQuoteId));
-            }
-
-            // Action items
-            var actionNodes = new NodeList();
-            int doneCount = 0;
-            foreach (var item in data.ActionItems)
-            {
-                bool isDone = _doneOverrides.TryGetValue(item.Id, out var ov) ? ov : item.IsDone;
-                if (isDone) doneCount++;
-                var owner = FindAttendee(data, item.OwnerId);
-                bool hasSent = _sentRefs.TryGetValue(item.Id, out var sentRef);
-
-                var checkBtn = new UIButton
-                {
-                    Class = ArcSpecialAiParts.Cn(
-                        "mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer",
-                        isDone ? "border-success bg-success text-accent-foreground" : "border-border-strong bg-background"),
-                    OnClick = _ =>
-                    {
-                        bool next = !isDone;
-                        _doneOverrides[item.Id] = next;
-                        _revision.Value = _revision.Peek() + 1;
-                        OnActionItemChanged?.Invoke(item, next);
-                    },
-                    Children = isDone ? [ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3 shrink-0")] : [],
-                };
-                checkBtn.Attributes["data-slot"] = "arc-meeting-summary-action-toggle";
-
-                var sendBtn = new UIButton
-                {
-                    Disabled = hasSent,
-                    Class = ArcSpecialAiParts.Cn(
-                        "inline-flex h-6 items-center gap-1 rounded-pill px-2 text-[11px] font-medium cursor-pointer",
-                        hasSent
-                            ? "bg-success-subtle text-success"
-                            : "border border-border-subtle bg-surface-muted text-secondary hover:text-foreground"),
-                    OnClick = _ =>
-                    {
-                        _issueCounter++;
-                        string key = FormattableString.Invariant($"ARC-{_issueCounter}");
-                        _sentRefs[item.Id] = key;
-                        _revision.Value = _revision.Peek() + 1;
-                        OnSendActionItem?.Invoke(item, key);
-                    },
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(hasSent ? ArcIcons.Check : ArcIcons.Plus, "size-3 shrink-0"),
-                        new UIText(hasSent ? sentRef! : SendTargetName),
-                    ],
-                };
-                sendBtn.Attributes["data-slot"] = "arc-meeting-summary-send";
-
-                var metaChildren = new NodeList();
-                if (owner is not null)
-                {
-                    metaChildren.Add(new UIText(owner.Name) { Class = "text-[11px] text-muted" });
-                }
-                if (!string.IsNullOrEmpty(item.Due))
-                {
-                    metaChildren.Add(new Span
-                    {
-                        Class = "rounded-pill bg-surface-muted px-1.5 py-0.5 text-[10px] text-muted",
-                        Children = [new UIText("Due " + item.Due)],
-                    });
-                }
-                if (item.Quote is not null)
-                {
-                    metaChildren.Add(BuildQuoteButton(item.Id, item.Quote.Timestamp, expandedQuoteId));
-                }
-
-                var rowChildren = new NodeList
-                {
-                    new Div
-                    {
-                        Class = "flex items-start justify-between gap-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex items-start gap-2 min-w-0",
-                                Children =
-                                [
-                                    checkBtn,
-                                    new Div
-                                    {
-                                        Class = "flex flex-col gap-1",
-                                        Children =
-                                        [
-                                            new UIText(item.Text)
-                                            {
-                                                Class = isDone ? "text-xs text-muted line-through" : "text-xs font-medium text-foreground",
-                                            },
-                                            new Div { Class = "flex flex-wrap items-center gap-1.5", Children = metaChildren },
-                                        ],
-                                    },
-                                ],
-                            },
-                            sendBtn,
-                        ],
-                    },
-                };
-
-                if (item.Quote is not null && string.Equals(expandedQuoteId, item.Id, StringComparison.Ordinal))
-                {
-                    rowChildren.Add(BuildQuoteCard(data, item.Quote));
-                }
-
-                actionNodes.Add(new Div { Class = "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-background/60 p-2.5", Children = rowChildren });
-            }
-
-            body = new Div
-            {
-                Class = "flex flex-col gap-3.5",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-col gap-1.5",
-                        Children =
-                        [
-                            new UIText("Summary") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
-                            new Div { Class = "flex flex-col gap-2", Children = summaryNodes },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col gap-1.5",
-                        Children =
-                        [
-                            new UIText("Decisions") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
-                            new Div { Class = "flex flex-col gap-2", Children = decisionNodes },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col gap-1.5",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex items-center justify-between",
-                                Children =
-                                [
-                                    new UIText("Action items") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
-                                    new UIText(FormattableString.Invariant($"{doneCount}/{data.ActionItems.Count} done")) { Class = "text-[11px] text-muted tabular-nums" },
-                                ],
-                            },
-                            new Div { Class = "flex flex-col gap-2", Children = actionNodes },
-                        ],
-                    },
-                ],
-            };
-        }
+        var regenBtn = new UIButton
+        {
+            Ref = _regenBtnRef,
+            Class = "inline-flex size-8 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => Regenerate(),
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-[15px] shrink-0 pointer-events-none")],
+        };
+        regenBtn.Attributes["data-slot"] = "arc-meeting-summary-regenerate";
+        regenBtn.Attributes["aria-label"] = labels.Regenerate;
+        regenBtn.Attributes["title"] = labels.Regenerate;
 
         var footer = new Div
         {
-            Class = "flex items-center justify-between border-t border-border-subtle pt-2.5 text-[11px] text-muted",
+            Class = "flex items-center justify-between gap-2 border-t border-border-subtle px-5 py-2",
+            Children =
+            [
+                creditRow,
+                new Div
+                {
+                    Class = "flex items-center gap-0.5 shrink-0",
+                    Children = [copyBtn, regenBtn],
+                },
+            ],
+        };
+        footer.Attributes["data-slot"] = "arc-meeting-summary-footer";
+
+        // Polite live-region announcer
+        var announcer = new Span
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+        };
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            OnKeyDown = e =>
+            {
+                if (string.Equals(e.Key, "Escape", StringComparison.Ordinal) && _expandedQuoteId is not null)
+                {
+                    CloseQuote();
+                }
+            },
+            Children = [header, body, footer, announcer],
+        };
+        root.Attributes["role"] = "region";
+        root.Attributes["aria-label"] = data.Title;
+        root.Attributes["data-status"] = isEmpty ? "empty" : status.ToString().ToLowerInvariant();
+
+        return ArcSpecialAiParts.Style(
+            root,
+            "arc-meeting-summary",
+            "flex w-full max-w-[640px] min-w-[320px] flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-resting",
+            Class,
+            Rest);
+    }
+
+    private static Div BuildAttendeeStack(IReadOnlyList<MeetingAttendee> attendees, MeetingSummaryLabels labels)
+    {
+        var chips = new NodeList();
+        int maxVisible = 4;
+        int count = Math.Min(attendees.Count, maxVisible);
+        for (int i = 0; i < count; i++)
+        {
+            var att = attendees[i];
+            var badge = new Span
+            {
+                Class = "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-accent-subtle text-[10px] font-semibold text-accent",
+                Children = [new UIText(MeetingSummaryFormat.Initials(att.Name))],
+            };
+            badge.Attributes["title"] = att.Role is not null ? FormattableString.Invariant($"{att.Name} · {att.Role}") : att.Name;
+            if (i > 0) badge.Attributes["style"] = "margin-left:-6px;";
+            chips.Add(badge);
+        }
+        if (attendees.Count > maxVisible)
+        {
+            var overflow = new Span
+            {
+                Class = "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-surface-muted text-[10px] font-medium text-muted tabular-nums",
+                Children = [new UIText(FormattableString.Invariant($"+{attendees.Count - maxVisible}"))],
+            };
+            overflow.Attributes["style"] = "margin-left:-6px;";
+            chips.Add(overflow);
+        }
+
+        var stack = new Div
+        {
+            Class = "flex shrink-0 items-center",
+            Children = chips,
+        };
+        stack.Attributes["data-slot"] = "arc-meeting-summary-attendees";
+        stack.Attributes["aria-label"] = labels.Attendees;
+        if (attendees.Count == 0) stack.Attributes["style"] = "display:none;";
+        return stack;
+    }
+
+    private Div BuildPointRow(MeetingSummaryData data, MeetingSummaryPoint pt, bool isDecision, MeetingSummaryLabels labels)
+    {
+        var lineEngine = new MeetingSummaryLineEngine(isActionItem: false);
+        lineEngine.SetText(pt.Text);
+
+        var rowRef = new Ref<Element>();
+        var lineSurfaceRef = new Ref<Element>();
+        var ctrl = new LineRowController
+        {
+            Id = pt.Id,
+            Text = pt.Text,
+            Quote = pt.Quote,
+            Point = pt,
+            LineEngine = lineEngine,
+            RowRef = rowRef,
+            LineSurfaceRef = lineSurfaceRef,
+            IsActionItem = false,
+        };
+        _rows.Add(ctrl);
+
+        var lineSurface = new DrawingSurface(ctx =>
+        {
+            lineEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = lineSurfaceRef,
+            Measure = ctx => lineEngine.Measure(ctx.TextEngine, ctx.AvailableWidth),
+            Role = Role.Image,
+            Class = "block min-w-0 flex-1 select-none pointer-events-none",
+        };
+        lineSurface.Attributes["aria-label"] = pt.Text;
+
+        var topChildren = new NodeList
+        {
+            new Span
+            {
+                Class = isDecision
+                    ? "mt-2 size-[5px] shrink-0 rounded-pill bg-accent"
+                    : "mt-2 size-[5px] shrink-0 rounded-pill bg-text-muted",
+            },
+            lineSurface,
+        };
+
+        if (pt.Quote is { } quote)
+        {
+            var qBtnRef = new Ref<Element>();
+            ctrl.QuoteBtnRef = qBtnRef;
+            topChildren.Add(BuildQuoteButton(pt.Id, quote, qBtnRef, labels));
+        }
+
+        var rowChildren = new NodeList
+        {
+            new Div { Class = "flex items-start gap-2.5", Children = topChildren },
+        };
+
+        if (pt.Quote is { } q)
+        {
+            var qCardRef = new Ref<Element>();
+            ctrl.QuoteCardRef = qCardRef;
+            rowChildren.Add(BuildQuoteCard(data, q, qCardRef, labels));
+        }
+
+        return new Div
+        {
+            Ref = rowRef,
+            Class = "flex flex-col gap-1.5 rounded-control px-2 py-1 -mx-2",
+            Children = rowChildren,
+        };
+    }
+
+    private Div BuildActionRow(
+        MeetingSummaryData data,
+        MeetingActionItem item,
+        bool isDone,
+        IReadOnlyList<MeetingSummarySendTarget> targets,
+        MeetingSummaryLabels labels)
+    {
+        var level = EffectiveMotionLevel;
+        var lineEngine = new MeetingSummaryLineEngine(isActionItem: true);
+        lineEngine.SetText(item.Text);
+        lineEngine.SetDone(isDone, animate: false, level);
+
+        var checkEngine = new MeetingSummaryCheckEngine();
+        checkEngine.SetChecked(isDone, animate: false, level);
+
+        var rowRef = new Ref<Element>();
+        var lineSurfaceRef = new Ref<Element>();
+        var checkBtnRef = new Ref<Element>();
+        var checkSurfaceRef = new Ref<Element>();
+        var metaRef = new Ref<Element>();
+
+        var ctrl = new LineRowController
+        {
+            Id = item.Id,
+            Text = item.Text,
+            Quote = item.Quote,
+            ActionItem = item,
+            LineEngine = lineEngine,
+            RowRef = rowRef,
+            LineSurfaceRef = lineSurfaceRef,
+            IsActionItem = true,
+            CheckEngine = checkEngine,
+            CheckBtnRef = checkBtnRef,
+            CheckSurfaceRef = checkSurfaceRef,
+            MetaRef = metaRef,
+        };
+        _rows.Add(ctrl);
+        _actionRows.Add(ctrl);
+
+        var checkSurface = new DrawingSurface(ctx =>
+        {
+            checkEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = checkSurfaceRef,
+            Measure = _ => new Size(MeetingSummaryTokens.CheckSize, MeetingSummaryTokens.CheckSize),
+            Role = Role.Image,
+            Class = "block size-4 shrink-0 pointer-events-none select-none",
+        };
+        checkSurface.Attributes["aria-hidden"] = "true";
+
+        var checkBtn = new UIButton
+        {
+            Ref = checkBtnRef,
+            Class = "mt-[-3px] -ml-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-control cursor-pointer",
+            OnClick = _ =>
+            {
+                _interacted = true;
+                ToggleActionRow(ctrl, raiseEvent: true);
+            },
+            Children = [checkSurface],
+        };
+        checkBtn.Attributes["data-slot"] = "arc-meeting-summary-action-toggle";
+        checkBtn.Attributes["role"] = "checkbox";
+        checkBtn.Attributes["aria-checked"] = isDone ? "true" : "false";
+        checkBtn.Attributes["aria-label"] = labels.Check(item.Text);
+
+        var lineSurface = new DrawingSurface(ctx =>
+        {
+            lineEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = lineSurfaceRef,
+            Measure = ctx => lineEngine.Measure(ctx.TextEngine, ctx.AvailableWidth),
+            Role = Role.Image,
+            Class = "block w-full select-none pointer-events-none",
+        };
+        lineSurface.Attributes["aria-label"] = item.Text;
+
+        // Meta row: owner avatar + name, due badge, timestamp
+        var metaChildren = new NodeList();
+        var owner = data.Attendee(item.OwnerId);
+        if (owner is not null)
+        {
+            metaChildren.Add(new Div
+            {
+                Class = "inline-flex items-center gap-1.5",
+                Children =
+                [
+                    new Span
+                    {
+                        Class = "inline-flex size-[18px] items-center justify-center rounded-pill bg-accent-subtle text-[8px] font-semibold text-accent",
+                        Children = [new UIText(MeetingSummaryFormat.Initials(owner.Name))],
+                    },
+                    new UIText(owner.Name) { Class = "text-xs text-muted" },
+                ],
+            });
+        }
+        string? dueText = MeetingSummaryFormat.DueLabel(item, labels);
+        if (!string.IsNullOrEmpty(dueText))
+        {
+            if (owner is not null)
+            {
+                metaChildren.Add(new UIText("·") { Class = "text-xs text-muted" });
+            }
+            metaChildren.Add(new UIText(dueText) { Class = "text-xs text-muted tabular-nums" });
+        }
+
+        var sendNodes = new NodeList();
+        if (item.Quote is { } quote)
+        {
+            var qBtnRef = new Ref<Element>();
+            ctrl.QuoteBtnRef = qBtnRef;
+            sendNodes.Add(BuildQuoteButton(item.Id, quote, qBtnRef, labels));
+        }
+
+        for (int t = 0; t < targets.Count; t++)
+        {
+            var target = targets[t];
+            var sendEngine = new MeetingSummarySendEngine(target);
+            if (_sendStates.TryGetValue((item.Id, target.Id), out var existing))
+            {
+                sendEngine.SetState(existing.State, existing.Result, labels, level);
+            }
+            var sendBtnRef = new Ref<Element>();
+            var sendSurfRef = new Ref<Element>();
+            var sendCtrl = new SendButtonController
+            {
+                Item = item,
+                Engine = sendEngine,
+                ButtonRef = sendBtnRef,
+                SurfaceRef = sendSurfRef,
+            };
+            ctrl.Sends.Add(sendCtrl);
+
+            var sendSurface = new DrawingSurface(ctx =>
+            {
+                sendEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _iconCache);
+            })
+            {
+                Ref = sendSurfRef,
+                Measure = ctx => sendEngine.Measure(ctx.TextEngine),
+                Role = Role.Image,
+                Class = "block shrink-0 pointer-events-none select-none",
+            };
+            sendSurface.Attributes["aria-hidden"] = "true";
+
+            var sendBtn = new UIButton
+            {
+                Ref = sendBtnRef,
+                Class = "inline-flex h-[26px] shrink-0 items-center justify-center rounded-pill border border-border-subtle bg-surface-muted cursor-pointer",
+                OnClick = _ =>
+                {
+                    _interacted = true;
+                    TriggerSend(sendCtrl);
+                },
+                Children = [sendSurface],
+            };
+            sendBtn.Attributes["data-slot"] = "arc-meeting-summary-send";
+            sendBtn.Attributes["data-target"] = target.Id;
+            sendBtn.Attributes["data-state"] = sendEngine.State.ToString().ToLowerInvariant();
+            sendBtn.Attributes["aria-label"] = labels.SendTo(item.Text, target.Name);
+            sendBtn.Attributes["title"] = labels.SendToShort(target.Name);
+            sendNodes.Add(sendBtn);
+        }
+
+        var contentCol = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col gap-1",
+            Children =
+            [
+                lineSurface,
+                new Div { Ref = metaRef, Class = "flex flex-wrap items-center gap-1.5", Children = metaChildren },
+            ],
+        };
+
+        var rowChildren = new NodeList
+        {
+            new Div
+            {
+                Class = "flex items-start justify-between gap-2",
+                Children =
+                [
+                    new Div { Class = "flex min-w-0 flex-1 items-start gap-1.5", Children = [checkBtn, contentCol] },
+                    new Div { Class = "flex shrink-0 items-center gap-1", Children = sendNodes },
+                ],
+            },
+        };
+
+        if (item.Quote is { } itemQuote)
+        {
+            var qCardRef = new Ref<Element>();
+            ctrl.QuoteCardRef = qCardRef;
+            rowChildren.Add(BuildQuoteCard(data, itemQuote, qCardRef, labels));
+        }
+
+        return new Div
+        {
+            Ref = rowRef,
+            Class = "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-background/60 px-3 py-2.5",
+            Children = rowChildren,
+        };
+    }
+
+    private UIButton BuildQuoteButton(string pointId, MeetingSummaryQuote quote, Ref<Element> btnRef, MeetingSummaryLabels labels)
+    {
+        string ts = quote.EffectiveTimestamp;
+        var btn = new UIButton
+        {
+            Ref = btnRef,
+            Class = "inline-flex h-[22px] shrink-0 items-center rounded-pill bg-surface-muted px-2 font-mono text-[11px] text-muted tabular-nums hover:text-foreground cursor-pointer",
+            OnClick = _ => ToggleQuote(pointId),
+            Children = [new UIText(ts)],
+        };
+        btn.Attributes["data-slot"] = "arc-meeting-summary-quote";
+        btn.Attributes["aria-expanded"] = "false";
+        btn.Attributes["aria-label"] = labels.ShowQuote(ts);
+        return btn;
+    }
+
+    private static Div BuildQuoteCard(MeetingSummaryData data, MeetingSummaryQuote quote, Ref<Element> cardRef, MeetingSummaryLabels labels)
+    {
+        var speaker = data.Attendee(quote.SpeakerId);
+        string speakerName = speaker?.Name ?? labels.UnknownSpeaker;
+        string ts = quote.EffectiveTimestamp;
+        string byline = speaker?.Role is not null
+            ? FormattableString.Invariant($"{speakerName} · {speaker.Role} · {ts}")
+            : FormattableString.Invariant($"{speakerName} · {ts}");
+
+        var card = new Div
+        {
+            Ref = cardRef,
+            Class = "ml-4 flex flex-col gap-1 rounded-control border border-border-subtle border-l-2 border-l-accent bg-surface-muted/70 px-3 py-2",
             Children =
             [
                 new Div
@@ -421,76 +1958,19 @@ public sealed partial class MeetingSummary : Component
                     Class = "flex items-center gap-1.5",
                     Children =
                     [
-                        ArcSpecialAiParts.Glyph(ArcIcons.FileText, "size-3.5 shrink-0"),
-                        new UIText("Click any timestamp to inspect transcript quote"),
+                        new Span
+                        {
+                            Class = "inline-flex size-5 items-center justify-center rounded-pill bg-accent-subtle text-[9px] font-semibold text-accent",
+                            Children = [new UIText(MeetingSummaryFormat.Initials(speakerName))],
+                        },
+                        new UIText(byline) { Class = "text-[11px] font-medium text-muted tabular-nums" },
                     ],
                 },
-                new UIText(ModelName),
+                new UIText("“" + quote.Text + "”") { Class = "text-[13px] leading-[20px] italic text-secondary" },
             ],
         };
-
-        var root = new Div { Children = [header, body, footer] };
-        return ArcSpecialAiParts.Style(
-            root,
-            "arc-meeting-summary",
-            "flex w-full max-w-2xl flex-col gap-3.5 rounded-surface border border-border bg-surface p-4 shadow-resting",
-            Class,
-            Rest);
-    }
-
-    private Div BuildPointRow(MeetingSummaryData data, MeetingSummaryPoint pt, string? expandedQuoteId)
-    {
-        var lineChildren = new NodeList
-        {
-            new Span { Class = "mt-1.5 size-1.5 shrink-0 rounded-pill bg-accent" },
-            new UIText(pt.Text) { Class = "flex-1 text-xs leading-relaxed text-foreground" },
-        };
-        if (pt.Quote is not null)
-        {
-            lineChildren.Add(BuildQuoteButton(pt.Id, pt.Quote.Timestamp, expandedQuoteId));
-        }
-
-        var children = new NodeList
-        {
-            new Div { Class = "flex items-start gap-2", Children = lineChildren },
-        };
-        if (pt.Quote is not null && string.Equals(expandedQuoteId, pt.Id, StringComparison.Ordinal))
-        {
-            children.Add(BuildQuoteCard(data, pt.Quote));
-        }
-
-        return new Div { Class = "flex flex-col gap-1.5", Children = children };
-    }
-
-    private UIButton BuildQuoteButton(string id, string timestamp, string? expandedQuoteId)
-    {
-        bool open = string.Equals(expandedQuoteId, id, StringComparison.Ordinal);
-        var btn = new UIButton
-        {
-            Class = ArcSpecialAiParts.Cn(
-                "shrink-0 rounded-pill px-2 py-0.5 font-mono text-[10px] tabular-nums cursor-pointer",
-                open ? "bg-accent text-accent-foreground" : "bg-surface-muted text-muted hover:text-foreground"),
-            OnClick = _ => _expandedQuoteId.Value = open ? null : id,
-            Children = [new UIText(timestamp)],
-        };
-        btn.Attributes["data-slot"] = "arc-meeting-summary-quote";
-        return btn;
-    }
-
-    private static Div BuildQuoteCard(MeetingSummaryData data, MeetingSummaryQuote quote)
-    {
-        var speaker = FindAttendee(data, quote.SpeakerId);
-        string byline = speaker is not null
-            ? (speaker.Role is not null ? FormattableString.Invariant($"{speaker.Name} · {speaker.Role} · {quote.Timestamp}") : FormattableString.Invariant($"{speaker.Name} · {quote.Timestamp}"))
-            : quote.Timestamp;
-        return new Div
-        {
-            Class = "ml-3.5 rounded-control border-l-2 border-accent bg-surface-muted/70 px-3 py-2 flex flex-col gap-0.5",
-            Children =
-            [
-                new UIText(byline) { Class = "text-[10px] font-medium text-muted" },
-                new UIText("\"" + quote.Text + "\"") { Class = "text-xs italic text-secondary" },
-            ],
-        };
+        card.Attributes["data-slot"] = "arc-meeting-summary-quote-card";
+        card.Attributes["style"] = "display:none;";
+        return card;
     }
 }

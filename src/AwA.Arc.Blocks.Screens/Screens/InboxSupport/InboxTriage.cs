@@ -108,7 +108,7 @@ public sealed partial class InboxTriage : Component
         {
             body = new Div
             {
-                Class = "grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-5 items-start",
+                Class = "grid grid-cols-1 2xl:grid-cols-[310px_minmax(0,1fr)] gap-5 items-start",
                 Children = [BuildQueueList(queue, active.Id), BuildActiveCard(active)],
             };
         }

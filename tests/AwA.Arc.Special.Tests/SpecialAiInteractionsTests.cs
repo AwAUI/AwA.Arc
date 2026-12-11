@@ -247,7 +247,7 @@ public sealed class SpecialAiInteractionsTests
         }
 
         // ReplyDraft, StarterPrompts, TldrToggle, ToneTuner, ToolCall
-        using (var host = new SpecialTestHost(width: 960f, height: 2200f))
+        using (var host = new SpecialTestHost(width: 960f, height: 3600f))
         {
             string? inserted = null;
             StarterPrompt? chosen = null;
@@ -282,7 +282,7 @@ public sealed class SpecialAiInteractionsTests
         }
 
         // TeamSwitcher, UpgradePrompt, TrialBanner, ReferralCard, SmartFormFill, SpeechPlayer, TrainingRun
-        using (var host = new SpecialTestHost(width: 960f, height: 2200f))
+        using (var host = new SpecialTestHost(width: 960f, height: 3600f))
         {
             TeamSwitcherWorkspace? switched = null;
             UpgradePromptInterval? interval = null;

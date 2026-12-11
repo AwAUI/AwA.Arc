@@ -81,8 +81,11 @@ public sealed partial class BudgetVariance : Component
             Color trackColor = tokens.SurfaceMuted;
             Color targetColor = tokens.Foreground;
 
-            var bullet = new PaintSurface((dc, bounds) =>
+            var bullet = new DrawingSurface(ctx =>
             {
+                var dc = ctx.DrawingContext;
+                var bounds = ctx.ContentBox;
+                if (bounds.Width <= 4f || bounds.Height <= 4f) return;
                 float h = bounds.Height;
                 float barY = bounds.Top + (h - 12f) * 0.5f;
                 dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, barY, bounds.Width, 12f), 6f), trackColor);
@@ -90,15 +93,15 @@ public sealed partial class BudgetVariance : Component
                 float actualW = MathF.Max(2f, (float)(dept.Actual / maxScale) * bounds.Width);
                 dc.FillRoundRect(new RoundRect(new Rect(bounds.Left, barY + 2f, actualW, 8f), 4f), barColor);
 
-                // Budget target tick marker
                 float targetX = bounds.Left + (float)(dept.Budget / maxScale) * bounds.Width;
                 dc.DrawLine(new Point(targetX, bounds.Top + 2f), new Point(targetX, bounds.Bottom - 2f), targetColor, new Stroke(2.2f, StrokeCap.Round));
             })
             {
                 Width = 260f,
                 Height = 28f,
+                ClipToBounds = true,
                 Style = "width: 100%; height: 28px;",
-                Class = "block",
+                Class = "block select-none",
             };
 
             string deptIdCap = dept.Id;

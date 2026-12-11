@@ -4,6 +4,7 @@ using System.Globalization;
 using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
+using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
@@ -34,16 +35,29 @@ public sealed record TreeTableRow(
     bool Disabled = false);
 
 /// <summary>
-/// Hierarchical data table combining multi-column sorting, expandable tree rows, row selection,
-/// and keyboard navigation.
+/// High-performance 1:1 Arc hierarchical tree-grid combining sticky sortable column headers,
+/// crisp per-level vertical indent guide hairlines with active-branch highlighting, rotating chevrons,
+/// Expand All / Collapse All, cascading tri-state checkboxes, ancestor-preserving search filtering,
+/// full treegrid keyboard navigation, Light/Dark OKLCH palette, and viewport row virtualization.
 /// </summary>
 public sealed partial class TreeTable : Component
 {
+    private readonly TreeTableProjectionEngine _projection = new();
     private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
+    private readonly State<int> _expandedVersion = new(0);
     private readonly State<HashSet<string>> _uncontrolledSelection = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<string?> _uncontrolledSortKey = new((string?)null);
     private readonly State<TreeTableSortDirection> _uncontrolledSortDir = new(TreeTableSortDirection.None);
+    private readonly State<string> _uncontrolledFilter = new("");
     private readonly State<string?> _focusedId = new((string?)null);
+    private readonly State<string?> _hoveredId = new((string?)null);
+    private readonly State<double> _scrollTop = new(0.0);
+
+    private bool _readyNotified;
+    private TreeTableViewportWindow _lastWindow;
+    private TreeTablePalette? _lastPalette;
+    private HashSet<string> _lastSelectedSet = new(StringComparer.Ordinal);
+    private string? _lastActiveBranchId;
 
     /// <summary>Column schema rendered in the header and each row.</summary>
     public IReadOnlyList<TreeTableColumn> Columns { get; set; } = Array.Empty<TreeTableColumn>();
@@ -63,6 +77,9 @@ public sealed partial class TreeTable : Component
     /// <summary>Enables row selection checkboxes.</summary>
     public bool Selectable { get; set; }
 
+    /// <summary>When true (default), checking a parent cascades to descendants and computes indeterminate ancestor states.</summary>
+    public bool CascadeSelection { get; set; } = true;
+
     /// <summary>Controlled selected row IDs.</summary>
     public IReadOnlyCollection<string>? SelectedIds { get; set; }
 
@@ -81,289 +98,425 @@ public sealed partial class TreeTable : Component
     /// <summary>Invoked when a row is clicked or activated via Enter.</summary>
     public Action<TreeTableRow>? OnRowActivated { get; set; }
 
-    /// <summary>Alternates subtle row background shading.</summary>
+    /// <summary>Alternates subtle OKLCH-mixed row background shading.</summary>
     public bool Striped { get; set; }
+
+    /// <summary>Draws 1px vertical tree indent guide hairlines with active-branch highlighting. Defaults to true.</summary>
+    public bool ShowGuides { get; set; } = true;
+
+    /// <summary>Shows a built-in ancestor-preserving search input bar above the sticky header.</summary>
+    public bool ShowSearch { get; set; }
+
+    /// <summary>Placeholder text for the built-in search input.</summary>
+    public string SearchPlaceholder { get; set; } = "Filter rows...";
+
+    /// <summary>Controlled filter query string (preserves ancestor paths for matching descendants).</summary>
+    public string? FilterQuery { get; set; }
+
+    /// <summary>Invoked when the search query changes.</summary>
+    public Action<string>? FilterQueryChanged { get; set; }
+
+    /// <summary>Row density override. When null, follows the active <see cref="ArcThemeManager"/> density.</summary>
+    public TreeTableDensity? Density { get; set; }
+
+    /// <summary>Optional motion level override for testing or local control.</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Enables viewport row virtualization for large trees. Defaults to true.</summary>
+    public bool Virtualized { get; set; } = true;
+
+    /// <summary>Explicit scroll viewport height in pixels. When null, large trees (&gt; <see cref="VirtualizationThreshold"/> rows) auto-window at 440px.</summary>
+    public double? ViewportHeight { get; set; }
+
+    /// <summary>Row count above which virtualization automatically activates when <see cref="ViewportHeight"/> is null.</summary>
+    public int VirtualizationThreshold { get; set; } = TreeTableTokens.DefaultVirtualizationThreshold;
+
+    /// <summary>Extra rows realized above and below the visible viewport band.</summary>
+    public int Overscan { get; set; } = TreeTableTokens.DefaultOverscan;
 
     /// <summary>Optional table caption/aria-label.</summary>
     public string? Caption { get; set; }
 
-    /// <summary>Message shown when <see cref="Rows"/> is empty.</summary>
+    /// <summary>Message shown when <see cref="Rows"/> is empty or no rows match the active filter.</summary>
     public string EmptyMessage { get; set; } = "No rows to display.";
+
+    /// <summary>Invoked once when the component is mounted for programmatic control or test inspection.</summary>
+    public Action<TreeTable>? OnReady { get; set; }
 
     /// <summary>Additional Tailwind classes merged onto the outer container.</summary>
     public string? Class { get; set; }
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- Inspection / Perf metrics ----
+
+    /// <summary>Number of DOM rows materialized in the most recent build (bounded by viewport window when virtualized).</summary>
+    public int RealizedRowCount => _lastWindow.RealizedCount;
+
+    /// <summary>Total flattened visible rows in the current tree state.</summary>
+    public int TotalVisibleRowCount => _projection.Lines.Count;
+
+    /// <summary>First realized row index in the current viewport window.</summary>
+    public int RealizedFirstIndex => _lastWindow.FirstIndex;
+
+    /// <summary>Last realized row index in the current viewport window.</summary>
+    public int RealizedLastIndex => _lastWindow.LastIndex;
+
+    /// <summary>Whether viewport virtualization is active for the current render.</summary>
+    public bool IsVirtualized => _lastWindow.IsVirtualized;
+
+    /// <summary>Number of <see cref="Build"/> executions for performance verification.</summary>
+    public int BuildCount { get; private set; }
+
+    /// <summary>Number of tree flattening/sorting projections performed (cached across scroll/hover/focus).</summary>
+    public int ProjectionCount => _projection.ProjectionCount;
+
+    /// <summary>Current active branch ID whose vertical indent guides are highlighted.</summary>
+    public string? ActiveBranchId => _lastActiveBranchId;
+
+    /// <summary>Current focused row ID.</summary>
+    public string? FocusedRowId => _focusedId.Peek();
+
+    /// <summary>Current tri-state check status of <paramref name="rowId"/>.</summary>
+    public TreeTableCheckState GetCheckState(string rowId)
+        => _projection.GetRowCheckState(rowId, _lastSelectedSet);
+
+    // ---- Programmatic API ----
+
+    /// <summary>Expands all expandable rows in the tree.</summary>
+    public void ExpandAll()
+    {
+        var expandable = _projection.ExpandableIds;
+        if (expandable.Count == 0) return;
+
+        if (ExpandedIds is not null)
+        {
+            ExpandedIdsChanged?.Invoke(new List<string>(expandable));
+            return;
+        }
+
+        var nextMap = new Dictionary<string, bool>(expandable.Count, StringComparer.Ordinal);
+        for (int i = 0; i < expandable.Count; i++)
+        {
+            nextMap[expandable[i]] = true;
+        }
+        _expandedOverrides.Value = nextMap;
+        _expandedVersion.Value = _expandedVersion.Peek() + 1;
+        ExpandedIdsChanged?.Invoke(new List<string>(expandable));
+    }
+
+    /// <summary>Collapses all rows in the tree.</summary>
+    public void CollapseAll()
+    {
+        if (ExpandedIds is not null)
+        {
+            ExpandedIdsChanged?.Invoke(Array.Empty<string>());
+            return;
+        }
+
+        var expandable = _projection.ExpandableIds;
+        var nextMap = new Dictionary<string, bool>(expandable.Count, StringComparer.Ordinal);
+        for (int i = 0; i < expandable.Count; i++)
+        {
+            nextMap[expandable[i]] = false;
+        }
+        _expandedOverrides.Value = nextMap;
+        _expandedVersion.Value = _expandedVersion.Peek() + 1;
+        _scrollTop.Value = 0.0;
+        ExpandedIdsChanged?.Invoke(Array.Empty<string>());
+    }
+
+    /// <summary>Toggles between Expand All and Collapse All.</summary>
+    public void ToggleExpandAll()
+    {
+        if (_projection.EveryExpandableOpen) CollapseAll();
+        else ExpandAll();
+    }
+
+    /// <summary>Expands a specific row by ID.</summary>
+    public void ExpandRow(string id) => SetExpanded(id, true);
+
+    /// <summary>Collapses a specific row by ID.</summary>
+    public void CollapseRow(string id) => SetExpanded(id, false);
+
+    /// <summary>Clears the current selection.</summary>
+    public void ClearSelection()
+    {
+        if (SelectedIds is null)
+        {
+            _uncontrolledSelection.Value = new HashSet<string>(StringComparer.Ordinal);
+        }
+        SelectedIdsChanged?.Invoke(Array.Empty<string>());
+    }
+
+    /// <summary>Updates the active filter query (uncontrolled or invokes <see cref="FilterQueryChanged"/>).</summary>
+    public void SetFilterQuery(string query)
+    {
+        string normalized = query ?? "";
+        if (FilterQuery is null)
+        {
+            _uncontrolledFilter.Value = normalized;
+        }
+        _scrollTop.Value = 0.0;
+        FilterQueryChanged?.Invoke(normalized);
+    }
+
+    /// <summary>Scrolls the virtualized viewport to bring <paramref name="rowId"/> into view.</summary>
+    public void ScrollToRow(string rowId)
+    {
+        if (_projection.TryGetVisibleIndex(rowId, out int idx))
+        {
+            ScrollToIndex(idx);
+        }
+    }
+
+    /// <summary>Scrolls the virtualized viewport to bring row <paramref name="index"/> into view.</summary>
+    public void ScrollToIndex(int index)
+    {
+        if (!_lastWindow.IsVirtualized || _lastPalette is null)
+        {
+            return;
+        }
+        double nextOffset = TreeTableRowsHost.ComputeScrollOffsetForIndex(
+            index,
+            _scrollTop.Peek(),
+            _lastWindow.EffectiveViewportHeight,
+            _lastPalette.RowHeight);
+        if (Math.Abs(nextOffset - _scrollTop.Peek()) > 0.5)
+        {
+            _scrollTop.Value = nextOffset;
+        }
+    }
+
+    /// <summary>Programmatically sets the vertical scroll offset (in pixels) for the virtualized viewport.</summary>
+    public void ScrollToOffset(double scrollTop)
+    {
+        double clamped = Math.Max(0.0, scrollTop);
+        if (Math.Abs(clamped - _scrollTop.Peek()) > 0.5)
+        {
+            _scrollTop.Value = clamped;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        if (!_readyNotified)
+        {
+            _readyNotified = true;
+            OnReady?.Invoke(this);
+        }
+    }
+
     protected override void OnUnmount()
     {
         _expandedOverrides.Peek().Clear();
         _uncontrolledSelection.Peek().Clear();
+        _projection.InvalidateCache();
     }
 
     protected override Node Build()
     {
+        BuildCount++;
+
+        var tokens = ArcThemeManager.Tokens;
+        var effectiveDensity = Density ?? (tokens.Density == ArcDensity.Compact ? TreeTableDensity.Compact : TreeTableDensity.Regular);
+        var palette = TreeTableTokens.ResolvePalette(tokens, effectiveDensity);
+        _lastPalette = palette;
+
+        var motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
+
         var columns = Columns ?? Array.Empty<TreeTableColumn>();
         var roots = Rows ?? Array.Empty<TreeTableRow>();
         var overrides = _expandedOverrides.Value;
+        int expandedVersion = _expandedVersion.Value;
         var selectedSet = ResolveSelection();
         string? activeSortKey = SortKey ?? _uncontrolledSortKey.Value;
         var activeSortDir = SortDirection ?? _uncontrolledSortDir.Value;
+        string activeFilter = FilterQuery ?? _uncontrolledFilter.Value;
         string? focusedId = _focusedId.Value;
+        string? hoveredId = _hoveredId.Value;
+        double scrollTop = _scrollTop.Value;
 
-        var flattened = new List<(TreeTableRow Row, int Depth, bool HasChildren, bool Expanded)>();
-        FlattenRows(roots, 0, activeSortKey, activeSortDir, overrides, flattened);
+        // 1. Cached O(N) projection (skipped entirely on scroll/hover/focus!)
+        _projection.EnsureProjected(
+            roots,
+            activeSortKey,
+            activeSortDir,
+            activeFilter,
+            ExpandedIds,
+            DefaultExpandedIds,
+            overrides,
+            expandedVersion);
 
-        // Header row
-        var headerCells = new NodeList(columns.Count + (Selectable ? 1 : 0));
-        if (Selectable)
+        var lines = _projection.Lines;
+        _lastSelectedSet = selectedSet;
+
+        // 2. Tri-state mixed computation & active branch
+        if (Selectable && CascadeSelection)
         {
-            bool allSelected = flattened.Count > 0 && AllVisibleSelected(flattened, selectedSet);
-            var selectAllBtn = new UIButton
-            {
-                Class = ArcParts.Cn(
-                    "inline-flex size-4 items-center justify-center rounded border transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    allSelected ? "border-accent bg-accent text-accent-foreground" : "border-border-strong bg-surface hover:border-foreground"),
-                OnClick = _ => ToggleSelectAll(flattened, selectedSet),
-                Children = allSelected ? [ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none")] : new NodeList(),
-            };
-            selectAllBtn.Attributes["type"] = "button";
-            selectAllBtn.Attributes["aria-label"] = allSelected ? "Deselect all rows" : "Select all rows";
-            selectAllBtn.Attributes["data-slot"] = "arc-tree-table-select-all";
+            _projection.ComputeMixed(selectedSet);
+        }
+        string? activeBranchId = ShowGuides ? _projection.ComputeActiveBranch(hoveredId, focusedId) : null;
+        _lastActiveBranchId = activeBranchId;
 
-            headerCells.Add(new Div
-            {
-                Class = "flex w-10 shrink-0 items-center justify-center px-2 py-2.5",
-                Children = [selectAllBtn],
-            });
+        // 3. Viewport windowing (c5af74c8 virtualization)
+        var window = TreeTableRowsHost.ComputeWindow(
+            lines.Count,
+            scrollTop,
+            ViewportHeight,
+            palette.RowHeight,
+            Overscan,
+            Virtualized,
+            VirtualizationThreshold);
+        _lastWindow = window;
+
+        // 4. Optional ancestor-preserving search bar
+        var tableChildren = new NodeList(3);
+        if (ShowSearch)
+        {
+            tableChildren.Add(BuildSearchBar(activeFilter, lines.Count, _projection.DirectFilterMatchCount, motionLevel));
         }
 
-        for (int c = 0; c < columns.Count; c++)
+        // 5. Sticky header row
+        var selectAllState = Selectable ? _projection.GetHeaderSelectAllState(selectedSet) : TreeTableCheckState.Unchecked;
+        var header = TreeTableHeader.Build(
+            columns,
+            Selectable,
+            selectAllState,
+            anyExpandable: _projection.ExpandableIds.Count > 0,
+            everyOpen: _projection.EveryExpandableOpen,
+            activeSortKey: activeSortKey,
+            activeSortDir: activeSortDir,
+            palette: palette,
+            motionLevel: motionLevel,
+            onToggleSelectAll: () => ToggleSelectAll(selectedSet),
+            onToggleExpandAll: ToggleExpandAll,
+            onToggleSort: colKey => ToggleSort(colKey, activeSortKey, activeSortDir));
+
+        // 6. Realized rows inside virtualized (or natural) body host
+        var bodyNodes = new NodeList(Math.Max(1, window.RealizedCount + 2));
+        if (lines.Count == 0)
         {
-            var col = columns[c];
-            bool isSorted = string.Equals(activeSortKey, col.Key, StringComparison.Ordinal) && activeSortDir != TreeTableSortDirection.None;
-            string alignClass = col.AlignRight ? "justify-end text-right" : "justify-start text-left";
-            string flexClass = string.IsNullOrWhiteSpace(col.Width) ? (c == 0 ? "flex-[1.6] min-w-[160px]" : "flex-1 min-w-[96px]") : "shrink-0";
-            string? widthStyle = string.IsNullOrWhiteSpace(col.Width) ? null : "width: " + col.Width + ";";
-
-            if (col.Sortable)
-            {
-                string colKey = col.Key;
-                var sortIcon = isSorted
-                    ? (activeSortDir == TreeTableSortDirection.Ascending ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)
-                    : ArcIcons.ChevronsUpDown;
-
-                var sortBtn = new UIButton
-                {
-                    Class = ArcParts.Cn(
-                        "flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium text-secondary hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        alignClass,
-                        flexClass),
-                    Style = widthStyle,
-                    OnClick = _ => ToggleSort(colKey, activeSortKey, activeSortDir),
-                    Children =
-                    [
-                        new UIText(col.Header) { Class = "truncate" },
-                        ArcParts.Glyph(sortIcon, ArcParts.Cn("size-3.5 shrink-0 pointer-events-none", isSorted ? "text-accent" : "text-muted")),
-                    ],
-                };
-                sortBtn.Attributes["type"] = "button";
-                sortBtn.Attributes["data-slot"] = "arc-tree-table-sort";
-                sortBtn.Attributes["data-sort"] = isSorted ? activeSortDir.ToString().ToLowerInvariant() : "none";
-                headerCells.Add(sortBtn);
-            }
-            else
-            {
-                headerCells.Add(new Div
-                {
-                    Class = ArcParts.Cn("flex items-center px-3 py-2.5 text-xs font-medium text-secondary", alignClass, flexClass),
-                    Style = widthStyle,
-                    Children = [new UIText(col.Header) { Class = "truncate" }],
-                });
-            }
-        }
-
-        var header = new Div
-        {
-            Role = Role.Row,
-            Class = "flex w-full items-center border-b border-border bg-surface-muted/60",
-            Children = headerCells,
-        };
-        header.Attributes["data-slot"] = "arc-tree-table-header";
-
-        var bodyNodes = new NodeList(Math.Max(1, flattened.Count));
-        if (flattened.Count == 0)
-        {
-            bodyNodes.Add(new Div
+            var emptyNode = new Div
             {
                 Class = "flex items-center justify-center px-4 py-8 text-sm text-muted",
                 Children = [new UIText(EmptyMessage)],
-            });
+            };
+            emptyNode.Attributes["data-slot"] = "arc-tree-table-empty";
+            bodyNodes.Add(emptyNode);
         }
         else
         {
-            for (int i = 0; i < flattened.Count; i++)
+            if (window.IsVirtualized && window.TopSpacerHeight > 0.0)
             {
-                var (row, depth, hasChildren, isExpanded) = flattened[i];
-                bool isSelected = selectedSet.Contains(row.Id);
-                bool isFocused = string.Equals(focusedId, row.Id, StringComparison.Ordinal);
-                int rowIndex = i;
-                var rowCells = new NodeList(columns.Count + (Selectable ? 1 : 0));
-
-                if (Selectable)
+                var topSpacer = new Div
                 {
-                    string rowId = row.Id;
-                    var cb = new UIButton
-                    {
-                        Disabled = row.Disabled,
-                        Class = ArcParts.Cn(
-                            "inline-flex size-4 items-center justify-center rounded border transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-40",
-                            isSelected ? "border-accent bg-accent text-accent-foreground" : "border-border-strong bg-surface hover:border-foreground"),
-                        OnClick = e =>
-                        {
-                            e.StopPropagation();
-                            ToggleSelection(rowId, selectedSet);
-                        },
-                        Children = isSelected ? [ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none")] : new NodeList(),
-                    };
-                    cb.Attributes["type"] = "button";
-                    cb.Attributes["aria-label"] = "Select " + row.Id;
-                    cb.Attributes["data-slot"] = "arc-tree-table-checkbox";
-                    rowCells.Add(new Div
-                    {
-                        Class = "flex w-10 shrink-0 items-center justify-center px-2 py-2.5",
-                        Children = [cb],
-                    });
-                }
-
-                for (int c = 0; c < columns.Count; c++)
-                {
-                    var col = columns[c];
-                    row.Cells.TryGetValue(col.Key, out string? cellText);
-                    cellText ??= "";
-                    string alignClass = col.AlignRight ? "justify-end text-right tabular-nums" : "justify-start text-left";
-                    string flexClass = string.IsNullOrWhiteSpace(col.Width) ? (c == 0 ? "flex-[1.6] min-w-[160px]" : "flex-1 min-w-[96px]") : "shrink-0";
-                    string? widthStyle = string.IsNullOrWhiteSpace(col.Width) ? null : "width: " + col.Width + ";";
-
-                    if (c == 0)
-                    {
-                        var firstChildren = new NodeList(4);
-                        if (hasChildren)
-                        {
-                            string rowId = row.Id;
-                            bool nextExpanded = !isExpanded;
-                            var expBtn = new UIButton
-                            {
-                                Class = "inline-flex size-5 items-center justify-center rounded text-muted hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer shrink-0",
-                                OnClick = e =>
-                                {
-                                    e.StopPropagation();
-                                    SetExpanded(rowId, nextExpanded, roots);
-                                },
-                                Children =
-                                [
-                                    ArcParts.Glyph(
-                                        ArcIcons.ChevronRight,
-                                        ArcParts.Cn("size-3.5 arc-chevron pointer-events-none", isExpanded ? "rotate-90" : null)),
-                                ],
-                            };
-                            expBtn.Attributes["type"] = "button";
-                            expBtn.Attributes["aria-label"] = isExpanded ? "Collapse row" : "Expand row";
-                            expBtn.Attributes["data-slot"] = "arc-tree-table-toggle";
-                            firstChildren.Add(expBtn);
-                        }
-                        else
-                        {
-                            firstChildren.Add(new Div { Class = "size-5 shrink-0" });
-                        }
-
-                        if (row.Icon is not null)
-                        {
-                            firstChildren.Add(ArcParts.Glyph(row.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
-                        }
-
-                        firstChildren.Add(new UIText(cellText)
-                        {
-                            Class = ArcParts.Cn("min-w-0 truncate text-sm", hasChildren ? "font-medium text-foreground" : "text-foreground"),
-                        });
-
-                        if (!string.IsNullOrEmpty(row.Badge))
-                        {
-                            firstChildren.Add(new Span(row.Badge)
-                            {
-                                Class = "ml-1.5 inline-flex items-center rounded-pill bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary shrink-0",
-                            });
-                        }
-
-                        int padLeft = 12 + depth * 20;
-                        string style = string.Format(CultureInfo.InvariantCulture, "padding-left: {0}px;{1}", padLeft, widthStyle is null ? "" : " " + widthStyle);
-                        rowCells.Add(new Div
-                        {
-                            Class = ArcParts.Cn("flex items-center gap-1.5 py-2.5 pr-3 min-w-0", flexClass),
-                            Style = style,
-                            Children = firstChildren,
-                        });
-                    }
-                    else
-                    {
-                        rowCells.Add(new Div
-                        {
-                            Class = ArcParts.Cn("flex items-center px-3 py-2.5 text-sm text-secondary min-w-0", alignClass, flexClass),
-                            Style = widthStyle,
-                            Children = [new UIText(cellText) { Class = "truncate" }],
-                        });
-                    }
-                }
-
-                var currentRow = row;
-                var rowNode = new Div
-                {
-                    Key = row.Id,
-                    Role = Role.Row,
-                    TabIndex = 0,
-                    Class = ArcParts.Cn(
-                        "flex w-full items-center border-b border-border-subtle last:border-b-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
-                        row.Disabled ? "opacity-50 pointer-events-none" : "cursor-pointer",
-                        isSelected
-                            ? "bg-accent-subtle/70"
-                            : Striped && (i % 2 == 1)
-                                ? "bg-surface-muted/35 hover:bg-surface-muted/70"
-                                : "hover:bg-surface-muted/50",
-                        isFocused ? "ring-1 ring-inset ring-accent/40" : null),
-                    OnClick = _ =>
-                    {
-                        _focusedId.Value = currentRow.Id;
-                        if (Selectable)
-                        {
-                            ToggleSelection(currentRow.Id, selectedSet);
-                        }
-                        OnRowActivated?.Invoke(currentRow);
-                    },
-                    OnKeyDown = e => HandleRowKeyDown(e, rowIndex, flattened, roots, selectedSet),
-                    Children = rowCells,
+                    Class = "w-full shrink-0 pointer-events-none",
+                    Style = string.Format(CultureInfo.InvariantCulture, "height: {0:0}px;", window.TopSpacerHeight),
                 };
-                rowNode.Attributes["data-slot"] = "arc-tree-table-row";
-                rowNode.Attributes["data-row-id"] = row.Id;
-                rowNode.Attributes["data-depth"] = depth.ToString(CultureInfo.InvariantCulture);
-                if (hasChildren)
-                {
-                    rowNode.Attributes["aria-expanded"] = isExpanded ? "true" : "false";
-                }
-                if (isSelected)
-                {
-                    rowNode.Attributes["data-selected"] = "true";
-                }
-
-                bodyNodes.Add(rowNode);
+                topSpacer.Attributes["data-slot"] = "arc-tree-table-spacer-top";
+                topSpacer.Attributes["aria-hidden"] = "true";
+                bodyNodes.Add(topSpacer);
             }
+
+            for (int i = window.FirstIndex; i <= window.LastIndex; i++)
+            {
+                var line = lines[i];
+                var checkState = Selectable
+                    ? (CascadeSelection ? _projection.GetRowCheckState(line.Row.Id, selectedSet) : (selectedSet.Contains(line.Row.Id) ? TreeTableCheckState.Checked : TreeTableCheckState.Unchecked))
+                    : TreeTableCheckState.Unchecked;
+                bool isFocused = string.Equals(focusedId, line.Row.Id, StringComparison.Ordinal);
+                bool isHovered = string.Equals(hoveredId, line.Row.Id, StringComparison.Ordinal);
+
+                bodyNodes.Add(TreeTableRowRenderer.BuildRow(
+                    line: line,
+                    columns: columns,
+                    selectable: Selectable,
+                    checkState: checkState,
+                    isFocused: isFocused,
+                    isHovered: isHovered,
+                    striped: Striped,
+                    showGuides: ShowGuides,
+                    activeBranchId: activeBranchId,
+                    palette: palette,
+                    motionLevel: motionLevel,
+                    onSetExpanded: SetExpanded,
+                    onToggleSelection: rowId => ToggleSelection(rowId, selectedSet),
+                    onRowClick: clickedRow => HandleRowClick(clickedRow, selectedSet),
+                    onRowHover: HandleRowHover,
+                    onRowKeyDown: (e, idx) => HandleRowKeyDown(e, idx, selectedSet)));
+            }
+
+            if (window.IsVirtualized && window.BottomSpacerHeight > 0.0)
+            {
+                var bottomSpacer = new Div
+                {
+                    Class = "w-full shrink-0 pointer-events-none",
+                    Style = string.Format(CultureInfo.InvariantCulture, "height: {0:0}px;", window.BottomSpacerHeight),
+                };
+                bottomSpacer.Attributes["data-slot"] = "arc-tree-table-spacer-bottom";
+                bottomSpacer.Attributes["aria-hidden"] = "true";
+                bodyNodes.Add(bottomSpacer);
+            }
+        }
+
+        var rowsContainer = new Div
+        {
+            Class = "flex flex-col w-full",
+            Children = bodyNodes,
+        };
+        rowsContainer.Attributes["data-slot"] = "arc-tree-table-body";
+
+        if (window.IsVirtualized)
+        {
+            double viewportH = window.EffectiveViewportHeight;
+            double rowH = palette.RowHeight;
+            int totalCount = lines.Count;
+            int realizedFirst = window.FirstIndex;
+            int realizedLast = window.LastIndex;
+            int overscan = Overscan;
+
+            var viewport = new Div
+            {
+                Class = "relative flex w-full flex-col overflow-y-auto overflow-x-auto",
+                Style = string.Format(CultureInfo.InvariantCulture, "max-height: {0:0}px;", viewportH + palette.HeaderHeight),
+                OnScroll = e =>
+                {
+                    if (TreeTableRowsHost.ShouldUpdateWindow(
+                        e.Offset.Y,
+                        viewportH,
+                        rowH,
+                        totalCount,
+                        realizedFirst,
+                        realizedLast,
+                        overscan))
+                    {
+                        _scrollTop.Value = e.Offset.Y;
+                    }
+                },
+                Children = [header, rowsContainer],
+            };
+            viewport.Attributes["data-slot"] = "arc-tree-table-viewport";
+            viewport.Attributes["data-virtualized"] = "true";
+            viewport.Attributes["data-realized-count"] = window.RealizedCount.ToString(CultureInfo.InvariantCulture);
+            tableChildren.Add(viewport);
+        }
+        else
+        {
+            tableChildren.Add(header);
+            tableChildren.Add(rowsContainer);
         }
 
         var table = new Div
         {
             Role = Role.Grid,
             AriaLabel = Caption ?? "Tree table",
-            Children = [header, new Div { Class = "flex flex-col", Children = bodyNodes }],
+            Children = tableChildren,
         };
+        table.Attributes["aria-rowcount"] = lines.Count.ToString(CultureInfo.InvariantCulture);
+        table.Attributes["aria-colcount"] = (columns.Count + (Selectable ? 1 : 0)).ToString(CultureInfo.InvariantCulture);
+        table.Attributes["data-density"] = effectiveDensity == TreeTableDensity.Compact ? "compact" : "regular";
+        table.Attributes["data-motion"] = motionLevel.ToString().ToLowerInvariant();
 
         return ArcParts.Style(
             table,
@@ -373,69 +526,66 @@ public sealed partial class TreeTable : Component
             Rest);
     }
 
-    private void FlattenRows(
-        IReadOnlyList<TreeTableRow> rows,
-        int depth,
-        string? sortKey,
-        TreeTableSortDirection sortDir,
-        Dictionary<string, bool> overrides,
-        List<(TreeTableRow Row, int Depth, bool HasChildren, bool Expanded)> output)
+    private Div BuildSearchBar(string activeFilter, int visibleCount, int directMatchCount, ArcMotionLevel motionLevel)
     {
-        IReadOnlyList<TreeTableRow> ordered = rows;
-        if (!string.IsNullOrEmpty(sortKey) && sortDir != TreeTableSortDirection.None && rows.Count > 1)
+        bool hasQuery = !string.IsNullOrWhiteSpace(activeFilter);
+        var input = new UIInput
         {
-            var copy = new List<TreeTableRow>(rows);
-            copy.Sort((a, b) =>
+            Value = activeFilter,
+            Placeholder = SearchPlaceholder,
+            Class = "min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
+            OnInput = e => SetFilterQuery(e.Value ?? ""),
+        };
+        input.Attributes["aria-label"] = "Filter tree table rows";
+        input.Attributes["data-slot"] = "arc-tree-table-search-input";
+
+        var barChildren = new NodeList(4)
+        {
+            ArcParts.Glyph(ArcIcons.Search, "size-3.5 shrink-0 text-muted pointer-events-none"),
+            input,
+        };
+
+        if (hasQuery)
+        {
+            string summary = string.Format(
+                CultureInfo.InvariantCulture,
+                "{0} match{1} · {2} shown",
+                directMatchCount,
+                directMatchCount == 1 ? "" : "es",
+                visibleCount);
+            barChildren.Add(new Span(summary)
             {
-                a.Cells.TryGetValue(sortKey, out string? av);
-                b.Cells.TryGetValue(sortKey, out string? bv);
-                int cmp = CompareCellValues(av ?? "", bv ?? "");
-                return sortDir == TreeTableSortDirection.Descending ? -cmp : cmp;
+                Class = "shrink-0 text-[11px] tabular-nums text-muted",
             });
-            ordered = copy;
-        }
 
-        for (int i = 0; i < ordered.Count; i++)
-        {
-            var r = ordered[i];
-            bool hasChildren = r.Children is { Count: > 0 };
-            bool expanded = hasChildren && IsRowExpanded(r.Id, overrides);
-            output.Add((r, depth, hasChildren, expanded));
-            if (expanded && r.Children is not null)
+            var clearBtn = new UIButton
             {
-                FlattenRows(r.Children, depth + 1, sortKey, sortDir, overrides, output);
-            }
+                Class = ArcParts.Cn(
+                    "inline-flex size-5 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    motionLevel == ArcMotionLevel.Off ? null : "transition-colors"),
+                OnClick = _ => SetFilterQuery(""),
+                Children = [ArcParts.Glyph(ArcIcons.X, "size-3 pointer-events-none")],
+            };
+            clearBtn.Attributes["type"] = "button";
+            clearBtn.Attributes["aria-label"] = "Clear filter";
+            clearBtn.Attributes["data-slot"] = "arc-tree-table-search-clear";
+            barChildren.Add(clearBtn);
         }
+
+        var bar = new Div
+        {
+            Class = "flex w-full items-center gap-2 border-b border-border bg-surface px-3 py-2",
+            Children = barChildren,
+        };
+        bar.Attributes["data-slot"] = "arc-tree-table-search";
+        return bar;
     }
 
-    private static int CompareCellValues(string a, string b)
-    {
-        if (double.TryParse(a, NumberStyles.Any, CultureInfo.InvariantCulture, out double da) &&
-            double.TryParse(b, NumberStyles.Any, CultureInfo.InvariantCulture, out double db))
-        {
-            return da.CompareTo(db);
-        }
-        return StringComparer.OrdinalIgnoreCase.Compare(a, b);
-    }
-
-    private bool IsRowExpanded(string id, Dictionary<string, bool> overrides)
-    {
-        if (ExpandedIds is not null)
-        {
-            return ContainsId(ExpandedIds, id);
-        }
-        if (overrides.TryGetValue(id, out bool custom))
-        {
-            return custom;
-        }
-        return ContainsId(DefaultExpandedIds, id);
-    }
-
-    private void SetExpanded(string id, bool expanded, IReadOnlyList<TreeTableRow> roots)
+    private void SetExpanded(string id, bool expanded)
     {
         if (ExpandedIds is not null)
         {
-            var next = new List<string>();
+            var next = new List<string>(ExpandedIds.Count + 1);
             foreach (var existing in ExpandedIds)
             {
                 if (!string.Equals(existing, id, StringComparison.Ordinal))
@@ -453,26 +603,12 @@ public sealed partial class TreeTable : Component
             [id] = expanded,
         };
         _expandedOverrides.Value = nextMap;
+        _expandedVersion.Value = _expandedVersion.Peek() + 1;
 
         if (ExpandedIdsChanged is not null)
         {
-            var ids = new List<string>();
-            CollectExpandedIds(roots, nextMap, ids);
+            var ids = _projection.CollectAllExpandedIds(null, DefaultExpandedIds, nextMap);
             ExpandedIdsChanged.Invoke(ids);
-        }
-    }
-
-    private void CollectExpandedIds(IReadOnlyList<TreeTableRow> rows, Dictionary<string, bool> map, List<string> target)
-    {
-        for (int i = 0; i < rows.Count; i++)
-        {
-            var r = rows[i];
-            if (r.Children is { Count: > 0 })
-            {
-                bool exp = map.TryGetValue(r.Id, out bool custom) ? custom : ContainsId(DefaultExpandedIds, r.Id);
-                if (exp) target.Add(r.Id);
-                CollectExpandedIds(r.Children, map, target);
-            }
         }
     }
 
@@ -487,8 +623,7 @@ public sealed partial class TreeTable : Component
 
     private void ToggleSelection(string id, HashSet<string> current)
     {
-        var next = new HashSet<string>(current, StringComparer.Ordinal);
-        if (!next.Add(id)) next.Remove(id);
+        var next = _projection.ComputeToggledSelection(id, current, CascadeSelection);
         if (SelectedIds is null)
         {
             _uncontrolledSelection.Value = next;
@@ -496,37 +631,56 @@ public sealed partial class TreeTable : Component
         SelectedIdsChanged?.Invoke(new List<string>(next));
     }
 
-    private void ToggleSelectAll(
-        List<(TreeTableRow Row, int Depth, bool HasChildren, bool Expanded)> visible,
-        HashSet<string> current)
+    private void ToggleSelectAll(HashSet<string> current)
     {
-        bool allSelected = AllVisibleSelected(visible, current);
+        var state = _projection.GetHeaderSelectAllState(current);
+        bool clearAll = state == TreeTableCheckState.Checked;
         var next = new HashSet<string>(current, StringComparer.Ordinal);
-        for (int i = 0; i < visible.Count; i++)
+
+        if (clearAll)
         {
-            if (visible[i].Row.Disabled) continue;
-            if (allSelected) next.Remove(visible[i].Row.Id);
-            else next.Add(visible[i].Row.Id);
+            if (CascadeSelection)
+            {
+                next.Clear();
+            }
+            else
+            {
+                var lines = _projection.Lines;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (!lines[i].Row.Disabled) next.Remove(lines[i].Row.Id);
+                }
+            }
         }
+        else
+        {
+            if (CascadeSelection)
+            {
+                var allIds = _projection.AllIds;
+                for (int i = 0; i < allIds.Count; i++)
+                {
+                    if (_projection.TryGetRow(allIds[i], out var row) && row is not null && !row.Disabled)
+                    {
+                        next.Add(allIds[i]);
+                    }
+                }
+                _projection.NormalizeSelection(next);
+            }
+            else
+            {
+                var lines = _projection.Lines;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (!lines[i].Row.Disabled) next.Add(lines[i].Row.Id);
+                }
+            }
+        }
+
         if (SelectedIds is null)
         {
             _uncontrolledSelection.Value = next;
         }
         SelectedIdsChanged?.Invoke(new List<string>(next));
-    }
-
-    private static bool AllVisibleSelected(
-        List<(TreeTableRow Row, int Depth, bool HasChildren, bool Expanded)> visible,
-        HashSet<string> selected)
-    {
-        int selectableCount = 0;
-        for (int i = 0; i < visible.Count; i++)
-        {
-            if (visible[i].Row.Disabled) continue;
-            selectableCount++;
-            if (!selected.Contains(visible[i].Row.Id)) return false;
-        }
-        return selectableCount > 0;
     }
 
     private void ToggleSort(string key, string? currentKey, TreeTableSortDirection currentDir)
@@ -555,50 +709,175 @@ public sealed partial class TreeTable : Component
         SortChanged?.Invoke(nextKey, nextDir);
     }
 
-    private void HandleRowKeyDown(
-        KeyEvent e,
-        int index,
-        List<(TreeTableRow Row, int Depth, bool HasChildren, bool Expanded)> visible,
-        IReadOnlyList<TreeTableRow> roots,
-        HashSet<string> selectedSet)
+    private void HandleRowClick(TreeTableRow clickedRow, HashSet<string> selectedSet)
     {
-        var item = visible[index];
+        _focusedId.Value = clickedRow.Id;
+        if (Selectable)
+        {
+            ToggleSelection(clickedRow.Id, selectedSet);
+        }
+        OnRowActivated?.Invoke(clickedRow);
+    }
+
+    private void HandleRowHover(string rowId, bool entered)
+    {
+        if (!ShowGuides && !Striped)
+        {
+            return;
+        }
+        string? current = _hoveredId.Peek();
+        if (entered)
+        {
+            if (!string.Equals(current, rowId, StringComparison.Ordinal))
+            {
+                _hoveredId.Value = rowId;
+            }
+        }
+        else if (string.Equals(current, rowId, StringComparison.Ordinal))
+        {
+            _hoveredId.Value = null;
+        }
+    }
+
+    private void FocusRowAtIndex(int targetIndex)
+    {
+        var lines = _projection.Lines;
+        if (lines.Count == 0) return;
+        int clamped = Math.Clamp(targetIndex, 0, lines.Count - 1);
+        _focusedId.Value = lines[clamped].Row.Id;
+        ScrollToIndex(clamped);
+    }
+
+    private void HandleRowKeyDown(KeyEvent e, int index, HashSet<string> selectedSet)
+    {
+        var lines = _projection.Lines;
+        if (index < 0 || index >= lines.Count)
+        {
+            return;
+        }
+        var item = lines[index];
+
         switch (e.Key)
         {
-            case "ArrowDown" when index + 1 < visible.Count:
-                e.PreventDefault();
-                _focusedId.Value = visible[index + 1].Row.Id;
+            case "ArrowDown":
+                if (index + 1 < lines.Count)
+                {
+                    e.PreventDefault();
+                    FocusRowAtIndex(index + 1);
+                }
                 break;
-            case "ArrowUp" when index > 0:
-                e.PreventDefault();
-                _focusedId.Value = visible[index - 1].Row.Id;
+
+            case "ArrowUp":
+                if (index > 0)
+                {
+                    e.PreventDefault();
+                    FocusRowAtIndex(index - 1);
+                }
                 break;
-            case "ArrowRight" when item.HasChildren && !item.Expanded:
+
+            case "Home":
                 e.PreventDefault();
-                SetExpanded(item.Row.Id, true, roots);
+                FocusRowAtIndex(0);
                 break;
-            case "ArrowLeft" when item.HasChildren && item.Expanded:
+
+            case "End":
                 e.PreventDefault();
-                SetExpanded(item.Row.Id, false, roots);
+                FocusRowAtIndex(lines.Count - 1);
                 break;
+
+            case "PageDown":
+                e.PreventDefault();
+                FocusRowAtIndex(index + 10);
+                break;
+
+            case "PageUp":
+                e.PreventDefault();
+                FocusRowAtIndex(index - 10);
+                break;
+
+            case "ArrowRight":
+                e.PreventDefault();
+                if (item.HasChildren && !item.Expanded)
+                {
+                    SetExpanded(item.Row.Id, true);
+                }
+                else if (item.Expanded && index + 1 < lines.Count
+                    && string.Equals(lines[index + 1].ParentId, item.Row.Id, StringComparison.Ordinal))
+                {
+                    FocusRowAtIndex(index + 1);
+                }
+                break;
+
+            case "ArrowLeft":
+                e.PreventDefault();
+                if (item.HasChildren && item.Expanded)
+                {
+                    SetExpanded(item.Row.Id, false);
+                }
+                else if (item.ParentId is not null && _projection.TryGetVisibleIndex(item.ParentId, out int parentIdx))
+                {
+                    FocusRowAtIndex(parentIdx);
+                }
+                break;
+
+            case "*":
+                e.PreventDefault();
+                ExpandSiblings(item);
+                break;
+
             case "Enter":
                 e.PreventDefault();
                 OnRowActivated?.Invoke(item.Row);
                 break;
+
             case " " when Selectable && !item.Row.Disabled:
                 e.PreventDefault();
                 ToggleSelection(item.Row.Id, selectedSet);
                 break;
+
+            case "a" or "A" when Selectable && (e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Control) || e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Meta)):
+                e.PreventDefault();
+                ToggleSelectAll(selectedSet);
+                break;
         }
     }
 
-    private static bool ContainsId(IReadOnlyCollection<string>? set, string id)
+    private void ExpandSiblings(TreeTableLine line)
     {
-        if (set is null) return false;
-        foreach (var item in set)
+        var lines = _projection.Lines;
+        List<string>? toExpand = null;
+        for (int i = 0; i < lines.Count; i++)
         {
-            if (string.Equals(item, id, StringComparison.Ordinal)) return true;
+            var candidate = lines[i];
+            if (candidate.HasChildren && !candidate.Expanded && string.Equals(candidate.ParentId, line.ParentId, StringComparison.Ordinal))
+            {
+                toExpand ??= new List<string>();
+                toExpand.Add(candidate.Row.Id);
+            }
         }
-        return false;
+        if (toExpand is null || toExpand.Count == 0)
+        {
+            return;
+        }
+
+        if (ExpandedIds is not null)
+        {
+            var merged = new HashSet<string>(ExpandedIds, StringComparer.Ordinal);
+            for (int i = 0; i < toExpand.Count; i++) merged.Add(toExpand[i]);
+            ExpandedIdsChanged?.Invoke(new List<string>(merged));
+            return;
+        }
+
+        var nextMap = new Dictionary<string, bool>(_expandedOverrides.Peek(), StringComparer.Ordinal);
+        for (int i = 0; i < toExpand.Count; i++)
+        {
+            nextMap[toExpand[i]] = true;
+        }
+        _expandedOverrides.Value = nextMap;
+        _expandedVersion.Value = _expandedVersion.Peek() + 1;
+        if (ExpandedIdsChanged is not null)
+        {
+            ExpandedIdsChanged.Invoke(_projection.CollectAllExpandedIds(null, DefaultExpandedIds, nextMap));
+        }
     }
 }

@@ -408,6 +408,7 @@ public sealed partial class SankeyFlow : Component
         _isFocused = false;
         _focusVisible = false;
         _lastTextEngine = null;
+        _renderer.ReleaseCaches();
     }
 
     protected override Node Build()
@@ -1076,6 +1077,7 @@ public sealed partial class SankeyFlow : Component
             HasTracedTarget = _traced is not null,
             Dim = _dim.Value,
             Pour = _pour.Value,
+            IsAnimatingFlow = _morphing || _dim.IsAnimating || _pour.IsAnimating,
             DrawParticles = IsDrawingParticles,
             ParticleClock = _particleClock,
             ShowFocusRing = _focusVisible && _isFocused && _keyNode >= 0,

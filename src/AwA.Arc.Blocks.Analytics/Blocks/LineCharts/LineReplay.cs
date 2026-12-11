@@ -29,6 +29,14 @@ public sealed partial class LineReplay : Component
     private readonly State<bool> _playing = new(false);
     private readonly State<int> _speed = new(1);
     private readonly State<string> _announcement = new("");
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly PathBuilder _path = new();
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private IReadOnlyList<double> _lastVals = Array.Empty<double>();
+    private ReplayMilestone[] _lastRevealed = Array.Empty<ReplayMilestone>();
+    private double _lastMaxVal = 1.0;
+    private int _lastHead;
+    private int _paintVersion;
     private IDisposable? _timer;
 
     public string Title { get; set; } = "Launch day traffic replay";
@@ -123,84 +131,22 @@ public sealed partial class LineReplay : Component
             ],
         };
 
-        Color lineCol = tokens.Series1;
-        Color ghostCol = tokens.Border;
-        Color gridCol = tokens.BorderSubtle;
-        Color surfaceCol = tokens.Surface;
+        _lastVals = vals;
+        _lastRevealed = revealed;
+        _lastMaxVal = maxVal;
+        _lastHead = head;
+        _paintVersion++;
+        _paintDelegate ??= PaintSurface;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(_paintDelegate)
         {
-            if (vals.Count < 2) return;
-            float padX = 16f, padT = 20f, padB = 14f;
-            float pw = MathF.Max(1f, bounds.Width - padX * 2f);
-            float ph = MathF.Max(1f, bounds.Height - padT - padB);
-            float left = bounds.Left + padX;
-            float top = bounds.Top + padT;
-            float bottom = top + ph;
-
-            float MapX(int i) => left + pw * (i / (float)Math.Max(1, vals.Count - 1));
-            float MapY(double v) => bottom - (float)(v / maxVal) * ph;
-
-            for (int g = 0; g <= 4; g++)
-            {
-                float gy = top + ph * (g / 4f);
-                dc.DrawLine(new Point(left, gy), new Point(left + pw, gy), gridCol, new Stroke(1f));
-            }
-
-            // Full faint future path
-            var ghost = new PathBuilder();
-            ghost.MoveTo(MapX(0), MapY(vals[0]));
-            for (int i = 1; i < vals.Count; i++) ghost.LineTo(MapX(i), MapY(vals[i]));
-            dc.StrokePath(ghost.ToPath(), ArcColor.WithOpacity(ghostCol, 0.55), new Stroke(1.4f, StrokeCap.Round, StrokeJoin.Round, dashes: [4f, 4f], dashOffset: 0f));
-
-            // Played area + line up to head
-            if (head >= 1)
-            {
-                var area = new PathBuilder();
-                area.MoveTo(MapX(0), bottom);
-                for (int i = 0; i <= head; i++) area.LineTo(MapX(i), MapY(vals[i]));
-                area.LineTo(MapX(head), bottom);
-                area.Close();
-                dc.FillPath(area.ToPath(), ArcColor.WithOpacity(lineCol, 0.18));
-
-                var line = new PathBuilder();
-                line.MoveTo(MapX(0), MapY(vals[0]));
-                for (int i = 1; i <= head; i++) line.LineTo(MapX(i), MapY(vals[i]));
-                dc.StrokePath(line.ToPath(), lineCol, new Stroke(2.5f, StrokeCap.Round, StrokeJoin.Round));
-            }
-
-            // Milestone pins for revealed events
-            for (int i = 0; i < revealed.Length; i++)
-            {
-                var m = revealed[i];
-                int mi = Math.Clamp(m.PointIndex, 0, vals.Count - 1);
-                float mx = MapX(mi);
-                float my = MapY(vals[mi]);
-                Color mCol = m.Tone switch
-                {
-                    BlockStatusTone.Success => tokens.Success,
-                    BlockStatusTone.Warning => tokens.Warning,
-                    BlockStatusTone.Danger => tokens.Danger,
-                    _ => tokens.Accent,
-                };
-                dc.DrawLine(new Point(mx, top), new Point(mx, my), ArcColor.WithOpacity(mCol, 0.45), new Stroke(1.2f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [3f, 3f], dashOffset: 0f));
-                dc.FillCircle(new Point(mx, my), 5.5f, mCol);
-                dc.FillCircle(new Point(mx, my), 2.2f, surfaceCol);
-            }
-
-            // Playhead vertical line + glowing dot
-            float hx = MapX(head);
-            float hy = MapY(vals[head]);
-            dc.DrawLine(new Point(hx, top), new Point(hx, bottom), tokens.Foreground, new Stroke(1.2f));
-            dc.FillCircle(new Point(hx, hy), 9f, ArcColor.WithOpacity(lineCol, 0.24));
-            dc.FillCircle(new Point(hx, hy), 4.5f, lineCol);
-            dc.FillCircle(new Point(hx, hy), 2f, surfaceCol);
-        })
-        {
+            Ref = _surfaceRef,
             Width = 640f,
             Height = 230f,
+            PaintVersion = _paintVersion,
+            ClipToBounds = true,
             Style = "width: 100%; height: 230px;",
-            Class = "block",
+            Class = "block select-none",
         };
 
         // Scrubber controls
@@ -328,6 +274,85 @@ public sealed partial class LineReplay : Component
         "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00",
         "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00", "23:00",
     ];
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        var bounds = ctx.ContentBox;
+        var vals = _lastVals;
+        if (vals.Count < 2 || bounds.Width <= 4f || bounds.Height <= 4f) return;
+
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        double maxVal = Math.Max(1e-6, _lastMaxVal);
+        int head = Math.Clamp(_lastHead, 0, vals.Count - 1);
+        var revealed = _lastRevealed;
+
+        Color lineCol = tokens.Series1;
+        Color ghostCol = tokens.Border;
+        Color gridCol = tokens.BorderSubtle;
+        Color surfaceCol = tokens.Surface;
+
+        float padX = 16f, padT = 20f, padB = 14f;
+        float pw = MathF.Max(1f, bounds.Width - padX * 2f);
+        float ph = MathF.Max(1f, bounds.Height - padT - padB);
+        float left = bounds.Left + padX;
+        float top = bounds.Top + padT;
+        float bottom = top + ph;
+
+        float MapX(int i) => left + pw * (i / (float)Math.Max(1, vals.Count - 1));
+        float MapY(double v) => bottom - (float)(v / maxVal) * ph;
+
+        for (int g = 0; g <= 4; g++)
+        {
+            float gy = top + ph * (g / 4f);
+            dc.DrawLine(new Point(left, gy), new Point(left + pw, gy), gridCol, new Stroke(1f));
+        }
+
+        _path.Clear();
+        _path.MoveTo(MapX(0), MapY(vals[0]));
+        for (int i = 1; i < vals.Count; i++) _path.LineTo(MapX(i), MapY(vals[i]));
+        dc.StrokePath(_path.ToPathShared(), ArcColor.WithOpacity(ghostCol, 0.55), new Stroke(1.4f, StrokeCap.Round, StrokeJoin.Round, dashes: [4f, 4f], dashOffset: 0f));
+
+        if (head >= 1)
+        {
+            _path.Clear();
+            _path.MoveTo(MapX(0), bottom);
+            for (int i = 0; i <= head; i++) _path.LineTo(MapX(i), MapY(vals[i]));
+            _path.LineTo(MapX(head), bottom);
+            _path.Close();
+            dc.FillPath(_path.ToPathShared(), ArcColor.WithOpacity(lineCol, 0.18));
+
+            _path.Clear();
+            _path.MoveTo(MapX(0), MapY(vals[0]));
+            for (int i = 1; i <= head; i++) _path.LineTo(MapX(i), MapY(vals[i]));
+            dc.StrokePath(_path.ToPathShared(), lineCol, new Stroke(2.5f, StrokeCap.Round, StrokeJoin.Round));
+        }
+
+        for (int i = 0; i < revealed.Length; i++)
+        {
+            var m = revealed[i];
+            int mi = Math.Clamp(m.PointIndex, 0, vals.Count - 1);
+            float mx = MapX(mi);
+            float my = MapY(vals[mi]);
+            Color mCol = m.Tone switch
+            {
+                BlockStatusTone.Success => tokens.Success,
+                BlockStatusTone.Warning => tokens.Warning,
+                BlockStatusTone.Danger => tokens.Danger,
+                _ => tokens.Accent,
+            };
+            dc.DrawLine(new Point(mx, top), new Point(mx, my), ArcColor.WithOpacity(mCol, 0.45), new Stroke(1.2f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [3f, 3f], dashOffset: 0f));
+            dc.FillCircle(new Point(mx, my), 5.5f, mCol);
+            dc.FillCircle(new Point(mx, my), 2.2f, surfaceCol);
+        }
+
+        float hx = MapX(head);
+        float hy = MapY(vals[head]);
+        dc.DrawLine(new Point(hx, top), new Point(hx, bottom), tokens.Foreground, new Stroke(1.2f));
+        dc.FillCircle(new Point(hx, hy), 9f, ArcColor.WithOpacity(lineCol, 0.24));
+        dc.FillCircle(new Point(hx, hy), 4.5f, lineCol);
+        dc.FillCircle(new Point(hx, hy), 2f, surfaceCol);
+    }
 
     private static readonly double[] DefaultValues =
     [

@@ -122,7 +122,7 @@ public sealed partial class InvoiceStudio : Component
 
         var split = new Div
         {
-            Class = "grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-6 items-start",
+            Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-5 items-start",
             Children = [editorPane, previewPane],
         };
 
@@ -222,46 +222,28 @@ public sealed partial class InvoiceStudio : Component
 
             lineNodes.Add(new Div
             {
-                Class = "grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_68px_88px_72px_auto] gap-2 items-center rounded-control border border-border-subtle bg-surface p-2",
+                Key = lineId,
+                Class = "flex flex-col gap-2 rounded-control border border-border-subtle bg-surface p-2.5",
                 Children =
                 [
-                    new Input
-                    {
-                        Value = line.Description,
-                        ValueChanged = v => UpdateLine(lineId, l => l with { Description = v }),
-                        Placeholder = "Line description",
-                        Size = ControlSize.Small,
-                    },
-                    new Input
-                    {
-                        Value = line.Quantity.ToString(CultureInfo.InvariantCulture),
-                        ValueChanged = v => UpdateLine(lineId, l => l with { Quantity = Math.Max(0, ParseInt(v)) }),
-                        Placeholder = "Qty",
-                        Size = ControlSize.Small,
-                    },
-                    new Input
-                    {
-                        Value = line.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture),
-                        ValueChanged = v => UpdateLine(lineId, l => l with { UnitPrice = Math.Max(0, ParseDouble(v)) }),
-                        Placeholder = "Price",
-                        Size = ControlSize.Small,
-                    },
-                    new Input
-                    {
-                        Value = line.TaxRatePercent.ToString("0.#", CultureInfo.InvariantCulture),
-                        ValueChanged = v => UpdateLine(lineId, l => l with { TaxRatePercent = Math.Clamp(ParseDouble(v), 0, 50) }),
-                        Placeholder = "Tax %",
-                        Size = ControlSize.Small,
-                    },
                     new Div
                     {
-                        Class = "flex items-center justify-end gap-1.5",
+                        Class = "flex items-center gap-2 min-w-0",
                         Children =
                         [
-                            new Span
+                            new Div
                             {
-                                Class = "min-w-[68px] text-right text-xs font-semibold text-foreground tabular-nums",
-                                Children = [new UIText(BlockParts.FormatCurrency(lineTotal, decimals: 2))],
+                                Class = "flex-1 min-w-0",
+                                Children =
+                                [
+                                    new Input
+                                    {
+                                        Value = line.Description,
+                                        ValueChanged = v => UpdateLine(lineId, l => l with { Description = v }),
+                                        Placeholder = "Line description",
+                                        Size = ControlSize.Small,
+                                    },
+                                ],
                             },
                             new ArcButton
                             {
@@ -270,6 +252,39 @@ public sealed partial class InvoiceStudio : Component
                                 Disabled = lines.Count <= 1,
                                 OnClick = _ => RemoveLine(lineId),
                                 Children = [BlockParts.Glyph(ArcIcons.Trash2, "size-3.5")],
+                            },
+                        ],
+                    },
+                    new Div
+                    {
+                        Class = "grid grid-cols-[64px_92px_72px_minmax(0,1fr)] gap-2 items-center",
+                        Children =
+                        [
+                            new Input
+                            {
+                                Value = line.Quantity.ToString(CultureInfo.InvariantCulture),
+                                ValueChanged = v => UpdateLine(lineId, l => l with { Quantity = Math.Max(0, ParseInt(v)) }),
+                                Placeholder = "Qty",
+                                Size = ControlSize.Small,
+                            },
+                            new Input
+                            {
+                                Value = line.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture),
+                                ValueChanged = v => UpdateLine(lineId, l => l with { UnitPrice = Math.Max(0, ParseDouble(v)) }),
+                                Placeholder = "Price",
+                                Size = ControlSize.Small,
+                            },
+                            new Input
+                            {
+                                Value = line.TaxRatePercent.ToString("0.#", CultureInfo.InvariantCulture),
+                                ValueChanged = v => UpdateLine(lineId, l => l with { TaxRatePercent = Math.Clamp(ParseDouble(v), 0, 50) }),
+                                Placeholder = "Tax %",
+                                Size = ControlSize.Small,
+                            },
+                            new Span
+                            {
+                                Class = "text-right text-xs font-semibold text-foreground tabular-nums truncate",
+                                Children = [new UIText(BlockParts.FormatCurrency(lineTotal, decimals: 2))],
                             },
                         ],
                     },
@@ -366,7 +381,7 @@ public sealed partial class InvoiceStudio : Component
 
         return new Div
         {
-            Class = "flex flex-col gap-4 rounded-panel border border-border bg-surface-raised p-4",
+            Class = "flex min-w-0 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-surface-raised p-4",
             Children = children,
         };
     }
@@ -389,10 +404,11 @@ public sealed partial class InvoiceStudio : Component
             double amount = Math.Max(0, l.Quantity) * Math.Max(0, l.UnitPrice);
             tableRows.Add(new Div
             {
-                Class = "grid grid-cols-[minmax(0,1fr)_40px_76px_76px] gap-2 border-b border-border-subtle py-2 text-xs items-center",
+                Key = "preview-" + l.Id,
+                Class = "grid grid-cols-[minmax(96px,1fr)_36px_68px_76px] gap-2 border-b border-border-subtle py-2 text-xs items-center",
                 Children =
                 [
-                    new Span { Class = "font-medium text-foreground truncate", Children = [new UIText(string.IsNullOrWhiteSpace(l.Description) ? "Untitled item" : l.Description)] },
+                    new Span { Class = "min-w-0 font-medium text-foreground truncate", Children = [new UIText(string.IsNullOrWhiteSpace(l.Description) ? "Untitled item" : l.Description)] },
                     new Span { Class = "text-right text-secondary tabular-nums", Children = [new UIText(l.Quantity.ToString(CultureInfo.InvariantCulture))] },
                     new Span { Class = "text-right text-secondary tabular-nums", Children = [new UIText(BlockParts.FormatCurrency(l.UnitPrice, decimals: 2))] },
                     new Span { Class = "text-right font-semibold text-foreground tabular-nums", Children = [new UIText(BlockParts.FormatCurrency(amount, decimals: 2))] },
@@ -406,17 +422,17 @@ public sealed partial class InvoiceStudio : Component
 
         return new Div
         {
-            Class = "flex flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-raised",
+            Class = "flex min-w-0 flex-col gap-5 overflow-hidden rounded-panel border border-border bg-surface p-5 shadow-raised",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-start justify-between gap-4 border-b border-border-subtle pb-4",
+                    Class = "flex flex-wrap items-start justify-between gap-4 border-b border-border-subtle pb-4",
                     Children =
                     [
                         new Div
                         {
-                            Class = "flex flex-col gap-1",
+                            Class = "flex min-w-0 flex-1 flex-col gap-1",
                             Children =
                             [
                                 new Div { Class = "text-base font-semibold tracking-tight text-foreground", Children = [new UIText(SenderName)] },
@@ -425,7 +441,7 @@ public sealed partial class InvoiceStudio : Component
                         },
                         new Div
                         {
-                            Class = "flex flex-col items-end gap-0.5 text-right",
+                            Class = "flex shrink-0 flex-col items-end gap-0.5 text-right",
                             Children =
                             [
                                 new Span { Class = "text-[11px] font-semibold uppercase tracking-widest text-muted", Children = [new UIText("INVOICE")] },
@@ -437,23 +453,23 @@ public sealed partial class InvoiceStudio : Component
                 },
                 new Div
                 {
-                    Class = "grid grid-cols-2 gap-4 text-xs",
+                    Class = "flex flex-wrap items-start justify-between gap-4 text-xs",
                     Children =
                     [
                         new Div
                         {
-                            Class = "flex flex-col gap-0.5",
+                            Class = "flex min-w-0 flex-1 flex-col gap-0.5",
                             Children =
                             [
                                 new Span { Class = "text-[10px] font-semibold uppercase tracking-wider text-muted", Children = [new UIText("Bill to")] },
                                 new Span { Class = "font-semibold text-foreground", Children = [new UIText(client.Name)] },
-                                new Span { Class = "text-secondary", Children = [new UIText(client.Email)] },
+                                new Span { Class = "text-secondary truncate", Children = [new UIText(client.Email)] },
                                 new Span { Class = "text-muted", Children = [new UIText(client.Address)] },
                             ],
                         },
                         new Div
                         {
-                            Class = "flex flex-col items-end gap-0.5 text-right",
+                            Class = "flex shrink-0 flex-col items-end gap-0.5 text-right",
                             Children =
                             [
                                 new Span { Class = "text-[10px] font-semibold uppercase tracking-wider text-muted", Children = [new UIText("Amount due")] },
@@ -465,12 +481,12 @@ public sealed partial class InvoiceStudio : Component
                 },
                 new Div
                 {
-                    Class = "flex flex-col",
+                    Class = "flex flex-col overflow-x-auto",
                     Children =
                     [
                         new Div
                         {
-                            Class = "grid grid-cols-[minmax(0,1fr)_40px_76px_76px] gap-2 border-b border-border pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted",
+                            Class = "grid grid-cols-[minmax(96px,1fr)_36px_68px_76px] gap-2 border-b border-border pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted",
                             Children =
                             [
                                 new UIText("Item"),
@@ -484,7 +500,7 @@ public sealed partial class InvoiceStudio : Component
                 },
                 new Div
                 {
-                    Class = "ml-auto flex w-60 flex-col gap-1.5 text-xs",
+                    Class = "ml-auto flex w-full max-w-[240px] flex-col gap-1.5 text-xs",
                     Children =
                     [
                         SummaryLine("Subtotal", BlockParts.FormatCurrency(subtotal, decimals: 2)),

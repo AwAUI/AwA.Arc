@@ -466,7 +466,7 @@ internal sealed class BeeswarmRenderer
         var tokens = state.Tokens;
         float rowHeight = MathF.Max(22f, _summaryLayout.Height);
         float textY = oy + (rowHeight - _summaryLayout.Height) * 0.5f;
-        Color sumColor = state.SummaryFade >= 0.999
+        Color sumColor = state.SummaryFade >= 0.995
             ? tokens.Foreground
             : AdvChartParts.WithAlpha(tokens.Foreground, (float)(tokens.Foreground.A * Math.Clamp(state.SummaryFade, 0.0, 1.0)));
         _summaryLayout.Paint(dc, new Point(ox, textY), new Paint(sumColor));
@@ -688,6 +688,41 @@ internal sealed class BeeswarmRenderer
         string? isolated = state.IsolatedCategory;
         var brush = state.ActiveBrush.GetValueOrDefault();
         Color separatorColor = AdvChartParts.WithAlpha(tokens.Surface, 0.70f);
+        int isolatedCategoryIndex = -1;
+        if (isolated is not null)
+        {
+            for (int c = 0; c < placement.ResolvedCategories.Length; c++)
+            {
+                if (string.Equals(placement.ResolvedCategories[c].Key, isolated, StringComparison.Ordinal))
+                {
+                    isolatedCategoryIndex = c;
+                    break;
+                }
+            }
+        }
+
+        Color series0 = tokens.Series1;
+        Color series1 = tokens.Series2;
+        Color series2 = tokens.Series3;
+        Color series3 = tokens.Series4;
+        double dimFactor = isolated is not null
+            ? QuantizeOpacity(IsolatedDimOpacity)
+            : hasBrush
+                ? QuantizeOpacity(BrushDimOpacity)
+                : 1.0;
+        Color dim0 = default;
+        Color dim1 = default;
+        Color dim2 = default;
+        Color dim3 = default;
+        if (dimFactor < 1.0)
+        {
+            float df = (float)dimFactor;
+            dim0 = AdvChartParts.WithAlpha(series0, series0.A * df);
+            dim1 = AdvChartParts.WithAlpha(series1, series1.A * df);
+            dim2 = AdvChartParts.WithAlpha(series2, series2.A * df);
+            dim3 = AdvChartParts.WithAlpha(series3, series3.A * df);
+        }
+
         BeeswarmDotVisual? activeVisual = null;
 
         for (int i = 0; i < dots.Count; i++)
@@ -704,14 +739,13 @@ internal sealed class BeeswarmRenderer
             }
 
             double opacity = dot.Alpha;
+            bool isDimmed = false;
             if (isolated is not null)
             {
-                string? catKey = dot.CategoryIndex >= 0 && dot.CategoryIndex < placement.ResolvedCategories.Length
-                    ? placement.ResolvedCategories[dot.CategoryIndex].Key
-                    : null;
-                if (!string.Equals(catKey, isolated, StringComparison.Ordinal))
+                if (dot.CategoryIndex != isolatedCategoryIndex)
                 {
                     opacity *= IsolatedDimOpacity;
+                    isDimmed = true;
                 }
             }
             else if (hasBrush && dot.PlacementIndex >= 0 && dot.PlacementIndex < placement.Dots.Length)
@@ -719,6 +753,7 @@ internal sealed class BeeswarmRenderer
                 if (!brush.Contains(placement.Dots[dot.PlacementIndex].Value))
                 {
                     opacity *= BrushDimOpacity;
+                    isDimmed = true;
                 }
             }
 
@@ -728,8 +763,43 @@ internal sealed class BeeswarmRenderer
                 continue;
             }
 
-            Color baseColor = SeriesColor(tokens, dot.CategoryIndex, dot.FixedColor);
-            Color fill = q >= 0.999 ? baseColor : AdvChartParts.WithAlpha(baseColor, (float)(baseColor.A * q));
+            Color fill;
+            if (dot.FixedColor is { } fixedColor)
+            {
+                fill = q >= 0.995 ? fixedColor : AdvChartParts.WithAlpha(fixedColor, (float)(fixedColor.A * q));
+            }
+            else if (q >= 0.995)
+            {
+                fill = (dot.CategoryIndex & 3) switch
+                {
+                    0 => series0,
+                    1 => series1,
+                    2 => series2,
+                    _ => series3,
+                };
+            }
+            else if (isDimmed && dot.Alpha >= 0.995 && q == dimFactor)
+            {
+                fill = (dot.CategoryIndex & 3) switch
+                {
+                    0 => dim0,
+                    1 => dim1,
+                    2 => dim2,
+                    _ => dim3,
+                };
+            }
+            else
+            {
+                Color baseColor = (dot.CategoryIndex & 3) switch
+                {
+                    0 => series0,
+                    1 => series1,
+                    2 => series2,
+                    _ => series3,
+                };
+                fill = AdvChartParts.WithAlpha(baseColor, (float)(baseColor.A * q));
+            }
+
             var center = new Point(ox + (float)dot.X, oy + (float)dot.Y);
             float r = (float)dot.R;
 
@@ -767,11 +837,11 @@ internal sealed class BeeswarmRenderer
         float cy = rect.Y + rect.Height * 0.5f;
 
         dc.Save();
-        if (scale < 0.999f)
+        if (scale < 0.995f)
         {
             dc.Transform(Matrix3x2.CreateScale(scale, scale, new Vector2(cx, cy)));
         }
-        bool pushedLayer = alpha < 0.999f;
+        bool pushedLayer = alpha < 0.995f;
         if (pushedLayer)
         {
             dc.PushLayer(new LayerOptions(alpha));

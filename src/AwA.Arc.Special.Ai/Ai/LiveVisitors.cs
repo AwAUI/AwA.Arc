@@ -3,478 +3,1253 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Realtime feed connection state for <see cref="LiveVisitors"/>.</summary>
-public enum LiveVisitorsConnection
-{
-    Connected = 0,
-    Reconnecting = 1,
-    Offline = 2,
-}
-
-/// <summary>Category of a realtime visitor arrival or conversion ping.</summary>
-public enum LiveVisitorsPingKind
-{
-    Visit = 0,
-    Signup = 1,
-    Upgrade = 2,
-}
-
-/// <summary>Active page row with live visitor count.</summary>
-public sealed record LiveVisitorsPage(string Path, int Visitors);
-
-/// <summary>Geographic ping plotted on the dotted world map.</summary>
-public sealed record LiveVisitorsPing(
-    string Id,
-    string City,
-    double Lat,
-    double Lon,
-    LiveVisitorsPingKind Kind,
-    float Age = 0f);
-
-/// <summary>Recent conversion event row in the ticker.</summary>
-public sealed record LiveVisitorsEvent(
-    string Id,
-    string Label,
-    string Country,
-    string Ago,
-    LiveVisitorsPingKind Kind);
-
 /// <summary>
-/// Realtime visitors analytics card with pulsing live status, dotted Natural Earth world map with
-/// rippling arrival pings, top pages bar chart, and live conversion ticker.
+/// Realtime visitors analytics card (1:1 port of official <c>TKCode.Arc.LiveVisitors</c>) built on retained
+/// <see cref="DrawingSurface"/> layers and a pre-baked static world-map <see cref="DisplayList"/> driven by a single
+/// <see cref="UIClock"/> loop with zero per-frame DOM rebuilds:
+/// <list type="bullet">
+///   <item>Pulsing live status dot (1.6 s ring up to 2.6×) with 160 ms reserved-width crossfading status word and accessible pause toggle (<c>aria-pressed</c>).</item>
+///   <item>Place-value-keyed rolling odometer visitor counter (36 px display medium, 280 ms CSS <c>ease-out</c>) with pluralized trailing label or connecting placeholder.</item>
+///   <item>Pre-baked 90×34 Natural Earth dotted world map (<see cref="DisplayList"/> cached across frames; rebuilt only on resize/theme change) with arrival pings, 900 ms expanding rings, 2 s conversion city pill label, and hover highlight.</item>
+///   <item>Responsive side-by-side / stacked (below 520 px) <c>Top pages</c> (280 ms eased width bars + 0.28 s bounce-free slide spring + hover highlight) and <c>Signups and upgrades</c> (country code chip, city, live-aging relative times).</item>
+/// </list>
 /// </summary>
 public sealed partial class LiveVisitors : Component
 {
-    private static readonly string[] s_landRows =
-    [
-        ".....................#####.#############........##...................##...................",
-        "..............#####.#####......#########..................##.....##########.#...#.........",
-        "....######.########.########...########..........#####....#.##############################",
-        "##.######################.###...####...##.......##########################################",
-        "....##################...###....###...........###########################################.",
-        ".....##...############...#####.................##..##############################...##....",
-        "............###################............##.###################################...#.....",
-        ".............##################.............#####################################.........",
-        "..............################..............####################################..........",
-        "..............#############................###.#####.#.##.####################..#.........",
-        "..............############.................##.....#.#######################.#..##.........",
-        "...............###########.................#####......#####################..###..........",
-        "................#########.................##################################..............",
-        ".................####...#................##################################...............",
-        "..................###....#...............###################..############................",
-        "...................####..................##################....###..####..................",
-        "......................##.................#################.....##....###...#..............",
-        "........................#.####...........#################......#......#..................",
-        ".........................#######..........###############.............#...#...............",
-        ".........................########..............##########............##.###...............",
-        ".........................##########............########...............#.####..##..........",
-        ".........................###########............#######................#.......###........",
-        ".........................###########............#######...................................",
-        "..........................##########............#######..#..................###.#.........",
-        "...........................########.............#######.##.................#######........",
-        "...........................########.............######..#.................#########.......",
-        "...........................######................#####...................##########.......",
-        "...........................######................####.....................##########......",
-        "...........................#####.................###......................##...####.......",
-        "..........................#####.................................................##......#.",
-        "..........................###....................................................#......#.",
-        "..........................###..........................................................#..",
-        "..........................##..............................................................",
-        "...........................#..............................................................",
-    ];
+    /// <summary>How long a pushed arrival stays on the map (seconds).</summary>
+    internal const double PushedVisitorLifetime = 6.0;
 
-    private static readonly (string City, string Country, double Lat, double Lon)[] s_cities =
-    [
-        ("San Francisco", "US", 37.77, -122.41),
-        ("New York", "US", 40.71, -74.00),
-        ("London", "UK", 51.50, -0.12),
-        ("Berlin", "DE", 52.52, 13.40),
-        ("Tokyo", "JP", 35.68, 139.69),
-        ("Singapore", "SG", 1.35, 103.82),
-        ("Sydney", "AU", -33.86, 151.20),
-        ("Sao Paulo", "BR", -23.55, -46.63),
-        ("Toronto", "CA", 43.65, -79.38),
-    ];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _simCount = new(148);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<int> _tick = new(0);
-    private readonly List<LiveVisitorsPage> _simPages =
-    [
-        new("/docs/components", 54),
-        new("/pricing", 39),
-        new("/playground", 31),
-        new("/changelog", 24),
-    ];
-    private readonly List<LiveVisitorsPing> _simPings = new();
-    private readonly List<LiveVisitorsEvent> _simEvents =
-    [
-        new("ev-1", "Pro upgrade", "UK", "4s ago", LiveVisitorsPingKind.Upgrade),
-        new("ev-2", "New signup", "JP", "19s ago", LiveVisitorsPingKind.Signup),
-        new("ev-3", "New signup", "US", "42s ago", LiveVisitorsPingKind.Signup),
-    ];
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _headerSurfaceRef = new();
+    private readonly Ref<Element> _pauseButtonRef = new();
+    private readonly Ref<Element> _countSurfaceRef = new();
+    private readonly Ref<Element> _mapSurfaceRef = new();
+    private readonly Ref<Element> _pagesSurfaceRef = new();
+    private readonly Ref<Element> _eventsSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+
+    private readonly LiveVisitorsHeaderEngine _header = new();
+    private readonly LiveVisitorsCountEngine _count = new();
+    private readonly LiveVisitorsMapEngine _map = new();
+    private readonly LiveVisitorsPageListEngine _pages = new();
+    private readonly LiveVisitorsEventListEngine _events = new();
+
+    private readonly List<(LiveVisitorsPing Ping, double Born)> _pushedVisitors = [];
+    private readonly List<LiveVisitorsEvent> _pushedEvents = [];
+    private readonly List<string> _announcements = [];
+
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHeader;
+    private readonly Action<DrawingSurfacePaintContext> _paintHeader;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCount;
+    private readonly Action<DrawingSurfacePaintContext> _paintCount;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureMap;
+    private readonly Action<DrawingSurfacePaintContext> _paintMap;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePages;
+    private readonly Action<DrawingSurfacePaintContext> _paintPages;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureEvents;
+    private readonly Action<DrawingSurfacePaintContext> _paintEvents;
+
+    // Backing fields for live/controlled properties
+    private int? _countProp;
+    private IReadOnlyList<LiveVisitorsPage>? _pagesProp;
+    private IReadOnlyList<LiveVisitorsPing>? _visitorsProp;
+    private IReadOnlyList<LiveVisitorsEvent>? _eventsProp;
+    private LiveVisitorsConnection _connection = LiveVisitorsConnection.Live;
+    private bool _isPaused;
+    private bool _isPauseVisible = true;
+    private bool _autoPlay = true;
+    private int _maxPages = 4;
+    private int _maxEvents = 4;
+    private LiveVisitorsSimulation? _simulation;
+    private bool _simulationExplicit;
+    private LiveVisitorsSimulation? _defaultSimulation;
+    private LiveVisitorsLabels _labels = LiveVisitorsLabels.Default;
+    private ArcMotionLevel? _motionLevelOverride;
 
     private IDisposable? _timer;
-    private int _step;
-    private bool _syncedPause;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+    private bool _themeSubscribed;
+    private bool _shown;
+    private bool _announcedSimulation;
+    private bool _isNarrow;
+    private double _time;
+    private double _sinceTimes;
+    private int _serial;
+    private int _buildCount;
+    private string _lastAnnouncement = string.Empty;
 
-    /// <summary>Explicit live visitor count; leave null to run built-in simulation.</summary>
-    public int? Count { get; set; }
+    public LiveVisitors()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _measureHeader = ctx => _header.Measure(ctx.TextEngine, EffectiveLabels);
+        _paintHeader = PaintHeaderSurface;
+        _measureCount = static ctx => LiveVisitorsCountEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        _paintCount = PaintCountSurface;
+        _measureMap = static ctx => LiveVisitorsMapEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        _paintMap = PaintMapSurface;
+        _measurePages = ctx => _pages.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        _paintPages = PaintPagesSurface;
+        _measureEvents = ctx => _events.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        _paintEvents = PaintEventsSurface;
+    }
 
-    /// <summary>Explicit top active pages.</summary>
-    public IReadOnlyList<LiveVisitorsPage>? Pages { get; set; }
+    // ------------------------------------------------------------------ Public API
 
-    /// <summary>Explicit map visitor pings.</summary>
-    public IReadOnlyList<LiveVisitorsPing>? Visitors { get; set; }
+    /// <summary>Explicit live visitor count; leave null to play <see cref="Simulation"/>. Once set, app data wins over simulation.</summary>
+    public int? Count
+    {
+        get => _countProp;
+        set
+        {
+            if (_countProp == value) return;
+            _countProp = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
 
-    /// <summary>Explicit conversion ticker events.</summary>
-    public IReadOnlyList<LiveVisitorsEvent>? Events { get; set; }
+    /// <summary>Explicit top active pages (sorted busiest first, ties by path).</summary>
+    public IReadOnlyList<LiveVisitorsPage>? Pages
+    {
+        get => _pagesProp;
+        set
+        {
+            if (ReferenceEquals(_pagesProp, value)) return;
+            _pagesProp = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
 
-    /// <summary>Feed connection health badge.</summary>
-    public LiveVisitorsConnection Connection { get; set; } = LiveVisitorsConnection.Connected;
+    /// <summary>Explicit map visitor pings (rolling window of recent arrivals).</summary>
+    public IReadOnlyList<LiveVisitorsPing>? Visitors
+    {
+        get => _visitorsProp;
+        set
+        {
+            if (ReferenceEquals(_visitorsProp, value)) return;
+            _visitorsProp = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
 
-    /// <summary>Initial paused state.</summary>
-    public bool IsPaused { get; set; }
+    /// <summary>Explicit conversion ticker events (newest first).</summary>
+    public IReadOnlyList<LiveVisitorsEvent>? Events
+    {
+        get => _eventsProp;
+        set
+        {
+            if (ReferenceEquals(_eventsProp, value)) return;
+            _eventsProp = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
+
+    /// <summary>Feed connection health state (<see cref="LiveVisitorsConnection.Live"/> / <see cref="LiveVisitorsConnection.Connected"/>, Connecting, Reconnecting, Offline).</summary>
+    public LiveVisitorsConnection Connection
+    {
+        get => _connection;
+        set
+        {
+            if (_connection == value) return;
+            _connection = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
+
+    /// <summary>Whether updates are paused. While paused the card holds its last snapshot and stops its clock.</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            if (_isPaused == value) return;
+            SetPausedInternal(value, fromUser: false);
+        }
+    }
 
     /// <summary>Shows the Pause/Resume toggle button.</summary>
-    public bool IsPauseVisible { get; set; } = true;
+    public bool IsPauseVisible
+    {
+        get => _isPauseVisible;
+        set
+        {
+            if (_isPauseVisible == value) return;
+            _isPauseVisible = value;
+            if (IsMounted) Invalidate();
+        }
+    }
 
-    /// <summary>Automatically animates pings when mounted.</summary>
-    public bool AutoPlay { get; set; } = true;
+    /// <summary>Automatically plays the simulation/loop when mounted (default true).</summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            if (_autoPlay == value) return;
+            _autoPlay = value;
+            if (IsMounted) UpdateClock();
+        }
+    }
 
-    /// <summary>Invoked when the user toggles pause.</summary>
+    /// <summary>How many pages to list (1..12, default 4).</summary>
+    public int MaxPages
+    {
+        get => _maxPages;
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 12);
+            if (_maxPages == clamped) return;
+            _maxPages = clamped;
+            _pages.Capacity = clamped;
+            if (IsMounted)
+            {
+                Refresh(instant: false);
+                (_pagesSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+            }
+        }
+    }
+
+    /// <summary>How many conversions to list (1..12, default 4).</summary>
+    public int MaxEvents
+    {
+        get => _maxEvents;
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 12);
+            if (_maxEvents == clamped) return;
+            _maxEvents = clamped;
+            _events.Capacity = clamped;
+            if (IsMounted)
+            {
+                Refresh(instant: false);
+                (_eventsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Simulated visitors stream played while <see cref="Count"/> is <see langword="null"/>. Defaults to
+    /// <see cref="LiveVisitorsSimulation.CreateDefault"/>; set explicitly to <see langword="null"/> for an empty
+    /// card ("No data" + placeholders).
+    /// </summary>
+    public LiveVisitorsSimulation? Simulation
+    {
+        get => _simulationExplicit ? _simulation : (_defaultSimulation ??= LiveVisitorsSimulation.CreateDefault(7, () => Now()));
+        set
+        {
+            if (_simulationExplicit && ReferenceEquals(_simulation, value)) return;
+            _simulationExplicit = true;
+            _simulation = value;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+    }
+
+    /// <summary>Every word the card shows or says; defaults to <see cref="LiveVisitorsLabels.Default"/>.</summary>
+    public LiveVisitorsLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? LiveVisitorsLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            if (IsMounted)
+            {
+                Refresh(instant: false);
+                (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Optional per-instance motion level override (defaults to active <see cref="ArcThemeManager.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                HandleMotionChanged();
+            }
+        }
+    }
+
+    /// <summary>Invoked when the user toggles pause via the Pause/Resume button.</summary>
     public Action<bool>? OnPausedChanged { get; set; }
 
+    /// <summary>Raised when the user toggles pause via the Pause/Resume button.</summary>
+    public event EventHandler<LiveVisitorsPausedChangedEventArgs>? PausedChanged;
+
+    /// <summary>Invoked when the component mounts so callers can inspect or drive it programmatically.</summary>
+    public Action<LiveVisitors>? OnReady { get; set; }
+
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ------------------------------------------------------------------ Read-only state & inspection
+
+    /// <summary>Whether the card plays its <see cref="Simulation"/> (no <see cref="Count"/> was set, and a simulation is active).</summary>
+    public bool IsSimulated => _countProp is null && EffectiveSimulation is not null;
+
+    /// <summary>Whether the card has nothing to show (no <see cref="Count"/> and no simulation).</summary>
+    public bool IsEmpty => _countProp is null && EffectiveSimulation is null;
+
+    /// <summary>The status word currently displayed.</summary>
+    public string DisplayedStatus => _isPaused
+        ? EffectiveLabels.Paused
+        : IsEmpty
+            ? EffectiveLabels.NoData
+            : _connection switch
+            {
+                LiveVisitorsConnection.Connecting => EffectiveLabels.Connecting,
+                LiveVisitorsConnection.Reconnecting => EffectiveLabels.Reconnecting,
+                LiveVisitorsConnection.Offline => EffectiveLabels.Offline,
+                _ => EffectiveLabels.Live,
+            };
+
+    /// <summary>The visitor count currently represented by the data source.</summary>
+    public int DisplayedCount => Math.Max(0, IsSimulated ? EffectiveSimulation!.Count : _countProp ?? 0);
+
+    /// <summary>Whether the card is currently in its narrow stacked layout (&lt; 520 px).</summary>
+    public bool IsNarrow => _isNarrow;
+
+    /// <summary>Polite live-region announcement history.</summary>
+    public IReadOnlyList<string> AnnouncementHistory => _announcements;
+
+    /// <summary>Most recent polite live-region announcement text.</summary>
+    public string LastAnnouncement => _lastAnnouncement;
+
+    /// <summary>Number of times <see cref="Build"/> has executed (strictly constant across animation frames).</summary>
+    public int BuildCount => _buildCount;
+
+    /// <summary>True when the internal <see cref="UIClock"/> loop has an active scheduled timer.</summary>
+    public bool IsLoopActive => _timer is not null;
+
+    // Internal test inspection hooks (1:1 with TKCode.Arc.LiveVisitors)
+    internal Func<DateTimeOffset> Now { get; set; } = static () => DateTimeOffset.UtcNow;
+    internal LiveVisitorsHeaderEngine HeaderEngine => _header;
+    internal LiveVisitorsCountEngine CountEngine => _count;
+    internal LiveVisitorsMapEngine MapEngine => _map;
+    internal LiveVisitorsPageListEngine PagesEngine => _pages;
+    internal LiveVisitorsEventListEngine EventsEngine => _events;
+    internal bool IsClockActive => WantsDataClock();
+
+    // ------------------------------------------------------------------ Public imperative push API
+
+    /// <summary>
+    /// Adds one arrival to the map. It pings in now and fades out after six seconds, alongside the arrivals in
+    /// <see cref="Visitors"/>. An empty id gets one of its own.
+    /// </summary>
+    public void PushVisitor(LiveVisitorsPing ping)
+    {
+        ArgumentNullException.ThrowIfNull(ping);
+        if (string.IsNullOrEmpty(ping.Id))
+        {
+            ping.Id = "pushed-" + (++_serial).ToString(CultureInfo.InvariantCulture);
+        }
+        for (int i = _pushedVisitors.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_pushedVisitors[i].Ping.Id, ping.Id, StringComparison.Ordinal))
+            {
+                _pushedVisitors.RemoveAt(i);
+            }
+        }
+        _pushedVisitors.Add((ping, _time));
+        Refresh(instant: false);
+        UpdateClock();
+    }
+
+    /// <summary>Adds one arrival at a latitude and longitude to the map; it fades out after six seconds.</summary>
+    public void PushVisitor(double latitude, double longitude, LiveVisitorsPingKind kind = LiveVisitorsPingKind.Visit)
+        => PushVisitor(new LiveVisitorsPing(string.Empty, latitude, longitude, kind));
+
+    /// <summary>
+    /// Adds one conversion to the ticker, alongside those in <see cref="Events"/>. With coordinates it also pings
+    /// on the map with a stronger ring and labels its city for 2 s.
+    /// </summary>
+    public void PushEvent(LiveVisitorsEvent conversion)
+    {
+        ArgumentNullException.ThrowIfNull(conversion);
+        if (string.IsNullOrEmpty(conversion.Id))
+        {
+            conversion.Id = "pushed-" + (++_serial).ToString(CultureInfo.InvariantCulture);
+        }
+        for (int i = _pushedEvents.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_pushedEvents[i].Id, conversion.Id, StringComparison.Ordinal))
+            {
+                _pushedEvents.RemoveAt(i);
+            }
+        }
+        _pushedEvents.Insert(0, conversion);
+        if (_pushedEvents.Count > 24)
+        {
+            _pushedEvents.RemoveAt(_pushedEvents.Count - 1);
+        }
+        if (conversion.Latitude is { } lat && conversion.Longitude is { } lon)
+        {
+            var ping = new LiveVisitorsPing(conversion.Id, lat, lon, LiveVisitorsPingKind.Event)
+            {
+                City = conversion.City,
+            };
+            _pushedVisitors.Add((ping, _time));
+        }
+        Refresh(instant: false);
+        UpdateClock();
+    }
+
+    /// <summary>Toggles paused state as if the user clicked the Pause/Resume button.</summary>
+    public void TogglePaused() => SetPausedInternal(!_isPaused, fromUser: true);
+
+    /// <summary>Deterministically advances the card's clock by <paramref name="seconds"/> (tests and previews).</summary>
+    internal void Advance(double seconds)
+    {
+        if (seconds <= 0.0) return;
+        const double maxStep = 0.125; // Exact in both IEEE 754 binary64 (2^-3) and TimeSpan ticks (125 ms)
+        double left = seconds;
+        while (left > 1e-9)
+        {
+            double step = Math.Min(maxStep, left);
+            StepSimulationAndAnimations(step);
+            left -= step;
+        }
+    }
+
+    /// <summary>The pages the card lists: busiest first (ties by path), at most <see cref="MaxPages"/>.</summary>
+    internal IReadOnlyList<LiveVisitorsPage> DisplayedPages()
+    {
+        var source = IsSimulated ? EffectiveSimulation!.Pages : _pagesProp;
+        if (source is null || source.Count == 0)
+        {
+            return [];
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pages = new List<LiveVisitorsPage>(source.Count);
+        for (int i = 0; i < source.Count; i++)
+        {
+            var page = source[i];
+            if (page is not null && page.Visitors > 0 && seen.Add(page.Path ?? string.Empty))
+            {
+                pages.Add(page);
+            }
+        }
+        pages.Sort(static (a, b) =>
+            b.Visitors != a.Visitors ? b.Visitors.CompareTo(a.Visitors) : string.CompareOrdinal(a.Path, b.Path));
+        return pages.Count > _maxPages ? pages.GetRange(0, _maxPages) : pages;
+    }
+
+    /// <summary>The conversions the card lists: newest first, each id once, at most <see cref="MaxEvents"/>.</summary>
+    internal IReadOnlyList<LiveVisitorsEvent> DisplayedEvents()
+    {
+        var source = IsSimulated ? EffectiveSimulation!.Events : _eventsProp;
+        int cap = _pushedEvents.Count + (source?.Count ?? 0);
+        if (cap == 0)
+        {
+            return [];
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ordered = new List<(LiveVisitorsEvent Ev, int Order)>(cap);
+        int order = 0;
+
+        for (int i = 0; i < _pushedEvents.Count; i++)
+        {
+            var ev = _pushedEvents[i];
+            if (ev is not null && seen.Add(ev.Id ?? string.Empty))
+            {
+                ordered.Add((ev, order++));
+            }
+        }
+        if (source is not null)
+        {
+            for (int i = 0; i < source.Count; i++)
+            {
+                var ev = source[i];
+                if (ev is not null && seen.Add(ev.Id ?? string.Empty))
+                {
+                    ordered.Add((ev, order++));
+                }
+            }
+        }
+
+        ordered.Sort(static (a, b) =>
+        {
+            int cmp = b.Ev.At.CompareTo(a.Ev.At);
+            return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+        });
+
+        int take = Math.Min(_maxEvents, ordered.Count);
+        var result = new LiveVisitorsEvent[take];
+        for (int i = 0; i < take; i++)
+        {
+            result[i] = ordered[i].Ev;
+        }
+        return result;
+    }
+
+    /// <summary>The arrivals on the map: passed or simulated plus pushed arrivals from the last six seconds.</summary>
+    internal IReadOnlyList<LiveVisitorsPing> DisplayedVisitors()
+    {
+        var source = IsSimulated ? EffectiveSimulation!.Visitors : _visitorsProp;
+        int count = (source?.Count ?? 0) + _pushedVisitors.Count;
+        if (count == 0)
+        {
+            return [];
+        }
+        var pings = new List<LiveVisitorsPing>(count);
+        if (source is not null)
+        {
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (source[i] is { } p) pings.Add(p);
+            }
+        }
+        for (int i = 0; i < _pushedVisitors.Count; i++)
+        {
+            pings.Add(_pushedVisitors[i].Ping);
+        }
+        return pings;
+    }
+
+    // ------------------------------------------------------------------ Lifecycle
 
     protected override void OnMount()
     {
-        if (_simPings.Count == 0)
+        if (!_themeSubscribed)
         {
-            for (int i = 0; i < 4; i++)
-            {
-                var c = s_cities[i * 2];
-                _simPings.Add(new LiveVisitorsPing(
-                    ArcSpecialAiParts.NextId("ping"),
-                    c.City,
-                    c.Lat,
-                    c.Lon,
-                    i == 0 ? LiveVisitorsPingKind.Upgrade : LiveVisitorsPingKind.Visit,
-                    i * 0.22f));
-            }
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
         }
-        if (AutoPlay) EnsureLoop();
+
+        _pages.Capacity = _maxPages;
+        _events.Capacity = _maxEvents;
+        Refresh(instant: true);
+
+        if (IsSimulated && !_announcedSimulation)
+        {
+            _announcedSimulation = true;
+            Announce(EffectiveLabels.SimulatedAnnouncement);
+        }
+
+        SyncRootAttributes();
+        UpdateClock();
+        OnReady?.Invoke(this);
     }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
-    }
-
-    private void EnsureLoop()
-    {
-        if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
-
-        void ScheduleNext() => _timer = clock.Schedule(TimeSpan.FromMilliseconds(80), OnTick);
-
-        void OnTick()
+        StopClock();
+        if (_themeSubscribed)
         {
-            _timer = null;
-            if (!IsMounted) return;
-            if (!_paused.Peek() && Connection == LiveVisitorsConnection.Connected)
-            {
-                _step++;
-                for (int i = _simPings.Count - 1; i >= 0; i--)
-                {
-                    float nextAge = _simPings[i].Age + 0.032f;
-                    if (nextAge >= 1f) _simPings.RemoveAt(i);
-                    else _simPings[i] = _simPings[i] with { Age = nextAge };
-                }
-
-                if (_step % 10 == 0)
-                {
-                    var city = s_cities[(_step / 10) % s_cities.Length];
-                    var kind = (_step % 40 == 0)
-                        ? LiveVisitorsPingKind.Upgrade
-                        : (_step % 20 == 0 ? LiveVisitorsPingKind.Signup : LiveVisitorsPingKind.Visit);
-                    _simPings.Add(new LiveVisitorsPing(ArcSpecialAiParts.NextId("ping"), city.City, city.Lat, city.Lon, kind, 0f));
-
-                    int delta = (_step % 30 == 0) ? -2 : 3;
-                    _simCount.Value = Math.Max(42, _simCount.Peek() + delta);
-
-                    int pageIdx = (_step / 10) % _simPages.Count;
-                    var pg = _simPages[pageIdx];
-                    _simPages[pageIdx] = pg with { Visitors = Math.Max(6, pg.Visitors + ((_step % 20 == 0) ? 2 : -1)) };
-
-                    if (kind != LiveVisitorsPingKind.Visit)
-                    {
-                        _simEvents.Insert(0, new LiveVisitorsEvent(
-                            ArcSpecialAiParts.NextId("ev"),
-                            kind == LiveVisitorsPingKind.Upgrade ? "Pro upgrade" : "New signup",
-                            city.Country,
-                            "just now",
-                            kind));
-                        if (_simEvents.Count > 3) _simEvents.RemoveAt(_simEvents.Count - 1);
-                    }
-                }
-
-                _tick.Value = _tick.Peek() + 1;
-            }
-            ScheduleNext();
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
         }
-
-        ScheduleNext();
     }
 
     protected override Node Build()
     {
-        if (!_syncedPause)
+        _buildCount++;
+
+        var labels = EffectiveLabels;
+        _pages.Capacity = _maxPages;
+        _events.Capacity = _maxEvents;
+        if (!_shown)
         {
-            _syncedPause = true;
-            _paused.Value = IsPaused;
+            Refresh(instant: true);
+        }
+        else
+        {
+            Refresh(instant: false);
         }
 
-        var tokens = ArcThemeManager.Tokens;
-        _ = _tick.Value;
-        bool paused = _paused.Value;
-        int count = Count ?? _simCount.Value;
-        IReadOnlyList<LiveVisitorsPage> pages = Pages ?? _simPages;
-        IReadOnlyList<LiveVisitorsPing> pings = Visitors ?? _simPings;
-        IReadOnlyList<LiveVisitorsEvent> events = Events ?? _simEvents;
-
-        LiveVisitorsPing[] pingSnap = new LiveVisitorsPing[pings.Count];
-        for (int i = 0; i < pings.Count; i++) pingSnap[i] = pings[i];
-
-        Color landColor = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.36f);
-        Color accent = tokens.Accent;
-        Color success = tokens.Success;
-
-        var map = new PaintSurface((dc, rect) =>
+        // 1. Header: retained pulsing dot + crossfading status word on left; Pause/Resume toggle on right
+        var headerStatusSurface = new DrawingSurface(_paintHeader)
         {
-            int cols = s_landRows[0].Length;
-            int rows = s_landRows.Length;
-            float cellW = rect.Width / cols;
-            float cellH = rect.Height / rows;
-            float dotR = MathF.Max(1.1f, MathF.Min(cellW, cellH) * 0.3f);
-
-            for (int r = 0; r < rows; r++)
-            {
-                string line = s_landRows[r];
-                float cy = (r + 0.5f) * cellH;
-                for (int c = 0; c < cols; c++)
-                {
-                    if (line[c] == '#')
-                    {
-                        ArcSpecialAiParts.DrawCircle(dc, (c + 0.5f) * cellW, cy, dotR, landColor);
-                    }
-                }
-            }
-
-            // Project lat/lon onto equirectangular 80N..-56S, -180..180
-            for (int i = 0; i < pingSnap.Length; i++)
-            {
-                var p = pingSnap[i];
-                float nx = (float)((p.Lon + 180.0) / 360.0);
-                float ny = (float)((80.0 - p.Lat) / 136.0);
-                float px = Math.Clamp(nx, 0.02f, 0.98f) * rect.Width;
-                float py = Math.Clamp(ny, 0.04f, 0.96f) * rect.Height;
-                float fade = 1f - Math.Clamp(p.Age, 0f, 1f);
-                Color pingColor = p.Kind == LiveVisitorsPingKind.Visit ? accent : success;
-
-                float ringR = 3f + p.Age * 13f;
-                ArcSpecialAiParts.StrokeCircle(dc, px, py, ringR, ArcSpecialAiParts.WithAlpha(pingColor, fade * 0.65f), new Stroke(1.4f));
-                ArcSpecialAiParts.DrawCircle(dc, px, py, 2.8f, ArcSpecialAiParts.WithAlpha(pingColor, 0.45f + 0.55f * fade));
-            }
-        })
-        {
-            Width = 460f,
-            Height = 166f,
-            Class = "w-full",
+            Ref = _headerSurfaceRef,
+            Measure = _measureHeader,
+            ClipToBounds = false,
+            Role = Role.Status,
+            AriaLabel = DisplayedStatus,
+            Class = "block shrink-0 select-none",
         };
-        map.Attributes["data-slot"] = "arc-live-visitors-map";
+        headerStatusSurface.Attributes["data-slot"] = "arc-live-visitors-status";
+        headerStatusSurface.Attributes["data-status"] = DisplayedStatus;
 
-        int maxPage = 1;
-        for (int i = 0; i < pages.Count; i++)
-        {
-            if (pages[i].Visitors > maxPage) maxPage = pages[i].Visitors;
-        }
-
-        var pageNodes = new NodeList();
-        for (int i = 0; i < pages.Count; i++)
-        {
-            var pg = pages[i];
-            int pct = Math.Clamp((int)Math.Round(pg.Visitors * 100.0 / maxPage), 4, 100);
-            pageNodes.Add(new Div
-            {
-                Class = "flex flex-col gap-1",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between text-xs",
-                        Children =
-                        [
-                            new UIText(pg.Path) { Class = "font-mono text-secondary" },
-                            new UIText(pg.Visitors.ToString("N0", CultureInfo.InvariantCulture)) { Class = "font-medium text-foreground tabular-nums" },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "h-1.5 w-full overflow-hidden rounded-pill bg-surface-muted",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "h-full rounded-pill bg-accent/80",
-                                Style = FormattableString.Invariant($"width: {pct}%;"),
-                            },
-                        ],
-                    },
-                ],
-            });
-        }
-
-        var eventNodes = new NodeList();
-        for (int i = 0; i < events.Count; i++)
-        {
-            var ev = events[i];
-            eventNodes.Add(new Div
-            {
-                Class = "flex items-center justify-between gap-2 text-xs",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-1.5",
-                        Children =
-                        [
-                            new Span { Class = ev.Kind == LiveVisitorsPingKind.Upgrade ? "size-1.5 rounded-pill bg-success" : "size-1.5 rounded-pill bg-accent" },
-                            new UIText(ev.Label) { Class = "font-medium text-foreground" },
-                            new Span
-                            {
-                                Class = "rounded-pill bg-surface-muted px-1.5 py-0.5 text-[10px] text-muted",
-                                Children = [new UIText(ev.Country)],
-                            },
-                        ],
-                    },
-                    new UIText(ev.Ago) { Class = "text-[11px] text-muted tabular-nums" },
-                ],
-            });
-        }
-
-        string connLabel = Connection switch
-        {
-            LiveVisitorsConnection.Reconnecting => "Reconnecting",
-            LiveVisitorsConnection.Offline => "Offline",
-            _ => paused ? "Paused" : "Live",
-        };
-        string connDot = Connection switch
-        {
-            LiveVisitorsConnection.Reconnecting => "bg-warning arc-ai-pulse",
-            LiveVisitorsConnection.Offline => "bg-danger",
-            _ => paused ? "bg-muted" : "bg-success arc-ai-pulse",
-        };
-
+        string pauseLabel = _isPaused ? labels.Resume : labels.Pause;
         var pauseBtn = new UIButton
         {
-            Class = "inline-flex h-7 items-center gap-1 rounded-pill border border-border-subtle bg-surface-muted px-2.5 text-[11px] font-medium text-secondary hover:text-foreground cursor-pointer",
-            OnClick = _ =>
-            {
-                bool next = !_paused.Peek();
-                _paused.Value = next;
-                OnPausedChanged?.Invoke(next);
-            },
+            Ref = _pauseButtonRef,
+            AriaLabel = pauseLabel,
+            Class = "inline-flex h-7 w-7 items-center justify-center rounded-[8px] bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground active:bg-control-track transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            OnClick = _ => TogglePaused(),
             Children =
             [
-                ArcSpecialAiParts.Glyph(paused ? ArcIcons.Play : ArcIcons.Pause, "size-3 shrink-0"),
-                new UIText(paused ? "Resume" : "Pause"),
+                ArcSpecialAiParts.Glyph(_isPaused ? ArcIcons.Play : ArcIcons.Pause, "size-3.5 shrink-0 pointer-events-none"),
             ],
         };
+        pauseBtn.Attributes["type"] = "button";
+        pauseBtn.Attributes["title"] = pauseLabel;
+        pauseBtn.Attributes["aria-pressed"] = _isPaused ? "true" : "false";
         pauseBtn.Attributes["data-slot"] = "arc-live-visitors-pause";
+
+        var headerChildren = new NodeList(2) { headerStatusSurface };
+        if (_isPauseVisible)
+        {
+            headerChildren.Add(pauseBtn);
+        }
+
+        var headerRow = new Div
+        {
+            Class = "flex h-7 items-center justify-between gap-2",
+            Children = headerChildren,
+        };
+        headerRow.Attributes["data-slot"] = "arc-live-visitors-header";
+
+        // 2. Count row: retained 36px rolling odometer + trailing people label (or Connecting placeholder)
+        var countSurface = new DrawingSurface(_paintCount)
+        {
+            Ref = _countSurfaceRef,
+            Measure = _measureCount,
+            ClipToBounds = false,
+            Role = Role.Status,
+            AriaLabel = ComposeCountAccessibleName(),
+            Class = "block w-full select-none",
+        };
+        countSurface.Attributes["data-slot"] = "arc-live-visitors-count";
+
+        // 3. World map: retained pre-baked Natural Earth DisplayList + live pulsing pings & 2s city pill
+        var mapSurface = new DrawingSurface(_paintMap)
+        {
+            Ref = _mapSurfaceRef,
+            Measure = _measureMap,
+            ClipToBounds = false,
+            Role = Role.Image,
+            AriaLabel = labels.Title,
+            Class = "block w-full select-none",
+            OnPointerMove = OnMapPointerMove,
+            OnPointerLeave = OnMapPointerLeave,
+            OnContentBoxChanged = (box, _) =>
+            {
+                float cardW = _rootRef.Current is { } r && r.BoundingRect.IsFinite && r.BoundingRect.Width > 0f
+                    ? r.BoundingRect.Width
+                    : box.Width + (_isNarrow ? 32f : 40f);
+                UpdateNarrow(cardW);
+            },
+        };
+        mapSurface.Attributes["data-slot"] = "arc-live-visitors-map";
+
+        // 4. Bottom two lists (Top pages + Signups and upgrades): side-by-side >= 520px, stacked < 520px
+        var pagesSurface = new DrawingSurface(_paintPages)
+        {
+            Ref = _pagesSurfaceRef,
+            Measure = _measurePages,
+            ClipToBounds = true,
+            Role = Role.List,
+            AriaLabel = labels.PagesHeading,
+            Class = "block w-full select-none",
+            OnPointerMove = OnPagesPointerMove,
+            OnPointerLeave = OnPagesPointerLeave,
+        };
+        pagesSurface.Attributes["data-slot"] = "arc-live-visitors-pages";
+
+        var pagesCol = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col gap-2",
+            Children =
+            [
+                new UIText(labels.PagesHeading) { Class = "truncate text-xs font-medium text-muted" },
+                pagesSurface,
+            ],
+        };
+
+        var eventsSurface = new DrawingSurface(_paintEvents)
+        {
+            Ref = _eventsSurfaceRef,
+            Measure = _measureEvents,
+            ClipToBounds = true,
+            Role = Role.List,
+            AriaLabel = labels.EventsHeading,
+            Class = "block w-full select-none",
+            OnPointerMove = OnEventsPointerMove,
+            OnPointerLeave = OnEventsPointerLeave,
+        };
+        eventsSurface.Attributes["data-slot"] = "arc-live-visitors-events";
+
+        var eventsCol = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col gap-2",
+            Children =
+            [
+                new UIText(labels.EventsHeading) { Class = "truncate text-xs font-medium text-muted" },
+                eventsSurface,
+            ],
+        };
+
+        var columnsHost = new Div
+        {
+            Class = _isNarrow
+                ? "flex w-full flex-col gap-4"
+                : "grid w-full grid-cols-2 gap-6",
+            Children = [pagesCol, eventsCol],
+        };
+        columnsHost.Attributes["data-slot"] = "arc-live-visitors-columns";
+
+        // 5. Polite screen-reader announcer
+        var announcer = new Span
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            AriaLabel = _lastAnnouncement,
+        };
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+        announcer.Attributes["data-slot"] = "arc-live-visitors-announcer";
 
         var root = new Div
         {
+            Ref = _rootRef,
+            Role = Role.Region,
+            AriaLabel = labels.Title,
             Children =
             [
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-3",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-baseline gap-2.5",
-                            Children =
-                            [
-                                new UIText(count.ToString("N0", CultureInfo.InvariantCulture)) { Class = "text-2xl font-semibold tracking-tight text-foreground tabular-nums" },
-                                new UIText("active visitors") { Class = "text-xs text-muted" },
-                            ],
-                        },
-                        new Div
-                        {
-                            Class = "flex items-center gap-2",
-                            Children =
-                            [
-                                new Div
-                                {
-                                    Class = "inline-flex items-center gap-1.5 rounded-pill border border-border-subtle bg-surface-muted px-2.5 py-1 text-[11px] font-medium text-secondary",
-                                    Children =
-                                    [
-                                        new Span { Class = ArcSpecialAiParts.Cn("size-2 rounded-pill", connDot) },
-                                        new UIText(connLabel),
-                                    ],
-                                },
-                                IsPauseVisible ? pauseBtn : new Span(),
-                            ],
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "rounded-panel border border-border-subtle bg-background/60 p-2.5",
-                    Children = [map],
-                },
-                new Div
-                {
-                    Class = "grid grid-cols-1 gap-4 sm:grid-cols-2 border-t border-border-subtle pt-3",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col gap-2",
-                            Children =
-                            [
-                                new UIText("Top pages") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
-                                new Div { Class = "flex flex-col gap-2", Children = pageNodes },
-                            ],
-                        },
-                        new Div
-                        {
-                            Class = "flex flex-col gap-2",
-                            Children =
-                            [
-                                new UIText("Recent conversions") { Class = "text-[11px] font-semibold uppercase tracking-wider text-muted" },
-                                new Div { Class = "flex flex-col gap-2", Children = eventNodes },
-                            ],
-                        },
-                    ],
-                },
+                headerRow,
+                countSurface,
+                mapSurface,
+                columnsHost,
+                announcer,
             ],
         };
+        root.Attributes["data-connection"] = ConnectionKey(_connection);
+        root.Attributes["data-paused"] = _isPaused ? "true" : "false";
+        root.Attributes["data-simulated"] = IsSimulated ? "true" : "false";
+        root.Attributes["data-empty"] = IsEmpty ? "true" : "false";
+        root.Attributes["data-narrow"] = _isNarrow ? "true" : "false";
 
+        string cardPadding = _isNarrow ? "p-4" : "p-5";
         return ArcSpecialAiParts.Style(
             root,
             "arc-live-visitors",
-            "flex w-full max-w-2xl flex-col gap-3 rounded-surface border border-border bg-surface p-4 shadow-resting",
+            ArcSpecialAiParts.Cn(
+                "flex w-full max-w-[640px] flex-col gap-4 rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
+                cardPadding),
             Class,
             Rest);
+    }
+
+    // ------------------------------------------------------------------ State & sync
+
+    private LiveVisitorsSimulation? EffectiveSimulation => Simulation;
+
+    private LiveVisitorsLabels EffectiveLabels => _labels ?? LiveVisitorsLabels.Default;
+
+    private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
+
+    private void OnDataPropertyChanged()
+    {
+        SyncRootAttributes();
+        Refresh(instant: false);
+        UpdateClock();
+    }
+
+    private void SetPausedInternal(bool paused, bool fromUser)
+    {
+        if (_isPaused == paused)
+        {
+            return;
+        }
+        _isPaused = paused;
+        Announce(paused ? EffectiveLabels.PausedAnnouncement : EffectiveLabels.ResumedAnnouncement);
+
+        var motion = EffectiveMotionLevel;
+        _header.SetPulsing(ShouldPulse(), motion);
+        _header.SetStatusWord(DisplayedStatus, motion, instant: false);
+        InvalidateHeaderPaint();
+        SyncRootAttributes();
+
+        if (!paused)
+        {
+            Refresh(instant: false);
+        }
+
+        UpdateClock();
+
+        if (IsMounted)
+        {
+            Invalidate();
+        }
+
+        if (fromUser)
+        {
+            OnPausedChanged?.Invoke(paused);
+            PausedChanged?.Invoke(this, new LiveVisitorsPausedChangedEventArgs(paused));
+        }
+    }
+
+    private void Refresh(bool instant)
+    {
+        var labels = EffectiveLabels;
+        var motion = EffectiveMotionLevel;
+
+        _header.SetPulsing(ShouldPulse(), motion);
+        _header.SetStatusWord(DisplayedStatus, motion, instant: instant || !_shown);
+        InvalidateHeaderPaint();
+
+        if (_isPaused && _shown)
+        {
+            return;
+        }
+
+        bool first = !_shown;
+        _shown = true;
+        instant |= first;
+
+        bool connecting = _connection == LiveVisitorsConnection.Connecting || IsEmpty;
+        int count = DisplayedCount;
+        string people = labels.People(count);
+
+        _count.SetState(count, people, connecting, motion, instant);
+        InvalidateCountPaint();
+
+        _pages.Capacity = _maxPages;
+        _pages.EmptyText = labels.NoPages;
+        _pages.IsPlaceholder = connecting;
+
+        _events.Capacity = _maxEvents;
+        _events.EmptyText = labels.NoEvents;
+        _events.IsPlaceholder = connecting;
+
+        if (connecting)
+        {
+            _map.Clear();
+            InvalidateMapPaint();
+            InvalidatePagesPaint();
+            InvalidateEventsPaint();
+            SyncAccessibleAttributes();
+            return;
+        }
+
+        var pages = DisplayedPages();
+        _pages.Sync(pages, motion, instant);
+        InvalidatePagesPaint();
+
+        var events = DisplayedEvents();
+        _events.Sync(events, Now(), labels, motion, instant);
+        InvalidateEventsPaint();
+
+        (string Id, string City, double Lat, double Lon)? mapLabel = null;
+        if (events.Count > 0 && events[0].Latitude is { } lat && events[0].Longitude is { } lon)
+        {
+            mapLabel = (events[0].Id ?? string.Empty, events[0].City ?? string.Empty, lat, lon);
+        }
+        _map.Sync(DisplayedVisitors(), mapLabel, motion, IsMounted);
+        InvalidateMapPaint();
+
+        SyncAccessibleAttributes();
+    }
+
+    private bool ShouldPulse()
+        => _connection == LiveVisitorsConnection.Live && !_isPaused && !IsEmpty;
+
+    private bool WantsDataClock()
+    {
+        if (!IsMounted || _isPaused || IsEmpty
+            || _connection == LiveVisitorsConnection.Connecting
+            || _connection == LiveVisitorsConnection.Offline)
+        {
+            return false;
+        }
+        if (IsSimulated && _autoPlay)
+        {
+            return true;
+        }
+        if (_pushedVisitors.Count > 0 || _pushedEvents.Count > 0)
+        {
+            return true;
+        }
+        if (_events.HasLiveTimestamps)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private bool WantsFrameLoop()
+    {
+        if (!IsMounted)
+        {
+            return false;
+        }
+        var motion = EffectiveMotionLevel;
+        if (_header.IsAnimating(motion) || _count.IsAnimating || _map.IsBusy || _pages.IsAnimating || _events.IsAnimating)
+        {
+            return true;
+        }
+        return WantsDataClock();
+    }
+
+    private void UpdateClock()
+    {
+        if (WantsFrameLoop())
+        {
+            if (_timer is null && Root?.Clock is { } clock)
+            {
+                _lastClock = clock.Now;
+                _hasClock = true;
+                _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            }
+        }
+        else
+        {
+            StopClock();
+        }
+    }
+
+    private void StopClock()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        _hasClock = false;
+    }
+
+    private void StepFrame()
+    {
+        _timer = null;
+        if (!IsMounted || Root?.Clock is not { } clock)
+        {
+            _hasClock = false;
+            return;
+        }
+
+        double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
+        _lastClock = clock.Now;
+        if (dt <= 0.0001 || dt > 0.25)
+        {
+            dt = s_frameInterval.TotalSeconds;
+        }
+
+        StepSimulationAndAnimations(dt);
+
+        if (WantsFrameLoop())
+        {
+            _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void StepSimulationAndAnimations(double dt)
+    {
+        var motion = EffectiveMotionLevel;
+
+        // 1. Advance data stream (simulation, pushed arrival expiry, 1s timestamp aging)
+        if (!_isPaused && _connection != LiveVisitorsConnection.Connecting && _connection != LiveVisitorsConnection.Offline)
+        {
+            _time += dt;
+            _sinceTimes += dt;
+
+            bool dataChanged = false;
+            if (IsSimulated && _connection == LiveVisitorsConnection.Live)
+            {
+                dataChanged |= EffectiveSimulation!.Advance(TimeSpan.FromSeconds(dt));
+            }
+
+            int beforePushed = _pushedVisitors.Count;
+            for (int i = _pushedVisitors.Count - 1; i >= 0; i--)
+            {
+                if (_time - _pushedVisitors[i].Born > PushedVisitorLifetime)
+                {
+                    _pushedVisitors.RemoveAt(i);
+                }
+            }
+            dataChanged |= beforePushed != _pushedVisitors.Count;
+
+            if (dataChanged)
+            {
+                Refresh(instant: false);
+            }
+
+            if (_sinceTimes >= 1.0)
+            {
+                _sinceTimes = 0.0;
+                if (_events.RefreshTimes(Now(), EffectiveLabels))
+                {
+                    InvalidateEventsPaint();
+                }
+            }
+        }
+
+        // 2. Step retained visual engines (zero DOM rebuilds!)
+        bool headerWasAnimating = _header.IsAnimating(motion);
+        if (_header.Step(dt, motion) || headerWasAnimating)
+        {
+            InvalidateHeaderPaint();
+        }
+
+        bool countWasAnimating = _count.IsAnimating;
+        if (_count.Step(dt, motion) || countWasAnimating)
+        {
+            InvalidateCountPaint();
+        }
+
+        bool mapWasBusy = _map.IsBusy;
+        if (_map.Step(dt) || mapWasBusy)
+        {
+            InvalidateMapPaint();
+        }
+
+        bool pagesWasAnimating = _pages.IsAnimating;
+        if (_pages.Step(dt, motion) || pagesWasAnimating)
+        {
+            InvalidatePagesPaint();
+        }
+
+        bool eventsWasAnimating = _events.IsAnimating;
+        if (_events.Step(dt, motion) || eventsWasAnimating)
+        {
+            InvalidateEventsPaint();
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+        HandleMotionChanged();
+        InvalidateAllSurfaces();
+    }
+
+    private void HandleMotionChanged()
+    {
+        var motion = EffectiveMotionLevel;
+        _header.SetPulsing(ShouldPulse(), motion);
+        if (motion == ArcMotionLevel.Off)
+        {
+            _count.Snap();
+            _pages.Snap();
+            _events.Snap();
+        }
+        else if (motion == ArcMotionLevel.Reduced)
+        {
+            _count.Snap();
+        }
+        InvalidateAllSurfaces();
+        UpdateClock();
+    }
+
+    private void UpdateNarrow(float width)
+    {
+        if (width <= 0f) return;
+        bool next = width < LiveVisitorsTokens.NarrowWidth;
+        if (next == _isNarrow) return;
+        _isNarrow = next;
+        SyncRootAttributes();
+        if (IsMounted)
+        {
+            Invalidate();
+        }
+    }
+
+    private void Announce(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+        _lastAnnouncement = text;
+        _announcements.Add(text);
+        _announcerRef.Current?.SetAttributeOverride("aria-label", text);
+    }
+
+    private string ComposeCountAccessibleName()
+    {
+        bool connecting = _connection == LiveVisitorsConnection.Connecting || IsEmpty;
+        if (connecting)
+        {
+            return DisplayedStatus;
+        }
+        int count = DisplayedCount;
+        return count.ToString("N0", CultureInfo.InvariantCulture) + " " + EffectiveLabels.People(count);
+    }
+
+    private void SyncRootAttributes()
+    {
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-connection", ConnectionKey(_connection));
+            rootEl.SetAttributeOverride("data-paused", _isPaused ? "true" : "false");
+            rootEl.SetAttributeOverride("data-simulated", IsSimulated ? "true" : "false");
+            rootEl.SetAttributeOverride("data-empty", IsEmpty ? "true" : "false");
+            rootEl.SetAttributeOverride("data-narrow", _isNarrow ? "true" : "false");
+            rootEl.SetAttributeOverride("aria-label", EffectiveLabels.Title);
+        }
+        SyncAccessibleAttributes();
+    }
+
+    private void SyncAccessibleAttributes()
+    {
+        if (_headerSurfaceRef.Current is { } statusEl)
+        {
+            string status = DisplayedStatus;
+            statusEl.SetAttributeOverride("aria-label", status);
+            statusEl.SetAttributeOverride("data-status", status);
+        }
+        if (_countSurfaceRef.Current is { } countEl)
+        {
+            countEl.SetAttributeOverride("aria-label", ComposeCountAccessibleName());
+        }
+        if (_pauseButtonRef.Current is { } pauseEl)
+        {
+            string label = _isPaused ? EffectiveLabels.Resume : EffectiveLabels.Pause;
+            pauseEl.SetAttributeOverride("aria-label", label);
+            pauseEl.SetAttributeOverride("title", label);
+            pauseEl.SetAttributeOverride("aria-pressed", _isPaused ? "true" : "false");
+        }
+    }
+
+    private static string ConnectionKey(LiveVisitorsConnection conn) => conn switch
+    {
+        LiveVisitorsConnection.Connecting => "connecting",
+        LiveVisitorsConnection.Reconnecting => "reconnecting",
+        LiveVisitorsConnection.Offline => "offline",
+        _ => "live",
+    };
+
+    // ------------------------------------------------------------------ Pointer hover handlers (zero DOM rebuilds)
+
+    private void OnMapPointerMove(PointerEvent e)
+    {
+        if (_mapSurfaceRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        if (_map.UpdateHover(local))
+        {
+            InvalidateMapPaint();
+        }
+    }
+
+    private void OnMapPointerLeave(PointerEvent _)
+    {
+        if (_map.UpdateHover(null))
+        {
+            InvalidateMapPaint();
+        }
+    }
+
+    private void OnPagesPointerMove(PointerEvent e)
+    {
+        if (_pagesSurfaceRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        if (_pages.UpdateHover(local))
+        {
+            InvalidatePagesPaint();
+        }
+    }
+
+    private void OnPagesPointerLeave(PointerEvent _)
+    {
+        if (_pages.UpdateHover(null))
+        {
+            InvalidatePagesPaint();
+        }
+    }
+
+    private void OnEventsPointerMove(PointerEvent e)
+    {
+        if (_eventsSurfaceRef.Current is not { } el) return;
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
+        if (_events.UpdateHover(local))
+        {
+            InvalidateEventsPaint();
+            var (lat, lon, city) = _events.HoveredLocation;
+            if (_map.SetHighlightedLocation(lat, lon, city))
+            {
+                InvalidateMapPaint();
+            }
+        }
+    }
+
+    private void OnEventsPointerLeave(PointerEvent _)
+    {
+        if (_events.UpdateHover(null))
+        {
+            InvalidateEventsPaint();
+            if (_map.SetHighlightedLocation(null, null, null))
+            {
+                InvalidateMapPaint();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Surface paint delegates
+
+    private void PaintHeaderSurface(DrawingSurfacePaintContext ctx)
+    {
+        _header.Paint(
+            ctx.DrawingContext,
+            ctx.TextEngine,
+            new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(),
+            _connection,
+            _isPaused,
+            IsEmpty,
+            EffectiveLabels,
+            EffectiveMotionLevel);
+    }
+
+    private void PaintCountSurface(DrawingSurfacePaintContext ctx)
+    {
+        _count.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
+
+    private void PaintMapSurface(DrawingSurfacePaintContext ctx)
+    {
+        _map.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+    }
+
+    private void PaintPagesSurface(DrawingSurfacePaintContext ctx)
+    {
+        _pages.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
+
+    private void PaintEventsSurface(DrawingSurfacePaintContext ctx)
+    {
+        _events.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
+
+    private void InvalidateHeaderPaint() => (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateCountPaint() => (_countSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateMapPaint() => (_mapSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidatePagesPaint() => (_pagesSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateEventsPaint() => (_eventsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateHeaderPaint();
+        InvalidateCountPaint();
+        InvalidateMapPaint();
+        InvalidatePagesPaint();
+        InvalidateEventsPaint();
     }
 }

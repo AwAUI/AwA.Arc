@@ -1,297 +1,1607 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIText = AwAUI.UI.Text;
 using UIInput = AwAUI.UI.Input;
+using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Category filter tab for <see cref="StarterPrompts"/>.</summary>
-public sealed record StarterPromptCategory(string Id, string Label);
-
-/// <summary>One suggested starter prompt card inside <see cref="StarterPrompts"/>.</summary>
-public sealed record StarterPrompt(
-    string Id,
-    string Category,
-    string Title,
-    string Prompt,
-    string? Description = null,
-    string? AppName = null);
-
 /// <summary>
-/// Empty-state AI launcher with greeting, category filter tabs, shuffleable starter prompt cards,
-/// and an integrated prompt composer with simulated or callback-driven submission.
+/// Tiny isolated composer input host so syncing the <see cref="UIInput"/> value when a starter card is picked
+/// or after a send completes never triggers a rebuild of the parent <see cref="StarterPrompts"/> component
+/// (<c>BuildCount</c> stays strictly constant across all interactions and animation frames).
 /// </summary>
-public sealed partial class StarterPrompts : Component
+internal sealed partial class StarterPromptsComposerHost : Component
 {
-    private static readonly StarterPromptCategory[] s_defaultCategories =
-    [
-        new("all", "All"),
-        new("write", "Write"),
-        new("code", "Code"),
-        new("analyze", "Analyze"),
-    ];
+    private string _value = string.Empty;
+    private bool _readOnly;
+    private string _placeholder = string.Empty;
+    private string _ariaLabel = "Message";
 
-    private static readonly StarterPrompt[] s_defaultPrompts =
-    [
-        new("p-1", "write", "Draft release notes", "Draft concise release notes highlighting streaming improvements and zero-allocation path drawing.", "Summarize shipped PRs into a crisp changelog", "Docs"),
-        new("p-2", "code", "Audit async cancellation", "Inspect our HTTP client pipeline for missing CancellationToken propagation and suggest minimal fixes.", "Find uncancelled tasks and dangling timers", "Repository"),
-        new("p-3", "analyze", "Compare Q3 latency cohorts", "Break down p50, p95, and p99 edge latencies by region and call out the top two regressions.", "Spot regional anomalies in edge telemetry", "Telemetry"),
-        new("p-4", "write", "Reply to enterprise inquiry", "Write a warm, direct reply answering security compliance questions and offering a 20-minute walkthrough.", "Answer SOC 2 and deployment questions", "Mail"),
-        new("p-5", "code", "Generate unit test matrix", "Generate xUnit v3 test cases covering boundary inputs, null states, and reduced-motion fallbacks.", "Cover edge cases and invariant formatting", "Repository"),
-        new("p-6", "analyze", "Synthesize user interviews", "Cluster the last 8 onboarding call transcripts into top friction themes with direct quotes.", "Extract recurring onboarding blockers", "Docs"),
-    ];
+    public string InitialValue { get; set; } = string.Empty;
+    public string InitialPlaceholder { get; set; } = string.Empty;
+    public string InitialAriaLabel { get; set; } = "Message";
+    public Action<string>? OnUserInput { get; set; }
+    public Action? OnSubmitRequested { get; set; }
+    public Action? OnEscapeRequested { get; set; }
+    public Action<StarterPromptsComposerHost>? OnHostMounted { get; set; }
 
-    private readonly State<string> _category = new("all");
-    private readonly State<int> _shuffleOffset = new(0);
-    private readonly State<string> _composerText = new("");
-    private readonly State<bool> _sending = new(false);
-    private readonly State<string?> _statusBanner = new((string?)null);
-    private IDisposable? _timer;
-
-    public string Greeting { get; set; } = "What would you like to work on?";
-    public string Description { get; set; } = "Pick a starter below or write your own instruction.";
-    public IReadOnlyList<StarterPromptCategory>? Categories { get; set; }
-    public IReadOnlyList<StarterPrompt>? Prompts { get; set; }
-    public int VisibleCount { get; set; } = 4;
-    public bool ShowsComposer { get; set; } = true;
-    public string Placeholder { get; set; } = "Ask anything...";
-    public Action<StarterPrompt>? OnPromptSelected { get; set; }
-    public Action<string>? OnSubmit { get; set; }
-    public string? Class { get; set; }
-    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
-
-    protected override void OnUnmount()
+    protected override void OnMount()
     {
-        _timer?.Dispose();
-        _timer = null;
+        _value = InitialValue ?? string.Empty;
+        _placeholder = InitialPlaceholder ?? string.Empty;
+        _ariaLabel = string.IsNullOrEmpty(InitialAriaLabel) ? "Message" : InitialAriaLabel;
+        OnHostMounted?.Invoke(this);
+    }
+
+    public void SyncValue(string value, bool readOnly, string? ariaLabel = null)
+    {
+        value ??= string.Empty;
+        bool changed = !string.Equals(_value, value, StringComparison.Ordinal)
+            || _readOnly != readOnly
+            || (ariaLabel is not null && !string.Equals(_ariaLabel, ariaLabel, StringComparison.Ordinal));
+        _value = value;
+        _readOnly = readOnly;
+        if (ariaLabel is not null) _ariaLabel = ariaLabel;
+        if (changed && IsMounted)
+        {
+            Invalidate();
+        }
     }
 
     protected override Node Build()
     {
-        var categories = Categories ?? s_defaultCategories;
-        var prompts = Prompts ?? s_defaultPrompts;
-        string activeCat = _category.Value;
-        int offset = _shuffleOffset.Value;
-        string text = _composerText.Value;
-        bool sending = _sending.Value;
-        string? banner = _statusBanner.Value;
-
-        var filtered = new List<StarterPrompt>(prompts.Count);
-        for (int i = 0; i < prompts.Count; i++)
+        var input = new UIInput
         {
-            if (string.Equals(activeCat, "all", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(prompts[i].Category, activeCat, StringComparison.OrdinalIgnoreCase))
+            Value = _value,
+            ReadOnly = _readOnly,
+            Placeholder = _placeholder,
+            Class = "w-full min-h-[38px] bg-transparent text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none",
+            OnInput = e =>
             {
-                filtered.Add(prompts[i]);
+                _value = e.Value;
+                OnUserInput?.Invoke(e.Value);
+            },
+            OnSubmit = _ => OnSubmitRequested?.Invoke(),
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Escape")
+                {
+                    OnEscapeRequested?.Invoke();
+                }
+            },
+        };
+        input.Attributes["data-slot"] = "arc-starter-prompts-input";
+        input.Attributes["aria-label"] = _ariaLabel;
+        return input;
+    }
+}
+
+/// <summary>
+/// Empty-state AI launcher (1:1 port of official <c>TKCode.Arc.StarterPrompts</c>) rebuilt on retained
+/// <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop with strictly zero
+/// per-frame DOM rebuilds:
+/// <list type="bullet">
+///   <item>Greeting heading and quiet description line with responsive Narrow step (&lt; 480 px).</item>
+///   <item>Category filter tabs (All first, empty categories hidden) with a critically damped 0.26 s gliding active
+///     pill, roving tabindex, and <c>ArrowLeft</c>/<c>ArrowRight</c>/<c>Home</c>/<c>End</c> keyboard navigation.</item>
+///   <item>Shuffle button with a retained Lucide crossing-arrows spin kick and icon-only compact mode (&lt; 440 px);
+///     guaranteed to show unseen prompts while the category pool exceeds <see cref="VisibleCount"/>.</item>
+///   <item>Fixed-slot responsive card grid (2 columns ≥ 560 px, 1 column below) where each card renders on a retained
+///     <see cref="DrawingSurface"/> with staggered 2-phase crossfade (<c>35 ms × slot</c> stagger, <c>100 ms</c> fade out,
+///     <c>160 ms</c> fade in + <c>2 px</c> rise), spring hover lift + top-right <c>ArrowUpRight</c> reveal, connected app
+///     mark squares, loading skeleton breathing, and full 2D arrow-key navigation.</item>
+///   <item>Integrated composer with 160 ms picked-prompt fade-in, model chip, retained footer status crossfade
+///     (Sending spinner / Sent check / Stopped square / Failed alert + Retry), round ArrowUp ↔ Stop square morph button,
+///     and polite live-region announcements.</item>
+/// </list>
+/// </summary>
+public sealed partial class StarterPrompts : Component
+{
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private const int MinCardCount = 1;
+    private const int MaxCardCount = 12;
+
+    // Structural refs (0 per-frame DOM rebuilds across all interactions and animation frames)
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _announcerRef = new();
+    private readonly Ref<Element> _greetingRef = new();
+    private readonly Ref<Element> _tabsTrackRef = new();
+    private readonly Ref<Element> _tabGlideSurfaceRef = new();
+    private readonly List<Ref<Element>> _tabBtnRefs = [];
+    private readonly Ref<Element> _shuffleBtnRef = new();
+    private readonly Ref<Element> _shuffleSurfaceRef = new();
+    private readonly Ref<Element> _shuffleLabelRef = new();
+    private readonly Ref<Element> _gridRef = new();
+    private readonly List<Ref<Element>> _cardBtnRefs = [];
+    private readonly List<Ref<Element>> _cardSurfaceRefs = [];
+    private readonly Ref<Element> _composerRef = new();
+    private readonly Ref<Element> _composerInputWrapRef = new();
+    private readonly Ref<Element> _modelRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _retryBtnRef = new();
+    private readonly Ref<Element> _sendBtnRef = new();
+    private readonly Ref<Element> _sendSurfaceRef = new();
+
+    // Retained rendering engines & icon DisplayList cache
+    private readonly StarterPromptsDeck _deck;
+    private readonly StarterPromptsIconCache _iconCache = new();
+    private readonly StarterPromptsTabGlideEngine _tabGlide = new();
+    private readonly StarterPromptsShuffleEngine _shuffleEngine = new();
+    private readonly List<StarterPromptsCardEngine> _cardEngines = [];
+    private readonly StarterPromptsStatusEngine _statusEngine = new();
+    private readonly StarterPromptsSendEngine _sendEngine = new();
+
+    // Runtime state (no State<T> fields -> BuildCount stays strictly constant)
+    private readonly List<string> _tabIds = [];
+    private string _activeCategory = StarterPromptsDeck.AllId;
+    private int _slotCount = 4;
+    private bool _isLoading;
+    private string _composerText = string.Empty;
+    private StarterPrompt? _pickedPrompt;
+    private StarterPromptsSendStatus _sendStatus = StarterPromptsSendStatus.Idle;
+    private string? _sendError;
+    private bool _sentSimulated;
+    private bool _shuffleHovered;
+    private bool _sendHovered;
+    private int _focusedCardIndex = -1;
+    private bool _isNarrow;
+    private bool _isCompactShuffle;
+    private int _gridColumns = 2;
+    private double? _containerWidthOverride;
+
+    // Composer text fade-in animation (160ms on card pick under Full motion)
+    private bool _textFadeActive;
+    private double _textFadeElapsed;
+
+    // Send lifecycle
+    private CancellationTokenSource? _sendCts;
+    private int _sendVersion;
+    private double _simulatedSendRemaining;
+    private bool _simulatedSendActive;
+    private StarterPromptsComposerHost? _composerHost;
+
+    // Single shared UIClock frame loop
+    private IDisposable? _frameTimer;
+    private Action<ArcThemeState>? _onThemeChanged;
+    private TimeSpan _lastTick;
+    private bool _hasLastTick;
+
+    /// <summary>Creates a <see cref="StarterPrompts"/> launcher.</summary>
+    public StarterPrompts() : this(null)
+    {
+    }
+
+    /// <summary>Creates a <see cref="StarterPrompts"/> with a deterministic shuffle seed (tests).</summary>
+    internal StarterPrompts(int? seed)
+    {
+        _deck = new StarterPromptsDeck(seed);
+    }
+
+    // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
+
+    /// <summary>The heading above the tabs; null or empty hides it.</summary>
+    public string? Greeting { get; set; } = "What would you like to work on?";
+
+    /// <summary>One quiet line under the heading; null or empty hides it.</summary>
+    public string? Description { get; set; } = "Pick a starter below or write your own instruction.";
+
+    /// <summary>The category filter tabs in order. <c>All</c> is prepended automatically and empty tabs are hidden.</summary>
+    public IReadOnlyList<StarterPromptCategory>? Categories { get; set; }
+
+    /// <summary>The starter prompts catalog. Null uses <see cref="StarterPromptsPresets.DefaultPrompts"/>; empty shows no cards.</summary>
+    public IReadOnlyList<StarterPrompt>? Prompts { get; set; }
+
+    /// <summary>Number of card slots visible at once (clamped to 1..12). Fixed slots prevent layout jump.</summary>
+    public int VisibleCount { get; set; } = 4;
+
+    /// <summary>Optional alias for <see cref="VisibleCount"/> (1:1 <c>TKCode.Arc.StarterPrompts.Count</c>).</summary>
+    public int? Count { get; set; }
+
+    /// <summary>Initial selected category id (<c>"all"</c> or a <see cref="StarterPromptCategory.Id"/>).</summary>
+    public string SelectedCategory { get; set; } = StarterPromptsDeck.AllId;
+
+    /// <summary>Shows placeholder skeleton cards with the same size and rhythm while starters load.</summary>
+    public bool IsLoading { get; set; }
+
+    /// <summary>Initial composer text.</summary>
+    public string? Text { get; set; }
+
+    /// <summary>Whether to show the built-in prompt composer below the card grid.</summary>
+    public bool ShowsComposer { get; set; } = true;
+
+    /// <summary>Composer placeholder text.</summary>
+    public string? Placeholder { get; set; } = "Ask anything...";
+
+    /// <summary>Optional model name shown in the composer footer.</summary>
+    public string? ModelName { get; set; }
+
+    /// <summary>Optional 24×24 stroked model mark shown beside <see cref="ModelName"/>; defaults to <see cref="ArcIcons.Sparkles"/>.</summary>
+    public SvgDocument? ModelMark { get; set; } = ArcIcons.Sparkles;
+
+    /// <summary>Localized UI copy and accessibility announcements.</summary>
+    public StarterPromptsLabels? Labels { get; set; }
+
+    /// <summary>Optional motion-level override; null follows <see cref="ArcThemeManager"/>.</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>Simulated send duration when no custom async task is supplied in <see cref="OnSubmitAsync"/>.</summary>
+    public TimeSpan SimulatedSendDuration { get; set; } = TimeSpan.FromMilliseconds(550);
+
+    /// <summary>Invoked when a starter card is picked.</summary>
+    public Action<StarterPrompt>? OnPromptSelected { get; set; }
+
+    /// <summary>Invoked when the composer submits a non-empty prompt.</summary>
+    public Action<string>? OnSubmit { get; set; }
+
+    /// <summary>
+    /// Optional async submit handler receiving <see cref="StarterPromptsSubmitContext"/>.
+    /// Assign <see cref="StarterPromptsSubmitContext.Sending"/> to drive real async sending, cancellation, and error states.
+    /// </summary>
+    public Action<StarterPromptsSubmitContext>? OnSubmitAsync { get; set; }
+
+    /// <summary>Invoked when the active category tab changes.</summary>
+    public Action<string>? OnCategoryChanged { get; set; }
+
+    /// <summary>Invoked when <see cref="SendStatus"/> changes.</summary>
+    public Action<StarterPromptsSendStatus>? OnSendStatusChanged { get; set; }
+
+    /// <summary>Invoked once when mounted, exposing the live component instance.</summary>
+    public Action<StarterPrompts>? OnReady { get; set; }
+
+    /// <summary>Additional CSS utility classes on the root surface.</summary>
+    public string? Class { get; set; }
+
+    /// <summary>Unmatched attributes forwarded onto the root surface.</summary>
+    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ---- Public read-only runtime state & test/inspection hooks ----
+
+    /// <summary>Where the composer currently is with its message.</summary>
+    public StarterPromptsSendStatus SendStatus => _sendStatus;
+
+    /// <summary>Error message from the last failed send, or null.</summary>
+    public string? SendError => _sendError;
+
+    /// <summary>Current composer text.</summary>
+    public string CurrentText => _composerText;
+
+    /// <summary>Currently active category tab id.</summary>
+    public string ActiveCategory => _activeCategory;
+
+    internal int BuildCount { get; private set; }
+    internal bool HasActiveLoop => _frameTimer is not null;
+    internal IReadOnlyList<string> TabIds => _tabIds;
+    internal IReadOnlyList<StarterPromptsCardEngine> CardEngines => _cardEngines;
+    internal StarterPromptsTabGlideEngine TabGlideEngine => _tabGlide;
+    internal StarterPromptsShuffleEngine ShuffleEngine => _shuffleEngine;
+    internal StarterPromptsStatusEngine StatusEngine => _statusEngine;
+    internal StarterPromptsSendEngine SendEngine => _sendEngine;
+    internal bool IsNarrow => _isNarrow;
+    internal bool IsCompactShuffle => _isCompactShuffle;
+    internal int GridColumns => _gridColumns;
+    internal int FocusedCardIndex => _focusedCardIndex;
+    internal string? LastAnnouncement { get; private set; }
+    internal bool CanShuffleNow => !_isLoading && _deck.CanShuffle(_activeCategory, _slotCount);
+    internal bool CanSendNow => _sendStatus == StarterPromptsSendStatus.Sending || !string.IsNullOrWhiteSpace(_composerText);
+    internal double ComposerTextOpacity => _textFadeActive
+        ? StarterPromptsToken.EaseStandard(Math.Clamp(_textFadeElapsed / StarterPromptsToken.TextFadeSeconds, 0.0, 1.0))
+        : 1.0;
+
+    internal IReadOnlyList<StarterPrompt?> VisiblePrompts
+    {
+        get
+        {
+            var result = new StarterPrompt?[_cardEngines.Count];
+            for (int i = 0; i < _cardEngines.Count; i++)
+            {
+                result[i] = _cardEngines[i].Target;
+            }
+            return result;
+        }
+    }
+
+    internal double? ContainerWidthOverride
+    {
+        get => _containerWidthOverride;
+        set
+        {
+            _containerWidthOverride = value;
+            if (IsMounted)
+            {
+                UpdateResponsiveLayout(value ?? MeasureRootWidth());
             }
         }
+    }
 
-        int count = Math.Min(Math.Max(1, VisibleCount), filtered.Count);
+    private StarterPromptsLabels EffectiveLabels => Labels ?? StarterPromptsLabels.Default;
 
-        var tabsRow = new Div { Class = "flex flex-wrap items-center justify-between gap-2" };
-        var tabs = new Div { Class = "flex flex-wrap items-center gap-1" };
-        tabs.Attributes["data-slot"] = "arc-starter-prompts-tabs";
-        for (int i = 0; i < categories.Count; i++)
+    private ArcMotionLevel EffectiveMotionLevel =>
+        MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    private IReadOnlyList<StarterPrompt> ResolvedPrompts =>
+        Prompts ?? StarterPromptsPresets.DefaultPrompts;
+
+    private IReadOnlyList<StarterPromptCategory> ResolvedCategories =>
+        Categories ?? StarterPromptsPresets.DefaultCategories;
+
+    // ---- Public imperative actions (0 DOM rebuilds) ----
+
+    /// <summary>Switches to <paramref name="categoryId"/>, gliding the active pill and crossfading the cards.</summary>
+    public void SelectCategory(string categoryId)
+    {
+        string next = _deck.HasTab(categoryId) ? NormalizeTabId(categoryId) : StarterPromptsDeck.AllId;
+        if (string.Equals(next, _activeCategory, StringComparison.OrdinalIgnoreCase))
         {
-            var cat = categories[i];
-            bool active = string.Equals(cat.Id, activeCat, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
+        _activeCategory = next;
+        _focusedCardIndex = -1;
+        SyncTabsAppearance(animateGlide: true);
+        ShowPage(_deck.Page(_activeCategory, _slotCount), animate: true);
+        OnCategoryChanged?.Invoke(_activeCategory);
+        EnsureLoopRunning();
+    }
+
+    /// <summary>Shows the next unseen page of starters for the active tab with a staggered crossfade.</summary>
+    public void Shuffle()
+    {
+        if (_isLoading || !_deck.CanShuffle(_activeCategory, _slotCount))
+        {
+            return;
+        }
+        var page = _deck.Shuffle(_activeCategory, _slotCount);
+        _shuffleEngine.TriggerSpin(EffectiveMotionLevel);
+        InvalidateSurface(_shuffleSurfaceRef);
+        ShowPage(page, animate: true);
+        Announce(EffectiveLabels.Shuffled(page.Count));
+        EnsureLoopRunning();
+    }
+
+    /// <summary>
+    /// Places <paramref name="prompt"/>'s full instruction into the composer, fades it in over 160 ms,
+    /// announces the pick, and invokes <see cref="OnPromptSelected"/>.
+    /// </summary>
+    public void Pick(StarterPrompt prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        if (_sendStatus == StarterPromptsSendStatus.Sending)
+        {
+            return;
+        }
+
+        _pickedPrompt = prompt;
+        SetComposerTextInternal(prompt.Prompt, resetStatus: true, syncHost: true);
+        if (ShowsComposer && EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _textFadeActive = true;
+            _textFadeElapsed = 0.0;
+            ApplyComposerTextOpacity(0.0);
+        }
+        else
+        {
+            _textFadeActive = false;
+            ApplyComposerTextOpacity(1.0);
+        }
+
+        Announce(EffectiveLabels.Picked(prompt.Title));
+        OnPromptSelected?.Invoke(prompt);
+        EnsureLoopRunning();
+    }
+
+    /// <summary>Updates the composer text imperatively (0 DOM rebuilds on <see cref="StarterPrompts"/>).</summary>
+    public void SetComposerText(string text)
+    {
+        SetComposerTextInternal(text ?? string.Empty, resetStatus: false, syncHost: true);
+    }
+
+    /// <summary>Toggles loading skeleton state imperatively (0 DOM rebuilds).</summary>
+    public void SetLoading(bool loading)
+    {
+        if (_isLoading == loading) return;
+        _isLoading = loading;
+
+        for (int i = 0; i < _cardEngines.Count; i++)
+        {
+            _cardEngines[i].SetLoading(loading);
+            InvalidateSurface(_cardSurfaceRefs[i]);
+        }
+
+        if (!loading)
+        {
+            ShowPage(_deck.Page(_activeCategory, _slotCount), animate: true, fromEmpty: true);
+        }
+        else
+        {
+            SyncCardElements();
+            SyncShuffleButton();
+        }
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-loading", loading ? "true" : "false");
+        }
+        if (_gridRef.Current is { } gridEl)
+        {
+            gridEl.SetAttributeOverride("aria-label", loading ? EffectiveLabels.Loading : null);
+        }
+
+        EnsureLoopRunning();
+    }
+
+    /// <summary>Submits the composer text. Does nothing when blank or already sending.</summary>
+    public void Submit()
+    {
+        if (_sendStatus == StarterPromptsSendStatus.Sending)
+        {
+            return;
+        }
+
+        string message = (_composerText ?? string.Empty).Trim();
+        if (message.Length == 0)
+        {
+            return;
+        }
+
+        _sendCts?.Dispose();
+        _sendCts = new CancellationTokenSource();
+        int version = ++_sendVersion;
+        var picked = _pickedPrompt is not null
+            && message.Contains(_pickedPrompt.Prompt.Trim(), StringComparison.Ordinal)
+            ? _pickedPrompt
+            : null;
+
+        var ctx = new StarterPromptsSubmitContext(message, picked, _sendCts.Token);
+        SetSendStatus(StarterPromptsSendStatus.Sending, null, simulated: false);
+        Announce(EffectiveLabels.SendingAnnouncement);
+
+        OnSubmit?.Invoke(message);
+        OnSubmitAsync?.Invoke(ctx);
+
+        if (ctx.Sending is { } customTask)
+        {
+            _simulatedSendActive = false;
+            _ = AwaitCustomSendAsync(customTask, version);
+        }
+        else
+        {
+            if (SimulatedSendDuration <= TimeSpan.Zero || Root?.Clock is null)
+            {
+                CompleteSend(version, simulated: true);
+            }
+            else
+            {
+                _simulatedSendActive = true;
+                _simulatedSendRemaining = SimulatedSendDuration.TotalSeconds;
+                EnsureLoopRunning();
+            }
+        }
+    }
+
+    /// <summary>Stops an in-flight send, cancelling its token and keeping the composer text.</summary>
+    public void StopSending()
+    {
+        if (_sendStatus != StarterPromptsSendStatus.Sending)
+        {
+            return;
+        }
+        _sendVersion++;
+        _simulatedSendActive = false;
+        _simulatedSendRemaining = 0.0;
+        _sendCts?.Cancel();
+        SetSendStatus(StarterPromptsSendStatus.Stopped, null, simulated: false);
+        Announce(EffectiveLabels.StoppedAnnouncement);
+    }
+
+    // ---- Lifecycle ----
+
+    protected override void OnMount()
+    {
+        _isLoading = IsLoading;
+        _composerText = Text ?? string.Empty;
+
+        SyncTabsAppearance(animateGlide: false);
+        ShowPage(_deck.Page(_activeCategory, _slotCount), animate: false);
+        SyncComposerChrome();
+        UpdateResponsiveLayout(_containerWidthOverride ?? MeasureRootWidth());
+
+        _onThemeChanged = _ =>
+        {
+            if (!IsMounted) return;
+            SyncTabsAppearance(animateGlide: false);
+            SyncShuffleButton();
+            SyncComposerChrome();
+            InvalidateAllSurfaces();
+            EnsureLoopRunning();
+        };
+        ArcThemeManager.Changed += _onThemeChanged;
+
+        EnsureLoopRunning();
+        OnReady?.Invoke(this);
+    }
+
+    protected override void OnUnmount()
+    {
+        StopLoop();
+        if (_onThemeChanged is not null)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _onThemeChanged = null;
+        }
+        if (_sendStatus == StarterPromptsSendStatus.Sending)
+        {
+            _sendVersion++;
+            _simulatedSendActive = false;
+            _sendCts?.Cancel();
+            _sendStatus = StarterPromptsSendStatus.Stopped;
+        }
+        _sendCts?.Dispose();
+        _sendCts = null;
+        _iconCache.Clear();
+    }
+
+    // ---- Build (invoked ONCE; strictly 0 per-frame DOM rebuilds) ----
+
+    protected override Node Build()
+    {
+        BuildCount++;
+        var labels = EffectiveLabels;
+        var prompts = ResolvedPrompts;
+        var categories = ResolvedCategories;
+
+        _slotCount = Math.Clamp(Count ?? VisibleCount, MinCardCount, MaxCardCount);
+        _deck.Reset(prompts, categories);
+        _activeCategory = _deck.HasTab(SelectedCategory) ? NormalizeTabId(SelectedCategory) : StarterPromptsDeck.AllId;
+
+        _tabIds.Clear();
+        _tabBtnRefs.Clear();
+        _tabIds.Add(StarterPromptsDeck.AllId);
+        for (int i = 0; i < _deck.Tabs.Count; i++)
+        {
+            _tabIds.Add(_deck.Tabs[i].Id);
+        }
+
+        _cardBtnRefs.Clear();
+        _cardSurfaceRefs.Clear();
+        _cardEngines.Clear();
+        for (int i = 0; i < _slotCount; i++)
+        {
+            _cardBtnRefs.Add(new Ref<Element>());
+            _cardSurfaceRefs.Add(new Ref<Element>());
+            var engine = new StarterPromptsCardEngine();
+            engine.SetLoading(IsLoading);
+            _cardEngines.Add(engine);
+        }
+
+        var children = new NodeList(6);
+
+        // 0. Polite live announcer (visually hidden)
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+        };
+        announcer.Attributes["data-slot"] = "arc-starter-prompts-announcer";
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+        children.Add(announcer);
+
+        // 1. Greeting & optional description
+        bool hasGreeting = !string.IsNullOrEmpty(Greeting);
+        bool hasDescription = !string.IsNullOrEmpty(Description);
+        if (hasGreeting || hasDescription)
+        {
+            var headerChildren = new NodeList(2);
+            if (hasGreeting)
+            {
+                var greetingEl = new UIText(Greeting!)
+                {
+                    Ref = _greetingRef,
+                    Class = "text-[24px] leading-[30px] font-semibold tracking-[-0.4px] text-foreground",
+                };
+                greetingEl.Attributes["data-slot"] = "arc-starter-prompts-greeting";
+                greetingEl.Attributes["role"] = "heading";
+                greetingEl.Attributes["aria-level"] = "2";
+                headerChildren.Add(greetingEl);
+            }
+            if (hasDescription)
+            {
+                var descEl = new UIText(Description!)
+                {
+                    Class = "mt-1.5 text-[14px] leading-[20px] text-secondary",
+                };
+                descEl.Attributes["data-slot"] = "arc-starter-prompts-description";
+                headerChildren.Add(descEl);
+            }
+            children.Add(new Div { Class = "flex flex-col", Children = headerChildren });
+        }
+
+        // 2. Toolbar: category tabs with gliding pill + Shuffle button
+        var tabsTrack = new Div
+        {
+            Ref = _tabsTrackRef,
+            Class = "relative inline-flex flex-wrap items-center gap-0.5 rounded-pill bg-surface-muted p-[3px]",
+        };
+        tabsTrack.Attributes["data-slot"] = "arc-starter-prompts-tabs";
+        tabsTrack.Attributes["role"] = "tablist";
+
+        var tabGlideSurface = new DrawingSurface(ctx =>
+        {
+            if (!_tabGlide.HasTarget)
+            {
+                UpdateTabGlideTarget(FindActiveTabIndex(), animate: false);
+            }
+            _tabGlide.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Key = "starter-tab-glide",
+            Ref = _tabGlideSurfaceRef,
+            Role = Role.Image,
+            Class = "pointer-events-none absolute inset-0 h-full w-full",
+        };
+        tabGlideSurface.Attributes["data-slot"] = "arc-starter-prompts-tab-glide";
+        tabGlideSurface.Attributes["aria-hidden"] = "true";
+        tabsTrack.Children.Add(tabGlideSurface);
+
+        for (int i = 0; i < _tabIds.Count; i++)
+        {
+            int tabIndex = i;
+            string tabId = _tabIds[i];
+            StarterPromptCategory? cat = i == 0 ? null : _deck.Tabs[i - 1];
+            string label = cat?.Label ?? labels.All;
+            var btnRef = new Ref<Element>();
+            _tabBtnRefs.Add(btnRef);
+
+            var btnChildren = new NodeList(2);
+            if (cat?.Icon is { } iconDoc)
+            {
+                btnChildren.Add(ArcSpecialAiParts.Glyph(iconDoc, "size-3.5 shrink-0 pointer-events-none"));
+            }
+            btnChildren.Add(new UIText(label));
+
             var tabBtn = new UIButton
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "rounded-pill px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    active ? "bg-accent-subtle text-accent" : "text-muted hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    _category.Value = cat.Id;
-                    _shuffleOffset.Value = 0;
-                },
-                Children = [new UIText(cat.Label)],
+                Key = "starter-tab-" + tabId,
+                Ref = btnRef,
+                Class = "relative z-10 inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-xs font-medium cursor-pointer select-none outline-none transition-colors",
+                OnClick = _ => SelectCategory(tabId),
+                OnKeyDown = e => OnTabKeyDown(e, tabIndex),
+                Children = btnChildren,
             };
             tabBtn.Attributes["type"] = "button";
-            tabBtn.Attributes["aria-pressed"] = active ? "true" : "false";
-            tabs.Children.Add(tabBtn);
+            tabBtn.Attributes["role"] = "tab";
+            tabBtn.Attributes["data-slot"] = "arc-starter-prompts-tab";
+            tabBtn.Attributes["data-category"] = tabId;
+            tabsTrack.Children.Add(tabBtn);
         }
+
+        var shuffleSurface = new DrawingSurface(ctx => _shuffleEngine.Paint(
+            ctx.DrawingContext,
+            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(),
+            _iconCache))
+        {
+            Key = "starter-shuffle-glyph",
+            Ref = _shuffleSurfaceRef,
+            Role = Role.Image,
+            Class = "size-4 shrink-0 pointer-events-none",
+        };
+        shuffleSurface.Attributes["data-slot"] = "arc-starter-prompts-shuffle-surface";
+        shuffleSurface.Attributes["aria-hidden"] = "true";
+
+        var shuffleLabel = new UIText(labels.Shuffle)
+        {
+            Ref = _shuffleLabelRef,
+            Class = "text-xs font-medium",
+        };
 
         var shuffleBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _shuffleOffset.Value = _shuffleOffset.Peek() + 1,
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-3 shrink-0"), new UIText("Shuffle")],
+            Ref = _shuffleBtnRef,
+            Class = "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer select-none outline-none transition-colors shrink-0",
+            OnClick = _ => Shuffle(),
+            OnPointerEnter = _ =>
+            {
+                _shuffleHovered = true;
+                _shuffleEngine.SetState(CanShuffleNow, true);
+                InvalidateSurface(_shuffleSurfaceRef);
+            },
+            OnPointerLeave = _ =>
+            {
+                _shuffleHovered = false;
+                _shuffleEngine.SetState(CanShuffleNow, false);
+                InvalidateSurface(_shuffleSurfaceRef);
+            },
+            Children = [shuffleSurface, shuffleLabel],
         };
         shuffleBtn.Attributes["type"] = "button";
         shuffleBtn.Attributes["data-slot"] = "arc-starter-prompts-shuffle";
+        shuffleBtn.Attributes["aria-label"] = labels.ShuffleName;
 
-        tabsRow.Children.Add(tabs);
-        tabsRow.Children.Add(shuffleBtn);
-
-        var grid = new Div { Class = "grid grid-cols-1 gap-2 sm:grid-cols-2" };
-        grid.Attributes["data-slot"] = "arc-starter-prompts-grid";
-        for (int i = 0; i < count; i++)
+        var toolbar = new Div
         {
-            var item = filtered[(i + offset) % filtered.Count];
-            var icon = CategoryIcon(item.Category);
-            var card = new UIButton
-            {
-                Class = "flex flex-col items-start gap-1.5 rounded-control border border-border-subtle bg-surface-muted/40 p-3 text-left hover:border-accent/60 hover:bg-surface-muted transition-colors cursor-pointer",
-                OnClick = _ =>
-                {
-                    _composerText.Value = item.Prompt;
-                    _statusBanner.Value = null;
-                    OnPromptSelected?.Invoke(item);
-                },
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex w-full items-center justify-between gap-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "inline-flex items-center gap-1.5 text-xs font-medium text-foreground",
-                                Children =
-                                [
-                                    ArcSpecialAiParts.Glyph(icon, "size-3.5 shrink-0 text-accent"),
-                                    new UIText(item.Title),
-                                ],
-                            },
-                            new UIText(item.AppName ?? "") { Class = "text-[10px] font-medium text-muted shrink-0" },
-                        ],
-                    },
-                    new UIText(item.Description ?? item.Prompt) { Class = "line-clamp-2 text-[11px] leading-relaxed text-muted" },
-                ],
-            };
-            card.Attributes["type"] = "button";
-            card.Attributes["data-slot"] = "arc-starter-prompts-card";
-            grid.Children.Add(card);
-        }
-
-        var children = new NodeList(5)
-        {
-            new Div
-            {
-                Class = "flex flex-col gap-1",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-2",
-                        Children =
-                        [
-                            ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-4 shrink-0 text-accent"),
-                            new UIText(Greeting) { Class = "text-base font-semibold text-foreground" },
-                        ],
-                    },
-                    new UIText(Description) { Class = "text-xs text-muted" },
-                ],
-            },
-            tabsRow,
-            grid,
+            Class = "mt-5 flex flex-wrap items-center justify-between gap-2",
+            Children = [tabsTrack, shuffleBtn],
         };
+        children.Add(toolbar);
 
+        // 3. Fixed-slot card grid (each slot owns a retained DrawingSurface -> 0 DOM rebuilds)
+        var grid = new Div
+        {
+            Ref = _gridRef,
+            Class = "mt-3 grid grid-cols-1 gap-[10px] sm:grid-cols-2",
+        };
+        grid.Attributes["data-slot"] = "arc-starter-prompts-grid";
+        grid.Attributes["role"] = "group";
+
+        for (int i = 0; i < _slotCount; i++)
+        {
+            int slotIndex = i;
+            var engine = _cardEngines[i];
+            var surfaceRef = _cardSurfaceRefs[i];
+            var btnRef = _cardBtnRefs[i];
+
+            var cardSurface = new DrawingSurface(ctx => engine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                Root?.TextEngine,
+                _iconCache,
+                EffectiveMotionLevel))
+            {
+                Key = FormattableString.Invariant($"starter-card-surf-{i}"),
+                Ref = surfaceRef,
+                Role = Role.Image,
+                Class = "block h-[112px] w-full pointer-events-none",
+            };
+            cardSurface.Attributes["data-slot"] = "arc-starter-prompts-card-surface";
+            cardSurface.Attributes["aria-hidden"] = "true";
+
+            var cardBtn = new UIButton
+            {
+                Key = FormattableString.Invariant($"starter-card-{i}"),
+                Ref = btnRef,
+                Class = "block w-full p-0 m-0 border-0 bg-transparent text-left cursor-pointer outline-none select-none",
+                OnClick = _ => OnCardActivated(slotIndex),
+                OnKeyDown = e => OnCardKeyDown(e, slotIndex),
+                OnPointerEnter = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
+                OnPointerLeave = _ => OnCardPointer(slotIndex, hovered: false, pressed: false),
+                OnPointerDown = _ => OnCardPointer(slotIndex, hovered: true, pressed: true),
+                OnPointerUp = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
+                OnFocus = _ => OnCardFocus(slotIndex, focused: true),
+                OnBlur = _ => OnCardFocus(slotIndex, focused: false),
+                Children = [cardSurface],
+            };
+            cardBtn.Attributes["type"] = "button";
+            cardBtn.Attributes["data-slot"] = "arc-starter-prompts-card";
+            cardBtn.Attributes["data-slot-index"] = i.ToString(CultureInfo.InvariantCulture);
+            grid.Children.Add(cardBtn);
+        }
+        children.Add(grid);
+
+        // 4. Built-in composer (optional via ShowsComposer)
         if (ShowsComposer)
         {
-            var input = new UIInput
+            var inputHost = new StarterPromptsComposerHost
             {
-                Value = text,
-                Placeholder = Placeholder,
-                Class = "flex-1 min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted outline-none",
-                OnInput = e => _composerText.Value = e.Value,
-                OnSubmit = _ => SubmitPrompt(),
+                Key = "starter-composer-host",
+                InitialValue = Text ?? string.Empty,
+                InitialPlaceholder = Placeholder ?? string.Empty,
+                InitialAriaLabel = labels.Composer,
+                OnUserInput = OnComposerUserInput,
+                OnSubmitRequested = Submit,
+                OnEscapeRequested = StopSending,
+                OnHostMounted = h => _composerHost = h,
             };
-            input.Attributes["data-slot"] = "arc-starter-prompts-input";
+
+            var inputWrap = new Div
+            {
+                Ref = _composerInputWrapRef,
+                Class = "w-full",
+                Children = [inputHost],
+            };
+
+            // Footer left: Model mark + optional name
+            var modelChildren = new NodeList(2);
+            if (ModelMark is not null)
+            {
+                modelChildren.Add(ArcSpecialAiParts.Glyph(ModelMark, "size-3.5 shrink-0 text-accent pointer-events-none"));
+            }
+            if (!string.IsNullOrEmpty(ModelName))
+            {
+                modelChildren.Add(new UIText(ModelName!) { Class = "text-[12px] font-medium text-secondary truncate" });
+            }
+            var modelChip = new Div
+            {
+                Ref = _modelRef,
+                Class = "inline-flex items-center gap-1.5 min-w-0 shrink-0",
+                Children = modelChildren,
+            };
+            modelChip.Attributes["data-slot"] = "arc-starter-prompts-model";
+            if (!string.IsNullOrEmpty(ModelName))
+            {
+                modelChip.Attributes["aria-label"] = labels.ModelName(ModelName!);
+            }
+
+            // Footer middle: Retained status surface + Retry button (shown only on Failed)
+            var statusSurface = new DrawingSurface(ctx => _statusEngine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                Root?.TextEngine,
+                _iconCache))
+            {
+                Key = "starter-status-surf",
+                Ref = _statusSurfaceRef,
+                Role = Role.Image,
+                Class = "h-[24px] flex-1 min-w-0 pointer-events-none",
+            };
+            statusSurface.Attributes["data-slot"] = "arc-starter-prompts-status";
+            statusSurface.Attributes["aria-hidden"] = "true";
+
+            var retryBtn = new UIButton
+            {
+                Ref = _retryBtnRef,
+                Class = "rounded-control px-2 py-1 text-xs font-medium text-danger hover:bg-danger-subtle cursor-pointer shrink-0",
+                OnClick = _ => Submit(),
+                Children = [new UIText(labels.Retry)],
+            };
+            retryBtn.Attributes["type"] = "button";
+            retryBtn.Attributes["data-slot"] = "arc-starter-prompts-retry";
+
+            var statusRow = new Div
+            {
+                Class = "flex flex-1 min-w-0 items-center gap-2 px-3",
+                Children = [statusSurface, retryBtn],
+            };
+
+            // Footer right: Round 32x32 send button (ArrowUp <-> Stop square morph)
+            var sendSurface = new DrawingSurface(ctx => _sendEngine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                _iconCache))
+            {
+                Key = "starter-send-surf",
+                Ref = _sendSurfaceRef,
+                Role = Role.Image,
+                Class = "size-8 block pointer-events-none",
+            };
+            sendSurface.Attributes["data-slot"] = "arc-starter-prompts-send-surface";
+            sendSurface.Attributes["aria-hidden"] = "true";
 
             var sendBtn = new UIButton
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "inline-flex items-center gap-1 rounded-control px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0",
-                    sending
-                        ? "bg-danger-subtle text-danger"
-                        : "bg-accent text-accent-foreground hover:bg-accent-strong"),
+                Ref = _sendBtnRef,
+                Class = "inline-flex size-8 items-center justify-center rounded-pill p-0 border-0 bg-transparent cursor-pointer shrink-0 outline-none",
                 OnClick = _ =>
                 {
-                    if (sending) CancelSend();
-                    else SubmitPrompt();
+                    if (_sendStatus == StarterPromptsSendStatus.Sending) StopSending();
+                    else Submit();
                 },
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(sending ? ArcIcons.X : ArcIcons.Send, "size-3.5 shrink-0"),
-                    new UIText(sending ? "Stop" : "Send"),
-                ],
+                OnPointerEnter = _ =>
+                {
+                    _sendHovered = true;
+                    _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, true, EffectiveMotionLevel);
+                    InvalidateSurface(_sendSurfaceRef);
+                },
+                OnPointerLeave = _ =>
+                {
+                    _sendHovered = false;
+                    _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, false, EffectiveMotionLevel);
+                    InvalidateSurface(_sendSurfaceRef);
+                },
+                Children = [sendSurface],
             };
             sendBtn.Attributes["type"] = "button";
             sendBtn.Attributes["data-slot"] = "arc-starter-prompts-send";
+            sendBtn.Attributes["aria-label"] = labels.Send;
 
-            children.Add(new Div
+            var footer = new Div
             {
-                Class = "flex items-center gap-2 rounded-control border border-border bg-surface pl-3 pr-1.5 py-1.5 focus-within:border-accent",
-                Children = [input, sendBtn],
-            });
+                Class = "mt-1.5 flex h-8 items-center justify-between gap-2",
+                Children = [modelChip, statusRow, sendBtn],
+            };
+
+            var composer = new Div
+            {
+                Ref = _composerRef,
+                Class = "mt-4 flex flex-col rounded-[20px] border border-border bg-surface px-4 pt-3 pb-2.5 shadow-resting focus-within:border-border-strong transition-colors",
+                Children = [inputWrap, footer],
+            };
+            composer.Attributes["data-slot"] = "arc-starter-prompts-composer";
+            children.Add(composer);
         }
 
-        if (!string.IsNullOrEmpty(banner))
+        var root = new Div
         {
-            children.Add(new Div
+            Ref = _rootRef,
+            OnKeyDown = e =>
             {
-                Class = "flex items-center gap-1.5 text-[11px] font-medium text-success",
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.CircleCheck, "size-3.5 shrink-0"), new UIText(banner)],
-            });
-        }
+                if (e.Key == "Escape" && _sendStatus == StarterPromptsSendStatus.Sending)
+                {
+                    StopSending();
+                    e.StopPropagation();
+                }
+            },
+            Children = children,
+        };
 
         return ArcSpecialAiParts.Style(
-            new Div { Children = children },
+            root,
             "arc-starter-prompts",
-            "flex w-full max-w-[560px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "flex w-full max-w-[680px] flex-col rounded-[28px] border border-border bg-surface p-7 shadow-resting",
             Class,
             Rest);
     }
 
-    private void SubmitPrompt()
+    // ---- Interaction handlers ----
+
+    private void OnCardActivated(int slotIndex)
     {
-        string trimmed = _composerText.Peek().Trim();
-        if (trimmed.Length == 0) return;
-
-        OnSubmit?.Invoke(trimmed);
-        _sending.Value = true;
-        _statusBanner.Value = null;
-        _timer?.Dispose();
-
-        var clock = Root?.Clock;
-        if (clock is null)
+        if (_isLoading || slotIndex < 0 || slotIndex >= _cardEngines.Count) return;
+        var prompt = _cardEngines[slotIndex].Target;
+        if (prompt is not null)
         {
-            _sending.Value = false;
-            _composerText.Value = "";
-            _statusBanner.Value = "Prompt sent";
+            Pick(prompt);
+        }
+    }
+
+    private void OnCardPointer(int slotIndex, bool hovered, bool pressed)
+    {
+        if (slotIndex < 0 || slotIndex >= _cardEngines.Count) return;
+        _cardEngines[slotIndex].SetInteraction(hovered, pressed, _focusedCardIndex == slotIndex, EffectiveMotionLevel);
+        InvalidateSurface(_cardSurfaceRefs[slotIndex]);
+        EnsureLoopRunning();
+    }
+
+    private void OnCardFocus(int slotIndex, bool focused)
+    {
+        if (slotIndex < 0 || slotIndex >= _cardEngines.Count) return;
+        if (focused)
+        {
+            _focusedCardIndex = slotIndex;
+        }
+        else if (_focusedCardIndex == slotIndex)
+        {
+            _focusedCardIndex = -1;
+        }
+        _cardEngines[slotIndex].SetInteraction(false, false, focused, EffectiveMotionLevel);
+        InvalidateSurface(_cardSurfaceRefs[slotIndex]);
+        EnsureLoopRunning();
+    }
+
+    private void OnTabKeyDown(KeyEvent e, int currentIndex)
+    {
+        if (_tabIds.Count == 0) return;
+        int next = currentIndex;
+        if (e.Key == "ArrowRight") next = (currentIndex + 1) % _tabIds.Count;
+        else if (e.Key == "ArrowLeft") next = (currentIndex + _tabIds.Count - 1) % _tabIds.Count;
+        else if (e.Key == "Home") next = 0;
+        else if (e.Key == "End") next = _tabIds.Count - 1;
+        else if (e.Key == "Enter" || e.Key == " ")
+        {
+            SelectCategory(_tabIds[currentIndex]);
+            e.StopPropagation();
+            return;
+        }
+        else return;
+
+        if (next != currentIndex)
+        {
+            SelectCategory(_tabIds[next]);
+            FocusElement(_tabBtnRefs[next].Current);
+            e.StopPropagation();
+        }
+    }
+
+    private void OnCardKeyDown(KeyEvent e, int currentIndex)
+    {
+        if (_isLoading) return;
+        int liveCount = CountLiveCards();
+        if (liveCount == 0) return;
+
+        int cols = Math.Max(1, _gridColumns);
+        int next = currentIndex;
+
+        switch (e.Key)
+        {
+            case "ArrowRight":
+                next = (currentIndex + 1) % liveCount;
+                break;
+            case "ArrowLeft":
+                next = (currentIndex + liveCount - 1) % liveCount;
+                break;
+            case "ArrowDown":
+                next = currentIndex + cols < liveCount ? currentIndex + cols : currentIndex % cols;
+                if (next >= liveCount) next = liveCount - 1;
+                break;
+            case "ArrowUp":
+                next = currentIndex - cols >= 0
+                    ? currentIndex - cols
+                    : Math.Min(liveCount - 1, currentIndex + ((liveCount - 1 - currentIndex) / cols) * cols);
+                break;
+            case "Home":
+                next = 0;
+                break;
+            case "End":
+                next = liveCount - 1;
+                break;
+            case "Enter":
+            case " ":
+                OnCardActivated(currentIndex);
+                e.StopPropagation();
+                return;
+            default:
+                return;
+        }
+
+        if (next != currentIndex && next >= 0 && next < _cardBtnRefs.Count)
+        {
+            int prev = _focusedCardIndex;
+            _focusedCardIndex = next;
+            if (prev >= 0 && prev < _cardEngines.Count)
+            {
+                _cardEngines[prev].SetInteraction(false, false, false, EffectiveMotionLevel);
+                InvalidateSurface(_cardSurfaceRefs[prev]);
+            }
+            _cardEngines[next].SetInteraction(false, false, true, EffectiveMotionLevel);
+            InvalidateSurface(_cardSurfaceRefs[next]);
+            FocusElement(_cardBtnRefs[next].Current);
+            EnsureLoopRunning();
+            e.StopPropagation();
+        }
+    }
+
+    private void OnComposerUserInput(string value)
+    {
+        SetComposerTextInternal(value, resetStatus: false, syncHost: false);
+    }
+
+    // ---- Internal state synchronization (imperative, 0 DOM rebuilds) ----
+
+    private void ShowPage(IReadOnlyList<StarterPrompt> page, bool animate, bool fromEmpty = false)
+    {
+        var level = EffectiveMotionLevel;
+        for (int i = 0; i < _cardEngines.Count; i++)
+        {
+            StarterPrompt? prompt = i < page.Count ? page[i] : null;
+            StarterPromptCategory? cat = prompt is null ? null : _deck.CategoryOf(prompt);
+            double delay = StarterPromptsToken.StaggerItemSeconds * i;
+            _cardEngines[i].SwapTo(prompt, cat, delay, animate && !_isLoading, fromEmpty, level);
+            InvalidateSurface(_cardSurfaceRefs[i]);
+        }
+        SyncCardElements();
+        SyncShuffleButton();
+    }
+
+    private void SyncTabsAppearance(bool animateGlide)
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        string activeColor = ArcSpecialAiParts.CssColor(tokens.Foreground);
+        string inactiveColor = ArcSpecialAiParts.CssColor(tokens.TextMuted);
+
+        int activeIdx = 0;
+        for (int i = 0; i < _tabIds.Count; i++)
+        {
+            bool active = string.Equals(_tabIds[i], _activeCategory, StringComparison.OrdinalIgnoreCase);
+            if (active) activeIdx = i;
+
+            var btn = _tabBtnRefs[i].Current;
+            if (btn is null) continue;
+            btn.SetAttributeOverride("aria-selected", active ? "true" : "false");
+            btn.SetAttributeOverride("aria-pressed", active ? "true" : "false");
+            btn.SetAttributeOverride("tabindex", active ? "0" : "-1");
+            btn.SetStyleOverride("color", active ? activeColor : inactiveColor);
+        }
+
+        UpdateTabGlideTarget(activeIdx, animateGlide);
+    }
+
+    private void UpdateTabGlideTarget(int activeIdx, bool animate)
+    {
+        if (activeIdx < 0 || activeIdx >= _tabBtnRefs.Count) return;
+
+        var track = _tabsTrackRef.Current;
+        var activeBtn = _tabBtnRefs[activeIdx].Current;
+        double targetX;
+        double targetW;
+
+        if (track is not null && activeBtn is not null)
+        {
+            var trackRect = track.GetBoundingClientRect();
+            var activeRect = activeBtn.GetBoundingClientRect();
+            if (activeRect.Width > 1f)
+            {
+                targetX = activeRect.X - trackRect.X;
+                targetW = activeRect.Width;
+                if (_tabGlide.MoveTo(targetX, targetW, EffectiveMotionLevel, animate))
+                {
+                    InvalidateSurface(_tabGlideSurfaceRef);
+                }
+                return;
+            }
+        }
+        {
+            // Layout fallback before first measure pass (e.g. headless pre-layout)
+            float cursor = StarterPromptsToken.TabTrackPadding;
+            targetX = cursor;
+            targetW = 54.0;
+            for (int i = 0; i < _tabIds.Count; i++)
+            {
+                string label = i == 0 ? EffectiveLabels.All : _deck.Tabs[i - 1].Label;
+                float estW = 24f + label.Length * 7.2f + (i > 0 && _deck.Tabs[i - 1].Icon is not null ? 20f : 0f);
+                if (i == activeIdx)
+                {
+                    targetX = cursor;
+                    targetW = estW;
+                    break;
+                }
+                cursor += estW + 2f;
+            }
+        }
+
+        if (_tabGlide.MoveTo(targetX, targetW, EffectiveMotionLevel, animate))
+        {
+            InvalidateSurface(_tabGlideSurfaceRef);
+        }
+    }
+
+    private void SyncCardElements()
+    {
+        var labels = EffectiveLabels;
+        for (int i = 0; i < _cardBtnRefs.Count; i++)
+        {
+            var btn = _cardBtnRefs[i].Current;
+            if (btn is null) continue;
+
+            var prompt = _cardEngines[i].Target;
+            bool live = prompt is not null && !_isLoading;
+            btn.SetAttributeOverride("tabindex", live ? "0" : "-1");
+            btn.SetAttributeOverride("aria-disabled", live ? "false" : "true");
+            btn.SetAttributeOverride("aria-hidden", (!live && !_isLoading) ? "true" : "false");
+            btn.SetStyleOverride("pointer-events", live ? "auto" : "none");
+
+            if (prompt is not null)
+            {
+                var cat = _deck.CategoryOf(prompt);
+                var app = prompt.ResolveApp();
+                btn.SetAttributeOverride("aria-label", labels.CardName(prompt.Title, app?.Name, cat?.Label));
+                btn.SetAttributeOverride("data-prompt-id", prompt.Id);
+            }
+            else
+            {
+                btn.SetAttributeOverride("aria-label", null);
+                btn.SetAttributeOverride("data-prompt-id", null);
+            }
+        }
+    }
+
+    private void SyncShuffleButton()
+    {
+        bool canShuffle = CanShuffleNow;
+        _shuffleEngine.SetState(canShuffle, _shuffleHovered);
+        InvalidateSurface(_shuffleSurfaceRef);
+
+        if (_shuffleBtnRef.Current is { } btn)
+        {
+            btn.SetAttributeOverride("aria-disabled", canShuffle ? "false" : "true");
+            btn.SetStyleOverride("opacity", canShuffle ? "1" : "0.45");
+            btn.SetStyleOverride("pointer-events", canShuffle ? "auto" : "none");
+        }
+    }
+
+    private void SetComposerTextInternal(string text, bool resetStatus, bool syncHost)
+    {
+        _composerText = text ?? string.Empty;
+        if (string.IsNullOrEmpty(_composerText))
+        {
+            _pickedPrompt = null;
+        }
+        if (resetStatus && _sendStatus != StarterPromptsSendStatus.Sending)
+        {
+            SetSendStatus(StarterPromptsSendStatus.Idle, null, simulated: false);
+        }
+        else if (!resetStatus
+            && _sendStatus is StarterPromptsSendStatus.Sent or StarterPromptsSendStatus.Stopped or StarterPromptsSendStatus.Failed
+            && !string.IsNullOrEmpty(_composerText))
+        {
+            SetSendStatus(StarterPromptsSendStatus.Idle, null, simulated: false);
+        }
+
+        if (syncHost)
+        {
+            _composerHost?.SyncValue(_composerText, _sendStatus == StarterPromptsSendStatus.Sending, EffectiveLabels.Composer);
+        }
+        SyncComposerChrome();
+    }
+
+    private void SetSendStatus(StarterPromptsSendStatus status, string? error, bool simulated)
+    {
+        _sendStatus = status;
+        _sendError = status == StarterPromptsSendStatus.Failed ? error : null;
+        _sentSimulated = simulated;
+
+        var labels = EffectiveLabels;
+        string statusText = status switch
+        {
+            StarterPromptsSendStatus.Sending => labels.Sending,
+            StarterPromptsSendStatus.Sent => simulated ? labels.SentSimulated : labels.Sent,
+            StarterPromptsSendStatus.Stopped => labels.Stopped,
+            StarterPromptsSendStatus.Failed => string.IsNullOrWhiteSpace(error) ? labels.Failed : error!,
+            _ => string.Empty,
+        };
+
+        _statusEngine.SetStatus(status, statusText, EffectiveMotionLevel);
+        InvalidateSurface(_statusSurfaceRef);
+
+        _composerHost?.SyncValue(_composerText, status == StarterPromptsSendStatus.Sending, labels.Composer);
+        SyncComposerChrome();
+        OnSendStatusChanged?.Invoke(status);
+        EnsureLoopRunning();
+    }
+
+    private void SyncComposerChrome()
+    {
+        bool sending = _sendStatus == StarterPromptsSendStatus.Sending;
+        bool canSend = CanSendNow;
+        var labels = EffectiveLabels;
+
+        _sendEngine.SetState(sending, canSend, _sendHovered, EffectiveMotionLevel);
+        InvalidateSurface(_sendSurfaceRef);
+
+        if (_sendBtnRef.Current is { } sendBtn)
+        {
+            sendBtn.SetAttributeOverride("aria-label", sending ? labels.StopSending : labels.Send);
+            sendBtn.SetAttributeOverride("aria-disabled", canSend ? "false" : "true");
+            sendBtn.SetStyleOverride("pointer-events", canSend ? "auto" : "none");
+        }
+
+        if (_retryBtnRef.Current is { } retryBtn)
+        {
+            retryBtn.SetStyleOverride("display", _sendStatus == StarterPromptsSendStatus.Failed ? null : "none");
+        }
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-send-status", _sendStatus.ToString().ToLowerInvariant());
+        }
+    }
+
+    private void ApplyComposerTextOpacity(double opacity)
+    {
+        if (_composerInputWrapRef.Current is { } wrap)
+        {
+            wrap.SetStyleOverride("opacity", Math.Clamp(opacity, 0.0, 1.0).ToString("0.###", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 1.0) return;
+
+        bool narrow = width < StarterPromptsToken.NarrowWidth;
+        bool compactShuffle = width < StarterPromptsToken.CompactShuffleWidth;
+        int cols = _slotCount > 1 && width >= StarterPromptsToken.TwoColumnMinWidth ? 2 : 1;
+
+        _isNarrow = narrow;
+        _isCompactShuffle = compactShuffle;
+        _gridColumns = cols;
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetStyleOverride("padding", narrow ? "18px" : "28px");
+            rootEl.SetStyleOverride("border-radius", narrow ? "20px" : "28px");
+            rootEl.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
+            rootEl.SetAttributeOverride("data-compact", compactShuffle ? "true" : "false");
+        }
+
+        if (_greetingRef.Current is { } greetingEl)
+        {
+            greetingEl.SetStyleOverride("font-size", narrow ? "20px" : "24px");
+            greetingEl.SetStyleOverride("line-height", narrow ? "26px" : "30px");
+        }
+
+        if (_shuffleLabelRef.Current is { } shuffleLabel)
+        {
+            shuffleLabel.SetStyleOverride("display", compactShuffle ? "none" : null);
+        }
+
+        if (_gridRef.Current is { } gridEl)
+        {
+            gridEl.SetStyleOverride("grid-template-columns", cols == 2 ? "repeat(2, minmax(0, 1fr))" : "repeat(1, minmax(0, 1fr))");
+        }
+
+        // Re-sync gliding pill target after layout width changes
+        int activeIdx = FindActiveTabIndex();
+        UpdateTabGlideTarget(activeIdx, animate: false);
+    }
+
+    private double MeasureRootWidth()
+    {
+        if (_rootRef.Current is { } rootEl)
+        {
+            var rect = rootEl.GetBoundingClientRect();
+            if (rect.Width > 1f) return rect.Width;
+        }
+        return 680.0;
+    }
+
+    // ---- Async send completion ----
+
+    private async Task AwaitCustomSendAsync(Task task, int version)
+    {
+        try
+        {
+            await task;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (version != _sendVersion || !IsMounted) return;
+            string msg = string.IsNullOrWhiteSpace(ex.Message) ? EffectiveLabels.Failed : ex.Message;
+            SetSendStatus(StarterPromptsSendStatus.Failed, msg, simulated: false);
+            Announce(EffectiveLabels.FailedAnnouncement(msg));
             return;
         }
 
-        _timer = clock.Schedule(TimeSpan.FromMilliseconds(550), () =>
+        CompleteSend(version, simulated: false);
+    }
+
+    private void CompleteSend(int version, bool simulated)
+    {
+        if (version != _sendVersion || _sendStatus != StarterPromptsSendStatus.Sending)
         {
-            _sending.Value = false;
-            _composerText.Value = "";
-            _statusBanner.Value = "Prompt sent";
-            _timer = null;
-        });
+            return;
+        }
+        _pickedPrompt = null;
+        _composerText = string.Empty;
+        _simulatedSendActive = false;
+        _simulatedSendRemaining = 0.0;
+        SetSendStatus(StarterPromptsSendStatus.Sent, null, simulated);
+        Announce(simulated ? EffectiveLabels.SentSimulatedAnnouncement : EffectiveLabels.SentAnnouncement);
     }
 
-    private void CancelSend()
+    // ---- Single shared UIClock frame loop (auto-stops when settled -> 0 idle timers) ----
+
+    private bool NeedsFrameLoop()
     {
-        _timer?.Dispose();
-        _timer = null;
-        _sending.Value = false;
-        _statusBanner.Value = "Stopped";
+        if (!IsMounted) return false;
+        var level = EffectiveMotionLevel;
+        if (_simulatedSendActive) return true;
+        if (_tabGlide.IsAnimating) return true;
+        if (_shuffleEngine.IsAnimating) return true;
+        if (_textFadeActive) return true;
+        if (_statusEngine.IsAnimating(level)) return true;
+        if (_sendEngine.IsAnimating(level)) return true;
+        for (int i = 0; i < _cardEngines.Count; i++)
+        {
+            if (_cardEngines[i].IsAnimating(level)) return true;
+        }
+        return false;
     }
 
-    private static AwAUI.Svg.SvgDocument CategoryIcon(string category) => category switch
+    private void EnsureLoopRunning()
     {
-        "code" => ArcIcons.Terminal,
-        "analyze" => ArcIcons.ChartLine,
-        "write" => ArcIcons.PenLine,
-        _ => ArcIcons.Lightbulb,
-    };
+        if (!IsMounted) return;
+        if (!NeedsFrameLoop())
+        {
+            StopLoop();
+            return;
+        }
+        if (_frameTimer is not null) return;
+
+        var clock = Root?.Clock;
+        if (clock is null) return;
+
+        _hasLastTick = false;
+        _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+    }
+
+    private void StopLoop()
+    {
+        if (_frameTimer is not null)
+        {
+            _frameTimer.Dispose();
+            _frameTimer = null;
+        }
+        _hasLastTick = false;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        var clock = Root?.Clock;
+        double dt = 0.016;
+        if (clock is not null)
+        {
+            var now = clock.Now;
+            if (_hasLastTick)
+            {
+                dt = Math.Clamp((now - _lastTick).TotalSeconds, 0.001, 0.05);
+            }
+            _lastTick = now;
+            _hasLastTick = true;
+        }
+
+        var level = EffectiveMotionLevel;
+
+        // Track responsive root width passively
+        if (_containerWidthOverride is null && _rootRef.Current is { } rootEl)
+        {
+            double w = rootEl.GetBoundingClientRect().Width;
+            if (w > 1.0)
+            {
+                bool narrow = w < StarterPromptsToken.NarrowWidth;
+                bool compact = w < StarterPromptsToken.CompactShuffleWidth;
+                int cols = _slotCount > 1 && w >= StarterPromptsToken.TwoColumnMinWidth ? 2 : 1;
+                if (narrow != _isNarrow || compact != _isCompactShuffle || cols != _gridColumns)
+                {
+                    UpdateResponsiveLayout(w);
+                }
+            }
+        }
+
+        // 1. Tab glide pill
+        if (_tabGlide.Step(dt, level))
+        {
+            InvalidateSurface(_tabGlideSurfaceRef);
+        }
+
+        // 2. Shuffle icon spin
+        if (_shuffleEngine.Step(dt, level))
+        {
+            InvalidateSurface(_shuffleSurfaceRef);
+        }
+
+        // 3. Card slots (staggered crossfade, hover lift/arrow, skeleton breath)
+        for (int i = 0; i < _cardEngines.Count; i++)
+        {
+            if (_cardEngines[i].Step(dt, level))
+            {
+                InvalidateSurface(_cardSurfaceRefs[i]);
+            }
+        }
+
+        // 4. Composer text fade-in on card pick (160ms)
+        if (_textFadeActive)
+        {
+            if (level != ArcMotionLevel.Full)
+            {
+                _textFadeActive = false;
+                ApplyComposerTextOpacity(1.0);
+            }
+            else
+            {
+                _textFadeElapsed += dt;
+                double t = Math.Clamp(_textFadeElapsed / StarterPromptsToken.TextFadeSeconds, 0.0, 1.0);
+                ApplyComposerTextOpacity(StarterPromptsToken.EaseStandard(t));
+                if (t >= 1.0)
+                {
+                    _textFadeActive = false;
+                }
+            }
+        }
+
+        // 5. Footer status crossfade / spinner
+        if (_statusEngine.Step(dt, level))
+        {
+            InvalidateSurface(_statusSurfaceRef);
+        }
+
+        // 6. Round send button ArrowUp <-> Stop square morph
+        if (_sendEngine.Step(dt, level))
+        {
+            InvalidateSurface(_sendSurfaceRef);
+        }
+
+        // 7. Simulated send countdown
+        if (_simulatedSendActive)
+        {
+            _simulatedSendRemaining -= dt;
+            if (_simulatedSendRemaining <= 0.0)
+            {
+                CompleteSend(_sendVersion, simulated: true);
+            }
+        }
+
+        if (NeedsFrameLoop() && clock is not null)
+        {
+            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+        }
+        else
+        {
+            _hasLastTick = false;
+        }
+    }
+
+    // ---- Helpers ----
+
+    private string NormalizeTabId(string id)
+    {
+        if (string.Equals(id, StarterPromptsDeck.AllId, StringComparison.OrdinalIgnoreCase))
+        {
+            return StarterPromptsDeck.AllId;
+        }
+        for (int i = 0; i < _deck.Tabs.Count; i++)
+        {
+            if (string.Equals(_deck.Tabs[i].Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return _deck.Tabs[i].Id;
+            }
+        }
+        return StarterPromptsDeck.AllId;
+    }
+
+    private int FindActiveTabIndex()
+    {
+        for (int i = 0; i < _tabIds.Count; i++)
+        {
+            if (string.Equals(_tabIds[i], _activeCategory, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private int CountLiveCards()
+    {
+        int count = 0;
+        for (int i = 0; i < _cardEngines.Count; i++)
+        {
+            if (_cardEngines[i].Target is not null) count++;
+        }
+        return count;
+    }
+
+    private void Announce(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        LastAnnouncement = text;
+        if (_announcerRef.Current is { } el)
+        {
+            el.SetAttributeOverride("data-announcement", text);
+        }
+    }
+
+    private static void FocusElement(Element? el)
+    {
+        el?.Focus();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateSurface(_tabGlideSurfaceRef);
+        InvalidateSurface(_shuffleSurfaceRef);
+        for (int i = 0; i < _cardSurfaceRefs.Count; i++)
+        {
+            InvalidateSurface(_cardSurfaceRefs[i]);
+        }
+        InvalidateSurface(_statusSurfaceRef);
+        InvalidateSurface(_sendSurfaceRef);
+    }
+
+    private static void InvalidateSurface(Ref<Element> surfRef)
+    {
+        if (surfRef.Current is DrawingSurfaceElement surf)
+        {
+            surf.InvalidatePaint();
+        }
+    }
 }

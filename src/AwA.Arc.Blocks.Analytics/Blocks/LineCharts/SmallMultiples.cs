@@ -121,9 +121,11 @@ public sealed partial class SmallMultiples : Component
             Color surfaceCol = tokens.Surface;
             var valsSnap = g.Values;
 
-            var miniPlot = new PaintSurface((dc, bounds) =>
+            var miniPlot = new DrawingSurface(ctx =>
             {
-                if (valsSnap.Count < 2) return;
+                var dc = ctx.DrawingContext;
+                var bounds = ctx.ContentBox;
+                if (valsSnap.Count < 2 || bounds.Width <= 4f || bounds.Height <= 4f) return;
                 float padX = 8f, padY = 8f;
                 float pw = MathF.Max(1f, bounds.Width - padX * 2f);
                 float ph = MathF.Max(1f, bounds.Height - padY * 2f);
@@ -134,24 +136,20 @@ public sealed partial class SmallMultiples : Component
                 float MapX(int k) => left + pw * (k / (float)Math.Max(1, valsSnap.Count - 1));
                 float MapY(double v) => bottom - (float)((v - yMin) / (yMax - yMin)) * ph;
 
-                // Subtle horizontal mid gridline
                 dc.DrawLine(new Point(left, top + ph * 0.5f), new Point(left + pw, top + ph * 0.5f), gridCol, new Stroke(1f));
 
-                // Area fill
-                var area = new PathBuilder();
-                area.MoveTo(MapX(0), bottom);
-                for (int k = 0; k < valsSnap.Count; k++) area.LineTo(MapX(k), MapY(valsSnap[k]));
-                area.LineTo(MapX(valsSnap.Count - 1), bottom);
-                area.Close();
-                dc.FillPath(area.ToPath(), ArcColor.WithOpacity(stroke, 0.14));
+                var pb = new PathBuilder();
+                pb.MoveTo(MapX(0), bottom);
+                for (int k = 0; k < valsSnap.Count; k++) pb.LineTo(MapX(k), MapY(valsSnap[k]));
+                pb.LineTo(MapX(valsSnap.Count - 1), bottom);
+                pb.Close();
+                dc.FillPath(pb.ToPathShared(), ArcColor.WithOpacity(stroke, 0.14));
 
-                // Line
-                var line = new PathBuilder();
-                line.MoveTo(MapX(0), MapY(valsSnap[0]));
-                for (int k = 1; k < valsSnap.Count; k++) line.LineTo(MapX(k), MapY(valsSnap[k]));
-                dc.StrokePath(line.ToPath(), stroke, new Stroke(2f, StrokeCap.Round, StrokeJoin.Round));
+                pb.Clear();
+                pb.MoveTo(MapX(0), MapY(valsSnap[0]));
+                for (int k = 1; k < valsSnap.Count; k++) pb.LineTo(MapX(k), MapY(valsSnap[k]));
+                dc.StrokePath(pb.ToPathShared(), stroke, new Stroke(2f, StrokeCap.Round, StrokeJoin.Round));
 
-                // Synced crosshair
                 int ci = Math.Clamp(cursor, 0, valsSnap.Count - 1);
                 float cx = MapX(ci);
                 float cy = MapY(valsSnap[ci]);
@@ -162,8 +160,10 @@ public sealed partial class SmallMultiples : Component
             {
                 Width = 220f,
                 Height = 92f,
+                PaintVersion = cursor * 31 + (scaleMode == "shared" ? 1 : 0),
+                ClipToBounds = true,
                 Style = "width: 100%; height: 92px;",
-                Class = "block",
+                Class = "block select-none",
             };
 
             panels.Add(new Div

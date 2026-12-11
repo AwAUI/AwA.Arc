@@ -64,8 +64,10 @@ internal static class CoverFlowArt
     ];
 
     private readonly record struct LayoutCacheKey(string Title, int WidthDeci, int FontDeci, uint ColorArgb);
+    private readonly record struct CoverListCacheKey(int ArtIndex, string Title, bool IsBook, uint AccentKey, int WidthDeci, int HeightDeci);
 
     private static readonly ConditionalWeakTable<TextEngine, ConcurrentDictionary<LayoutCacheKey, TextLayout>> s_layoutCaches = new();
+    private static readonly ConditionalWeakTable<TextEngine, ConcurrentDictionary<CoverListCacheKey, DisplayList>> s_coverListCaches = new();
 
     private static IReadOnlyList<CoverFlowItem>? s_defaultAlbums;
     private static IReadOnlyList<CoverFlowItem>? s_defaultBooks;
@@ -132,7 +134,51 @@ internal static class CoverFlowArt
         }
 
         int artIndex = item.PaletteIndex ?? index;
+        if (bounds.X == 0f && bounds.Y == 0f)
+        {
+            var list = GetOrBuildEditorialCoverList(bounds.Width, bounds.Height, artIndex, item.Title ?? string.Empty, isBook, item.AccentColor, textEngine);
+            dc.DrawDisplayList(list);
+            return;
+        }
         PaintEditorialCover(dc, bounds, artIndex, item.Title, isBook, item.AccentColor, textEngine);
+    }
+
+    private static DisplayList GetOrBuildEditorialCoverList(
+        float width,
+        float height,
+        int artIndex,
+        string title,
+        bool isBook,
+        Color? accentOverride,
+        TextEngine textEngine)
+    {
+        var cache = s_coverListCaches.GetOrCreateValue(textEngine);
+        uint accentKey = accentOverride is { } ac
+            ? ((uint)(byte)Math.Clamp((int)MathF.Round(ac.A * 255f), 0, 255) << 24)
+              | ((uint)(byte)Math.Clamp((int)MathF.Round(ac.R * 255f), 0, 255) << 16)
+              | ((uint)(byte)Math.Clamp((int)MathF.Round(ac.G * 255f), 0, 255) << 8)
+              | (uint)(byte)Math.Clamp((int)MathF.Round(ac.B * 255f), 0, 255)
+            : 0u;
+        var key = new CoverListCacheKey(
+            artIndex,
+            title,
+            isBook,
+            accentKey,
+            (int)MathF.Round(width * 10f),
+            (int)MathF.Round(height * 10f));
+        if (cache.TryGetValue(key, out var existing))
+        {
+            return existing;
+        }
+        if (cache.Count >= 128)
+        {
+            cache.Clear();
+        }
+        using var rec = new DrawingContext(1024);
+        PaintEditorialCover(rec, new Rect(0f, 0f, width, height), artIndex, title, isBook, accentOverride, textEngine);
+        var built = rec.Finish();
+        cache[key] = built;
+        return built;
     }
 
     /// <summary>

@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
@@ -10,475 +16,2088 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Visualization mode of an <see cref="AskYourData"/> answer.</summary>
-public enum AskYourDataChartKind
-{
-    Bar,
-    Line,
-    Table,
-}
-
-/// <summary>Execution stage of an <see cref="AskYourData"/> query.</summary>
-public enum AskYourDataStage
-{
-    Idle,
-    Writing,
-    Running,
-    Done,
-    Empty,
-    Error,
-}
-
-/// <summary>One data series charted inside <see cref="AskYourData"/>.</summary>
-public sealed record AskYourDataSeries(
-    string Id,
-    string Label,
-    IReadOnlyList<double> Values,
-    Color? Color = null);
-
-/// <summary>Structured analytics result returned for a natural-language question.</summary>
-public sealed record AskYourDataResult(
-    string Title,
-    string? Subtitle,
-    IReadOnlyList<string> Categories,
-    IReadOnlyList<AskYourDataSeries> Series,
-    string Sql,
-    string Insight);
-
 /// <summary>
-/// Natural-language database analytics card: ask a question, inspect generated SQL, switch between
-/// interactive vector Bar chart, Line chart, and tabular views, and read the synthesized AI insight.
+/// Natural-language database analytics card (1:1 fidelity rebuild of official <c>TKCode.Arc.AskYourData</c>)
+/// engineered on retained <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop
+/// with strictly 0 per-frame DOM rebuilds and 0 idle timers:
+/// <list type="bullet">
+///   <item>Question bar with source badge, natural-language input, and Ask / Stop circular action.</item>
+///   <item>Collapsible Generated SQL panel with spinning/success/error/stopped status glyph, crossfading dialect/rows/duration meta, Copy → Check 1.9 s morph button, spring-rotated chevron, and syntax-highlighted streaming SQL reveal (140 ms per-chunk fades, Light/Dark OKLCH palette).</item>
+///   <item>Running state with rolling tabular rows-scanned odometer over a 12-bar breathing skeleton (1.6 s sine).</item>
+///   <item>Switchable Bar (stacked or grouped), Line, and Table result views in a fixed 200 px plot area with hover/keyboard column spotlight, dashed crosshair, ringed dots, and auto-flipping floating tooltip card.</item>
+///   <item>Streaming AI narrative insight below the chart with 2-line reserved height and 140 ms per-chunk fades.</item>
+///   <item>Full <see cref="GenerateSql"/>, <see cref="StreamSql"/>, <see cref="RunQuery"/>, <see cref="QueryHandler"/>, and <see cref="Simulation"/> support, Light/Dark OKLCH parity, <c>Full / Reduced / Off</c> motion compliance, and 100% backward compatibility.</item>
+/// </list>
 /// </summary>
 public sealed partial class AskYourData : Component
 {
-    private static readonly TimeSpan QueryDelay = TimeSpan.FromMilliseconds(550);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly AskYourDataSource s_unnamedSource = new();
 
-    private static readonly string[] s_defaultSuggestions =
-    [
-        "Weekly signups by plan",
-        "Monthly expansion MRR by region",
-        "API error rate over last 6 weeks",
-    ];
+    private enum SimPhase : byte
+    {
+        None,
+        Think,
+        RevealSql,
+        RunQuery,
+        InsightDelay,
+        RevealInsight,
+    }
 
-    private static readonly AskYourDataResult s_defaultResult = new(
-        "Weekly signups by plan",
-        "PostgreSQL · 6 weeks · 2,140 total signups · 184ms",
-        ["W1", "W2", "W3", "W4", "W5", "W6"],
-        [
-            new("pro", "Pro", [180, 215, 240, 265, 310, 345]),
-            new("team", "Team", [72, 84, 96, 112, 128, 152]),
-        ],
-        "SELECT date_trunc('week', created_at) AS week,\n       plan,\n       count(*) AS signups\nFROM workspaces\nWHERE created_at >= now() - interval '6 weeks'\nGROUP BY 1, 2 ORDER BY 1;",
-        "Pro signups grew +91% over six weeks while Team conversions accelerated in W5–W6 after the SSO release.");
+    // ---- Element Refs (zero-DOM-rebuild imperative updates) ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _probeRef = new();
+    private readonly Ref<Element> _sourceNameRef = new();
+    private readonly Ref<Element> _inputRef = new();
+    private readonly Ref<Element> _askBtnRef = new();
+    private readonly Ref<Element> _askArrowRef = new();
+    private readonly Ref<Element> _askStopRef = new();
+    private readonly Ref<Element> _sqlBlockRef = new();
+    private readonly Ref<Element> _sqlToggleRef = new();
+    private readonly Ref<Element> _sqlStatusSurfaceRef = new();
+    private readonly Ref<Element> _sqlMetaSurfaceRef = new();
+    private readonly Ref<Element> _copySqlBtnRef = new();
+    private readonly Ref<Element> _copySqlSurfaceRef = new();
+    private readonly Ref<Element> _sqlChevronSurfaceRef = new();
+    private readonly Ref<Element> _sqlFoldRef = new();
+    private readonly Ref<Element> _sqlSurfaceRef = new();
+    private readonly Ref<Element> _stageStatusSurfaceRef = new();
+    private readonly Ref<Element> _titleSurfaceRef = new();
+    private readonly Ref<Element> _subtitleSurfaceRef = new();
+    private readonly Ref<Element> _switchRef = new();
+    private readonly Ref<Element> _barBtnRef = new();
+    private readonly Ref<Element> _lineBtnRef = new();
+    private readonly Ref<Element> _tableBtnRef = new();
+    private readonly Ref<Element> _compactSwitchRef = new();
+    private readonly Ref<Element> _compactBarBtnRef = new();
+    private readonly Ref<Element> _compactLineBtnRef = new();
+    private readonly Ref<Element> _compactTableBtnRef = new();
+    private readonly Ref<Element> _suggestionsViewRef = new();
+    private readonly Ref<Element> _suggestionsTitleRef = new();
+    private readonly Ref<Element> _runningViewRef = new();
+    private readonly Ref<Element> _rowsRowRef = new();
+    private readonly Ref<Element> _rowsSurfaceRef = new();
+    private readonly Ref<Element> _skeletonSurfaceRef = new();
+    private readonly Ref<Element> _resultViewRef = new();
+    private readonly Ref<Element> _legendSurfaceRef = new();
+    private readonly Ref<Element> _chartSurfaceRef = new();
+    private readonly Ref<Element> _tableSurfaceRef = new();
+    private readonly Ref<Element> _insightSurfaceRef = new();
+    private readonly Ref<Element> _errorViewRef = new();
+    private readonly Ref<Element> _errorWellRef = new();
+    private readonly Ref<Element> _errorSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    private readonly State<string> _question = new("Weekly signups by plan");
-    private readonly State<AskYourDataStage> _stage = new(AskYourDataStage.Done);
-    private readonly State<AskYourDataChartKind> _chart = new(AskYourDataChartKind.Bar);
-    private readonly State<bool> _sqlOpen = new(false);
-    private readonly State<AskYourDataResult> _result = new(s_defaultResult);
+    // ---- Retained Rendering Engines ----
+    private readonly AskYourDataChartEngine _chartEngine = new();
+    private readonly AskYourDataTableEngine _tableEngine = new();
+    private readonly AskYourDataLegendEngine _legendEngine = new();
+    private readonly AskYourDataRevealEngine _sqlEngine = new(isSql: true);
+    private readonly AskYourDataRevealEngine _insightEngine = new(isSql: false);
+    private readonly AskYourDataSkeletonEngine _skeletonEngine = new();
+    private readonly AskYourDataRowsEngine _rowsEngine = new();
+    private readonly AskYourDataStatusGlyphEngine _sqlStatusEngine = new();
+    private readonly AskYourDataStatusGlyphEngine _stageStatusEngine = new();
+    private readonly AskYourDataCopyGlyphEngine _copyEngine = new();
+    private readonly AskYourDataChevronEngine _chevronEngine = new();
+    private readonly AskYourDataLabelSwapEngine _sqlMetaEngine = new(12f, FontWeight.Normal, isMuted: true);
+    private readonly AskYourDataLabelSwapEngine _titleEngine = new(AskYourDataToken.TitleFontSize, FontWeight.Medium, isMuted: false);
+    private readonly AskYourDataLabelSwapEngine _subtitleEngine = new(AskYourDataToken.SubtitleFontSize, FontWeight.Normal, isMuted: true);
+    private readonly AskYourDataRevealEngine _errorEngine = new(isSql: false);
 
-    private IDisposable? _timer;
+    // ---- Cached Delegates (zero per-frame delegate allocation) ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintProbe;
+    private readonly Action<DrawingSurfacePaintContext> _paintSqlStatus;
+    private readonly Action<DrawingSurfacePaintContext> _paintStageStatus;
+    private readonly Action<DrawingSurfacePaintContext> _paintSqlMeta;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureSqlMeta;
+    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
+    private readonly Action<DrawingSurfacePaintContext> _paintChevron;
+    private readonly Action<DrawingSurfacePaintContext> _paintSql;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureSql;
+    private readonly Action<DrawingSurfacePaintContext> _paintTitle;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureTitle;
+    private readonly Action<DrawingSurfacePaintContext> _paintSubtitle;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureSubtitle;
+    private readonly Action<DrawingSurfacePaintContext> _paintRows;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureRows;
+    private readonly Action<DrawingSurfacePaintContext> _paintSkeleton;
+    private readonly Action<DrawingSurfacePaintContext> _paintLegend;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureLegend;
+    private readonly Action<DrawingSurfacePaintContext> _paintChart;
+    private readonly Action<DrawingSurfacePaintContext> _paintTable;
+    private readonly Action<DrawingSurfacePaintContext> _paintInsight;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInsight;
+    private readonly Action<DrawingSurfacePaintContext> _paintError;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureError;
 
-    public string SourceName { get; set; } = "analytics";
-    public string Dialect { get; set; } = "PostgreSQL";
-    public IReadOnlyList<string>? Suggestions { get; set; }
-    public AskYourDataResult? InitialResult { get; set; }
+    // ---- Run & Simulation State ----
+    private AskYourDataSimulation? _defaultSimulation;
+    private AskYourDataStage _stage = AskYourDataStage.Done;
+    private AskYourDataResult? _result;
+    private AskYourDataChartKind _view = AskYourDataChartKind.Bar;
+    private string _questionText = string.Empty;
+    private string _asked = string.Empty;
+    private string _sql = string.Empty;
+    private bool _sqlOpen;
+    private bool? _sqlChoice;
+    private bool _sqlWritten;
+    private double _sqlFoldProgress;
+    private string? _errorMessage;
+    private AskYourDataErrorStage _errorStage;
+    private long _rowsShown;
+    private bool _compact;
+    private string _lastAnnouncement = string.Empty;
+    private bool _initialized;
+    private int _runId;
+    private CancellationTokenSource? _runCts;
+
+    // Clock-driven simulation & reveal pacing (0 wall-clock timers, 100% deterministic in tests!)
+    private SimPhase _simPhase = SimPhase.None;
+    private double _simTimer;
+    private int _simStep;
+    private long _simTotalRows;
+    private string _simPendingSql = string.Empty;
+    private AskYourDataResult? _simPendingResult;
+    private List<int>? _revealEnds;
+    private int _revealCursor;
+    private bool _revealIsSql;
+    private bool _isSimulatedRun;
+
+    // Single UIClock loop
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+
+    // Property backing fields
+    private string _sourceName = "analytics";
+    private bool _sourceNameExplicit;
+    private string _dialect = "PostgreSQL";
+    private bool _dialectExplicit;
+    private string? _questionProp;
+    private AskYourDataSource? _sourceProp;
+    private AskYourDataSimulation? _simulationProp;
+    private bool _simulationExplicit;
+    private IReadOnlyList<string>? _suggestionsProp;
+    private AskYourDataResult? _initialResultProp;
+    private AskYourDataStage? _initialStageProp;
+    private AskYourDataChartKind? _chartProp;
+    private AskYourDataChartKind _defaultChart = AskYourDataChartKind.Bar;
+    private bool? _autoRunProp;
+    private bool _keepSqlOpen;
+    private AskYourDataLabels _labels = AskYourDataLabels.Default;
+    private ArcMotionLevel? _motionLevelOverride;
+
+    private int _buildCount;
+
+    public AskYourData()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintProbe = static _ => { };
+        _paintSqlStatus = ctx => _sqlStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _paintStageStatus = ctx => _stageStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _paintSqlMeta = ctx => _sqlMetaEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureSqlMeta = ctx => _sqlMetaEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintCopy = ctx => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _paintChevron = ctx => _chevronEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _paintSql = ctx => _sqlEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureSql = ctx => _sqlEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintTitle = ctx => _titleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureTitle = ctx => _titleEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintSubtitle = ctx => _subtitleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureSubtitle = ctx => _subtitleEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintRows = ctx => _rowsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureRows = ctx => _rowsEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _paintSkeleton = ctx => _skeletonEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        _paintLegend = ctx => _legendEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureLegend = ctx => _legendEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintChart = ctx => _chartEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _paintTable = ctx => _tableEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _paintInsight = ctx => _insightEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureInsight = ctx => _insightEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintError = ctx => _errorEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        _measureError = ctx => _errorEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+    }
+
+    private static float AvailWidth(in DrawingSurfaceMeasureContext ctx)
+        => ctx.Constraints.Width.IsDefinite ? ctx.Constraints.Width.Value : float.PositiveInfinity;
+
+    // ------------------------------------------------------------------ Public Properties (100% backward compatible + 1:1 TKCode.Arc)
+
+    /// <summary>Legacy/convenience database name shown in the field (default <c>"analytics"</c>).</summary>
+    public string SourceName
+    {
+        get => _sourceNameExplicit ? _sourceName : (EffectiveSource.Name.Length > 0 ? EffectiveSource.Name : _sourceName);
+        set
+        {
+            _sourceNameExplicit = true;
+            _sourceName = value ?? string.Empty;
+            if (IsMounted) SyncAllImperative(animate: false);
+        }
+    }
+
+    /// <summary>Legacy/convenience SQL dialect shown in the SQL metadata (default <c>"PostgreSQL"</c>).</summary>
+    public string Dialect
+    {
+        get => _dialectExplicit ? _dialect : (EffectiveSource.Dialect ?? _dialect);
+        set
+        {
+            _dialectExplicit = true;
+            _dialect = value ?? string.Empty;
+            if (IsMounted) SyncAllImperative(animate: false);
+        }
+    }
+
+    /// <summary>The question in the field. Null uses the simulation's question.</summary>
+    public string? Question
+    {
+        get => _questionProp ?? _questionText;
+        set
+        {
+            _questionProp = value;
+            _questionText = value ?? string.Empty;
+            if (IsMounted) SyncInputAndAskButton();
+        }
+    }
+
+    /// <summary>Placeholder of the empty question field.</summary>
+    public string Placeholder { get; set; } = "Ask a question about your data";
+
+    /// <summary>Database metadata (name, dialect, optional mark). Null uses simulation's source or <see cref="SourceName"/>/<see cref="Dialect"/>.</summary>
+    public AskYourDataSource? Source
+    {
+        get => _sourceProp;
+        set
+        {
+            _sourceProp = value;
+            if (IsMounted) SyncAllImperative(animate: false);
+        }
+    }
+
+    /// <summary>Starter prompt suggestions. Null uses simulation's suggestions; empty list hides them.</summary>
+    public IReadOnlyList<string>? Suggestions
+    {
+        get => _suggestionsProp;
+        set
+        {
+            _suggestionsProp = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Optional pre-populated analytics result shown immediately on mount.</summary>
+    public AskYourDataResult? InitialResult
+    {
+        get => _initialResultProp;
+        set
+        {
+            _initialResultProp = value;
+            if (IsMounted && value is not null)
+            {
+                ShowResultImmediate(value);
+            }
+        }
+    }
+
+    /// <summary>Optional initial stage override (e.g. <see cref="AskYourDataStage.Idle"/> to start on the empty prompt state).</summary>
+    public AskYourDataStage? InitialStage
+    {
+        get => _initialStageProp;
+        set => _initialStageProp = value;
+    }
+
+    /// <summary>Built-in/custom simulation played when no SQL/query delegates are wired.</summary>
+    public AskYourDataSimulation? Simulation
+    {
+        get => _simulationProp;
+        set
+        {
+            _simulationExplicit = true;
+            _simulationProp = value;
+            if (IsMounted && GenerateSql is null && StreamSql is null && RunQuery is null)
+            {
+                ResetToIdle();
+                if (EffectiveAutoRun) Ask();
+            }
+        }
+    }
+
+    /// <summary>Legacy synchronous query handler (100% preserved).</summary>
     public Func<string, AskYourDataResult>? QueryHandler { get; set; }
+
+    /// <summary>Async SQL generator returning the complete SQL string (revealed 4 tokens / 34 ms).</summary>
+    public Func<AskYourDataSqlRequest, Task<string>>? GenerateSql { get; set; }
+
+    /// <summary>Async streaming SQL generator yielding incremental chunks (takes precedence over <see cref="GenerateSql"/>).</summary>
+    public Func<AskYourDataSqlRequest, IAsyncEnumerable<string>>? StreamSql { get; set; }
+
+    /// <summary>Async read-only query executor reporting row scan progress and returning the chartable result.</summary>
+    public Func<AskYourDataQueryRequest, Task<AskYourDataResult>>? RunQuery { get; set; }
+
+    /// <summary>Controlled chart view override; null lets each result pick its own chart or <see cref="DefaultChart"/>.</summary>
+    public AskYourDataChartKind? Chart
+    {
+        get => _chartProp;
+        set
+        {
+            _chartProp = value;
+            if (value is { } kind && kind != _view)
+            {
+                SetChart(kind);
+            }
+        }
+    }
+
+    /// <summary>Default visualization when a result does not specify one.</summary>
+    public AskYourDataChartKind DefaultChart
+    {
+        get => _defaultChart;
+        set => _defaultChart = value;
+    }
+
+    /// <summary>Whether to auto-run on mount when using a <see cref="Simulation"/>. Null defaults to true for explicit simulations without wired delegates.</summary>
+    public bool? AutoRun
+    {
+        get => _autoRunProp;
+        set => _autoRunProp = value;
+    }
+
+    /// <summary>Keeps the SQL panel open after the query starts instead of auto-folding.</summary>
+    public bool KeepSqlOpen
+    {
+        get => _keepSqlOpen;
+        set => _keepSqlOpen = value;
+    }
+
+    /// <summary>Localizable labels and formatters.</summary>
+    public AskYourDataLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            _labels = value ?? AskYourDataLabels.Default;
+            if (IsMounted) SyncAllImperative(animate: false);
+        }
+    }
+
+    /// <summary>Optional motion level override for testing or demo playgrounds.</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    SettleAllAnimations();
+                }
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Called once mounted so callers/tests can invoke imperative APIs directly.</summary>
+    public Action<AskYourData>? OnReady { get; set; }
+
+    /// <summary>Called when a query result is ready (legacy signature preserved).</summary>
     public Action<AskYourDataResult>? OnResultReady { get; set; }
+
+    /// <summary>Detailed result-ready callback receiving <c>(result, question, sql)</c>.</summary>
+    public Action<AskYourDataResult, string, string>? OnResultReadyDetail { get; set; }
+
+    /// <summary>Called when SQL generation or query execution fails (not on user Stop).</summary>
+    public Action<Exception, string, AskYourDataErrorStage>? OnFailed { get; set; }
+
+    /// <summary>Called when the user switches between Bar, Line, and Table views.</summary>
     public Action<AskYourDataChartKind>? OnChartChanged { get; set; }
+
+    /// <summary>Called when the question text changes.</summary>
+    public Action<string>? OnQuestionChanged { get; set; }
+
+    /// <summary>Called when <see cref="Stage"/> transitions.</summary>
+    public Action<AskYourDataStage>? OnStageChanged { get; set; }
+
+    /// <summary>Called when the user clicks Copy SQL.</summary>
+    public Action<string>? OnCopySql { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ---- Read-only Live State ----
+    public AskYourDataStage Stage => _stage;
+    public AskYourDataResult? Result => _result;
+    public string Sql => _sql;
+    public AskYourDataChartKind DisplayedChart => _view;
+    public bool IsSqlOpen => _sqlOpen;
+    public bool IsCompact => _compact;
+    public long RowsScanned => _rowsShown;
+    public string Announcement => _lastAnnouncement;
+
+    // ---- Internal Testability & Performance Metrics ----
+    internal int BuildCount => _buildCount;
+    internal int ChartPaintCount => _chartEngine.PaintCount;
+    internal int TablePaintCount => _tableEngine.PaintCount;
+    internal int SqlPaintCount => _sqlEngine.PaintCount;
+    internal int InsightPaintCount => _insightEngine.PaintCount;
+    internal int SkeletonPaintCount => _skeletonEngine.PaintCount;
+    internal bool HasActiveTimer => _frameTimer is not null;
+    internal bool IsAnimating => NeedsClock();
+    internal double ChartBuildProgress => _chartEngine.BuildProgress;
+    internal int? ChartActiveIndex => _chartEngine.ActiveIndex;
+    internal bool ChartTooltipOnRight => _chartEngine.TooltipOnRight;
+    internal int ChartLabelStride => _chartEngine.LabelStride;
+    internal double ChartAxisTop => _chartEngine.AxisTop;
+    internal int SqlRevealedLength => _sqlEngine.RevealedLength;
+    internal int InsightRevealedLength => _insightEngine.RevealedLength;
+    internal int SqlFadingCount => _sqlEngine.FadingCount;
+    internal int InsightFadingCount => _insightEngine.FadingCount;
+    internal double SqlFoldProgress => _sqlFoldProgress;
+    internal bool IsCopyConfirmed => _copyEngine.IsConfirmed;
+
+    internal bool Working => _stage is AskYourDataStage.Writing or AskYourDataStage.Running;
+
+    internal AskYourDataSimulation? EffectiveSimulation
+    {
+        get
+        {
+            if (_simulationExplicit) return _simulationProp;
+            if (GenerateSql is not null || StreamSql is not null || RunQuery is not null) return null;
+            if (_initialStageProp == AskYourDataStage.Idle && QueryHandler is null) return null;
+            return _defaultSimulation ??= AskYourDataSimulation.CreateDefault();
+        }
+    }
+
+    internal bool IsSimulated =>
+        EffectiveSimulation is not null && GenerateSql is null && StreamSql is null && RunQuery is null && QueryHandler is null;
+
+    internal bool CanAsk =>
+        QueryHandler is not null
+        || ((GenerateSql is not null || StreamSql is not null || EffectiveSimulation is not null)
+            && (RunQuery is not null || EffectiveSimulation is not null));
+
+    internal string EffectiveQuestion =>
+        !string.IsNullOrEmpty(_questionText) ? _questionText : (_questionProp ?? EffectiveSimulation?.Question ?? string.Empty);
+
+    internal AskYourDataSource EffectiveSource
+    {
+        get
+        {
+            if (_sourceProp is not null) return _sourceProp;
+            if (_sourceNameExplicit || _dialectExplicit)
+            {
+                return new AskYourDataSource { Name = _sourceName, Dialect = _dialect };
+            }
+            if (EffectiveSimulation?.Source is { } simSrc) return simSrc;
+            if (_initialStageProp == AskYourDataStage.Idle && _simulationExplicit && _simulationProp is null)
+            {
+                return s_unnamedSource;
+            }
+            return new AskYourDataSource { Name = _sourceName, Dialect = _dialect };
+        }
+    }
+
+    internal IReadOnlyList<string> EffectiveSuggestions =>
+        _suggestionsProp ?? EffectiveSimulation?.Suggestions ?? Array.Empty<string>();
+
+    internal bool EffectiveAutoRun =>
+        CanAsk && (_autoRunProp ?? (_simulationExplicit && _simulationProp is not null && GenerateSql is null && StreamSql is null && RunQuery is null));
+
+    internal ArcMotionLevel EffectiveMotionLevel =>
+        _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    protected override void OnMount()
+    {
+        ArcThemeManager.Changed += _onThemeChanged;
+        InitializeInitialState();
+        SyncAllImperative(animate: false);
+        OnReady?.Invoke(this);
+        if (_stage == AskYourDataStage.Idle && EffectiveAutoRun && !string.IsNullOrWhiteSpace(EffectiveQuestion))
+        {
+            Ask();
+        }
+        else
+        {
+            UpdateClock();
+        }
+    }
+
     protected override void OnUnmount()
     {
-        StopTimer();
+        ArcThemeManager.Changed -= _onThemeChanged;
+        CancelActiveRun();
+        StopClock();
     }
 
-    private void StopTimer()
+    private void InitializeInitialState()
     {
-        _timer?.Dispose();
-        _timer = null;
-    }
+        if (_initialized) return;
+        _initialized = true;
 
-    private void RunQuestion(string q)
-    {
-        string trimmed = q.Trim();
-        if (trimmed.Length == 0) return;
+        bool hasCustomPipeline = _simulationExplicit || GenerateSql is not null || StreamSql is not null || RunQuery is not null;
 
-        StopTimer();
-        _question.Value = trimmed;
-        _stage.Value = AskYourDataStage.Writing;
-
-        var computed = QueryHandler?.Invoke(trimmed) ?? BuildSampleResult(trimmed);
-        if (Root?.Clock is not { } clock)
+        if (_initialResultProp is { } initRes)
         {
-            _result.Value = computed;
-            _stage.Value = AskYourDataStage.Done;
-            OnResultReady?.Invoke(computed);
+            _questionText = _questionProp ?? initRes.Title;
+            _asked = _questionText;
+            _result = initRes;
+            _sql = initRes.Sql ?? string.Empty;
+            _sqlWritten = _sql.Length > 0;
+            _stage = initRes.HasData ? AskYourDataStage.Done : AskYourDataStage.Empty;
+            _view = _chartProp ?? initRes.Chart ?? _defaultChart;
+            _sqlOpen = _keepSqlOpen;
+            _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
+            _sqlEngine.SetText(_sql, _sql.Length);
+            _insightEngine.SetText(initRes.Insight ?? string.Empty, (initRes.Insight ?? string.Empty).Length);
+            _chartEngine.Configure(initRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+            _chartEngine.SnapBuildComplete();
+            _tableEngine.Configure(initRes, _labels);
+            _legendEngine.SetResult(initRes);
+            _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
             return;
         }
 
-        _timer = clock.Schedule(QueryDelay, () =>
+        if (_initialStageProp == AskYourDataStage.Idle || hasCustomPipeline)
         {
-            _timer = null;
-            if (!IsMounted) return;
-            _stage.Value = AskYourDataStage.Running;
-            _timer = clock.Schedule(QueryDelay, () =>
-            {
-                _timer = null;
-                if (!IsMounted) return;
-                _result.Value = computed;
-                _stage.Value = AskYourDataStage.Done;
-                OnResultReady?.Invoke(computed);
-            });
-        });
+            _questionText = _questionProp ?? EffectiveSimulation?.Question ?? string.Empty;
+            _stage = AskYourDataStage.Idle;
+            _view = _chartProp ?? _defaultChart;
+            _sqlOpen = false;
+            _sqlFoldProgress = 0.0;
+            _chevronEngine.SetOpen(false, ArcMotionLevel.Off);
+            return;
+        }
+
+        // Default bare `new AskYourData()` opens on the default charted result for 100% backward compatibility
+        var defSim = EffectiveSimulation ?? AskYourDataSimulation.CreateDefault();
+        var defAns = defSim.Answers![0];
+        var defRes = defAns.Result!;
+        _questionText = _questionProp ?? defSim.Question ?? defRes.Title;
+        _asked = _questionText;
+        _result = defRes;
+        _sql = defRes.Sql;
+        _sqlWritten = true;
+        _stage = AskYourDataStage.Done;
+        _view = _chartProp ?? defRes.Chart ?? _defaultChart;
+        _sqlOpen = _keepSqlOpen;
+        _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
+        _sqlEngine.SetText(_sql, _sql.Length);
+        _insightEngine.SetText(defRes.Insight ?? string.Empty, (defRes.Insight ?? string.Empty).Length);
+        _chartEngine.Configure(defRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+        _chartEngine.SnapBuildComplete();
+        _tableEngine.Configure(defRes, _labels);
+        _legendEngine.SetResult(defRes);
+        _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
     }
+
+    // ------------------------------------------------------------------ Public Imperative API
+
+    /// <summary>Asks the current question. Cancels any run in progress first.</summary>
+    public void Ask()
+    {
+        if (!CanAsk) return;
+        string q = EffectiveQuestion.Trim();
+        if (q.Length == 0) return;
+        StartRun(q);
+    }
+
+    /// <summary>Sets the question and asks it immediately.</summary>
+    public void Ask(string question)
+    {
+        _questionText = question ?? string.Empty;
+        _questionProp = _questionText;
+        OnQuestionChanged?.Invoke(_questionText);
+        if (IsMounted) SyncInputAndAskButton();
+        Ask();
+    }
+
+    /// <summary>Stops an active run; cancels SQL generation/query and transitions to <see cref="AskYourDataStage.Stopped"/>.</summary>
+    public void Stop()
+    {
+        if (!Working) return;
+        CancelActiveRun();
+        if (_stage == AskYourDataStage.Writing && _sqlEngine.RevealedLength < _sqlEngine.FullText.Length)
+        {
+            string shown = _sqlEngine.FullText[.._sqlEngine.RevealedLength];
+            _sql = shown;
+            _sqlEngine.SetText(shown, shown.Length);
+        }
+        SetStage(AskYourDataStage.Stopped);
+        _skeletonEngine.SetActive(false);
+        SyncAllImperative(animate: true);
+        Announce(_labels.Stopped);
+        UpdateClock();
+    }
+
+    /// <summary>Cancels any active run and returns to <see cref="AskYourDataStage.Idle"/>.</summary>
+    public void ResetToIdle()
+    {
+        CancelActiveRun();
+        _asked = string.Empty;
+        _sqlChoice = null;
+        _sqlWritten = false;
+        _errorMessage = null;
+        _rowsShown = 0;
+        _result = null;
+        _sql = string.Empty;
+        _sqlEngine.SetText(string.Empty, 0);
+        _insightEngine.SetText(string.Empty, 0);
+        _rowsEngine.Reset();
+        _skeletonEngine.SetActive(false);
+        _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
+        _tableEngine.Configure(null, _labels);
+        _legendEngine.SetResult(null);
+        SetStage(AskYourDataStage.Idle);
+        SetSqlOpenCore(false, userChoice: false);
+        SyncAllImperative(animate: false);
+        UpdateClock();
+    }
+
+    /// <summary>Switches the active visualization view (Bar / Line / Table).</summary>
+    public void SetChart(AskYourDataChartKind kind)
+    {
+        if (_view == kind) return;
+        _view = kind;
+        if (kind != AskYourDataChartKind.Table)
+        {
+            _chartEngine.Configure(_result, kind, _labels);
+            _chartEngine.Replay(EffectiveMotionLevel);
+        }
+        OnChartChanged?.Invoke(kind);
+        SyncChartViewImperative();
+        UpdateClock();
+    }
+
+    /// <summary>Opens or closes the Generated SQL disclosure drawer.</summary>
+    public void SetSqlOpen(bool open)
+    {
+        SetSqlOpenCore(open, userChoice: true);
+    }
+
+    /// <summary>Toggles the Generated SQL disclosure drawer.</summary>
+    public void ToggleSql()
+    {
+        SetSqlOpenCore(!_sqlOpen, userChoice: true);
+    }
+
+    /// <summary>Copies the current SQL and triggers the 1.9 s Copy → Check morph.</summary>
+    public void CopySql()
+    {
+        if (string.IsNullOrEmpty(_sql)) return;
+        OnCopySql?.Invoke(_sql);
+        _copyEngine.Trigger(EffectiveMotionLevel);
+        InvalidateSurface(_copySqlSurfaceRef);
+        UpdateClock();
+    }
+
+    /// <summary>Moves the chart spotlight &amp; tooltip to a category index (or clears when null).</summary>
+    public void SetActiveCategory(int? index)
+    {
+        if (!_chartEngine.SetActive(index)) return;
+        InvalidateSurface(_chartSurfaceRef);
+        if (_result is { HasData: true } res && _chartEngine.ActiveIndex is { } active)
+        {
+            Announce(AskYourDataFormat.Readout(res, active, _chartEngine.Format, _labels));
+        }
+    }
+
+    // ------------------------------------------------------------------ Run Orchestration
+
+    private void CancelActiveRun()
+    {
+        _runId++;
+        _runCts?.Cancel();
+        _runCts?.Dispose();
+        _runCts = null;
+        _simPhase = SimPhase.None;
+        _revealEnds = null;
+    }
+
+    private void StartRun(string question)
+    {
+        CancelActiveRun();
+        int run = _runId;
+        _asked = question;
+        _sqlChoice = null;
+        _sqlWritten = false;
+        _errorMessage = null;
+        _rowsShown = 0;
+        _result = null;
+        _sql = string.Empty;
+        _sqlEngine.SetText(string.Empty, 0);
+        _insightEngine.SetText(string.Empty, 0);
+        _rowsEngine.Reset();
+        _copyEngine.Reset();
+        _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
+        _tableEngine.Configure(null, _labels);
+        _legendEngine.SetResult(null);
+
+        SetStage(AskYourDataStage.Writing);
+        _skeletonEngine.SetActive(true);
+        SetSqlOpenCore(true, userChoice: false);
+        SyncAllImperative(animate: true);
+        Announce(_labels.WritingSql);
+
+        // Synchronous legacy QueryHandler path
+        if (QueryHandler is { } handler && GenerateSql is null && StreamSql is null && RunQuery is null)
+        {
+            _isSimulatedRun = false;
+            try
+            {
+                var res = handler(question);
+                _simPendingSql = res.Sql ?? string.Empty;
+                _simPendingResult = res;
+                _simTotalRows = Math.Max(res.RowCount ?? 240, 240);
+                if (Root?.Clock is null || EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    _sql = _simPendingSql;
+                    _sqlWritten = true;
+                    _sqlEngine.SetText(_sql, _sql.Length);
+                    CompleteRunWithResult(res, question, _sql, simulated: false);
+                }
+                else
+                {
+                    _simPhase = SimPhase.Think;
+                    _simTimer = 0.0;
+                    UpdateClock();
+                }
+            }
+            catch (Exception ex)
+            {
+                FailRun(ex, AskYourDataErrorStage.Query, question, run);
+            }
+            return;
+        }
+
+        // Pure built-in / custom Simulation path (100% clock-driven, zero Task.Delay!)
+        if (GenerateSql is null && StreamSql is null && RunQuery is null && EffectiveSimulation is { } sim)
+        {
+            _isSimulatedRun = true;
+            _simPendingSql = sim.SqlFor(question);
+            _simPendingResult = sim.ResultFor(question);
+            _simTotalRows = sim.ScannedFor(question);
+            _simStep = 0;
+            _simTimer = 0.0;
+
+            if (Root?.Clock is null)
+            {
+                _sql = _simPendingSql;
+                _sqlWritten = true;
+                _sqlEngine.SetText(_sql, _sql.Length);
+                CompleteRunWithResult(_simPendingResult, question, _sql, simulated: true);
+                return;
+            }
+
+            _simPhase = SimPhase.Think;
+            UpdateClock();
+            return;
+        }
+
+        // Real async delegates path
+        _isSimulatedRun = false;
+        var cts = new CancellationTokenSource();
+        _runCts = cts;
+        _ = RunAsyncPipeline(question, run, cts.Token);
+        UpdateClock();
+    }
+
+    private async Task RunAsyncPipeline(string question, int run, CancellationToken token)
+    {
+        string sql = string.Empty;
+        try
+        {
+            var sqlReq = new AskYourDataSqlRequest(question, EffectiveSource, token);
+            if (StreamSql is { } stream)
+            {
+                await foreach (string chunk in stream(sqlReq).WithCancellation(token))
+                {
+                    if (run != _runId || token.IsCancellationRequested) return;
+                    if (string.IsNullOrEmpty(chunk)) continue;
+                    _sql += chunk;
+                    _sqlEngine.Append(chunk);
+                    _sqlEngine.RevealTo(_sqlEngine.FullText.Length, fade: EffectiveMotionLevel == ArcMotionLevel.Full);
+                    InvalidateSurface(_sqlSurfaceRef, relayout: true);
+                    SyncSqlCopyButton();
+                    UpdateClock();
+                }
+                sql = _sql;
+            }
+            else if (GenerateSql is { } generate)
+            {
+                sql = await generate(sqlReq) ?? string.Empty;
+                if (run != _runId || token.IsCancellationRequested) return;
+                _sql = sql;
+                _sqlEngine.SetText(sql, sql.Length);
+                InvalidateSurface(_sqlSurfaceRef, relayout: true);
+            }
+            else if (EffectiveSimulation is { } sim)
+            {
+                sql = sim.SqlFor(question);
+                _sql = sql;
+                _sqlEngine.SetText(sql, sql.Length);
+                InvalidateSurface(_sqlSurfaceRef, relayout: true);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || run != _runId)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            FailRun(ex, AskYourDataErrorStage.Sql, question, run);
+            return;
+        }
+
+        if (run != _runId || token.IsCancellationRequested) return;
+
+        _sqlWritten = true;
+        _sqlEngine.RevealAll();
+        SetStage(AskYourDataStage.Running);
+        if (!_keepSqlOpen && _sqlChoice is null)
+        {
+            SetSqlOpenCore(false, userChoice: false);
+        }
+        SyncAllImperative(animate: true);
+        Announce(_labels.RunningQuery);
+        UpdateClock();
+
+        AskYourDataResult result;
+        try
+        {
+            if (RunQuery is { } runQuery)
+            {
+                var qReq = new AskYourDataQueryRequest(sql, question, token, (rows, total) => ReportProgressCore(run, rows, total));
+                result = await runQuery(qReq);
+            }
+            else
+            {
+                result = EffectiveSimulation!.ResultFor(question);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || run != _runId)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            FailRun(ex, AskYourDataErrorStage.Query, question, run);
+            return;
+        }
+
+        if (run != _runId || token.IsCancellationRequested) return;
+        CompleteRunWithResult(result, question, sql, simulated: false);
+    }
+
+    private void ReportProgressCore(int run, long rows, long? total)
+    {
+        if (run != _runId || _stage != AskYourDataStage.Running) return;
+        _rowsShown = Math.Max(0, rows);
+        _rowsEngine.SetTarget(_rowsShown, total, EffectiveMotionLevel);
+        InvalidateSurface(_rowsSurfaceRef, relayout: true);
+        UpdateClock();
+    }
+
+    private void FailRun(Exception ex, AskYourDataErrorStage errorStage, string question, int run)
+    {
+        if (run != _runId) return;
+        _simPhase = SimPhase.None;
+        _errorStage = errorStage;
+        _errorMessage = ex.Message;
+        _sqlEngine.RevealAll();
+        _errorEngine.SetText(_errorMessage ?? string.Empty, (_errorMessage ?? string.Empty).Length);
+        _skeletonEngine.SetActive(false);
+        SetStage(AskYourDataStage.Error);
+        SyncAllImperative(animate: true);
+        var (title, _) = ComputeHeader();
+        Announce(title + ". " + ex.Message);
+        OnFailed?.Invoke(ex, question, errorStage);
+        UpdateClock();
+    }
+
+    private void ShowResultImmediate(AskYourDataResult result)
+    {
+        CancelActiveRun();
+        _asked = result.Title;
+        _sql = result.Sql ?? string.Empty;
+        _sqlWritten = _sql.Length > 0;
+        _sqlEngine.SetText(_sql, _sql.Length);
+        CompleteRunWithResult(result, _asked, _sql, simulated: false);
+    }
+
+    private void CompleteRunWithResult(AskYourDataResult result, string question, string sql, bool simulated)
+    {
+        _result = result;
+        _skeletonEngine.SetActive(false);
+
+        if (!result.HasData)
+        {
+            _simPhase = SimPhase.None;
+            SetStage(AskYourDataStage.Empty);
+            _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
+            _tableEngine.Configure(null, _labels);
+            _legendEngine.SetResult(null);
+            SyncAllImperative(animate: true);
+            Announce(_labels.NoData + (simulated ? ". " + _labels.Simulated : string.Empty));
+            UpdateClock();
+            return;
+        }
+
+        _view = _chartProp ?? result.Chart ?? _defaultChart;
+        string insight = result.Insight ?? string.Empty;
+        bool streamInsight = EffectiveMotionLevel == ArcMotionLevel.Full && insight.Length > 0 && Root?.Clock is not null;
+        _insightEngine.SetText(insight, streamInsight ? 0 : insight.Length);
+
+        _chartEngine.Configure(result, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+        _chartEngine.Replay(EffectiveMotionLevel);
+        _tableEngine.Configure(result, _labels);
+        _legendEngine.SetResult(result);
+
+        SetStage(AskYourDataStage.Done);
+        SyncAllImperative(animate: true);
+
+        if (streamInsight)
+        {
+            _simPhase = SimPhase.InsightDelay;
+            _simTimer = 0.0;
+        }
+        else
+        {
+            _simPhase = SimPhase.None;
+        }
+
+        // Accessibility announcement
+        var sb = new StringBuilder(result.Title.TrimEnd('.'));
+        if (result.RowCount is { } rows) sb.Append(". ").Append(_labels.Rows(rows).TrimEnd('.'));
+        if (insight.Length > 0) sb.Append(". ").Append(insight.TrimEnd('.'));
+        if (simulated) sb.Append(". ").Append(_labels.Simulated.TrimEnd('.'));
+        sb.Append('.');
+        Announce(sb.ToString());
+
+        OnResultReady?.Invoke(result);
+        OnResultReadyDetail?.Invoke(result, question, sql);
+        UpdateClock();
+    }
+
+    private void SetStage(AskYourDataStage next)
+    {
+        if (_stage == next) return;
+        _stage = next;
+        OnStageChanged?.Invoke(next);
+    }
+
+    private void SetSqlOpenCore(bool open, bool userChoice)
+    {
+        if (userChoice) _sqlChoice = open;
+        _sqlOpen = open;
+        var motion = EffectiveMotionLevel;
+        _chevronEngine.SetOpen(open, motion);
+        if (motion != ArcMotionLevel.Full)
+        {
+            _sqlFoldProgress = open ? 1.0 : 0.0;
+        }
+        if (IsMounted)
+        {
+            SyncSqlFoldImperative();
+            InvalidateSurface(_sqlChevronSurfaceRef);
+            UpdateClock();
+        }
+    }
+
+    // ------------------------------------------------------------------ Single UIClock Loop (0 idle timers!)
+
+    private bool NeedsClock()
+    {
+        if (!IsMounted) return false;
+        var motion = EffectiveMotionLevel;
+        if (_simPhase != SimPhase.None) return true;
+        if (_sqlStatusEngine.IsAnimating(motion) || _stageStatusEngine.IsAnimating(motion)) return true;
+        if (_skeletonEngine.IsAnimating(motion)) return true;
+        if (_rowsEngine.IsAnimating(motion)) return true;
+        if (_chartEngine.IsAnimating(motion)) return true;
+        if (_sqlEngine.IsAnimating(motion) || _insightEngine.IsAnimating(motion)) return true;
+        if (_copyEngine.IsAnimating(motion)) return true;
+        if (_chevronEngine.IsAnimating(motion)) return true;
+        if (_sqlMetaEngine.IsAnimating(motion) || _titleEngine.IsAnimating(motion) || _subtitleEngine.IsAnimating(motion)) return true;
+        double foldTarget = _sqlOpen ? 1.0 : 0.0;
+        if (motion == ArcMotionLevel.Full && Math.Abs(_sqlFoldProgress - foldTarget) > 0.002) return true;
+        return false;
+    }
+
+    private void UpdateClock()
+    {
+        if (!IsMounted)
+        {
+            StopClock();
+            return;
+        }
+        if (NeedsClock())
+        {
+            if (_frameTimer is null && Root?.Clock is { } clock)
+            {
+                _lastClock = clock.Now;
+                _hasClock = true;
+                _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            }
+        }
+        else
+        {
+            StopClock();
+        }
+    }
+
+    private void StopClock()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void SettleAllAnimations()
+    {
+        _sqlEngine.RevealAll();
+        _insightEngine.RevealAll();
+        _chartEngine.SnapBuildComplete();
+        _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
+        _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
+        if (_simPhase is SimPhase.InsightDelay or SimPhase.RevealInsight)
+        {
+            _simPhase = SimPhase.None;
+            _revealEnds = null;
+        }
+        SyncSqlFoldImperative();
+        InvalidateAllSurfaces();
+    }
+
+    private void StepFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+
+        double dt = 0.016;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                double raw = (now - _lastClock).TotalSeconds;
+                dt = raw > 0.0 ? Math.Min(raw, 0.1) : 0.016;
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        var motion = EffectiveMotionLevel;
+
+        // 1. Advance clock-driven simulation / reveal pacing
+        StepSimulation(dt, motion);
+
+        // 2. Advance retained engines & invalidate only dirty surfaces
+        if (_sqlStatusEngine.Step(dt, motion)) InvalidateSurface(_sqlStatusSurfaceRef);
+        if (_stageStatusEngine.Step(dt, motion)) InvalidateSurface(_stageStatusSurfaceRef);
+        if (_skeletonEngine.Step(dt, motion)) InvalidateSurface(_skeletonSurfaceRef);
+        if (_rowsEngine.Step(dt, motion)) InvalidateSurface(_rowsSurfaceRef);
+        if (_chartEngine.Step(dt, motion)) InvalidateSurface(_chartSurfaceRef);
+        if (_sqlEngine.Step(dt, motion)) InvalidateSurface(_sqlSurfaceRef);
+        if (_insightEngine.Step(dt, motion)) InvalidateSurface(_insightSurfaceRef);
+        if (_copyEngine.Step(dt, motion)) InvalidateSurface(_copySqlSurfaceRef);
+        if (_chevronEngine.Step(dt, motion)) InvalidateSurface(_sqlChevronSurfaceRef);
+        if (_sqlMetaEngine.Step(dt, motion)) InvalidateSurface(_sqlMetaSurfaceRef);
+        if (_titleEngine.Step(dt, motion)) InvalidateSurface(_titleSurfaceRef);
+        if (_subtitleEngine.Step(dt, motion)) InvalidateSurface(_subtitleSurfaceRef);
+
+        // 3. SQL fold spring
+        double foldTarget = _sqlOpen ? 1.0 : 0.0;
+        if (Math.Abs(_sqlFoldProgress - foldTarget) > 0.002)
+        {
+            if (motion != ArcMotionLevel.Full)
+            {
+                _sqlFoldProgress = foldTarget;
+            }
+            else
+            {
+                double step = dt / AskYourDataToken.SqlFoldDurationSeconds;
+                _sqlFoldProgress = foldTarget > _sqlFoldProgress
+                    ? Math.Min(1.0, _sqlFoldProgress + step)
+                    : Math.Max(0.0, _sqlFoldProgress - step);
+            }
+            SyncSqlFoldImperative();
+        }
+
+        // 4. Re-schedule or auto-stop clock as soon as everything settles -> 0 idle timers!
+        if (NeedsClock() && Root?.Clock is { } nextClock)
+        {
+            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void StepSimulation(double dt, ArcMotionLevel motion)
+    {
+        if (_simPhase == SimPhase.None) return;
+
+        _simTimer += dt;
+
+        switch (_simPhase)
+        {
+            case SimPhase.Think:
+                if (_simTimer >= AskYourDataToken.SampleThinkSeconds || motion != ArcMotionLevel.Full)
+                {
+                    _simTimer = 0.0;
+                    _sql = _simPendingSql;
+                    if (motion != ArcMotionLevel.Full || _sql.Length == 0)
+                    {
+                        _sqlEngine.SetText(_sql, _sql.Length);
+                        InvalidateSurface(_sqlSurfaceRef, relayout: true);
+                        BeginSimulatedQuery(motion);
+                    }
+                    else
+                    {
+                        _sqlEngine.SetText(_sql, 0);
+                        _revealEnds = AskYourDataFormat.TokenEnds(_sql);
+                        _revealCursor = AskYourDataToken.TokensPerTick - 1;
+                        _revealIsSql = true;
+                        _simPhase = SimPhase.RevealSql;
+                        SyncSqlCopyButton();
+                        InvalidateSurface(_sqlSurfaceRef, relayout: true);
+                        StepRevealTick();
+                    }
+                }
+                break;
+
+            case SimPhase.RevealSql:
+                while (_simTimer >= AskYourDataToken.RevealTickSeconds && _simPhase == SimPhase.RevealSql)
+                {
+                    _simTimer -= AskYourDataToken.RevealTickSeconds;
+                    if (!StepRevealTick())
+                    {
+                        BeginSimulatedQuery(motion);
+                    }
+                }
+                break;
+
+            case SimPhase.RunQuery:
+                while (_simTimer >= AskYourDataToken.SampleStepSeconds && _simPhase == SimPhase.RunQuery)
+                {
+                    _simTimer -= AskYourDataToken.SampleStepSeconds;
+                    _simStep++;
+                    double t = Math.Clamp(_simStep / (double)AskYourDataToken.SampleSteps, 0.0, 1.0);
+                    long rows = (long)Math.Round(_simTotalRows * (1.0 - Math.Pow(1.0 - t, 2.0)));
+                    _rowsShown = rows;
+                    _rowsEngine.SetTarget(rows, _simTotalRows, motion);
+                    InvalidateSurface(_rowsSurfaceRef, relayout: true);
+
+                    if (_simStep >= AskYourDataToken.SampleSteps)
+                    {
+                        _simPhase = SimPhase.None;
+                        CompleteRunWithResult(_simPendingResult!, _asked, _sql, _isSimulatedRun);
+                        break;
+                    }
+                }
+                break;
+
+            case SimPhase.InsightDelay:
+                if (motion != ArcMotionLevel.Full)
+                {
+                    _insightEngine.RevealAll();
+                    InvalidateSurface(_insightSurfaceRef);
+                    _simPhase = SimPhase.None;
+                }
+                else if (_simTimer >= AskYourDataToken.InsightDelaySeconds)
+                {
+                    _simTimer = 0.0;
+                    _revealEnds = AskYourDataFormat.WordEnds(_insightEngine.FullText);
+                    _revealCursor = AskYourDataToken.TokensPerTick - 1;
+                    _revealIsSql = false;
+                    _simPhase = SimPhase.RevealInsight;
+                    StepRevealTick();
+                }
+                break;
+
+            case SimPhase.RevealInsight:
+                while (_simTimer >= AskYourDataToken.RevealTickSeconds && _simPhase == SimPhase.RevealInsight)
+                {
+                    _simTimer -= AskYourDataToken.RevealTickSeconds;
+                    if (!StepRevealTick())
+                    {
+                        _simPhase = SimPhase.None;
+                        _revealEnds = null;
+                    }
+                }
+                break;
+        }
+    }
+
+    private bool StepRevealTick()
+    {
+        if (_revealEnds is null || _revealEnds.Count == 0) return false;
+        int end = _revealEnds[Math.Min(_revealCursor, _revealEnds.Count - 1)];
+        var engine = _revealIsSql ? _sqlEngine : _insightEngine;
+        engine.RevealTo(end, fade: EffectiveMotionLevel == ArcMotionLevel.Full);
+        InvalidateSurface(_revealIsSql ? _sqlSurfaceRef : _insightSurfaceRef);
+        _revealCursor += AskYourDataToken.TokensPerTick;
+        return end < engine.FullText.Length;
+    }
+
+    private void BeginSimulatedQuery(ArcMotionLevel motion)
+    {
+        _sqlWritten = true;
+        _sqlEngine.RevealAll();
+        InvalidateSurface(_sqlSurfaceRef);
+        SetStage(AskYourDataStage.Running);
+        if (!_keepSqlOpen && _sqlChoice is null)
+        {
+            SetSqlOpenCore(false, userChoice: false);
+        }
+        _simStep = 0;
+        _simTimer = 0.0;
+        _rowsShown = 0;
+        _rowsEngine.SetTarget(0, _simTotalRows, motion);
+        SyncAllImperative(animate: true);
+        Announce(_labels.RunningQuery);
+        _simPhase = SimPhase.RunQuery;
+    }
+
+    // ------------------------------------------------------------------ Imperative Visual Sync (0 DOM rebuilds!)
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted) return;
+        SyncAllImperative(animate: false);
+        InvalidateAllSurfaces();
+    }
+
+    private void UpdateBreakpoints(float width)
+    {
+        if (width <= 1f) return;
+        bool compact = width < AskYourDataToken.CompactWidth;
+        if (compact == _compact) return;
+        _compact = compact;
+        SyncBreakpointsImperative();
+    }
+
+    private void SyncAllImperative(bool animate)
+    {
+        var motion = EffectiveMotionLevel;
+        var source = EffectiveSource;
+        bool working = Working;
+
+        if (_rootRef.Current is { } root)
+        {
+            root.SetAttributeOverride("data-stage", _stage.ToString().ToLowerInvariant());
+            root.SetAttributeOverride("data-working", working ? "true" : "false");
+            root.SetAttributeOverride("data-sql-open", _sqlOpen ? "true" : "false");
+            root.SetAttributeOverride("data-compact", _compact ? "true" : "false");
+        }
+
+        // Source name
+        if (_sourceNameRef.Current is { } sn)
+        {
+            sn.SetStyleOverride("display", !_compact && !string.IsNullOrEmpty(source.Name) ? "inline" : "none");
+        }
+
+        SyncInputAndAskButton();
+
+        // SQL block
+        if (_sqlBlockRef.Current is { } sqlBlock)
+        {
+            sqlBlock.SetStyleOverride("display", _stage == AskYourDataStage.Idle ? "none" : "flex");
+        }
+        _sqlStatusEngine.SetState(ComputeSqlStatus());
+        InvalidateSurface(_sqlStatusSurfaceRef);
+
+        string meta = AskYourDataFormat.Meta(
+            source.Dialect,
+            _stage == AskYourDataStage.Writing ? _labels.WritingMeta : _stage == AskYourDataStage.Running ? _labels.RunningMeta : null,
+            _stage is AskYourDataStage.Done or AskYourDataStage.Empty ? _result : null,
+            _labels);
+        _sqlMetaEngine.SetText(meta, motion, animate);
+        InvalidateSurface(_sqlMetaSurfaceRef, relayout: true);
+
+        if (_sqlToggleRef.Current is { } toggle)
+        {
+            toggle.SetAttributeOverride("aria-expanded", _sqlOpen ? "true" : "false");
+            toggle.SetAttributeOverride("aria-label", meta.Length > 0 ? _labels.GeneratedSql + ", " + meta : _labels.GeneratedSql);
+        }
+
+        SyncSqlCopyButton();
+        SyncSqlFoldImperative();
+
+        // Stage header
+        var stGlyph = ComputeStageStatus();
+        _stageStatusEngine.SetState(stGlyph);
+        if (_stageStatusSurfaceRef.Current is { } stEl)
+        {
+            stEl.SetStyleOverride("display", stGlyph == AskYourDataGlyphState.None ? "none" : "block");
+            (stEl as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+
+        var (title, subtitle) = ComputeHeader();
+        _titleEngine.SetText(title, motion, animate);
+        _subtitleEngine.SetText(subtitle, motion, animate);
+        InvalidateSurface(_titleSurfaceRef, relayout: true);
+        InvalidateSurface(_subtitleSurfaceRef, relayout: true);
+
+        // Body views
+        bool hasSuggestions = EffectiveSuggestions.Count > 0;
+        bool showSug = (_stage is AskYourDataStage.Idle or AskYourDataStage.Empty) && hasSuggestions;
+        bool showRun = _stage is AskYourDataStage.Writing or AskYourDataStage.Running;
+        bool showRes = _stage == AskYourDataStage.Done;
+        bool showErr = _stage is AskYourDataStage.Error or AskYourDataStage.Stopped;
+
+        SetDisplay(_suggestionsViewRef, showSug ? "flex" : "none");
+        SetDisplay(_suggestionsTitleRef, _stage == AskYourDataStage.Idle ? "block" : "none");
+        SetDisplay(_runningViewRef, showRun ? "flex" : "none");
+        SetDisplay(_rowsRowRef, _stage == AskYourDataStage.Running ? "flex" : "none");
+        SetDisplay(_resultViewRef, showRes ? "flex" : "none");
+        SetDisplay(_errorViewRef, showErr ? "flex" : "none");
+        SetDisplay(_errorWellRef, _stage == AskYourDataStage.Error && !string.IsNullOrEmpty(_errorMessage) ? "block" : "none");
+
+        SyncBreakpointsImperative();
+        SyncChartViewImperative();
+        InvalidateSurface(_legendSurfaceRef, relayout: true);
+        InvalidateSurface(_insightSurfaceRef, relayout: true);
+        InvalidateSurface(_skeletonSurfaceRef);
+        InvalidateSurface(_errorSurfaceRef, relayout: true);
+    }
+
+    private void SyncInputAndAskButton()
+    {
+        bool working = Working;
+        bool enabled = working || (CanAsk && !string.IsNullOrWhiteSpace(EffectiveQuestion));
+
+        if (_askBtnRef.Current is { } btn)
+        {
+            btn.SetAttributeOverride("aria-label", working ? _labels.Stop : _labels.Ask);
+            btn.SetAttributeOverride("aria-disabled", enabled ? "false" : "true");
+            btn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
+            btn.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
+        }
+        SetDisplay(_askArrowRef, working ? "none" : "block");
+        SetDisplay(_askStopRef, working ? "block" : "none");
+    }
+
+    private void SyncSqlCopyButton()
+    {
+        SetDisplay(_copySqlBtnRef, _sql.Length > 0 ? "inline-flex" : "none");
+    }
+
+    private void SyncSqlFoldImperative()
+    {
+        if (_sqlFoldRef.Current is not { } fold) return;
+        double eased = AskYourDataToken.EaseSqlFold(_sqlFoldProgress);
+        if (eased <= 0.002)
+        {
+            fold.SetStyleOverride("display", "none");
+            fold.SetStyleOverride("opacity", "0");
+            fold.SetStyleOverride("max-height", "0px");
+        }
+        else
+        {
+            fold.SetStyleOverride("display", "block");
+            fold.SetStyleOverride("opacity", FormattableString.Invariant($"{eased:0.###}"));
+            float maxH = MathF.Max(44f, (_sqlEngine.ContentHeight + AskYourDataToken.SqlPaddingY * 2f + 16f));
+            float curH = eased >= 0.998 ? 420f : MathF.Ceiling(maxH * (float)eased);
+            fold.SetStyleOverride("max-height", FormattableString.Invariant($"{curH:0}px"));
+        }
+    }
+
+    private void SyncBreakpointsImperative()
+    {
+        bool done = _stage == AskYourDataStage.Done;
+        SetDisplay(_switchRef, done && !_compact ? "flex" : "none");
+        SetDisplay(_compactSwitchRef, done && _compact ? "flex" : "none");
+        if (_sourceNameRef.Current is { } sn)
+        {
+            sn.SetStyleOverride("display", !_compact && !string.IsNullOrEmpty(EffectiveSource.Name) ? "inline" : "none");
+        }
+    }
+
+    private void SyncChartViewImperative()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        bool isTable = _view == AskYourDataChartKind.Table;
+
+        SetDisplay(_chartSurfaceRef, isTable ? "none" : "block");
+        SetDisplay(_tableSurfaceRef, isTable ? "block" : "none");
+
+        StyleViewTab(_barBtnRef, _view == AskYourDataChartKind.Bar, tokens);
+        StyleViewTab(_lineBtnRef, _view == AskYourDataChartKind.Line, tokens);
+        StyleViewTab(_tableBtnRef, _view == AskYourDataChartKind.Table, tokens);
+        StyleViewTab(_compactBarBtnRef, _view == AskYourDataChartKind.Bar, tokens);
+        StyleViewTab(_compactLineBtnRef, _view == AskYourDataChartKind.Line, tokens);
+        StyleViewTab(_compactTableBtnRef, _view == AskYourDataChartKind.Table, tokens);
+
+        InvalidateSurface(_chartSurfaceRef);
+        InvalidateSurface(_tableSurfaceRef);
+    }
+
+    private static void StyleViewTab(Ref<Element> tabRef, bool active, ArcDesignTokens tokens)
+    {
+        if (tabRef.Current is not { } el) return;
+        el.SetAttributeOverride("aria-selected", active ? "true" : "false");
+        el.SetStyleOverride("background-color", active ? ArcSpecialAiParts.CssColor(tokens.Surface) : "transparent");
+        el.SetStyleOverride("color", active ? ArcSpecialAiParts.CssColor(tokens.Foreground) : ArcSpecialAiParts.CssColor(tokens.TextMuted));
+    }
+
+    private static void SetDisplay(Ref<Element> elementRef, string display)
+    {
+        elementRef.Current?.SetStyleOverride("display", display);
+    }
+
+    private static void InvalidateSurface(Ref<Element> surfaceRef, bool relayout = false)
+    {
+        if (surfaceRef.Current is not DrawingSurfaceElement el) return;
+        if (relayout) el.InvalidateLayout();
+        el.InvalidatePaint();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateSurface(_sqlStatusSurfaceRef);
+        InvalidateSurface(_stageStatusSurfaceRef);
+        InvalidateSurface(_sqlMetaSurfaceRef, relayout: true);
+        InvalidateSurface(_copySqlSurfaceRef);
+        InvalidateSurface(_sqlChevronSurfaceRef);
+        InvalidateSurface(_sqlSurfaceRef, relayout: true);
+        InvalidateSurface(_titleSurfaceRef, relayout: true);
+        InvalidateSurface(_subtitleSurfaceRef, relayout: true);
+        InvalidateSurface(_rowsSurfaceRef, relayout: true);
+        InvalidateSurface(_skeletonSurfaceRef);
+        InvalidateSurface(_legendSurfaceRef, relayout: true);
+        InvalidateSurface(_chartSurfaceRef);
+        InvalidateSurface(_tableSurfaceRef);
+        InvalidateSurface(_insightSurfaceRef, relayout: true);
+        InvalidateSurface(_errorSurfaceRef, relayout: true);
+    }
+
+    private void Announce(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _lastAnnouncement = text;
+        _announcerRef.Current?.SetAttributeOverride("aria-label", text);
+    }
+
+    private AskYourDataGlyphState ComputeSqlStatus() => _stage switch
+    {
+        AskYourDataStage.Writing => AskYourDataGlyphState.Running,
+        AskYourDataStage.Error when _errorStage == AskYourDataErrorStage.Sql => AskYourDataGlyphState.Error,
+        AskYourDataStage.Stopped when !_sqlWritten => AskYourDataGlyphState.Stopped,
+        _ => AskYourDataGlyphState.Success,
+    };
+
+    private AskYourDataGlyphState ComputeStageStatus() => _stage switch
+    {
+        AskYourDataStage.Writing or AskYourDataStage.Running => AskYourDataGlyphState.Running,
+        AskYourDataStage.Done => AskYourDataGlyphState.Success,
+        AskYourDataStage.Error => AskYourDataGlyphState.Error,
+        AskYourDataStage.Stopped => AskYourDataGlyphState.Stopped,
+        _ => AskYourDataGlyphState.None,
+    };
+
+    internal (string Title, string Subtitle) ComputeHeader() => _stage switch
+    {
+        AskYourDataStage.Writing => (_labels.WritingSql, _asked),
+        AskYourDataStage.Running => (_labels.RunningQuery, _asked),
+        AskYourDataStage.Done => (_result?.Title ?? string.Empty, _result?.Subtitle ?? string.Empty),
+        AskYourDataStage.Empty => (_labels.NoData, EffectiveSuggestions.Count > 0 ? _labels.NoDataHint : _asked),
+        AskYourDataStage.Error => (_errorStage == AskYourDataErrorStage.Sql ? _labels.SqlFailed : _labels.QueryFailed, _asked),
+        AskYourDataStage.Stopped => (_labels.Stopped, _labels.StoppedHint),
+        _ => (_labels.EmptyTitle(EffectiveSource.Name), _labels.EmptyHint),
+    };
+
+    // ------------------------------------------------------------------ Chart Pointer & Keyboard Handlers
+
+    private void HandleChartPointerMove(PointerEvent e)
+    {
+        if (_result is not { HasData: true } || _chartSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
+        int idx = _chartEngine.IndexAt(e.Position.X - el.BoundingRect.X);
+        if (idx >= 0) SetActiveCategory(idx);
+    }
+
+    private void HandleChartPointerDown(PointerEvent e)
+    {
+        if (_result is not { HasData: true } || _chartSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
+        int idx = _chartEngine.IndexAt(e.Position.X - el.BoundingRect.X);
+        if (idx >= 0) SetActiveCategory(idx);
+    }
+
+    private void HandleChartPointerLeave(PointerEvent _)
+    {
+        if (!_chartEngine.IsFocused)
+        {
+            SetActiveCategory(null);
+        }
+    }
+
+    private void HandleChartKeyDown(KeyEvent e)
+    {
+        if (_result is not { HasData: true } res) return;
+        int n = res.Categories.Count;
+        if (e.PhysicalKey == PhysicalKey.ArrowRight || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
+        {
+            SetActiveCategory(_chartEngine.ActiveIndex is { } r ? Math.Min(n - 1, r + 1) : 0);
+            e.PreventDefault();
+        }
+        else if (e.PhysicalKey == PhysicalKey.ArrowLeft || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
+        {
+            SetActiveCategory(_chartEngine.ActiveIndex is { } l ? Math.Max(0, l - 1) : n - 1);
+            e.PreventDefault();
+        }
+        else if (e.PhysicalKey == PhysicalKey.Home || string.Equals(e.Key, "Home", StringComparison.Ordinal))
+        {
+            SetActiveCategory(0);
+            e.PreventDefault();
+        }
+        else if (e.PhysicalKey == PhysicalKey.End || string.Equals(e.Key, "End", StringComparison.Ordinal))
+        {
+            SetActiveCategory(n - 1);
+            e.PreventDefault();
+        }
+        else if ((e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)) && _chartEngine.ActiveIndex is not null)
+        {
+            SetActiveCategory(null);
+            e.PreventDefault();
+        }
+    }
+
+    // ------------------------------------------------------------------ Build (Static Structural Shell — 0 per-frame rebuilds!)
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
-        var suggestions = Suggestions is { Count: > 0 } s ? s : s_defaultSuggestions;
-        string question = _question.Value;
-        var stage = _stage.Value;
-        var chart = _chart.Value;
-        bool sqlOpen = _sqlOpen.Value;
-        var result = InitialResult ?? _result.Value;
+        _buildCount++;
+        InitializeInitialState();
 
-        // Question input bar
+        var tokens = ArcThemeManager.PeekTokens();
+        var source = EffectiveSource;
+        var suggestions = EffectiveSuggestions;
+        bool working = Working;
+        bool done = _stage == AskYourDataStage.Done;
+
+        // Width probe for compact breakpoint (< 520px)
+        var widthProbe = new DrawingSurface(_paintProbe)
+        {
+            Ref = _probeRef,
+            Class = "pointer-events-none absolute inset-0 block",
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width > 1f) UpdateBreakpoints(box.Width);
+            },
+        };
+        widthProbe.Attributes["aria-hidden"] = "true";
+
+        // ---- 1. Question Field ----
+        var sourceIcon = ArcSpecialAiParts.Glyph(source.Mark ?? ArcIcons.Database, "size-[15px] shrink-0 text-secondary pointer-events-none");
+        var sourceNameNode = new UIText(source.Name)
+        {
+            Ref = _sourceNameRef,
+            Class = "text-xs font-medium text-secondary shrink-0",
+            Style = !_compact && !string.IsNullOrEmpty(source.Name) ? "display:inline;" : "display:none;",
+        };
+
         var input = new UIInput
         {
-            Value = question,
-            Placeholder = "Ask a question about your data...",
-            Class = "h-9 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
-            OnInput = e => _question.Value = e.Value,
-            OnSubmit = _ => RunQuestion(question),
+            Ref = _inputRef,
+            Value = EffectiveQuestion,
+            Placeholder = Placeholder,
+            AriaLabel = _labels.Question,
+            Class = "h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
+            OnInput = e =>
+            {
+                _questionText = e.Value ?? string.Empty;
+                _questionProp = _questionText;
+                OnQuestionChanged?.Invoke(_questionText);
+                SyncInputAndAskButton();
+            },
+            OnSubmit = _ => Ask(),
+            OnKeyDown = e =>
+            {
+                if ((e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)) && Working)
+                {
+                    e.PreventDefault();
+                    Stop();
+                }
+            },
         };
         input.Attributes["data-slot"] = "arc-ask-your-data-input";
 
-        var askBtn = new UIButton("Run")
+        var askArrow = new Span
         {
-            Disabled = stage is AskYourDataStage.Writing or AskYourDataStage.Running || string.IsNullOrWhiteSpace(question),
-            Class = "inline-flex h-8 items-center rounded-control border-0 bg-accent px-3 text-xs font-medium text-accent-foreground hover:bg-accent-strong disabled:opacity-45 cursor-pointer shrink-0",
-            OnClick = _ => RunQuestion(question),
+            Ref = _askArrowRef,
+            Class = "inline-flex items-center justify-center",
+            Style = working ? "display:none;" : "display:block;",
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.ArrowUp, "size-4 text-accent-foreground pointer-events-none")],
+        };
+        var askStop = new Span
+        {
+            Ref = _askStopRef,
+            Class = "inline-flex items-center justify-center",
+            Style = working ? "display:block;" : "display:none;",
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Square, "size-3 text-accent-foreground pointer-events-none")],
+        };
+
+        var askBtn = new UIButton
+        {
+            Ref = _askBtnRef,
+            AriaLabel = working ? _labels.Stop : _labels.Ask,
+            Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border-0 bg-accent text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
+            OnClick = _ =>
+            {
+                if (Working) Stop();
+                else Ask();
+            },
+            Children = [askArrow, askStop],
         };
         askBtn.Attributes["type"] = "button";
         askBtn.Attributes["data-slot"] = "arc-ask-your-data-run";
 
         var queryBar = new Div
         {
-            Class = "flex items-center gap-2 rounded-panel border border-border bg-surface-muted/35 px-3 py-1.5",
+            Class = "flex items-center gap-2 rounded-panel border border-border bg-surface px-3 py-1.5",
             Children =
             [
-                new Span
+                new Div
                 {
-                    Class = "inline-flex items-center gap-1 rounded-pill bg-surface px-2 py-0.5 text-[10px] font-medium text-secondary border border-border-subtle shrink-0",
-                    Children = [ArcSpecialAiParts.Glyph(ArcIcons.Database, "size-3 text-accent"), new UIText(SourceName)],
+                    Class = "flex items-center gap-1.5 shrink-0",
+                    Children =
+                    [
+                        sourceIcon,
+                        sourceNameNode,
+                        new Div { Class = "h-4 w-px bg-border mx-1 shrink-0" },
+                    ],
                 },
                 input,
                 askBtn,
             ],
         };
 
-        // Suggestion pills
-        var sugNodes = new NodeList(suggestions.Count);
+        // ---- 2. Collapsible Generated SQL Panel ----
+        var sqlStatusSurface = new DrawingSurface(_paintSqlStatus)
+        {
+            Ref = _sqlStatusSurfaceRef,
+            Role = Role.Image,
+            Class = "block size-4 shrink-0 pointer-events-none",
+        };
+        sqlStatusSurface.Attributes["aria-hidden"] = "true";
+
+        var sqlMetaSurface = new DrawingSurface(_paintSqlMeta)
+        {
+            Ref = _sqlMetaSurfaceRef,
+            Measure = _measureSqlMeta,
+            Class = "block min-w-0 flex-1 h-[18px] pointer-events-none",
+        };
+
+        var copySqlSurface = new DrawingSurface(_paintCopy)
+        {
+            Ref = _copySqlSurfaceRef,
+            Role = Role.Image,
+            Class = "block size-4 pointer-events-none",
+        };
+        var copySqlBtn = new UIButton
+        {
+            Ref = _copySqlBtnRef,
+            AriaLabel = _labels.CopySql,
+            Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent hover:bg-surface cursor-pointer",
+            Style = _sql.Length > 0 ? "display:inline-flex;" : "display:none;",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                CopySql();
+            },
+            Children = [copySqlSurface],
+        };
+        copySqlBtn.Attributes["type"] = "button";
+        copySqlBtn.Attributes["data-slot"] = "arc-ask-your-data-sql-copy";
+
+        var chevronSurface = new DrawingSurface(_paintChevron)
+        {
+            Ref = _sqlChevronSurfaceRef,
+            Role = Role.Image,
+            Class = "block size-4 shrink-0 pointer-events-none",
+        };
+        chevronSurface.Attributes["aria-hidden"] = "true";
+
+        var sqlToggleBtn = new UIButton
+        {
+            Ref = _sqlToggleRef,
+            Class = "flex h-10 w-full items-center gap-2 border-0 bg-transparent px-3 text-left hover:bg-surface/60 cursor-pointer transition-colors",
+            OnClick = _ => ToggleSql(),
+            Children =
+            [
+                sqlStatusSurface,
+                new UIText(_labels.GeneratedSql) { Class = "text-[13px] font-medium text-foreground shrink-0" },
+                sqlMetaSurface,
+                copySqlBtn,
+                chevronSurface,
+            ],
+        };
+        sqlToggleBtn.Attributes["type"] = "button";
+        sqlToggleBtn.Attributes["aria-expanded"] = _sqlOpen ? "true" : "false";
+        sqlToggleBtn.Attributes["data-slot"] = "arc-ask-your-data-sql-toggle";
+
+        var sqlSurface = new DrawingSurface(_paintSql)
+        {
+            Ref = _sqlSurfaceRef,
+            Measure = _measureSql,
+            Role = Role.Image,
+            AriaLabel = _labels.SqlCode,
+            Class = "block w-full",
+        };
+        sqlSurface.Attributes["data-slot"] = "arc-ask-your-data-sql-view";
+
+        var sqlFold = new Div
+        {
+            Ref = _sqlFoldRef,
+            Class = "overflow-hidden px-1.5 pb-1.5",
+            Style = _sqlOpen ? "display:block;opacity:1;max-height:420px;" : "display:none;opacity:0;max-height:0px;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "overflow-x-auto rounded-[10px] border border-border-subtle bg-surface",
+                    Children = [sqlSurface],
+                },
+            ],
+        };
+
+        var sqlBlock = new Div
+        {
+            Ref = _sqlBlockRef,
+            Class = "flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted",
+            Style = _stage == AskYourDataStage.Idle ? "display:none;" : "display:flex;",
+            Children = [sqlToggleBtn, sqlFold],
+        };
+        sqlBlock.Attributes["data-slot"] = "arc-ask-your-data-sql-block";
+
+        // ---- 3. Stage Header ----
+        var stageStatusSurface = new DrawingSurface(_paintStageStatus)
+        {
+            Ref = _stageStatusSurfaceRef,
+            Role = Role.Image,
+            Class = "block size-4 shrink-0 mt-[3px] pointer-events-none",
+            Style = ComputeStageStatus() == AskYourDataGlyphState.None ? "display:none;" : "display:block;",
+        };
+        stageStatusSurface.Attributes["aria-hidden"] = "true";
+
+        var titleSurface = new DrawingSurface(_paintTitle)
+        {
+            Ref = _titleSurfaceRef,
+            Measure = _measureTitle,
+            Class = "block w-full h-[22px]",
+        };
+        var subtitleSurface = new DrawingSurface(_paintSubtitle)
+        {
+            Ref = _subtitleSurfaceRef,
+            Measure = _measureSubtitle,
+            Class = "block w-full h-[18px]",
+        };
+
+        var desktopSwitch = new Div
+        {
+            Ref = _switchRef,
+            AriaLabel = _labels.ChartView,
+            Class = "flex items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 shrink-0",
+            Style = done && !_compact ? "display:flex;" : "display:none;",
+            Children =
+            [
+                MakeViewButton(_labels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar", _barBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar)),
+                MakeViewButton(_labels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line", _lineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line)),
+                MakeViewButton(_labels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table", _tableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table)),
+            ],
+        };
+
+        var stageHeader = new Div
+        {
+            Class = "flex items-start gap-2.5 min-h-[40px]",
+            Children =
+            [
+                stageStatusSurface,
+                new Div
+                {
+                    Class = "flex min-w-0 flex-1 flex-col gap-0.5",
+                    Children = [titleSurface, subtitleSurface],
+                },
+                desktopSwitch,
+            ],
+        };
+
+        // ---- 4. Stage Body Views ----
+
+        // 4a. Suggestions View (Idle / Empty)
+        var sugPills = new NodeList(suggestions.Count);
         for (int i = 0; i < suggestions.Count; i++)
         {
             string sg = suggestions[i];
-            var btn = new UIButton(sg)
+            var pill = new UIButton(sg)
             {
-                Key = "q-" + i.ToString(CultureInfo.InvariantCulture),
-                Class = "rounded-pill border border-border-subtle bg-surface-muted/50 px-2.5 py-1 text-[11px] text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
-                OnClick = _ => RunQuestion(sg),
+                Key = "ayd-sug-" + i.ToString(CultureInfo.InvariantCulture),
+                Class = "inline-flex h-[30px] items-center rounded-pill border border-border-subtle bg-surface-muted/60 px-3 text-xs font-normal text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+                OnClick = _ => Ask(sg),
             };
-            btn.Attributes["type"] = "button";
-            sugNodes.Add(btn);
+            pill.Attributes["type"] = "button";
+            pill.Attributes["data-slot"] = "arc-ask-your-data-suggestion";
+            sugPills.Add(pill);
         }
 
-        var rootChildren = new NodeList
+        var suggestionsView = new Div
         {
-            queryBar,
-            new Div { Class = "flex flex-wrap items-center gap-1.5", Children = sugNodes },
+            Ref = _suggestionsViewRef,
+            Class = "flex-col gap-2.5",
+            Style = (_stage is AskYourDataStage.Idle or AskYourDataStage.Empty) && suggestions.Count > 0 ? "display:flex;" : "display:none;",
+            Children =
+            [
+                new UIText(_labels.Suggestions)
+                {
+                    Ref = _suggestionsTitleRef,
+                    Class = "text-xs font-medium text-muted",
+                    Style = _stage == AskYourDataStage.Idle ? "display:block;" : "display:none;",
+                },
+                new Div { Class = "flex flex-wrap items-center gap-2", Children = sugPills },
+            ],
+        };
+        suggestionsView.Attributes["data-slot"] = "arc-ask-your-data-suggestions";
+
+        // 4b. Running View (Writing / Running)
+        var rowsSurface = new DrawingSurface(_paintRows)
+        {
+            Ref = _rowsSurfaceRef,
+            Measure = _measureRows,
+            Role = Role.Image,
+            Class = "block h-5",
+        };
+        rowsSurface.Attributes["data-slot"] = "arc-ask-your-data-rows";
+
+        var skeletonSurface = new DrawingSurface(_paintSkeleton)
+        {
+            Ref = _skeletonSurfaceRef,
+            Role = Role.Image,
+            Class = "block w-full h-[200px]",
+        };
+        skeletonSurface.Attributes["data-slot"] = "arc-ask-your-data-skeleton";
+
+        var runningView = new Div
+        {
+            Ref = _runningViewRef,
+            Class = "flex-col gap-3",
+            Style = _stage is AskYourDataStage.Writing or AskYourDataStage.Running ? "display:flex;" : "display:none;",
+            Children =
+            [
+                new Div
+                {
+                    Ref = _rowsRowRef,
+                    Class = "items-center gap-1.5 h-5",
+                    Style = _stage == AskYourDataStage.Running ? "display:flex;" : "display:none;",
+                    Children =
+                    [
+                        rowsSurface,
+                        new UIText(_labels.RowsScanned) { Class = "text-[13px] text-muted" },
+                    ],
+                },
+                skeletonSurface,
+            ],
         };
 
-        if (stage is AskYourDataStage.Writing or AskYourDataStage.Running)
+        // 4c. Result View (Done)
+        var compactSwitch = new Div
         {
-            rootChildren.Add(new Div
-            {
-                Class = "flex items-center gap-2 rounded-panel border border-accent/30 bg-accent-subtle/40 px-3.5 py-6 text-xs text-accent",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-4 arc-ai-pulse"),
-                    new UIText(stage == AskYourDataStage.Writing ? FormattableString.Invariant($"Writing {Dialect} query...") : "Scanning analytics tables..."),
-                ],
-            });
-        }
-        else if (stage == AskYourDataStage.Done)
+            Ref = _compactSwitchRef,
+            AriaLabel = _labels.ChartView,
+            Class = "items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 w-full",
+            Style = done && _compact ? "display:flex;" : "display:none;",
+            Children =
+            [
+                MakeViewButton(_labels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar-compact", _compactBarBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar), flex: true),
+                MakeViewButton(_labels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line-compact", _compactLineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line), flex: true),
+                MakeViewButton(_labels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table-compact", _compactTableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table), flex: true),
+            ],
+        };
+
+        var legendSurface = new DrawingSurface(_paintLegend)
         {
-            // Chart header + view switcher + SQL toggle
-            var viewSwitcher = new Div
-            {
-                Class = "flex items-center gap-1 rounded-pill bg-surface-muted p-0.5 shrink-0",
-                Children =
-                [
-                    MakeViewBtn("Bar", chart == AskYourDataChartKind.Bar, "arc-ask-your-data-bar", () => { _chart.Value = AskYourDataChartKind.Bar; OnChartChanged?.Invoke(AskYourDataChartKind.Bar); }),
-                    MakeViewBtn("Line", chart == AskYourDataChartKind.Line, "arc-ask-your-data-line", () => { _chart.Value = AskYourDataChartKind.Line; OnChartChanged?.Invoke(AskYourDataChartKind.Line); }),
-                    MakeViewBtn("Table", chart == AskYourDataChartKind.Table, "arc-ask-your-data-table", () => { _chart.Value = AskYourDataChartKind.Table; OnChartChanged?.Invoke(AskYourDataChartKind.Table); }),
-                ],
-            };
+            Ref = _legendSurfaceRef,
+            Measure = _measureLegend,
+            Role = Role.Image,
+            Class = "block w-full min-h-[20px]",
+        };
 
-            var sqlToggle = new UIButton
+        var chartSurface = new DrawingSurface(_paintChart)
+        {
+            Ref = _chartSurfaceRef,
+            Role = Role.Image,
+            TabIndex = 0,
+            AriaLabel = _result is not null ? _labels.ChartName(_result.Title) : _labels.ChartView,
+            Class = "block w-full h-[200px] outline-none cursor-crosshair",
+            Style = _view == AskYourDataChartKind.Table ? "display:none;" : "display:block;",
+            OnPointerMove = HandleChartPointerMove,
+            OnPointerDown = HandleChartPointerDown,
+            OnPointerLeave = HandleChartPointerLeave,
+            OnKeyDown = HandleChartKeyDown,
+            OnFocus = _ =>
             {
-                Class = "inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2 text-[11px] font-medium text-secondary hover:bg-surface-muted cursor-pointer",
-                OnClick = _ => _sqlOpen.Value = !sqlOpen,
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Code, "size-3"), new UIText(sqlOpen ? "Hide SQL" : "SQL")],
-            };
-            sqlToggle.Attributes["type"] = "button";
-            sqlToggle.Attributes["data-slot"] = "arc-ask-your-data-sql-toggle";
+                _chartEngine.IsFocused = true;
+                InvalidateSurface(_chartSurfaceRef);
+            },
+            OnBlur = _ =>
+            {
+                _chartEngine.IsFocused = false;
+                InvalidateSurface(_chartSurfaceRef);
+            },
+        };
+        chartSurface.Attributes["data-slot"] = "arc-ask-your-data-chart";
 
-            rootChildren.Add(new Div
+        var tableSurface = new DrawingSurface(_paintTable)
+        {
+            Ref = _tableSurfaceRef,
+            Role = Role.Image,
+            Class = "block w-full h-[200px]",
+            Style = _view == AskYourDataChartKind.Table ? "display:block;" : "display:none;",
+            OnWheel = e =>
             {
-                Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-col gap-0.5",
-                        Children =
-                        [
-                            new UIText(result.Title) { Class = "text-sm font-semibold text-foreground" },
-                            !string.IsNullOrEmpty(result.Subtitle)
-                                ? new UIText(result.Subtitle) { Class = "text-[11px] text-muted tabular-nums" }
-                                : new Span(),
-                        ],
-                    },
-                    new Div { Class = "flex items-center gap-2", Children = [viewSwitcher, sqlToggle] },
-                ],
-            });
-
-            if (sqlOpen)
-            {
-                rootChildren.Add(new Div
+                if (_tableEngine.ScrollBy(e.DeltaY, AskYourDataToken.ChartHeight))
                 {
-                    Class = "rounded-panel border border-border-subtle bg-surface-muted/60 p-3 font-mono text-[11px] leading-relaxed text-secondary whitespace-pre-wrap",
-                    Children = [new UIText(result.Sql)],
-                });
-            }
+                    InvalidateSurface(_tableSurfaceRef);
+                    e.PreventDefault();
+                }
+            },
+        };
+        tableSurface.Attributes["data-slot"] = "arc-ask-your-data-table-view";
 
-            if (chart == AskYourDataChartKind.Table)
-            {
-                rootChildren.Add(BuildTable(result));
-            }
-            else
-            {
-                rootChildren.Add(BuildChart(tokens, result, chart));
-            }
+        var insightSurface = new DrawingSurface(_paintInsight)
+        {
+            Ref = _insightSurfaceRef,
+            Measure = _measureInsight,
+            Role = Role.Image,
+            Class = "block w-full min-h-[40px]",
+        };
+        insightSurface.Attributes["data-slot"] = "arc-ask-your-data-insight";
 
-            // Legend row
-            var legendItems = new NodeList(result.Series.Count);
-            for (int i = 0; i < result.Series.Count; i++)
-            {
-                var sr = result.Series[i];
-                var col = ArcSpecialAiParts.SeriesColor(tokens, i, sr.Color);
-                double sum = 0;
-                for (int k = 0; k < sr.Values.Count; k++) sum += sr.Values[k];
-                legendItems.Add(new Span
+        var resultView = new Div
+        {
+            Ref = _resultViewRef,
+            Class = "flex-col gap-3",
+            Style = done ? "display:flex;" : "display:none;",
+            Children =
+            [
+                compactSwitch,
+                legendSurface,
+                new Div
                 {
-                    Key = sr.Id,
-                    Class = "inline-flex items-center gap-1.5 text-xs text-secondary tabular-nums",
-                    Children =
-                    [
-                        new Span { Class = "size-2.5 rounded-pill", Style = "background:" + ArcSpecialAiParts.CssColor(col) + ";" },
-                        new UIText(sr.Label) { Class = "font-medium text-foreground" },
-                        new UIText(FormattableString.Invariant($"{sum:N0}")) { Class = "text-muted" },
-                    ],
-                });
-            }
-            rootChildren.Add(new Div { Class = "flex flex-wrap items-center gap-4", Children = legendItems });
+                    Class = "relative h-[200px] w-full",
+                    Children = [chartSurface, tableSurface],
+                },
+                insightSurface,
+            ],
+        };
 
-            // AI Insight footer
-            if (!string.IsNullOrEmpty(result.Insight))
-            {
-                rootChildren.Add(new Div
-                {
-                    Class = "flex items-start gap-2 rounded-panel border border-border-subtle bg-surface-muted/45 px-3 py-2 text-xs text-secondary",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 text-accent shrink-0 mt-0.5"),
-                        new UIText(result.Insight),
-                    ],
-                });
-            }
-        }
+        // 4d. Error / Stopped View
+        var errorSurface = new DrawingSurface(_paintError)
+        {
+            Ref = _errorSurfaceRef,
+            Measure = _measureError,
+            Class = "block w-full",
+        };
+        var errorWell = new Div
+        {
+            Ref = _errorWellRef,
+            Class = "rounded-[12px] bg-danger-subtle px-3 py-2.5",
+            Style = _stage == AskYourDataStage.Error && !string.IsNullOrEmpty(_errorMessage) ? "display:block;" : "display:none;",
+            Children = [errorSurface],
+        };
+        var retryBtn = new UIButton(_labels.TryAgain)
+        {
+            Class = "inline-flex h-8 items-center self-start rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+            OnClick = _ => Ask(!string.IsNullOrEmpty(_asked) ? _asked : EffectiveQuestion),
+        };
+        retryBtn.Attributes["type"] = "button";
+        retryBtn.Attributes["data-slot"] = "arc-ask-your-data-retry";
+
+        var errorView = new Div
+        {
+            Ref = _errorViewRef,
+            Class = "flex-col gap-3",
+            Style = _stage is AskYourDataStage.Error or AskYourDataStage.Stopped ? "display:flex;" : "display:none;",
+            Children = [errorWell, retryBtn],
+        };
+        errorView.Attributes["data-slot"] = "arc-ask-your-data-error";
+
+        // Polite live region
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            Style = "height:0px;overflow:hidden;",
+        };
+        announcer.Attributes["aria-live"] = "polite";
+
+        var stage = new Div
+        {
+            Class = "flex flex-col gap-3 min-h-[340px]",
+            Children =
+            [
+                stageHeader,
+                suggestionsView,
+                runningView,
+                resultView,
+                errorView,
+            ],
+        };
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Children =
+            [
+                widthProbe,
+                queryBar,
+                sqlBlock,
+                stage,
+                announcer,
+            ],
+        };
 
         return ArcSpecialAiParts.Style(
-            new Div { Children = rootChildren },
+            root,
             "arc-ask-your-data",
-            "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground",
+            "relative flex w-full flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 shadow-resting text-foreground",
             Class,
             Rest);
     }
 
-    private static Div BuildChart(ArcDesignTokens tokens, AskYourDataResult result, AskYourDataChartKind kind)
-    {
-        int nCats = result.Categories.Count;
-        double maxV = 1.0;
-        for (int s = 0; s < result.Series.Count; s++)
-        {
-            var vals = result.Series[s].Values;
-            for (int i = 0; i < vals.Count; i++)
-            {
-                if (vals[i] > maxV) maxV = vals[i];
-            }
-        }
-        maxV *= 1.15;
-
-        var surface = new PaintSurface((dc, rect) =>
-        {
-            dc.Save();
-            dc.Translate(rect.X, rect.Y);
-            float padL = 12f, padR = 12f, padT = 12f, padB = 14f;
-            float pw = MathF.Max(20f, rect.Width - padL - padR);
-            float ph = MathF.Max(20f, rect.Height - padT - padB);
-            var gridStroke = new Stroke(1f);
-
-            for (int g = 0; g <= 3; g++)
-            {
-                float gy = padT + ph * (g / 3f);
-                dc.DrawLine(new Point(padL, gy), new Point(padL + pw, gy), tokens.BorderSubtle, gridStroke);
-            }
-
-            if (nCats > 0 && result.Series.Count > 0)
-            {
-                if (kind == AskYourDataChartKind.Bar)
-                {
-                    float groupW = pw / nCats;
-                    float gap = MathF.Min(10f, groupW * 0.22f);
-                    float barW = MathF.Max(6f, (groupW - gap) / result.Series.Count - 2f);
-                    for (int c = 0; c < nCats; c++)
-                    {
-                        float gx = padL + c * groupW + gap * 0.5f;
-                        for (int s = 0; s < result.Series.Count; s++)
-                        {
-                            double v = c < result.Series[s].Values.Count ? result.Series[s].Values[c] : 0.0;
-                            float bh = MathF.Max(2f, (float)(v / maxV) * ph);
-                            float bx = gx + s * (barW + 2f);
-                            var col = ArcSpecialAiParts.SeriesColor(tokens, s, result.Series[s].Color);
-                            dc.FillRoundRect(new RoundRect(new Rect(bx, padT + ph - bh, barW, bh), 4f), col);
-                        }
-                    }
-                }
-                else
-                {
-                    var lineStroke = new Stroke(2.2f, StrokeCap.Round, StrokeJoin.Round);
-                    for (int s = 0; s < result.Series.Count; s++)
-                    {
-                        var col = ArcSpecialAiParts.SeriesColor(tokens, s, result.Series[s].Color);
-                        var pb = new PathBuilder();
-                        for (int c = 0; c < nCats; c++)
-                        {
-                            double v = c < result.Series[s].Values.Count ? result.Series[s].Values[c] : 0.0;
-                            float x = nCats == 1 ? padL + pw * 0.5f : padL + (c / (float)(nCats - 1)) * pw;
-                            float y = padT + ph - (float)(v / maxV) * ph;
-                            if (c == 0) pb.MoveTo(x, y);
-                            else pb.LineTo(x, y);
-                        }
-                        dc.StrokePath(pb.ToPath(), col, lineStroke);
-                        for (int c = 0; c < nCats; c++)
-                        {
-                            double v = c < result.Series[s].Values.Count ? result.Series[s].Values[c] : 0.0;
-                            float x = nCats == 1 ? padL + pw * 0.5f : padL + (c / (float)(nCats - 1)) * pw;
-                            float y = padT + ph - (float)(v / maxV) * ph;
-                            ArcSpecialAiParts.DrawCircle(dc, x, y, 3.5f, col);
-                        }
-                    }
-                }
-            }
-
-            dc.Restore();
-        })
-        {
-            Width = 440f,
-            Height = 164f,
-            Class = "block w-full",
-        };
-        surface.Attributes["data-slot"] = "arc-ask-your-data-chart";
-
-        var catLabels = new NodeList(nCats);
-        for (int i = 0; i < nCats; i++)
-        {
-            catLabels.Add(new UIText(result.Categories[i]) { Class = "text-[10px] text-muted tabular-nums" });
-        }
-
-        return new Div
-        {
-            Class = "flex flex-col gap-1 rounded-panel border border-border-subtle bg-surface-muted/20 p-2",
-            Children =
-            [
-                surface,
-                new Div { Class = "flex items-center justify-between px-3 pb-1", Children = catLabels },
-            ],
-        };
-    }
-
-    private static Div BuildTable(AskYourDataResult result)
-    {
-        var rows = new NodeList(result.Categories.Count + 1);
-        var headerCols = new NodeList(result.Series.Count + 1)
-        {
-            new UIText("Period") { Class = "flex-1 text-[11px] font-semibold text-muted" },
-        };
-        for (int s = 0; s < result.Series.Count; s++)
-        {
-            headerCols.Add(new UIText(result.Series[s].Label) { Class = "w-20 text-right text-[11px] font-semibold text-muted" });
-        }
-        rows.Add(new Div { Class = "flex items-center border-b border-border-subtle px-3 py-1.5", Children = headerCols });
-
-        for (int c = 0; c < result.Categories.Count; c++)
-        {
-            var cols = new NodeList(result.Series.Count + 1)
-            {
-                new UIText(result.Categories[c]) { Class = "flex-1 text-xs font-medium text-foreground" },
-            };
-            for (int s = 0; s < result.Series.Count; s++)
-            {
-                double v = c < result.Series[s].Values.Count ? result.Series[s].Values[c] : 0.0;
-                cols.Add(new UIText(FormattableString.Invariant($"{v:N0}")) { Class = "w-20 text-right text-xs text-secondary tabular-nums" });
-            }
-            rows.Add(new Div { Key = "tr-" + c.ToString(CultureInfo.InvariantCulture), Class = "flex items-center border-b border-border-subtle/50 px-3 py-1.5 last:border-b-0", Children = cols });
-        }
-
-        return new Div { Class = "flex flex-col rounded-panel border border-border-subtle bg-surface-muted/20", Children = rows };
-    }
-
-    private static UIButton MakeViewBtn(string label, bool active, string slot, Action onClick)
+    private static UIButton MakeViewButton(
+        string label,
+        bool active,
+        string slot,
+        Ref<Element> btnRef,
+        ArcDesignTokens tokens,
+        Action onClick,
+        bool flex = false)
     {
         var btn = new UIButton(label)
         {
+            Ref = btnRef,
             Class = ArcSpecialAiParts.Cn(
                 "rounded-pill border-0 px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                active ? "bg-surface text-foreground shadow-resting" : "bg-transparent text-muted hover:text-foreground"),
+                flex ? "flex-1 text-center" : null),
+            Style = active
+                ? $"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};"
+                : $"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};",
             OnClick = _ => onClick(),
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-selected"] = active ? "true" : "false";
         btn.Attributes["data-slot"] = slot;
         return btn;
-    }
-
-    private static AskYourDataResult BuildSampleResult(string q)
-    {
-        if (q.Contains("MRR", StringComparison.OrdinalIgnoreCase))
-        {
-            return new AskYourDataResult(
-                "Monthly expansion MRR by region ($k)",
-                "PostgreSQL · 6 months · $284k expansion · 142ms",
-                ["May", "Jun", "Jul", "Aug", "Sep", "Oct"],
-                [
-                    new("na", "North America", [28, 34, 38, 44, 52, 61]),
-                    new("eu", "Europe", [16, 19, 24, 27, 33, 39]),
-                ],
-                "SELECT date_trunc('month', billed_at) AS month, region, sum(delta_mrr)/1000 AS mrr_k\nFROM billing_events WHERE event_type = 'expansion' GROUP BY 1, 2 ORDER BY 1;",
-                "North America accounts for 62% of expansion MRR, with Europe growing 2.4x since May.");
-        }
-        return s_defaultResult with { Title = q };
     }
 }

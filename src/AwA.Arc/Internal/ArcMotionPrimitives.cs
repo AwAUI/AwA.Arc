@@ -232,16 +232,32 @@ public sealed partial class ArcBlurSwap : Component
 
 /// <summary>
 /// P5 SpringWidth: faithful AwAUI port of AtomUI.Arc's <c>SpringSizeDecorator</c> (Width axis).
-/// Smoothly springs width on <see cref="MotionValue"/> (default <see cref="ArcSpring.Morph"/>) with velocity
+/// Smoothly springs width via <see cref="SpringSolver"/> + imperative <c>SetStyleOverride</c>
+/// (zero per-frame DOM rebuilds, default <see cref="ArcSpring.Morph"/>) with velocity
 /// preservation when <see cref="ContentKey"/> changes, never animating on initial mount or passive resizes,
 /// and releasing width back to intrinsic <c>auto</c> once settled.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcSpringWidth : Component
 {
-    private readonly MotionValue _width = new(0);
+    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _outerRef = new();
     private readonly Ref<Element> _innerRef = new();
     private readonly State<bool> _animating = new(false);
+
+    private Action? _stepAction;
+    private UIClock? _clock;
+    private IDisposable? _frameTimer;
+    private Action? _onSettled;
+    private SpringSpec _springSpec;
+    private TimeSpan _springStart;
+    private double _springX0;
+    private double _springV0;
+    private double _currentWidth;
+    private double _targetWidth;
+    private double _velocity;
+    private int _buildCount;
 
     private string? _lastKey;
     private double _lastNaturalWidth;
@@ -258,14 +274,19 @@ public sealed partial class ArcSpringWidth : Component
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
 
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _frameTimer is not null;
+
     protected override void OnUnmount()
     {
-        _width.Dispose();
+        StopSpring();
+        _stepAction = null;
         _lastKey = null;
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         string key = ContentKey ?? "";
         var spring = Spring;
         var shrinkSpring = ShrinkSpring;
@@ -295,13 +316,15 @@ public sealed partial class ArcSpringWidth : Component
 
             var motion = ArcThemeManager.Peek().MotionLevel;
             var clock = Root?.Clock;
+            SampleRunningSpring();
             double fromW = _animating.Peek()
-                ? _width.Peek()
+                ? _currentWidth
                 : (_lastNaturalWidth > 0.5 ? _lastNaturalWidth : MeasureInnerWidth());
 
             if (motion != ArcMotionLevel.Full || clock is null || fromW <= 0.5)
             {
-                _width.Stop();
+                StopSpring();
+                ClearWidthOverride();
                 _animating.Value = false;
                 Root?.RequestAfterLayout(() =>
                 {
@@ -314,8 +337,11 @@ public sealed partial class ArcSpringWidth : Component
 
             if (!_animating.Peek())
             {
-                _width.Jump(fromW);
+                _currentWidth = fromW;
+                _targetWidth = fromW;
+                _velocity = 0.0;
             }
+            ApplyWidthOverride(_currentWidth);
             _animating.Value = true;
 
             bool cancelled = false;
@@ -326,17 +352,19 @@ public sealed partial class ArcSpringWidth : Component
                 if (targetW <= 0.5 || Math.Abs(targetW - fromW) < 0.75)
                 {
                     if (targetW > 0.5) _lastNaturalWidth = targetW;
-                    _width.Stop();
+                    StopSpring();
+                    ClearWidthOverride();
                     _animating.Value = false;
                     return;
                 }
 
                 _lastNaturalWidth = targetW;
                 var effectiveSpring = targetW < fromW && shrinkSpring.HasValue ? shrinkSpring.Value : spring;
-                _width.AnimateTo(Root?.Clock, targetW, effectiveSpring, onSettled: () =>
+                StartSpring(Root?.Clock, targetW, ArcMotionPresets.Get(effectiveSpring), () =>
                 {
                     if (!cancelled && IsMounted)
                     {
+                        ClearWidthOverride();
                         _animating.Value = false;
                     }
                 });
@@ -347,7 +375,6 @@ public sealed partial class ArcSpringWidth : Component
 
         var motion = ArcThemeManager.MotionLevel;
         bool animating = _animating.Value;
-        double animatedWidth = animating ? _width.Value : _width.Peek();
 
         // Zero-frame-flash width lock: on the exact frame ContentKey changes (before UseEffect fires),
         // immediately hold the previously measured natural width so layout NEVER jumps to the new width
@@ -356,7 +383,7 @@ public sealed partial class ArcSpringWidth : Component
             && !string.Equals(_lastKey, key, StringComparison.Ordinal);
         bool holdPrevWidth = !animating && keyChanged && motion == ArcMotionLevel.Full && _lastNaturalWidth > 0.5;
         bool lockWidth = animating || holdPrevWidth;
-        double effectiveWidth = animating ? animatedWidth : _lastNaturalWidth;
+        double effectiveWidth = animating ? _currentWidth : _lastNaturalWidth;
 
         var inner = new Span
         {
@@ -367,6 +394,7 @@ public sealed partial class ArcSpringWidth : Component
 
         var outer = new Span
         {
+            Ref = _outerRef,
             Class = ArcParts.Cn("relative inline-flex items-center justify-center whitespace-nowrap", Class),
             Style = lockWidth
                 ? FormattableString.Invariant($"width: {Math.Max(0.0, effectiveWidth):0.##}px;")
@@ -381,6 +409,104 @@ public sealed partial class ArcSpringWidth : Component
         return outer;
     }
 
+    private void SampleRunningSpring()
+    {
+        if (_frameTimer is not null && _clock is not null)
+        {
+            double elapsed = Math.Max(0.0, (_clock.Now - _springStart).TotalSeconds);
+            var (dx, v) = SpringSolver.Evaluate(_springSpec, _springX0, _springV0, elapsed);
+            _currentWidth = _targetWidth + dx;
+            _velocity = v;
+        }
+    }
+
+    private void StartSpring(UIClock? clock, double target, SpringSpec spec, Action onSettled)
+    {
+        if (clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            StopSpring();
+            _currentWidth = target;
+            _targetWidth = target;
+            _velocity = 0.0;
+            onSettled();
+            return;
+        }
+
+        SampleRunningSpring();
+        if (Math.Abs(_currentWidth - target) < 1e-4 && Math.Abs(_velocity) < 1e-3)
+        {
+            StopSpring();
+            _currentWidth = target;
+            _targetWidth = target;
+            _velocity = 0.0;
+            onSettled();
+            return;
+        }
+
+        StopSpring();
+        _clock = clock;
+        _springSpec = spec;
+        _targetWidth = target;
+        _springX0 = _currentWidth - target;
+        _springV0 = _velocity;
+        _springStart = clock.Now;
+        _onSettled = onSettled;
+        ScheduleNextFrame();
+    }
+
+    private void ScheduleNextFrame()
+    {
+        if (!IsMounted || _clock is null) return;
+        _stepAction ??= StepSpring;
+        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+    }
+
+    private void StepSpring()
+    {
+        _frameTimer = null;
+        if (!IsMounted || _clock is null)
+        {
+            StopSpring();
+            return;
+        }
+
+        double elapsed = Math.Max(0.0, (_clock.Now - _springStart).TotalSeconds);
+        var (dx, v) = SpringSolver.Evaluate(_springSpec, _springX0, _springV0, elapsed);
+        if ((Math.Abs(dx) < 0.002 && Math.Abs(v) < 0.01) || elapsed > 8.0)
+        {
+            var settled = _onSettled;
+            StopSpring();
+            _currentWidth = _targetWidth;
+            _velocity = 0.0;
+            ApplyWidthOverride(_targetWidth);
+            settled?.Invoke();
+            return;
+        }
+
+        _currentWidth = _targetWidth + dx;
+        _velocity = v;
+        ApplyWidthOverride(_currentWidth);
+        ScheduleNextFrame();
+    }
+
+    private void StopSpring()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _clock = null;
+        _onSettled = null;
+    }
+
+    private void ApplyWidthOverride(double width)
+    {
+        _outerRef.Current?.SetStyleOverride("width", FormattableString.Invariant($"{Math.Max(0.0, width):0.##}px"));
+    }
+
+    private void ClearWidthOverride()
+    {
+        _outerRef.Current?.SetStyleOverride("width", null);
+    }
+
     private double MeasureInnerWidth()
     {
         if (_innerRef.Current is not { IsAttached: true } el) return 0;
@@ -392,16 +518,40 @@ public sealed partial class ArcSpringWidth : Component
 
 /// <summary>
 /// P15 StrokeDraw: renders an SVG path (24x24 Lucide coordinates) with an animated stroke-draw sweep
-/// driven by <see cref="MotionValue"/> + <see cref="Stroke"/> dashes/dash-offset.
+/// on a retained <see cref="DrawingSurface"/> driven by <see cref="UIClock"/> + <see cref="SpringSolver"/>
+/// with zero per-frame DOM rebuilds.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcStrokeDraw : Component
 {
-    private readonly MotionValue _progress = new(0);
+    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _surfaceRef = new();
+    private Action<DrawingSurfacePaintContext>? _drawDelegate;
+    private Action? _stepAction;
+    private UIClock? _clock;
+    private IDisposable? _frameTimer;
+
+    private SpringSpec _springSpec;
+    private TimeSpan _springStart;
+    private double _springX0;
+    private double _springV0;
+    private double _progress;
+    private double _velocity;
+    private bool _started;
+
     private string? _cachedPathData;
     private float _cachedSize;
     private VectorPath? _cachedVectorPath;
+    private DisplayList? _cachedCompleteList;
     private float _cachedTotalLen = 1f;
+    private Color _strokeColor;
+    private float _strokeWidth = 2.0f;
+    private Color _lastBuiltColor;
+    private float _lastBuiltStrokeWidth = float.NaN;
+    private int _paintVersion;
+    private int _buildCount;
+    private int _paintCount;
 
     /// <summary>SVG path data in a 24x24 viewBox (e.g. Check = "M20 6 9 17l-5-5").</summary>
     public string PathData { get; set; } = "";
@@ -420,79 +570,231 @@ public sealed partial class ArcStrokeDraw : Component
 
     public string? Class { get; set; }
 
+    internal int BuildCount => _buildCount;
+    internal int PaintCount => _paintCount;
+    internal bool IsAnimating => _frameTimer is not null;
+    internal double Progress => _progress;
+
     protected override void OnUnmount()
     {
-        _progress.Dispose();
+        StopLoop();
         _cachedVectorPath = null;
+        _cachedCompleteList = null;
         _cachedPathData = null;
+        _drawDelegate = null;
+        _stepAction = null;
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var color = StrokeColor ?? ArcThemeManager.Tokens.ControlGlyph;
         var pathData = PathData ?? "";
         var spring = Spring;
+        float size = Size;
+        float strokeWidth = StrokeWidth;
+
+        if (!_started)
+        {
+            _progress = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full ? 0.0 : 1.0;
+        }
 
         UseEffect(() =>
         {
+            _started = true;
             if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full && Root?.Clock is { } clock)
             {
-                _progress.Jump(0);
-                _progress.AnimateTo(clock, 1.0, spring);
+                StartDrawSpring(clock, ArcMotionPresets.Get(spring));
             }
             else
             {
-                _progress.Jump(1.0);
+                StopLoop();
+                _progress = 1.0;
+                _velocity = 0.0;
+                InvalidateSurfacePaint();
             }
             return null;
         }, pathData, spring);
 
-        if (!string.Equals(_cachedPathData, pathData, StringComparison.Ordinal) || Math.Abs(_cachedSize - Size) > 0.01f)
+        bool geometryChanged = !string.Equals(_cachedPathData, pathData, StringComparison.Ordinal)
+            || Math.Abs(_cachedSize - size) > 0.01f;
+        if (geometryChanged)
         {
             _cachedPathData = pathData;
-            _cachedSize = Size;
+            _cachedSize = size;
             var contours = ArcPathMorph.ParseAndResample(pathData, 24);
-            float scale = Size / 24f;
+            float scale = size / 24f;
             _cachedTotalLen = Math.Max(1f, ArcPathMorph.TotalLength(contours, scale));
             _cachedVectorPath = ArcPathMorph.InterpolateToPath(contours, contours, 0, scale);
+            _cachedCompleteList = null;
         }
 
-        double p = Math.Clamp(_progress.Value, 0.0, 1.0);
-        float drawn = (float)(_cachedTotalLen * p);
-        float gap = _cachedTotalLen + 4f;
-        var vectorPath = _cachedVectorPath;
-        float strokeWidth = StrokeWidth;
-        bool complete = p >= 0.995;
+        _strokeColor = color;
+        _strokeWidth = strokeWidth;
 
-        return new PaintSurface((dc, rect) =>
+        if (geometryChanged || _lastBuiltColor != color || !_lastBuiltStrokeWidth.Equals(strokeWidth))
         {
-            if (vectorPath is null || drawn <= 0.01f) return;
-            var stroke = complete
-                ? new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round)
-                : new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round, dashes: [drawn, gap], dashOffset: 0f);
-            dc.StrokePath(vectorPath, color, stroke);
-        })
+            _lastBuiltColor = color;
+            _lastBuiltStrokeWidth = strokeWidth;
+            _cachedCompleteList = null;
+            _paintVersion++;
+        }
+
+        _drawDelegate ??= PaintSurface;
+        return new DrawingSurface(_drawDelegate)
         {
-            Width = Size,
-            Height = Size,
+            Key = "arc-stroke-draw-surface",
+            Ref = _surfaceRef,
+            Width = size,
+            Height = size,
+            PaintVersion = _paintVersion,
+            AlwaysRepaint = false,
+            ClipToBounds = true,
             Class = ArcParts.Cn("shrink-0 pointer-events-none", Class),
         };
+    }
+
+    private void StartDrawSpring(UIClock clock, SpringSpec spec)
+    {
+        StopLoop();
+        _clock = clock;
+        _springSpec = spec;
+        _progress = 0.0;
+        _velocity = 0.0;
+        _springX0 = -1.0;
+        _springV0 = 0.0;
+        _springStart = clock.Now;
+        InvalidateSurfacePaint();
+        ScheduleNextFrame();
+    }
+
+    private void ScheduleNextFrame()
+    {
+        if (!IsMounted || _clock is null) return;
+        _stepAction ??= StepSpring;
+        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+    }
+
+    private void StepSpring()
+    {
+        _frameTimer = null;
+        if (!IsMounted || _clock is null)
+        {
+            StopLoop();
+            return;
+        }
+
+        double elapsed = Math.Max(0.0, (_clock.Now - _springStart).TotalSeconds);
+        var (dx, v) = SpringSolver.Evaluate(_springSpec, _springX0, _springV0, elapsed);
+        if ((Math.Abs(dx) < 0.002 && Math.Abs(v) < 0.01) || elapsed > 8.0)
+        {
+            _progress = 1.0;
+            _velocity = 0.0;
+            StopLoop();
+            InvalidateSurfacePaint();
+            return;
+        }
+
+        _progress = 1.0 + dx;
+        _velocity = v;
+        InvalidateSurfacePaint();
+        ScheduleNextFrame();
+    }
+
+    private void StopLoop()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _clock = null;
+    }
+
+    private void InvalidateSurfacePaint()
+    {
+        _paintVersion++;
+        if (_surfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        _paintCount++;
+        var vectorPath = _cachedVectorPath;
+        if (vectorPath is null) return;
+
+        double p = Math.Clamp(_progress, 0.0, 1.0);
+        float drawn = (float)(_cachedTotalLen * p);
+        if (drawn <= 0.01f) return;
+
+        var dc = ctx.DrawingContext;
+        bool hasOffset = ctx.ContentBox.X != 0f || ctx.ContentBox.Y != 0f;
+        if (hasOffset)
+        {
+            dc.Save();
+            dc.Translate(ctx.ContentBox.X, ctx.ContentBox.Y);
+        }
+
+        try
+        {
+            if (p >= 0.995)
+            {
+                if (_cachedCompleteList is null)
+                {
+                    using var rec = new DrawingContext(16);
+                    rec.StrokePath(vectorPath, _strokeColor, new Stroke(_strokeWidth, StrokeCap.Round, StrokeJoin.Round));
+                    _cachedCompleteList = rec.Finish();
+                }
+                dc.DrawDisplayList(_cachedCompleteList);
+            }
+            else
+            {
+                float gap = _cachedTotalLen + 4f;
+                var stroke = new Stroke(_strokeWidth, StrokeCap.Round, StrokeJoin.Round, dashes: [drawn, gap], dashOffset: 0f);
+                dc.StrokePath(vectorPath, _strokeColor, stroke);
+            }
+        }
+        finally
+        {
+            if (hasOffset)
+            {
+                dc.Restore();
+            }
+        }
     }
 }
 
 /// <summary>
 /// P6 SpringSizeDisclosure: faithful port of AtomUI.Arc's <c>SpringSizeDecorator</c> (Height mode).
 /// Collapses to literally 0px (unmounted content) when closed and settled, and springs real numeric
-/// height on <see cref="MotionValue"/> (<see cref="ArcSpring.Smooth"/>) with velocity preservation
-/// when opening or closing — avoiding CSS Grid <c>0fr</c> discrete/intrinsic-height issues.
+/// height via <see cref="SpringSolver"/> + imperative <c>SetStyleOverrides</c> (zero per-frame DOM rebuilds,
+/// default <see cref="ArcSpring.Smooth"/>) with velocity preservation when opening or closing — avoiding
+/// CSS Grid <c>0fr</c> discrete/intrinsic-height issues.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Frame timer is disposed in Component.OnUnmount.")]
 public sealed partial class ArcSpringDisclosure : Component
 {
-    private readonly MotionValue _height = new(0);
+    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
+
+    private readonly Ref<Element> _outerRef = new();
     private readonly Ref<Element> _innerRef = new();
     private readonly State<bool> _mounted = new(false);
     private readonly State<bool> _animating = new(false);
+    private readonly KeyValuePair<string, string>[] _styleBuf = new KeyValuePair<string, string>[2];
+
+    private Action? _stepAction;
+    private UIClock? _clock;
+    private IDisposable? _frameTimer;
+    private Action? _onSettled;
+    private SpringSpec _springSpec;
+    private TimeSpan _springStart;
+    private double _springX0;
+    private double _springV0;
+    private double _currentHeight;
+    private double _targetHeight;
+    private double _velocity;
+    private int _buildCount;
+
     private bool _initialized;
     private bool _wasOpen;
     private double _lastNaturalHeight = 40.0;
@@ -506,16 +808,23 @@ public sealed partial class ArcSpringDisclosure : Component
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
 
-    protected override void OnUnmount() => _height.Dispose();
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _frameTimer is not null;
+
+    protected override void OnUnmount()
+    {
+        StopSpring();
+        _stepAction = null;
+    }
 
     protected override Node Build()
     {
+        _buildCount++;
         bool open = IsOpen;
         var spring = Spring;
 
         bool storedMounted = _mounted.Value;
         bool storedAnimating = _animating.Value;
-        double h = storedAnimating ? _height.Value : _height.Peek();
 
         UseEffect(() =>
         {
@@ -527,7 +836,10 @@ public sealed partial class ArcSpringDisclosure : Component
                 _animating.Value = false;
                 if (!open)
                 {
-                    _height.Jump(0);
+                    StopSpring();
+                    _currentHeight = 0.0;
+                    _targetHeight = 0.0;
+                    _velocity = 0.0;
                 }
                 return null;
             }
@@ -543,7 +855,8 @@ public sealed partial class ArcSpringDisclosure : Component
 
             if (motion != ArcMotionLevel.Full || clock is null)
             {
-                _height.Stop();
+                StopSpring();
+                ClearHeightOverrides();
                 _animating.Value = false;
                 _mounted.Value = open;
                 return null;
@@ -551,9 +864,12 @@ public sealed partial class ArcSpringDisclosure : Component
 
             if (open)
             {
+                SampleRunningSpring();
                 if (!_animating.Peek())
                 {
-                    _height.Jump(0);
+                    _currentHeight = 0.0;
+                    _targetHeight = 0.0;
+                    _velocity = 0.0;
                 }
                 _mounted.Value = true;
                 _animating.Value = true;
@@ -568,16 +884,19 @@ public sealed partial class ArcSpringDisclosure : Component
                     if (target > 0.5)
                     {
                         _lastNaturalHeight = target;
-                        _height.AnimateTo(Root?.Clock, target, spring, onSettled: () =>
+                        StartSpring(Root?.Clock, target, ArcMotionPresets.Get(spring), () =>
                         {
                             if (!cancelled && IsMounted && IsOpen)
                             {
+                                ClearHeightOverrides();
                                 _animating.Value = false;
                             }
                         });
                     }
                     else
                     {
+                        StopSpring();
+                        ClearHeightOverrides();
                         _animating.Value = false;
                     }
                 });
@@ -586,8 +905,9 @@ public sealed partial class ArcSpringDisclosure : Component
             }
             else
             {
+                SampleRunningSpring();
                 double currentH = _animating.Peek()
-                    ? _height.Peek()
+                    ? _currentHeight
                     : (_innerRef.Current is { IsAttached: true } el
                         ? (el.BoundingRect.Height > 0f ? el.BoundingRect.Height : el.GetBoundingClientRect().Height)
                         : _lastNaturalHeight);
@@ -597,15 +917,18 @@ public sealed partial class ArcSpringDisclosure : Component
                     _lastNaturalHeight = Math.Max(_lastNaturalHeight, currentH);
                     if (!_animating.Peek())
                     {
-                        _height.Jump(currentH);
+                        _currentHeight = currentH;
+                        _targetHeight = currentH;
+                        _velocity = 0.0;
                     }
                     _animating.Value = true;
 
                     bool cancelled = false;
-                    _height.AnimateTo(clock, 0, spring, onSettled: () =>
+                    StartSpring(clock, 0.0, ArcMotionPresets.Get(spring), () =>
                     {
                         if (!cancelled && IsMounted && !IsOpen)
                         {
+                            ClearHeightOverrides();
                             _animating.Value = false;
                             _mounted.Value = false;
                         }
@@ -613,6 +936,8 @@ public sealed partial class ArcSpringDisclosure : Component
                     return () => { cancelled = true; };
                 }
 
+                StopSpring();
+                ClearHeightOverrides();
                 _animating.Value = false;
                 _mounted.Value = false;
                 return null;
@@ -636,11 +961,12 @@ public sealed partial class ArcSpringDisclosure : Component
 
         if (animating)
         {
-            double clampedH = Math.Max(0.0, h);
+            double clampedH = Math.Max(0.0, _currentHeight);
             double fadeDenom = Math.Max(1.0, Math.Min(_lastNaturalHeight, 44.0));
             double opacity = Math.Clamp(clampedH / fadeDenom, 0.0, 1.0);
             var clip = new Div
             {
+                Ref = _outerRef,
                 Class = ArcParts.Cn("w-full overflow-hidden", Class),
                 Style = FormattableString.Invariant($"height: {clampedH:0.##}px; opacity: {opacity:0.###};"),
                 Children = [inner],
@@ -652,12 +978,120 @@ public sealed partial class ArcSpringDisclosure : Component
 
         var rest = new Div
         {
+            Ref = _outerRef,
             Class = ArcParts.Cn("w-full", Class),
             Children = [inner],
         };
         rest.Attributes["data-slot"] = "arc-disclosure";
         rest.Attributes["data-state"] = "open";
         return rest;
+    }
+
+    private void SampleRunningSpring()
+    {
+        if (_frameTimer is not null && _clock is not null)
+        {
+            double elapsed = Math.Max(0.0, (_clock.Now - _springStart).TotalSeconds);
+            var (dx, v) = SpringSolver.Evaluate(_springSpec, _springX0, _springV0, elapsed);
+            _currentHeight = _targetHeight + dx;
+            _velocity = v;
+        }
+    }
+
+    private void StartSpring(UIClock? clock, double target, SpringSpec spec, Action onSettled)
+    {
+        if (clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            StopSpring();
+            _currentHeight = target;
+            _targetHeight = target;
+            _velocity = 0.0;
+            onSettled();
+            return;
+        }
+
+        SampleRunningSpring();
+        if (Math.Abs(_currentHeight - target) < 1e-4 && Math.Abs(_velocity) < 1e-3)
+        {
+            StopSpring();
+            _currentHeight = target;
+            _targetHeight = target;
+            _velocity = 0.0;
+            onSettled();
+            return;
+        }
+
+        StopSpring();
+        _clock = clock;
+        _springSpec = spec;
+        _targetHeight = target;
+        _springX0 = _currentHeight - target;
+        _springV0 = _velocity;
+        _springStart = clock.Now;
+        _onSettled = onSettled;
+        ApplyHeightOverrides(_currentHeight);
+        ScheduleNextFrame();
+    }
+
+    private void ScheduleNextFrame()
+    {
+        if (!IsMounted || _clock is null) return;
+        _stepAction ??= StepSpring;
+        _frameTimer = _clock.Schedule(FrameStep, _stepAction);
+    }
+
+    private void StepSpring()
+    {
+        _frameTimer = null;
+        if (!IsMounted || _clock is null)
+        {
+            StopSpring();
+            return;
+        }
+
+        double elapsed = Math.Max(0.0, (_clock.Now - _springStart).TotalSeconds);
+        var (dx, v) = SpringSolver.Evaluate(_springSpec, _springX0, _springV0, elapsed);
+        if ((Math.Abs(dx) < 0.002 && Math.Abs(v) < 0.01) || elapsed > 8.0)
+        {
+            var settled = _onSettled;
+            StopSpring();
+            _currentHeight = _targetHeight;
+            _velocity = 0.0;
+            ApplyHeightOverrides(_targetHeight);
+            settled?.Invoke();
+            return;
+        }
+
+        _currentHeight = _targetHeight + dx;
+        _velocity = v;
+        ApplyHeightOverrides(_currentHeight);
+        ScheduleNextFrame();
+    }
+
+    private void StopSpring()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _clock = null;
+        _onSettled = null;
+    }
+
+    private void ApplyHeightOverrides(double height)
+    {
+        if (_outerRef.Current is not { } el) return;
+        double clampedH = Math.Max(0.0, height);
+        double fadeDenom = Math.Max(1.0, Math.Min(_lastNaturalHeight, 44.0));
+        double opacity = Math.Clamp(clampedH / fadeDenom, 0.0, 1.0);
+        _styleBuf[0] = new KeyValuePair<string, string>("height", FormattableString.Invariant($"{clampedH:0.##}px"));
+        _styleBuf[1] = new KeyValuePair<string, string>("opacity", FormattableString.Invariant($"{opacity:0.###}"));
+        el.SetStyleOverrides(_styleBuf);
+    }
+
+    private void ClearHeightOverrides()
+    {
+        if (_outerRef.Current is not { } el) return;
+        el.SetStyleOverride("height", null);
+        el.SetStyleOverride("opacity", null);
     }
 }
 

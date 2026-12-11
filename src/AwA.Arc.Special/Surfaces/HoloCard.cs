@@ -92,6 +92,19 @@ public sealed partial class HoloCard : Component
     private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
     private IDisposable? _animTimer;
 
+    // Last committed style values to skip redundant CSS string formatting & style invalidations
+    private double _lastShadowOx = double.NaN;
+    private double _lastShadowOy = double.NaN;
+    private double _lastShadowAlpha = double.NaN;
+    private string? _lastShadowCss;
+    private string? _lastTiltTransform;
+    private string? _lastFrontTransform;
+    private string? _lastBackTransform;
+    private float _lastFrontOpacity = float.NaN;
+    private float _lastBackOpacity = float.NaN;
+    private bool? _lastAttrFlipped;
+    private bool? _lastAttrFlipping;
+
     /// <summary>Custom front face content, stretched over the whole 5:7 card and clipped to its corners.</summary>
     public Node? Front { get; set; }
 
@@ -774,6 +787,7 @@ public sealed partial class HoloCard : Component
         bool full = motion == ArcMotionLevel.Full;
         bool canFlip = CanFlip;
         double maxTilt = HoloCardMath.CoerceMaxTilt(MaxTilt);
+        double intensity = HoloCardMath.CoerceIntensity(Intensity);
 
         ComputeFrameState(
             full,
@@ -784,48 +798,77 @@ public sealed partial class HoloCard : Component
             out double effHover,
             out double effFlip,
             out double effFade,
-            out _,
-            out _);
+            out double effLightX,
+            out double effLightY);
 
         string tiltTransform = full ? FormatTiltTransform(effHover, effTiltX, effTiltY) : "none";
-        string shadowCss = FormatShadowCss(effTiltX, effTiltY, effHover);
+        var (sox, soy) = HoloCardMath.ShadowOffset(effTiltX, effTiltY);
+        double shadowAlpha = Math.Clamp(HoloCardMath.ShadowAlpha(effHover), 0.0, 1.0);
+        bool shadowChanged = _lastShadowCss is null
+            || double.IsNaN(_lastShadowAlpha)
+            || Math.Abs(sox - _lastShadowOx) >= 0.05
+            || Math.Abs(soy - _lastShadowOy) >= 0.05
+            || Math.Abs(shadowAlpha - _lastShadowAlpha) >= 0.002;
+        if (shadowChanged)
+        {
+            _lastShadowOx = sox;
+            _lastShadowOy = soy;
+            _lastShadowAlpha = shadowAlpha;
+            _lastShadowCss = FormattableString.Invariant(
+                $"{sox:0.##}px {soy:0.##}px {HoloCardMath.ShadowBlur:0}px {HoloCardMath.ShadowSpread:0}px rgba(0, 0, 0, {shadowAlpha:0.###})");
+        }
+        bool tiltChanged = !string.Equals(_lastTiltTransform, tiltTransform, StringComparison.Ordinal);
+        _lastTiltTransform = tiltTransform;
+
         string frontTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip) : "none";
         string backTransform = full ? FormatFaceTransform(effHover, effTiltX, effTiltY + effFlip + 180.0) : "none";
         float frontOpacity = full ? 1f : (float)Math.Clamp(1.0 - effFade, 0.0, 1.0);
         float backOpacity = full ? 1f : (float)Math.Clamp(effFade, 0.0, 1.0);
         bool flipped = canFlip && HoloCardMath.IsFlippedAt(_flipTarget);
 
-        if (_shadowRef.Current is { } shadowEl)
+        if (_shadowRef.Current is { } shadowEl && (shadowChanged || tiltChanged))
         {
             shadowEl.SetStyleOverrides([
                 new("transform", tiltTransform),
-                new("box-shadow", shadowCss),
+                new("box-shadow", _lastShadowCss!),
             ]);
         }
 
-        if (_focusRingRef.Current is { } ringEl)
+        if (_focusRingRef.Current is { } ringEl && tiltChanged)
         {
             ringEl.SetStyleOverride("transform", tiltTransform);
         }
 
-        if (_frontFaceRef.Current is { } frontEl)
+        if (_frontFaceRef.Current is { } frontEl
+            && (!string.Equals(_lastFrontTransform, frontTransform, StringComparison.Ordinal)
+                || float.IsNaN(_lastFrontOpacity)
+                || MathF.Abs(_lastFrontOpacity - frontOpacity) >= 0.001f))
         {
+            _lastFrontTransform = frontTransform;
+            _lastFrontOpacity = frontOpacity;
             frontEl.SetStyleOverrides([
                 new("transform", frontTransform),
                 new("opacity", frontOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
             ]);
         }
 
-        if (_backFaceRef.Current is { } backEl)
+        if (_backFaceRef.Current is { } backEl
+            && (!string.Equals(_lastBackTransform, backTransform, StringComparison.Ordinal)
+                || float.IsNaN(_lastBackOpacity)
+                || MathF.Abs(_lastBackOpacity - backOpacity) >= 0.001f))
         {
+            _lastBackTransform = backTransform;
+            _lastBackOpacity = backOpacity;
             backEl.SetStyleOverrides([
                 new("transform", backTransform),
                 new("opacity", backOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
             ]);
         }
 
-        if (_cardRef.Current is { } cardEl)
+        if (_cardRef.Current is { } cardEl && (_lastAttrFlipped != flipped || _lastAttrFlipping != _isFlipping))
         {
+            _lastAttrFlipped = flipped;
+            _lastAttrFlipping = _isFlipping;
             cardEl.SetAttributeOverride("data-flipped", flipped ? "true" : "false");
             cardEl.SetAttributeOverride("data-flipping", _isFlipping ? "true" : "false");
             if (canFlip)
@@ -834,8 +877,17 @@ public sealed partial class HoloCard : Component
             }
         }
 
-        (_frontSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        (_backSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        double shine = HoloCardMath.Shine(effHover, effFlip);
+        bool frontFacing = !full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip)) >= -0.15;
+        if (frontFacing && _frontSheen.NeedsBake(effLightX, effLightY, shine, effFlip, intensity, showsGlitter: full))
+        {
+            (_frontSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        bool backFacing = canFlip && (!full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip + 180.0)) >= -0.15);
+        if (backFacing && _backSheen.NeedsBake(effLightX, effLightY, shine, effFlip, intensity, showsGlitter: false))
+        {
+            (_backSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
     }
 
     private void ComputeFrameState(

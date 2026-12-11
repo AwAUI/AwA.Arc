@@ -27,13 +27,21 @@ public sealed partial class ThemeSwitcher : Component
     private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
 
     private readonly Ref<Element> _btnRef = new();
-    private readonly State<double> _progress = new(-1.0);
+    private readonly Ref<Element> _overlaySurfaceRef = new();
+    private readonly State<bool> _overlayActive = new(false);
+    private Action<DrawingSurfacePaintContext>? _overlayDrawDelegate;
+    private Action? _frameTickAction;
     private Bitmap? _snapshot;
     private Point _origin;
     private bool _hasOrigin;
     private ThemeSwitcherVariant _activeVariant = ThemeSwitcherVariant.Reveal;
+    private double _progress = -1.0;
     private TimeSpan _animStart;
+    private UIClock? _animClock;
     private IDisposable? _frameTimer;
+    private int _overlayPaintVersion;
+    private int _buildCount;
+    private int _paintCount;
 
     public ControlSize Size { get; set; } = ControlSize.Medium;
     public ButtonVariant Variant { get; set; } = ButtonVariant.Secondary;
@@ -46,15 +54,24 @@ public sealed partial class ThemeSwitcher : Component
     public Ref<Element>? Ref { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // Internal inspection hooks for zero-DOM-rebuild verification
+    internal int BuildCount => _buildCount;
+    internal int PaintCount => _paintCount;
+    internal bool IsTransitionRunning => _frameTimer is not null;
+    internal double TransitionProgress => _progress;
+
     protected override void OnUnmount()
     {
         ClearTransition();
+        _overlayDrawDelegate = null;
+        _frameTickAction = null;
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
-        double progress = _progress.Value;
+        bool overlayActive = _overlayActive.Value;
         bool iconOnly = IsIconOnly && !ShowLabel;
 
         string? squareClass = iconOnly ? Size switch
@@ -118,15 +135,16 @@ public sealed partial class ThemeSwitcher : Component
         };
 
         var nodes = new NodeList { button };
-        if (_snapshot is { IsDisposed: false } activeSnapshot && progress >= 0.0)
+        if (overlayActive && _snapshot is { IsDisposed: false } && _progress >= 0.0)
         {
-            ThemeSwitcherVariant activeVariant = _activeVariant;
-            Point origin = _origin;
-            bool hasOrigin = _hasOrigin;
-
-            var surface = new PaintSurface((dc, rect) =>
-                PaintOverlay(dc, rect, activeSnapshot, activeVariant, origin, hasOrigin, progress))
+            _overlayDrawDelegate ??= PaintOverlaySurface;
+            var surface = new DrawingSurface(_overlayDrawDelegate)
             {
+                Key = "theme-transition-surface",
+                Ref = _overlaySurfaceRef,
+                PaintVersion = _overlayPaintVersion,
+                AlwaysRepaint = false,
+                ClipToBounds = true,
                 Class = "block w-full h-full pointer-events-none",
             };
 
@@ -185,6 +203,8 @@ public sealed partial class ThemeSwitcher : Component
                 _snapshot = snapshot;
                 _activeVariant = Transition;
                 _animStart = clock.Now;
+                _progress = 0.0;
+                _overlayPaintVersion++;
 
                 try
                 {
@@ -194,11 +214,19 @@ public sealed partial class ThemeSwitcher : Component
                 catch
                 {
                     ClearTransition();
+                    if (_overlayActive.Peek())
+                    {
+                        _overlayActive.Value = false;
+                    }
                     throw;
                 }
 
-                _progress.Value = 0.0;
-                ScheduleFrame(clock);
+                _overlayActive.Value = true;
+                if (_overlaySurfaceRef.Current is DrawingSurfaceElement dse)
+                {
+                    dse.InvalidatePaint();
+                }
+                StartTransitionLoop(clock);
                 return;
             }
         }
@@ -207,39 +235,72 @@ public sealed partial class ThemeSwitcher : Component
         OnToggle?.Invoke(nextDark);
     }
 
-    private void ScheduleFrame(UIClock clock)
+    private void StartTransitionLoop(UIClock clock)
     {
         _frameTimer?.Dispose();
-        _frameTimer = clock.Schedule(FrameStep, () =>
+        _frameTimer = null;
+        _animClock = clock;
+        ScheduleNextFrame();
+    }
+
+    private void ScheduleNextFrame()
+    {
+        if (!IsMounted || _animClock is null || _snapshot is null || _snapshot.IsDisposed)
         {
-            _frameTimer = null;
-            if (!IsMounted || _snapshot is null || _snapshot.IsDisposed)
-            {
-                ClearTransition();
-                if (IsMounted) _progress.Value = -1.0;
-                return;
-            }
+            return;
+        }
+        _frameTickAction ??= StepTransitionFrame;
+        _frameTimer = _animClock.Schedule(FrameStep, _frameTickAction);
+    }
 
-            double durationMs = ArcMotionPresets.Considered.TotalMilliseconds;
-            double raw = (clock.Now - _animStart).TotalMilliseconds / durationMs;
-            if (raw >= 1.0)
+    private void StepTransitionFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted || _animClock is null || _snapshot is null || _snapshot.IsDisposed)
+        {
+            ClearTransition();
+            if (IsMounted && _overlayActive.Peek())
             {
-                ClearTransition();
-                _progress.Value = -1.0;
-                return;
+                _overlayActive.Value = false;
             }
+            return;
+        }
 
-            _progress.Value = Math.Clamp(raw, 0.0, 1.0);
-            ScheduleFrame(clock);
-        });
+        double durationMs = ArcMotionPresets.Considered.TotalMilliseconds;
+        double raw = (_animClock.Now - _animStart).TotalMilliseconds / durationMs;
+        if (raw >= 1.0)
+        {
+            ClearTransition();
+            _overlayActive.Value = false;
+            return;
+        }
+
+        _progress = Math.Clamp(raw, 0.0, 1.0);
+        _overlayPaintVersion++;
+        if (_overlaySurfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+        ScheduleNextFrame();
     }
 
     private void ClearTransition()
     {
         _frameTimer?.Dispose();
         _frameTimer = null;
+        _animClock = null;
         _snapshot?.Dispose();
         _snapshot = null;
+        _progress = -1.0;
+    }
+
+    private void PaintOverlaySurface(DrawingSurfacePaintContext ctx)
+    {
+        _paintCount++;
+        if (_snapshot is { IsDisposed: false } activeSnapshot && _progress >= 0.0)
+        {
+            PaintOverlay(ctx.DrawingContext, ctx.ContentBox, activeSnapshot, _activeVariant, _origin, _hasOrigin, _progress);
+        }
     }
 
     private static void PaintOverlay(

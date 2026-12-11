@@ -39,11 +39,12 @@ public sealed partial class HeroSignup : Component
         bool joined = _joined.Value;
         string? error = _error.Value;
         int count = _waitlistCount.Value;
-        var tokens = ArcThemeManager.Tokens;
-
-        var dotGrid = new PaintSurface((dc, bounds) =>
+        var dotGrid = new DrawingSurface(ctx =>
         {
-            Color dot = ArcColor.WithOpacity(tokens.BorderStrong, 0.45);
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+            Color dot = ArcColor.WithOpacity(ArcThemeManager.PeekTokens().BorderStrong, 0.45);
             for (float y = bounds.Top + 14f; y < bounds.Bottom; y += 22f)
             {
                 for (float x = bounds.Left + 14f; x < bounds.Right; x += 22f)
@@ -55,6 +56,7 @@ public sealed partial class HeroSignup : Component
         {
             Width = 880f,
             Height = 360f,
+            ClipToBounds = true,
             Class = "absolute inset-0 w-full h-full pointer-events-none opacity-60",
         };
 

@@ -55,10 +55,21 @@ public sealed partial class CoverFlow : Component
     private const float CornerRadius = 8f; // ArcDesignTokenKind.RadiusStep8
     private const float DragSlopPx = 5f;
     private const int VelocitySampleCapacity = 6;
+    private static readonly Stroke s_rimStroke = new(1f);
+    private static readonly GradientStop[] s_reflectionFadeStops =
+    [
+        new GradientStop(0f, Color.White),
+        new GradientStop(1f, Color.Transparent),
+    ];
 
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int?> _selectedIndex = new((int?)null);
+    private readonly List<(int Index, double Delta, double AbsD, float Opacity)> _orderScratch = new(16);
+    private int _paintVersion;
+    private float _cachedFadeTop = float.NaN;
+    private float _cachedFadeBottom = float.NaN;
+    private Paint _cachedFadePaint;
 
     private bool _initialized;
     private int? _lastControlledSelected;
@@ -232,7 +243,7 @@ public sealed partial class CoverFlow : Component
         var surface = new DrawingSurface(ctx => PaintStage(ctx, items, coverW, coverH, topPad, showsRefl))
         {
             Ref = _surfaceRef,
-            AlwaysRepaint = true,
+            PaintVersion = ++_paintVersion,
             Measure = mc =>
             {
                 float avail = mc.AvailableWidth;
@@ -791,7 +802,8 @@ public sealed partial class CoverFlow : Component
         double reach = ComputeVisibilityReach(rect.Width, coverW, centerGap, spacing, tilt, sideScale);
 
         // Collect visible covers and sort back-to-front by distance from centre (painter's algorithm).
-        var order = new List<(int Index, double Delta, double AbsD, float Opacity)>(items.Count);
+        var order = _orderScratch;
+        order.Clear();
         for (int i = 0; i < items.Count; i++)
         {
             double d = i - pos;
@@ -811,10 +823,30 @@ public sealed partial class CoverFlow : Component
         var faceRect = new Rect(0f, 0f, coverW, coverH);
         var faceRR = new RoundRect(faceRect, CornerRadius);
         var layerBounds = new Rect(-1f, -1f, coverW + 2f, totalLocalH + 2f);
+        var rimRR = new RoundRect(faceRect.Inflate(-0.5f), CornerRadius);
 
         Color rimColor = isDark
             ? new Color(1f, 1f, 1f, 0.14f)
             : new Color(0f, 0f, 0f, 0.09f);
+
+        Rect reflRect = default;
+        RoundRect reflRR = default;
+        if (reflOpacity > 0f && reflH > 0f)
+        {
+            reflRect = new Rect(0f, coverH + reflGap, coverW, reflH);
+            reflRR = new RoundRect(reflRect, CornerRadius);
+            if (_cachedFadeTop != reflRect.Top || _cachedFadeBottom != reflRect.Bottom)
+            {
+                _cachedFadeTop = reflRect.Top;
+                _cachedFadeBottom = reflRect.Bottom;
+                _cachedFadePaint = new Paint(
+                    new LinearGradientBrush(
+                        new Point(0f, reflRect.Top),
+                        new Point(0f, reflRect.Bottom),
+                        s_reflectionFadeStops),
+                    BlendMode.DstIn);
+            }
+        }
 
         for (int k = 0; k < order.Count; k++)
         {
@@ -848,14 +880,11 @@ public sealed partial class CoverFlow : Component
             dc.Restore();
 
             // Subtle 1px hairline border so dark covers stay legible on dark surfaces and pale covers on light.
-            dc.StrokeRoundRect(new RoundRect(faceRect.Inflate(-0.5f), CornerRadius), rimColor, new Stroke(1f));
+            dc.StrokeRoundRect(in rimRR, rimColor, s_rimStroke);
 
             // 2. Mirrored floor reflection (upside-down bottom strip faded smoothly to transparent).
             if (reflOpacity > 0f && reflH > 0f)
             {
-                var reflRect = new Rect(0f, coverH + reflGap, coverW, reflH);
-                var reflRR = new RoundRect(reflRect, CornerRadius);
-
                 dc.PushLayer(new LayerOptions(reflOpacity, BlendMode.SrcOver, reflRect));
 
                 dc.Save();
@@ -868,14 +897,7 @@ public sealed partial class CoverFlow : Component
                 }
                 dc.Restore();
 
-                var fadeMask = new LinearGradientBrush(
-                    new Point(0f, reflRect.Top),
-                    new Point(0f, reflRect.Bottom),
-                    [
-                        new GradientStop(0f, Color.White),
-                        new GradientStop(1f, Color.Transparent),
-                    ]);
-                dc.FillRect(reflRect, new Paint(fadeMask, BlendMode.DstIn));
+                dc.FillRect(reflRect, _cachedFadePaint);
 
                 dc.PopLayer();
             }

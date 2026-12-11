@@ -1,125 +1,883 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Kind of work represented by an <see cref="AgentTimelineSpan"/>.</summary>
-public enum AgentTimelineSpanKind
-{
-    Thinking,
-    Tool,
-    Waiting,
-}
-
-/// <summary>Completion outcome of an <see cref="AgentTimelineSpan"/>.</summary>
-public enum AgentTimelineSpanStatus
-{
-    Ok,
-    Failed,
-}
-
-/// <summary>Playback phase of <see cref="AgentTimeline"/>.</summary>
-public enum AgentTimelinePhase
-{
-    Ready,
-    Running,
-    Paused,
-    Finished,
-    Live,
-}
-
-/// <summary>One orchestrated agent row inside <see cref="AgentTimeline"/>.</summary>
-public sealed record AgentTimelineAgent(
-    string Id,
-    string Name,
-    string Model,
-    Color? Color = null);
-
-/// <summary>One timed activity span on an agent row inside <see cref="AgentTimeline"/>.</summary>
-public sealed record AgentTimelineSpan(
-    string Id,
-    string AgentId,
-    string Label,
-    AgentTimelineSpanKind Kind,
-    double Start,
-    double End,
-    int Tokens = 0,
-    AgentTimelineSpanStatus Status = AgentTimelineSpanStatus.Ok,
-    string? Detail = null);
-
-/// <summary>Directed handoff connector between two spans across agent rows.</summary>
-public sealed record AgentTimelineHandoff(
-    string FromSpanId,
-    string ToSpanId,
-    double At);
-
 /// <summary>
-/// Compact multi-agent orchestrated execution timeline: synchronized time axis, per-agent rows,
-/// Thinking/Tool/Waiting bars, elbow handoff connectors, sweeping playhead replay, speed control,
-/// and clickable span inspector card.
+/// Multi-agent orchestrated execution timeline (1:1 port of official <c>TKCode.Arc.AgentTimeline</c>) built on
+/// retained <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop with zero per-frame
+/// DOM rebuilds:
+/// <list type="bullet">
+///   <item>Synchronized Gantt plot (<see cref="AgentTimelinePlotEngine"/>) with per-agent rows (color dot, name,
+///     model mark &amp; name), Thinking/Tool/Waiting/Failed/Retry span bars, active square leading edge &amp; 1.5 s
+///     shine sweep, 7 px rounded elbow cross-agent handoff connectors with directional arrowheads &amp; 360 ms
+///     reveal sweep, and 160 ms popping port dots.</item>
+///   <item>Sweeping playhead with interactive drag-to-scrub axis knob, Play/Pause/Replay, Restart, configurable
+///     playback speed (<c>1x</c>/<c>2x</c>/<c>4x</c>), and keyboard navigation across both spans and scrubber.</item>
+///   <item>Crossfading <see cref="AgentTimelineStatusEngine"/> telemetry line (shimmering Running/Live word,
+///     width-reserved tabular time, tokens, and cost settling into parallel speedup summary).</item>
+///   <item>Retained floating 280 px span inspector card (<see cref="AgentTimelineCardEngine"/>) with spring glide,
+///     handoff/failure/retry notes, and click/Enter pin-to-highlight handoff path dimming.</item>
+///   <item>Live streaming mode (<see cref="IsLive"/> + <see cref="AgentTimelineLiveDriver"/>) with calm live axis
+///     growth steps, Light/Dark OKLCH palette, responsive narrow layout (&lt;520 px), and
+///     <see cref="ArcMotionLevel.Full"/>/<see cref="ArcMotionLevel.Reduced"/>/<see cref="ArcMotionLevel.Off"/> compliance.</item>
+/// </list>
 /// </summary>
 public sealed partial class AgentTimeline : Component
 {
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(33);
-    private static readonly Stroke s_dashedStroke = new(1f, dashes: [3f, 3f]);
-    private static readonly double[] s_speeds = [1.0, 2.0, 4.0];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly double[] s_defaultSpeeds = [1.0, 2.0, 4.0];
 
-    private static readonly AgentTimelineAgent[] s_defaultAgents =
-    [
-        new("orch", "Coordinator", "claude-opus"),
-        new("logs", "Log Reader", "claude-haiku"),
-        new("code", "Code Patcher", "claude-sonnet"),
-        new("qa", "Test Runner", "claude-haiku"),
-    ];
+    // Element refs (zero per-frame DOM rebuilds via direct DrawingSurfaceElement.InvalidatePaint())
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _labelsSurfaceRef = new();
+    private readonly Ref<Element> _plotSurfaceRef = new();
+    private readonly Ref<Element> _scrubberRef = new();
+    private readonly Ref<Element> _playBtnRef = new();
+    private readonly Ref<Element> _playIconSurfaceRef = new();
+    private readonly Ref<Element> _restartBtnRef = new();
+    private readonly Ref<Element> _legendSurfaceRef = new();
+    private readonly Ref<Element> _cardSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    private static readonly AgentTimelineSpan[] s_defaultSpans =
-    [
-        new("sp1", "orch", "Triage incident", AgentTimelineSpanKind.Thinking, 0.0, 1.4, 820, Detail: "Parsed alert #891 and split investigation into logs + code."),
-        new("sp2", "logs", "Query edge 5xx logs", AgentTimelineSpanKind.Tool, 1.4, 4.1, 1640, Detail: "Found 412 timeouts on /v1/invoices between 09:12–09:16."),
-        new("sp3", "code", "Trace connection pool", AgentTimelineSpanKind.Thinking, 1.6, 3.2, 1180, Detail: "Located unclosed DB transaction in RetryMiddleware.cs."),
-        new("sp4", "code", "Apply pool fix", AgentTimelineSpanKind.Tool, 3.2, 5.4, 960, Detail: "Wrapped retry scope in using block and capped max pool wait."),
-        new("sp5", "orch", "Wait on subagents", AgentTimelineSpanKind.Waiting, 1.4, 5.4, 0, Detail: "Blocked awaiting Log Reader and Code Patcher."),
-        new("sp6", "qa", "Run regression suite", AgentTimelineSpanKind.Tool, 5.4, 7.6, 740, Detail: "38/38 checkout & billing tests passed in 2.2s."),
-        new("sp7", "orch", "Synthesize report", AgentTimelineSpanKind.Thinking, 7.6, 9.2, 680, Detail: "Summarized root cause, PR diff, and verification metrics."),
-    ];
+    // Retained DrawingSurface engines
+    private readonly AgentTimelinePlotEngine _plot = new();
+    private readonly AgentTimelineStatusEngine _status = new();
+    private readonly AgentTimelineLabelsEngine _labelsEngine = new();
+    private readonly AgentTimelineLegendEngine _legend = new();
+    private readonly AgentTimelineCardEngine _card = new();
+    private readonly AgentTimelinePlayIconEngine _playIcon = new();
 
-    private static readonly AgentTimelineHandoff[] s_defaultHandoffs =
-    [
-        new("sp1", "sp2", 1.4),
-        new("sp1", "sp3", 1.6),
-        new("sp4", "sp6", 5.4),
-        new("sp6", "sp7", 7.6),
-    ];
+    // Cached delegates (zero per-build allocations)
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action _onRunChanged;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureStatus;
+    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureLabels;
+    private readonly Action<DrawingSurfacePaintContext> _paintLabels;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePlot;
+    private readonly Action<DrawingSurfacePaintContext> _paintPlot;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureLegend;
+    private readonly Action<DrawingSurfacePaintContext> _paintLegend;
+    private readonly Action<DrawingSurfacePaintContext> _paintCard;
+    private readonly Action<DrawingSurfacePaintContext> _paintPlayIcon;
 
-    private readonly State<double> _currentTime = new(0.0);
-    private readonly State<bool> _playing = new(true);
-    private readonly State<int> _speedIdx = new(0);
-    private readonly State<string?> _selectedSpanId = new((string?)null);
-    private readonly State<bool> _initialized = new(false);
+    // Backing fields for public properties
+    private AgentTimelineRun? _run;
+    private bool _runExplicit;
+    private AgentTimelineRun? _subscribedRun;
+    private AgentTimelineRun? _defaultSampleRun;
+    private IReadOnlyList<AgentTimelineAgent>? _agents;
+    private bool _agentsExplicit;
+    private IReadOnlyList<AgentTimelineSpan>? _spans;
+    private bool _spansExplicit;
+    private IReadOnlyList<AgentTimelineHandoff>? _handoffs;
+    private bool _handoffsExplicit;
+    private string? _title;
+    private bool _autoPlay = true;
+    private double _speed = 1.0;
+    private IReadOnlyList<double>? _speeds;
+    private bool _isLive;
+    private AgentTimelineSpan? _pinnedSpan;
+    private AgentTimelineLabels _labels = AgentTimelineLabels.Default;
+    private ArcMotionLevel? _motionLevelOverride;
+    private double? _containerWidthOverride;
+    private bool _isPaused;
+    private Func<DateTimeOffset>? _wallClock;
+
+    // Runtime state (plain fields -> 0 DOM rebuilds during playback/scrub/hover)
+    private AgentTimelineModel _model = AgentTimelineModel.Empty;
+    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private AgentTimelinePalette _palette = new(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
     private bool _hasClock;
+    private bool _themeSubscribed;
+    private bool _unmounting;
+    private bool _started;
+    private bool _userDriven;
+    private bool _isPlaying;
+    private double _now;
+    private double _wall;
+    private double _duration;
+    private double _liveAxis;
+    private double _liveEnd;
+    private DateTimeOffset _liveStartedAt;
+    private TimelineSpring _axisSpring = new(1.0);
+    private double _countsWall = double.NegativeInfinity;
+    private double _containerWidth = AgentTimelineLayout.MaxCardWidth;
+    private bool _narrow;
+    private bool _scrollable;
+    private int _hovered = -1;
+    private int _pinnedIndex = -1;
+    private AgentTimelinePhase _phase = AgentTimelinePhase.Finished;
+    private AgentTimelineSummary _summary;
+    private string _actualTitle = string.Empty;
+    private string _lastAnnouncement = string.Empty;
+    private readonly List<string> _announcements = [];
 
-    public string Title { get; set; } = "Incident #891 · Multi-agent triage";
-    public IReadOnlyList<AgentTimelineAgent>? Agents { get; set; }
-    public IReadOnlyList<AgentTimelineSpan>? Spans { get; set; }
-    public IReadOnlyList<AgentTimelineHandoff>? Handoffs { get; set; }
-    public bool AutoPlay { get; set; } = true;
+    private int _buildCount;
+    private int _plotPaintVersion;
+    private int _statusPaintVersion;
+    private int _labelsPaintVersion;
+    private int _legendPaintVersion;
+    private int _cardPaintVersion;
+    private int _playIconPaintVersion;
+    private int _plotLayoutVersion;
+    private int _labelsLayoutVersion;
+
+    public AgentTimeline()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _onRunChanged = HandleRunChanged;
+
+        _measureStatus = ctx => _status.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintStatus = ctx => _status.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette, _effectiveMotionLevel == ArcMotionLevel.Full);
+        _measureLabels = _ => _labelsEngine.Measure();
+        _paintLabels = ctx => _labelsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette, _plot);
+        _measurePlot = _ => _plot.Measure();
+        _paintPlot = ctx => _plot.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox);
+        _measureLegend = ctx => _legend.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _paintLegend = ctx => _legend.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette);
+        _paintCard = ctx => _card.Paint(ctx.DrawingContext, ctx.TextEngine, _palette);
+        _paintPlayIcon = ctx => _playIcon.Paint(ctx.DrawingContext, ctx.ContentBox, _palette.Foreground);
+    }
+
+    // ------------------------------------------------------------------ Public API (100% backward-compatible + 1:1 TKCode.Arc)
+
+    /// <summary>The orchestrated run to display. Set to <see cref="AgentTimelineRun.Empty"/> or <c>null</c> explicitly for the empty state.</summary>
+    public AgentTimelineRun? Run
+    {
+        get => _run;
+        set
+        {
+            _runExplicit = true;
+            if (ReferenceEquals(_run, value)) return;
+            _run = value;
+            if (IsMounted)
+            {
+                ResubscribeRun();
+                RebuildModel(resetStart: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Optional heading; falls back to <see cref="Run"/>'s title, then <see cref="AgentTimelineLabels.DefaultTitle"/>.</summary>
+    public string? Title
+    {
+        get => _title;
+        set
+        {
+            if (string.Equals(_title, value, StringComparison.Ordinal)) return;
+            _title = value;
+            if (IsMounted)
+            {
+                UpdateTexts();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Overrides the run's agents (backward-compatible property).</summary>
+    public IReadOnlyList<AgentTimelineAgent>? Agents
+    {
+        get => _agents;
+        set
+        {
+            _agentsExplicit = true;
+            if (ReferenceEquals(_agents, value)) return;
+            _agents = value;
+            if (IsMounted)
+            {
+                RebuildModel(resetStart: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Overrides the run's spans (backward-compatible property).</summary>
+    public IReadOnlyList<AgentTimelineSpan>? Spans
+    {
+        get => _spans;
+        set
+        {
+            _spansExplicit = true;
+            if (ReferenceEquals(_spans, value)) return;
+            _spans = value;
+            if (IsMounted)
+            {
+                RebuildModel(resetStart: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Overrides the run's handoffs (backward-compatible property).</summary>
+    public IReadOnlyList<AgentTimelineHandoff>? Handoffs
+    {
+        get => _handoffs;
+        set
+        {
+            _handoffsExplicit = true;
+            if (ReferenceEquals(_handoffs, value)) return;
+            _handoffs = value;
+            if (IsMounted)
+            {
+                RebuildModel(resetStart: false);
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Replays from zero on mount under Full motion when true (default true for backward compatibility). Reduced/Off motion opens finished.</summary>
+    public bool AutoPlay
+    {
+        get => _autoPlay;
+        set => _autoPlay = value;
+    }
+
+    /// <summary>Playback speed multiplier (1 is real time; clamped to (0, 16]).</summary>
+    public double Speed
+    {
+        get => _speed;
+        set
+        {
+            double coerced = double.IsFinite(value) && value > 0.0 ? Math.Min(value, 16.0) : 1.0;
+            if (Math.Abs(_speed - coerced) < 1e-9) return;
+            _speed = coerced;
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Selectable playback speed presets (default <c>[1, 2, 4]</c>). With one option or fewer, the speed control hides.</summary>
+    public IReadOnlyList<double>? Speeds
+    {
+        get => _speeds;
+        set
+        {
+            if (ReferenceEquals(_speeds, value)) return;
+            _speeds = value;
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Follows a run in progress: open spans grow to now, axis grows in calm steps, playback controls hide.</summary>
+    public bool IsLive
+    {
+        get => _isLive;
+        set
+        {
+            if (_isLive == value) return;
+            _isLive = value;
+            if (IsMounted)
+            {
+                if (value) StartLive();
+                else StopLive();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>True while the replay is actively playing; set to play or pause.</summary>
+    public bool IsPlaying
+    {
+        get => _isPlaying;
+        set
+        {
+            if (_isPlaying == value) return;
+            if (value) Play();
+            else Pause();
+        }
+    }
+
+    /// <summary>The currently pinned span (null when none is pinned).</summary>
+    public AgentTimelineSpan? PinnedSpan
+    {
+        get => _pinnedSpan;
+        set => SetPinnedSpanCore(value, notify: true);
+    }
+
+    /// <summary>Localization strings &amp; formatters.</summary>
+    public AgentTimelineLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? AgentTimelineLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            if (IsMounted)
+            {
+                UpdateTexts();
+                UpdateCounters(force: true);
+                UpdateSummary();
+                InvalidateAllSurfaces();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Optional motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                _effectiveMotionLevel = ResolveMotionLevel();
+                SyncView(animate: false);
+                UpdateLoop();
+            }
+        }
+    }
+
+    /// <summary>Optional container width override in px (for responsive previews &amp; deterministic breakpoint tests).</summary>
+    public double? ContainerWidthOverride
+    {
+        get => _containerWidthOverride;
+        set
+        {
+            if (_containerWidthOverride == value) return;
+            _containerWidthOverride = value;
+            if (IsMounted)
+            {
+                ApplyWidth(value ?? ResolveMeasuredWidth());
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Freezes the animation loop when true (stops timers completely).</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            if (_isPaused == value) return;
+            _isPaused = value;
+            if (IsMounted)
+            {
+                UpdateLoop();
+            }
+        }
+    }
+
+    /// <summary>Optional custom UTC wall clock (used in live mode &amp; deterministic tests).</summary>
+    public Func<DateTimeOffset>? Clock
+    {
+        get => _wallClock;
+        set => _wallClock = value;
+    }
+
+    /// <summary>Current replay time in seconds.</summary>
+    public double CurrentTime => _now;
+
+    /// <summary>Run duration in seconds (elapsed extent in live mode).</summary>
+    public double Duration => _duration;
+
+    /// <summary>Current playback phase (<see cref="AgentTimelinePhase"/>).</summary>
+    public AgentTimelinePhase Phase => _phase;
+
+    /// <summary>Run totals (agents, duration, speedup, tokens, cost).</summary>
+    public AgentTimelineSummary Summary => _summary;
+
+    /// <summary>Resolved heading text shown in the header.</summary>
+    public string ActualTitle => _actualTitle;
+
+    /// <summary>True when explicit data is empty (no agents and no spans).</summary>
+    public bool IsEmpty => (_runExplicit || _agentsExplicit || _spansExplicit) && _model.Rows.Length == 0 && _model.Spans.Length == 0;
+
+    /// <summary>Raised when a span is pinned or unpinned (backward-compatible callback).</summary>
     public Action<AgentTimelineSpan?>? OnSpanSelected { get; set; }
+
+    /// <summary>Raised once each time a replay reaches the end or a live run ends (backward-compatible callback).</summary>
     public Action? OnCompleted { get; set; }
+
+    /// <summary>Raised when a user plays, pauses, restarts, scrubs, or changes speed.</summary>
+    public Action<AgentTimelinePlaybackEvent>? OnPlaybackChanged { get; set; }
+
+    /// <summary>Invoked once on mount with this component instance (for imperative control &amp; tests).</summary>
+    public Action<AgentTimeline>? OnReady { get; set; }
+
+    /// <summary>Additional CSS classes for the root card.</summary>
     public string? Class { get; set; }
+
+    /// <summary>Unmatched HTML/ARIA attributes forwarded to the root card.</summary>
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    // ------------------------------------------------------------------ Internal inspection & test hooks
+
+    internal int BuildCount => _buildCount;
+    internal bool IsTimerActive => _timer is not null;
+    internal double Now => _now;
+    internal double WallTime => _wall;
+    internal double LiveAxis => _liveAxis;
+    internal bool IsNarrow => _narrow;
+    internal bool IsScrollable => _scrollable;
+    internal double PlotWidth => _plot.PlotWidth;
+    internal double LabelColumnWidth => _labelsEngine.Width;
+    internal AgentTimelineModel Model => _model;
+    internal AgentTimelinePlotEngine PlotEngine => _plot;
+    internal AgentTimelineStatusEngine StatusEngine => _status;
+    internal AgentTimelineCardEngine CardEngine => _card;
+    internal string LastAnnouncement => _lastAnnouncement;
+    internal IReadOnlyList<string> Announcements => _announcements;
+
+    // ------------------------------------------------------------------ Public imperative actions
+
+    /// <summary>Plays from the current time (restarts from zero if finished). Does nothing in live mode.</summary>
+    public void Play() => PlayCore(announce: false, raise: false);
+
+    /// <summary>Pauses the replay at the current time.</summary>
+    public void Pause() => PauseCore(announce: false, raise: false);
+
+    /// <summary>Restarts from zero and plays, preserving <see cref="Speed"/>.</summary>
+    public void Restart() => RestartCore(announce: false, raise: false);
+
+    /// <summary>Seeks to <paramref name="seconds"/> (clamped to [0, Duration]) and pauses there.</summary>
+    public void Seek(double seconds)
+    {
+        if (_isLive) return;
+        _started = true;
+        _isPlaying = false;
+        _now = Math.Clamp(double.IsFinite(seconds) ? seconds : 0.0, 0.0, _duration);
+        AfterJump();
+    }
+
+    /// <summary>Pins <paramref name="span"/> (or unpins when null).</summary>
+    public void Pin(AgentTimelineSpan? span) => SetPinnedSpanCore(span, notify: true);
+
+    /// <summary>Unpins the currently pinned span.</summary>
+    public void Unpin() => SetPinnedSpanCore(null, notify: true);
+
+    /// <summary>Deterministically advances the timeline by <paramref name="dtSeconds"/> (for manual clock &amp; tests).</summary>
+    internal void Step(double dtSeconds)
+    {
+        AdvanceClock(dtSeconds);
+    }
+
+    // ------------------------------------------------------------------ Component lifecycle
+
+    protected override void OnMount()
+    {
+        _unmounting = false;
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        RefreshPalette();
+        _effectiveMotionLevel = ResolveMotionLevel();
+        ResubscribeRun();
+        RebuildModel(resetStart: true);
+        ApplyWidth(_containerWidthOverride ?? ResolveMeasuredWidth());
+
+        if (_isLive)
+        {
+            StartLive();
+        }
+        else if (_autoPlay && _effectiveMotionLevel == ArcMotionLevel.Full && _model.Duration > 0.0)
+        {
+            _started = true;
+            _now = 0.0;
+            _isPlaying = true;
+            AfterJump();
+        }
+        else
+        {
+            _started = true;
+            _now = _model.Duration;
+            _isPlaying = false;
+            AfterJump();
+        }
+
+        OnReady?.Invoke(this);
+        UpdateLoop();
+    }
 
     protected override void OnUnmount()
     {
+        _unmounting = true;
         StopLoop();
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        UnsubscribeRun();
+    }
+
+    // ------------------------------------------------------------------ Theme & data management
+
+    private void HandleThemeChanged(ArcThemeState state)
+    {
+        if (!IsMounted || _unmounting) return;
+        RefreshPalette();
+        _effectiveMotionLevel = ResolveMotionLevel();
+        InvalidateAllSurfaces();
+        UpdateLoop();
+    }
+
+    private void RefreshPalette()
+    {
+        _tokens = ArcThemeManager.PeekTokens();
+        _palette = new AgentTimelinePalette(_tokens);
+        _plot.SetPalette(_palette);
+    }
+
+    private ArcMotionLevel ResolveMotionLevel()
+        => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+
+    private DateTimeOffset UtcNow() => _wallClock?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    private AgentTimelineRun? EffectiveRun()
+    {
+        if (_runExplicit) return _run;
+        if (_agentsExplicit || _spansExplicit) return null;
+        return _defaultSampleRun ??= AgentTimelineRun.CreateIncidentRun();
+    }
+
+    private void ResubscribeRun()
+    {
+        var next = EffectiveRun();
+        if (ReferenceEquals(_subscribedRun, next)) return;
+        if (_subscribedRun is not null)
+        {
+            _subscribedRun.Changed -= _onRunChanged;
+        }
+        _subscribedRun = next;
+        if (_subscribedRun is not null)
+        {
+            _subscribedRun.Changed += _onRunChanged;
+        }
+    }
+
+    private void UnsubscribeRun()
+    {
+        if (_subscribedRun is not null)
+        {
+            _subscribedRun.Changed -= _onRunChanged;
+            _subscribedRun = null;
+        }
+    }
+
+    private void HandleRunChanged()
+    {
+        if (!IsMounted || _unmounting) return;
+        int oldRows = _model.Rows.Length;
+        RebuildModel(resetStart: false);
+        if (_model.Rows.Length != oldRows)
+        {
+            InvalidateLayoutForSurfaces();
+        }
+        InvalidateAllSurfaces();
+        UpdateLoop();
+    }
+
+    private void RebuildModel(bool resetStart)
+    {
+        var run = EffectiveRun();
+        IReadOnlyList<AgentTimelineAgent> agents = _agentsExplicit ? (_agents ?? []) : (IReadOnlyList<AgentTimelineAgent>?)run?.Agents ?? [];
+        IReadOnlyList<AgentTimelineSpan> spans = _spansExplicit ? (_spans ?? []) : (IReadOnlyList<AgentTimelineSpan>?)run?.Spans ?? [];
+        IReadOnlyList<AgentTimelineHandoff> handoffs = _handoffsExplicit ? (_handoffs ?? []) : (IReadOnlyList<AgentTimelineHandoff>?)run?.Handoffs ?? [];
+
+        bool wasAtEnd = !_started || (_duration > 0.0 && _now >= _duration - 1e-9) || _duration <= 0.0;
+        _model = AgentTimelineModel.Build(agents, spans, handoffs, run?.Duration);
+
+        if (!_isLive)
+        {
+            _duration = _model.Duration;
+            if (resetStart || wasAtEnd)
+            {
+                _now = _model.Duration;
+            }
+            else
+            {
+                _now = Math.Clamp(_now, 0.0, _model.Duration);
+            }
+            if (_model.Rows.Length == 0)
+            {
+                _isPlaying = false;
+                _now = 0.0;
+            }
+            double axis = Math.Max(_model.Duration, 1e-3);
+            _axisSpring.Jump(axis);
+            _plot.SetAxis(axis, _duration);
+        }
+        else
+        {
+            _duration = Math.Max(_now, _model.DataEnd);
+            UpdateLiveAxis(animate: !resetStart);
+        }
+
+        _pinnedIndex = _model.IndexOf(_pinnedSpan);
+        if (_pinnedIndex < 0)
+        {
+            _pinnedSpan = null;
+        }
+        if (_hovered >= _model.Spans.Length)
+        {
+            _hovered = -1;
+        }
+
+        _plot.SetModel(_model);
+        _plot.SetAxis(_axisSpring.Value, _duration);
+        _plot.SetPinned(_pinnedIndex, animate: false);
+        _plot.SetHovered(_hovered, animate: false);
+        _labelsEngine.SetState(_model, _narrow, scrolled: false);
+
+        UpdateTexts();
+        UpdateSummary();
+        SyncView(animate: false);
+        InvalidateLayoutForSurfaces();
+        InvalidateAllSurfaces();
+    }
+
+    private double OpenEnd => _isLive ? _now : Math.Max(_duration, _model.DataEnd);
+
+    private void UpdateTexts()
+    {
+        var run = EffectiveRun();
+        _actualTitle = !string.IsNullOrEmpty(_title)
+            ? _title!
+            : (!string.IsNullOrEmpty(run?.Title) ? run!.Title! : _labels.DefaultTitle);
+        _status.SetWords(_labels);
+        _legend.SetLabels(_labels);
+        SyncButtonAttributes();
+    }
+
+    private void UpdateSummary()
+    {
+        double length = _isLive ? Math.Max(_now, _model.DataEnd) : _model.Duration;
+        _summary = _model.Summary(length, OpenEnd);
+        string agents = _labels.Agents(_summary.AgentCount);
+        string time = _labels.Time(_summary.Duration);
+        string speedup = _labels.Speedup(_summary.Speedup);
+        string cost = _labels.Cost(_summary.Cost);
+        _status.SetSummary(agents, time, speedup, cost, $"{_labels.FinishedPrefix} {agents}, {time}, {speedup}, {cost}");
+        if (_isLive)
+        {
+            _status.SetFinals(string.Empty, string.Empty, string.Empty);
+        }
+        else
+        {
+            _status.SetFinals(_labels.Time(_model.Duration), AgentTimelineMath.Tokens(_summary.Tokens), _labels.Cost(_summary.Cost));
+        }
+    }
+
+    private void UpdateCounters(bool force)
+    {
+        _countsWall = _wall;
+        if (_isLive)
+        {
+            _duration = Math.Max(_now, _model.DataEnd);
+        }
+
+        var counts = _model.CountsAt(_now, OpenEnd);
+        string time = _labels.Time(_now);
+        string tokens = AgentTimelineMath.Tokens(counts.Tokens);
+        string cost = _labels.Cost(counts.Cost);
+        string word = _phase switch
+        {
+            AgentTimelinePhase.Running => _labels.Running,
+            AgentTimelinePhase.Paused => _labels.Paused,
+            AgentTimelinePhase.Live => _labels.Live,
+            _ => _labels.Ready,
+        };
+        string name = $"{word}, {time}, {tokens} {_labels.TokensUnit}, {cost}"
+            + (counts.Working > 0 ? _labels.AgentsWorking(counts.Working) : string.Empty);
+        _status.SetCounters(time, tokens, cost, name);
+
+        if (_scrubberRef.Current is { } scrubber)
+        {
+            scrubber.SetAttributeOverride("aria-valuemin", "0");
+            scrubber.SetAttributeOverride("aria-valuemax", _duration.ToString("0.#", CultureInfo.InvariantCulture));
+            scrubber.SetAttributeOverride("aria-valuenow", _now.ToString("0.#", CultureInfo.InvariantCulture));
+            scrubber.SetAttributeOverride("aria-valuetext", _labels.ScrubberValue(_now, _duration));
+        }
+        if (_statusSurfaceRef.Current is { } statusEl)
+        {
+            statusEl.SetAttributeOverride("aria-label", _status.AccessibleName);
+        }
+        _ = force;
+    }
+
+    private void UpdatePhase(bool animate)
+    {
+        bool atEnd = _duration <= 1e-9 || _now >= _duration - 1e-9;
+        var next = _isLive ? AgentTimelinePhase.Live
+            : atEnd ? AgentTimelinePhase.Finished
+            : _isPlaying ? AgentTimelinePhase.Running
+            : _now <= 1e-9 ? AgentTimelinePhase.Ready
+            : AgentTimelinePhase.Paused;
+
+        bool changed = next != _phase;
+        _phase = next;
+
+        bool full = _effectiveMotionLevel == ArcMotionLevel.Full;
+        _status.SetPhase(next, _wall, animate && changed && _effectiveMotionLevel != ArcMotionLevel.Off);
+        _plot.SetPlayheadVisible(next != AgentTimelinePhase.Finished, animate && changed && full);
+        _plot.SetKnobVisible(next != AgentTimelinePhase.Live);
+        _playIcon.SetPause(next == AgentTimelinePhase.Running, _wall, animate && changed && full);
+
+        if (changed)
+        {
+            SyncButtonAttributes();
+            InvalidatePlayIconPaint();
+            if (next == AgentTimelinePhase.Finished)
+            {
+                UpdateSummary();
+                UpdateCounters(force: true);
+            }
+            if (_rootRef.Current is { } root)
+            {
+                root.SetAttributeOverride("data-phase", next.ToString().ToLowerInvariant());
+            }
+        }
+    }
+
+    private void SyncButtonAttributes()
+    {
+        string playLabel = _phase == AgentTimelinePhase.Running
+            ? _labels.Pause
+            : _phase == AgentTimelinePhase.Finished ? _labels.Replay : _labels.Play;
+        bool playable = _model.Rows.Length > 0 || _isLive;
+
+        if (_playBtnRef.Current is { } playBtn)
+        {
+            playBtn.SetAttributeOverride("aria-label", playLabel);
+            playBtn.SetAttributeOverride("title", playLabel);
+            playBtn.SetAttributeOverride("disabled", playable ? null : "true");
+        }
+        if (_restartBtnRef.Current is { } restartBtn)
+        {
+            restartBtn.SetAttributeOverride("aria-label", _labels.Restart);
+            restartBtn.SetAttributeOverride("title", _labels.Restart);
+            restartBtn.SetAttributeOverride("disabled", playable ? null : "true");
+        }
+        if (_rootRef.Current is { } root)
+        {
+            root.SetAttributeOverride("aria-label", _actualTitle);
+            root.SetAttributeOverride("data-pinned", _pinnedIndex >= 0 ? "true" : "false");
+            root.SetAttributeOverride("data-narrow", _narrow ? "true" : "false");
+            root.SetAttributeOverride("data-scrollable", _scrollable ? "true" : "false");
+            root.SetAttributeOverride("data-live", _isLive ? "true" : "false");
+        }
+    }
+
+    private void Announce(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return;
+        _lastAnnouncement = message;
+        _announcements.Add(message);
+        if (_announcerRef.Current is { } el)
+        {
+            el.SetAttributeOverride("data-announcement", message);
+        }
+    }
+
+    // ------------------------------------------------------------------ Responsive width & layout
+
+    private double ResolveMeasuredWidth()
+    {
+        if (_rootRef.Current is { } root)
+        {
+            var rect = root.GetBoundingClientRect();
+            if (rect.IsFinite && rect.Width > 40f)
+            {
+                return Math.Min(rect.Width, AgentTimelineLayout.MaxCardWidth);
+            }
+        }
+        return _containerWidth;
+    }
+
+    private void ApplyWidth(double width)
+    {
+        if (!double.IsFinite(width) || width <= 0.0) return;
+        _containerWidth = width;
+        bool narrow = width < AgentTimelineLayout.NarrowWidth;
+        double inner = Math.Max(0.0, width - 2.0); // 1px border each side
+        double available = AgentTimelineLayout.AvailablePlotWidth(inner, narrow);
+        bool scrollable = available < AgentTimelineLayout.MinPlotWidth - 0.5;
+        double plotW = AgentTimelineLayout.PlotWidth(inner, narrow);
+
+        bool layoutChanged = narrow != _narrow || scrollable != _scrollable;
+        _narrow = narrow;
+        _scrollable = scrollable;
+
+        bool geomChanged = _plot.SetGeometry(plotW, narrow);
+        _labelsEngine.SetState(_model, narrow, scrolled: false);
+
+        if (layoutChanged || geomChanged)
+        {
+            InvalidateLayoutForSurfaces();
+            InvalidateAllSurfaces();
+            SyncButtonAttributes();
+        }
+    }
+
+    // ------------------------------------------------------------------ Single UIClock loop (0 per-frame DOM rebuilds, 0 idle timers)
+
+    private bool NeedsFrames()
+    {
+        if (!IsMounted || _unmounting || _isPaused)
+        {
+            return false;
+        }
+        bool full = _effectiveMotionLevel == ArcMotionLevel.Full;
+        if (_isPlaying || _isLive) return true;
+        if (_axisSpring.IsMoving) return true;
+        if (_plot.IsAnimating() || _plot.HasShine) return true;
+        if (_status.IsAnimating(full)) return true;
+        if (_card.IsAnimating) return true;
+        if (_playIcon.IsAnimating(_wall)) return true;
+        return false;
+    }
+
+    private void UpdateLoop()
+    {
+        if (NeedsFrames())
+        {
+            EnsureLoop();
+        }
+        else
+        {
+            StopLoop();
+        }
+    }
+
+    private void EnsureLoop()
+    {
+        if (_timer is not null || !IsMounted || _unmounting || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
     }
 
     private void StopLoop()
@@ -129,335 +887,978 @@ public sealed partial class AgentTimeline : Component
         _hasClock = false;
     }
 
-    private void EnsureLoop(double totalDuration)
+    private void StepFrame()
     {
-        if (_timer is not null || !IsMounted || !_playing.Peek() || Root?.Clock is not { } clock) return;
-        _lastClock = clock.Now;
-        _hasClock = true;
-
-        void ScheduleNext() => _timer = clock.Schedule(FrameInterval, OnFrame);
-
-        void OnFrame()
+        _timer = null;
+        if (!IsMounted || _unmounting || _isPaused || Root?.Clock is not { } clock)
         {
-            _timer = null;
-            if (!IsMounted || !_playing.Peek() || Root?.Clock is not { } clk) return;
-            double dt = _hasClock ? (clk.Now - _lastClock).TotalSeconds : 0.033;
-            _lastClock = clk.Now;
-            if (dt <= 0.0001 || dt > 0.2) dt = 0.033;
-
-            double speed = s_speeds[_speedIdx.Peek() % s_speeds.Length];
-            double next = _currentTime.Peek() + dt * speed;
-            if (next >= totalDuration)
-            {
-                _currentTime.Value = totalDuration;
-                _playing.Value = false;
-                OnCompleted?.Invoke();
-                return;
-            }
-            _currentTime.Value = next;
-            ScheduleNext();
+            return;
         }
 
-        ScheduleNext();
+        double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
+        _lastClock = clock.Now;
+        if (!double.IsFinite(dt) || dt < 0.0) dt = s_frameInterval.TotalSeconds;
+
+        AdvanceClock(dt);
+
+        if (NeedsFrames() && Root?.Clock is { } nextClock)
+        {
+            _timer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
     }
+
+    private void AdvanceClock(double dt)
+    {
+        if (dt < 0.0 || !double.IsFinite(dt)) dt = 0.0;
+        _wall += dt;
+
+        // Check responsive width lazily without rebuilding DOM
+        if (_containerWidthOverride is null && _rootRef.Current is { } root)
+        {
+            var r = root.GetBoundingClientRect();
+            if (r.IsFinite && r.Width > 40f && Math.Abs(r.Width - _containerWidth) > 1.0)
+            {
+                ApplyWidth(Math.Min(r.Width, AgentTimelineLayout.MaxCardWidth));
+            }
+        }
+
+        bool full = _effectiveMotionLevel == ArcMotionLevel.Full;
+        bool reachedEnd = false;
+
+        if (_isLive)
+        {
+            _now = Math.Max(0.0, (UtcNow() - _liveStartedAt).TotalSeconds);
+            _duration = Math.Max(_now, _model.DataEnd);
+            UpdateLiveAxis(animate: true);
+        }
+        else if (_isPlaying)
+        {
+            // Cap stalled frame step at 0.1 s (1:1 with TKCode.Arc AiPlaybackClock)
+            double storyDt = Math.Min(dt, 0.1) * _speed;
+            double next = _now + storyDt;
+            if (next >= _duration)
+            {
+                _now = _duration;
+                _isPlaying = false;
+                reachedEnd = true;
+            }
+            else
+            {
+                _now = next;
+            }
+        }
+
+        bool axisMoved = _axisSpring.Step(dt, AgentTimelineLayout.SmoothSpring, 0.001, 0.01);
+        if (axisMoved)
+        {
+            _plot.SetAxis(_axisSpring.Value, _duration);
+        }
+
+        bool plotDirty = _plot.Advance(_now, _wall, OpenEnd, _isLive, full, animate: _isPlaying || _isLive) || axisMoved;
+
+        if (_wall - _countsWall >= 0.05 || reachedEnd)
+        {
+            UpdateCounters(force: reachedEnd);
+        }
+
+        bool statusDirty = _status.Advance(_wall, dt, full) || (_wall - _countsWall < 1e-9);
+        bool cardDirty = _card.Step(_wall, dt, _effectiveMotionLevel);
+        bool playIconWasMoving = _playIcon.IsAnimating(_wall);
+        _playIcon.Advance(_wall);
+
+        UpdatePhase(animate: full);
+
+        if (_card.IsShown && _card.Span >= 0 && !_model.IsMounted(_card.Span, _now))
+        {
+            UpdateCard();
+            cardDirty = true;
+        }
+
+        if (plotDirty) InvalidatePlotPaint();
+        if (statusDirty || reachedEnd) InvalidateStatusPaint();
+        if (cardDirty) InvalidateCardPaint();
+        if (playIconWasMoving) InvalidatePlayIconPaint();
+
+        if (reachedEnd)
+        {
+            SyncView(animate: full);
+            OnCompleted?.Invoke();
+            if (_userDriven)
+            {
+                Announce(_labels.RunComplete(_summary));
+            }
+        }
+    }
+
+    private void AfterJump()
+    {
+        bool full = _effectiveMotionLevel == ArcMotionLevel.Full;
+        _plot.Advance(_now, _wall, OpenEnd, _isLive, full, animate: false);
+        SyncView(animate: full);
+        UpdateLoop();
+    }
+
+    private void SyncView(bool animate)
+    {
+        UpdateCounters(force: true);
+        UpdatePhase(animate);
+        UpdateCard();
+        InvalidatePlotPaint();
+        InvalidateStatusPaint();
+        InvalidateCardPaint();
+        InvalidatePlayIconPaint();
+    }
+
+    // ------------------------------------------------------------------ Playback actions
+
+    private void PlayCore(bool announce, bool raise)
+    {
+        if (_isLive || _model.Rows.Length == 0) return;
+        _started = true;
+        if (_duration <= 1e-9 || _now >= _duration - 1e-9)
+        {
+            RestartCore(announce, raise);
+            return;
+        }
+        _isPlaying = true;
+        AfterJump();
+        if (announce) Announce(_labels.PlayingAt(_speed));
+        if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Play, _now, _speed));
+    }
+
+    private void PauseCore(bool announce, bool raise)
+    {
+        if (_isLive) return;
+        _started = true;
+        _isPlaying = false;
+        SyncView(animate: _effectiveMotionLevel == ArcMotionLevel.Full);
+        UpdateLoop();
+        if (announce) Announce(_labels.PausedAt(_now));
+        if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Pause, _now, _speed));
+    }
+
+    private void RestartCore(bool announce, bool raise)
+    {
+        if (_isLive || _model.Rows.Length == 0) return;
+        _started = true;
+        _now = 0.0;
+        _isPlaying = true;
+        AfterJump();
+        if (announce) Announce(_labels.PlayingAt(_speed));
+        if (raise) OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Restart, _now, _speed));
+    }
+
+    internal void ScrubTo(double seconds, AgentTimelinePlaybackAction action, bool announce)
+    {
+        if (_isLive) return;
+        _started = true;
+        _userDriven = true;
+        _isPlaying = false;
+        _now = Math.Clamp(double.IsFinite(seconds) ? seconds : 0.0, 0.0, _duration);
+        AfterJump();
+        if (announce) AnnouncePosition();
+        OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(action, _now, _speed));
+    }
+
+    private void AnnouncePosition()
+    {
+        bool atEnd = _duration <= 1e-9 || _now >= _duration - 1e-9;
+        Announce(atEnd ? _labels.RunComplete(_summary) : _labels.PausedAt(_now));
+    }
+
+    private void SelectSpeed(double value, bool userInitiated)
+    {
+        double coerced = double.IsFinite(value) && value > 0.0 ? Math.Min(value, 16.0) : 1.0;
+        if (Math.Abs(coerced - _speed) < 1e-9) return;
+        _speed = coerced;
+        if (userInitiated)
+        {
+            _userDriven = true;
+            if (_isPlaying) Announce(_labels.PlayingAt(_speed));
+            OnPlaybackChanged?.Invoke(new AgentTimelinePlaybackEvent(AgentTimelinePlaybackAction.Speed, _now, _speed));
+        }
+        Invalidate();
+    }
+
+    private IReadOnlyList<double> EffectiveSpeeds => _speeds is { Count: > 0 } list ? list : s_defaultSpeeds;
+
+    // ------------------------------------------------------------------ Live mode
+
+    private void StartLive()
+    {
+        _started = true;
+        _isPlaying = false;
+        var run = EffectiveRun();
+        _liveStartedAt = run?.StartedAt ?? UtcNow();
+        _liveAxis = 0.0;
+        _now = Math.Max(0.0, (UtcNow() - _liveStartedAt).TotalSeconds);
+        _duration = Math.Max(_now, _model.DataEnd);
+        UpdateLiveAxis(animate: false);
+        UpdateSummary();
+        AfterJump();
+    }
+
+    private void StopLive()
+    {
+        _liveEnd = _now;
+        double length = _model.HasOpenSpans ? Math.Max(_model.Duration, _liveEnd) : _model.Duration;
+        _duration = length;
+        _now = length;
+        _isPlaying = false;
+        _plot.SetAxis(_axisSpring.Value, length);
+        double targetAxis = Math.Max(length, 1e-3);
+        _axisSpring.SetTarget(targetAxis, _effectiveMotionLevel == ArcMotionLevel.Full);
+        if (!_axisSpring.IsMoving)
+        {
+            _plot.SetAxis(targetAxis, length);
+        }
+        UpdateSummary();
+        AfterJump();
+        OnCompleted?.Invoke();
+        Announce(_labels.RunComplete(_summary));
+    }
+
+    private void UpdateLiveAxis(bool animate)
+    {
+        double extent = Math.Max(_now, _model.DataEnd);
+        double target = AgentTimelineMath.LiveAxis(extent, _liveAxis);
+        if (Math.Abs(target - _liveAxis) < 1e-9) return;
+        bool first = _liveAxis <= 0.0;
+        _liveAxis = target;
+        if (!first && animate && _effectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _axisSpring.SetTarget(target, animate: true);
+        }
+        else
+        {
+            _axisSpring.Jump(target);
+            _plot.SetAxis(target, extent);
+        }
+    }
+
+    // ------------------------------------------------------------------ Hover, Focus, Pin & Inspector Card
+
+    private void SetPinnedSpanCore(AgentTimelineSpan? span, bool notify)
+    {
+        var old = _pinnedSpan;
+        int idx = _model.IndexOf(span);
+        _pinnedSpan = idx >= 0 ? _model.Spans[idx].Span : null;
+        _pinnedIndex = idx;
+
+        _plot.SetPinned(idx, _effectiveMotionLevel == ArcMotionLevel.Full);
+        if (idx >= 0 && _plot.HasSpanFocus)
+        {
+            _plot.SetRoving(idx, focused: true, focusVisible: _plot.HasVisibleSpanFocus);
+        }
+        SyncButtonAttributes();
+        UpdateCard();
+        InvalidatePlotPaint();
+        InvalidateCardPaint();
+        UpdateLoop();
+
+        if (notify && !ReferenceEquals(old, _pinnedSpan))
+        {
+            OnSpanSelected?.Invoke(_pinnedSpan);
+        }
+    }
+
+    internal void TogglePin(int spanIndex)
+    {
+        if (spanIndex < 0 || spanIndex >= _model.Spans.Length) return;
+        SetPinnedSpanCore(_pinnedIndex == spanIndex ? null : _model.Spans[spanIndex].Span, notify: true);
+    }
+
+    internal void SetHoverSpan(int spanIndex)
+    {
+        if (spanIndex == _hovered) return;
+        _hovered = spanIndex;
+        _plot.SetHovered(spanIndex, _effectiveMotionLevel == ArcMotionLevel.Full);
+        UpdateCard();
+        InvalidatePlotPaint();
+        InvalidateCardPaint();
+        UpdateLoop();
+    }
+
+    internal void MoveRoving(AgentTimelineKeyMove move)
+    {
+        int from = _plot.EnsureRoving();
+        int to = _model.Navigate(from, move, _now, OpenEnd);
+        if (to >= 0)
+        {
+            _plot.SetRoving(to, focused: true, focusVisible: true);
+            UpdateSpanAriaName(to);
+            UpdateCard();
+            InvalidatePlotPaint();
+            InvalidateCardPaint();
+            UpdateLoop();
+        }
+    }
+
+    private void UpdateSpanAriaName(int spanIndex)
+    {
+        if (_plotSurfaceRef.Current is not { } plotEl) return;
+        if (spanIndex >= 0 && spanIndex < _model.Spans.Length)
+        {
+            var info = _model.Spans[spanIndex];
+            var agent = _model.Rows[info.Row].Agent;
+            plotEl.SetAttributeOverride("aria-label", _labels.DescribeSpan(agent, info.Span));
+        }
+        else
+        {
+            plotEl.SetAttributeOverride("aria-label", _labels.Spans);
+        }
+    }
+
+    private void UpdateCard()
+    {
+        int span = _hovered >= 0 ? _hovered : _plot.HasSpanFocus ? _plot.Roving : _pinnedIndex;
+        if (span < 0 || span >= _model.Spans.Length || !_model.IsMounted(span, _now))
+        {
+            _card.Hide(_wall, _effectiveMotionLevel);
+            InvalidateCardPaint();
+            UpdateLoop();
+            return;
+        }
+        _card.Show(BuildCardInfo(span), h => PlaceCard(span, h), _wall, _effectiveMotionLevel);
+        InvalidateCardPaint();
+        UpdateLoop();
+    }
+
+    private Point PlaceCard(int span, double cardHeight)
+    {
+        var rect = _plot.FullRect(span);
+        double originX;
+        double originY;
+        double layerW = _containerWidth;
+
+        if (_rootRef.Current is { } rootEl && _plotSurfaceRef.Current is { } plotEl)
+        {
+            var rr = rootEl.GetBoundingClientRect();
+            var pr = plotEl.GetBoundingClientRect();
+            if (rr.IsFinite && pr.IsFinite && rr.Width > 0f)
+            {
+                layerW = rr.Width;
+                originX = (pr.X - rr.X) + _plot.TrackLeft + rect.X;
+                originY = (pr.Y - rr.Y) + rect.Y;
+            }
+            else
+            {
+                originX = AgentTimelineLayout.LabelWidth(_narrow) + _plot.TrackLeft + rect.X;
+                originY = 82.0 + rect.Y;
+            }
+        }
+        else
+        {
+            originX = AgentTimelineLayout.LabelWidth(_narrow) + _plot.TrackLeft + rect.X;
+            originY = 82.0 + rect.Y;
+        }
+
+        double x = originX - AgentTimelineLayout.CardOffset;
+        x = Math.Max(AgentTimelineLayout.CardMargin, Math.Min(x, layerW - AgentTimelineLayout.HoverCardWidth - AgentTimelineLayout.CardMargin));
+        double above = originY - AgentTimelineLayout.CardGap - cardHeight;
+        double y = above >= 0.0 ? above : originY + AgentTimelineLayout.BarHeight + AgentTimelineLayout.CardGap;
+        return new Point((float)Math.Round(x, 2), (float)Math.Round(y, 2));
+    }
+
+    private AgentTimelineCardInfo BuildCardInfo(int index)
+    {
+        var info = _model.Spans[index];
+        var span = info.Span;
+        var agent = _model.Rows[info.Row].Agent;
+        double end = info.EndAt(OpenEnd);
+
+        var notes = new List<AgentTimelineCardNote>(2);
+        if (info.IsFailed)
+        {
+            notes.Add(new AgentTimelineCardNote(ArcIcons.CircleX, _labels.FailedNote(span.Detail), IsDanger: true));
+        }
+        else if (info.IsRetry)
+        {
+            notes.Add(new AgentTimelineCardNote(ArcIcons.RotateCw, span.Detail ?? _labels.RetryNote, IsDanger: false));
+        }
+
+        if (info.Handoffs.Count >= 2)
+        {
+            notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, _labels.HandoffsDuring(info.Handoffs.Count), IsDanger: false));
+        }
+        else if (info.Handoffs.Count == 1)
+        {
+            var handoff = _model.Handoffs[info.Handoffs[0]];
+            if (handoff.FromRow == info.Row)
+            {
+                string to = _model.Rows[handoff.ToRow].Agent.Name;
+                notes.Add(new AgentTimelineCardNote(AgentTimelineIcons.CornerUpLeft, _labels.HandoffTo(to, handoff.Handoff.Label), IsDanger: false));
+            }
+            else
+            {
+                string from = _model.Rows[handoff.FromRow].Agent.Name;
+                notes.Add(new AgentTimelineCardNote(ArcIcons.CornerDownRight, _labels.HandoffFrom(from, handoff.Handoff.Label), IsDanger: false));
+            }
+        }
+        else if (!info.IsFailed && !info.IsRetry && !string.IsNullOrEmpty(span.Detail))
+        {
+            notes.Add(new AgentTimelineCardNote(ArcIcons.Sparkles, span.Detail!, IsDanger: false));
+        }
+
+        bool isTool = info.Kind == AgentTimelineSpanKind.Tool;
+        string duration = _labels.Time(Math.Max(0.0, end - info.Start));
+        string? tokens = info.Kind == AgentTimelineSpanKind.Waiting || info.Tokens <= 0 ? null : _labels.Tokens(info.Tokens);
+        string notesKey = notes.Count == 0 ? string.Empty : string.Join("/", notes.Select(n => n.Text));
+        string key = string.Join("|", agent.Name, span.Label, duration, tokens, span.Tool, notesKey);
+
+        return new AgentTimelineCardInfo
+        {
+            Span = index,
+            Key = key,
+            Dot = _plot.RowPalette(info.Row)?.Solid ?? _palette.DefaultColor(info.Row),
+            Agent = agent.Name,
+            Model = string.IsNullOrEmpty(agent.Model) ? null : agent.Model,
+            Label = span.Label,
+            Tool = isTool ? (span.Tool ?? _labels.ToolCall) : null,
+            ToolMark = span.ToolMark,
+            Kind = _labels.KindOf(info.Kind),
+            Duration = duration,
+            Tokens = tokens,
+            Notes = notes,
+        };
+    }
+
+    // ------------------------------------------------------------------ Pointer & Keyboard event handlers
+
+    private static Point ToLocal(Element el, Point viewportPos)
+    {
+        var rect = el.GetBoundingClientRect();
+        return new Point(viewportPos.X - rect.X, viewportPos.Y - rect.Y);
+    }
+
+    private void OnPlotPointerMove(PointerEvent e)
+    {
+        if (_plotSurfaceRef.Current is not { } el) return;
+        var local = ToLocal(el, e.Position);
+        if (_plot.IsScrubberDragging)
+        {
+            ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+            return;
+        }
+        if (_plot.IsInAxisBand(local))
+        {
+            SetHoverSpan(-1);
+            return;
+        }
+        SetHoverSpan(_plot.SpanAtSurfacePoint(local));
+    }
+
+    private void OnPlotPointerLeave(PointerEvent _)
+    {
+        if (!_plot.IsScrubberDragging)
+        {
+            SetHoverSpan(-1);
+        }
+    }
+
+    private void OnPlotPointerDown(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left && e.Button != PointerButtons.None) return;
+        if (_plotSurfaceRef.Current is not { } el) return;
+        var local = ToLocal(el, e.Position);
+
+        if (_plot.IsInAxisBand(local))
+        {
+            if (_isLive) return;
+            _plot.SetScrubberState(focused: true, dragging: true);
+            ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+            InvalidatePlotPaint();
+            UpdateLoop();
+            return;
+        }
+
+        int span = _plot.SpanAtSurfacePoint(local);
+        if (span >= 0)
+        {
+            _plot.SetRoving(span, focused: false, focusVisible: false);
+            TogglePin(span);
+        }
+    }
+
+    private void OnPlotPointerUp(PointerEvent e)
+    {
+        if (!_plot.IsScrubberDragging) return;
+        if (_plotSurfaceRef.Current is { } el)
+        {
+            var local = ToLocal(el, e.Position);
+            ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+        }
+        _plot.SetScrubberState(focused: _plot.IsScrubberFocused, dragging: false);
+        AnnouncePosition();
+        InvalidatePlotPaint();
+        UpdateLoop();
+    }
+
+    private void OnPlotKeyDown(KeyEvent e)
+    {
+        AgentTimelineKeyMove? move = e.PhysicalKey switch
+        {
+            PhysicalKey.ArrowLeft => AgentTimelineKeyMove.Previous,
+            PhysicalKey.ArrowRight => AgentTimelineKeyMove.Next,
+            PhysicalKey.ArrowUp => AgentTimelineKeyMove.Up,
+            PhysicalKey.ArrowDown => AgentTimelineKeyMove.Down,
+            PhysicalKey.Home => AgentTimelineKeyMove.First,
+            PhysicalKey.End => AgentTimelineKeyMove.Last,
+            _ => null,
+        };
+        if (move is { } m)
+        {
+            MoveRoving(m);
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+        if (e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.Space && e.Modifiers == KeyModifiers.None)
+        {
+            int idx = _plot.EnsureRoving();
+            TogglePin(idx);
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+        if (e.PhysicalKey == PhysicalKey.Escape && _pinnedIndex >= 0)
+        {
+            Unpin();
+            e.PreventDefault();
+            e.StopPropagation();
+        }
+    }
+
+    private void OnScrubberPointerDown(PointerEvent e)
+    {
+        if ((e.Button != PointerButtons.Left && e.Button != PointerButtons.None) || _isLive) return;
+        if (_plotSurfaceRef.Current is not { } el) return;
+        var local = ToLocal(el, e.Position);
+        _plot.SetScrubberState(focused: true, dragging: true);
+        ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+        InvalidatePlotPaint();
+        UpdateLoop();
+    }
+
+    private void OnScrubberPointerMove(PointerEvent e)
+    {
+        if (!_plot.IsScrubberDragging || _isLive || _plotSurfaceRef.Current is not { } el) return;
+        var local = ToLocal(el, e.Position);
+        ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+    }
+
+    private void OnScrubberPointerUp(PointerEvent e)
+    {
+        if (!_plot.IsScrubberDragging) return;
+        if (_plotSurfaceRef.Current is { } el)
+        {
+            var local = ToLocal(el, e.Position);
+            ScrubTo(_plot.TimeAtSurfaceX(local.X), AgentTimelinePlaybackAction.Seek, announce: false);
+        }
+        _plot.SetScrubberState(focused: _plot.IsScrubberFocused, dragging: false);
+        AnnouncePosition();
+        InvalidatePlotPaint();
+        UpdateLoop();
+    }
+
+    private void OnScrubberKeyDown(KeyEvent e)
+    {
+        if (_isLive) return;
+        bool big = (e.Modifiers & KeyModifiers.Shift) != 0;
+        double? target = e.PhysicalKey switch
+        {
+            PhysicalKey.ArrowLeft or PhysicalKey.ArrowDown => _now - (big ? 5.0 : 0.5),
+            PhysicalKey.ArrowRight or PhysicalKey.ArrowUp => _now + (big ? 5.0 : 0.5),
+            PhysicalKey.PageDown => _now - 5.0,
+            PhysicalKey.PageUp => _now + 5.0,
+            PhysicalKey.Home => 0.0,
+            PhysicalKey.End => _duration,
+            _ => null,
+        };
+        if (target is { } t)
+        {
+            ScrubTo(t, AgentTimelinePlaybackAction.Seek, announce: true);
+            e.PreventDefault();
+            e.StopPropagation();
+        }
+    }
+
+    // ------------------------------------------------------------------ Surface invalidation helpers
+
+    private void InvalidatePlotPaint()
+    {
+        _plotPaintVersion++;
+        (_plotSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateStatusPaint()
+    {
+        _statusPaintVersion++;
+        (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateLabelsPaint()
+    {
+        _labelsPaintVersion++;
+        (_labelsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateLegendPaint()
+    {
+        _legendPaintVersion++;
+        (_legendSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateCardPaint()
+    {
+        _cardPaintVersion++;
+        (_cardSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidatePlayIconPaint()
+    {
+        _playIconPaintVersion++;
+        (_playIconSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidatePlotPaint();
+        InvalidateStatusPaint();
+        InvalidateLabelsPaint();
+        InvalidateLegendPaint();
+        InvalidateCardPaint();
+        InvalidatePlayIconPaint();
+    }
+
+    private void InvalidateLayoutForSurfaces()
+    {
+        _plotLayoutVersion++;
+        _labelsLayoutVersion++;
+        (_plotSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+        (_labelsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+    }
+
+    // ------------------------------------------------------------------ Build (0 calls during playback/scrub/hover!)
 
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
-        var agents = Agents is { Count: > 0 } a ? a : s_defaultAgents;
-        var spans = Spans is { Count: > 0 } s ? s : s_defaultSpans;
-        var handoffs = Handoffs ?? s_defaultHandoffs;
+        _buildCount++;
+        RefreshPalette();
+        _effectiveMotionLevel = ResolveMotionLevel();
 
-        double totalDur = 1.0;
-        double activeWorkSum = 0.0;
-        int totalTokens = 0;
-        for (int i = 0; i < spans.Count; i++)
+        if (!IsMounted)
         {
-            if (spans[i].End > totalDur) totalDur = spans[i].End;
-            if (spans[i].Kind != AgentTimelineSpanKind.Waiting)
-            {
-                activeWorkSum += Math.Max(0, spans[i].End - spans[i].Start);
-            }
-            totalTokens += spans[i].Tokens;
+            ResubscribeRun();
+            RebuildModel(resetStart: true);
+            ApplyWidth(_containerWidthOverride ?? _containerWidth);
         }
 
-        double now = _currentTime.Value;
-        bool playing = _playing.Value;
-        int speedIdx = _speedIdx.Value;
-        string? selectedId = _selectedSpanId.Value;
+        string edgePad = _narrow ? "padding-left: 16px; padding-right: 16px;" : "padding-left: 24px; padding-right: 24px;";
+        bool playable = _model.Rows.Length > 0 || _isLive;
 
-        UseEffect(() =>
+        // 1. Header: Title + retained StatusLine DrawingSurface
+        var titleNode = new UIText(_actualTitle)
         {
-            if (!_initialized.Peek())
-            {
-                _initialized.Value = true;
-                _playing.Value = AutoPlay;
-                if (!AutoPlay) _currentTime.Value = totalDur;
-            }
-            if (_playing.Peek()) EnsureLoop(totalDur);
-            else StopLoop();
-            return null;
-        }, playing, speedIdx);
-
-        double speedup = totalDur > 0 ? Math.Max(1.0, activeWorkSum / totalDur) : 1.0;
-        double estCost = totalTokens * 0.000008;
-
-        // Build agent index & color lookup
-        var agentRow = new Dictionary<string, int>(StringComparer.Ordinal);
-        var agentColors = new Color[agents.Count];
-        for (int i = 0; i < agents.Count; i++)
-        {
-            agentRow[agents[i].Id] = i;
-            agentColors[i] = agents[i].Color ?? (i == 0 ? tokens.Foreground : ArcSpecialAiParts.SeriesColor(tokens, i - 1));
-        }
-
-        var spanById = new Dictionary<string, AgentTimelineSpan>(StringComparer.Ordinal);
-        for (int i = 0; i < spans.Count; i++) spanById[spans[i].Id] = spans[i];
-
-        float rowH = 34f;
-        float axisH = 22f;
-        float canvasH = axisH + agents.Count * rowH + 10f;
-
-        var canvas = new PaintSurface((dc, rect) =>
-        {
-            dc.Save();
-            dc.Translate(rect.X, rect.Y);
-            float padL = 8f, padR = 12f;
-            float plotW = MathF.Max(40f, rect.Width - padL - padR);
-            var gridStroke = new Stroke(1f);
-
-            // Vertical time gridlines (0%, 25%, 50%, 75%, 100%)
-            for (int g = 0; g <= 4; g++)
-            {
-                float gx = padL + plotW * (g / 4f);
-                dc.DrawLine(new Point(gx, axisH), new Point(gx, rect.Height - 4f), tokens.BorderSubtle, gridStroke);
-            }
-
-            // Horizontal lane dividers
-            for (int r = 0; r <= agents.Count; r++)
-            {
-                float gy = axisH + r * rowH;
-                dc.DrawLine(new Point(padL, gy), new Point(padL + plotW, gy), tokens.BorderSubtle, gridStroke);
-            }
-
-            // Handoff elbow connectors
-            var connStroke = new Stroke(1.3f, StrokeCap.Round, StrokeJoin.Round);
-            for (int i = 0; i < handoffs.Count; i++)
-            {
-                var h = handoffs[i];
-                if (h.At > now) continue;
-                if (!spanById.TryGetValue(h.FromSpanId, out var fromSp) || !spanById.TryGetValue(h.ToSpanId, out var toSp)) continue;
-                if (!agentRow.TryGetValue(fromSp.AgentId, out int rFrom) || !agentRow.TryGetValue(toSp.AgentId, out int rTo)) continue;
-
-                float x = padL + (float)(h.At / totalDur) * plotW;
-                float y0 = axisH + rFrom * rowH + rowH * 0.5f;
-                float y1 = axisH + rTo * rowH + rowH * 0.5f;
-                var c = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.55f);
-                dc.DrawLine(new Point(x, y0), new Point(x, y1), c, connStroke);
-                ArcSpecialAiParts.DrawCircle(dc, x, y0, 2.5f, tokens.TextSecondary);
-                ArcSpecialAiParts.DrawCircle(dc, x, y1, 2.5f, tokens.Accent);
-            }
-
-            // Spans
-            for (int i = 0; i < spans.Count; i++)
-            {
-                var sp = spans[i];
-                if (sp.Start > now || !agentRow.TryGetValue(sp.AgentId, out int rIdx)) continue;
-                double visEnd = Math.Min(sp.End, now);
-                float x0 = padL + (float)(sp.Start / totalDur) * plotW;
-                float x1 = padL + (float)(visEnd / totalDur) * plotW;
-                float bw = MathF.Max(4f, x1 - x0);
-                float by = axisH + rIdx * rowH + 7f;
-                float bh = rowH - 14f;
-                var baseCol = agentColors[rIdx];
-                bool dimmed = selectedId is not null && !string.Equals(selectedId, sp.Id, StringComparison.Ordinal);
-                float alphaMul = dimmed ? 0.28f : 1f;
-
-                Color fill = sp.Kind switch
-                {
-                    AgentTimelineSpanKind.Tool => ArcSpecialAiParts.WithAlpha(baseCol, 0.90f * alphaMul),
-                    AgentTimelineSpanKind.Thinking => ArcSpecialAiParts.WithAlpha(baseCol, 0.34f * alphaMul),
-                    _ => ArcSpecialAiParts.WithAlpha(tokens.BorderStrong, 0.35f * alphaMul),
-                };
-
-                var rr = new RoundRect(new Rect(x0, by, bw, bh), 5f);
-                dc.FillRoundRect(rr, fill);
-                if (sp.Kind == AgentTimelineSpanKind.Waiting)
-                {
-                    dc.StrokeRoundRect(rr, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.55f * alphaMul), s_dashedStroke);
-                }
-                else if (string.Equals(selectedId, sp.Id, StringComparison.Ordinal))
-                {
-                    dc.StrokeRoundRect(rr, tokens.Accent, new Stroke(1.8f));
-                }
-            }
-
-            // Sweeping playhead
-            float headX = padL + (float)Math.Clamp(now / totalDur, 0.0, 1.0) * plotW;
-            dc.DrawLine(new Point(headX, 6f), new Point(headX, rect.Height - 4f), tokens.Accent, new Stroke(1.6f));
-            ArcSpecialAiParts.DrawCircle(dc, headX, 8f, 3.5f, tokens.Accent);
-
-            dc.Restore();
-        })
-        {
-            Width = 420f,
-            Height = canvasH,
-            Class = "block w-full",
+            Style = "font-size: 16px; line-height: 17.6px; letter-spacing: -0.16px;",
+            Class = "font-medium text-foreground",
         };
-        canvas.Attributes["data-slot"] = "arc-agent-timeline-plot";
+        titleNode.Attributes["data-slot"] = "arc-agent-timeline-title";
 
-        // Left agent labels column
-        var agentLabelNodes = new NodeList(agents.Count + 1)
+        var statusSurface = new DrawingSurface(_paintStatus)
         {
-            new Div { Class = "h-[22px] flex items-center text-[10px] font-medium uppercase tracking-wider text-muted", Children = [new UIText("Agent")] },
+            Ref = _statusSurfaceRef,
+            Measure = _measureStatus,
+            PaintVersion = _statusPaintVersion,
+            Role = Role.Status,
+            AriaLabel = _status.AccessibleName,
+            Class = "block w-full select-none",
         };
-        for (int i = 0; i < agents.Count; i++)
-        {
-            var ag = agents[i];
-            agentLabelNodes.Add(new Div
-            {
-                Key = ag.Id,
-                Class = "flex h-[34px] items-center gap-2 pr-2",
-                Children =
-                [
-                    new Span
-                    {
-                        Class = "size-2 rounded-pill shrink-0",
-                        Style = "background:" + ArcSpecialAiParts.CssColor(agentColors[i]) + ";",
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col min-w-0",
-                        Children =
-                        [
-                            new UIText(ag.Name) { Class = "truncate text-xs font-medium text-foreground leading-tight" },
-                            new UIText(ag.Model) { Class = "truncate text-[10px] text-muted leading-tight" },
-                        ],
-                    },
-                ],
-            });
-        }
-
-        // Clickable span chips for inspection
-        var spanPills = new NodeList(spans.Count);
-        AgentTimelineSpan? selectedSpan = null;
-        for (int i = 0; i < spans.Count; i++)
-        {
-            var sp = spans[i];
-            bool isSel = string.Equals(selectedId, sp.Id, StringComparison.Ordinal);
-            if (isSel) selectedSpan = sp;
-            var btn = new UIButton(sp.Label)
-            {
-                Key = sp.Id,
-                Class = ArcSpecialAiParts.Cn(
-                    "rounded-pill border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
-                    isSel
-                        ? "border-accent bg-accent-subtle text-accent"
-                        : "border-border-subtle bg-surface-muted/50 text-secondary hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    var next = isSel ? null : sp.Id;
-                    _selectedSpanId.Value = next;
-                    OnSpanSelected?.Invoke(next is null ? null : sp);
-                },
-            };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["data-slot"] = "arc-agent-timeline-span";
-            spanPills.Add(btn);
-        }
-
-        // Playback toolbar
-        var playBtn = new UIButton
-        {
-            Class = "inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-            OnClick = _ =>
-            {
-                if (!playing && now >= totalDur - 0.05) _currentTime.Value = 0.0;
-                _playing.Value = !playing;
-            },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(playing ? ArcIcons.Pause : ArcIcons.Play, "size-3"),
-                new UIText(playing ? "Pause" : (now >= totalDur - 0.05 ? "Replay" : "Play")),
-            ],
-        };
-        playBtn.Attributes["type"] = "button";
-        playBtn.Attributes["data-slot"] = "arc-agent-timeline-play";
-
-        var speedBtn = new UIButton(FormattableString.Invariant($"{s_speeds[speedIdx % s_speeds.Length]:0}x"))
-        {
-            Class = "inline-flex h-7 items-center rounded-control border border-border bg-surface px-2 text-xs font-medium text-secondary hover:bg-surface-muted tabular-nums cursor-pointer",
-            OnClick = _ => _speedIdx.Value = (speedIdx + 1) % s_speeds.Length,
-        };
-        speedBtn.Attributes["type"] = "button";
-        speedBtn.Attributes["data-slot"] = "arc-agent-timeline-speed";
+        statusSurface.Attributes["data-slot"] = "arc-agent-timeline-status";
 
         var header = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex flex-col gap-0.5",
-                    Children =
-                    [
-                        new UIText(Title) { Class = "text-sm font-semibold text-foreground" },
-                        new UIText(FormattableString.Invariant($"{now:0.0}s / {totalDur:0.0}s · {totalTokens:N0} tok · ${estCost:0.000} · {speedup:0.1}x speedup"))
-                        {
-                            Class = "text-[11px] text-muted tabular-nums",
-                        },
-                    ],
-                },
-                new Div { Class = "flex items-center gap-1.5", Children = [playBtn, speedBtn] },
-            ],
+            Style = edgePad + " gap: 2px;",
+            Class = "flex flex-col",
+            Children = [titleNode, statusSurface],
         };
+        header.Attributes["data-slot"] = "arc-agent-timeline-header";
 
-        var rootChildren = new NodeList
+        // 2. Body: retained LabelColumn + scrollable Plot DrawingSurface + focusable Scrubber band
+        var labelsSurface = new DrawingSurface(_paintLabels)
         {
-            header,
-            new Div
+            Ref = _labelsSurfaceRef,
+            Measure = _measureLabels,
+            PaintVersion = _labelsPaintVersion,
+            LayoutVersion = _labelsLayoutVersion,
+            Role = Role.Presentation,
+            Class = "block shrink-0 select-none",
+        };
+        labelsSurface.Attributes["data-slot"] = "arc-agent-timeline-labels";
+
+        var plotSurface = new DrawingSurface(_paintPlot)
+        {
+            Ref = _plotSurfaceRef,
+            Measure = _measurePlot,
+            PaintVersion = _plotPaintVersion,
+            LayoutVersion = _plotLayoutVersion,
+            ClipToBounds = false,
+            Role = Role.Image,
+            AriaLabel = _labels.Spans,
+            TabIndex = 0,
+            Class = "block shrink-0 select-none outline-none cursor-pointer",
+            OnPointerMove = OnPlotPointerMove,
+            OnPointerLeave = OnPlotPointerLeave,
+            OnPointerDown = OnPlotPointerDown,
+            OnPointerUp = OnPlotPointerUp,
+            OnKeyDown = OnPlotKeyDown,
+            OnFocus = _ =>
             {
-                Class = "flex items-start gap-2",
-                Children =
-                [
-                    new Div { Class = "w-[126px] shrink-0 flex flex-col", Children = agentLabelNodes },
-                    new Div { Class = "flex-1 min-w-0", Children = [canvas] },
-                ],
+                _plot.SetSpanFocus(true, true);
+                UpdateSpanAriaName(_plot.Roving);
+                UpdateCard();
+                InvalidatePlotPaint();
             },
-            new Div { Class = "flex flex-wrap items-center gap-1.5 pt-1", Children = spanPills },
-        };
-
-        if (selectedSpan is not null)
-        {
-            rootChildren.Add(new Div
+            OnBlur = _ =>
             {
-                Class = "flex flex-col gap-1 rounded-panel border border-accent/30 bg-accent-subtle/40 px-3 py-2 text-xs",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new UIText(selectedSpan.Label) { Class = "font-semibold text-foreground" },
-                            new UIText(FormattableString.Invariant($"{selectedSpan.Start:0.1}s – {selectedSpan.End:0.1}s · {selectedSpan.Tokens} tok"))
-                            {
-                                Class = "text-[11px] text-muted tabular-nums",
-                            },
-                        ],
-                    },
-                    !string.IsNullOrEmpty(selectedSpan.Detail)
-                        ? new UIText(selectedSpan.Detail) { Class = "text-secondary" }
-                        : new Span(),
-                ],
-            });
+                _plot.SetSpanFocus(false, false);
+                if (_plot.IsScrubberDragging)
+                {
+                    _plot.SetScrubberState(false, false);
+                }
+                UpdateCard();
+                InvalidatePlotPaint();
+            },
+        };
+        plotSurface.Attributes["data-slot"] = "arc-agent-timeline-plot";
+
+        var plotChildren = new NodeList { plotSurface };
+        if (!_isLive)
+        {
+            var scrubberBand = new Div
+            {
+                Ref = _scrubberRef,
+                Role = Role.Slider,
+                AriaLabel = _labels.RunTime,
+                TabIndex = 0,
+                Style = FormattableString.Invariant(
+                    $"position: absolute; left: 0px; right: 0px; bottom: 0px; height: {AgentTimelineLayout.AxisHeight:0}px;"),
+                Class = "cursor-ew-resize outline-none",
+                OnPointerDown = OnScrubberPointerDown,
+                OnPointerMove = OnScrubberPointerMove,
+                OnPointerUp = OnScrubberPointerUp,
+                OnKeyDown = OnScrubberKeyDown,
+                OnFocus = _ =>
+                {
+                    _plot.SetScrubberState(true, _plot.IsScrubberDragging);
+                    InvalidatePlotPaint();
+                    UpdateLoop();
+                },
+                OnBlur = _ =>
+                {
+                    _plot.SetScrubberState(false, false);
+                    InvalidatePlotPaint();
+                    UpdateLoop();
+                },
+            };
+            scrubberBand.Attributes["data-slot"] = "arc-agent-timeline-scrubber";
+            scrubberBand.Attributes["aria-valuemin"] = "0";
+            scrubberBand.Attributes["aria-valuemax"] = _duration.ToString("0.#", CultureInfo.InvariantCulture);
+            scrubberBand.Attributes["aria-valuenow"] = _now.ToString("0.#", CultureInfo.InvariantCulture);
+            scrubberBand.Attributes["aria-valuetext"] = _labels.ScrubberValue(_now, _duration);
+            plotChildren.Add(scrubberBand);
         }
 
+        var plotContainer = new Div
+        {
+            Class = "relative inline-block shrink-0",
+            Children = plotChildren,
+        };
+
+        var scroller = new Div
+        {
+            Class = _scrollable ? "flex-1 min-w-0 overflow-x-auto" : "flex-1 min-w-0 overflow-hidden",
+            Children = [plotContainer],
+        };
+        scroller.Attributes["data-slot"] = "arc-agent-timeline-scroller";
+
+        var body = new Div
+        {
+            Class = "flex w-full items-start",
+            Children = [labelsSurface, scroller],
+        };
+        body.Attributes["data-slot"] = "arc-agent-timeline-body";
+
+        // 3. Footer: Playback controls (hidden in live mode) + Legend DrawingSurface
+        var footerChildren = new NodeList();
+        if (!_isLive)
+        {
+            string playAria = _phase == AgentTimelinePhase.Running
+                ? _labels.Pause
+                : _phase == AgentTimelinePhase.Finished ? _labels.Replay : _labels.Play;
+
+            var playIconSurface = new DrawingSurface(_paintPlayIcon)
+            {
+                Ref = _playIconSurfaceRef,
+                Measure = static _ => new Size(16f, 16f),
+                PaintVersion = _playIconPaintVersion,
+                Class = "block size-4 shrink-0 pointer-events-none",
+            };
+
+            var playBtn = new UIButton
+            {
+                Ref = _playBtnRef,
+                AriaLabel = playAria,
+                Class = ArcSpecialAiParts.Cn(
+                    "inline-flex size-9 shrink-0 items-center justify-center rounded-pill border border-border bg-surface-muted/70 text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    playable ? "hover:bg-surface-muted cursor-pointer" : "opacity-40 cursor-not-allowed"),
+                OnClick = _ =>
+                {
+                    if (_model.Rows.Length == 0 && !_isLive) return;
+                    _userDriven = true;
+                    if (_phase == AgentTimelinePhase.Running) PauseCore(announce: true, raise: true);
+                    else PlayCore(announce: true, raise: true);
+                },
+                Children = [playIconSurface],
+            };
+            playBtn.Attributes["type"] = "button";
+            playBtn.Attributes["title"] = playAria;
+            playBtn.Attributes["data-slot"] = "arc-agent-timeline-play";
+            if (!playable) playBtn.Attributes["disabled"] = "true";
+
+            var restartBtn = new UIButton
+            {
+                Ref = _restartBtnRef,
+                AriaLabel = _labels.Restart,
+                Class = ArcSpecialAiParts.Cn(
+                    "inline-flex size-9 shrink-0 items-center justify-center rounded-pill border-0 bg-transparent text-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    playable ? "hover:bg-surface-muted hover:text-foreground cursor-pointer" : "opacity-40 cursor-not-allowed"),
+                OnClick = _ =>
+                {
+                    if (_model.Rows.Length == 0 && !_isLive) return;
+                    _userDriven = true;
+                    RestartCore(announce: true, raise: true);
+                },
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 shrink-0 pointer-events-none")],
+            };
+            restartBtn.Attributes["type"] = "button";
+            restartBtn.Attributes["title"] = _labels.Restart;
+            restartBtn.Attributes["data-slot"] = "arc-agent-timeline-restart";
+            if (!playable) restartBtn.Attributes["disabled"] = "true";
+
+            var controlsChildren = new NodeList { playBtn, restartBtn };
+
+            var speeds = EffectiveSpeeds;
+            if (speeds.Count > 1)
+            {
+                var speedButtons = new NodeList(speeds.Count);
+                for (int i = 0; i < speeds.Count; i++)
+                {
+                    double sp = speeds[i];
+                    bool active = Math.Abs(sp - _speed) < 1e-9;
+                    string label = _labels.SpeedOption(sp);
+                    var spBtn = new UIButton(label)
+                    {
+                        Key = FormattableString.Invariant($"spd-{i}-{sp:0.##}"),
+                        Style = "height: 28px; min-width: 34px;",
+                        Class = ArcSpecialAiParts.Cn(
+                            "inline-flex items-center justify-center rounded-pill px-2.5 text-xs font-medium tabular-nums transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                            active
+                                ? "bg-surface text-foreground shadow-resting"
+                                : "bg-transparent text-secondary hover:text-foreground"),
+                        OnClick = _ => SelectSpeed(sp, userInitiated: true),
+                    };
+                    spBtn.Attributes["type"] = "button";
+                    spBtn.Attributes["aria-pressed"] = active ? "true" : "false";
+                    spBtn.Attributes["data-speed"] = sp.ToString("0.##", CultureInfo.InvariantCulture);
+                    speedButtons.Add(spBtn);
+                }
+
+                var speedGroup = new Div
+                {
+                    Role = Role.Group,
+                    AriaLabel = _labels.PlaybackSpeed,
+                    Style = "height: 34px; padding: 3px;",
+                    Class = "inline-flex items-center gap-0.5 rounded-pill border border-border-subtle bg-surface-muted/70",
+                    Children = speedButtons,
+                };
+                speedGroup.Attributes["data-slot"] = "arc-agent-timeline-speed";
+                controlsChildren.Add(speedGroup);
+            }
+
+            var controls = new Div
+            {
+                Style = "gap: 6px;",
+                Class = "flex shrink-0 items-center",
+                Children = controlsChildren,
+            };
+            controls.Attributes["data-slot"] = "arc-agent-timeline-controls";
+            footerChildren.Add(controls);
+        }
+
+        var legendSurface = new DrawingSurface(_paintLegend)
+        {
+            Ref = _legendSurfaceRef,
+            Measure = _measureLegend,
+            PaintVersion = _legendPaintVersion,
+            Role = Role.Group,
+            AriaLabel = _labels.Legend,
+            Class = "block select-none",
+        };
+        legendSurface.Attributes["data-slot"] = "arc-agent-timeline-legend";
+        footerChildren.Add(legendSurface);
+
+        var footer = new Div
+        {
+            Style = edgePad + " gap: 12px 16px;",
+            Class = "flex flex-wrap items-center justify-between",
+            Children = footerChildren,
+        };
+        footer.Attributes["data-slot"] = "arc-agent-timeline-footer";
+
+        // 4. Floating span inspector card overlay (retained DrawingSurface, 0 DOM rebuilds on hover/glide!)
+        var cardOverlay = new DrawingSurface(_paintCard)
+        {
+            Ref = _cardSurfaceRef,
+            PaintVersion = _cardPaintVersion,
+            ClipToBounds = false,
+            Class = "pointer-events-none absolute inset-0 z-30 block",
+        };
+        cardOverlay.Attributes["data-slot"] = "arc-agent-timeline-card";
+        cardOverlay.Attributes["aria-hidden"] = "true";
+
+        // 5. Polite screen-reader announcer
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Role = Role.Status,
+            Class = "sr-only",
+        };
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["data-slot"] = "arc-agent-timeline-announcer";
+
+        string widthStyle = _containerWidthOverride is { } cw
+            ? FormattableString.Invariant($"width: {cw:0}px; max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 20px; padding-bottom: 20px; gap: 16px;")
+            : FormattableString.Invariant($"max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 20px; padding-bottom: 20px; gap: 16px;");
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Role = Role.Region,
+            AriaLabel = _actualTitle,
+            Style = widthStyle,
+            Children = [header, body, footer, cardOverlay, announcer],
+        };
+        root.Attributes["data-phase"] = _phase.ToString().ToLowerInvariant();
+        root.Attributes["data-pinned"] = _pinnedIndex >= 0 ? "true" : "false";
+        root.Attributes["data-narrow"] = _narrow ? "true" : "false";
+        root.Attributes["data-scrollable"] = _scrollable ? "true" : "false";
+        root.Attributes["data-live"] = _isLive ? "true" : "false";
+
         return ArcSpecialAiParts.Style(
-            new Div { Children = rootChildren },
+            root,
             "arc-agent-timeline",
-            "flex w-full flex-col gap-3 rounded-surface border border-border bg-surface p-5 shadow-resting text-foreground",
+            "relative flex w-full flex-col rounded-surface border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }

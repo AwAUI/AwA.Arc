@@ -121,8 +121,11 @@ public sealed partial class MrrWaterfall : Component
         Color connCol = tokens.BorderStrong;
         Color focusCol = tokens.Foreground;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 10f || bounds.Height <= 10f) return;
             float padX = 16f, padT = 16f, padB = 12f;
             float pw = MathF.Max(1f, bounds.Width - padX * 2f);
             float ph = MathF.Max(1f, bounds.Height - padT - padB);
@@ -177,8 +180,10 @@ public sealed partial class MrrWaterfall : Component
         {
             Width = 540f,
             Height = 230f,
+            PaintVersion = HashCode.Combine(selected.Id, unit, steps.Length),
+            ClipToBounds = true,
             Style = "width: 100%; height: 230px;",
-            Class = "block",
+            Class = "block select-none",
         };
 
         // Clickable step selector row directly under the bars

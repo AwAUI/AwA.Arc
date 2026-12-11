@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Numerics;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
@@ -8,369 +7,578 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Behavioral state of <see cref="GhostMascot"/>.</summary>
-public enum GhostMascotStatus
-{
-    Idle = 0,
-    Listening = 1,
-    Thinking = 2,
-    Writing = 3,
-    Done = 4,
-    Error = 5,
-}
-
-/// <summary>Color treatment for <see cref="GhostMascot"/>.</summary>
-public enum GhostMascotTone
-{
-    Neutral = 0,
-    Accent = 1,
-    Muted = 2,
-}
-
 /// <summary>
-/// Animated floating ghost assistant mascot with a traveling two-wave hem, expressive eyes,
-/// thinking swirl, writing pen, completion sparkle, and smooth state transitions.
+/// A floating ghost mascot that shows what an assistant is doing (1:1 port of official <c>TKCode.Arc</c>'s
+/// <c>GhostMascot</c>): a soft sheet whose two-wave hem ripples while it hovers, a quiet form shade clipped to the sheet,
+/// two expressive eyes on a critically damped spring, pointer follow, playful tap bounce, and per-status poses
+/// (Idle, Listening, Thinking, Writing, Done, Error, Sleeping). Every status change blends from the pose on screen over
+/// 400ms on a velocity-preserving cubic Hermite. Rendered on a retained <see cref="DrawingSurface"/> driven by
+/// <see cref="UIClock"/> -> <see cref="DrawingSurfaceElement.InvalidatePaint"/> with zero per-frame DOM rebuilds.
 /// </summary>
 public sealed partial class GhostMascot : Component
 {
-    private static readonly GhostMascotStatus[] s_showcaseOrder =
+    private static readonly string[] s_statusDisplayNames =
     [
-        GhostMascotStatus.Idle,
-        GhostMascotStatus.Listening,
-        GhostMascotStatus.Thinking,
-        GhostMascotStatus.Writing,
-        GhostMascotStatus.Done,
-        GhostMascotStatus.Error,
+        "Idle",
+        "Listening",
+        "Thinking",
+        "Writing",
+        "Done",
+        "Error",
+        "Sleeping",
     ];
 
-    private readonly State<int> _frame = new(0);
-    private readonly State<GhostMascotStatus> _showcaseStatus = new(GhostMascotStatus.Idle);
+    private static readonly string[] s_statusDataValues =
+    [
+        "idle",
+        "listening",
+        "thinking",
+        "writing",
+        "done",
+        "error",
+        "sleeping",
+    ];
 
-    private IDisposable? _timer;
-    private double _timeSec;
-    private double _showcaseElapsed;
-    private int _showcaseIndex;
-    private GhostMascotStatus _lastObserved = GhostMascotStatus.Idle;
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly State<string> _labelText = new("Idle");
+    private readonly Func<string?> _labelReader;
 
-    /// <summary>Explicit status. Leave null to cycle through all states automatically.</summary>
-    public GhostMascotStatus? Status { get; set; }
+    private GhostMascotStatus? _status;
+    private float _size = 96f;
+    private GhostMascotTone _tone = GhostMascotTone.Accent;
+    private Color? _sheetColor;
+    private Color? _eyeColorOverride;
+    private Color? _markColorOverride;
+    private Color? _shadeColorOverride;
+    private Color? _groundColorOverride;
+    private bool _showGround = true;
+    private bool _showStatusLabel = true;
+    private bool _isPaused;
+    private string _assistantName = "Assistant";
+    private string? _accessibleName;
+    private bool _announce;
+    private GhostMascotLabels _labels = new();
+    private ArcMotionLevel? _motionLevelOverride;
 
-    /// <summary>Square canvas size in logical pixels (24 to 180).</summary>
-    public float Size { get; set; } = 96f;
+    private ArcDesignTokens? _lastTokens;
+    private float _lastAppliedStyleSize = float.NaN;
+    private int _paintVersion;
+    private int _buildCount;
 
-    /// <summary>Color tone for the sheet and mark accents.</summary>
-    public GhostMascotTone Tone { get; set; } = GhostMascotTone.Accent;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
 
-    /// <summary>Optional custom sheet fill color.</summary>
-    public Color? SheetColor { get; set; }
+    public GhostMascot()
+    {
+        _labelReader = () => _labelText.Value;
+        InitializeMotion();
+    }
 
-    /// <summary>Optional custom eye/feature color.</summary>
-    public Color? EyeColor { get; set; }
+    /// <summary>
+    /// Explicit status. Leave null to cycle through all states automatically (Idle -> Listening -> Thinking -> Writing ->
+    /// Done -> Error); <see cref="OnStatusChanged"/> and <see cref="StatusChanged"/> report each step.
+    /// </summary>
+    public GhostMascotStatus? Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value)
+            {
+                return;
+            }
+            _status = value;
+            OnRequestedStatusChanged(value);
+        }
+    }
 
-    /// <summary>Shows the soft ground shadow below the floating ghost.</summary>
-    public bool ShowGround { get; set; } = true;
+    /// <summary>
+    /// Width and height in logical pixels (default 96), clamped to 8..1024 (non-finite or non-positive falls back to 96).
+    /// Below 56 a compact drawing takes over: tighter framing, bigger eyes, heavier marks, and no ground shadow.
+    /// </summary>
+    public float Size
+    {
+        get => _size;
+        set
+        {
+            float coerced = float.IsFinite(value) && value > 0f ? Math.Clamp(value, 8f, 1024f) : 96f;
+            if (MathF.Abs(_size - coerced) < 1e-6f)
+            {
+                return;
+            }
+            _size = coerced;
+            UpdateDrawingLayout();
+            UpdateStrokes();
+            SyncOutline();
+            SyncDomAttributes();
+            InvalidateSurface();
+        }
+    }
 
-    /// <summary>Shows a compact status caption below the mascot.</summary>
-    public bool ShowStatusLabel { get; set; } = true;
+    /// <summary>Color treatment for the sheet, eyes, and marks when <see cref="SheetColor"/> is unset.</summary>
+    public GhostMascotTone Tone
+    {
+        get => _tone;
+        set
+        {
+            if (_tone == value)
+            {
+                return;
+            }
+            _tone = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
 
-    /// <summary>Pauses all motion on the current pose.</summary>
-    public bool IsPaused { get; set; }
+    /// <summary>Optional custom sheet fill color. Overrides <see cref="Tone"/>; eyes become a dark OKLab mix unless <see cref="EyeColor"/> is set.</summary>
+    public Color? SheetColor
+    {
+        get => _sheetColor;
+        set
+        {
+            if (_sheetColor == value)
+            {
+                return;
+            }
+            _sheetColor = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
 
-    /// <summary>Assistant name for accessibility labels.</summary>
-    public string AssistantName { get; set; } = "Assistant";
+    /// <summary>Optional custom eye, happy-arc, and smile color.</summary>
+    public Color? EyeColor
+    {
+        get => _eyeColorOverride;
+        set
+        {
+            if (_eyeColorOverride == value)
+            {
+                return;
+            }
+            _eyeColorOverride = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
 
-    /// <summary>Invoked when the displayed status changes (e.g. during showcase cycling or click).</summary>
+    /// <summary>Optional custom mark color (thinking swirl, writing pen &amp; line, done sparkle, sleep Z marks).</summary>
+    public Color? MarkColor
+    {
+        get => _markColorOverride;
+        set
+        {
+            if (_markColorOverride == value)
+            {
+                return;
+            }
+            _markColorOverride = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
+
+    /// <summary>Optional custom form shade color clipped to the sheet.</summary>
+    public Color? ShadeColor
+    {
+        get => _shadeColorOverride;
+        set
+        {
+            if (_shadeColorOverride == value)
+            {
+                return;
+            }
+            _shadeColorOverride = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
+
+    /// <summary>Optional custom ground shadow color.</summary>
+    public Color? GroundColor
+    {
+        get => _groundColorOverride;
+        set
+        {
+            if (_groundColorOverride == value)
+            {
+                return;
+            }
+            _groundColorOverride = value;
+            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+            InvalidateSurface();
+        }
+    }
+
+    /// <summary>Shows the soft floating ground shadow below the ghost (56px and up).</summary>
+    public bool ShowGround
+    {
+        get => _showGround;
+        set
+        {
+            if (_showGround == value)
+            {
+                return;
+            }
+            _showGround = value;
+            InvalidateSurface();
+        }
+    }
+
+    /// <summary>Shows a compact status caption pill below the mascot.</summary>
+    public bool ShowStatusLabel
+    {
+        get => _showStatusLabel;
+        set => _showStatusLabel = value;
+    }
+
+    /// <summary>Freezes the ghost on the current frame; resuming continues from the exact same frame.</summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            if (_isPaused == value)
+            {
+                return;
+            }
+            _isPaused = value;
+            UpdateLoop();
+        }
+    }
+
+    /// <summary>Assistant name used in the accessible label (default "Assistant").</summary>
+    public string AssistantName
+    {
+        get => _assistantName;
+        set
+        {
+            _assistantName = value;
+            SyncDomAttributes();
+        }
+    }
+
+    /// <summary>Overrides the entire accessible label (null builds it from <see cref="AssistantName"/> and the status).</summary>
+    public string? AccessibleName
+    {
+        get => _accessibleName;
+        set
+        {
+            _accessibleName = value;
+            SyncDomAttributes();
+        }
+    }
+
+    /// <summary>Announces status changes as a polite live region (<c>aria-live="polite"</c>).</summary>
+    public bool Announce
+    {
+        get => _announce;
+        set
+        {
+            _announce = value;
+            SyncDomAttributes();
+        }
+    }
+
+    /// <summary>Localizable status words and label format pattern for the accessible label.</summary>
+    public GhostMascotLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            _labels = value ?? new GhostMascotLabels();
+            SyncDomAttributes();
+        }
+    }
+
+    /// <summary>When true (default), the ghost's eyes subtly follow the pointer while hovering over the mascot.</summary>
+    public bool FollowPointer { get; set; } = true;
+
+    /// <summary>When true (default), clicking/tapping the ghost triggers a playful squash-and-stretch bounce.</summary>
+    public bool TapBounce { get; set; } = true;
+
+    /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value)
+            {
+                return;
+            }
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                RefreshLevel();
+            }
+        }
+    }
+
+    /// <summary>Invoked when the displayed status changes (during self-play cycling or click).</summary>
     public Action<GhostMascotStatus>? OnStatusChanged { get; set; }
 
+    /// <summary>Raised when the self-playing ghost moves to the next state (official <c>TKCode.Arc</c> event parity).</summary>
+    public event EventHandler<GhostMascotStatusChangedEventArgs>? StatusChanged;
+
+    /// <summary>Optional callback delivering the mounted component instance for imperative control or testing.</summary>
+    public Action<GhostMascot>? OnReady { get; set; }
+
     public string? Class { get; set; }
+
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnMount() => EnsureLoop();
+    /// <summary>The status the ghost currently shows: <see cref="Status"/>, or the active self-play step when unset.</summary>
+    public GhostMascotStatus EffectiveStatus => _effectiveStatus;
+
+    /// <summary>True while <see cref="Status"/> is null and the ghost plays through its showcase sequence.</summary>
+    public bool IsSelfPlaying => _status is null;
+
+    /// <summary>Whether the compact drawing is active (under 56px).</summary>
+    public bool IsCompact => EffectiveSize() < GhostMascotToken.CompactSize;
+
+    /// <summary>The accessible label now: <see cref="AccessibleName"/>, or the formatted assistant name and status word.</summary>
+    public string SpokenName
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(_accessibleName))
+            {
+                return _accessibleName;
+            }
+            var name = string.IsNullOrWhiteSpace(_assistantName) ? "Assistant" : _assistantName;
+            return (_labels ?? GhostMascotLabels.Default).LabelFor(name, _effectiveStatus);
+        }
+    }
+
+    public int BuildCount => _buildCount;
+
+    /// <summary>Imperatively sets <see cref="Status"/> (blending smoothly under full motion).</summary>
+    public void SetStatus(GhostMascotStatus? status)
+    {
+        if (_status == status)
+        {
+            return;
+        }
+        _status = status;
+        OnRequestedStatusChanged(status);
+    }
+
+    /// <summary>Triggers a playful squash-and-stretch hop under full motion.</summary>
+    public void Bounce()
+    {
+        if (IsStill)
+        {
+            return;
+        }
+        _bounceStart = _clock;
+        InvalidateSurface();
+        UpdateLoop();
+    }
+
+    /// <summary>Advances to the next self-play status immediately (when <see cref="Status"/> is null).</summary>
+    public void AdvanceStatus()
+    {
+        if (!IsSelfPlaying)
+        {
+            return;
+        }
+        _playTime = 0;
+        _playIndex = (_playIndex + 1) % GhostMascotSamples.Count;
+        ShowStatus(GhostMascotSamples.StatusAt(_playIndex), selfPlay: true);
+    }
+
+    protected override void OnMount()
+    {
+        RefreshLevel();
+        SyncDomAttributes();
+        SyncStatusLabel(_effectiveStatus);
+        OnReady?.Invoke(this);
+    }
 
     protected override void OnUnmount()
     {
-        _timer?.Dispose();
-        _timer = null;
-    }
-
-    private void EnsureLoop()
-    {
-        if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
-
-        void ScheduleNext() => _timer = clock.Schedule(TimeSpan.FromMilliseconds(33), OnTick);
-
-        void OnTick()
-        {
-            _timer = null;
-            if (!IsMounted) return;
-            if (!IsPaused && ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Off)
-            {
-                const double dt = 0.033;
-                _timeSec += dt;
-                if (Status is null)
-                {
-                    _showcaseElapsed += dt;
-                    if (_showcaseElapsed >= 2.6)
-                    {
-                        _showcaseElapsed = 0;
-                        _showcaseIndex = (_showcaseIndex + 1) % s_showcaseOrder.Length;
-                        var next = s_showcaseOrder[_showcaseIndex];
-                        _showcaseStatus.Value = next;
-                        OnStatusChanged?.Invoke(next);
-                    }
-                }
-                _frame.Value = _frame.Peek() + 1;
-            }
-            ScheduleNext();
-        }
-
-        ScheduleNext();
-    }
-
-    private static (float Y, float Slope) HemWave(float x, float baseline, float amp, float phase)
-    {
-        float u = (x - 24f) / 52f;
-        float k1 = 2f * MathF.PI * 2.0f;
-        float k2 = 2f * MathF.PI * 3.0f;
-        float a1 = 2.4f * amp;
-        float a2 = 1.1f * amp;
-        float y = baseline + a1 * MathF.Sin(k1 * u + phase) + a2 * MathF.Sin(k2 * u - phase * 1.3f);
-        float dy = (a1 * k1 * MathF.Cos(k1 * u + phase) + a2 * k2 * MathF.Cos(k2 * u - phase * 1.3f)) / 52f;
-        return (y, dy);
-    }
-
-    private static VectorPath BuildSheet(float baseline, float halfWidth, float amp, float phase)
-    {
-        const float cx = 50f;
-        const float headY = 42f;
-        const float headR = 24f;
-        const int segs = 12;
-
-        float left = cx - headR;
-        float right = cx + headR;
-        float xl = cx - halfWidth;
-        float xr = cx + halfWidth;
-        float k = 0.5522847f * headR;
-
-        var pb = new PathBuilder();
-        pb.MoveTo(left, headY);
-        pb.CubicTo(new Point(left, headY - k), new Point(cx - k, headY - headR), new Point(cx, headY - headR));
-        pb.CubicTo(new Point(cx + k, headY - headR), new Point(right, headY - k), new Point(right, headY));
-
-        var (yr, _) = HemWave(xr, baseline, amp, phase);
-        var (yl, _) = HemWave(xl, baseline, amp, phase);
-        pb.CubicTo(new Point(right, headY + 14f), new Point(xr, yr - 14f), new Point(xr, yr));
-
-        float step = (xl - xr) / segs;
-        for (int i = 1; i <= segs; i++)
-        {
-            float x1 = i == segs ? xl : xr + step * i;
-            var (y1, _) = HemWave(x1, baseline, amp, phase);
-            pb.LineTo(x1, y1);
-        }
-
-        pb.CubicTo(new Point(xl, yl - 14f), new Point(left, headY + 14f), new Point(left, headY));
-        return pb.Close().ToPath();
-    }
-
-    private static VectorPath BuildStar(float cx, float cy, float r)
-    {
-        float inner = r * 0.18f;
-        var pb = new PathBuilder();
-        pb.MoveTo(cx, cy - r);
-        pb.QuadTo(new Point(cx + inner, cy - inner), new Point(cx + r, cy));
-        pb.QuadTo(new Point(cx + inner, cy + inner), new Point(cx, cy + r));
-        pb.QuadTo(new Point(cx - inner, cy + inner), new Point(cx - r, cy));
-        pb.QuadTo(new Point(cx - inner, cy - inner), new Point(cx, cy - r));
-        return pb.Close().ToPath();
+        StopLoop();
     }
 
     protected override Node Build()
     {
-        EnsureLoop();
+        _buildCount++;
         var tokens = ArcThemeManager.Tokens;
-        _ = _frame.Value;
+        var motionLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;
+        float size = EffectiveSize();
 
-        var activeStatus = Status ?? _showcaseStatus.Value;
-        if (activeStatus != _lastObserved)
+        if (!ReferenceEquals(_lastTokens, tokens))
         {
-            _lastObserved = activeStatus;
+            _lastTokens = tokens;
+            UpdateColors(tokens);
+            _paintVersion++;
         }
 
-        float size = Math.Clamp(Size, 24f, 180f);
-        double t = _timeSec;
-        Color body = SheetColor ?? Tone switch
+        UpdateDrawingLayout();
+        UpdateStrokes();
+        SyncOutline();
+
+        if (IsMounted)
         {
-            GhostMascotTone.Accent => tokens.Accent,
-            GhostMascotTone.Muted => tokens.SurfaceMuted,
-            _ => tokens.Foreground,
-        };
-        Color eyeColor = EyeColor ?? Tone switch
+            RefreshLevel(motionLevel);
+        }
+
+        SyncStatusLabel(_effectiveStatus);
+
+        _paintDelegate ??= PaintSurface;
+
+        var surface = new DrawingSurface(_paintDelegate)
         {
-            GhostMascotTone.Accent => tokens.AccentForeground,
-            GhostMascotTone.Muted => tokens.Foreground,
-            _ => tokens.Surface,
-        };
-        Color markColor = activeStatus == GhostMascotStatus.Error ? tokens.Danger : tokens.Accent;
-        Color groundColor = ArcSpecialAiParts.WithAlpha(tokens.Foreground, 0.14f);
-        bool showGround = ShowGround;
-
-        var canvas = new PaintSurface((dc, rect) =>
-        {
-            float scale = Math.Min(rect.Width, rect.Height) / 100f;
-            float ox = (rect.Width - 100f * scale) * 0.5f;
-            float oy = (rect.Height - 100f * scale) * 0.5f;
-
-            dc.Save();
-            dc.Translate(ox, oy);
-            dc.Transform(Matrix3x2.CreateScale(scale, scale));
-
-            float floatRate = activeStatus == GhostMascotStatus.Thinking ? 1.8f : 2.3f;
-            float floatAmp = activeStatus == GhostMascotStatus.Error ? 0.6f : 2.6f;
-            float lift = MathF.Sin((float)t * floatRate) * floatAmp + activeStatus switch
-            {
-                GhostMascotStatus.Thinking => -4f,
-                GhostMascotStatus.Listening => -1.5f,
-                _ => 0f,
-            };
-            float wobble = activeStatus == GhostMascotStatus.Error ? MathF.Sin((float)t * 16f) * 2.2f : 0f;
-            float tiltDeg = activeStatus switch
-            {
-                GhostMascotStatus.Listening => -5f,
-                GhostMascotStatus.Writing => 4f,
-                _ => MathF.Sin((float)t * 1.4f) * 1.8f,
-            };
-            float sheetAlpha = activeStatus == GhostMascotStatus.Thinking ? 0.74f : 1f;
-
-            if (showGround)
-            {
-                float shadowR = 19f - lift * 0.45f;
-                dc.FillEllipse(new Rect(50f - shadowR, 87f, shadowR * 2f, 5.5f), groundColor);
-            }
-
-            dc.Save();
-            dc.Translate(wobble, lift);
-            dc.Transform(Matrix3x2.CreateRotation(tiltDeg * MathF.PI / 180f, new Vector2(50f, 58f)));
-
-            float hemPhase = (float)t * 3.4f;
-            float hemAmp = activeStatus == GhostMascotStatus.Thinking ? 1.25f : 1f;
-            var sheet = BuildSheet(77f - lift * 0.2f, 26f, hemAmp, hemPhase);
-            dc.FillPath(sheet, ArcSpecialAiParts.WithAlpha(body, sheetAlpha));
-
-            // Subtle interior shade highlight
-            dc.FillEllipse(new Rect(34f, 24f, 16f, 10f), ArcSpecialAiParts.WithAlpha(eyeColor, 0.12f));
-
-            // Eyes
-            float gazeX = activeStatus switch
-            {
-                GhostMascotStatus.Writing => MathF.Sin((float)t * 3.5f) * 2.4f + 1.5f,
-                GhostMascotStatus.Thinking => 2.2f,
-                GhostMascotStatus.Idle => MathF.Sin((float)t * 0.85f) * 2.0f,
-                _ => 0f,
-            };
-            float gazeY = activeStatus switch
-            {
-                GhostMascotStatus.Thinking => -2.2f,
-                GhostMascotStatus.Writing => 2.6f,
-                _ => 0f,
-            };
-            bool blinking = activeStatus == GhostMascotStatus.Idle && ((t % 3.6) > 3.44);
-            float eyeRx = activeStatus == GhostMascotStatus.Listening ? 3.8f : 3.2f;
-            float eyeRy = blinking ? 0.7f : (activeStatus == GhostMascotStatus.Listening ? 5.0f : 4.3f);
-            float leftEyeX = 50f - 8.5f + gazeX;
-            float rightEyeX = 50f + 8.5f + gazeX;
-            float eyeY = 45f + gazeY;
-
-            var featureStroke = new Stroke(2.0f, StrokeCap.Round, StrokeJoin.Round);
-            if (activeStatus == GhostMascotStatus.Done)
-            {
-                var leftArc = new PathBuilder().MoveTo(leftEyeX - 3.6f, eyeY + 1f).QuadTo(new Point(leftEyeX, eyeY - 3.8f), new Point(leftEyeX + 3.6f, eyeY + 1f)).ToPath();
-                var rightArc = new PathBuilder().MoveTo(rightEyeX - 3.6f, eyeY + 1f).QuadTo(new Point(rightEyeX, eyeY - 3.8f), new Point(rightEyeX + 3.6f, eyeY + 1f)).ToPath();
-                var smile = new PathBuilder().MoveTo(46.5f, 54f).QuadTo(new Point(50f, 58f), new Point(53.5f, 54f)).ToPath();
-                dc.StrokePath(leftArc, eyeColor, featureStroke);
-                dc.StrokePath(rightArc, eyeColor, featureStroke);
-                dc.StrokePath(smile, eyeColor, featureStroke);
-            }
-            else
-            {
-                dc.FillEllipse(new Rect(leftEyeX - eyeRx, eyeY - eyeRy, eyeRx * 2f, eyeRy * 2f), eyeColor);
-                dc.FillEllipse(new Rect(rightEyeX - eyeRx, eyeY - eyeRy, eyeRx * 2f, eyeRy * 2f), eyeColor);
-                if (activeStatus == GhostMascotStatus.Error)
-                {
-                    dc.DrawLine(new Point(leftEyeX - 4f, eyeY - 6f), new Point(leftEyeX + 3f, eyeY - 8.5f), eyeColor, featureStroke);
-                    dc.DrawLine(new Point(rightEyeX - 3f, eyeY - 8.5f), new Point(rightEyeX + 4f, eyeY - 6f), eyeColor, featureStroke);
-                }
-            }
-
-            dc.Restore();
-
-            // Status accessories
-            if (activeStatus == GhostMascotStatus.Thinking)
-            {
-                var swirl = new PathBuilder();
-                float startAngle = (float)t * 3.6f;
-                for (int i = 0; i <= 14; i++)
-                {
-                    float a = startAngle + i * 0.26f;
-                    float sx = 76f + MathF.Cos(a) * 7.5f;
-                    float sy = 20f + MathF.Sin(a) * 7.5f;
-                    if (i == 0) swirl.MoveTo(sx, sy);
-                    else swirl.LineTo(sx, sy);
-                }
-                dc.StrokePath(swirl.ToPath(), markColor, new Stroke(2.2f, StrokeCap.Round, StrokeJoin.Round));
-            }
-            else if (activeStatus == GhostMascotStatus.Writing)
-            {
-                float progress = (float)((t * 0.7) % 1.0);
-                float lineX1 = 30f + progress * 40f;
-                dc.DrawLine(new Point(30f, 84f), new Point(lineX1, 84f), markColor, new Stroke(2.4f, StrokeCap.Round));
-                dc.DrawLine(new Point(lineX1, 83f), new Point(lineX1 + 6f, 73f), markColor, new Stroke(2.8f, StrokeCap.Round));
-            }
-            else if (activeStatus == GhostMascotStatus.Done)
-            {
-                float pulse = 6.5f + MathF.Sin((float)t * 5f) * 1.4f;
-                dc.FillPath(BuildStar(79f, 20f, pulse), markColor);
-            }
-
-            dc.Restore();
-        })
-        {
+            Ref = _surfaceRef,
             Width = size,
             Height = size,
-            Class = "cursor-pointer",
-            OnClick = _ =>
-            {
-                if (Status is null)
-                {
-                    _showcaseElapsed = 0;
-                    _showcaseIndex = (_showcaseIndex + 1) % s_showcaseOrder.Length;
-                    var next = s_showcaseOrder[_showcaseIndex];
-                    _showcaseStatus.Value = next;
-                    OnStatusChanged?.Invoke(next);
-                }
-            },
+            ClipToBounds = false,
+            PaintVersion = _paintVersion,
+            Role = Role.Image,
+            AriaLabel = SpokenName,
+            Class = "block select-none cursor-pointer",
+            Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;"),
+            OnPointerMove = OnSurfacePointerMove,
+            OnPointerLeave = OnSurfacePointerLeave,
+            OnPointerDown = OnSurfacePointerDown,
+            OnClick = OnSurfaceClick,
         };
-        canvas.Attributes["data-slot"] = "arc-ghost-mascot-canvas";
-        canvas.Attributes["aria-label"] = FormattableString.Invariant($"{AssistantName} is {activeStatus}");
+        surface.Attributes["data-slot"] = "arc-ghost-mascot-canvas";
+        surface.Attributes["aria-live"] = _announce ? "polite" : "off";
 
-        var children = new NodeList { canvas };
-        if (ShowStatusLabel)
+        var children = new NodeList(_showStatusLabel ? 2 : 1) { surface };
+        if (_showStatusLabel)
         {
+            var badgeText = UIText.Bind(_labelReader);
             var badge = new Span
             {
                 Class = "rounded-pill border border-border-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-secondary",
-                Children = [new UIText(activeStatus.ToString())],
+                Children = [badgeText],
             };
             badge.Attributes["data-slot"] = "arc-ghost-mascot-label";
             children.Add(badge);
         }
 
-        var root = new Div { Children = children };
+        var root = new Div
+        {
+            Ref = _rootRef,
+            Children = children,
+        };
+        root.Attributes["data-status"] = StatusDataValue(_effectiveStatus);
+
         return ArcSpecialAiParts.Style(
             root,
             "arc-ghost-mascot",
-            "inline-flex flex-col items-center gap-2 select-none",
+            "inline-flex flex-col items-center gap-2 select-none overflow-visible",
             Class,
             Rest);
+    }
+
+    private float EffectiveSize() => float.IsFinite(_size) && _size > 0f ? Math.Clamp(_size, 8f, 1024f) : 96f;
+
+    private void InvalidateSurface()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement surface)
+        {
+            surface.InvalidatePaint();
+        }
+    }
+
+    private void SyncDomAttributes()
+    {
+        if (_surfaceRef.Current is { } surface)
+        {
+            surface.SetAttributeOverride("aria-label", SpokenName);
+            surface.SetAttributeOverride("aria-live", _announce ? "polite" : "off");
+            float size = EffectiveSize();
+            if (_lastAppliedStyleSize != size)
+            {
+                _lastAppliedStyleSize = size;
+                string px = FormattableString.Invariant($"{size:0.##}px");
+                surface.SetStyleOverride("width", px);
+                surface.SetStyleOverride("height", px);
+            }
+        }
+        if (_rootRef.Current is { } root)
+        {
+            root.SetAttributeOverride("data-status", StatusDataValue(_effectiveStatus));
+            root.SetAttributeOverride("data-compact", IsCompact ? "true" : null);
+        }
+    }
+
+    private void SyncStatusLabel(GhostMascotStatus status)
+    {
+        string text = StatusDisplayName(status);
+        if (!string.Equals(_labelText.Peek(), text, StringComparison.Ordinal))
+        {
+            _labelText.Value = text;
+        }
+    }
+
+    private static string StatusDisplayName(GhostMascotStatus status)
+    {
+        int idx = (int)status;
+        return (uint)idx < (uint)s_statusDisplayNames.Length ? s_statusDisplayNames[idx] : status.ToString();
+    }
+
+    private static string StatusDataValue(GhostMascotStatus status)
+    {
+        int idx = (int)status;
+        return (uint)idx < (uint)s_statusDataValues.Length ? s_statusDataValues[idx] : "idle";
+    }
+
+    private void OnSurfacePointerMove(PointerEvent e)
+    {
+        if (!FollowPointer)
+        {
+            return;
+        }
+        var el = _surfaceRef.Current ?? e.CurrentTarget;
+        if (el is null)
+        {
+            return;
+        }
+        var b = el.BoundingRect;
+        if (!b.IsFinite || b.Width <= 0f || b.Height <= 0f)
+        {
+            b = el.GetBoundingClientRect();
+        }
+        if (!b.IsFinite || b.Width <= 0f || b.Height <= 0f)
+        {
+            return;
+        }
+        float halfW = MathF.Max(1f, b.Width * 0.5f);
+        float halfH = MathF.Max(1f, b.Height * 0.5f);
+        _pointerGazeX = Math.Clamp((e.Position.X - (b.Left + halfW)) / halfW, -1.0, 1.0);
+        _pointerGazeY = Math.Clamp((e.Position.Y - (b.Top + halfH)) / halfH, -1.0, 1.0);
+        _pointerInside = true;
+    }
+
+    private void OnSurfacePointerLeave(PointerEvent e)
+    {
+        _pointerInside = false;
+    }
+
+    private void OnSurfacePointerDown(PointerEvent e)
+    {
+        if (TapBounce)
+        {
+            Bounce();
+        }
+    }
+
+    private void OnSurfaceClick(PointerEvent e)
+    {
+        if (IsSelfPlaying)
+        {
+            AdvanceStatus();
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        RenderMascot(ctx.DrawingContext, ctx.ContentBox);
     }
 }

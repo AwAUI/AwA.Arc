@@ -122,8 +122,11 @@ public sealed partial class ChoroplethExplorer : Component
         Color borderColor = tokens.Surface;
         Color highlightBorder = tokens.Foreground;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
             dc.FillRoundRect(new RoundRect(bounds, 12f), surfaceBg);
 
             if (activeRegion is not null)
@@ -139,8 +142,10 @@ public sealed partial class ChoroplethExplorer : Component
             Ref = _mapRef,
             Width = mapW,
             Height = mapH,
+            PaintVersion = HashCode.Combine(country, metric, activeRegion?.Code, hoveredCode),
+            ClipToBounds = true,
             Style = "width: 100%; height: 300px;",
-            Class = "block cursor-pointer rounded-panel",
+            Class = "block cursor-pointer rounded-panel select-none",
             OnPointerMove = e => HandleMapPointer(e, regions, activeRegion, click: false),
             OnPointerLeave = _ => _hoveredCode.Value = null,
             OnClick = e => HandleMapPointer(e, regions, activeRegion, click: true),

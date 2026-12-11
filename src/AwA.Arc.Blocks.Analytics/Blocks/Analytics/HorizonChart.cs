@@ -118,16 +118,21 @@ public sealed partial class HorizonChart : Component
             double peakVal = s.Deviations.Count > 0 ? s.Deviations.Max(Math.Abs) : 0;
             var valsSnap = s.Deviations;
 
-            var bandCanvas = new PaintSurface((dc, bounds) =>
+            var bandCanvas = new DrawingSurface(ctx =>
             {
+                var dc = ctx.DrawingContext;
+                var bounds = ctx.ContentBox;
+                if (bounds.Width <= 4f || bounds.Height <= 4f) return;
                 dc.FillRoundRect(new RoundRect(bounds, 4f), trackBg);
                 DrawHorizonRow(dc, bounds, valsSnap, bands, maxAbs, posColor, negColor, dayIdx, cursorColor);
             })
             {
                 Width = 420f,
                 Height = 36f,
+                PaintVersion = dayIdx * 17 + bands,
+                ClipToBounds = true,
                 Style = "width: 100%; height: 36px;",
-                Class = "block rounded-sm",
+                Class = "block rounded-sm select-none",
             };
 
             rows.Add(new Div

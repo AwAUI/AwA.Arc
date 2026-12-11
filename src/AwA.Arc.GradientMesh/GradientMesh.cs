@@ -33,7 +33,12 @@ public sealed partial class GradientMesh : Component
     private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan FeedbackResetDelay = TimeSpan.FromMilliseconds(1900);
     private static readonly float[] ReachDashes = [4f, 4f];
-    private static readonly Filter GlassBlurFilter = new([FilterOperation.Blur(16f)]);
+    private static readonly Stroke s_reachDarkStroke = new(2.5f, dashes: ReachDashes);
+    private static readonly Stroke s_reachLightStroke = new(1.25f, dashes: ReachDashes);
+    private static readonly Stroke s_accentRingStroke = new(2.25f);
+    private static readonly Stroke s_focusRingStroke = new(2.0f);
+    private static readonly Stroke s_whiteRingStroke = new(2.5f);
+    private static readonly Stroke s_borderStroke = new(1.0f);
 
     private readonly State<int> _uiRevision = new(0);
     private readonly State<int> _selectedIndex = new(0);
@@ -1046,7 +1051,7 @@ public sealed partial class GradientMesh : Component
         var glassSurface = new DrawingSurface(ctx => DrawGlassBackdrop(ctx, useFrost, tokens))
         {
             ClipToBounds = false,
-            AlwaysRepaint = true,
+            PaintVersion = (useFrost ? 1 : 0) | (tokens.IsDark ? 2 : 0),
             Class = "pointer-events-none absolute inset-0 block w-full h-full",
         };
         glassSurface.Attributes["data-slot"] = "arc-gradient-mesh-glass";
@@ -1269,8 +1274,8 @@ public sealed partial class GradientMesh : Component
             float radX = (float)spread * bounds.Width;
             float radY = (float)spread * bounds.Height;
             var oval = VectorPath.FromEllipse(new Rect(cx - radX, cy - radY, radX * 2f, radY * 2f));
-            dc.StrokePath(oval, new Color(0f, 0f, 0f, 52f / 255f), new Stroke(2.5f, dashes: ReachDashes));
-            dc.StrokePath(oval, new Color(1f, 1f, 1f, 170f / 255f), new Stroke(1.25f, dashes: ReachDashes));
+            dc.StrokePath(oval, new Color(0f, 0f, 0f, 52f / 255f), s_reachDarkStroke);
+            dc.StrokePath(oval, new Color(1f, 1f, 1f, 170f / 255f), s_reachLightStroke);
         }
 
         // 4. Interactive 44px-target draggable handles at exact live drifting coordinates
@@ -1303,25 +1308,25 @@ public sealed partial class GradientMesh : Component
             // Selection ring in AccentColor
             if (isSelected)
             {
-                var accentRing = new PathBuilder();
-                accentRing.AddCircle(center, radius + 4.5f);
-                dc.StrokePath(accentRing.ToPath(), accentColor, new Stroke(2.25f));
+                StrokeCircle(dc, center, radius + 4.5f, accentColor, s_accentRingStroke);
             }
 
             // Keyboard focus ring (shown only when canvas has keyboard focus)
             if (_canvasFocused && isSelected)
             {
-                var focusRing = new PathBuilder();
-                focusRing.AddCircle(center, radius + 8.0f);
-                dc.StrokePath(focusRing.ToPath(), focusRingColor, new Stroke(2.0f));
+                StrokeCircle(dc, center, radius + 8.0f, focusRingColor, s_focusRingStroke);
             }
 
             // Live color disc + crisp white framing ring
             dc.FillCircle(center, radius, liveColor);
-            var whiteStroke = new PathBuilder();
-            whiteStroke.AddCircle(center, radius);
-            dc.StrokePath(whiteStroke.ToPath(), whiteRing, new Stroke(2.5f));
+            StrokeCircle(dc, center, radius, whiteRing, s_whiteRingStroke);
         }
+    }
+
+    private static void StrokeCircle(DrawingContext dc, Point center, float radius, Color color, Stroke stroke)
+    {
+        var rect = new Rect(center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
+        dc.StrokeRoundRect(new RoundRect(rect, radius), color, stroke);
     }
 
     private static void DrawGlassBackdrop(DrawingSurfacePaintContext ctx, bool useFrost, ArcDesignTokens tokens)
@@ -1337,14 +1342,13 @@ public sealed partial class GradientMesh : Component
         if (!useFrost)
         {
             dc.FillRoundRect(rr, tokens.SurfaceRaised);
-            dc.StrokeRoundRect(inner, tokens.Border, new Stroke(1f));
+            dc.StrokeRoundRect(inner, tokens.Border, s_borderStroke);
             return;
         }
 
-        // Real optical backdrop blur + frosted tint + top glaze + directional 1px specular rim
-        dc.DrawBackdrop(rr, GlassBlurFilter, 1f);
-
-        Color tint = ArcColor.WithOpacity(tokens.Surface, tokens.IsDark ? 0.72 : 0.72);
+        // Translucent frosted tint, top glaze, and directional 1px specular rim directly over the already-smooth
+        // mesh canvas (avoids expensive per-frame volatile backdrop blur readbacks).
+        Color tint = ArcColor.WithOpacity(tokens.Surface, tokens.IsDark ? 0.78 : 0.78);
         dc.FillRoundRect(rr, tint);
 
         dc.Save();
@@ -1370,7 +1374,7 @@ public sealed partial class GradientMesh : Component
                 new GradientStop(0.45f, ArcColor.WithOpacity(edgeLight, 0.35)),
                 new GradientStop(1f, edgeShade),
             ]);
-        dc.StrokeRoundRect(inner, new Paint(rim), new Stroke(1f));
+        dc.StrokeRoundRect(inner, new Paint(rim), s_borderStroke);
     }
 
     private static Point ComputeHandleCenter(Rect bounds, double normX, double normY)

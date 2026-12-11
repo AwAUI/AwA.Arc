@@ -3,57 +3,107 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Voice tone for <see cref="ReplyDraft"/>.</summary>
-public enum ReplyDraftTone
+/// <summary>
+/// Tiny isolated editor bridge so syncing the <see cref="TextArea"/> value when a draft completes
+/// never triggers a rebuild of the parent <see cref="ReplyDraft"/> component (<c>BuildCount</c> stays strictly constant).
+/// </summary>
+internal sealed partial class ReplyDraftEditorHost : Component
 {
-    Friendly,
-    Concise,
-    Formal,
+    private string _value = string.Empty;
+    private bool _readOnly;
+    private string _placeholder = "Write or refine your reply...";
+    private string _ariaLabel = "Draft reply";
+
+    public Action<string>? OnUserInput { get; set; }
+    public Action<ReplyDraftEditorHost>? OnHostMounted { get; set; }
+    public string InitialValue { get; set; } = string.Empty;
+    public string InitialAriaLabel { get; set; } = "Draft reply";
+
+    protected override void OnMount()
+    {
+        _value = InitialValue;
+        _ariaLabel = InitialAriaLabel;
+        OnHostMounted?.Invoke(this);
+    }
+
+    public void CommitDraft(string value, bool readOnly, string? ariaLabel = null)
+    {
+        value ??= string.Empty;
+        bool changed = !string.Equals(_value, value, StringComparison.Ordinal)
+            || _readOnly != readOnly
+            || (ariaLabel is not null && !string.Equals(_ariaLabel, ariaLabel, StringComparison.Ordinal));
+        _value = value;
+        _readOnly = readOnly;
+        if (ariaLabel is not null) _ariaLabel = ariaLabel;
+        if (changed && IsMounted)
+        {
+            Invalidate();
+        }
+    }
+
+    protected override Node Build()
+    {
+        var editor = new TextArea
+        {
+            Value = _value,
+            ReadOnly = _readOnly,
+            Placeholder = _placeholder,
+            Class = "min-h-[84px] w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none",
+            OnInput = e =>
+            {
+                _value = e.Value;
+                OnUserInput?.Invoke(e.Value);
+            },
+        };
+        editor.Attributes["data-slot"] = "arc-reply-draft-editor";
+        editor.Attributes["aria-label"] = _ariaLabel;
+        return editor;
+    }
 }
-
-/// <summary>Length target for <see cref="ReplyDraft"/>.</summary>
-public enum ReplyDraftLength
-{
-    Short,
-    Medium,
-    Long,
-}
-
-/// <summary>Generation status of <see cref="ReplyDraft"/>.</summary>
-public enum ReplyDraftStatus
-{
-    Idle,
-    Streaming,
-    Ready,
-    Inserted,
-}
-
-/// <summary>Incoming message that <see cref="ReplyDraft"/> composes a reply to.</summary>
-public sealed record ReplyDraftMessage(
-    string FromName,
-    string Subject,
-    string Body,
-    string? FromEmail = null,
-    string? ReceivedLabel = null);
-
-/// <summary>Quick-reply intent chip for <see cref="ReplyDraft"/>.</summary>
-public sealed record ReplyDraftSuggestion(string Id, string Label);
 
 /// <summary>
-/// AI email/message reply composer with incoming context card, quick-reply intent chips,
-/// tone &amp; length controls, paced word streaming, editable draft box, and Insert/Copy actions.
+/// AI email/message reply drafter (1:1 port of official <c>TKCode.Arc.ReplyDraft</c>) rebuilt on retained
+/// <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop with strictly zero
+/// per-frame DOM rebuilds:
+/// <list type="bullet">
+///   <item>Incoming email context header with source mail mark, subject, arrival timestamp, sender avatar/initials,
+///     name, address, recipient line, and multi-paragraph body indented under the avatar (drops below 480 px).</item>
+///   <item>AI reply section with model mark, heading, right-aligned retained status line (glyph + crossfading word
+///     with calm shimmer while Drafting/Rewriting/Inserting), and quick-reply intent chips.</item>
+///   <item>Retained streaming draft surface with shimmering "Reading Maya's email" line, 3–8 word chunks fading in
+///     over 140 ms via <c>ParagraphBuilder.BuildOrUpdateInPlace</c>, dimmed rewrite crossfade (100 ms out / 160 ms in + 2 px rise),
+///     critically damped 0.26 s settle-spring height box, empty prompt, error alert with Try again, and editable plain-text editor.</item>
+///   <item>Gliding Tone (Friendly/Concise/Formal) and Length (Short/Medium/Long) option groups on muted pill tracks
+///     with 0.26 s settle-spring pill, roving tabindex, arrow/Home/End keyboard navigation, and responsive Narrow stacking (&lt; 460 px).</item>
+///   <item>Footer with platform shortcut hint (<c>⌘ Enter</c> / <c>Ctrl Enter</c>), Regenerate, Copy → Check spring-morph
+///     button, and Insert button (with async <see cref="InsertHandler"/> support and Cmd/Ctrl+Enter shortcut).</item>
+/// </list>
 /// </summary>
 public sealed partial class ReplyDraft : Component
 {
-    private static readonly ReplyDraftTone[] s_tones = [ReplyDraftTone.Friendly, ReplyDraftTone.Concise, ReplyDraftTone.Formal];
-    private static readonly ReplyDraftLength[] s_lengths = [ReplyDraftLength.Short, ReplyDraftLength.Medium, ReplyDraftLength.Long];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+
+    private static readonly ReplyDraftTone[] s_tones =
+    [
+        ReplyDraftTone.Friendly,
+        ReplyDraftTone.Concise,
+        ReplyDraftTone.Formal,
+    ];
+
+    private static readonly ReplyDraftLength[] s_lengths =
+    [
+        ReplyDraftLength.Short,
+        ReplyDraftLength.Medium,
+        ReplyDraftLength.Long,
+    ];
 
     private static readonly ReplyDraftMessage s_defaultMessage = new(
         "Maya Chen",
@@ -69,354 +119,1522 @@ public sealed partial class ReplyDraft : Component
         new("agenda", "Confirm agenda"),
     ];
 
-    private readonly State<string?> _selectedId = new((string?)null);
-    private readonly State<ReplyDraftTone> _tone = new(ReplyDraftTone.Friendly);
-    private readonly State<ReplyDraftLength> _length = new(ReplyDraftLength.Medium);
-    private readonly State<ReplyDraftStatus> _status = new(ReplyDraftStatus.Ready);
-    private readonly State<string?> _draft = new((string?)null);
-    private readonly State<bool> _copied = new(false);
-    private IDisposable? _timer;
+    // Structural refs (zero DOM rebuilds on interaction or animation frames)
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _bodyRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _draftBoxRef = new();
+    private readonly Ref<Element> _streamWrapRef = new();
+    private readonly Ref<Element> _streamSurfaceRef = new();
+    private readonly Ref<Element> _editorWrapRef = new();
+    private readonly Ref<Element> _emptyWrapRef = new();
+    private readonly Ref<Element> _alertWrapRef = new();
+    private readonly Ref<Element> _alertMsgRef = new();
+    private readonly Ref<Element> _controlsRef = new();
+    private readonly Ref<Element> _controlsDividerRef = new();
+    private readonly Ref<Element> _toneStripRef = new();
+    private readonly Ref<Element> _toneGlideSurfaceRef = new();
+    private readonly Ref<Element> _lengthStripRef = new();
+    private readonly Ref<Element> _lengthGlideSurfaceRef = new();
+    private readonly Ref<Element> _regenBtnRef = new();
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element> _insertBtnRef = new();
+    private readonly Ref<Element> _insertLabelReadyRef = new();
+    private readonly Ref<Element> _insertLabelInsertedRef = new();
+    private readonly Ref<Element> _insertLabelBusyRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    public ReplyDraftMessage? Message { get; set; }
-    public IReadOnlyList<ReplyDraftSuggestion>? Suggestions { get; set; }
-    public string ModelName { get; set; } = "Arc Writer";
+    private readonly List<Ref<Element>> _chipRefs = [];
+    private readonly Ref<Element>[] _toneBtnRefs = [new(), new(), new()];
+    private readonly Ref<Element>[] _lengthBtnRefs = [new(), new(), new()];
+
+    // Retained visual engines
+    private readonly ReplyDraftOptionGlideEngine _toneGlide = new();
+    private readonly ReplyDraftOptionGlideEngine _lengthGlide = new();
+    private readonly ReplyDraftStatusEngine _statusEngine = new();
+    private readonly ReplyDraftStreamEngine _streamEngine = new();
+    private readonly ReplyDraftCopyEngine _copyEngine = new();
+
+    // Isolated editor host
+    private ReplyDraftEditorHost? _editorHost;
+
+    // Cached delegates
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+
+    // Backing fields for public properties
+    private ReplyDraftMessage? _message;
+    private IReadOnlyList<ReplyDraftSuggestion>? _suggestions;
+    private string? _selectedSuggestionId;
+    private ReplyDraftModel? _model;
+    private string _modelName = "Arc Writer";
+    private ReplyDraftTone _tone = ReplyDraftTone.Friendly;
+    private ReplyDraftLength _length = ReplyDraftLength.Medium;
+    private ReplyDraftSimulation? _simulation;
+    private ReplyDraftLabels _labels = ReplyDraftLabels.Default;
+    private bool _autoStart = true;
+    private bool? _autoPlay;
+    private bool? _isSimulated;
+    private SvgDocument? _sourceMark;
+    private ArcMotionLevel? _motionLevelOverride;
+    private double? _containerWidthOverride;
+    private bool _showCopyButton = true;
+
+    // Runtime state (zero State<T> so interactions & animations cause 0 DOM rebuilds)
+    private ReplyDraftStatus _status = ReplyDraftStatus.Ready;
+    private string _draft = string.Empty;
+    private bool _compact;
+    private bool _narrow;
+    private int _buildCount;
+
+    // Single UIClock loop
+    private IDisposable? _timer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+    private bool _inStepFrame;
+    private bool _themeSubscribed;
+    private string _lastAnnouncement = string.Empty;
+    private readonly List<string> _announcements = [];
+
+    public ReplyDraft()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+    }
+
+    // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
+
+    /// <summary>Incoming message to compose a reply to; null falls back to <see cref="Simulation"/> or built-in default.</summary>
+    public ReplyDraftMessage? Message
+    {
+        get => _message;
+        set
+        {
+            if (Equals(_message, value)) return;
+            _message = value;
+            if (IsMounted)
+            {
+                Reset();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Quick-reply intent chips shown above the draft.</summary>
+    public IReadOnlyList<ReplyDraftSuggestion>? Suggestions
+    {
+        get => _suggestions;
+        set
+        {
+            if (ReferenceEquals(_suggestions, value)) return;
+            _suggestions = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Id of the selected quick-reply chip; null or unknown falls back to the first suggestion.</summary>
+    public string? SelectedSuggestionId
+    {
+        get => _selectedSuggestionId;
+        set
+        {
+            if (string.Equals(_selectedSuggestionId, value, StringComparison.Ordinal)) return;
+            _selectedSuggestionId = value;
+            if (IsMounted)
+            {
+                SyncChipsImperative();
+                if (_started)
+                {
+                    Begin(ReplyDraftMode.Draft, hold: true);
+                }
+            }
+        }
+    }
+
+    /// <summary>Model credit (name, optional mark glyph and color).</summary>
+    public ReplyDraftModel? Model
+    {
+        get => _model;
+        set
+        {
+            if (Equals(_model, value)) return;
+            _model = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Model name credited on the reply (backward-compatible string shortcut for <see cref="Model"/>).</summary>
+    public string ModelName
+    {
+        get => _modelName;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_modelName, next, StringComparison.Ordinal)) return;
+            _modelName = next;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Voice tone (Friendly, Concise, Formal).</summary>
+    public ReplyDraftTone Tone
+    {
+        get => _tone;
+        set
+        {
+            if (_tone == value) return;
+            SetToneInternal(value, fromReader: false);
+        }
+    }
+
+    /// <summary>Length target (Short, Medium, Long).</summary>
+    public ReplyDraftLength Length
+    {
+        get => _length;
+        set
+        {
+            if (_length == value) return;
+            SetLengthInternal(value, fromReader: false);
+        }
+    }
+
+    /// <summary>Synchronous legacy draft builder (<c>(intentId, tone, length) =&gt; text</c>).</summary>
     public Func<string, ReplyDraftTone, ReplyDraftLength, string>? DraftBuilder { get; set; }
+
+    /// <summary>Async streaming draft generator (1:1 TKCode.Arc <see cref="ReplyDraftGenerator"/>).</summary>
+    public ReplyDraftGenerator? Generator { get; set; }
+
+    /// <summary>Async insert handler showing Inserting status while running.</summary>
+    public ReplyDraftInsertHandler? InsertHandler { get; set; }
+
+    /// <summary>Showcase simulation (message, suggestions, model, and pre-written replies).</summary>
+    public ReplyDraftSimulation? Simulation
+    {
+        get => _simulation;
+        set
+        {
+            if (ReferenceEquals(_simulation, value)) return;
+            _simulation = value;
+            if (IsMounted)
+            {
+                Reset();
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Starts the first draft automatically on mount when using <see cref="Simulation"/> or <see cref="Generator"/>.</summary>
+    public bool AutoStart
+    {
+        get => _autoStart;
+        set => _autoStart = value;
+    }
+
+    /// <summary>
+    /// Tours Concise -> Formal -> Short -> 2nd quick reply -> Insert -> reset on a loop; stops on first pointer or key interaction.
+    /// Null turns it on only while a <see cref="Simulation"/> plays.
+    /// </summary>
+    public bool? AutoPlay
+    {
+        get => _autoPlay;
+        set
+        {
+            _autoPlay = value;
+            if (IsMounted) ScheduleTour();
+        }
+    }
+
+    /// <summary>Adds "Simulated, nothing was sent" to announcements and errors.</summary>
+    public bool? IsSimulated
+    {
+        get => _isSimulated;
+        set => _isSimulated = value;
+    }
+
+    /// <summary>Optional custom mail/source mark glyph shown before the subject.</summary>
+    public SvgDocument? SourceMark
+    {
+        get => _sourceMark;
+        set
+        {
+            if (ReferenceEquals(_sourceMark, value)) return;
+            _sourceMark = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Localization table for every visible string and announcement.</summary>
+    public ReplyDraftLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? ReplyDraftLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            _copyEngine.SetLabels(next.Copy, next.Copied);
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Whether the Copy button is shown alongside Regenerate and Insert (default true for backward compatibility).</summary>
+    public bool ShowCopyButton
+    {
+        get => _showCopyButton;
+        set
+        {
+            if (_showCopyButton == value) return;
+            _showCopyButton = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
+    /// <summary>Per-instance motion level override (<c>Full</c>, <c>Reduced</c>, <c>Off</c>).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    SnapAllEngines();
+                }
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Optional container width override for deterministic responsive testing.</summary>
+    public double? ContainerWidthOverride
+    {
+        get => _containerWidthOverride;
+        set
+        {
+            _containerWidthOverride = value;
+            if (IsMounted && value is > 0)
+            {
+                ApplyBreakpoints((float)value.Value);
+            }
+        }
+    }
+
+    /// <summary>The current draft text, including user edits.</summary>
+    public string Draft => _draft;
+
+    /// <summary>Current lifecycle status.</summary>
+    public ReplyDraftStatus Status => _status;
+
+    /// <summary>Invoked when Insert is clicked with the current draft string (backward compatible).</summary>
     public Action<string>? OnInsert { get; set; }
+
+    /// <summary>Invoked when Copy is clicked with the current draft string (backward compatible).</summary>
     public Action<string>? OnCopy { get; set; }
+
+    /// <summary>Invoked when the reader picks a new tone.</summary>
     public Action<ReplyDraftTone>? OnToneChanged { get; set; }
+
+    /// <summary>Invoked when the reader picks a new length.</summary>
     public Action<ReplyDraftLength>? OnLengthChanged { get; set; }
+
+    /// <summary>Invoked when the reader selects a quick-reply chip.</summary>
+    public Action<ReplyDraftSuggestion>? OnSuggestionSelected { get; set; }
+
+    /// <summary>Invoked each time a draft or rewrite finishes.</summary>
+    public Action<ReplyDraftEventArgs>? OnDraftCompleted { get; set; }
+
+    /// <summary>Invoked when Insert is triggered (click or Cmd/Ctrl+Enter) before <see cref="InsertHandler"/> runs.</summary>
+    public Action<ReplyDraftEventArgs>? OnInsertRequested { get; set; }
+
+    /// <summary>Invoked once mounted (useful for tests &amp; imperative controllers).</summary>
+    public Action<ReplyDraft>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    // ------------------------------------------------------------------ Public imperative helpers
+
+    /// <summary>Selects a quick-reply chip by id and streams a fresh draft.</summary>
+    public void SelectSuggestion(string suggestionId)
+    {
+        var list = DisplayedSuggestions;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i].Id, suggestionId, StringComparison.Ordinal))
+            {
+                SelectSuggestionInternal(list[i], fromReader: true);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Sets the tone and triggers a rewrite (or restarts an active draft).</summary>
+    public void SetTone(ReplyDraftTone tone) => SetToneInternal(tone, fromReader: true);
+
+    /// <summary>Sets the length and triggers a rewrite (or restarts an active draft).</summary>
+    public void SetLength(ReplyDraftLength length) => SetLengthInternal(length, fromReader: true);
+
+    // ------------------------------------------------------------------ Internal test & fidelity inspection
+
+    internal int BuildCount => _buildCount;
+    internal bool IsClockActive => _timer is not null;
+    internal bool IsCompact => _compact;
+    internal bool IsNarrow => _narrow;
+    internal ReplyDraftOptionGlideEngine ToneGlideEngine => _toneGlide;
+    internal ReplyDraftOptionGlideEngine LengthGlideEngine => _lengthGlide;
+    internal ReplyDraftStreamEngine StreamEngine => _streamEngine;
+    internal ReplyDraftStatusEngine StatusEngine => _statusEngine;
+    internal ReplyDraftCopyEngine CopyEngine => _copyEngine;
+    internal double SimulatedReadDelaySeconds { get; set; } = ReplyDraftToken.ReadDelaySeconds;
+    internal double SimulatedRewriteDelaySeconds { get; set; } = ReplyDraftToken.RewriteDelaySeconds;
+
+    internal ReplyDraftSimulation? PlayingSimulation => _message is null ? _simulation : null;
+
+    internal ReplyDraftMessage DisplayedMessage => _message ?? PlayingSimulation?.Message ?? s_defaultMessage;
+
+    internal IReadOnlyList<ReplyDraftSuggestion> DisplayedSuggestions =>
+        _suggestions ?? PlayingSimulation?.Suggestions ?? s_defaultSuggestions;
+
+    internal ReplyDraftModel DisplayedModel =>
+        _model ?? PlayingSimulation?.Model ?? new ReplyDraftModel(_modelName, ArcIcons.Sparkles);
+
+    internal bool CanDraft =>
+        PlayingSimulation is { Message: not null }
+        || _message is not null
+        || Generator is not null
+        || DraftBuilder is not null
+        || true; // Built-in default message & composer is always available
+
+    internal ReplyDraftSuggestion? EffectiveSuggestion
+    {
+        get
+        {
+            var list = DisplayedSuggestions;
+            if (list.Count == 0) return null;
+            if (!string.IsNullOrEmpty(_selectedSuggestionId))
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (string.Equals(list[i].Id, _selectedSuggestionId, StringComparison.Ordinal))
+                    {
+                        return list[i];
+                    }
+                }
+            }
+            return list[0];
+        }
+    }
+
+    internal bool EffectiveSimulated => _isSimulated ?? (PlayingSimulation is not null || Generator is null);
+
+    private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    protected override void OnMount()
+    {
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+
+        _copyEngine.SetLabels(_labels.Copy, _labels.Copied);
+
+        if (_containerWidthOverride is > 0)
+        {
+            ApplyBreakpoints((float)_containerWidthOverride.Value);
+        }
+
+        // Initialize starting state cleanly:
+        // - If AutoStart == false -> start Idle showing empty prompt + "Draft reply" button.
+        // - If Simulation or Generator is explicitly configured -> start 1:1 streaming lifecycle on mount.
+        // - Otherwise (default new ReplyDraft() or legacy DraftBuilder) -> start Ready immediately so
+        //   immediate clicks on arc-reply-draft-insert work on frame 0 (100% backward compatible).
+        if (!_autoStart)
+        {
+            _started = false;
+            _draft = string.Empty;
+            _status = ReplyDraftStatus.Idle;
+            _statusEngine.SetStatus(ReplyDraftStatusKind.Idle, _labels.NoDraft, EffectiveMotionLevel, animate: false);
+            SyncDraftVisuals();
+        }
+        else if (PlayingSimulation is not null || Generator is not null)
+        {
+            StartDraft();
+        }
+        else
+        {
+            _started = true;
+            var msg = DisplayedMessage;
+            string intentId = EffectiveSuggestion?.Id ?? "confirm";
+            _draft = DraftBuilder is not null
+                ? DraftBuilder(intentId, _tone, _length)
+                : ReplyDraftSimulation.ComposeDefaultReply(intentId, _tone, _length, msg);
+            _status = ReplyDraftStatus.Ready;
+            _statusEngine.SetStatus(ReplyDraftStatusKind.Ready, _labels.Ready, EffectiveMotionLevel, animate: false);
+            _editorHost?.CommitDraft(_draft, readOnly: false, ariaLabel: _labels.DraftText);
+            SyncDraftVisuals();
+            ScheduleTour();
+        }
+
+        SyncChipsImperative();
+        SyncOptionGroupsImperative(animate: false);
+        SyncButtonsImperative();
+        UpdateClock();
+        OnReady?.Invoke(this);
+    }
+
     protected override void OnUnmount()
+    {
+        StopClock();
+        CancelRun();
+        StopTourTimer();
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        SnapAllEngines();
+    }
+
+    // ------------------------------------------------------------------ Single UIClock Frame Loop (Zero Idle Timers)
+
+    private bool WantsFrameLoop()
+    {
+        if (!IsMounted) return false;
+        if (_clockStreamActive || _tourScheduled) return true;
+
+        var motion = EffectiveMotionLevel;
+        if (_toneGlide.IsAnimating || _lengthGlide.IsAnimating) return true;
+        if (_statusEngine.IsAnimating(motion)) return true;
+        if (_streamEngine.IsAnimating(motion)) return true;
+        if (_copyEngine.IsAnimating(motion)) return true;
+        return false;
+    }
+
+    private void UpdateClock()
+    {
+        if (_inStepFrame) return;
+        if (WantsFrameLoop())
+        {
+            if (_timer is null && Root?.Clock is { } clock)
+            {
+                _lastClock = clock.Now;
+                _hasClock = true;
+                _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+            }
+        }
+        else
+        {
+            StopClock();
+        }
+    }
+
+    private void StopClock()
     {
         _timer?.Dispose();
         _timer = null;
+        _hasClock = false;
     }
+
+    private void StepFrame()
+    {
+        _timer = null;
+        if (!IsMounted || Root?.Clock is not { } clock)
+        {
+            _hasClock = false;
+            return;
+        }
+
+        _inStepFrame = true;
+        try
+        {
+            double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
+            _lastClock = clock.Now;
+            if (dt <= 0.0001 || dt > 0.25)
+            {
+                dt = s_frameInterval.TotalSeconds;
+            }
+            _hasClock = true;
+
+            var motion = EffectiveMotionLevel;
+
+            if (!_containerWidthOverride.HasValue && _rootRef.Current is { } rootEl)
+            {
+                float w = rootEl.GetBoundingClientRect().Width;
+                if (w > 1f) ApplyBreakpoints(w);
+            }
+
+            if (_clockStreamActive)
+            {
+                StepClockStream(dt);
+            }
+
+            if (_tourScheduled)
+            {
+                StepTour(dt);
+            }
+
+            if (_toneGlide.Step(dt, motion)) InvalidateSurface(_toneGlideSurfaceRef);
+            if (_lengthGlide.Step(dt, motion)) InvalidateSurface(_lengthGlideSurfaceRef);
+            if (_statusEngine.Step(dt, motion)) InvalidateSurface(_statusSurfaceRef);
+
+            if (_streamEngine.Step(dt, motion, out bool rewriteFinished))
+            {
+                InvalidateSurface(_streamSurfaceRef);
+                SyncStreamHeightImperative();
+                if (rewriteFinished)
+                {
+                    SyncDraftVisuals();
+                }
+            }
+
+            if (_copyEngine.Step(dt, motion)) InvalidateSurface(_copySurfaceRef);
+        }
+        finally
+        {
+            _inStepFrame = false;
+        }
+
+        if (WantsFrameLoop())
+        {
+            _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState state)
+    {
+        if (!IsMounted) return;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            SnapAllEngines();
+        }
+        InvalidateSurface(_toneGlideSurfaceRef);
+        InvalidateSurface(_lengthGlideSurfaceRef);
+        InvalidateSurface(_statusSurfaceRef);
+        InvalidateSurface(_streamSurfaceRef);
+        InvalidateSurface(_copySurfaceRef);
+        SyncChipsImperative();
+        SyncOptionGroupsImperative(animate: false);
+        UpdateClock();
+    }
+
+    private void SnapAllEngines()
+    {
+        _toneGlide.Snap();
+        _lengthGlide.Snap();
+        _statusEngine.Snap();
+        _streamEngine.Snap();
+    }
+
+    private static void InvalidateSurface(Ref<Element> surfaceRef)
+        => (surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    // ------------------------------------------------------------------ Imperative State & Style Updates (0 DOM Rebuilds)
+
+    private void SetStatus(ReplyDraftStatus status)
+    {
+        _status = status;
+        var labels = Labels;
+        var (kind, text) = status switch
+        {
+            ReplyDraftStatus.Drafting => (ReplyDraftStatusKind.Working, labels.Drafting),
+            ReplyDraftStatus.Rewriting => (ReplyDraftStatusKind.Working, labels.Rewriting),
+            ReplyDraftStatus.Inserting => (ReplyDraftStatusKind.Working, labels.Inserting),
+            ReplyDraftStatus.Inserted => (ReplyDraftStatusKind.Done, labels.Inserted),
+            ReplyDraftStatus.Failed => (ReplyDraftStatusKind.Failed, labels.Failed),
+            ReplyDraftStatus.Ready when _readyFailure is { } fail => (ReplyDraftStatusKind.Failed, fail),
+            ReplyDraftStatus.Ready => (ReplyDraftStatusKind.Ready, labels.Ready),
+            _ => (ReplyDraftStatusKind.Idle, labels.NoDraft),
+        };
+
+        if (_statusEngine.SetStatus(kind, text, EffectiveMotionLevel, animate: IsMounted))
+        {
+            InvalidateSurface(_statusSurfaceRef);
+        }
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("aria-busy", IsRunning ? "true" : "false");
+            rootEl.SetAttributeOverride("data-status", status.ToString().ToLowerInvariant());
+        }
+
+        SyncDraftVisuals();
+        SyncButtonsImperative();
+        UpdateClock();
+    }
+
+    private void SyncDraftVisuals()
+    {
+        bool showStream = _streamEngine.Mode != ReplyDraftStreamVisualMode.Hidden;
+        bool showEmpty = _status == ReplyDraftStatus.Idle && !showStream;
+        bool showAlert = _status == ReplyDraftStatus.Failed && !showStream;
+        bool showEditor = !showEmpty && !showAlert
+            && (_status is ReplyDraftStatus.Ready or ReplyDraftStatus.Rewriting or ReplyDraftStatus.Inserting or ReplyDraftStatus.Inserted)
+            && !_streamEngine.IsRewriteCrossfading;
+
+        SetDisplay(_streamWrapRef, showStream);
+        SetDisplay(_editorWrapRef, showEditor);
+        SetDisplay(_emptyWrapRef, showEmpty);
+        SetDisplay(_alertWrapRef, showAlert);
+
+        if (_editorWrapRef.Current is { } editorWrap)
+        {
+            bool dimmed = _status == ReplyDraftStatus.Rewriting;
+            editorWrap.SetStyleOverride("opacity", dimmed ? "0.5" : "1");
+            editorWrap.SetStyleOverride("pointer-events", dimmed ? "none" : "auto");
+        }
+
+        if (showAlert && _alertMsgRef.Current is { } alertEl && _failure is not null)
+        {
+            alertEl.SetAttributeOverride("data-failure", _failure);
+        }
+
+        if (showStream)
+        {
+            SyncStreamHeightImperative();
+            InvalidateSurface(_streamSurfaceRef);
+        }
+    }
+
+    private void SyncStreamHeightImperative()
+    {
+        if (_streamWrapRef.Current is { } wrap)
+        {
+            int h = Math.Max((int)ReplyDraftToken.DraftMinHeight, (int)Math.Ceiling(_streamEngine.CurrentHeight));
+            wrap.SetStyleOverride("min-height", h.ToString(CultureInfo.InvariantCulture) + "px");
+        }
+    }
+
+    private void SyncChipsImperative()
+    {
+        var list = DisplayedSuggestions;
+        var current = EffectiveSuggestion;
+        var tokens = ArcThemeManager.PeekTokens();
+        string accentBg = ArcSpecialAiParts.CssColor(tokens.AccentSubtle);
+        string accentBorder = ArcSpecialAiParts.CssColor(tokens.Accent);
+        string accentFg = ArcSpecialAiParts.CssColor(tokens.Accent);
+        string surfaceBg = ArcSpecialAiParts.CssColor(tokens.Surface);
+        string borderCol = ArcSpecialAiParts.CssColor(tokens.Border);
+        string secondaryFg = ArcSpecialAiParts.CssColor(tokens.TextSecondary);
+
+        int count = Math.Min(_chipRefs.Count, list.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (_chipRefs[i].Current is not { } btn) continue;
+            bool active = current is not null && string.Equals(list[i].Id, current.Id, StringComparison.Ordinal);
+            btn.SetAttributeOverride("aria-pressed", active ? "true" : "false");
+            btn.SetStyleOverride("background-color", active ? accentBg : surfaceBg);
+            btn.SetStyleOverride("border-color", active ? accentBorder : borderCol);
+            btn.SetStyleOverride("color", active ? accentFg : secondaryFg);
+        }
+    }
+
+    private void SyncOptionGroupsImperative(bool animate)
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        string activeFg = ArcSpecialAiParts.CssColor(tokens.Foreground);
+        string mutedFg = ArcSpecialAiParts.CssColor(tokens.TextMuted);
+
+        int toneIdx = (int)_tone;
+        for (int i = 0; i < _toneBtnRefs.Length; i++)
+        {
+            if (_toneBtnRefs[i].Current is not { } btn) continue;
+            bool selected = i == toneIdx;
+            btn.SetAttributeOverride("aria-checked", selected ? "true" : "false");
+            btn.SetAttributeOverride("tabindex", selected ? "0" : "-1");
+            btn.SetStyleOverride("color", selected ? activeFg : mutedFg);
+        }
+
+        int lenIdx = (int)_length;
+        for (int i = 0; i < _lengthBtnRefs.Length; i++)
+        {
+            if (_lengthBtnRefs[i].Current is not { } btn) continue;
+            bool selected = i == lenIdx;
+            btn.SetAttributeOverride("aria-checked", selected ? "true" : "false");
+            btn.SetAttributeOverride("tabindex", selected ? "0" : "-1");
+            btn.SetStyleOverride("color", selected ? activeFg : mutedFg);
+        }
+
+        PlaceGlidingPills(animate);
+    }
+
+    private void PlaceGlidingPills(bool animate)
+    {
+        var motion = EffectiveMotionLevel;
+
+        if (TryMeasureOption(_toneStripRef, _toneBtnRefs[(int)_tone], out double tx, out double tw))
+        {
+            if (_toneGlide.MoveTo(tx, tw, motion, animate))
+            {
+                InvalidateSurface(_toneGlideSurfaceRef);
+            }
+        }
+
+        if (TryMeasureOption(_lengthStripRef, _lengthBtnRefs[(int)_length], out double lx, out double lw))
+        {
+            if (_lengthGlide.MoveTo(lx, lw, motion, animate))
+            {
+                InvalidateSurface(_lengthGlideSurfaceRef);
+            }
+        }
+
+        UpdateClock();
+    }
+
+    private static bool TryMeasureOption(Ref<Element> stripRef, Ref<Element> optionRef, out double x, out double width)
+    {
+        x = 0.0;
+        width = 0.0;
+        if (stripRef.Current is not { } strip || optionRef.Current is not { } option)
+        {
+            return false;
+        }
+        var stripRect = strip.GetBoundingClientRect();
+        var optRect = option.GetBoundingClientRect();
+        if (optRect.Width <= 0.5f)
+        {
+            return false;
+        }
+        x = optRect.X - stripRect.X;
+        width = optRect.Width;
+        return true;
+    }
+
+    private void SyncButtonsImperative()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        bool canRegen = _started && _status != ReplyDraftStatus.Inserting;
+        bool canInsert = _status is ReplyDraftStatus.Ready or ReplyDraftStatus.Inserting
+            && !string.IsNullOrWhiteSpace(_draft);
+        bool isInserted = _status == ReplyDraftStatus.Inserted;
+        bool isInserting = _status == ReplyDraftStatus.Inserting;
+        bool canCopy = !string.IsNullOrWhiteSpace(_draft);
+
+        if (_regenBtnRef.Current is { } regenBtn)
+        {
+            regenBtn.SetAttributeOverride("aria-disabled", canRegen ? "false" : "true");
+            regenBtn.SetStyleOverride("opacity", canRegen ? "1" : "0.45");
+            regenBtn.SetStyleOverride("pointer-events", canRegen ? "auto" : "none");
+        }
+
+        if (_copyBtnRef.Current is { } copyBtn)
+        {
+            copyBtn.SetAttributeOverride("aria-disabled", canCopy ? "false" : "true");
+            copyBtn.SetStyleOverride("opacity", canCopy ? "1" : "0.45");
+            copyBtn.SetStyleOverride("pointer-events", canCopy ? "auto" : "none");
+        }
+
+        if (_insertBtnRef.Current is { } insertBtn)
+        {
+            insertBtn.SetAttributeOverride("aria-disabled", canInsert ? "false" : "true");
+            insertBtn.SetStyleOverride("opacity", (canInsert || isInserted) ? "1" : "0.5");
+            insertBtn.SetStyleOverride("pointer-events", canInsert ? "auto" : "none");
+            if (isInserted)
+            {
+                insertBtn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.SuccessSubtle));
+                insertBtn.SetStyleOverride("color", ArcSpecialAiParts.CssColor(tokens.Success));
+            }
+            else
+            {
+                insertBtn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.Accent));
+                insertBtn.SetStyleOverride("color", ArcSpecialAiParts.CssColor(tokens.AccentForeground));
+            }
+        }
+
+        SetDisplay(_insertLabelReadyRef, !isInserted && !isInserting);
+        SetDisplay(_insertLabelInsertedRef, isInserted);
+        SetDisplay(_insertLabelBusyRef, isInserting);
+
+        for (int i = 0; i < _chipRefs.Count; i++)
+        {
+            if (_chipRefs[i].Current is { } chip)
+            {
+                bool chipEnabled = !isInserting;
+                chip.SetAttributeOverride("aria-disabled", chipEnabled ? "false" : "true");
+                chip.SetStyleOverride("opacity", chipEnabled ? "1" : "0.5");
+                chip.SetStyleOverride("pointer-events", chipEnabled ? "auto" : "none");
+            }
+        }
+    }
+
+    private void ApplyBreakpoints(float width)
+    {
+        bool compact = width < ReplyDraftToken.CompactWidth;
+        bool narrow = width < ReplyDraftToken.NarrowWidth;
+        if (compact == _compact && narrow == _narrow) return;
+
+        _compact = compact;
+        _narrow = narrow;
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetStyleOverride("padding", compact ? "16px" : "20px");
+            rootEl.SetAttributeOverride("data-compact", compact ? "true" : "false");
+            rootEl.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
+        }
+
+        if (_bodyRef.Current is { } bodyEl)
+        {
+            bodyEl.SetStyleOverride("margin-left", compact ? "0px" : "44px");
+        }
+
+        if (_controlsRef.Current is { } controlsEl)
+        {
+            controlsEl.SetStyleOverride("flex-direction", narrow ? "column" : "row");
+            controlsEl.SetStyleOverride("align-items", narrow ? "flex-start" : "center");
+            controlsEl.SetStyleOverride("gap", narrow ? "10px" : "16px");
+        }
+
+        SetDisplay(_controlsDividerRef, !narrow);
+    }
+
+    private static void SetDisplay(Ref<Element> r, bool visible)
+    {
+        if (r.Current is { } el)
+        {
+            el.SetStyleOverride("display", visible ? null : "none");
+        }
+    }
+
+    // ------------------------------------------------------------------ User Interactions
+
+    private void SelectSuggestionInternal(ReplyDraftSuggestion suggestion, bool fromReader)
+    {
+        if (fromReader) StopTour();
+        _selectedSuggestionId = suggestion.Id;
+        SyncChipsImperative();
+        if (fromReader)
+        {
+            OnSuggestionSelected?.Invoke(suggestion);
+        }
+        Begin(ReplyDraftMode.Draft, hold: true);
+    }
+
+    private void SetToneInternal(ReplyDraftTone tone, bool fromReader)
+    {
+        if (fromReader) StopTour();
+        if (_tone == tone) return;
+        _tone = tone;
+        SyncOptionGroupsImperative(animate: true);
+        if (fromReader)
+        {
+            OnToneChanged?.Invoke(tone);
+        }
+        OnStyleChanged();
+    }
+
+    private void SetLengthInternal(ReplyDraftLength length, bool fromReader)
+    {
+        if (fromReader) StopTour();
+        if (_length == length) return;
+        _length = length;
+        SyncOptionGroupsImperative(animate: true);
+        if (fromReader)
+        {
+            OnLengthChanged?.Invoke(length);
+        }
+        OnStyleChanged();
+    }
+
+    private bool HandleOptionKey(string key, int index, int count, Action<int> pick)
+    {
+        int target = key switch
+        {
+            "ArrowLeft" or "ArrowUp" => (index - 1 + count) % count,
+            "ArrowRight" or "ArrowDown" => (index + 1) % count,
+            "Home" => 0,
+            "End" => count - 1,
+            _ => -1,
+        };
+        if (target < 0) return false;
+        pick(target);
+        return true;
+    }
+
+    private void HandleUserEdit(string newValue)
+    {
+        StopTour();
+        _draft = newValue ?? string.Empty;
+        if (_status == ReplyDraftStatus.Inserted)
+        {
+            SetStatus(ReplyDraftStatus.Ready);
+        }
+        else
+        {
+            SyncButtonsImperative();
+        }
+    }
+
+    // ------------------------------------------------------------------ Build (Single Pass, Zero Per-Frame Rebuilds)
 
     protected override Node Build()
     {
-        var message = Message ?? s_defaultMessage;
-        var suggestions = Suggestions ?? s_defaultSuggestions;
-        string selectedId = _selectedId.Value ?? (suggestions.Count > 0 ? suggestions[0].Id : "confirm");
-        var tone = _tone.Value;
-        var length = _length.Value;
-        var status = _status.Value;
-        bool copied = _copied.Value;
-        string draftText = _draft.Value ?? ComposeText(selectedId, tone, length, message);
+        _buildCount++;
 
-        var header = new Div
+        var message = DisplayedMessage;
+        var suggestions = DisplayedSuggestions;
+        var model = DisplayedModel;
+        var labels = Labels;
+        var effectiveSuggestion = EffectiveSuggestion;
+
+        // 1. Email header: mail mark, subject, arrival timestamp
+        string? timeText = !string.IsNullOrWhiteSpace(message.ReceivedLabel)
+            ? message.ReceivedLabel
+            : message.ReceivedAt is { } at
+                ? labels.ReceivedAt(at)
+                : null;
+
+        var subjectRowChildren = new NodeList
         {
-            Class = "flex items-start justify-between gap-3 border-b border-border-subtle pb-3",
+            ArcSpecialAiParts.Glyph(_sourceMark ?? ArcIcons.Mail, "size-4 shrink-0 text-muted"),
+            new UIText(message.Subject) { Class = "min-w-0 flex-1 text-[16px] leading-[22px] font-medium text-foreground" },
+        };
+        if (!string.IsNullOrWhiteSpace(timeText))
+        {
+            subjectRowChildren.Add(new UIText(timeText) { Class = "shrink-0 text-[12px] text-muted" });
+        }
+
+        var subjectRow = new Div
+        {
+            Class = "flex items-center gap-2",
+            Children = subjectRowChildren,
+        };
+
+        // 2. Sender row: 32px avatar initials, sender name + <address>, recipient line
+        var senderLineChildren = new NodeList
+        {
+            new UIText(message.FromName) { Class = "shrink-0 text-[14px] font-medium text-foreground" },
+        };
+        if (!string.IsNullOrWhiteSpace(message.FromEmail))
+        {
+            senderLineChildren.Add(new UIText("<" + message.FromEmail + ">") { Class = "min-w-0 truncate text-[12px] text-muted" });
+        }
+
+        string recipientText = string.IsNullOrWhiteSpace(message.To) ? labels.ToMe : message.To;
+
+        var senderRow = new Div
+        {
+            Class = "flex items-center gap-3",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center gap-2.5 min-w-0",
+                    Class = "flex size-8 shrink-0 items-center justify-center rounded-pill bg-accent-subtle text-[12px] font-semibold text-accent",
+                    Children = [new UIText(Initials(message.FromName))],
+                },
+                new Div
+                {
+                    Class = "flex min-w-0 flex-1 flex-col",
                     Children =
                     [
-                        new Div
-                        {
-                            Class = "flex size-8 shrink-0 items-center justify-center rounded-pill bg-accent-subtle text-xs font-semibold text-accent",
-                            Children = [new UIText(Initials(message.FromName))],
-                        },
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new UIText(message.Subject) { Class = "truncate text-sm font-semibold text-foreground" },
-                                new UIText(string.IsNullOrEmpty(message.FromEmail) ? message.FromName : message.FromName + " · " + message.FromEmail)
-                                {
-                                    Class = "truncate text-xs text-muted",
-                                },
-                            ],
-                        },
+                        new Div { Class = "flex items-center gap-1.5 min-w-0", Children = senderLineChildren },
+                        new UIText(recipientText) { Class = "truncate text-[12px] text-muted" },
                     ],
                 },
-                new UIText(message.ReceivedLabel ?? "Just now") { Class = "text-[11px] text-muted shrink-0" },
             ],
         };
 
-        var quoteBox = new Div
+        // 3. Multi-paragraph email body (indented 44px under avatar; drops below 480px)
+        var bodyChildren = new NodeList();
+        var paragraphs = message.Paragraphs;
+        for (int i = 0; i < paragraphs.Count; i++)
         {
-            Class = "rounded-control bg-surface-muted/50 px-3 py-2.5 text-xs leading-relaxed text-secondary",
-            Children = [new UIText(message.Body)],
+            bodyChildren.Add(new UIText(paragraphs[i]) { Class = "text-[14px] leading-[22px] text-secondary" });
+        }
+
+        var bodyStack = new Div
+        {
+            Ref = _bodyRef,
+            Class = "flex flex-col gap-[10px] ml-[44px]",
+            Children = bodyChildren,
         };
 
-        var chipsRow = new Div { Class = "flex flex-wrap items-center gap-1.5" };
-        chipsRow.Attributes["data-slot"] = "arc-reply-draft-suggestions";
+        var emailSection = new Div
+        {
+            Class = "flex flex-col gap-3",
+            Children = [subjectRow, senderRow, bodyStack],
+        };
+
+        // 4. Reply section header: model mark + "Reply with ..." + retained status DrawingSurface
+        var statusSurface = new DrawingSurface(ctx =>
+        {
+            _statusEngine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                ctx.TextEngine,
+                EffectiveMotionLevel);
+        })
+        {
+            Ref = _statusSurfaceRef,
+            Role = Role.Image,
+            Class = "h-[20px] w-[140px] shrink-0",
+        };
+        statusSurface.Attributes["data-slot"] = "arc-reply-draft-status";
+        statusSurface.Attributes["aria-hidden"] = "true";
+
+        var replyHeader = new Div
+        {
+            Class = "flex items-center gap-2",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(model.Mark ?? ArcIcons.Sparkles, "size-4 shrink-0 text-accent"),
+                new UIText(labels.ReplyWith(model.Name)) { Class = "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" },
+                statusSurface,
+            ],
+        };
+
+        // 5. Quick reply suggestion chips
+        _chipRefs.Clear();
+        var chipNodes = new NodeList();
         for (int i = 0; i < suggestions.Count; i++)
         {
             var s = suggestions[i];
-            bool active = string.Equals(s.Id, selectedId, StringComparison.Ordinal);
+            var chipRef = new Ref<Element>();
+            _chipRefs.Add(chipRef);
+            bool active = effectiveSuggestion is not null && string.Equals(s.Id, effectiveSuggestion.Id, StringComparison.Ordinal);
+
             var chip = new UIButton
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    active
-                        ? "border-accent bg-accent-subtle text-accent"
-                        : "border-border-subtle bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    _selectedId.Value = s.Id;
-                    StreamDraft(s.Id, _tone.Peek(), _length.Peek(), message);
-                },
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.Reply, "size-3 shrink-0"),
-                    new UIText(s.Label),
-                ],
+                Key = "chip-" + s.Id,
+                Ref = chipRef,
+                Class = "inline-flex h-[32px] items-center gap-1.5 rounded-pill border px-3 text-[13px] font-medium cursor-pointer transition-colors",
+                OnClick = _ => SelectSuggestionInternal(s, fromReader: true),
+                Children = [new UIText(s.Label)],
             };
             chip.Attributes["type"] = "button";
+            chip.Attributes["data-slot"] = "arc-reply-draft-suggestion";
             chip.Attributes["aria-pressed"] = active ? "true" : "false";
-            chipsRow.Children.Add(chip);
+            chipNodes.Add(chip);
         }
 
-        var controlsRow = new Div
+        var chipsRow = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
+            Class = suggestions.Count > 0 ? "flex flex-wrap items-center gap-2" : "hidden",
+            Children = chipNodes,
+        };
+        chipsRow.Attributes["data-slot"] = "arc-reply-draft-suggestions";
+        chipsRow.Attributes["aria-label"] = labels.QuickReplies;
+
+        // 6. Draft box: retained stream/reading/crossfade surface + isolated editable TextArea + Empty + Alert
+        var streamSurface = new DrawingSurface(ctx =>
+        {
+            _streamEngine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                ctx.TextEngine,
+                EffectiveMotionLevel);
+        })
+        {
+            Ref = _streamSurfaceRef,
+            Role = Role.Image,
+            Class = "w-full min-h-[22px]",
+        };
+        streamSurface.Attributes["data-slot"] = "arc-reply-draft-stream";
+
+        var streamWrap = new Div
+        {
+            Ref = _streamWrapRef,
+            Class = "w-full min-h-[22px]",
+            Children = [streamSurface],
+        };
+
+        var editorWrap = new Div
+        {
+            Ref = _editorWrapRef,
+            Class = "w-full",
             Children =
             [
-                BuildToneGroup(tone, message),
-                BuildLengthGroup(length, message),
+                new ReplyDraftEditorHost
+                {
+                    Key = "reply-draft-editor-host",
+                    InitialValue = _draft,
+                    InitialAriaLabel = labels.DraftText,
+                    OnUserInput = HandleUserEdit,
+                    OnHostMounted = h => _editorHost = h,
+                },
             ],
         };
 
-        var editor = new TextArea
+        var startBtn = new UIButton
         {
-            Value = draftText,
-            Placeholder = "Write or refine your reply...",
-            Class = "min-h-[96px] w-full rounded-control border border-border bg-surface p-3 text-xs leading-relaxed text-foreground placeholder:text-muted outline-none focus:border-accent",
-            OnInput = e =>
+            Class = "inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-pill border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+            OnClick = _ =>
             {
-                _draft.Value = e.Value;
-                if (_status.Peek() == ReplyDraftStatus.Inserted) _status.Value = ReplyDraftStatus.Ready;
+                StopTour();
+                StartDraft();
             },
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent"),
+                new UIText(labels.DraftReply),
+            ],
         };
-        editor.Attributes["data-slot"] = "arc-reply-draft-editor";
+        startBtn.Attributes["type"] = "button";
+        startBtn.Attributes["data-slot"] = "arc-reply-draft-start";
 
+        var emptyWrap = new Div
+        {
+            Ref = _emptyWrapRef,
+            Class = "flex items-center justify-between gap-3",
+            Children =
+            [
+                new UIText(labels.EmptyPrompt(model.Name)) { Class = "text-[14px] leading-[22px] text-muted" },
+                startBtn,
+            ],
+        };
+        emptyWrap.Attributes["data-slot"] = "arc-reply-draft-empty";
+
+        var retryBtn = new UIButton
+        {
+            Class = "inline-flex h-[32px] items-center gap-1.5 rounded-pill border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+            OnClick = _ =>
+            {
+                StopTour();
+                Begin(ReplyDraftMode.Draft, hold: true);
+            },
+            Children = [new UIText(labels.TryAgain)],
+        };
+        retryBtn.Attributes["type"] = "button";
+        retryBtn.Attributes["data-slot"] = "arc-reply-draft-retry";
+
+        var alertWrap = new Div
+        {
+            Ref = _alertWrapRef,
+            Class = "flex items-start gap-2",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "mt-1 size-3.5 shrink-0 text-danger"),
+                new Div
+                {
+                    Ref = _alertMsgRef,
+                    Class = "flex flex-col items-start gap-2",
+                    Children =
+                    [
+                        new UIText(labels.FailedMessage) { Class = "text-[14px] leading-[22px] text-foreground" },
+                        retryBtn,
+                    ],
+                },
+            ],
+        };
+        alertWrap.Attributes["data-slot"] = "arc-reply-draft-alert";
+
+        var draftBox = new Div
+        {
+            Ref = _draftBoxRef,
+            Class = "rounded-[14px] border border-border-subtle bg-surface-muted/60 px-[14px] py-[12px]",
+            Children = [streamWrap, editorWrap, emptyWrap, alertWrap],
+        };
+        draftBox.Attributes["data-slot"] = "arc-reply-draft-draft-box";
+
+        // 7. Tone & Length gliding option groups
+        var toneGroup = BuildOptionGroup(
+            slot: "arc-reply-draft-tone",
+            optionSlot: "arc-reply-draft-tone-option",
+            groupLabel: labels.Tone,
+            stripRef: _toneStripRef,
+            glideSurfaceRef: _toneGlideSurfaceRef,
+            glideEngine: _toneGlide,
+            btnRefs: _toneBtnRefs,
+            optionLabels: [labels.Friendly, labels.Concise, labels.Formal],
+            selectedIndex: (int)_tone,
+            onPick: idx => SetToneInternal(s_tones[idx], fromReader: true));
+
+        var lengthGroup = BuildOptionGroup(
+            slot: "arc-reply-draft-length",
+            optionSlot: "arc-reply-draft-length-option",
+            groupLabel: labels.Length,
+            stripRef: _lengthStripRef,
+            glideSurfaceRef: _lengthGlideSurfaceRef,
+            glideEngine: _lengthGlide,
+            btnRefs: _lengthBtnRefs,
+            optionLabels: [labels.Short, labels.Medium, labels.Long],
+            selectedIndex: (int)_length,
+            onPick: idx => SetLengthInternal(s_lengths[idx], fromReader: true));
+
+        var controlsDivider = new Div
+        {
+            Ref = _controlsDividerRef,
+            Class = "h-[20px] w-[1px] bg-border-subtle shrink-0",
+        };
+        controlsDivider.Attributes["aria-hidden"] = "true";
+
+        var controlsRow = new Div
+        {
+            Ref = _controlsRef,
+            Class = "flex flex-wrap items-center gap-4",
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex items-center gap-2",
+                    Children =
+                    [
+                        new UIText(labels.Tone) { Class = "text-[12px] text-muted" },
+                        toneGroup,
+                    ],
+                },
+                controlsDivider,
+                new Div
+                {
+                    Class = "flex items-center gap-2",
+                    Children =
+                    [
+                        new UIText(labels.Length) { Class = "text-[12px] text-muted" },
+                        lengthGroup,
+                    ],
+                },
+            ],
+        };
+        controlsRow.Attributes["data-slot"] = "arc-reply-draft-controls";
+
+        // 8. Footer: shortcut hint + Regenerate + Copy (retained morph) + Insert
         var regenBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
-            OnClick = _ => StreamDraft(selectedId, _tone.Peek(), _length.Peek(), message),
+            Ref = _regenBtnRef,
+            Class = "inline-flex h-[32px] items-center gap-1.5 rounded-pill border border-border-subtle bg-transparent px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ =>
+            {
+                StopTour();
+                Regenerate();
+            },
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-3.5 shrink-0"),
-                new UIText("Regenerate"),
+                new UIText(labels.Regenerate),
             ],
         };
         regenBtn.Attributes["type"] = "button";
         regenBtn.Attributes["data-slot"] = "arc-reply-draft-regenerate";
 
+        var copySurface = new DrawingSurface(ctx =>
+        {
+            _copyEngine.Paint(
+                ctx.DrawingContext,
+                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
+                ArcThemeManager.PeekTokens(),
+                ctx.TextEngine);
+        })
+        {
+            Ref = _copySurfaceRef,
+            Role = Role.Image,
+            Class = "h-[20px] w-[62px] pointer-events-none",
+        };
+        copySurface.Attributes["aria-hidden"] = "true";
+
         var copyBtn = new UIButton
         {
-            Class = "inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+            Ref = _copyBtnRef,
+            Class = "inline-flex h-[32px] items-center rounded-pill border border-border-subtle bg-surface px-3 cursor-pointer hover:bg-surface-muted",
             OnClick = _ =>
             {
-                string current = _draft.Peek() ?? draftText;
-                _copied.Value = true;
-                OnCopy?.Invoke(current);
-                _timer?.Dispose();
-                _timer = Root?.Clock?.Schedule(TimeSpan.FromMilliseconds(1600), () => _copied.Value = false);
+                StopTour();
+                CopyDraft();
             },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(copied ? ArcIcons.Check : ArcIcons.Copy, "size-3.5 shrink-0"),
-                new UIText(copied ? "Copied" : "Copy"),
-            ],
+            Children = [copySurface],
         };
         copyBtn.Attributes["type"] = "button";
         copyBtn.Attributes["data-slot"] = "arc-reply-draft-copy";
+        copyBtn.Attributes["aria-label"] = labels.Copy;
+
+        var insertReadyWrap = new Div
+        {
+            Ref = _insertLabelReadyRef,
+            Class = "inline-flex items-center gap-1.5",
+            Children =
+            [
+                new UIText(labels.Insert),
+                ArcSpecialAiParts.Glyph(ArcIcons.CornerDownLeft, "size-3.5 shrink-0"),
+            ],
+        };
+
+        var insertInsertedWrap = new Div
+        {
+            Ref = _insertLabelInsertedRef,
+            Class = "inline-flex items-center gap-1.5",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3.5 shrink-0"),
+                new UIText(labels.Inserted),
+            ],
+        };
+
+        var insertBusyWrap = new Div
+        {
+            Ref = _insertLabelBusyRef,
+            Class = "inline-flex items-center gap-1.5",
+            Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0"),
+                new UIText(labels.Inserting),
+            ],
+        };
 
         var insertBtn = new UIButton
         {
-            Class = ArcSpecialAiParts.Cn(
-                "inline-flex items-center gap-1.5 rounded-control px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                status == ReplyDraftStatus.Inserted
-                    ? "bg-success-subtle text-success"
-                    : "bg-accent text-accent-foreground hover:bg-accent-strong"),
+            Ref = _insertBtnRef,
+            Class = "inline-flex h-[32px] items-center gap-1.5 rounded-pill bg-accent px-3 text-[13px] font-medium text-accent-foreground cursor-pointer",
             OnClick = _ =>
             {
-                _status.Value = ReplyDraftStatus.Inserted;
-                OnInsert?.Invoke(_draft.Peek() ?? draftText);
+                StopTour();
+                TriggerInsert();
             },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(status == ReplyDraftStatus.Inserted ? ArcIcons.Check : ArcIcons.Send, "size-3.5 shrink-0"),
-                new UIText(status == ReplyDraftStatus.Inserted ? "Inserted" : "Insert reply"),
-            ],
+            Children = [insertReadyWrap, insertInsertedWrap, insertBusyWrap],
         };
         insertBtn.Attributes["type"] = "button";
         insertBtn.Attributes["data-slot"] = "arc-reply-draft-insert";
+        insertBtn.Attributes["aria-label"] = labels.Insert;
 
-        string statusLabel = status switch
+        var actionButtons = new NodeList { regenBtn };
+        if (_showCopyButton)
         {
-            ReplyDraftStatus.Streaming => "Drafting with " + ModelName + "...",
-            ReplyDraftStatus.Inserted => "Inserted into composer",
-            _ => "Drafted by " + ModelName,
-        };
+            actionButtons.Add(copyBtn);
+        }
+        actionButtons.Add(insertBtn);
 
         var footer = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2 pt-1",
+            Class = "flex flex-wrap items-center justify-between gap-2 pt-0.5",
             Children =
             [
-                new Div
-                {
-                    Class = "flex items-center gap-1.5 text-[11px] text-muted",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, ArcSpecialAiParts.Cn("size-3.5 shrink-0 text-accent", status == ReplyDraftStatus.Streaming ? "arc-ai-pulse" : null)),
-                        new UIText(statusLabel),
-                    ],
-                },
-                new Div { Class = "flex items-center gap-1.5", Children = [regenBtn, copyBtn, insertBtn] },
+                new UIText(labels.EffectiveInsertShortcut) { Class = "text-[12px] text-muted" },
+                new Div { Class = "flex items-center gap-2", Children = actionButtons },
             ],
         };
 
+        // 9. Reply section container under subtle hairline
+        var replySection = new Div
+        {
+            Class = "mt-[18px] flex flex-col gap-3 border-t border-border-subtle pt-[16px]",
+            Children = [replyHeader, chipsRow, draftBox, controlsRow, footer],
+        };
+        replySection.Attributes["aria-label"] = labels.ReplySection;
+
+        // 10. Polite screen-reader live region
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+        };
+        announcer.Attributes["data-slot"] = "arc-reply-draft-announcer";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+
+        var card = new Div
+        {
+            Ref = _rootRef,
+            OnPointerDown = _ => StopTour(),
+            OnKeyDown = e =>
+            {
+                StopTour();
+                if (e.Key == "Enter" && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    TriggerInsert();
+                }
+            },
+            Children = [emailSection, replySection, announcer],
+        };
+        card.Attributes["aria-label"] = labels.Article(message.FromName);
+        card.Attributes["aria-busy"] = IsRunning ? "true" : "false";
+        card.Attributes["data-status"] = _status.ToString().ToLowerInvariant();
+
         return ArcSpecialAiParts.Style(
-            new Div { Children = [header, quoteBox, chipsRow, controlsRow, editor, footer] },
+            card,
             "arc-reply-draft",
-            "flex w-full max-w-[520px] flex-col gap-3 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "flex w-full max-w-[600px] flex-col rounded-[20px] border border-border bg-surface p-[20px] shadow-resting",
             Class,
             Rest);
     }
 
-    private Div BuildToneGroup(ReplyDraftTone current, ReplyDraftMessage message)
+    private Div BuildOptionGroup(
+        string slot,
+        string optionSlot,
+        string groupLabel,
+        Ref<Element> stripRef,
+        Ref<Element> glideSurfaceRef,
+        ReplyDraftOptionGlideEngine glideEngine,
+        Ref<Element>[] btnRefs,
+        string[] optionLabels,
+        int selectedIndex,
+        Action<int> onPick)
     {
-        var group = new Div { Class = "inline-flex items-center rounded-control border border-border-subtle bg-surface-muted/50 p-0.5" };
-        group.Attributes["data-slot"] = "arc-reply-draft-tone";
-        for (int i = 0; i < s_tones.Length; i++)
+        var glideSurface = new DrawingSurface(ctx =>
         {
-            var t = s_tones[i];
-            bool active = t == current;
-            var btn = new UIButton
+            if (!glideEngine.HasTarget)
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "rounded-control px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                    active ? "bg-surface text-foreground shadow-resting" : "text-muted hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    _tone.Value = t;
-                    OnToneChanged?.Invoke(t);
-                    StreamDraft(_selectedId.Peek() ?? "confirm", t, _length.Peek(), message);
-                },
-                Children = [new UIText(t.ToString())],
-            };
-            btn.Attributes["type"] = "button";
-            group.Children.Add(btn);
-        }
-        return group;
-    }
-
-    private Div BuildLengthGroup(ReplyDraftLength current, ReplyDraftMessage message)
-    {
-        var group = new Div { Class = "inline-flex items-center rounded-control border border-border-subtle bg-surface-muted/50 p-0.5" };
-        group.Attributes["data-slot"] = "arc-reply-draft-length";
-        for (int i = 0; i < s_lengths.Length; i++)
-        {
-            var len = s_lengths[i];
-            bool active = len == current;
-            var btn = new UIButton
-            {
-                Class = ArcSpecialAiParts.Cn(
-                    "rounded-control px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                    active ? "bg-surface text-foreground shadow-resting" : "text-muted hover:text-foreground"),
-                OnClick = _ =>
-                {
-                    _length.Value = len;
-                    OnLengthChanged?.Invoke(len);
-                    StreamDraft(_selectedId.Peek() ?? "confirm", _tone.Peek(), len, message);
-                },
-                Children = [new UIText(len.ToString())],
-            };
-            btn.Attributes["type"] = "button";
-            group.Children.Add(btn);
-        }
-        return group;
-    }
-
-    private void StreamDraft(string intentId, ReplyDraftTone tone, ReplyDraftLength length, ReplyDraftMessage message)
-    {
-        string target = ComposeText(intentId, tone, length, message);
-        _timer?.Dispose();
-        _timer = null;
-
-        var clock = Root?.Clock;
-        if (clock is null || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
-        {
-            _draft.Value = target;
-            _status.Value = ReplyDraftStatus.Ready;
-            return;
-        }
-
-        string[] words = target.Split(' ');
-        int index = 0;
-        _status.Value = ReplyDraftStatus.Streaming;
-        _draft.Value = "";
-
-        void Tick()
-        {
-            index = Math.Min(words.Length, index + 3);
-            _draft.Value = string.Join(' ', words, 0, index);
-            if (index >= words.Length)
-            {
-                _status.Value = ReplyDraftStatus.Ready;
-                _timer = null;
-                return;
+                PlaceGlidingPills(animate: false);
             }
-            _timer = clock.Schedule(TimeSpan.FromMilliseconds(32), Tick);
+            glideEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        })
+        {
+            Ref = glideSurfaceRef,
+            Role = Role.Image,
+            Class = "pointer-events-none absolute inset-0 w-full h-full",
+        };
+        glideSurface.Attributes["aria-hidden"] = "true";
+
+        var items = new NodeList { glideSurface };
+        for (int i = 0; i < optionLabels.Length; i++)
+        {
+            int capturedIndex = i;
+            bool active = i == selectedIndex;
+            var btn = new UIButton
+            {
+                Key = optionSlot + "-" + i.ToString(CultureInfo.InvariantCulture),
+                Ref = btnRefs[i],
+                Class = "relative z-10 inline-flex h-[28px] items-center justify-center rounded-pill bg-transparent border-0 px-[10px] text-[12px] font-medium cursor-pointer",
+                OnClick = _ => onPick(capturedIndex),
+                OnKeyDown = e =>
+                {
+                    if (HandleOptionKey(e.Key, capturedIndex, optionLabels.Length, onPick))
+                    {
+                        e.PreventDefault();
+                        e.StopPropagation();
+                    }
+                },
+                Children = [new UIText(optionLabels[i])],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["role"] = "radio";
+            btn.Attributes["data-slot"] = optionSlot;
+            btn.Attributes["aria-checked"] = active ? "true" : "false";
+            btn.Attributes["tabindex"] = active ? "0" : "-1";
+            items.Add(btn);
         }
 
-        _timer = clock.Schedule(TimeSpan.FromMilliseconds(32), Tick);
+        var track = new Div
+        {
+            Ref = stripRef,
+            Class = "relative inline-flex items-center gap-[2px] rounded-pill bg-surface-muted p-[2px]",
+            Children = items,
+        };
+        track.Attributes["data-slot"] = slot;
+        track.Attributes["role"] = "radiogroup";
+        track.Attributes["aria-label"] = groupLabel;
+        return track;
     }
 
-    private string ComposeText(string intentId, ReplyDraftTone tone, ReplyDraftLength length, ReplyDraftMessage message)
-    {
-        if (DraftBuilder is not null) return DraftBuilder(intentId, tone, length);
-
-        string firstName = message.FromName.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } parts
-            ? parts[0]
-            : "there";
-
-        string opening = tone switch
-        {
-            ReplyDraftTone.Formal => "Dear " + firstName + ",",
-            ReplyDraftTone.Concise => firstName + ",",
-            _ => "Hi " + firstName + ",",
-        };
-
-        string core = intentId switch
-        {
-            "reschedule" => "Thursday at 2:00 PM is tight on my end. Could we move the review to Friday at 10:30 AM instead?",
-            "agenda" => "Thursday at 2:00 PM works well. Starting with the mobile navigation prototypes sounds ideal so we have time for edge cases.",
-            _ => "Thursday at 2:00 PM works great for me. Walking through the mobile navigation prototypes first makes a lot of sense.",
-        };
-
-        string extra = length switch
-        {
-            ReplyDraftLength.Short => "",
-            ReplyDraftLength.Long => " I will share the updated Figma links and open questions ahead of the call so everyone can review asynchronously before we meet.",
-            _ => " I will bring the latest prototype notes.",
-        };
-
-        string closing = tone switch
-        {
-            ReplyDraftTone.Formal => "\n\nBest regards,",
-            ReplyDraftTone.Concise => "",
-            _ => "\n\nThanks!",
-        };
-
-        return opening + " " + core + extra + closing;
-    }
+    private void TriggerInsert() => _ = Insert();
 
     private static string Initials(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "?";
-        int space = name.IndexOf(' ', StringComparison.Ordinal);
-        return space > 0 && space + 1 < name.Length
-            ? string.Concat(char.ToUpperInvariant(name[0]), char.ToUpperInvariant(name[space + 1]))
-            : new string(char.ToUpperInvariant(name[0]), 1);
+        string trimmed = name.Trim();
+        int space = trimmed.IndexOf(' ', StringComparison.Ordinal);
+        return space > 0 && space + 1 < trimmed.Length
+            ? string.Concat(char.ToUpperInvariant(trimmed[0]), char.ToUpperInvariant(trimmed[space + 1]))
+            : new string(char.ToUpperInvariant(trimmed[0]), 1);
     }
 }

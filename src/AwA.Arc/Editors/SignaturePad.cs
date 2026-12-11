@@ -10,23 +10,40 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
 
-/// <summary>Freehand vector signature pad rendered on <see cref="PaintSurface"/> with smooth quadratic curves, Undo, and Clear controls.</summary>
+/// <summary>Freehand vector signature pad rendered on a retained <see cref="DrawingSurface"/> with smooth quadratic curves, Undo, and Clear controls.</summary>
 public sealed partial class SignaturePad : Component
 {
     private static readonly float[] s_guideDashes = [4f, 4f];
     private static readonly Stroke s_guideStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, dashes: s_guideDashes);
 
     private readonly Ref<Element> _surfaceRef = new();
+    private readonly Ref<Element> _placeholderRef = new();
     private readonly State<Point[][]> _strokes = new(Array.Empty<Point[]>());
-    private readonly State<int> _paintTick = new(0);
     private List<Point>? _activeStroke;
     private long _activePointerId = -1;
 
-    // Cached VectorPaths for completed strokes & guide line (avoids O(S*P) rebuild on every PointerMove)
+    private Action<DrawingSurfacePaintContext>? _drawDelegate;
+    private int _paintVersion;
+    private int _buildCount;
+    private int _paintCount;
+
+    // Last rendered visual state for retained DrawingSurface
+    private Color _inkColor;
+    private Color _guideColor;
+    private float _strokeWidth = 2.5f;
+    private ArcDesignTokens? _lastTokens;
+    private Point[][]? _lastBuiltStrokes;
+    private float _lastBuiltStrokeWidth = float.NaN;
+
+    // Cached VectorPaths for completed strokes, active stroke & guide line (O(1) history replay on every PointerMove)
     private Point[][]? _cachedStrokesRef;
     private float _cachedOx = float.NaN;
     private float _cachedOy = float.NaN;
-    private VectorPath?[]? _cachedStrokePaths;
+    private readonly List<VectorPath?> _cachedStrokePaths = new();
+    private VectorPath? _activeStrokePath;
+    private int _activeStrokePathCount;
+    private float _activeStrokePathOx = float.NaN;
+    private float _activeStrokePathOy = float.NaN;
     private Rect _cachedGuideBox;
     private VectorPath? _cachedGuidePath;
 
@@ -51,27 +68,44 @@ public sealed partial class SignaturePad : Component
     /// <summary>Whether the signature pad currently has no ink.</summary>
     public bool IsEmpty => _strokes.Peek().Length == 0 && (_activeStroke is null || _activeStroke.Count == 0);
 
+    // Internal inspection hooks for zero-DOM-rebuild verification
+    internal int BuildCount => _buildCount;
+    internal int PaintCount => _paintCount;
+
     protected override void OnUnmount()
     {
         _activeStroke = null;
-        _cachedStrokePaths = null;
+        _activeStrokePath = null;
+        _activeStrokePathCount = 0;
+        _cachedStrokePaths.Clear();
         _cachedGuidePath = null;
         _cachedStrokesRef = null;
+        _lastBuiltStrokes = null;
+        _lastTokens = null;
+        _drawDelegate = null;
     }
 
     /// <summary>Clears all recorded strokes.</summary>
     public void Clear()
     {
+        bool hadActive = _activeStroke is { Count: > 0 };
         _activeStroke = null;
+        _activeStrokePath = null;
+        _activeStrokePathCount = 0;
         _activePointerId = -1;
-        _cachedStrokePaths = null;
+        _cachedStrokePaths.Clear();
         _cachedStrokesRef = null;
         if (_strokes.Peek().Length == 0)
         {
+            if (hadActive)
+            {
+                _placeholderRef.Current?.SetStyleOverride("opacity", null);
+                InvalidateSurfacePaint();
+            }
             return;
         }
         _strokes.Value = Array.Empty<Point[]>();
-        _paintTick.Update(v => v + 1);
+        InvalidateSurfacePaint();
         OnChanged?.Invoke();
     }
 
@@ -83,24 +117,37 @@ public sealed partial class SignaturePad : Component
         {
             return;
         }
+        Point[][] next;
         if (current.Length == 1)
         {
-            _strokes.Value = Array.Empty<Point[]>();
+            next = Array.Empty<Point[]>();
         }
         else
         {
-            var next = new Point[current.Length - 1][];
+            next = new Point[current.Length - 1][];
             Array.Copy(current, next, next.Length);
-            _strokes.Value = next;
         }
-        _paintTick.Update(v => v + 1);
+
+        if (ReferenceEquals(_cachedStrokesRef, current) && _cachedStrokePaths.Count == current.Length)
+        {
+            _cachedStrokePaths.RemoveAt(_cachedStrokePaths.Count - 1);
+            _cachedStrokesRef = next;
+        }
+        else
+        {
+            _cachedStrokePaths.Clear();
+            _cachedStrokesRef = null;
+        }
+
+        _strokes.Value = next;
+        InvalidateSurfacePaint();
         OnChanged?.Invoke();
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var strokes = _strokes.Value;
-        _ = _paintTick.Value;
         var tokens = ArcThemeManager.Tokens;
         var inkColor = tokens.Foreground;
         var guideColor = tokens.BorderStrong;
@@ -108,14 +155,33 @@ public sealed partial class SignaturePad : Component
         float canvasW = Math.Max(80f, Width);
         float canvasH = Math.Max(60f, Height);
 
-        bool hasInk = strokes.Length > 0 || (_activeStroke is { Count: > 0 });
-        var activeLive = _activeStroke is { Count: > 0 } live ? live : null;
+        _inkColor = inkColor;
+        _guideColor = guideColor;
+        _strokeWidth = strokeWidth;
 
-        var surface = new PaintSurface((dc, box) => PaintCanvas(dc, box, strokes, activeLive, inkColor, guideColor, strokeWidth))
+        if (!ReferenceEquals(_lastTokens, tokens)
+            || !ReferenceEquals(_lastBuiltStrokes, strokes)
+            || !_lastBuiltStrokeWidth.Equals(strokeWidth))
         {
+            _lastTokens = tokens;
+            _lastBuiltStrokes = strokes;
+            _lastBuiltStrokeWidth = strokeWidth;
+            _paintVersion++;
+        }
+
+        bool hasActive = _activeStroke is { Count: > 0 };
+        bool hasInk = strokes.Length > 0 || hasActive;
+
+        _drawDelegate ??= PaintCanvas;
+        var surface = new DrawingSurface(_drawDelegate)
+        {
+            Key = "signature-surface",
             Ref = _surfaceRef,
             Width = canvasW,
             Height = canvasH,
+            PaintVersion = _paintVersion,
+            AlwaysRepaint = false,
+            ClipToBounds = true,
             AriaLabel = "Signature canvas",
             Class = "block cursor-crosshair select-none",
             Style = string.Format(
@@ -130,11 +196,14 @@ public sealed partial class SignaturePad : Component
         };
 
         var canvasWrapperChildren = new NodeList { surface };
-        if (!hasInk)
+        if (strokes.Length == 0)
         {
             canvasWrapperChildren.Add(new Div
             {
+                Key = "signature-placeholder",
+                Ref = _placeholderRef,
                 Class = "pointer-events-none absolute inset-0 flex items-center justify-center",
+                Style = hasActive ? "opacity: 0;" : null,
                 Children =
                 [
                     new UIText("Sign here") { Class = "text-sm font-medium text-muted select-none" },
@@ -176,6 +245,7 @@ public sealed partial class SignaturePad : Component
         };
         clearButton.Attributes["type"] = "button";
 
+        int displayCount = strokes.Length + (hasActive ? 1 : 0);
         var toolbar = new Div
         {
             Class = "flex items-center justify-between gap-2",
@@ -183,7 +253,7 @@ public sealed partial class SignaturePad : Component
             Children =
             [
                 new UIText(hasInk
-                    ? string.Format(CultureInfo.InvariantCulture, "{0} stroke{1}", strokes.Length + (activeLive is not null ? 1 : 0), strokes.Length + (activeLive is not null ? 1 : 0) == 1 ? "" : "s")
+                    ? string.Format(CultureInfo.InvariantCulture, "{0} stroke{1}", displayCount, displayCount == 1 ? "" : "s")
                     : "Draw with mouse, touch, or pen")
                 {
                     Class = "text-xs text-muted tabular-nums",
@@ -205,6 +275,15 @@ public sealed partial class SignaturePad : Component
         return root;
     }
 
+    private void InvalidateSurfacePaint()
+    {
+        _paintVersion++;
+        if (_surfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+    }
+
     private void HandlePointerDown(PointerEvent e)
     {
         if (e.PointerType == PointerType.Mouse && e.Button != PointerButtons.Left)
@@ -215,8 +294,11 @@ public sealed partial class SignaturePad : Component
         _activePointerId = e.PointerId;
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
         var pt = ToLocalPoint(e);
-        _activeStroke = new List<Point>(16) { pt };
-        _paintTick.Update(v => v + 1);
+        _activeStroke = new List<Point>(64) { pt };
+        _activeStrokePath = null;
+        _activeStrokePathCount = 0;
+        _placeholderRef.Current?.SetStyleOverride("opacity", "0");
+        InvalidateSurfacePaint();
     }
 
     private void HandlePointerMove(PointerEvent e)
@@ -234,7 +316,7 @@ public sealed partial class SignaturePad : Component
             return;
         }
         _activeStroke.Add(pt);
-        _paintTick.Update(v => v + 1);
+        InvalidateSurfacePaint();
     }
 
     private void HandlePointerUp(PointerEvent e)
@@ -245,19 +327,37 @@ public sealed partial class SignaturePad : Component
         }
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
         var finished = _activeStroke.ToArray();
+        VectorPath? promotedPath = _activeStrokePath is not null
+            && _activeStrokePathCount == finished.Length
+            && _activeStrokePathOx.Equals(_cachedOx)
+            && _activeStrokePathOy.Equals(_cachedOy)
+            ? _activeStrokePath
+            : null;
+
         _activeStroke = null;
+        _activeStrokePath = null;
+        _activeStrokePathCount = 0;
         _activePointerId = -1;
 
         if (finished.Length > 0)
         {
-            _strokes.Update(current =>
+            var prev = _strokes.Peek();
+            var next = new Point[prev.Length + 1][];
+            Array.Copy(prev, next, prev.Length);
+            next[prev.Length] = finished;
+
+            if (ReferenceEquals(_cachedStrokesRef, prev) && _cachedStrokePaths.Count == prev.Length && !float.IsNaN(_cachedOx))
             {
-                var next = new Point[current.Length + 1][];
-                Array.Copy(current, next, current.Length);
-                next[current.Length] = finished;
-                return next;
-            });
-            _paintTick.Update(v => v + 1);
+                _cachedStrokePaths.Add(promotedPath ?? (finished.Length >= 2 ? BuildStrokePath(_cachedOx, _cachedOy, finished) : null));
+                _cachedStrokesRef = next;
+            }
+            else
+            {
+                _cachedStrokesRef = null;
+            }
+
+            _strokes.Value = next;
+            InvalidateSurfacePaint();
             OnChanged?.Invoke();
         }
     }
@@ -279,15 +379,17 @@ public sealed partial class SignaturePad : Component
         return new Point(x, y);
     }
 
-    private void PaintCanvas(
-        DrawingContext dc,
-        Rect contentBox,
-        Point[][] strokes,
-        List<Point>? activeStroke,
-        Color inkColor,
-        Color guideColor,
-        float strokeWidth)
+    private void PaintCanvas(DrawingSurfacePaintContext ctx)
     {
+        _paintCount++;
+        var dc = ctx.DrawingContext;
+        var contentBox = ctx.ContentBox;
+        var strokes = _strokes.Peek();
+        var activeStroke = _activeStroke;
+        var inkColor = _inkColor;
+        var guideColor = _guideColor;
+        float strokeWidth = _strokeWidth;
+
         // Baseline guide line (cached by contentBox)
         if (_cachedGuidePath is null || _cachedGuideBox != contentBox)
         {
@@ -304,25 +406,26 @@ public sealed partial class SignaturePad : Component
         // Cache completed stroke VectorPaths so drawing a new stroke never re-tessellates history
         float ox = contentBox.Left;
         float oy = contentBox.Top;
-        if (!ReferenceEquals(_cachedStrokesRef, strokes) || _cachedOx != ox || _cachedOy != oy)
+        if (!ReferenceEquals(_cachedStrokesRef, strokes) || !_cachedOx.Equals(ox) || !_cachedOy.Equals(oy) || _cachedStrokePaths.Count != strokes.Length)
         {
             _cachedStrokesRef = strokes;
             _cachedOx = ox;
             _cachedOy = oy;
-            _cachedStrokePaths = strokes.Length == 0 ? Array.Empty<VectorPath?>() : new VectorPath?[strokes.Length];
+            _cachedStrokePaths.Clear();
+            if (_cachedStrokePaths.Capacity < strokes.Length)
+            {
+                _cachedStrokePaths.Capacity = strokes.Length;
+            }
             for (int i = 0; i < strokes.Length; i++)
             {
-                if (strokes[i].Length >= 2)
-                {
-                    _cachedStrokePaths[i] = BuildStrokePath(ox, oy, strokes[i]);
-                }
+                _cachedStrokePaths.Add(strokes[i].Length >= 2 ? BuildStrokePath(ox, oy, strokes[i]) : null);
             }
         }
 
         var pen = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
         for (int i = 0; i < strokes.Length; i++)
         {
-            var path = _cachedStrokePaths![i];
+            var path = _cachedStrokePaths[i];
             if (path is not null)
             {
                 dc.StrokePath(path, inkColor, pen);
@@ -332,6 +435,7 @@ public sealed partial class SignaturePad : Component
                 dc.FillCircle(new Point(ox + strokes[i][0].X, oy + strokes[i][0].Y), strokeWidth * 0.5f, inkColor);
             }
         }
+
         if (activeStroke is { Count: > 0 })
         {
             if (activeStroke.Count == 1)
@@ -340,7 +444,17 @@ public sealed partial class SignaturePad : Component
             }
             else
             {
-                dc.StrokePath(BuildStrokePath(ox, oy, activeStroke), inkColor, pen);
+                if (_activeStrokePath is null
+                    || _activeStrokePathCount != activeStroke.Count
+                    || !_activeStrokePathOx.Equals(ox)
+                    || !_activeStrokePathOy.Equals(oy))
+                {
+                    _activeStrokePath = BuildStrokePath(ox, oy, activeStroke);
+                    _activeStrokePathCount = activeStroke.Count;
+                    _activeStrokePathOx = ox;
+                    _activeStrokePathOy = oy;
+                }
+                dc.StrokePath(_activeStrokePath, inkColor, pen);
             }
         }
     }

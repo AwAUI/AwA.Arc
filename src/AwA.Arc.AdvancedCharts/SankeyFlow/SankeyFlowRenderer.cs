@@ -98,6 +98,40 @@ internal sealed class SankeyFlowRenderer
     private readonly List<Rect> _headerKeepOut = [];
     private readonly List<PreparedLabel> _preparedLabels = [];
 
+    private readonly record struct FlowCacheKey(
+        int PoseStamp,
+        int TraceStamp,
+        float Width,
+        float Height,
+        ArcDesignTokens Tokens,
+        double NodeRadius,
+        bool Upright,
+        double Dim,
+        double Pour,
+        bool HasTrace);
+
+    private readonly record struct LabelPrepKey(
+        int PoseStamp,
+        float Width,
+        float Height,
+        ArcDesignTokens Tokens,
+        bool Upright,
+        double NodeThickness,
+        SankeyFlowModel Model,
+        IReadOnlyList<string>? Columns,
+        Func<double, string> FormatValue);
+
+    private DisplayList? _flowCache;
+    private FlowCacheKey _flowCacheKey;
+    private bool _hasLabelPrepCache;
+    private LabelPrepKey _labelPrepKey;
+
+    public void ReleaseCaches()
+    {
+        _flowCache = null;
+        _hasLabelPrepCache = false;
+    }
+
     private readonly record struct PreparedLabel(
         int NodeIndex,
         TextLayout Name,
@@ -129,6 +163,7 @@ internal sealed class SankeyFlowRenderer
         public required bool HasTracedTarget { get; init; }
         public required double Dim { get; init; }
         public required double Pour { get; init; }
+        public required bool IsAnimatingFlow { get; init; }
         public required bool DrawParticles { get; init; }
         public required double ParticleClock { get; init; }
         public required bool ShowFocusRing { get; init; }
@@ -276,6 +311,7 @@ internal sealed class SankeyFlowRenderer
         {
             _lastTextEngine = textEngine;
             _textCache.Clear();
+            ReleaseCaches();
         }
 
         float width = state.SurfaceBox.Width;
@@ -285,12 +321,12 @@ internal sealed class SankeyFlowRenderer
             return;
         }
 
-        _headerKeepOut.Clear();
-        _particleKeepOut.Clear();
-        _preparedLabels.Clear();
-
         if (state.Model.IsEmpty && state.LinkItems.Count == 0)
         {
+            ReleaseCaches();
+            _headerKeepOut.Clear();
+            _particleKeepOut.Clear();
+            _preparedLabels.Clear();
             if (!string.IsNullOrEmpty(state.EmptyLabel))
             {
                 var emptyLayout = GetLayout(textEngine, state.EmptyLabel, (float)state.Tokens.TypeSM, FontWeight.Normal, tabular: false, MathF.Max(20f, width - 16f));
@@ -317,54 +353,113 @@ internal sealed class SankeyFlowRenderer
             DrawHeaders(dc, textEngine, state);
         }
 
-        // 2. Prepare node labels & keep-out rects up front so particles never cross over text.
-        PrepareNodeLabels(textEngine, state);
-
-        // 3. Base gradient ribbons spanning source-to-target node colors.
-        DrawRibbons(dc, state, dim);
-
-        // 4. Poured accent trace bands (upstream right-to-left, downstream left-to-right).
-        if (trace is not null)
+        // 2. Prepare node labels & keep-out rects (cached across settled 60fps particle frames).
+        var prepKey = new LabelPrepKey(
+            state.PoseStamp,
+            width,
+            height,
+            state.Tokens,
+            state.Upright,
+            state.NodeThickness,
+            state.Model,
+            state.Columns,
+            state.FormatValue);
+        if (state.IsAnimatingFlow || !_hasLabelPrepCache || _labelPrepKey != prepKey)
         {
-            DrawTraceBands(dc, state, trace, dim, pour);
+            _headerKeepOut.Clear();
+            _particleKeepOut.Clear();
+            _preparedLabels.Clear();
+            PrepareNodeLabels(textEngine, state);
+            if (state.Upright)
+            {
+                CollectUprightHeaderKeepOuts(textEngine, state);
+            }
+            _labelPrepKey = prepKey;
+            _hasLabelPrepCache = !state.IsAnimatingFlow;
         }
 
-        // 5. Rounded node bars + centered accent trace bands.
-        DrawNodes(dc, state, trace, dim, pour);
-
-        // 6. Upright headers sit over the ribbons between rows; collect their keep-out rects before drawing particles.
-        if (state.Upright)
+        // 3-5. Base gradient ribbons + poured accent trace bands + rounded node bars.
+        // Cached in a DPI-independent DisplayList when settled so 60fps particle frames do zero gradient allocations.
+        if (!TryDrawCachedFlow(dc, state, trace, dim, pour, width, height))
         {
-            CollectUprightHeaderKeepOuts(textEngine, state);
+            DrawFlowContent(dc, state, trace, dim, pour);
         }
 
-        // 7. Continuous drifting particles along ribbons, skipping every text keep-out rectangle.
+        // 6. Continuous drifting particles along ribbons, skipping every text keep-out rectangle.
         if (state.DrawParticles)
         {
             DrawParticles(dc, state);
         }
 
-        // 8. Crisp in-diagram node labels + formatted tabular values above ribbons and particles.
+        // 7. Crisp in-diagram node labels + formatted tabular values above ribbons and particles.
         DrawPreparedNodeLabels(dc, state, trace, dim);
 
-        // 9. Upright headers rendered cleanly over ribbons & particles.
+        // 8. Upright headers rendered cleanly over ribbons & particles.
         if (state.Upright)
         {
             DrawHeaders(dc, textEngine, state);
         }
 
-        // 10. Keyboard focus ring on the currently focused node bar.
+        // 9. Keyboard focus ring on the currently focused node bar.
         if (state.ShowFocusRing && state.KeyNode >= 0 && state.KeyNode < state.NodeItems.Count)
         {
             var ringRect = RectOf(state.Upright, state.NodeItems[state.KeyNode].Drawn).Inflate(3f);
             dc.StrokeRoundRect(new RoundRect(ringRect, (float)(state.NodeRadius + 3.0)), state.Tokens.FocusRing, s_focusRingStroke);
         }
 
-        // 11. Floating tabular tooltip with ShadowFloating on top of everything.
+        // 10. Floating tabular tooltip with ShadowFloating on top of everything.
         if (state.TooltipPresence > 0.001 && state.TooltipRows.Count > 0)
         {
             DrawTooltip(dc, textEngine, state);
         }
+    }
+
+    private void DrawFlowContent(DrawingContext dc, in PaintState state, SankeyFlowTrace? trace, double dim, double pour)
+    {
+        DrawRibbons(dc, state, dim);
+        if (trace is not null)
+        {
+            DrawTraceBands(dc, state, trace, dim, pour);
+        }
+        DrawNodes(dc, state, trace, dim, pour);
+    }
+
+    private bool TryDrawCachedFlow(
+        DrawingContext dc,
+        in PaintState state,
+        SankeyFlowTrace? trace,
+        double dim,
+        double pour,
+        float width,
+        float height)
+    {
+        if (state.IsAnimatingFlow)
+        {
+            _flowCache = null;
+            return false;
+        }
+
+        var key = new FlowCacheKey(
+            state.PoseStamp,
+            state.TraceStamp,
+            width,
+            height,
+            state.Tokens,
+            state.NodeRadius,
+            state.Upright,
+            dim,
+            pour,
+            trace is not null);
+        if (_flowCache is null || _flowCacheKey != key)
+        {
+            using var rec = new DrawingContext(2048);
+            DrawFlowContent(rec, state, trace, dim, pour);
+            _flowCache = rec.Finish();
+            _flowCacheKey = key;
+        }
+
+        dc.DrawDisplayList(_flowCache);
+        return true;
     }
 
     private void DrawHeaders(DrawingContext dc, TextEngine textEngine, in PaintState state)
@@ -757,13 +852,16 @@ internal sealed class SankeyFlowRenderer
                 count = Math.Max(1, (int)Math.Ceiling(count * fraction));
             }
 
+            var paint0 = new Paint(Oklch.WithAlpha(baseColor, s_particleAlpha[0]));
+            var paint1 = new Paint(Oklch.WithAlpha(baseColor, s_particleAlpha[1]));
+            var paint2 = new Paint(Oklch.WithAlpha(baseColor, s_particleAlpha[2]));
             for (int k = 0; k < count; k++)
             {
                 SampleParticle(item.Drawn, item.Seed, item.Speed, k, state.ParticleClock, spread, out double main, out double cross, out int level);
                 var at = At(state.Upright, main, cross);
                 if (!IsKeptOut(_particleKeepOut, at) && !IsKeptOut(_headerKeepOut, at))
                 {
-                    dc.FillCircle(at, radius, new Paint(Oklch.WithAlpha(baseColor, s_particleAlpha[level])));
+                    dc.FillCircle(at, radius, level == 0 ? paint0 : level == 1 ? paint1 : paint2);
                 }
             }
         }

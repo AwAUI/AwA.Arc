@@ -1,385 +1,2059 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Lifecycle status of a <see cref="CodeSuggestion"/>.</summary>
-public enum CodeSuggestionStatus
-{
-    Thinking,
-    Streaming,
-    Ready,
-    Error,
-}
-
-/// <summary>Reviewer decision for a single hunk in <see cref="CodeSuggestion"/>.</summary>
-public enum CodeSuggestionDecision
-{
-    Pending,
-    Accepted,
-    Rejected,
-}
-
-/// <summary>One proposed diff hunk inside <see cref="CodeSuggestion"/>.</summary>
-public sealed record CodeSuggestionHunk(
-    string Id,
-    string Summary,
-    IReadOnlyList<string> RemovedLines,
-    IReadOnlyList<string> AddedLines);
-
 /// <summary>
-/// Inline AI code diff reviewer: displays file metadata, prompt instruction, color-coded removed/added diff hunks,
-/// per-hunk Accept / Reject buttons, bulk Accept all / Reject all controls, and Regenerate flow.
+/// Inline AI code diff reviewer (1:1 fidelity rebuild of official <c>TKCode.Arc.CodeSuggestion</c>) built on retained
+/// <see cref="DrawingSurface"/> layers driven by a single <see cref="UIClock"/> loop with 0 per-frame DOM rebuilds
+/// and 0 idle timers when settled or unmounted:
+/// <list type="bullet">
+///   <item>Header: model mark box (28 × 28, 8 px radius), instruction title (14/20), model subtitle (12/16), Unified/Split diff toggle, and morphing Copy → Check patched code button (1.9 s hold).</item>
+///   <item>Editor panel: file tab with language monogram (<c>C#</c>, <c>TS</c>, <c>PY</c>, …), file name, folder path (hides below 520 px), and retained tabular <c>+N −M</c> diff counts.</item>
+///   <item>Code area: retained <see cref="CodeSuggestionViewEngine"/> with OKLCH Light/Dark syntax highlighting, cached per-line <c>TextLayout</c>s, pinned line-number gutter, <c>−</c>/<c>+</c> signs, 120 ms stream-in fade/open, 240 ms tint transitions, and 0.26 s settle spring folds.</item>
+///   <item>Per-hunk review bars: 38 px bars opening on a 0.24 s critically damped spring with Reject / Accept actions, plus per-hunk and last-decision Undo (<c>Ctrl/Cmd+Z</c> or Undo button), bulk Accept all (<c>Ctrl/Cmd+Enter</c>) / Reject all (<c>Ctrl/Cmd+Backspace</c>), Stop, and Regenerate / Retry.</item>
+///   <item>Full <see cref="CodeSuggestionSimulation"/> runner with 0.8 s reading, 240 ms hunk opening, 38 ms line streaming, alternating self-review autoplay, and instant handover on user interaction.</item>
+///   <item>Responsive 520 / 440 px breakpoints, <c>Full / Reduced / Off</c> motion compliance, and 100% backward compatibility with all existing <c>AwA.Arc.Special.Ai.CodeSuggestion</c> properties, callbacks, and <c>data-slot</c> attributes.</item>
+/// </list>
 /// </summary>
 public sealed partial class CodeSuggestion : Component
 {
-    private static readonly TimeSpan RegenDelay = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private const int DefaultBarPoolSize = 12;
 
-    private static readonly CodeSuggestionHunk[] s_defaultHunks =
-    [
-        new(
-            "h1",
-            "Add exponential backoff with jitter",
-            [
-                "await Task.Delay(TimeSpan.FromSeconds(1), ct);",
-            ],
-            [
-                "var delay = TimeSpan.FromMilliseconds(200 * Math.Pow(2, attempt) + Random.Shared.Next(0, 120));",
-                "await Task.Delay(delay, ct);",
-            ]),
-        new(
-            "h2",
-            "Skip retries on non-transient 4xx status codes",
-            [
-                "catch (HttpRequestException ex) when (attempt < MaxRetries)",
-            ],
-            [
-                "catch (HttpRequestException ex) when (attempt < MaxRetries && IsTransient(ex.StatusCode))",
-            ]),
-    ];
+    private enum SimStage : byte
+    {
+        Idle,
+        Thinking,
+        OpeningHunk,
+        StreamingLines,
+        AutoReviewWait,
+        AutoReplayWait,
+    }
 
-    private readonly State<CodeSuggestionStatus> _status = new(CodeSuggestionStatus.Ready);
-    private readonly State<Dictionary<string, CodeSuggestionDecision>> _decisions =
-        new(() => new Dictionary<string, CodeSuggestionDecision>(StringComparer.Ordinal));
+    private sealed class PooledBarSlot
+    {
+        public readonly Ref<Element> ContainerRef = new();
+        public readonly Ref<Element> SummarySurfaceRef = new();
+        public readonly Ref<Element> RejectBtnRef = new();
+        public readonly Ref<Element> AcceptBtnRef = new();
+        public readonly CodeSuggestionSummaryEngine SummaryEngine = new();
+        public string? BoundHunkId;
+    }
 
-    private IDisposable? _timer;
+    // ---- Element Refs (zero-DOM-rebuild imperative updates) ----
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _measureProbeRef = new();
+    private readonly Ref<Element> _folderRef = new();
+    private readonly Ref<Element> _countsSurfaceRef = new();
+    private readonly Ref<Element> _viewToggleBtnRef = new();
+    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly Ref<Element> _copySurfaceRef = new();
+    private readonly Ref<Element> _codeAreaRef = new();
+    private readonly Ref<Element> _codeSurfaceRef = new();
+    private readonly Ref<Element> _footerRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _actionsRowRef = new();
+    private readonly Ref<Element> _stopBtnRef = new();
+    private readonly Ref<Element> _undoBtnRef = new();
+    private readonly Ref<Element> _rejectAllBtnRef = new();
+    private readonly Ref<Element> _acceptAllBtnRef = new();
+    private readonly Ref<Element> _acceptAllHintRef = new();
+    private readonly Ref<Element> _regenerateBtnRef = new();
+    private readonly Ref<Element> _retryBtnRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
+    private readonly List<PooledBarSlot> _barPool = new(DefaultBarPoolSize);
+
+    // ---- Retained Rendering Engines ----
+    private readonly CodeSuggestionIconCache _icons = new();
+    private readonly CodeSuggestionViewEngine _viewEngine = new();
+    private readonly CodeSuggestionStatusEngine _statusEngine = new();
+    private readonly CodeSuggestionCopyEngine _copyEngine = new();
+    private readonly CodeSuggestionCountsEngine _countsEngine = new();
+
+    // ---- Cached Delegates (zero per-frame delegate allocation) ----
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintMeasureProbe;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCounts;
+    private readonly Action<DrawingSurfacePaintContext> _paintCounts;
+    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
+    private readonly Action<DrawingSurfacePaintContext> _paintCode;
+    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+
+    // ---- Diff & Review State ----
+    private readonly Dictionary<string, CodeSuggestionRow> _rowsByKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CodeSuggestionHunkVisual> _hunksById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CodeSuggestionDecision> _decisions = new(StringComparer.Ordinal);
+    private readonly List<string> _decisionHistory = new(8);
+    private List<CodeSuggestionSpan> _spans = [];
+    private string[] _lines = [""];
+    private bool _resolvedRaised;
+    private int _pendingCount;
+
+    // ---- Simulation & Regeneration State ----
+    private CodeSuggestionStatus _internalStatus = CodeSuggestionStatus.Ready;
+    private List<CodeSuggestionHunk> _sampleScript = [];
+    private List<CodeSuggestionHunk> _sampleHunks = [];
+    private CodeSuggestionStatus _sampleStatus = CodeSuggestionStatus.Ready;
+    private SimStage _simStage = SimStage.Idle;
+    private double _simClock;
+    private int _streamHunk;
+    private int _streamLine;
+    private int _runCount;
+    private bool _personInControl;
+    private bool _regenPending;
+    private double _regenClock;
+    private CodeSuggestionSimulation? _subscribedSimulation;
+
+    // ---- Interactive / Responsive State ----
+    private CodeSuggestionDiffViewMode _diffViewMode = CodeSuggestionDiffViewMode.Unified;
+    private bool _isCompact;
+    private bool _isNarrow;
+    private float _cardWidth = 680f;
+    private bool _themeSubscribed;
+    private bool _initialized;
+    private int _buildCount;
+    private string? _lastAnnouncement;
+    private string? _lastCopiedCode;
+
+    // ---- Single UIClock Loop ----
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+
+    // ---- Public Properties (100% backward compatible + official TKCode.Arc extensions) ----
+
+    /// <summary>The original file contents, lines split on <c>\n</c>. Leave null with <see cref="Simulation"/> to play a simulation.</summary>
+    public string? Code { get; set; }
+
+    /// <summary>The file name shown in the tab; its extension selects syntax highlighting and the language monogram.</summary>
     public string FileName { get; set; } = "RetryPolicy.cs";
-    public string FilePath { get; set; } = "src/Net/RetryPolicy.cs";
+
+    /// <summary>The folder/path shown after the file name above 520 px.</summary>
+    public string? FilePath { get; set; } = "src/Net/RetryPolicy.cs";
+
+    /// <summary>What the user asked for, shown as the header title.</summary>
     public string Instruction { get; set; } = "Use exponential backoff with jitter and skip 4xx errors";
-    public string ModelName { get; set; } = "Claude Sonnet";
+
+    /// <summary>The model name shown under the instruction title.</summary>
+    public string? ModelName { get; set; } = "Claude Sonnet";
+
+    /// <summary>Optional custom 24 × 24 stroked model mark glyph (defaults to <see cref="ArcIcons.Sparkles"/>).</summary>
+    public SvgDocument? ModelMark { get; set; }
+
+    /// <summary>Optional tint color for <see cref="ModelMark"/>.</summary>
+    public Color? ModelMarkColor { get; set; }
+
+    /// <summary>Whether the file tab shows the 2-letter language monogram badge.</summary>
+    public bool ShowsFileMark { get; set; } = true;
+
+    /// <summary>The proposed diff hunks. When null and <see cref="Code"/> is null, uses <see cref="Simulation"/> or the default C# RetryPolicy sample.</summary>
     public IReadOnlyList<CodeSuggestionHunk>? Hunks { get; set; }
+
+    /// <summary>Optional externally controlled status (null lets internal regeneration or <see cref="Simulation"/> drive status).</summary>
     public CodeSuggestionStatus? Status { get; set; }
+
+    /// <summary>Message shown when <see cref="EffectiveStatus"/> is <see cref="CodeSuggestionStatus.Error"/>.</summary>
+    public string ErrorText { get; set; } = "The model stopped responding. Nothing was changed.";
+
+    /// <summary>Shows Stop while Thinking or Streaming (simulations always show Stop).</summary>
+    public bool AllowsStop { get; set; }
+
+    /// <summary>Shows Regenerate once resolved and Retry on error.</summary>
     public bool AllowsRegenerate { get; set; } = true;
+
+    /// <summary>Simulation only: self-reviews after streaming and replays 2.6 s after resolving (Full motion only).</summary>
+    public bool AutoPlay { get; set; } = true;
+
+    /// <summary>Optional simulation played when <see cref="Code"/> and <see cref="Hunks"/> are both null.</summary>
+    public CodeSuggestionSimulation? Simulation { get; set; }
+
+    /// <summary>Enables Ctrl/Cmd+Enter (Accept all), Ctrl/Cmd+Backspace (Reject all), and Ctrl/Cmd+Z (Undo).</summary>
+    public bool AreShortcutsEnabled { get; set; } = true;
+
+    /// <summary>Optional maximum height for the code area (infinity shows all lines without vertical scroll).</summary>
+    public float MaxCodeHeight { get; set; } = float.PositiveInfinity;
+
+    /// <summary>Initial diff layout mode (<see cref="CodeSuggestionDiffViewMode.Unified"/> or <see cref="CodeSuggestionDiffViewMode.Split"/>).</summary>
+    public CodeSuggestionDiffViewMode DiffViewMode
+    {
+        get => _diffViewMode;
+        set
+        {
+            if (_diffViewMode == value) return;
+            _diffViewMode = value;
+            _viewEngine.ViewMode = value;
+            if (_initialized)
+            {
+                _viewEngine.RecomputeGeometry();
+                SyncAllImperative();
+            }
+        }
+    }
+
+    /// <summary>Shows the Unified / Split diff mode toggle button in the header.</summary>
+    public bool ShowViewModeToggle { get; set; } = true;
+
+    /// <summary>Shows the Copy patched code button in the header.</summary>
+    public bool ShowCopyButton { get; set; } = true;
+
+    /// <summary>Localizable UI strings and screen-reader announcements.</summary>
+    public CodeSuggestionLabels Labels { get; set; } = CodeSuggestionLabels.Default;
+
+    /// <summary>Optional motion level override (defaults to <see cref="ArcThemeState.MotionLevel"/>).</summary>
+    public ArcMotionLevel? MotionLevelOverride { get; set; }
+
+    /// <summary>When true, internal animations and simulation beats advance exclusively via <see cref="Advance"/>.</summary>
+    public bool UsesManualTime { get; set; }
+
+    /// <summary>Legacy callback invoked when a hunk decision changes.</summary>
     public Action<CodeSuggestionHunk, CodeSuggestionDecision>? OnDecision { get; set; }
+
+    /// <summary>Official callback invoked with the hunk, decision, and patched file text.</summary>
+    public Action<CodeSuggestionDecisionEvent>? OnDecisionMade { get; set; }
+
+    /// <summary>Official callback invoked once every hunk has been decided.</summary>
+    public Action<CodeSuggestionResolvedEvent>? OnResolved { get; set; }
+
+    /// <summary>Invoked when Stop is pressed during Thinking or Streaming.</summary>
+    public Action? OnStop { get; set; }
+
+    /// <summary>Invoked when Regenerate or Retry is pressed.</summary>
     public Action? OnRegenerate { get; set; }
+
+    /// <summary>Invoked when the patched code is copied.</summary>
+    public Action<string>? OnCopy { get; set; }
+
+    /// <summary>Invoked once mounted with this component instance (useful for imperative control and tests).</summary>
+    public Action<CodeSuggestion>? OnReady { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
-    {
-        StopTimer();
-    }
+    // ---- Public Inspection & Control API ----
 
-    private void StopTimer()
-    {
-        _timer?.Dispose();
-        _timer = null;
-    }
+    /// <summary>How many hunks are currently awaiting a decision (0 unless <see cref="EffectiveStatus"/> is Ready).</summary>
+    public int PendingCount => _pendingCount;
 
-    private void SetDecision(CodeSuggestionHunk hunk, CodeSuggestionDecision decision)
+    /// <summary>The effective lifecycle status currently shown.</summary>
+    public CodeSuggestionStatus EffectiveStatus => Status ?? (UsesSample ? _sampleStatus : _internalStatus);
+
+    /// <summary>Whether this card is playing <see cref="Simulation"/>.</summary>
+    public bool UsesSample => Code is null && Hunks is null && Simulation is not null;
+
+    /// <summary>The current decision for hunk <paramref name="id"/>.</summary>
+    public CodeSuggestionDecision GetDecision(string id) =>
+        _decisions.TryGetValue(id, out var d) ? d : CodeSuggestionDecision.Pending;
+
+    /// <summary>The file as it currently stands: accepted hunks applied, pending and rejected hunks left original.</summary>
+    public string GetCode() =>
+        CodeSuggestionDiff.Apply(_lines, _spans, span => GetDecision(span.Id) == CodeSuggestionDecision.Accepted);
+
+    /// <summary>Accepts the pending hunk with <paramref name="id"/>.</summary>
+    public bool Accept(string id) => DecideOne(id, CodeSuggestionDecision.Accepted);
+
+    /// <summary>Rejects the pending hunk with <paramref name="id"/>.</summary>
+    public bool Reject(string id) => DecideOne(id, CodeSuggestionDecision.Rejected);
+
+    /// <summary>Reopens a previously accepted or rejected hunk back to <see cref="CodeSuggestionDecision.Pending"/>.</summary>
+    public bool Undo(string id)
     {
-        var map = new Dictionary<string, CodeSuggestionDecision>(_decisions.Peek(), StringComparer.Ordinal)
+        if (EffectiveStatus != CodeSuggestionStatus.Ready) return false;
+        if (GetDecision(id) == CodeSuggestionDecision.Pending) return false;
+        var span = FindSpan(id);
+        if (span is null) return false;
+
+        _decisions[id] = CodeSuggestionDecision.Pending;
+        _resolvedRaised = false;
+        RemoveFromHistory(id);
+        if (_hunksById.TryGetValue(id, out var hv))
         {
-            [hunk.Id] = decision,
-        };
-        _decisions.Value = map;
-        OnDecision?.Invoke(hunk, decision);
-    }
-
-    private void DecideAll(IReadOnlyList<CodeSuggestionHunk> hunks, CodeSuggestionDecision decision)
-    {
-        var map = new Dictionary<string, CodeSuggestionDecision>(_decisions.Peek(), StringComparer.Ordinal);
-        for (int i = 0; i < hunks.Count; i++)
-        {
-            map[hunks[i].Id] = decision;
-            OnDecision?.Invoke(hunks[i], decision);
+            hv.Decision = CodeSuggestionDecision.Pending;
         }
-        _decisions.Value = map;
+
+        Sync(animate: true);
+        OnDecision?.Invoke(span.Hunk, CodeSuggestionDecision.Pending);
+        OnDecisionMade?.Invoke(new CodeSuggestionDecisionEvent(span.Hunk, CodeSuggestionDecision.Pending, GetCode()));
+        Announce(Labels.UndoneAnnouncement(SummaryOf(span)));
+        return true;
     }
 
-    private void TriggerRegenerate()
+    /// <summary>Reopens the most recently decided hunk back to <see cref="CodeSuggestionDecision.Pending"/>.</summary>
+    public bool UndoLast()
     {
-        StopTimer();
-        _decisions.Value = new Dictionary<string, CodeSuggestionDecision>(StringComparer.Ordinal);
-        _status.Value = CodeSuggestionStatus.Thinking;
-        OnRegenerate?.Invoke();
-
-        if (Root?.Clock is not { } clock)
+        for (int i = _decisionHistory.Count - 1; i >= 0; i--)
         {
-            _status.Value = CodeSuggestionStatus.Ready;
+            string id = _decisionHistory[i];
+            if (GetDecision(id) != CodeSuggestionDecision.Pending)
+            {
+                return Undo(id);
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Accepts every pending hunk; returns how many were accepted.</summary>
+    public int AcceptAll() => DecideAll(CodeSuggestionDecision.Accepted);
+
+    /// <summary>Rejects every pending hunk; returns how many were rejected.</summary>
+    public int RejectAll() => DecideAll(CodeSuggestionDecision.Rejected);
+
+    /// <summary>Stops an active Thinking/Streaming simulation or invokes <see cref="OnStop"/>.</summary>
+    public void Stop()
+    {
+        HandOver();
+        if (UsesSample)
+        {
+            StopSample();
             return;
         }
-        _timer = clock.Schedule(RegenDelay, () =>
+        if (_regenPending)
         {
-            _timer = null;
-            if (!IsMounted) return;
-            _status.Value = CodeSuggestionStatus.Ready;
-        });
+            _regenPending = false;
+            _internalStatus = CodeSuggestionStatus.Ready;
+            Sync(animate: true);
+        }
+        OnStop?.Invoke();
     }
 
-    protected override Node Build()
+    /// <summary>Triggers Regenerate / Retry (restarts simulation when active, or runs regeneration flow).</summary>
+    public void Regenerate()
     {
-        var hunks = Hunks is { Count: > 0 } h ? h : s_defaultHunks;
-        var activeStatus = Status ?? _status.Value;
-        var decisions = _decisions.Value;
+        if (UsesSample)
+        {
+            StartSimulationRun();
+            OnRegenerate?.Invoke();
+            return;
+        }
+
+        ClearDecisions();
+        _internalStatus = CodeSuggestionStatus.Thinking;
+        _regenPending = true;
+        _regenClock = 0.0;
+        Sync(animate: true);
+        AnnounceStatus();
+        OnRegenerate?.Invoke();
+
+        if (EffectiveMotionLevel != ArcMotionLevel.Full && !UsesManualTime && Root?.Clock is null)
+        {
+            _regenPending = false;
+            _internalStatus = CodeSuggestionStatus.Ready;
+            Sync(animate: false);
+            return;
+        }
+        EnsureClock();
+    }
+
+    /// <summary>Copies the current patched code (<see cref="GetCode"/>) and triggers the Copy → Check morph.</summary>
+    public void CopyCode()
+    {
+        string code = GetCode();
+        _lastCopiedCode = code;
+        if (Root?.Input.Clipboard is { } clipboard)
+        {
+            _ = clipboard.SetTextAsync(code);
+        }
+        _copyEngine.TriggerCopied(EffectiveMotionLevel);
+        InvalidateCopySurface();
+        SyncCopyAria();
+        OnCopy?.Invoke(code);
+        EnsureClock();
+    }
+
+    /// <summary>Switches between <see cref="CodeSuggestionDiffViewMode.Unified"/> and <see cref="CodeSuggestionDiffViewMode.Split"/>.</summary>
+    public void SetDiffViewMode(CodeSuggestionDiffViewMode mode)
+    {
+        if (_diffViewMode == mode) return;
+        _diffViewMode = mode;
+        _viewEngine.ViewMode = mode;
+        if (_initialized)
+        {
+            _viewEngine.RecomputeGeometry();
+            SyncAllImperative();
+        }
+    }
+
+    /// <summary>Deterministically advances all animations and simulation timers by <paramref name="seconds"/>.</summary>
+    public void Advance(double seconds)
+    {
+        if (seconds <= 0.0) return;
+        const double maxStep = 1.0 / 30.0;
+        double remaining = seconds;
+        while (remaining > 1e-6)
+        {
+            double step = Math.Min(remaining, maxStep);
+            Step(step);
+            remaining -= step;
+        }
+    }
+
+    // ---- Internal Inspection Properties (tests) ----
+    internal int BuildCount => _buildCount;
+    internal bool IsClockActive => _frameTimer is not null;
+    internal int ViewPaintCount => _viewEngine.PaintCount;
+    internal int StatusPaintCount => _statusEngine.PaintCount;
+    internal int CopyPaintCount => _copyEngine.PaintCount;
+    internal int CachedLayoutCount => _viewEngine.CachedLayoutCount;
+    internal int RunCount => _runCount;
+    internal bool PersonInControl => _personInControl;
+    internal bool IsCompact => _isCompact;
+    internal bool IsNarrow => _isNarrow;
+    internal string? LastAnnouncement => _lastAnnouncement;
+    internal string? LastCopiedCode => _lastCopiedCode;
+    internal IReadOnlyList<CodeSuggestionRow> Rows => _viewEngine.Rows;
+    internal IReadOnlyList<CodeSuggestionHunkVisual> HunkVisuals => _viewEngine.Hunks;
+    internal CodeSuggestionStatusState CurrentStatusState => _statusEngine.Current;
+    internal int AddedCount => _countsEngine.Added;
+    internal int RemovedCount => _countsEngine.Removed;
+    internal string EffectiveFileName => UsesSample && !string.IsNullOrEmpty(Simulation?.FileName) ? Simulation!.FileName! : FileName;
+    internal string? EffectiveFilePath => UsesSample && Simulation?.FilePath is not null ? Simulation.FilePath : FilePath;
+    internal string EffectiveInstruction => UsesSample && !string.IsNullOrEmpty(Simulation?.Instruction) ? Simulation!.Instruction! : Instruction;
+    internal string? EffectiveModelName => UsesSample && Simulation?.ModelName is not null ? Simulation.ModelName : ModelName;
+
+    internal string AccessibleCode()
+    {
+        var labels = Labels;
+        var sb = new StringBuilder();
+        var rows = _viewEngine.Rows;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.OpenTarget <= 0.0) continue;
+            bool pending = row.Hunk is null || row.Hunk.Decision == CodeSuggestionDecision.Pending;
+            if (sb.Length > 0) sb.Append('\n');
+            if (pending && row.Kind == CodeSuggestionRowKind.Removed)
+            {
+                sb.Append(labels.Removed).Append(' ');
+            }
+            else if (pending && row.Kind == CodeSuggestionRowKind.Added)
+            {
+                sb.Append(labels.Added).Append(' ');
+            }
+            sb.Append(row.Text);
+        }
+        return sb.ToString();
+    }
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+    private bool Quiet => UsesSample && !_personInControl;
+
+    public CodeSuggestion()
+    {
+        _stepFrameAction = OnClockFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintMeasureProbe = PaintMeasureProbe;
+        _measureCounts = MeasureCountsSurface;
+        _paintCounts = PaintCountsSurface;
+        _paintCopy = PaintCopySurface;
+        _paintCode = PaintCodeSurface;
+        _paintStatus = PaintStatusSurface;
+    }
+
+    // ---- Lifecycle ----
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        SubscribeTheme();
+        SubscribeSimulation();
+
+        _viewEngine.ViewMode = _diffViewMode;
+        _initialized = true;
+
+        if (UsesSample)
+        {
+            StartSimulationRun();
+        }
+        else
+        {
+            Sync(animate: false);
+        }
+
+        OnReady?.Invoke(this);
+    }
+
+    protected override void OnUnmount()
+    {
+        StopClock();
+        UnsubscribeTheme();
+        UnsubscribeSimulation();
+        _initialized = false;
+        base.OnUnmount();
+    }
+
+    private void SubscribeTheme()
+    {
+        if (_themeSubscribed) return;
+        ArcThemeManager.Changed += _onThemeChanged;
+        _themeSubscribed = true;
+    }
+
+    private void UnsubscribeTheme()
+    {
+        if (!_themeSubscribed) return;
+        ArcThemeManager.Changed -= _onThemeChanged;
+        _themeSubscribed = false;
+    }
+
+    private void SubscribeSimulation()
+    {
+        if (ReferenceEquals(_subscribedSimulation, Simulation)) return;
+        UnsubscribeSimulation();
+        if (Simulation is { } sim)
+        {
+            sim.RestartRequested += OnSimulationRestart;
+            _subscribedSimulation = sim;
+        }
+    }
+
+    private void UnsubscribeSimulation()
+    {
+        if (_subscribedSimulation is { } sim)
+        {
+            sim.RestartRequested -= OnSimulationRestart;
+            _subscribedSimulation = null;
+        }
+    }
+
+    private void OnSimulationRestart(object? sender, EventArgs e)
+    {
+        if (UsesSample && _initialized)
+        {
+            StartSimulationRun();
+        }
+    }
+
+    private void HandleThemeChanged(ArcThemeState _)
+    {
+        if (!IsMounted) return;
+        InvalidateAllSurfaces();
+        SyncChromeColors();
+        if (EffectiveMotionLevel != ArcMotionLevel.Full && _viewEngine.IsAnimating)
+        {
+            _viewEngine.Step(0.0, EffectiveMotionLevel);
+            SyncBarsImperative();
+        }
+    }
+
+    // ---- Core Sync (Rows, Spans, Targets, Line Numbers, Counts, Bars, Footer) ----
+
+    private void Sync(bool animate)
+    {
+        var status = EffectiveStatus;
+        bool showsHunks = status is CodeSuggestionStatus.Streaming or CodeSuggestionStatus.Ready;
+
+        ResolveSourceLinesAndSpans(showsHunks, out _lines, out _spans);
 
         int pending = 0;
-        for (int i = 0; i < hunks.Count; i++)
+        for (int i = 0; i < _spans.Count; i++)
         {
-            if (!decisions.TryGetValue(hunks[i].Id, out var d) || d == CodeSuggestionDecision.Pending)
+            if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Pending)
             {
                 pending++;
             }
         }
+        _pendingCount = status == CodeSuggestionStatus.Ready ? pending : 0;
 
-        // Header
-        var header = new Div
-        {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2 min-w-0",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Code, "size-4 text-accent shrink-0"),
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new UIText(FileName) { Class = "truncate text-xs font-semibold text-foreground font-mono" },
-                                new UIText(FilePath) { Class = "truncate text-[10px] text-muted font-mono" },
-                            ],
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-2 shrink-0",
-                    Children =
-                    [
-                        new Span(ModelName) { Class = "rounded-pill bg-surface-muted px-2 py-0.5 text-[10px] font-medium text-secondary" },
-                        new Span(pending == 0 ? "Resolved" : FormattableString.Invariant($"{pending} pending"))
-                        {
-                            Class = ArcSpecialAiParts.Cn(
-                                "rounded-pill px-2 py-0.5 text-[10px] font-medium tabular-nums",
-                                pending == 0 ? "bg-success-subtle text-success" : "bg-accent-subtle text-accent"),
-                        },
-                    ],
-                },
-            ],
-        };
+        bool fullMotion = EffectiveMotionLevel == ArcMotionLevel.Full;
+        bool shouldAnimate = animate && _initialized && fullMotion && status != CodeSuggestionStatus.Thinking;
+        bool streaming = status == CodeSuggestionStatus.Streaming;
 
-        // Instruction banner
-        var promptRow = new Div
-        {
-            Class = "flex items-center gap-2 border-b border-border-subtle bg-surface-muted/35 px-4 py-2 text-xs text-secondary",
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, ArcSpecialAiParts.Cn("size-3.5 text-accent shrink-0", activeStatus == CodeSuggestionStatus.Thinking ? "arc-ai-pulse" : null)),
-                new UIText(Instruction) { Class = "truncate" },
-            ],
-        };
+        _viewEngine.Language = CodeSuggestionDiff.LanguageOf(EffectiveFileName);
+        _viewEngine.IsNarrow = _isNarrow;
+        _viewEngine.ViewMode = _diffViewMode;
 
-        var bodyNodes = new NodeList();
-        if (activeStatus == CodeSuggestionStatus.Thinking)
+        var rows = _viewEngine.Rows;
+        rows.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var hv in _hunksById.Values)
         {
-            bodyNodes.Add(new Div
-            {
-                Class = "flex items-center gap-2 px-4 py-6 text-xs text-muted",
-                Children =
-                [
-                    ArcSpecialAiParts.Glyph(ArcIcons.LoaderCircle, "size-4 text-accent arc-ai-pulse"),
-                    new UIText("Analyzing file and drafting diff hunks..."),
-                ],
-            });
+            hv.IsShown = false;
         }
-        else
+
+        int cursor = 0;
+        for (int s = 0; s < _spans.Count; s++)
         {
-            for (int i = 0; i < hunks.Count; i++)
+            var span = _spans[s];
+            for (; cursor < span.Start && cursor < _lines.Length; cursor++)
             {
-                var hunk = hunks[i];
-                var dec = decisions.TryGetValue(hunk.Id, out var d) ? d : CodeSuggestionDecision.Pending;
+                rows.Add(GetOrCreateOriginalRow(cursor, CodeSuggestionRowKind.Context, null, seen));
+            }
+            var hv = GetOrCreateHunkVisual(span, s + 1);
+            for (int r = span.Start; r < span.End && r < _lines.Length; r++)
+            {
+                rows.Add(GetOrCreateOriginalRow(r, CodeSuggestionRowKind.Removed, hv, seen));
+            }
+            for (int k = 0; k < span.Insert.Count; k++)
+            {
+                rows.Add(GetOrCreateAddedRow(span, hv, k, shouldAnimate && streaming, seen));
+            }
+            hv.BarAfter = rows.Count;
+            cursor = span.End;
+        }
+        for (; cursor < _lines.Length; cursor++)
+        {
+            rows.Add(GetOrCreateOriginalRow(cursor, CodeSuggestionRowKind.Context, null, seen));
+        }
 
-                var lineNodes = new NodeList(hunk.RemovedLines.Count + hunk.AddedLines.Count);
-                if (dec != CodeSuggestionDecision.Accepted)
-                {
-                    for (int r = 0; r < hunk.RemovedLines.Count; r++)
-                    {
-                        lineNodes.Add(new Div
-                        {
-                            Key = "r-" + r.ToString(CultureInfo.InvariantCulture),
-                            Class = ArcSpecialAiParts.Cn(
-                                "flex items-start gap-2 px-3 py-1 font-mono text-[11px]",
-                                dec == CodeSuggestionDecision.Rejected ? "text-foreground bg-surface" : "bg-danger-subtle/60 text-danger"),
-                            Children =
-                            [
-                                new Span(dec == CodeSuggestionDecision.Rejected ? " " : "-") { Class = "w-3 shrink-0 select-none font-bold" },
-                                new UIText(hunk.RemovedLines[r]) { Class = "break-all" },
-                            ],
-                        });
-                    }
-                }
-                if (dec != CodeSuggestionDecision.Rejected)
-                {
-                    for (int a = 0; a < hunk.AddedLines.Count; a++)
-                    {
-                        lineNodes.Add(new Div
-                        {
-                            Key = "a-" + a.ToString(CultureInfo.InvariantCulture),
-                            Class = ArcSpecialAiParts.Cn(
-                                "flex items-start gap-2 px-3 py-1 font-mono text-[11px]",
-                                dec == CodeSuggestionDecision.Accepted ? "text-foreground bg-surface" : "bg-success-subtle/60 text-success"),
-                            Children =
-                            [
-                                new Span(dec == CodeSuggestionDecision.Accepted ? " " : "+") { Class = "w-3 shrink-0 select-none font-bold" },
-                                new UIText(hunk.AddedLines[a]) { Class = "break-all" },
-                            ],
-                        });
-                    }
-                }
+        // Prune removed rows & hunks
+        if (_rowsByKey.Count > seen.Count)
+        {
+            var staleRows = new List<string>();
+            foreach (var key in _rowsByKey.Keys)
+            {
+                if (!seen.Contains(key)) staleRows.Add(key);
+            }
+            for (int i = 0; i < staleRows.Count; i++) _rowsByKey.Remove(staleRows[i]);
+        }
 
-                var hunkControls = new NodeList();
-                if (dec == CodeSuggestionDecision.Pending)
-                {
-                    var rejectBtn = new UIButton("Reject")
-                    {
-                        Class = "rounded-control border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-secondary hover:bg-danger-subtle hover:text-danger transition-colors cursor-pointer",
-                        OnClick = _ => SetDecision(hunk, CodeSuggestionDecision.Rejected),
-                    };
-                    rejectBtn.Attributes["type"] = "button";
-                    rejectBtn.Attributes["data-slot"] = "arc-code-suggestion-reject";
+        var hunksList = _viewEngine.Hunks;
+        hunksList.Clear();
+        var staleHunks = new List<string>();
+        foreach (var kvp in _hunksById)
+        {
+            if (kvp.Value.IsShown)
+            {
+                hunksList.Add(kvp.Value);
+            }
+            else
+            {
+                staleHunks.Add(kvp.Key);
+            }
+        }
+        for (int i = 0; i < staleHunks.Count; i++) _hunksById.Remove(staleHunks[i]);
+        hunksList.Sort(static (a, b) => a.BarAfter != b.BarAfter ? a.BarAfter.CompareTo(b.BarAfter) : a.Span.Start.CompareTo(b.Span.Start));
 
-                    var acceptBtn = new UIButton("Accept")
-                    {
-                        Class = "rounded-control border-0 bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
-                        OnClick = _ => SetDecision(hunk, CodeSuggestionDecision.Accepted),
-                    };
-                    acceptBtn.Attributes["type"] = "button";
-                    acceptBtn.Attributes["data-slot"] = "arc-code-suggestion-accept";
+        NumberRows();
 
-                    hunkControls.Add(rejectBtn);
-                    hunkControls.Add(acceptBtn);
-                }
-                else
-                {
-                    hunkControls.Add(new Span(dec == CodeSuggestionDecision.Accepted ? "Accepted" : "Rejected")
-                    {
-                        Class = ArcSpecialAiParts.Cn(
-                            "rounded-pill px-2 py-0.5 text-[10px] font-medium",
-                            dec == CodeSuggestionDecision.Accepted ? "bg-success-subtle text-success" : "bg-surface-muted text-muted"),
-                    });
-                    var resetHunk = new UIButton("Undo")
-                    {
-                        Class = "rounded-control border-0 bg-transparent px-1.5 py-0.5 text-[11px] text-muted hover:text-foreground cursor-pointer",
-                        OnClick = _ => SetDecision(hunk, CodeSuggestionDecision.Pending),
-                    };
-                    resetHunk.Attributes["type"] = "button";
-                    hunkControls.Add(resetHunk);
-                }
+        for (int i = 0; i < rows.Count; i++)
+        {
+            ApplyRowTargets(rows[i], shouldAnimate);
+        }
+        for (int i = 0; i < hunksList.Count; i++)
+        {
+            var hv = hunksList[i];
+            double barTarget = status == CodeSuggestionStatus.Ready && hv.Decision == CodeSuggestionDecision.Pending ? 1.0 : 0.0;
+            hv.SetBarTarget(barTarget, shouldAnimate);
+        }
 
-                var hunkBox = new Div
-                {
-                    Key = hunk.Id,
-                    Class = "flex flex-col border-b border-border-subtle last:border-b-0",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2 bg-surface-muted/45 px-3 py-1.5",
-                            Children =
-                            [
-                                new UIText(hunk.Summary) { Class = "truncate text-[11px] font-medium text-secondary" },
-                                new Div { Class = "flex items-center gap-1.5 shrink-0", Children = hunkControls },
-                            ],
-                        },
-                        new Div { Class = "flex flex-col", Children = lineNodes },
-                    ],
-                };
-                hunkBox.Attributes["data-slot"] = "arc-code-suggestion-hunk";
-                bodyNodes.Add(hunkBox);
+        _viewEngine.RecomputeGeometry();
+        UpdateCounts();
+        UpdateStatusEngine(shouldAnimate);
+        SyncAllImperative();
+        EnsureClock();
+    }
+
+    private void ResolveSourceLinesAndSpans(bool showsHunks, out string[] lines, out List<CodeSuggestionSpan> spans)
+    {
+        if (UsesSample)
+        {
+            lines = CodeSuggestionDiff.SplitLines(Simulation!.Code);
+            spans = showsHunks ? CodeSuggestionDiff.Normalize(_sampleHunks, lines.Length) : [];
+            return;
+        }
+
+        if (Code is not null)
+        {
+            lines = CodeSuggestionDiff.SplitLines(Code);
+            spans = showsHunks && Hunks is { Count: > 0 } ? CodeSuggestionDiff.Normalize(Hunks, lines.Length) : [];
+            return;
+        }
+
+        if (Hunks is { Count: > 0 } userHunks)
+        {
+            var (synthLines, synthSpans) = CodeSuggestionDiff.SynthesizeFromLegacyHunks(userHunks);
+            lines = synthLines;
+            spans = showsHunks ? synthSpans : [];
+            return;
+        }
+
+        // Default built-in C# RetryPolicy sample (immediate Ready state for 100% backward compatibility)
+        var def = CodeSuggestionSimulation.RetryPolicy;
+        lines = CodeSuggestionDiff.SplitLines(def.Code);
+        spans = showsHunks && def.Hunks is not null ? CodeSuggestionDiff.Normalize(def.Hunks, lines.Length) : [];
+    }
+
+    private CodeSuggestionRow GetOrCreateOriginalRow(int line, CodeSuggestionRowKind kind, CodeSuggestionHunkVisual? hunk, HashSet<string> seen)
+    {
+        string key = "o" + line.ToString(CultureInfo.InvariantCulture);
+        seen.Add(key);
+        if (!_rowsByKey.TryGetValue(key, out var row))
+        {
+            row = new CodeSuggestionRow(key);
+            row.JumpOpen(1.0);
+            row.FadeTween.Jump(1.0);
+            row.TintTween.Jump(0.0);
+            row.OpenTarget = 1.0;
+            row.TintTarget = 0.0;
+            _rowsByKey[key] = row;
+        }
+        row.Kind = kind;
+        row.Text = _lines[line];
+        row.OriginalLine = line;
+        row.ProposedLine = -1;
+        row.Hunk = hunk;
+        return row;
+    }
+
+    private CodeSuggestionRow GetOrCreateAddedRow(CodeSuggestionSpan span, CodeSuggestionHunkVisual hunk, int index, bool streams, HashSet<string> seen)
+    {
+        string key = "a" + span.Id + "\u0001" + index.ToString(CultureInfo.InvariantCulture);
+        seen.Add(key);
+        if (!_rowsByKey.TryGetValue(key, out var row))
+        {
+            row = new CodeSuggestionRow(key);
+            row.TintTween.Jump(1.0);
+            row.TintTarget = 1.0;
+            row.OpenTarget = 1.0;
+            if (streams)
+            {
+                row.JumpOpen(0.0);
+                row.FadeTween.Jump(0.0);
+                row.AnimateOpenTween(1.0, CodeSuggestionToken.LineOpenSeconds);
+                row.FadeTween.AnimateTo(1.0, CodeSuggestionToken.LineOpenSeconds);
+            }
+            else
+            {
+                row.JumpOpen(1.0);
+                row.FadeTween.Jump(1.0);
+            }
+            _rowsByKey[key] = row;
+        }
+        row.Kind = CodeSuggestionRowKind.Added;
+        row.Text = span.Insert[index] ?? string.Empty;
+        row.OriginalLine = -1;
+        row.ProposedLine = index;
+        row.Hunk = hunk;
+        return row;
+    }
+
+    private CodeSuggestionHunkVisual GetOrCreateHunkVisual(CodeSuggestionSpan span, int number)
+    {
+        if (!_hunksById.TryGetValue(span.Id, out var hv))
+        {
+            hv = new CodeSuggestionHunkVisual(span.Id);
+            _hunksById[span.Id] = hv;
+        }
+        hv.Span = span;
+        hv.Number = number;
+        hv.Decision = GetDecision(span.Id);
+        hv.IsShown = true;
+        return hv;
+    }
+
+    /// <summary>Exact TKCode.Arc row open &amp; tint targets for each (Kind, Decision) pair.</summary>
+    internal static (double Open, double Tint) TargetOf(CodeSuggestionRowKind kind, CodeSuggestionDecision decision) => kind switch
+    {
+        CodeSuggestionRowKind.Removed => decision switch
+        {
+            CodeSuggestionDecision.Accepted => (0.0, 1.0),
+            CodeSuggestionDecision.Rejected => (1.0, 0.0),
+            _ => (1.0, 1.0),
+        },
+        CodeSuggestionRowKind.Added => decision switch
+        {
+            CodeSuggestionDecision.Accepted => (1.0, 0.0),
+            CodeSuggestionDecision.Rejected => (0.0, 1.0),
+            _ => (1.0, 1.0),
+        },
+        _ => (1.0, 0.0),
+    };
+
+    private static void ApplyRowTargets(CodeSuggestionRow row, bool animate)
+    {
+        var (open, tint) = TargetOf(row.Kind, row.Hunk?.Decision ?? CodeSuggestionDecision.Pending);
+        if (Math.Abs(open - row.OpenTarget) > 0.0005)
+        {
+            row.OpenTarget = open;
+            if (animate)
+            {
+                row.AnimateOpenSpring(open);
+            }
+            else
+            {
+                row.JumpOpen(open);
+                row.FadeTween.Jump(1.0);
+            }
+        }
+        else if (!animate && !row.IsAnimating && Math.Abs(row.OpenValue - open) > 0.001)
+        {
+            row.JumpOpen(open);
+        }
+
+        if (Math.Abs(tint - row.TintTarget) > 0.0005)
+        {
+            row.TintTarget = tint;
+            if (animate)
+            {
+                row.TintTween.AnimateTo(tint, CodeSuggestionToken.TintSeconds);
+            }
+            else
+            {
+                row.TintTween.Jump(tint);
+            }
+        }
+    }
+
+    private void NumberRows()
+    {
+        int number = 1;
+        var rows = _viewEngine.Rows;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var decision = row.Hunk?.Decision ?? CodeSuggestionDecision.Pending;
+            bool inFile = row.Kind switch
+            {
+                CodeSuggestionRowKind.Removed => decision != CodeSuggestionDecision.Accepted,
+                CodeSuggestionRowKind.Added => decision == CodeSuggestionDecision.Accepted,
+                _ => true,
+            };
+            if (inFile)
+            {
+                row.Number = number.ToString(CultureInfo.InvariantCulture);
+                number++;
+            }
+            else if (row.Kind == CodeSuggestionRowKind.Added && decision == CodeSuggestionDecision.Pending)
+            {
+                row.Number = null;
+            }
+        }
+    }
+
+    // ---- Review Decisions ----
+
+    private void ClearDecisions()
+    {
+        _decisions.Clear();
+        _decisionHistory.Clear();
+        _resolvedRaised = false;
+    }
+
+    private CodeSuggestionSpan? FindSpan(string id)
+    {
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            if (string.Equals(_spans[i].Id, id, StringComparison.Ordinal)) return _spans[i];
+        }
+        return null;
+    }
+
+    private bool RecordDecision(string id, CodeSuggestionDecision decision)
+    {
+        if (decision == CodeSuggestionDecision.Pending || EffectiveStatus != CodeSuggestionStatus.Ready
+            || GetDecision(id) != CodeSuggestionDecision.Pending || FindSpan(id) is null)
+        {
+            return false;
+        }
+        _decisions[id] = decision;
+        RemoveFromHistory(id);
+        _decisionHistory.Add(id);
+        if (_hunksById.TryGetValue(id, out var hv))
+        {
+            hv.Decision = decision;
+        }
+        return true;
+    }
+
+    private void RemoveFromHistory(string id)
+    {
+        for (int i = _decisionHistory.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_decisionHistory[i], id, StringComparison.Ordinal))
+            {
+                _decisionHistory.RemoveAt(i);
+            }
+        }
+    }
+
+    private bool DecideOne(string id, CodeSuggestionDecision decision)
+    {
+        if (!RecordDecision(id, decision)) return false;
+        var span = FindSpan(id)!;
+        Sync(animate: true);
+
+        string code = GetCode();
+        OnDecision?.Invoke(span.Hunk, decision);
+        OnDecisionMade?.Invoke(new CodeSuggestionDecisionEvent(span.Hunk, decision, code));
+
+        var labels = Labels;
+        string summary = SummaryOf(span);
+        string said = decision == CodeSuggestionDecision.Accepted
+            ? labels.AcceptedAnnouncement(summary)
+            : labels.RejectedAnnouncement(summary);
+        Announce(said + " " + (_pendingCount > 0 ? labels.ToReview(_pendingCount) : ResultText()));
+
+        ResolveIfDone();
+        return true;
+    }
+
+    private int DecideAll(CodeSuggestionDecision decision)
+    {
+        if (EffectiveStatus != CodeSuggestionStatus.Ready) return 0;
+
+        var decided = new List<CodeSuggestionSpan>(_spans.Count);
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            var span = _spans[i];
+            if (RecordDecision(span.Id, decision))
+            {
+                decided.Add(span);
+            }
+        }
+        if (decided.Count == 0) return 0;
+
+        Sync(animate: true);
+
+        var accepted = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            var s = _spans[i];
+            if (GetDecision(s.Id) == CodeSuggestionDecision.Accepted && !decided.Contains(s))
+            {
+                accepted.Add(s.Id);
+            }
+        }
+        for (int i = 0; i < decided.Count; i++)
+        {
+            var span = decided[i];
+            if (decision == CodeSuggestionDecision.Accepted)
+            {
+                accepted.Add(span.Id);
+            }
+            string code = CodeSuggestionDiff.Apply(_lines, _spans, s => accepted.Contains(s.Id));
+            OnDecision?.Invoke(span.Hunk, decision);
+            OnDecisionMade?.Invoke(new CodeSuggestionDecisionEvent(span.Hunk, decision, code));
+        }
+
+        Announce(ResultText());
+        ResolveIfDone();
+        return decided.Count;
+    }
+
+    private void ResolveIfDone()
+    {
+        if (_resolvedRaised || _spans.Count == 0) return;
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Pending) return;
+        }
+        _resolvedRaised = true;
+
+        var accepted = new List<string>();
+        var rejected = new List<string>();
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            var id = _spans[i].Id;
+            if (GetDecision(id) == CodeSuggestionDecision.Accepted) accepted.Add(id);
+            else rejected.Add(id);
+        }
+
+        if (UsesSample)
+        {
+            Announce(ResultText() + " " + Labels.Simulated);
+        }
+        OnResolved?.Invoke(new CodeSuggestionResolvedEvent(GetCode(), accepted, rejected));
+
+        if (UsesSample && AutoPlay && !_personInControl && EffectiveMotionLevel == ArcMotionLevel.Full)
+        {
+            _simStage = SimStage.AutoReplayWait;
+            _simClock = 0.0;
+            EnsureClock();
+        }
+    }
+
+    private string SummaryOf(CodeSuggestionSpan span)
+    {
+        if (!string.IsNullOrWhiteSpace(span.Hunk.Summary)) return span.Hunk.Summary;
+        int idx = _spans.IndexOf(span);
+        return Labels.Change(idx >= 0 ? idx + 1 : 1);
+    }
+
+    private string ResultText()
+    {
+        var labels = Labels;
+        int total = _spans.Count;
+        int accepted = 0;
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Accepted) accepted++;
+        }
+        string text = total == 0
+            ? labels.NoChanges
+            : accepted > 0
+                ? labels.Applied(accepted, total)
+                : labels.RejectedAll(total);
+        return text.EndsWith('.') ? text : text + ".";
+    }
+
+    // ---- Simulation Runner (1:1 TKCode.Arc CodeSuggestion.Sample.cs) ----
+
+    internal void StartSimulationRun()
+    {
+        if (!UsesSample) return;
+        _simStage = SimStage.Idle;
+        _simClock = 0.0;
+        _runCount++;
+        _personInControl = false;
+        ClearDecisions();
+
+        _sampleScript = Simulation!.CopyHunks();
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _sampleHunks = Simulation!.CopyHunks();
+            _sampleStatus = CodeSuggestionStatus.Ready;
+            Sync(animate: false);
+            return;
+        }
+
+        _sampleHunks = [];
+        _sampleStatus = CodeSuggestionStatus.Thinking;
+        _simStage = SimStage.Thinking;
+        _simClock = 0.0;
+        Sync(animate: false);
+        AnnounceStatus();
+        EnsureClock();
+    }
+
+    private void StopSample()
+    {
+        var status = _sampleStatus;
+        if (status is not (CodeSuggestionStatus.Thinking or CodeSuggestionStatus.Streaming)) return;
+
+        _simStage = SimStage.Idle;
+        _simClock = 0.0;
+
+        if (status == CodeSuggestionStatus.Streaming && _sampleHunks.Count > 0 && _streamHunk < _sampleScript.Count
+            && _sampleHunks[^1].Insert.Count < _sampleScript[_streamHunk].Insert.Count)
+        {
+            _sampleHunks.RemoveAt(_sampleHunks.Count - 1);
+        }
+
+        _sampleStatus = CodeSuggestionStatus.Ready;
+        Sync(animate: true);
+        AnnounceStatus();
+    }
+
+    private void HandOver()
+    {
+        if (!UsesSample || _personInControl) return;
+        _personInControl = true;
+        if (_simStage is SimStage.AutoReviewWait or SimStage.AutoReplayWait)
+        {
+            _simStage = SimStage.Idle;
+            _simClock = 0.0;
+        }
+    }
+
+    private void StepSimulation(double dt)
+    {
+        if (_regenPending)
+        {
+            _regenClock += dt;
+            if (_regenClock >= 0.75)
+            {
+                _regenPending = false;
+                _internalStatus = CodeSuggestionStatus.Ready;
+                Sync(animate: true);
+                AnnounceStatus();
             }
         }
 
-        // Footer bulk actions
-        var footerActions = new NodeList();
-        if (pending > 0 && activeStatus == CodeSuggestionStatus.Ready)
+        if (!UsesSample || _simStage == SimStage.Idle) return;
+
+        _simClock += dt;
+        switch (_simStage)
         {
-            var rejectAll = new UIButton("Reject all")
-            {
-                Class = "inline-flex h-7 items-center rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted cursor-pointer",
-                OnClick = _ => DecideAll(hunks, CodeSuggestionDecision.Rejected),
-            };
-            rejectAll.Attributes["type"] = "button";
-            rejectAll.Attributes["data-slot"] = "arc-code-suggestion-reject-all";
+            case SimStage.Thinking:
+                if (_simClock >= CodeSuggestionToken.SampleThinkingSeconds)
+                {
+                    _simClock = 0.0;
+                    _streamHunk = 0;
+                    _streamLine = 0;
+                    _sampleStatus = CodeSuggestionStatus.Streaming;
+                    AnnounceStatus();
+                    OpenNextSimulationHunk();
+                }
+                break;
 
-            var acceptAll = new UIButton("Accept all")
-            {
-                Class = "inline-flex h-7 items-center rounded-control border-0 bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer",
-                OnClick = _ => DecideAll(hunks, CodeSuggestionDecision.Accepted),
-            };
-            acceptAll.Attributes["type"] = "button";
-            acceptAll.Attributes["data-slot"] = "arc-code-suggestion-accept-all";
+            case SimStage.OpeningHunk:
+                if (_simClock >= CodeSuggestionToken.SampleHunkIntervalSeconds)
+                {
+                    _simClock = 0.0;
+                    _simStage = SimStage.StreamingLines;
+                    StreamNextSimulationLine();
+                }
+                break;
 
-            footerActions.Add(rejectAll);
-            footerActions.Add(acceptAll);
+            case SimStage.StreamingLines:
+                if (_simClock >= CodeSuggestionToken.SampleLineIntervalSeconds)
+                {
+                    _simClock -= CodeSuggestionToken.SampleLineIntervalSeconds;
+                    StreamNextSimulationLine();
+                }
+                break;
+
+            case SimStage.AutoReviewWait:
+                if (_personInControl || !AutoPlay || EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    _simStage = SimStage.Idle;
+                    break;
+                }
+                double threshold = _decisionHistory.Count == 0
+                    ? CodeSuggestionToken.SampleFirstDecisionSeconds
+                    : CodeSuggestionToken.SampleDecisionIntervalSeconds;
+                if (_simClock >= threshold)
+                {
+                    _simClock = 0.0;
+                    PerformAutoReviewStep();
+                }
+                break;
+
+            case SimStage.AutoReplayWait:
+                if (_personInControl || !AutoPlay || EffectiveMotionLevel != ArcMotionLevel.Full)
+                {
+                    _simStage = SimStage.Idle;
+                    break;
+                }
+                if (_simClock >= CodeSuggestionToken.SampleReplaySeconds)
+                {
+                    StartSimulationRun();
+                }
+                break;
         }
-        if (AllowsRegenerate)
+    }
+
+    private void OpenNextSimulationHunk()
+    {
+        if (_streamHunk >= _sampleScript.Count)
         {
-            var regenBtn = new UIButton
-            {
-                Class = "inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
-                OnClick = _ => TriggerRegenerate(),
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3"), new UIText("Regenerate")],
-            };
-            regenBtn.Attributes["type"] = "button";
-            regenBtn.Attributes["data-slot"] = "arc-code-suggestion-regenerate";
-            footerActions.Add(regenBtn);
+            _simStage = AutoPlay && !_personInControl && EffectiveMotionLevel == ArcMotionLevel.Full && _sampleScript.Count > 0
+                ? SimStage.AutoReviewWait
+                : SimStage.Idle;
+            _simClock = 0.0;
+            _sampleStatus = CodeSuggestionStatus.Ready;
+            Sync(animate: true);
+            AnnounceStatus();
+            return;
         }
 
-        var footer = new Div
+        var source = _sampleScript[_streamHunk];
+        _sampleHunks.Add(new CodeSuggestionHunk(source.Id, source.Start, source.EffectiveRemove)
         {
-            Class = "flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-muted/25 px-4 py-2.5",
+            Summary = source.Summary,
+        });
+        _streamLine = 0;
+        _simStage = SimStage.OpeningHunk;
+        _simClock = 0.0;
+        Sync(animate: true);
+    }
+
+    private void StreamNextSimulationLine()
+    {
+        if (_streamHunk >= _sampleScript.Count)
+        {
+            OpenNextSimulationHunk();
+            return;
+        }
+        var source = _sampleScript[_streamHunk];
+        if (_streamLine < source.Insert.Count)
+        {
+            _sampleHunks[^1] = _sampleHunks[^1].WithAppendedLine(source.Insert[_streamLine++]);
+            Sync(animate: true);
+            return;
+        }
+        _streamHunk++;
+        OpenNextSimulationHunk();
+    }
+
+    private void PerformAutoReviewStep()
+    {
+        if (EffectiveStatus != CodeSuggestionStatus.Ready || _pendingCount == 0)
+        {
+            _simStage = SimStage.Idle;
+            return;
+        }
+        if (_runCount % 2 == 0)
+        {
+            AcceptAll();
+            return;
+        }
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Pending)
+            {
+                if (i % 2 == 0) Accept(_spans[i].Id);
+                else Reject(_spans[i].Id);
+                break;
+            }
+        }
+        if (_pendingCount == 0 && _simStage != SimStage.AutoReplayWait)
+        {
+            _simStage = SimStage.Idle;
+        }
+    }
+
+    // ---- Clock Loop (single UIClock timer, 0 idle timers when settled) ----
+
+    private bool NeedsClock()
+    {
+        if (UsesManualTime) return false;
+        var level = EffectiveMotionLevel;
+        return _viewEngine.IsAnimating
+            || _statusEngine.IsAnimating(level)
+            || _copyEngine.IsAnimating(level)
+            || _regenPending
+            || (UsesSample && _simStage != SimStage.Idle);
+    }
+
+    private void EnsureClock()
+    {
+        if (!IsMounted || _frameTimer is not null || !NeedsClock()) return;
+        if (Root?.Clock is not { } clock) return;
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopClock()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void OnClockFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted) return;
+
+        double dt = 0.016;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                dt = Math.Clamp((now - _lastClock).TotalSeconds, 0.001, 0.1);
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        if (!UsesManualTime)
+        {
+            Step(dt);
+        }
+
+        if (NeedsClock() && Root?.Clock is { } nextClock)
+        {
+            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void Step(double dt)
+    {
+        var level = EffectiveMotionLevel;
+        StepSimulation(dt);
+
+        bool viewMoved = _viewEngine.Step(dt, level);
+        bool statusMoved = _statusEngine.Step(dt, level);
+        bool copyMoved = _copyEngine.Step(dt, level);
+
+        if (viewMoved)
+        {
+            SyncCodeSurfaceHeight();
+            SyncBarsImperative();
+            InvalidateCodeSurface();
+        }
+        if (statusMoved)
+        {
+            InvalidateStatusSurface();
+        }
+        if (copyMoved)
+        {
+            InvalidateCopySurface();
+            SyncCopyAria();
+        }
+    }
+
+    // ---- Imperative DOM Updates (0 DOM rebuilds) ----
+
+    private void UpdateCounts()
+    {
+        var (added, removed) = CodeSuggestionDiff.Count(_spans, s => GetDecision(s.Id) != CodeSuggestionDecision.Rejected);
+        if (_countsEngine.Update(added, removed))
+        {
+            InvalidateCountsSurface();
+        }
+        if (_countsSurfaceRef.Current is { } el)
+        {
+            el.SetAttributeOverride("aria-label", Labels.Counts(added, removed));
+        }
+    }
+
+    private void UpdateStatusEngine(bool animate)
+    {
+        var status = EffectiveStatus;
+        var labels = Labels;
+        int total = _spans.Count;
+        int accepted = 0;
+        for (int i = 0; i < total; i++)
+        {
+            if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Accepted) accepted++;
+        }
+
+        CodeSuggestionStatusState next = status switch
+        {
+            CodeSuggestionStatus.Thinking => new(CodeSuggestionStatusIconKind.Spinner, labels.Reading(EffectiveFileName), Shimmers: true, IsError: false),
+            CodeSuggestionStatus.Streaming => new(CodeSuggestionStatusIconKind.Spinner, labels.Writing, Shimmers: true, IsError: false),
+            CodeSuggestionStatus.Error => new(CodeSuggestionStatusIconKind.Alert, ErrorText, Shimmers: false, IsError: true),
+            _ when _pendingCount > 0 => new(CodeSuggestionStatusIconKind.Dot, labels.ToReview(_pendingCount), Shimmers: false, IsError: false),
+            _ when total == 0 => new(CodeSuggestionStatusIconKind.Check, labels.NoChanges, Shimmers: false, IsError: false),
+            _ when accepted > 0 => new(CodeSuggestionStatusIconKind.Check, labels.Applied(accepted, total), Shimmers: false, IsError: false),
+            _ => new(CodeSuggestionStatusIconKind.Cross, labels.RejectedAll(total), Shimmers: false, IsError: false),
+        };
+
+        if (_statusEngine.Update(next, EffectiveMotionLevel, animate))
+        {
+            InvalidateStatusSurface();
+        }
+        if (_statusSurfaceRef.Current is { } el)
+        {
+            el.SetAttributeOverride("aria-label", next.Text);
+        }
+    }
+
+    private void SyncAllImperative()
+    {
+        SyncRootAttributes();
+        SyncCodeSurfaceHeight();
+        SyncBarsImperative();
+        SyncFooterActionsImperative();
+        SyncResponsiveImperative();
+        SyncViewToggleImperative();
+        SyncCopyAria();
+        InvalidateAllSurfaces();
+    }
+
+    private void SyncRootAttributes()
+    {
+        if (_rootRef.Current is not { } root) return;
+        var status = EffectiveStatus;
+        root.SetAttributeOverride("data-status", StatusAttribute(status));
+        root.SetAttributeOverride("data-view-mode", _diffViewMode == CodeSuggestionDiffViewMode.Split ? "split" : "unified");
+        root.SetAttributeOverride("data-pending", _pendingCount.ToString(CultureInfo.InvariantCulture));
+        root.SetAttributeOverride("data-error", status == CodeSuggestionStatus.Error ? "true" : "false");
+        root.SetAttributeOverride("data-compact", _isCompact ? "true" : "false");
+        root.SetAttributeOverride("data-narrow", _isNarrow ? "true" : "false");
+        if (_codeAreaRef.Current is { } area)
+        {
+            area.SetAttributeOverride("aria-label", Labels.CodeName(EffectiveFileName));
+        }
+    }
+
+    private void SyncCodeSurfaceHeight()
+    {
+        if (_codeSurfaceRef.Current is { } cs)
+        {
+            cs.SetStyleOverride("height", FormattableString.Invariant($"{MathF.Ceiling(_viewEngine.TotalHeight):0}px"));
+        }
+    }
+
+    private void SyncBarsImperative()
+    {
+        var hunks = _viewEngine.Hunks;
+        var labels = Labels;
+
+        for (int i = 0; i < _barPool.Count; i++)
+        {
+            var slot = _barPool[i];
+            if (i < hunks.Count)
+            {
+                var hv = hunks[i];
+                slot.BoundHunkId = hv.Id;
+                float open = Math.Clamp((float)hv.BarOpen.Value, 0f, 1f);
+                bool visible = open > 0.004f;
+                bool interactive = hv.BarTarget > 0.5 && visible;
+                string summary = SummaryOf(hv.Span);
+
+                if (slot.SummaryEngine.Update(summary))
+                {
+                    (slot.SummarySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                }
+
+                if (slot.ContainerRef.Current is { } barEl)
+                {
+                    barEl.SetStyleOverride("display", visible ? "flex" : "none");
+                    barEl.SetStyleOverride("top", FormattableString.Invariant($"{hv.BarY:0.##}px"));
+                    barEl.SetStyleOverride("height", FormattableString.Invariant($"{hv.BarVisibleHeight:0.##}px"));
+                    barEl.SetStyleOverride("opacity", FormattableString.Invariant($"{open:0.###}"));
+                    barEl.SetStyleOverride("pointer-events", interactive ? "auto" : "none");
+                    barEl.SetAttributeOverride("data-slot", visible ? "arc-code-suggestion-hunk" : string.Empty);
+                    barEl.SetAttributeOverride("data-hunk-id", hv.Id);
+                }
+
+                if (slot.SummarySurfaceRef.Current is { } sumEl)
+                {
+                    sumEl.SetStyleOverride("display", _isNarrow ? "none" : "block");
+                }
+
+                if (slot.RejectBtnRef.Current is { } rejEl)
+                {
+                    rejEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-reject" : string.Empty);
+                    rejEl.SetAttributeOverride("aria-label", labels.RejectHunk(summary));
+                }
+
+                if (slot.AcceptBtnRef.Current is { } accEl)
+                {
+                    accEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-accept" : string.Empty);
+                    accEl.SetAttributeOverride("aria-label", labels.AcceptHunk(summary));
+                }
+            }
+            else
+            {
+                slot.BoundHunkId = null;
+                if (slot.ContainerRef.Current is { } barEl)
+                {
+                    barEl.SetStyleOverride("display", "none");
+                    barEl.SetStyleOverride("pointer-events", "none");
+                    barEl.SetAttributeOverride("data-slot", string.Empty);
+                }
+                if (slot.RejectBtnRef.Current is { } rejEl)
+                {
+                    rejEl.SetAttributeOverride("data-slot", string.Empty);
+                }
+                if (slot.AcceptBtnRef.Current is { } accEl)
+                {
+                    accEl.SetAttributeOverride("data-slot", string.Empty);
+                }
+            }
+        }
+    }
+
+    private void SyncFooterActionsImperative()
+    {
+        var status = EffectiveStatus;
+        bool sample = UsesSample;
+        bool showStop = status is CodeSuggestionStatus.Thinking or CodeSuggestionStatus.Streaming && (AllowsStop || sample);
+        bool showReview = status == CodeSuggestionStatus.Ready && _pendingCount > 0;
+        bool showRegen = status == CodeSuggestionStatus.Ready && _pendingCount == 0 && (AllowsRegenerate || sample);
+        bool showRetry = status == CodeSuggestionStatus.Error && (AllowsRegenerate || sample);
+        bool showUndo = status == CodeSuggestionStatus.Ready && HasAnyDecidedHunk();
+
+        SetButtonVisible(_stopBtnRef.Current, showStop);
+        SetButtonVisible(_undoBtnRef.Current, showUndo);
+        SetButtonVisible(_rejectAllBtnRef.Current, showReview);
+        SetButtonVisible(_acceptAllBtnRef.Current, showReview);
+        SetButtonVisible(_regenerateBtnRef.Current, showRegen);
+        SetButtonVisible(_retryBtnRef.Current, showRetry);
+
+        if (_acceptAllHintRef.Current is { } hintEl)
+        {
+            hintEl.SetStyleOverride("display", AreShortcutsEnabled ? "inline" : "none");
+        }
+    }
+
+    private bool HasAnyDecidedHunk()
+    {
+        for (int i = 0; i < _spans.Count; i++)
+        {
+            if (GetDecision(_spans[i].Id) != CodeSuggestionDecision.Pending) return true;
+        }
+        return false;
+    }
+
+    private static void SetButtonVisible(Element? el, bool visible)
+    {
+        if (el is null) return;
+        el.SetStyleOverride("display", visible ? "inline-flex" : "none");
+    }
+
+    private void SyncResponsiveImperative()
+    {
+        if (_folderRef.Current is { } folder)
+        {
+            bool showFolder = !string.IsNullOrEmpty(EffectiveFilePath) && !_isCompact;
+            folder.SetStyleOverride("display", showFolder ? "block" : "none");
+        }
+        if (_footerRef.Current is { } footer)
+        {
+            footer.SetStyleOverride("flex-direction", _isNarrow ? "column" : "row");
+            footer.SetStyleOverride("align-items", _isNarrow ? "stretch" : "center");
+        }
+        if (_actionsRowRef.Current is { } actions)
+        {
+            actions.SetStyleOverride("justify-content", _isNarrow ? "stretch" : "flex-end");
+        }
+    }
+
+    private void SyncViewToggleImperative()
+    {
+        if (_viewToggleBtnRef.Current is not { } el) return;
+        bool split = _diffViewMode == CodeSuggestionDiffViewMode.Split;
+        el.SetAttributeOverride("aria-pressed", split ? "true" : "false");
+        el.SetAttributeOverride("data-mode", split ? "split" : "unified");
+    }
+
+    private void SyncCopyAria()
+    {
+        if (_copyBtnRef.Current is { } btn)
+        {
+            btn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? Labels.CopiedCode : Labels.CopyCode);
+        }
+    }
+
+    private void SyncChromeColors()
+    {
+        InvalidateAllSurfaces();
+    }
+
+    private void AnnounceStatus()
+    {
+        var labels = Labels;
+        switch (EffectiveStatus)
+        {
+            case CodeSuggestionStatus.Thinking:
+                Announce(labels.Reading(EffectiveFileName));
+                break;
+            case CodeSuggestionStatus.Streaming:
+                Announce(labels.Writing);
+                break;
+            case CodeSuggestionStatus.Error:
+                Announce(ErrorText);
+                break;
+            default:
+                Announce(_pendingCount > 0 ? labels.ToReview(_pendingCount) : ResultText());
+                break;
+        }
+    }
+
+    private void Announce(string text)
+    {
+        if (Quiet || string.IsNullOrWhiteSpace(text)) return;
+        _lastAnnouncement = text;
+        if (_announcerRef.Current is { } el)
+        {
+            el.SetAttributeOverride("aria-label", text);
+        }
+    }
+
+    // ---- Surface Painting & Width Measurement ----
+
+    private void PaintMeasureProbe(DrawingSurfacePaintContext ctx)
+    {
+        if (ctx.ContentBox.Width > 1f)
+        {
+            UpdateBreakpoints(ctx.ContentBox.Width);
+        }
+    }
+
+    private void UpdateBreakpoints(float w)
+    {
+        if (w <= 1f || MathF.Abs(w - _cardWidth) < 1f) return;
+        _cardWidth = w;
+        bool compact = w < CodeSuggestionToken.CompactWidth;
+        bool narrow = w < CodeSuggestionToken.NarrowWidth;
+        if (compact != _isCompact || narrow != _isNarrow)
+        {
+            _isCompact = compact;
+            _isNarrow = narrow;
+            _viewEngine.IsNarrow = narrow;
+            SyncRootAttributes();
+            SyncResponsiveImperative();
+            SyncBarsImperative();
+            InvalidateCodeSurface();
+        }
+    }
+
+    private Size MeasureCountsSurface(DrawingSurfaceMeasureContext ctx)
+        => _countsEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens());
+
+    private void PaintCountsSurface(DrawingSurfacePaintContext ctx)
+        => _countsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+
+    private void PaintCopySurface(DrawingSurfacePaintContext ctx)
+        => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens(), _icons);
+
+    private void PaintCodeSurface(DrawingSurfacePaintContext ctx)
+        => _viewEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+
+    private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
+        => _statusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), _icons, EffectiveMotionLevel);
+
+    private void InvalidateCodeSurface() => (_codeSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateStatusSurface() => (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateCopySurface() => (_copySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateCountsSurface() => (_countsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private void InvalidateAllSurfaces()
+    {
+        InvalidateCodeSurface();
+        InvalidateStatusSurface();
+        InvalidateCopySurface();
+        InvalidateCountsSurface();
+        for (int i = 0; i < _barPool.Count; i++)
+        {
+            (_barPool[i].SummarySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+    }
+
+    // ---- Input Handlers ----
+
+    private void HandleRootKeyDown(KeyEvent e)
+    {
+        HandOver();
+        if (!AreShortcutsEnabled) return;
+
+        bool cmd = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool altOrShift = (e.Modifiers & (KeyModifiers.Alt | KeyModifiers.Shift)) != 0;
+        if (!cmd || altOrShift) return;
+
+        if (e.PhysicalKey == PhysicalKey.Enter || string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            if (AcceptAll() > 0 || EffectiveStatus == CodeSuggestionStatus.Ready)
+            {
+                e.PreventDefault();
+            }
+        }
+        else if (e.PhysicalKey == PhysicalKey.Backspace || string.Equals(e.Key, "Backspace", StringComparison.Ordinal))
+        {
+            if (RejectAll() > 0 || EffectiveStatus == CodeSuggestionStatus.Ready)
+            {
+                e.PreventDefault();
+            }
+        }
+        else if (e.PhysicalKey == PhysicalKey.KeyZ || string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase))
+        {
+            if (UndoLast())
+            {
+                e.PreventDefault();
+            }
+        }
+    }
+
+    private void HandleCodeAreaKeyDown(KeyEvent e)
+    {
+        HandOver();
+        if (e.Modifiers != KeyModifiers.None) return;
+        const float step = 40f;
+        if (e.PhysicalKey == PhysicalKey.ArrowLeft || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
+        {
+            _viewEngine.ScrollX = MathF.Max(0f, _viewEngine.ScrollX - step);
+            InvalidateCodeSurface();
+            e.PreventDefault();
+        }
+        else if (e.PhysicalKey == PhysicalKey.ArrowRight || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
+        {
+            _viewEngine.ScrollX += step;
+            InvalidateCodeSurface();
+            e.PreventDefault();
+        }
+    }
+
+    private void HandleBarAction(int poolIndex, CodeSuggestionDecision decision)
+    {
+        HandOver();
+        if (poolIndex < 0 || poolIndex >= _barPool.Count) return;
+        if (_barPool[poolIndex].BoundHunkId is { } id)
+        {
+            DecideOne(id, decision);
+        }
+    }
+
+    private static string StatusAttribute(CodeSuggestionStatus status) => status switch
+    {
+        CodeSuggestionStatus.Thinking => "thinking",
+        CodeSuggestionStatus.Streaming => "streaming",
+        CodeSuggestionStatus.Error => "error",
+        _ => "ready",
+    };
+
+    // ---- Build (runs ONCE on mount; 0 per-frame DOM rebuilds) ----
+
+    protected override Node Build()
+    {
+        _buildCount++;
+        var labels = Labels;
+        string fileName = EffectiveFileName;
+        string? filePath = EffectiveFilePath;
+        string instruction = EffectiveInstruction;
+        string? modelName = EffectiveModelName;
+        string monogram = CodeSuggestionDiff.MonogramOf(fileName);
+
+        // Ensure bar pool is sized for initial hunks
+        int neededPool = Math.Max(DefaultBarPoolSize, Math.Max(Hunks?.Count ?? 0, Simulation?.Hunks?.Count ?? 0));
+        while (_barPool.Count < neededPool)
+        {
+            _barPool.Add(new PooledBarSlot());
+        }
+
+        // Hidden width probe for 520px / 440px responsive breakpoints
+        var widthProbe = new DrawingSurface(_paintMeasureProbe)
+        {
+            Ref = _measureProbeRef,
+            Class = "pointer-events-none absolute inset-0 block",
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width > 1f) UpdateBreakpoints(box.Width);
+            },
+        };
+        widthProbe.Attributes["aria-hidden"] = "true";
+
+        // ---- 1. Header ----
+        var markDoc = (UsesSample ? Simulation?.ModelMark : null) ?? ModelMark ?? ArcIcons.Sparkles;
+        var markColor = (UsesSample ? Simulation?.ModelMarkColor : null) ?? ModelMarkColor;
+        var markGlyph = ArcSpecialAiParts.Glyph(markDoc, "size-4 shrink-0 pointer-events-none");
+        if (markColor is { } mc)
+        {
+            markGlyph.Style = $"color:{ArcSpecialAiParts.CssColor(mc)};";
+        }
+
+        var markBox = new Div
+        {
+            Class = "flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border-subtle bg-surface-muted text-foreground",
+            Children = [markGlyph],
+        };
+
+        var titleStack = new NodeList(2);
+        titleStack.Add(new UIText(instruction)
+        {
+            Class = "truncate text-[14px] leading-[20px] font-medium text-foreground",
+        });
+        if (!string.IsNullOrEmpty(modelName))
+        {
+            titleStack.Add(new UIText(modelName)
+            {
+                Class = "truncate text-[12px] leading-[16px] text-muted",
+            });
+        }
+
+        var headerControls = new NodeList(2);
+        if (ShowViewModeToggle)
+        {
+            var viewToggle = new UIButton
+            {
+                Ref = _viewToggleBtnRef,
+                Class = "inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-border bg-surface px-2 text-[11px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                OnClick = _ =>
+                {
+                    HandOver();
+                    SetDiffViewMode(_diffViewMode == CodeSuggestionDiffViewMode.Unified
+                        ? CodeSuggestionDiffViewMode.Split
+                        : CodeSuggestionDiffViewMode.Unified);
+                },
+                Children =
+                [
+                    ArcSpecialAiParts.Glyph(ArcIcons.Columns2, "size-3.5 shrink-0 pointer-events-none"),
+                    new Span(_diffViewMode == CodeSuggestionDiffViewMode.Split ? labels.SplitView : labels.UnifiedView),
+                ],
+            };
+            viewToggle.Attributes["type"] = "button";
+            viewToggle.Attributes["data-slot"] = "arc-code-suggestion-view-toggle";
+            viewToggle.Attributes["aria-pressed"] = _diffViewMode == CodeSuggestionDiffViewMode.Split ? "true" : "false";
+            headerControls.Add(viewToggle);
+        }
+
+        if (ShowCopyButton)
+        {
+            var copySurface = new DrawingSurface(_paintCopy)
+            {
+                Ref = _copySurfaceRef,
+                Class = "size-4 block pointer-events-none",
+                Role = Role.Image,
+            };
+            copySurface.Attributes["aria-hidden"] = "true";
+
+            var copyBtn = new UIButton
+            {
+                Ref = _copyBtnRef,
+                Class = "inline-flex size-7 cursor-pointer items-center justify-center rounded-control border border-border bg-surface text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                OnClick = _ => { HandOver(); CopyCode(); },
+                OnPointerEnter = _ => { _copyEngine.SetHovered(true); InvalidateCopySurface(); },
+                OnPointerLeave = _ => { _copyEngine.SetHovered(false); InvalidateCopySurface(); },
+                Children = [copySurface],
+            };
+            copyBtn.Attributes["type"] = "button";
+            copyBtn.Attributes["data-slot"] = "arc-code-suggestion-copy";
+            copyBtn.Attributes["aria-label"] = labels.CopyCode;
+            headerControls.Add(copyBtn);
+        }
+
+        var header = new Div
+        {
+            Class = "flex items-center justify-between gap-2.5 px-4 pt-3.5 pb-3",
             Children =
             [
-                new UIText(FormattableString.Invariant($"{hunks.Count} hunks")) { Class = "text-[11px] text-muted tabular-nums" },
-                new Div { Class = "flex items-center gap-2", Children = footerActions },
+                new Div
+                {
+                    Class = "flex min-w-0 flex-1 items-center gap-2.5",
+                    Children =
+                    [
+                        markBox,
+                        new Div { Class = "flex min-w-0 flex-1 flex-col", Children = titleStack },
+                    ],
+                },
+                new Div { Class = "flex shrink-0 items-center gap-1.5", Children = headerControls },
             ],
         };
 
-        return ArcSpecialAiParts.Style(
-            new Div
+        // ---- 2. Editor Panel (File Tab + Retained Code Surface + Pooled Review Bars) ----
+        var tabLeft = new NodeList(3);
+        if (ShowsFileMark && monogram.Length > 0)
+        {
+            tabLeft.Add(new Div
             {
+                Class = "flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-surface-muted text-[7.5px] font-bold tracking-tight text-secondary select-none",
+                Children = [new Span(monogram)],
+            });
+        }
+        tabLeft.Add(new UIText(fileName)
+        {
+            Class = "shrink-0 font-mono text-[12px] font-medium text-foreground",
+        });
+        tabLeft.Add(new UIText(filePath ?? string.Empty)
+        {
+            Ref = _folderRef,
+            Class = "min-w-0 flex-1 truncate font-mono text-[12px] text-muted",
+            Style = !string.IsNullOrEmpty(filePath) ? "display:block;" : "display:none;",
+        });
+
+        var countsSurface = new DrawingSurface(_paintCounts)
+        {
+            Ref = _countsSurfaceRef,
+            Class = "h-[18px] shrink-0 block",
+            Role = Role.Image,
+            Measure = _measureCounts,
+        };
+        countsSurface.Attributes["data-slot"] = "arc-code-suggestion-counts";
+
+        var fileTab = new Div
+        {
+            Class = "flex h-9 items-center justify-between gap-2 border-b border-border-subtle px-3",
+            Children =
+            [
+                new Div { Class = "flex min-w-0 flex-1 items-center gap-2", Children = tabLeft },
+                countsSurface,
+            ],
+        };
+
+        var codeSurface = new DrawingSurface(_paintCode)
+        {
+            Ref = _codeSurfaceRef,
+            Class = "w-full block",
+            Style = FormattableString.Invariant($"height:{MathF.Ceiling(_viewEngine.TotalHeight):0}px;"),
+            Role = Role.Image,
+        };
+        codeSurface.Attributes["data-slot"] = "arc-code-suggestion-canvas";
+
+        // Pooled review bar overlays (updated imperatively with 0 DOM rebuilds)
+        var codeAreaChildren = new NodeList(1 + _barPool.Count);
+        codeAreaChildren.Add(codeSurface);
+
+        for (int i = 0; i < _barPool.Count; i++)
+        {
+            int idx = i;
+            var slot = _barPool[i];
+
+            var sumSurface = new DrawingSurface(ctx => slot.SummaryEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens()))
+            {
+                Ref = slot.SummarySurfaceRef,
+                Class = "h-6 min-w-0 flex-1 block pointer-events-none",
+                Role = Role.Image,
+            };
+            sumSurface.Attributes["aria-hidden"] = "true";
+
+            var rejectBtn = new UIButton(labels.Reject)
+            {
+                Ref = slot.RejectBtnRef,
+                Class = "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border-0 bg-transparent px-2.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                OnClick = _ => HandleBarAction(idx, CodeSuggestionDecision.Rejected),
+            };
+            rejectBtn.Attributes["type"] = "button";
+
+            var acceptBtn = new UIButton(labels.Accept)
+            {
+                Ref = slot.AcceptBtnRef,
+                Class = "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface-muted px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground hover:border-transparent",
+                OnClick = _ => HandleBarAction(idx, CodeSuggestionDecision.Accepted),
+            };
+            acceptBtn.Attributes["type"] = "button";
+
+            var barEl = new Div
+            {
+                Key = "cs-bar-" + i.ToString(CultureInfo.InvariantCulture),
+                Ref = slot.ContainerRef,
+                Class = "absolute left-0 right-0 flex items-center justify-between gap-2 overflow-hidden border-t border-border-subtle bg-surface px-3",
+                Style = "display:none;top:0px;height:0px;opacity:0;pointer-events:none;",
                 Children =
                 [
-                    header,
-                    promptRow,
-                    new Div { Class = "flex flex-col", Children = bodyNodes },
-                    footer,
+                    sumSurface,
+                    new Div
+                    {
+                        Class = "flex shrink-0 items-center gap-1.5",
+                        Children = [rejectBtn, acceptBtn],
+                    },
                 ],
+            };
+            codeAreaChildren.Add(barEl);
+        }
+
+        string codeAreaStyle = float.IsFinite(MaxCodeHeight)
+            ? FormattableString.Invariant($"max-height:{MaxCodeHeight:0}px;overflow-y:auto;")
+            : string.Empty;
+
+        var codeArea = new Div
+        {
+            Ref = _codeAreaRef,
+            Class = "relative w-full bg-background outline-none",
+            Style = codeAreaStyle,
+            Role = Role.Region,
+            TabIndex = 0,
+            OnKeyDown = HandleCodeAreaKeyDown,
+            Children = codeAreaChildren,
+        };
+        codeArea.Attributes["aria-label"] = labels.CodeName(fileName);
+
+        var editorPanel = new Div
+        {
+            Class = "mx-3 flex flex-col overflow-hidden rounded-[12px] border border-border bg-background",
+            Children = [fileTab, codeArea],
+        };
+
+        // ---- 3. Footer (Retained Status Surface + Action Buttons) ----
+        var statusSurface = new DrawingSurface(_paintStatus)
+        {
+            Ref = _statusSurfaceRef,
+            Class = "h-7 min-w-0 flex-1 block",
+            Role = Role.Image,
+        };
+        statusSurface.Attributes["data-slot"] = "arc-code-suggestion-status";
+
+        var stopBtn = new UIButton(labels.Stop)
+        {
+            Ref = _stopBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Style = "display:none;",
+            OnClick = _ => Stop(),
+        };
+        stopBtn.Attributes["type"] = "button";
+        stopBtn.Attributes["data-slot"] = "arc-code-suggestion-stop";
+
+        var undoBtn = new UIButton(labels.Undo)
+        {
+            Ref = _undoBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-surface-muted hover:text-foreground",
+            Style = "display:none;",
+            OnClick = _ => { HandOver(); UndoLast(); },
+        };
+        undoBtn.Attributes["type"] = "button";
+        undoBtn.Attributes["data-slot"] = "arc-code-suggestion-undo";
+
+        var rejectAllBtn = new UIButton(labels.RejectAll)
+        {
+            Ref = _rejectAllBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-3 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+            Style = "display:none;",
+            OnClick = _ => { HandOver(); RejectAll(); },
+        };
+        rejectAllBtn.Attributes["type"] = "button";
+        rejectAllBtn.Attributes["data-slot"] = "arc-code-suggestion-reject-all";
+
+        var acceptAllHint = new Span(OperatingSystem.IsMacOS() ? labels.AcceptAllHintMac : labels.AcceptAllHint)
+        {
+            Ref = _acceptAllHintRef,
+            Class = "text-[11px] opacity-75",
+            Style = AreShortcutsEnabled ? "display:inline;" : "display:none;",
+        };
+
+        var acceptAllBtn = new UIButton
+        {
+            Ref = _acceptAllBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border-0 bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong",
+            Style = "display:none;",
+            OnClick = _ => { HandOver(); AcceptAll(); },
+            Children = [new Span(labels.AcceptAll), acceptAllHint],
+        };
+        acceptAllBtn.Attributes["type"] = "button";
+        acceptAllBtn.Attributes["data-slot"] = "arc-code-suggestion-accept-all";
+
+        var regenBtn = new UIButton
+        {
+            Ref = _regenerateBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Style = "display:none;",
+            OnClick = _ => { HandOver(); Regenerate(); },
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 shrink-0 pointer-events-none"), new Span(labels.Regenerate)],
+        };
+        regenBtn.Attributes["type"] = "button";
+        regenBtn.Attributes["data-slot"] = "arc-code-suggestion-regenerate";
+
+        var retryBtn = new UIButton(labels.Retry)
+        {
+            Ref = _retryBtnRef,
+            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Style = "display:none;",
+            OnClick = _ => { HandOver(); Regenerate(); },
+        };
+        retryBtn.Attributes["type"] = "button";
+        retryBtn.Attributes["data-slot"] = "arc-code-suggestion-retry";
+
+        var actionsRow = new Div
+        {
+            Ref = _actionsRowRef,
+            Class = "flex shrink-0 items-center justify-end gap-2",
+            Children = [stopBtn, undoBtn, rejectAllBtn, acceptAllBtn, regenBtn, retryBtn],
+        };
+
+        var footer = new Div
+        {
+            Ref = _footerRef,
+            Class = "flex min-h-[56px] items-center justify-between gap-3 px-4 py-3",
+            Children = [statusSurface, actionsRow],
+        };
+
+        var announcer = new Div
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            Role = Role.Status,
+        };
+        announcer.Attributes["aria-live"] = "polite";
+
+        var root = ArcSpecialAiParts.Style(
+            new Div
+            {
+                Ref = _rootRef,
+                TabIndex = -1,
+                OnKeyDown = HandleRootKeyDown,
+                OnPointerDown = _ => HandOver(),
+                OnPointerEnter = _ => HandOver(),
+                Children = [widthProbe, header, editorPanel, footer, announcer],
             },
             "arc-code-suggestion",
-            "flex w-full flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-resting text-foreground",
+            "relative flex w-full max-w-[720px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
+
+        root.Attributes["aria-label"] = labels.CardName(instruction);
+        root.Attributes["data-status"] = StatusAttribute(EffectiveStatus);
+        root.Attributes["data-view-mode"] = _diffViewMode == CodeSuggestionDiffViewMode.Split ? "split" : "unified";
+        root.Attributes["data-pending"] = _pendingCount.ToString(CultureInfo.InvariantCulture);
+
+        return root;
     }
 }

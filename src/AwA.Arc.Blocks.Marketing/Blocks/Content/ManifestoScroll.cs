@@ -23,7 +23,22 @@ public sealed partial class ManifestoScroll : Component
         "When craft is baked into the primitives, teams ship faster without lowering the bar.",
     ];
 
+    private static readonly Point[] SignaturePoints =
+    [
+        new(0.03f, 0.72f), new(0.10f, 0.24f), new(0.15f, 0.74f), new(0.22f, 0.42f),
+        new(0.28f, 0.68f), new(0.35f, 0.36f), new(0.41f, 0.70f), new(0.49f, 0.50f),
+        new(0.56f, 0.28f), new(0.61f, 0.72f), new(0.70f, 0.48f), new(0.79f, 0.62f),
+        new(0.92f, 0.54f),
+    ];
+
     private readonly State<double> _progress = new(68.0);
+    private readonly Ref<Element> _sigSurfaceRef = new();
+    private readonly PathBuilder _sigPath = new();
+    private Action<DrawingSurfacePaintContext>? _sigPaintDelegate;
+    private double _lastSigProgress;
+    private int _sigPaintVersion;
+
+    internal int SignaturePaintCount { get; private set; }
 
     public string Eyebrow { get; set; } = "DESIGN MANIFESTO · 2026";
     public string Signatory { get; set; } = "The Arc Design Systems Team";
@@ -65,13 +80,19 @@ public sealed partial class ManifestoScroll : Component
             });
         }
 
-        var tokens = ArcThemeManager.Tokens;
-        var signatureCanvas = new PaintSurface((dc, bounds) => DrawSignature(dc, bounds, sigProgress, tokens))
+        _lastSigProgress = sigProgress;
+        _sigPaintVersion++;
+        _sigPaintDelegate ??= PaintSignature;
+        var signatureCanvas = new DrawingSurface(_sigPaintDelegate)
         {
+            Ref = _sigSurfaceRef,
             Width = 220f,
             Height = 46f,
-            Class = "w-56 h-12 block",
+            PaintVersion = _sigPaintVersion,
+            ClipToBounds = true,
+            Class = "w-56 h-12 block select-none",
         };
+        signatureCanvas.Attributes["data-slot"] = "arc-manifesto-signature";
 
         var controls = new Div
         {
@@ -155,44 +176,41 @@ public sealed partial class ManifestoScroll : Component
             ]);
     }
 
-    private static void DrawSignature(DrawingContext dc, Rect bounds, double progress, ArcDesignTokens tokens)
+    private void PaintSignature(DrawingSurfacePaintContext ctx)
     {
+        SignaturePaintCount++;
+        var bounds = ctx.ContentBox;
         if (bounds.Width <= 10f || bounds.Height <= 10f) return;
 
-        // Baseline
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        double progress = _lastSigProgress;
+
         float baseY = bounds.Bottom - 8f;
         dc.DrawLine(new Point(bounds.Left, baseY), new Point(bounds.Right, baseY), ArcColor.WithOpacity(tokens.BorderStrong, 0.5), new Stroke(1f));
 
         if (progress <= 0.01) return;
 
-        // Stylized cursive stroke points normalized to [0..1]
-        Point[] pts =
-        [
-            new(0.03f, 0.72f), new(0.10f, 0.24f), new(0.15f, 0.74f), new(0.22f, 0.42f),
-            new(0.28f, 0.68f), new(0.35f, 0.36f), new(0.41f, 0.70f), new(0.49f, 0.50f),
-            new(0.56f, 0.28f), new(0.61f, 0.72f), new(0.70f, 0.48f), new(0.79f, 0.62f),
-            new(0.92f, 0.54f),
-        ];
-
+        var pts = SignaturePoints;
         int totalSegs = pts.Length - 1;
         double scaled = progress * totalSegs;
         int full = Math.Min(totalSegs, (int)Math.Floor(scaled));
         double rem = scaled - full;
 
-        var pb = new PathBuilder();
+        _sigPath.Clear();
         Point Map(Point p) => new(bounds.Left + p.X * bounds.Width, bounds.Top + p.Y * bounds.Height);
-        pb.MoveTo(Map(pts[0]));
+        _sigPath.MoveTo(Map(pts[0]));
         for (int i = 1; i <= full; i++)
         {
-            pb.LineTo(Map(pts[i]));
+            _sigPath.LineTo(Map(pts[i]));
         }
         if (full < totalSegs && rem > 0.001)
         {
             var a = Map(pts[full]);
             var b = Map(pts[full + 1]);
-            pb.LineTo(new Point(a.X + (b.X - a.X) * (float)rem, a.Y + (b.Y - a.Y) * (float)rem));
+            _sigPath.LineTo(new Point(a.X + (b.X - a.X) * (float)rem, a.Y + (b.Y - a.Y) * (float)rem));
         }
 
-        dc.StrokePath(pb.ToPath(), tokens.Accent, new Stroke(2.2f));
+        dc.StrokePath(_sigPath.ToPathShared(), tokens.Accent, new Stroke(2.2f, StrokeCap.Round, StrokeJoin.Round));
     }
 }

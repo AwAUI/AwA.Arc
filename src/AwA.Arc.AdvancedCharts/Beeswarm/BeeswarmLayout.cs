@@ -20,6 +20,14 @@ public static class BeeswarmLayout
     private static readonly double[] s_niceFactors = [1, 2, 2.5, 5, 10];
     private static readonly double[] s_logMultipliers = [1, 2, 5];
 
+    private readonly struct BlockedInterval(double lo, double hi) : IComparable<BlockedInterval>
+    {
+        public readonly double Lo = lo;
+        public readonly double Hi = hi;
+
+        public int CompareTo(BlockedInterval other) => Lo.CompareTo(other.Lo);
+    }
+
     private sealed class CandidateItem
     {
         public required string StableKey;
@@ -353,7 +361,7 @@ public static class BeeswarmLayout
                 sortedRowOrders[r] = order;
             }
 
-            var activeNeighbors = new List<int>(64);
+            var blockedIntervals = new BlockedInterval[dots.Length];
             var placedX = new double[dots.Length];
             var placedY = new double[dots.Length];
             var placedR = new double[dots.Length];
@@ -382,7 +390,7 @@ public static class BeeswarmLayout
                         placedX,
                         placedY,
                         placedR,
-                        activeNeighbors);
+                        blockedIntervals);
                     if (rowPeak > peakExtent)
                     {
                         peakExtent = rowPeak;
@@ -587,6 +595,7 @@ public static class BeeswarmLayout
     /// <summary>
     /// Exact circle-circle non-overlapping packing for one row.
     /// Every dot keeps its exact X coordinate and takes the valid Y closest to 0 with symmetric tie-breaking.
+    /// Uses 1D vertical forbidden-interval merging per dot (O(K log K) instead of O(K^2)).
     /// </summary>
     private static double PackRow(
         double[] dotExactX,
@@ -600,8 +609,9 @@ public static class BeeswarmLayout
         double[] placedX,
         double[] placedY,
         double[] placedR,
-        List<int> activeNeighbors)
+        BlockedInterval[] intervals)
     {
+        const double MergeTolerance = TangentEpsilon + 1e-9;
         int count = order.Length;
         double maxPlacedRadius = 0.0;
         int balance = 0;
@@ -613,8 +623,10 @@ public static class BeeswarmLayout
             double x = dotExactX[dotIndex];
             double r = Math.Max(minRadius, baseRadius * candidates[dotIndex].SizeFactor);
 
-            // Scan backwards only through previously placed dots within one diameter of x.
-            activeNeighbors.Clear();
+            // Scan backwards only through previously placed dots within one diameter of x,
+            // projecting each horizontally overlapping circle onto its forbidden vertical interval.
+            int intervalCount = 0;
+            bool zeroBlocked = false;
             double cutoff = r + maxPlacedRadius + pad;
             for (int j = i - 1; j >= 0; j--)
             {
@@ -623,35 +635,86 @@ public static class BeeswarmLayout
                 {
                     break;
                 }
-                if (dx < r + placedR[j] + pad)
+                double minDist = r + placedR[j] + pad;
+                if (dx < minDist)
                 {
-                    activeNeighbors.Add(j);
+                    double dySq = minDist * minDist - dx * dx;
+                    double halfSpan = dySq > 0 ? Math.Sqrt(dySq) : 0;
+                    double py = placedY[j];
+                    double lo = py - halfSpan;
+                    double hi = py + halfSpan;
+                    intervals[intervalCount++] = new BlockedInterval(lo, hi);
+                    if (lo < 0.0 && hi > 0.0)
+                    {
+                        zeroBlocked = true;
+                    }
                 }
             }
 
             double chosenY = 0.0;
-            if (activeNeighbors.Count > 0 && !IsClear(0.0, x, r, pad, placedX, placedY, placedR, activeNeighbors))
+            if (zeroBlocked)
             {
-                double bestY = 0.0;
-                double bestAbs = double.PositiveInfinity;
-                bool preferNegative = balance > 0 || (balance == 0 && (i & 1) == 0);
-
-                for (int n = 0; n < activeNeighbors.Count; n++)
+                // Sort forbidden intervals by lower bound (insertion sort for tiny K, Array.Sort otherwise).
+                if (intervalCount <= 16)
                 {
-                    int j = activeNeighbors[n];
-                    double dx = x - placedX[j];
-                    double minDist = r + placedR[j] + pad;
-                    double dySq = minDist * minDist - dx * dx;
-                    double dy = (dySq > 0 ? Math.Sqrt(dySq) : 0) + TangentEpsilon;
-
-                    // Try both sides of neighbor j: above (negative Y) and below (positive Y).
-                    double candA = placedY[j] - dy;
-                    double candB = placedY[j] + dy;
-                    ConsiderCandidate(candA, x, r, pad, placedX, placedY, placedR, activeNeighbors, preferNegative, ref bestY, ref bestAbs);
-                    ConsiderCandidate(candB, x, r, pad, placedX, placedY, placedR, activeNeighbors, preferNegative, ref bestY, ref bestAbs);
+                    for (int a = 1; a < intervalCount; a++)
+                    {
+                        var key = intervals[a];
+                        int b = a - 1;
+                        while (b >= 0 && intervals[b].Lo > key.Lo)
+                        {
+                            intervals[b + 1] = intervals[b];
+                            b--;
+                        }
+                        intervals[b + 1] = key;
+                    }
+                }
+                else
+                {
+                    Array.Sort(intervals, 0, intervalCount);
                 }
 
-                chosenY = double.IsFinite(bestAbs) ? bestY : 0.0;
+                // Merge overlapping/touching forbidden intervals on the fly to locate the merged block covering 0.
+                double blockLo = intervals[0].Lo;
+                double blockHi = intervals[0].Hi;
+                for (int n = 1; n < intervalCount; n++)
+                {
+                    var iv = intervals[n];
+                    if (iv.Lo <= blockHi + MergeTolerance)
+                    {
+                        if (iv.Hi > blockHi)
+                        {
+                            blockHi = iv.Hi;
+                        }
+                    }
+                    else
+                    {
+                        if (blockLo <= 0.0 && blockHi >= 0.0)
+                        {
+                            break;
+                        }
+                        blockLo = iv.Lo;
+                        blockHi = iv.Hi;
+                    }
+                }
+
+                double candNeg = blockLo - TangentEpsilon;
+                double candPos = blockHi + TangentEpsilon;
+                double absNeg = -candNeg;
+                double absPos = candPos;
+                if (absNeg < absPos - 1e-3)
+                {
+                    chosenY = candNeg;
+                }
+                else if (absPos < absNeg - 1e-3)
+                {
+                    chosenY = candPos;
+                }
+                else
+                {
+                    bool preferNegative = balance > 0 || (balance == 0 && (i & 1) == 0);
+                    chosenY = preferNegative ? candNeg : candPos;
+                }
             }
 
             placedX[i] = x;
@@ -680,69 +743,6 @@ public static class BeeswarmLayout
         }
 
         return peakExtent;
-    }
-
-    private static void ConsiderCandidate(
-        double candidateY,
-        double x,
-        double r,
-        double pad,
-        double[] placedX,
-        double[] placedY,
-        double[] placedR,
-        List<int> activeNeighbors,
-        bool preferNegative,
-        ref double bestY,
-        ref double bestAbs)
-    {
-        double abs = Math.Abs(candidateY);
-        if (abs > bestAbs + 1e-3)
-        {
-            return;
-        }
-        if (!IsClear(candidateY, x, r, pad, placedX, placedY, placedR, activeNeighbors))
-        {
-            return;
-        }
-        if (abs < bestAbs - 1e-3)
-        {
-            bestY = candidateY;
-            bestAbs = abs;
-        }
-        else
-        {
-            // Tie-break symmetrically toward the lighter side of the centerline.
-            bool candNeg = candidateY < 0;
-            if (candNeg == preferNegative && (bestY < 0) != preferNegative)
-            {
-                bestY = candidateY;
-                bestAbs = abs;
-            }
-        }
-    }
-
-    private static bool IsClear(
-        double candidateY,
-        double x,
-        double r,
-        double pad,
-        double[] placedX,
-        double[] placedY,
-        double[] placedR,
-        List<int> activeNeighbors)
-    {
-        for (int n = 0; n < activeNeighbors.Count; n++)
-        {
-            int k = activeNeighbors[n];
-            double dx = x - placedX[k];
-            double dy = candidateY - placedY[k];
-            double minDist = r + placedR[k] + pad;
-            if (dx * dx + dy * dy < minDist * minDist)
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static double MapValue(

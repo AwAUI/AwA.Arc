@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
@@ -13,8 +14,12 @@ namespace AwA.Arc.Blocks;
 public sealed record GalaxyCustomer(string Id, string Name, string Tier, string HealthBand, double ArrUsd, int Seats, double AngleRad, double Radius);
 
 /// <summary>
-/// Customer portfolio scatter/galaxy visualizer sized by ARR and colored by health band,
-/// with cluster grouping modes (Galaxy, By Health, By Tier), focus filter, and live cluster totals.
+/// Customer portfolio galaxy visualizer (1:1 port of official <c>TKCode.Arc/Blocks/Showpieces/CustomerGalaxy</c>):
+/// <para>
+/// Sized by ARR and colored by health band on a retained <see cref="DrawingSurface"/> with 60Hz spring-morphed
+/// cluster transitions (Galaxy, By Health, By Tier), direct canvas dot hover &amp; click selection, drag-to-pan,
+/// smooth spring zoom, focus cohort filtering, live cluster totals, and zero per-frame DOM rebuilds or idle timers.
+/// </para>
 /// </summary>
 public sealed partial class CustomerGalaxy : Component
 {
@@ -26,6 +31,18 @@ public sealed partial class CustomerGalaxy : Component
     ];
 
     private static readonly string[] FocusFilters = ["All", "Healthy", "Watch", "At Risk"];
+    private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+
+    private struct DotSpring
+    {
+        public float X, Y;
+        public float Vx, Vy;
+        public float TargetX, TargetY;
+        public float Radius;
+        public float Alpha;
+        public float TargetAlpha;
+        public bool Initialized;
+    }
 
     private readonly State<string> _groupMode = new("galaxy");
     private readonly State<string> _focusBand = new("All");
@@ -33,41 +50,152 @@ public sealed partial class CustomerGalaxy : Component
     private readonly State<string> _selectedId = new("c1");
     private readonly State<string> _announcement = new("");
 
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly PathBuilder _ringPath = new();
+    private DotSpring[] _dots = Array.Empty<DotSpring>();
+    private IReadOnlyList<GalaxyCustomer> _lastCustomers = Array.Empty<GalaxyCustomer>();
+    private double _lastMaxArr = 1.0;
+
+    // Imperative camera / motion state (0 DOM rebuilds during drag/zoom/morph!)
+    private float _currentZoom = 1f;
+    private float _targetZoom = 1f;
+    private float _zoomVel;
+    private float _panX;
+    private float _panY;
+    private bool _dragging;
+    private Point _lastPointer;
+    private Rect _lastBounds = new(0, 0, 560, 290);
+    private string? _hoveredId;
+
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private IDisposable? _frameSchedule;
+    private Action? _tickAction;
+    private int _paintVersion;
+    private bool _readyFired;
+
+    // ---- Diagnostics ----
+    internal int BuildCount { get; private set; }
+    internal int PaintCount { get; private set; }
+    internal int FrameTickCount { get; private set; }
+    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal string? HoveredCustomerId => _hoveredId;
+
     public string Title { get; set; } = "Customer ARR galaxy";
     public string Subtitle { get; set; } = "Every customer plotted by ARR size and health band. Group into clusters or zoom into risk cohorts.";
     public IReadOnlyList<GalaxyCustomer> Customers { get; set; } = DefaultCustomers;
+    public ArcMotionLevel? MotionLevel { get; set; }
+    public Action<CustomerGalaxy>? OnReady { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    public string ActiveGroupMode => _groupMode.Peek();
+    public string ActiveFocusBand => _focusBand.Peek();
+    public string ActiveSelectedId => _selectedId.Peek();
+    public double ActiveZoom => _zoom.Peek();
+
+    private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+
+    /// <summary>Switches clustering mode with smooth 60Hz spring morph on the retained canvas.</summary>
+    public void SetGroupMode(string mode)
+    {
+        _groupMode.Value = mode;
+        _announcement.Value = "Grouped customer galaxy by " + mode;
+        RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full);
+    }
+
+    /// <summary>Selects a customer account by ID.</summary>
+    public void SelectCustomer(string id)
+    {
+        _selectedId.Value = id;
+        var customers = Customers ?? Array.Empty<GalaxyCustomer>();
+        for (int i = 0; i < customers.Count; i++)
+        {
+            if (string.Equals(customers[i].Id, id, StringComparison.Ordinal))
+            {
+                _announcement.Value = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Selected {0} ({1} ARR, {2}).",
+                    customers[i].Name,
+                    BlockParts.FormatCurrency(customers[i].ArrUsd),
+                    customers[i].HealthBand);
+                break;
+            }
+        }
+        InvalidateSurface();
+    }
+
+    /// <summary>Resets zoom and pan offset to 1.0x centered.</summary>
+    public void ResetView()
+    {
+        _panX = 0f;
+        _panY = 0f;
+        _targetZoom = 1f;
+        _zoom.Value = 1.0;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _currentZoom = 1f;
+            _zoomVel = 0f;
+        }
+        RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full);
+    }
+
+    protected override void OnUnmount()
+    {
+        StopAnimationLoop();
+    }
+
     protected override Node Build()
     {
-        var tokens = ArcThemeManager.Tokens;
+        BuildCount++;
         var customers = Customers ?? Array.Empty<GalaxyCustomer>();
         string mode = _groupMode.Value;
         string focus = _focusBand.Value;
         double zoom = Math.Clamp(_zoom.Value, 0.7, 1.8);
+        _targetZoom = (float)zoom;
+        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        {
+            _currentZoom = _targetZoom;
+            _zoomVel = 0f;
+        }
+
+        _lastCustomers = customers;
+        _lastMaxArr = customers.Count > 0 ? customers.Max(c => c.ArrUsd) : 1.0;
+        if (_dots.Length != customers.Count)
+        {
+            _dots = new DotSpring[customers.Count];
+        }
+        RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full && IsMounted, triggerLoop: false);
 
         var filtered = focus == "All"
             ? customers.ToArray()
             : customers.Where(c => string.Equals(c.HealthBand, focus, StringComparison.Ordinal)).ToArray();
 
         var selected = filtered.FirstOrDefault(c => string.Equals(c.Id, _selectedId.Value, StringComparison.Ordinal))
-            ?? (filtered.Length > 0 ? filtered[0] : customers[0]);
+            ?? (filtered.Length > 0 ? filtered[0] : (customers.Count > 0 ? customers[0] : null));
 
         double totalArr = filtered.Sum(c => c.ArrUsd);
         int totalSeats = filtered.Sum(c => c.Seats);
-        double maxArr = customers.Count > 0 ? customers.Max(c => c.ArrUsd) : 1;
+
+        UseEffect(() =>
+        {
+            if (!_readyFired)
+            {
+                _readyFired = true;
+                OnReady?.Invoke(this);
+            }
+            if (NeedsAnimation())
+            {
+                EnsureAnimationLoop();
+            }
+            return StopAnimationLoop;
+        });
 
         var trailing = new SegmentedControl
         {
             Options = GroupOptions,
             Value = mode,
             Size = ControlSize.Small,
-            OnValueChange = v =>
-            {
-                _groupMode.Value = v;
-                _announcement.Value = "Grouped customer galaxy by " + v;
-            },
+            OnValueChange = SetGroupMode,
         };
 
         var filterPills = new NodeList(FocusFilters.Length);
@@ -82,84 +210,29 @@ public sealed partial class CustomerGalaxy : Component
             }, count.ToString(CultureInfo.InvariantCulture)));
         }
 
-        Color bgCol = tokens.SurfaceMuted;
-        Color ringCol = tokens.Border;
-        Color healthyCol = tokens.Success;
-        Color watchCol = tokens.Warning;
-        Color riskCol = tokens.Danger;
-        Color focusCol = tokens.Foreground;
-
-        var surface = new PaintSurface((dc, bounds) =>
+        _paintDelegate ??= PaintSurface;
+        var surface = new DrawingSurface(_paintDelegate)
         {
-            dc.FillRoundRect(new RoundRect(bounds, 12f), ArcColor.WithOpacity(bgCol, 0.55));
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.5f;
-            float baseR = MathF.Min(bounds.Width, bounds.Height) * 0.40f * (float)zoom;
-
-            if (mode == "galaxy")
-            {
-                // Concentric orbit rings
-                for (int r = 1; r <= 3; r++)
-                {
-                    float rad = baseR * (r / 3f);
-                    dc.StrokePath(
-                        VectorPath.FromEllipse(new Rect(cx - rad, cy - rad, rad * 2f, rad * 2f)),
-                        ArcColor.WithOpacity(ringCol, 0.55),
-                        new Stroke(1f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [4f, 4f], dashOffset: 0f));
-                }
-            }
-            else
-            {
-                // Three cluster halos
-                for (int c = 0; c < 3; c++)
-                {
-                    float clusterX = bounds.Left + bounds.Width * (0.20f + c * 0.30f);
-                    float haloR = MathF.Min(bounds.Width * 0.14f, bounds.Height * 0.36f) * (float)Math.Min(1.25, zoom);
-                    dc.FillCircle(new Point(clusterX, cy), haloR, ArcColor.WithOpacity(ringCol, 0.18));
-                    dc.StrokePath(
-                        VectorPath.FromEllipse(new Rect(clusterX - haloR, cy - haloR, haloR * 2f, haloR * 2f)),
-                        ArcColor.WithOpacity(ringCol, 0.6),
-                        new Stroke(1f));
-                }
-            }
-
-            // Plot every customer dot
-            for (int i = 0; i < customers.Count; i++)
-            {
-                var c = customers[i];
-                bool inFocus = focus == "All" || string.Equals(c.HealthBand, focus, StringComparison.Ordinal);
-                bool isSel = string.Equals(c.Id, selected.Id, StringComparison.Ordinal);
-
-                Point pos = ComputeDotPosition(c, i, mode, bounds, cx, cy, baseR);
-                float dotR = 5f + (float)Math.Sqrt(c.ArrUsd / maxArr) * 15f;
-                Color dotCol = c.HealthBand switch
-                {
-                    "Healthy" => healthyCol,
-                    "Watch" => watchCol,
-                    _ => riskCol,
-                };
-
-                float alpha = inFocus ? (isSel ? 1.0f : 0.82f) : 0.18f;
-                if (isSel)
-                {
-                    dc.FillCircle(pos, dotR + 6f, ArcColor.WithOpacity(dotCol, 0.24));
-                }
-                dc.FillCircle(pos, dotR, ArcColor.WithOpacity(dotCol, alpha));
-                if (isSel)
-                {
-                    dc.StrokePath(
-                        VectorPath.FromEllipse(new Rect(pos.X - dotR - 2f, pos.Y - dotR - 2f, (dotR + 2f) * 2f, (dotR + 2f) * 2f)),
-                        focusCol,
-                        new Stroke(1.8f));
-                }
-            }
-        })
-        {
+            Ref = _surfaceRef,
             Width = 560f,
             Height = 290f,
+            PaintVersion = _paintVersion,
+            ClipToBounds = true,
+            OnContentBoxChanged = OnSurfaceBoxChanged,
             Style = "width: 100%; height: 290px;",
-            Class = "block",
+            Class = "block select-none",
         };
+        surface.Attributes["data-slot"] = "arc-customer-galaxy-surface";
+
+        var stage = new Div
+        {
+            Class = "relative w-full overflow-hidden rounded-control cursor-grab active:cursor-grabbing select-none",
+            OnPointerDown = OnStagePointerDown,
+            OnPointerMove = OnStagePointerMove,
+            OnPointerUp = OnStagePointerUp,
+            Children = [surface],
+        };
+        stage.Attributes["data-slot"] = "arc-customer-galaxy-stage";
 
         // Top accounts list in current focus
         var topList = filtered.OrderByDescending(c => c.ArrUsd).Take(6).ToArray();
@@ -167,18 +240,16 @@ public sealed partial class CustomerGalaxy : Component
         for (int i = 0; i < topList.Length; i++)
         {
             var c = topList[i];
-            bool active = string.Equals(c.Id, selected.Id, StringComparison.Ordinal);
+            string cid = c.Id;
+            bool active = selected is not null && string.Equals(c.Id, selected.Id, StringComparison.Ordinal);
             BlockStatusTone tone = c.HealthBand == "Healthy" ? BlockStatusTone.Success : (c.HealthBand == "Watch" ? BlockStatusTone.Warning : BlockStatusTone.Danger);
             accountRows.Add(new Div
             {
+                Key = cid,
                 Class = BlockParts.Cn(
                     "arc-analytics-surface flex items-center justify-between gap-2 rounded-control border px-3 py-2 cursor-pointer",
                     active ? "border-accent bg-accent-subtle/35" : "border-border bg-surface hover:bg-surface-muted"),
-                OnClick = _ =>
-                {
-                    _selectedId.Value = c.Id;
-                    _announcement.Value = string.Format(CultureInfo.InvariantCulture, "Selected {0} ({1} ARR, {2}).", c.Name, BlockParts.FormatCurrency(c.ArrUsd), c.HealthBand);
-                },
+                OnClick = _ => SelectCustomer(cid),
                 Children =
                 [
                     new Div
@@ -203,7 +274,6 @@ public sealed partial class CustomerGalaxy : Component
             });
         }
 
-        // Cluster label captions when grouped
         Node? clusterCaptions = null;
         if (mode != "galaxy")
         {
@@ -215,7 +285,7 @@ public sealed partial class CustomerGalaxy : Component
             };
         }
 
-        var canvasCol = new NodeList { surface };
+        var canvasCol = new NodeList { stage };
         if (clusterCaptions is not null) canvasCol.Add(clusterCaptions);
         canvasCol.Add(new Div
         {
@@ -228,7 +298,7 @@ public sealed partial class CustomerGalaxy : Component
                     Class = "flex-1",
                     Children = [new Slider { Min = 70, Max = 180, Step = 5, Value = Math.Round(zoom * 100), ValueChanged = v => _zoom.Value = v / 100.0 }],
                 },
-                BlockParts.PillButton("Reset", false, () => _zoom.Value = 1.0),
+                BlockParts.PillButton("Reset", false, ResetView),
             ],
         });
 
@@ -251,7 +321,7 @@ public sealed partial class CustomerGalaxy : Component
                             [
                                 BlockParts.KpiTile("In-view ARR", BlockParts.FormatCurrency(totalArr), filtered.Length.ToString(CultureInfo.InvariantCulture) + " accounts", true),
                                 BlockParts.KpiTile("Active seats", totalSeats.ToString("N0", CultureInfo.InvariantCulture), "Avg " + (filtered.Length > 0 ? (totalSeats / filtered.Length).ToString(CultureInfo.InvariantCulture) : "0") + " / acct", null),
-                                BlockParts.KpiTile("Selected account", selected.Name, BlockParts.FormatCurrency(selected.ArrUsd) + " · " + selected.HealthBand, selected.HealthBand == "Healthy"),
+                                BlockParts.KpiTile("Selected account", selected?.Name ?? "None", selected is not null ? BlockParts.FormatCurrency(selected.ArrUsd) + " · " + selected.HealthBand : "—", selected?.HealthBand == "Healthy"),
                             ],
                         },
                         new Div
@@ -277,6 +347,309 @@ public sealed partial class CustomerGalaxy : Component
             ]);
     }
 
+    // ---- Retained Surface Layout, Hit-Testing & 60Hz Spring Morph (0 DOM rebuilds!) ----
+
+    private void OnSurfaceBoxChanged(Rect box, float scale)
+    {
+        if (box.Width <= 4f || box.Height <= 4f) return;
+        _lastBounds = box;
+        RecomputeTargets(animate: false, triggerLoop: false);
+        InvalidateSurface();
+    }
+
+    private Point ToLocal(PointerEvent e)
+    {
+        if (_surfaceRef.Current is { } el)
+        {
+            var r = el.GetBoundingClientRect();
+            return new Point(e.Position.X - r.Left, e.Position.Y - r.Top);
+        }
+        return e.Position;
+    }
+
+    private string? HitTestDot(Point pt)
+    {
+        float bestSq = float.MaxValue;
+        string? best = null;
+        for (int i = 0; i < _dots.Length && i < _lastCustomers.Count; i++)
+        {
+            float dx = pt.X - (_dots[i].X + _panX);
+            float dy = pt.Y - (_dots[i].Y + _panY);
+            float dSq = dx * dx + dy * dy;
+            float hitR = _dots[i].Radius + 6f;
+            if (dSq <= hitR * hitR && dSq < bestSq)
+            {
+                bestSq = dSq;
+                best = _lastCustomers[i].Id;
+            }
+        }
+        return best;
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        var pt = ToLocal(e);
+        if (HitTestDot(pt) is { } hitId)
+        {
+            SelectCustomer(hitId);
+            return;
+        }
+        _dragging = true;
+        _lastPointer = pt;
+    }
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        var pt = ToLocal(e);
+        if (_dragging)
+        {
+            _panX = Math.Clamp(_panX + (pt.X - _lastPointer.X), -160f, 160f);
+            _panY = Math.Clamp(_panY + (pt.Y - _lastPointer.Y), -100f, 100f);
+            _lastPointer = pt;
+            InvalidateSurface();
+            return;
+        }
+
+        string? hit = HitTestDot(pt);
+        if (!string.Equals(hit, _hoveredId, StringComparison.Ordinal))
+        {
+            _hoveredId = hit;
+            InvalidateSurface();
+        }
+    }
+
+    private void OnStagePointerUp(PointerEvent e)
+    {
+        _dragging = false;
+    }
+
+    private void RecomputeTargets(bool animate, bool triggerLoop = true)
+    {
+        var bounds = _lastBounds;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+
+        float cx = bounds.Left + bounds.Width * 0.5f;
+        float cy = bounds.Top + bounds.Height * 0.5f;
+        float baseR = MathF.Min(bounds.Width, bounds.Height) * 0.40f * _currentZoom;
+        string mode = _groupMode.Peek();
+        string focus = _focusBand.Peek();
+        string selId = _selectedId.Peek();
+        double maxArr = Math.Max(1.0, _lastMaxArr);
+
+        for (int i = 0; i < _dots.Length && i < _lastCustomers.Count; i++)
+        {
+            var c = _lastCustomers[i];
+            var target = ComputeDotPosition(c, i, mode, bounds, cx, cy, baseR);
+            bool inFocus = focus == "All" || string.Equals(c.HealthBand, focus, StringComparison.Ordinal);
+            bool isSel = string.Equals(c.Id, selId, StringComparison.Ordinal);
+
+            ref var d = ref _dots[i];
+            d.TargetX = target.X;
+            d.TargetY = target.Y;
+            d.Radius = 5f + (float)Math.Sqrt(c.ArrUsd / maxArr) * 15f;
+            d.TargetAlpha = inFocus ? (isSel ? 1.0f : 0.84f) : 0.16f;
+
+            if (!d.Initialized || !animate)
+            {
+                d.X = target.X;
+                d.Y = target.Y;
+                d.Vx = 0f;
+                d.Vy = 0f;
+                d.Alpha = d.TargetAlpha;
+                d.Initialized = true;
+            }
+        }
+
+        if (triggerLoop && animate && NeedsAnimation())
+        {
+            EnsureAnimationLoop();
+        }
+        else if (!animate)
+        {
+            InvalidateSurface();
+        }
+    }
+
+    private bool NeedsAnimation()
+    {
+        if (MathF.Abs(_targetZoom - _currentZoom) > 0.002f || MathF.Abs(_zoomVel) > 0.01f) return true;
+        for (int i = 0; i < _dots.Length; i++)
+        {
+            ref var d = ref _dots[i];
+            if (MathF.Abs(d.TargetX - d.X) > 0.25f || MathF.Abs(d.TargetY - d.Y) > 0.25f
+                || MathF.Abs(d.Vx) > 0.5f || MathF.Abs(d.Vy) > 0.5f
+                || MathF.Abs(d.TargetAlpha - d.Alpha) > 0.01f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void EnsureAnimationLoop()
+    {
+        if (_frameSchedule is not null || !IsMounted) return;
+        var clock = Root?.Clock;
+        if (clock is null) return;
+        _tickAction ??= OnFrameTick;
+        _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
+    }
+
+    private void StopAnimationLoop()
+    {
+        _frameSchedule?.Dispose();
+        _frameSchedule = null;
+    }
+
+    private void OnFrameTick()
+    {
+        _frameSchedule = null;
+        if (!IsMounted) return;
+
+        FrameTickCount++;
+        const float dt = 1f / 60f;
+        const float omega = 13.5f;
+        const float zeta = 0.88f;
+        bool moving = false;
+
+        if (MathF.Abs(_targetZoom - _currentZoom) > 0.002f || MathF.Abs(_zoomVel) > 0.01f)
+        {
+            float acc = -(omega * omega) * (_currentZoom - _targetZoom) - (2f * zeta * omega) * _zoomVel;
+            _zoomVel += acc * dt;
+            _currentZoom += _zoomVel * dt;
+            if (MathF.Abs(_targetZoom - _currentZoom) <= 0.002f && MathF.Abs(_zoomVel) <= 0.01f)
+            {
+                _currentZoom = _targetZoom;
+                _zoomVel = 0f;
+            }
+            else
+            {
+                moving = true;
+            }
+            RecomputeTargets(animate: true, triggerLoop: false);
+        }
+
+        for (int i = 0; i < _dots.Length; i++)
+        {
+            ref var d = ref _dots[i];
+            float dx = d.X - d.TargetX;
+            float dy = d.Y - d.TargetY;
+            if (MathF.Abs(dx) > 0.2f || MathF.Abs(dy) > 0.2f || MathF.Abs(d.Vx) > 0.4f || MathF.Abs(d.Vy) > 0.4f)
+            {
+                float ax = -(omega * omega) * dx - (2f * zeta * omega) * d.Vx;
+                float ay = -(omega * omega) * dy - (2f * zeta * omega) * d.Vy;
+                d.Vx += ax * dt;
+                d.Vy += ay * dt;
+                d.X += d.Vx * dt;
+                d.Y += d.Vy * dt;
+                if (MathF.Abs(d.X - d.TargetX) <= 0.2f && MathF.Abs(d.Y - d.TargetY) <= 0.2f
+                    && MathF.Abs(d.Vx) <= 0.4f && MathF.Abs(d.Vy) <= 0.4f)
+                {
+                    d.X = d.TargetX;
+                    d.Y = d.TargetY;
+                    d.Vx = 0f;
+                    d.Vy = 0f;
+                }
+                else
+                {
+                    moving = true;
+                }
+            }
+
+            float da = d.TargetAlpha - d.Alpha;
+            if (MathF.Abs(da) > 0.008f)
+            {
+                d.Alpha += da * MathF.Min(1f, dt * 12f);
+                moving = true;
+            }
+            else
+            {
+                d.Alpha = d.TargetAlpha;
+            }
+        }
+
+        InvalidateSurface();
+        if (moving)
+        {
+            EnsureAnimationLoop();
+        }
+    }
+
+    private void PaintSurface(DrawingSurfacePaintContext ctx)
+    {
+        PaintCount++;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 4f || bounds.Height <= 4f) return;
+        _lastBounds = bounds;
+
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        string mode = _groupMode.Peek();
+        string selId = _selectedId.Peek();
+
+        dc.FillRoundRect(new RoundRect(bounds, 12f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.55));
+        float cx = bounds.Left + bounds.Width * 0.5f + _panX;
+        float cy = bounds.Top + bounds.Height * 0.5f + _panY;
+        float baseR = MathF.Min(bounds.Width, bounds.Height) * 0.40f * _currentZoom;
+
+        if (mode == "galaxy")
+        {
+            for (int r = 1; r <= 3; r++)
+            {
+                float rad = baseR * (r / 3f);
+                _ringPath.Clear();
+                _ringPath.AddCircle(new Point(cx, cy), rad);
+                dc.StrokePath(_ringPath.ToPathShared(), ArcColor.WithOpacity(tokens.Border, 0.55), new Stroke(1f));
+            }
+        }
+        else
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                float clusterX = bounds.Left + bounds.Width * (0.20f + c * 0.30f) + _panX;
+                float haloR = MathF.Min(bounds.Width * 0.14f, bounds.Height * 0.36f) * MathF.Min(1.25f, _currentZoom);
+                dc.FillCircle(new Point(clusterX, cy), haloR, ArcColor.WithOpacity(tokens.Border, 0.18));
+                _ringPath.Clear();
+                _ringPath.AddCircle(new Point(clusterX, cy), haloR);
+                dc.StrokePath(_ringPath.ToPathShared(), ArcColor.WithOpacity(tokens.Border, 0.6), new Stroke(1f));
+            }
+        }
+
+        for (int i = 0; i < _dots.Length && i < _lastCustomers.Count; i++)
+        {
+            var c = _lastCustomers[i];
+            ref var d = ref _dots[i];
+            bool isSel = string.Equals(c.Id, selId, StringComparison.Ordinal);
+            bool isHov = string.Equals(c.Id, _hoveredId, StringComparison.Ordinal);
+
+            var pos = new Point(d.X + _panX, d.Y + _panY);
+            Color dotCol = c.HealthBand switch
+            {
+                "Healthy" => tokens.Success,
+                "Watch" => tokens.Warning,
+                _ => tokens.Danger,
+            };
+
+            if (isSel || isHov)
+            {
+                dc.FillCircle(pos, d.Radius + 6f, ArcColor.WithOpacity(dotCol, isSel ? 0.26 : 0.18));
+            }
+            dc.FillCircle(pos, d.Radius, ArcColor.WithOpacity(dotCol, d.Alpha));
+            if (isSel || isHov)
+            {
+                _ringPath.Clear();
+                _ringPath.AddCircle(pos, d.Radius + 2.2f);
+                dc.StrokePath(_ringPath.ToPathShared(), isSel ? tokens.Foreground : dotCol, new Stroke(isSel ? 1.8f : 1.3f));
+            }
+        }
+    }
+
+    private void InvalidateSurface()
+    {
+        _paintVersion++;
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
     private static Point ComputeDotPosition(GalaxyCustomer c, int idx, string mode, Rect bounds, float cx, float cy, float baseR)
     {
         if (mode == "galaxy")
@@ -290,7 +663,7 @@ public sealed partial class CustomerGalaxy : Component
             : (c.Tier == "Enterprise" ? 0 : (c.Tier == "Mid-Market" ? 1 : 2));
 
         float clusterX = bounds.Left + bounds.Width * (0.20f + bucket * 0.30f);
-        float angle = idx * 2.39996f; // golden angle spiral packing
+        float angle = idx * 2.39996f;
         float dist = 16f + (idx % 5) * 14f;
         return new Point(clusterX + MathF.Cos(angle) * dist, cy + MathF.Sin(angle) * dist);
     }

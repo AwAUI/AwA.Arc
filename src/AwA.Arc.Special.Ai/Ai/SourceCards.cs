@@ -1,271 +1,2215 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
-using UIInput = AwAUI.UI.Input;
 
 namespace AwA.Arc.Special.Ai;
 
-/// <summary>Retrieval status of <see cref="SourceCards"/>.</summary>
-public enum SourceCardsStatus
-{
-    Searching,
-    Ready,
-    Error,
-}
-
-/// <summary>One cited web or documentation source rendered by <see cref="SourceCards"/>.</summary>
-public sealed record SourceCardsSource(
-    string Title,
-    string Url,
-    string? Site = null,
-    string? Snippet = null,
-    string? Published = null);
-
 /// <summary>
-/// Grounded citation cards for AI answers: displays a compact source summary bar,
-/// numbered source cards with domain monograms, expandable list toggle, and an inline excerpt preview.
+/// Grounded citation cards for AI answers (1:1 fidelity rebuild of official <c>TKCode.Arc.SourceCards</c>)
+/// built on retained <see cref="DrawingSurface"/> layers and imperative style/attribute overrides driven by a
+/// single <see cref="UIClock"/> loop with 0 per-frame DOM rebuilds and 0 idle timers:
+/// <list type="bullet">
+///   <item>Status line: retained <see cref="SourceCardsStatusLineEngine"/> with 14px crossfading status icon (450°/s spinner, globe, circle-alert, search-x), shimmering <c>"Searching"</c> word, rolling tabular count (<c>"3 of 7"</c> / <c>"7 sources"</c>), and crossfading muted meta (query / <c>"· 2.1s"</c> / error detail), paired with <c>Retry</c> / <c>Search again</c> and <c>Show all</c> / <c>Show less</c> pill toggles.</item>
+///   <item>Answer box: hosts user <see cref="Content"/> or live streaming <see cref="SourceCardsSimulation"/> answer with inline <see cref="SourceCitation"/> pills automatically linked via component context.</item>
+///   <item>Responsive card grid (<c>Max + 1</c> columns at <c>&gt;= 540px</c>, 2 columns below 540px): 78px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (<c>"+4 more"</c>) with rolling count.</item>
+///   <item>Interactive hover/focus preview (<see cref="SourceCardsPreviewEngine"/>): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, <c>Escape</c> dismiss, and automatic left/right edge alignment.</item>
+/// </list>
 /// </summary>
 public sealed partial class SourceCards : Component
 {
-    private static readonly SourceCardsSource[] s_defaultSources =
-    [
-        new(
-            "Streaming Responses & Chunked Encoding Guide",
-            "https://docs.arc.dev/streaming/chunked-flushes",
-            "Arc Docs",
-            "Flush status frames as soon as headers are committed so clients render the first token under 180ms even when downstream tools are still warming up.",
-            "Oct 9, 2026"),
-        new(
-            "Edge Cold-Start Benchmarks (Q3 Report)",
-            "https://engineering.northstar.io/edge-cold-start-2026",
-            "Northstar Engineering",
-            "Keeping the cold boot payload below 40 KB reduced p95 initialization from 310ms down to 68ms across 24 edge PoPs.",
-            "Sep 22, 2026"),
-        new(
-            "HTTP/2 Multiplexing and Connection Pre-Warming",
-            "https://web.dev/articles/h2-prewarm-pools",
-            "web.dev",
-            "Reusing TLS session tickets across regional upstream pools removes a full round-trip on the first proxied request.",
-            "Aug 14, 2026"),
-        new(
-            "Structured Citation UX Patterns for Search",
-            "https://design.arc.dev/patterns/source-cards",
-            "Arc Design",
-            "Inline numbered citations paired with hover or click passage previews increase reader verification rates by 2.4x.",
-            "Oct 2, 2026"),
-    ];
+    private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<int> _selectedIndex = new(0);
-    private readonly State<bool> _expanded = new(false);
+    // Element refs for zero-DOM-rebuild imperative updates
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _statusRowRef = new();
+    private readonly Ref<Element> _statusLeftRef = new();
+    private readonly Ref<Element> _statusSurfaceRef = new();
+    private readonly Ref<Element> _retryBtnRef = new();
+    private readonly Ref<Element> _retryTextRef = new();
+    private readonly Ref<Element> _searchAgainTextRef = new();
+    private readonly Ref<Element> _toggleBtnRef = new();
+    private readonly Ref<Element> _showAllTextRef = new();
+    private readonly Ref<Element> _showLessTextRef = new();
+    private readonly Ref<Element> _answerWrapRef = new();
+    private readonly Ref<Element> _gridClipRef = new();
+    private readonly Ref<Element> _gridRef = new();
+    private readonly Ref<Element> _stackBtnRef = new();
+    private readonly Ref<Element> _stackSurfaceRef = new();
+    private readonly Ref<Element> _previewWrapRef = new();
+    private readonly Ref<Element> _previewSurfaceRef = new();
+    private readonly Ref<Element> _announcerRef = new();
 
-    public IReadOnlyList<SourceCardsSource>? Sources { get; set; }
-    public SourceCardsStatus Status { get; set; } = SourceCardsStatus.Ready;
-    public string? Query { get; set; } = "edge worker cold start streaming latency";
-    public int DurationMs { get; set; } = 420;
-    public int MaxCollapsed { get; set; } = 3;
-    public string? ErrorText { get; set; }
+    // Retained rendering engines
+    private readonly SourceCardsIconCache _icons = new();
+    private readonly SourceCardsStatusLineEngine _statusEngine = new();
+    private readonly SourceCardsStackEngine _stackEngine = new();
+    private readonly SourceCardsPreviewEngine _previewEngine = new();
+    private readonly SourceCardsHeightEngine _gridHeightEngine = new();
+
+    private readonly Dictionary<string, SourceCardsCardEngine> _cardEngines = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Ref<Element>> _cardBtnRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Ref<Element>> _cardSurfaceRefs = new(StringComparer.Ordinal);
+    private readonly List<Ref<Element>> _skeletonSurfaceRefs = new(8);
+    private readonly List<SourceCitation> _citations = new(8);
+    private readonly List<string> _announcements = new(8);
+
+    // Cached delegates (zero per-frame delegate allocation)
+    private readonly Action _stepFrameAction;
+    private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private readonly Action<DrawingSurfacePaintContext> _paintStack;
+    private readonly Action<DrawingSurfacePaintContext> _paintSkeleton;
+    private readonly Action<DrawingSurfacePaintContext> _paintPreview;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePreview;
+
+    // Property backing fields
+    private IReadOnlyList<SourceCardsSource>? _sources;
+    private bool _sourcesExplicit;
+    private SourceCardsStatus _status = SourceCardsStatus.Done;
+    private int? _total;
+    private string? _query;
+    private TimeSpan? _duration;
+    private int _durationMs;
+    private bool _durationMsExplicit;
+    private int _max = 3;
+    private bool _isExpanded;
+    private int? _highlighted;
+    private bool _opensLinks = true;
+    private bool _allowsRetry;
+    private string? _errorText;
+    private bool _isStatusVisible = true;
+    private SourceCardsSimulation? _simulation;
+    private bool _hadSimulation;
+    private SourceCardsLabels _labels = SourceCardsLabels.Default;
+    private Node? _content;
+    private ArcMotionLevel? _motionLevelOverride;
+
+    // Runtime state
+    private INotifyCollectionChanged? _observedSources;
+    private SourceCardsSimulation? _hookedSim;
+    private List<SourceCardsCell> _plan = new(8);
+    private int _columns = 4;
+    private float _containerWidth = 700f;
+    private bool _hasMeasuredWidth;
+    private double _skeletonPhase;
+    private bool _themeSubscribed;
+    private bool _initialized;
+    private bool _readyFired;
+    private bool _simulatedAnnounced;
+    private string? _announcedKey;
+    private string _lastAnnouncement = string.Empty;
+    private int _buildCount;
+
+    // Highlight & hover-citation runtime state
+    private int? _hoverCitationNumber;
+    private int? _timedHighlightNumber;
+    private double _highlightRemainingSec;
+
+    // Hover/focus preview runtime state
+    private int? _hoveredCardNumber;
+    private int? _focusedCardNumber;
+    private int? _previewedCardNumber;
+    private double _previewIntentRemainingSec;
+    private double _previewGraceRemainingSec;
+    private bool _pendingFocusAfterStackExpand;
+
+    // Single UIClock frame loop
+    private IDisposable? _frameTimer;
+    private TimeSpan _lastClock;
+    private bool _hasClock;
+
+    // Build structural snapshot (prevents unnecessary rebuilds)
+    private int _builtCellHash;
+    private int _builtAnswerShown;
+    private bool _builtSimulating;
+    private Node? _builtContent;
+    private SourceCardsLabels? _builtLabels;
+
+    public SourceCards()
+    {
+        _stepFrameAction = StepFrame;
+        _onThemeChanged = HandleThemeChanged;
+        _paintStatus = PaintStatusSurface;
+        _paintStack = PaintStackSurface;
+        _paintSkeleton = PaintSkeletonSurface;
+        _paintPreview = PaintPreviewSurface;
+        _measurePreview = ctx => _previewEngine.Measure(ctx.TextEngine);
+    }
+
+    // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
+
+    /// <summary>
+    /// The sources in citation order (source 1 is cited as [1]). Leave unset with <see cref="Simulation"/> null for the
+    /// built-in 6-source showcase; assign <c>null</c> or an empty list explicitly to show the empty state (<c>"No sources found"</c>).
+    /// If the list implements <see cref="INotifyCollectionChanged"/>, additions/removals are tracked live.
+    /// </summary>
+    public IReadOnlyList<SourceCardsSource>? Sources
+    {
+        get => _sources;
+        set
+        {
+            bool wasExplicit = _sourcesExplicit;
+            _sourcesExplicit = true;
+            if (wasExplicit && ReferenceEquals(_sources, value)) return;
+            _sources = value;
+            if (IsMounted)
+            {
+                ObserveSources(value);
+                UpdateSimulationHook();
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Where the search stands: <see cref="SourceCardsStatus.Searching"/>, <see cref="SourceCardsStatus.Done"/> (<see cref="SourceCardsStatus.Ready"/>), or <see cref="SourceCardsStatus.Error"/>.</summary>
+    public SourceCardsStatus Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value) return;
+            _status = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Expected total sources while searching; drives <c>"Searching 3 of 7"</c> and reserves skeleton slots.</summary>
+    public int? Total
+    {
+        get => _total;
+        set
+        {
+            if (_total == value) return;
+            _total = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>The search query shown muted after the status while searching or when nothing was found.</summary>
+    public string? Query
+    {
+        get => _query;
+        set
+        {
+            if (string.Equals(_query, value, StringComparison.Ordinal)) return;
+            _query = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>The search duration shown after the count when done (<c>"7 sources · 2.1s"</c>).</summary>
+    public TimeSpan? Duration
+    {
+        get => _duration;
+        set
+        {
+            if (_duration == value) return;
+            _duration = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Backward-compatible millisecond duration (used when <see cref="Duration"/> is not set).</summary>
+    public int DurationMs
+    {
+        get => _durationMs;
+        set
+        {
+            _durationMsExplicit = true;
+            if (_durationMs == value) return;
+            _durationMs = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Cards shown before the rest collapse into the overlapping favicon stack (coerced to <c>&gt;= 1</c>).</summary>
+    public int Max
+    {
+        get => _max;
+        set => SetMaxCore(value);
+    }
+
+    /// <summary>Backward-compatible alias for <see cref="Max"/>.</summary>
+    public int MaxCollapsed
+    {
+        get => _max;
+        set => SetMaxCore(value);
+    }
+
+    private void SetMaxCore(int value)
+    {
+        int clamped = Math.Max(1, value);
+        if (_max == clamped) return;
+        _max = clamped;
+        if (IsMounted)
+        {
+            RefreshAfterStateChange(animate: true);
+        }
+    }
+
+    /// <summary>Whether the stack is open and every card is shown.</summary>
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (_isExpanded == value) return;
+            _isExpanded = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>The 1-based highlighted source number, or <c>null</c>. Set directly to hold a highlight.</summary>
+    public int? Highlighted
+    {
+        get => _highlighted;
+        set
+        {
+            if (_highlighted == value) return;
+            _highlighted = value;
+            if (IsMounted)
+            {
+                SyncHighlightImperative();
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Whether pressing a card opens its link when unhandled; reflected in card accessible names.</summary>
+    public bool OpensLinks
+    {
+        get => _opensLinks;
+        set
+        {
+            if (_opensLinks == value) return;
+            _opensLinks = value;
+            if (IsMounted)
+            {
+                SyncCardAccessibleNamesImperative();
+            }
+        }
+    }
+
+    /// <summary>Shows <c>Retry</c> after a failed search and <c>Search again</c> when nothing was found.</summary>
+    public bool AllowsRetry
+    {
+        get => _allowsRetry;
+        set
+        {
+            if (_allowsRetry == value) return;
+            _allowsRetry = value;
+            if (IsMounted)
+            {
+                SyncStatusRowImperative();
+            }
+        }
+    }
+
+    /// <summary>The detail shown after <c>"Search failed"</c>.</summary>
+    public string? ErrorText
+    {
+        get => _errorText;
+        set
+        {
+            if (string.Equals(_errorText, value, StringComparison.Ordinal)) return;
+            _errorText = value;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Whether the left status line shows; the <c>Show all</c> toggle and <c>Retry</c> stay visible when needed.</summary>
+    public bool IsStatusVisible
+    {
+        get => _isStatusVisible;
+        set
+        {
+            if (_isStatusVisible == value) return;
+            _isStatusVisible = value;
+            if (IsMounted)
+            {
+                SyncStatusRowImperative();
+            }
+        }
+    }
+
+    /// <summary>A simulated search played while <see cref="Sources"/> is null/unset.</summary>
+    public SourceCardsSimulation? Simulation
+    {
+        get => _simulation;
+        set
+        {
+            if (ReferenceEquals(_simulation, value)) return;
+            if (value is not null) _hadSimulation = true;
+            _simulation = value;
+            if (IsMounted)
+            {
+                UpdateSimulationHook();
+                RefreshAfterStateChange(animate: true);
+            }
+        }
+    }
+
+    /// <summary>Localized/customizable labels for every visible and spoken string.</summary>
+    public SourceCardsLabels Labels
+    {
+        get => _labels;
+        set
+        {
+            var next = value ?? SourceCardsLabels.Default;
+            if (ReferenceEquals(_labels, next)) return;
+            _labels = next;
+            if (IsMounted)
+            {
+                RefreshAfterStateChange(animate: false);
+            }
+        }
+    }
+
+    /// <summary>Optional AI answer content placed between the status line and the card grid (may contain <see cref="SourceCitation"/> chips).</summary>
+    public Node? Content
+    {
+        get => _content;
+        set
+        {
+            if (ReferenceEquals(_content, value)) return;
+            _content = value;
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+        }
+    }
+
+    /// <summary>Optional per-instance motion override (defaults to <see cref="ArcThemeManager.State"/> motion level).</summary>
+    public ArcMotionLevel? MotionLevelOverride
+    {
+        get => _motionLevelOverride;
+        set
+        {
+            if (_motionLevelOverride == value) return;
+            _motionLevelOverride = value;
+            if (IsMounted)
+            {
+                if (EffectiveMotionLevel == ArcMotionLevel.Off)
+                {
+                    SnapAllEngines();
+                }
+                SyncStatusRowImperative();
+                InvalidateAllSurfaces();
+                UpdateClock();
+            }
+        }
+    }
+
+    /// <summary>Backward-compatible callback invoked when a card is activated (source, 0-based index).</summary>
     public Action<SourceCardsSource, int>? OnOpenSource { get; set; }
+
+    /// <summary>Callback invoked when a card is activated (source, 1-based citation number).</summary>
+    public Action<SourceCardsSource, int>? OnSourceInvoked { get; set; }
+
+    /// <summary>Callback invoked when <c>Retry</c> or <c>Search again</c> is pressed.</summary>
     public Action? OnRetry { get; set; }
+
+    /// <summary>Callback invoked when the stack opens or closes.</summary>
+    public Action<bool>? OnExpandedChanged { get; set; }
+
+    /// <summary>Callback invoked when a citation highlights a card or the highlight ends.</summary>
+    public Action<int?>? OnHighlightChanged { get; set; }
+
+    /// <summary>Optional callback invoked after mount with this component instance.</summary>
+    public Action<SourceCards>? OnReady { get; set; }
+
+    /// <summary>Optional extra CSS classes on the root container.</summary>
     public string? Class { get; set; }
-    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Unmatched HTML/ARIA attributes forwarded to the root container.</summary>
+    [CaptureUnmatchedAttributes]
+    public AttributeDictionary? Rest { get; set; }
+
+    /// <summary>Raised when a card is pressed.</summary>
+    public event EventHandler<SourceCardsSourceEventArgs>? SourceInvoked;
+
+    /// <summary>Raised when the stack opens or closes.</summary>
+    public event EventHandler<SourceCardsExpandedEventArgs>? ExpandedChanged;
+
+    /// <summary>Raised when a citation highlights its card, or when that highlight ends.</summary>
+    public event EventHandler<SourceCardsHighlightEventArgs>? HighlightChanged;
+
+    /// <summary>Raised when <c>Retry</c> or <c>Search again</c> is pressed.</summary>
+    public event EventHandler? RetryRequested;
+
+    /// <summary>
+    /// Highlights source <paramref name="number"/> (1-based) as a citation press would: opens the stack when the card
+    /// is hidden inside it and clears the highlight after 2.6s.
+    /// </summary>
+    public void HighlightSource(int number) => HighlightCore(number, fromCitation: false);
+
+    // ------------------------------------------------------------------ Derived State & Test Inspection Internals
+
+    internal SourceCardsLabels EffectiveLabels => _labels ?? SourceCardsLabels.Default;
+
+    internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
+
+    /// <summary>Whether the cards play their <see cref="Simulation"/> (one is set and explicit non-null <see cref="Sources"/> is not).</summary>
+    internal bool IsSimulating => _sources is null && _simulation is not null;
+
+    internal SourceCardsSimulation? ActiveSimulation => _sources is null ? _simulation : null;
+
+    /// <summary>The sources currently displayed, in citation order.</summary>
+    internal IReadOnlyList<SourceCardsSource> DisplayedSources
+    {
+        get
+        {
+            if (ActiveSimulation is { } sim) return sim.Arrived;
+            if (_sources is not null) return _sources;
+            if (_sourcesExplicit || _hadSimulation) return Array.Empty<SourceCardsSource>();
+            return SourceCardsSimulation.DefaultSampleSources;
+        }
+    }
+
+    internal SourceCardsStatus EffectiveStatus => ActiveSimulation?.Status ?? _status;
+
+    internal int? EffectiveTotal => ActiveSimulation is { } sim ? sim.Total : _total;
+
+    internal string? EffectiveQuery => ActiveSimulation is { } sim ? sim.ShownQuery : _query;
+
+    internal TimeSpan? EffectiveDuration
+    {
+        get
+        {
+            if (ActiveSimulation is { } sim) return sim.ShownDuration;
+            if (_duration.HasValue) return _duration;
+            if (_durationMsExplicit && _durationMs > 0) return TimeSpan.FromMilliseconds(_durationMs);
+            if (!_sourcesExplicit && !_hadSimulation && _sources is null) return TimeSpan.FromMilliseconds(2100);
+            return null;
+        }
+    }
+
+    internal string? EffectiveError => ActiveSimulation is { } sim ? sim.ShownError : _errorText;
+
+    internal bool EffectiveAllowsRetry => IsSimulating || _allowsRetry || OnRetry is not null;
+
+    internal bool EffectiveOpensLinks => !IsSimulating && _opensLinks;
+
+    /// <summary>Whether the status is Done with nothing found.</summary>
+    internal bool IsEmptyResult => EffectiveStatus == SourceCardsStatus.Done && DisplayedSources.Count == 0;
+
+    /// <summary>The active 1-based highlighted source (explicit/timed takes precedence over hover citation).</summary>
+    internal int? EffectiveHighlighted => _highlighted ?? _hoverCitationNumber;
+
+    internal string DisplayedWord => EffectiveStatus switch
+    {
+        SourceCardsStatus.Searching => EffectiveLabels.Searching,
+        SourceCardsStatus.Error => EffectiveLabels.Failed,
+        _ => IsEmptyResult ? EffectiveLabels.Empty : string.Empty,
+    };
+
+    internal string DisplayedCount
+    {
+        get
+        {
+            int count = DisplayedSources.Count;
+            return EffectiveStatus switch
+            {
+                SourceCardsStatus.Searching => EffectiveLabels.Progress(count, EffectiveTotal),
+                SourceCardsStatus.Done when count > 0 => EffectiveLabels.Count(count),
+                _ => string.Empty,
+            };
+        }
+    }
+
+    internal string DisplayedMeta
+    {
+        get
+        {
+            switch (EffectiveStatus)
+            {
+                case SourceCardsStatus.Searching:
+                    return EffectiveQuery ?? string.Empty;
+                case SourceCardsStatus.Error:
+                    return EffectiveError ?? string.Empty;
+                default:
+                    if (IsEmptyResult) return EffectiveQuery ?? string.Empty;
+                    return EffectiveDuration is { } time ? "· " + EffectiveLabels.Duration(time) : string.Empty;
+            }
+        }
+    }
+
+    internal IReadOnlyList<SourceCardsCell> CellPlan => _plan;
+    internal int Columns => _columns;
+    internal IReadOnlyList<SourceCitation> Citations => _citations;
+    internal IReadOnlyList<string> Announcements => _announcements;
+    internal bool IsPreviewOpen => _previewEngine.IsOpen && _previewedCardNumber.HasValue;
+    internal int? PreviewedNumber => _previewedCardNumber;
+    internal SourceCardsPreviewEngine PreviewEngine => _previewEngine;
+    internal SourceCardsStackEngine StackEngine => _stackEngine;
+    internal SourceCardsStatusLineEngine StatusEngine => _statusEngine;
+    internal bool HasActiveTimer => _frameTimer is not null;
+    internal int BuildCount => _buildCount;
+
+    internal SourceCardsCardEngine? CardEngineOf(int number)
+    {
+        var sources = DisplayedSources;
+        return number >= 1 && number <= sources.Count && _cardEngines.TryGetValue(sources[number - 1].Key, out var eng)
+            ? eng
+            : null;
+    }
+
+    internal Element? CardElementOf(int number)
+    {
+        var sources = DisplayedSources;
+        return number >= 1 && number <= sources.Count && _cardBtnRefs.TryGetValue(sources[number - 1].Key, out var r)
+            ? r.Current
+            : null;
+    }
+
+    /// <summary>Advances the active simulation by <paramref name="seconds"/> (deterministic test helper).</summary>
+    internal bool StepSimulation(double seconds)
+    {
+        if (ActiveSimulation is not { } sim) return false;
+        bool more = sim.Advance(seconds);
+        UpdateClock();
+        return more;
+    }
+
+    /// <summary>Ends the timed highlight of <paramref name="number"/> unless the highlight has moved on.</summary>
+    internal void EndHighlight(int number)
+    {
+        _timedHighlightNumber = null;
+        _highlightRemainingSec = 0.0;
+        if (_highlighted == number)
+        {
+            _highlighted = null;
+            SyncHighlightImperative();
+            RaiseHighlightChanged(null);
+            UpdateClock();
+        }
+    }
+
+    /// <summary>Opens the preview anchored to 1-based source <paramref name="number"/> immediately.</summary>
+    internal void ShowPreviewForSource(int number)
+    {
+        var sources = DisplayedSources;
+        if (number < 1 || number > sources.Count) return;
+        ShowPreviewCore(sources[number - 1], number);
+    }
+
+    /// <summary>Closes the hover/focus preview.</summary>
+    internal void HidePreview(bool immediately)
+    {
+        _previewIntentRemainingSec = 0.0;
+        _previewGraceRemainingSec = 0.0;
+        if (_previewedCardNumber is { } prevNum && CardElementOf(prevNum) is { } prevEl)
+        {
+            prevEl.SetAttributeOverride("aria-description", null);
+        }
+        _previewedCardNumber = null;
+        _previewEngine.Hide(immediately, EffectiveMotionLevel);
+        SyncPreviewWrapImperative();
+        (_previewSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        UpdateClock();
+    }
+
+    // ------------------------------------------------------------------ Lifecycle
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        if (!_themeSubscribed)
+        {
+            ArcThemeManager.Changed += _onThemeChanged;
+            _themeSubscribed = true;
+        }
+        ObserveSources(_sources);
+        UpdateSimulationHook();
+        _initialized = true;
+
+        SyncAllEngines(animate: false);
+        SyncGridDimensionsImperative(animateHeight: false);
+        SyncStatusRowImperative();
+        SyncHighlightImperative();
+        SyncCitationsImperative();
+        SyncPreviewWrapImperative();
+        AnnounceState(EffectiveStatus, DisplayedSources.Count, IsEmptyResult);
+        UpdateClock();
+
+        if (!_readyFired)
+        {
+            _readyFired = true;
+            OnReady?.Invoke(this);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopClock();
+        ObserveSources(null);
+        UnhookSimulation();
+        if (_themeSubscribed)
+        {
+            ArcThemeManager.Changed -= _onThemeChanged;
+            _themeSubscribed = false;
+        }
+        _icons.Clear();
+        _previewEngine.Hide(immediately: true, ArcMotionLevel.Off);
+        _previewedCardNumber = null;
+        _hoveredCardNumber = null;
+        _focusedCardNumber = null;
+        _previewIntentRemainingSec = 0.0;
+        _previewGraceRemainingSec = 0.0;
+        _highlightRemainingSec = 0.0;
+        _timedHighlightNumber = null;
+        base.OnUnmount();
+    }
+
+    // ------------------------------------------------------------------ Build (structural only; 0 per-frame rebuilds!)
 
     protected override Node Build()
     {
-        var items = Sources ?? s_defaultSources;
-        bool expanded = _expanded.Value;
-        int maxShown = expanded ? items.Count : Math.Min(items.Count, Math.Max(1, MaxCollapsed));
-        int selected = _selectedIndex.Value;
-        if (selected >= items.Count) selected = items.Count > 0 ? 0 : -1;
+        _buildCount++;
 
-        var tokens = ArcThemeManager.Tokens;
+        var status = EffectiveStatus;
+        var sources = DisplayedSources;
+        var labels = EffectiveLabels;
+        bool empty = IsEmptyResult;
 
-        string headerText = Status switch
+        RebuildCellPlan(status, sources);
+        PruneStaleCards(sources);
+        SyncAllEngines(animate: false);
+
+        _builtCellHash = ComputePlanHash(_plan, sources);
+        _builtAnswerShown = ActiveSimulation?.AnswerShown ?? 0;
+        _builtSimulating = IsSimulating;
+        _builtContent = _content;
+        _builtLabels = labels;
+
+        // 1. Status row (left retained DrawingSurface + right action pill buttons)
+        var statusSurface = new DrawingSurface(_paintStatus)
         {
-            SourceCardsStatus.Searching => "Searching sources...",
-            SourceCardsStatus.Error => ErrorText ?? "Could not fetch citations",
-            _ => FormattableString.Invariant($"{items.Count} sources · {DurationMs}ms"),
-        };
-
-        AwAUI.Svg.SvgDocument statusIcon = Status switch
-        {
-            SourceCardsStatus.Searching => ArcIcons.Sparkles,
-            SourceCardsStatus.Error => ArcIcons.CircleAlert,
-            _ => ArcIcons.BookOpen,
-        };
-
-        var headerRight = new Div { Class = "flex items-center gap-1.5" };
-        if (Status == SourceCardsStatus.Error)
-        {
-            var retryBtn = new UIButton
+            Ref = _statusSurfaceRef,
+            ClipToBounds = false,
+            Class = "block h-[24px] w-full pointer-events-none",
+            OnContentBoxChanged = (box, _) =>
             {
-                Class = "inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-muted cursor-pointer",
-                OnClick = _ => OnRetry?.Invoke(),
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-3"), new UIText("Retry")],
-            };
-            retryBtn.Attributes["type"] = "button";
-            retryBtn.Attributes["data-slot"] = "arc-source-cards-retry";
-            headerRight.Children.Add(retryBtn);
-        }
-        else if (items.Count > MaxCollapsed)
-        {
-            var expandBtn = new UIButton
-            {
-                Class = "inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
-                OnClick = _ => _expanded.Value = !_expanded.Peek(),
-                Children =
-                [
-                    new UIText(expanded ? "Show less" : FormattableString.Invariant($"+{items.Count - MaxCollapsed} more")),
-                    ArcSpecialAiParts.Glyph(expanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight, "size-3"),
-                ],
-            };
-            expandBtn.Attributes["type"] = "button";
-            expandBtn.Attributes["data-slot"] = "arc-source-cards-expand";
-            headerRight.Children.Add(expandBtn);
-        }
-
-        var header = new Div
-        {
-            Class = "flex items-center justify-between gap-2",
-            Children =
-            [
-                new Div
+                if (_rootRef.Current is { } rootEl && rootEl.BoundingRect.IsFinite && rootEl.BoundingRect.Width > 1f)
                 {
-                    Class = "flex items-center gap-1.5 text-xs font-medium text-secondary",
-                    Children =
-                    [
-                        ArcSpecialAiParts.Glyph(statusIcon, ArcSpecialAiParts.Cn("size-3.5 shrink-0", Status == SourceCardsStatus.Error ? "text-danger" : "text-accent", Status == SourceCardsStatus.Searching ? "arc-ai-pulse" : null)),
-                        new UIText(headerText),
-                    ],
-                },
-                headerRight,
-            ],
+                    UpdateContainerWidth(rootEl.BoundingRect.Width);
+                }
+                else if (box.Width > 1f)
+                {
+                    UpdateContainerWidth(box.Width);
+                }
+            },
+        };
+        statusSurface.Attributes["aria-hidden"] = "true";
+
+        var statusLeft = new Div
+        {
+            Ref = _statusLeftRef,
+            Class = "min-w-0 flex-1 flex items-center",
+            Style = _isStatusVisible ? "display:flex;" : "display:none;",
+            Children = [statusSurface],
+        };
+        statusLeft.Attributes["data-slot"] = "arc-source-cards-status-left";
+
+        bool overflow = sources.Count > _max;
+        bool showRetry = EffectiveAllowsRetry && (status == SourceCardsStatus.Error || empty);
+        bool showToggle = overflow && !showRetry;
+        bool showRow = _isStatusVisible || overflow || showRetry;
+
+        var retryLabel = new Span
+        {
+            Ref = _retryTextRef,
+            Style = status == SourceCardsStatus.Error ? "display:inline;" : "display:none;",
+            Children = [new UIText(labels.Retry)],
+        };
+        var searchAgainLabel = new Span
+        {
+            Ref = _searchAgainTextRef,
+            Style = status == SourceCardsStatus.Error ? "display:none;" : "display:inline;",
+            Children = [new UIText(labels.SearchAgain)],
+        };
+        var retryBtn = new UIButton
+        {
+            Ref = _retryBtnRef,
+            AriaLabel = status == SourceCardsStatus.Error ? labels.Retry : labels.SearchAgain,
+            Class = "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Style = showRetry ? "display:inline-flex;" : "display:none;",
+            OnClick = _ => HandleRetryClick(),
+            Children = [retryLabel, searchAgainLabel],
+        };
+        retryBtn.Attributes["type"] = "button";
+        retryBtn.Attributes["data-slot"] = "arc-source-cards-retry";
+
+        var showAllLabel = new Span
+        {
+            Ref = _showAllTextRef,
+            Style = _isExpanded ? "display:none;" : "display:inline;",
+            Children = [new UIText(labels.ShowAll)],
+        };
+        var showLessLabel = new Span
+        {
+            Ref = _showLessTextRef,
+            Style = _isExpanded ? "display:inline;" : "display:none;",
+            Children = [new UIText(labels.ShowLess)],
+        };
+        var toggleBtn = new UIButton
+        {
+            Ref = _toggleBtnRef,
+            AriaLabel = _isExpanded ? labels.ShowLess : labels.ShowAll,
+            Class = "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Style = showToggle ? "display:inline-flex;" : "display:none;",
+            OnClick = _ => SetExpandedCore(!_isExpanded),
+            Children = [showAllLabel, showLessLabel],
+        };
+        toggleBtn.Attributes["type"] = "button";
+        toggleBtn.Attributes["aria-expanded"] = _isExpanded ? "true" : "false";
+        toggleBtn.Attributes["data-slot"] = "arc-source-cards-expand";
+
+        var statusRight = new Div
+        {
+            Class = "ml-2 flex shrink-0 items-center gap-1",
+            Children = [retryBtn, toggleBtn],
         };
 
-        var cardsGrid = new Div { Class = "grid grid-cols-1 gap-2 sm:grid-cols-3" };
-        cardsGrid.Attributes["data-slot"] = "arc-source-cards-grid";
-
-        for (int i = 0; i < maxShown; i++)
+        var statusRow = new Div
         {
-            int idx = i;
-            var src = items[i];
-            bool isSelected = idx == selected;
-            string host = ExtractHost(src.Url);
-            Color badgeColor = ArcSpecialAiParts.SeriesColor(tokens, idx);
+            Ref = _statusRowRef,
+            Class = "flex h-[24px] w-full items-center justify-between",
+            Style = showRow ? "display:flex;margin-bottom:10px;" : "display:none;margin-bottom:0px;",
+            Children = [statusLeft, statusRight],
+        };
+        statusRow.Attributes["data-slot"] = "arc-source-cards-status";
 
-            var card = new UIButton
+        // 2. Answer container (wrapped in Provide<SourceCards>(this, ...) so inline SourceCitation auto-links!)
+        Node? answerContent = BuildAnswerContent();
+        bool hasAnswer = answerContent is not null;
+        var answerBox = new Div
+        {
+            Ref = _answerWrapRef,
+            Class = "w-full text-sm leading-[22px] text-foreground",
+            Style = hasAnswer ? "margin-bottom:12px;" : "margin-bottom:0px;",
+            Children = hasAnswer ? [answerContent!] : [],
+        };
+        answerBox.Attributes["data-slot"] = "arc-source-cards-answer";
+        answerBox.Attributes["data-has-answer"] = hasAnswer ? "true" : "false";
+        Node providedAnswer = Provide(this, answerBox);
+
+        // 3. Responsive Card Grid inside spring-animated clip container
+        var gridChildren = new NodeList(_plan.Count);
+        _skeletonSurfaceRefs.Clear();
+
+        for (int i = 0; i < _plan.Count; i++)
+        {
+            var cell = _plan[i];
+            switch (cell.Kind)
             {
-                Class = ArcSpecialAiParts.Cn(
-                    "flex flex-col items-start gap-1.5 rounded-control border p-2.5 text-left transition-colors cursor-pointer",
-                    isSelected
-                        ? "border-accent bg-accent-subtle/40"
-                        : "border-border-subtle bg-surface-muted/40 hover:border-border hover:bg-surface-muted"),
-                OnClick = _ => _selectedIndex.Value = idx,
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex w-full items-center justify-between gap-1.5",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex items-center gap-1.5 min-w-0",
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex size-4 shrink-0 items-center justify-center rounded-pill text-[10px] font-bold text-surface",
-                                        Style = "background-color: " + ArcSpecialAiParts.CssColor(badgeColor) + ";",
-                                        Children = [new UIText(HostLetter(host))],
-                                    },
-                                    new UIText(src.Site ?? host) { Class = "truncate text-[11px] font-medium text-muted" },
-                                ],
-                            },
-                            new UIText(FormattableString.Invariant($"[{idx + 1}]")) { Class = "text-[10px] font-semibold tabular-nums text-accent shrink-0" },
-                        ],
-                    },
-                    new UIText(src.Title) { Class = "line-clamp-2 text-xs font-medium leading-snug text-foreground" },
-                ],
-            };
-            card.Attributes["type"] = "button";
-            card.Attributes["aria-pressed"] = isSelected ? "true" : "false";
-            card.Attributes["data-slot"] = "arc-source-cards-item";
-            cardsGrid.Children.Add(card);
+                case SourceCardsCellKind.Card:
+                    gridChildren.Add(BuildCardNode(sources[cell.Index], cell.Index + 1, labels));
+                    break;
+                case SourceCardsCellKind.Skeleton:
+                    gridChildren.Add(BuildSkeletonNode(cell.Index));
+                    break;
+                default:
+                    gridChildren.Add(BuildStackNode(sources, labels));
+                    break;
+            }
         }
 
-        var children = new NodeList(4) { header, cardsGrid };
-
-        if (selected >= 0 && selected < items.Count && Status != SourceCardsStatus.Error)
+        string gridTemplateCols = FormattableString.Invariant($"repeat({_columns}, minmax(0, 1fr))");
+        var grid = new Div
         {
-            var active = items[selected];
-            string host = ExtractHost(active.Url);
-            var openBtn = new UIButton
-            {
-                Class = "inline-flex items-center gap-1 rounded-control border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-secondary hover:text-foreground cursor-pointer shrink-0",
-                OnClick = _ => OnOpenSource?.Invoke(active, selected),
-                Children = [new UIText("Open"), ArcSpecialAiParts.Glyph(ArcIcons.ExternalLink, "size-3")],
-            };
-            openBtn.Attributes["type"] = "button";
-            openBtn.Attributes["data-slot"] = "arc-source-cards-open";
-
-            var preview = new Div
-            {
-                Class = "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-surface-muted/50 p-3",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex items-center gap-1.5 min-w-0",
-                                Children =
-                                [
-                                    new UIText(FormattableString.Invariant($"[{selected + 1}]")) { Class = "text-xs font-semibold text-accent shrink-0" },
-                                    new UIText(active.Site ?? host) { Class = "truncate text-xs font-medium text-foreground" },
-                                    new UIText(active.Published is not null ? "· " + active.Published : "") { Class = "text-[11px] text-muted shrink-0" },
-                                ],
-                            },
-                            openBtn,
-                        ],
-                    },
-                    new UIText(active.Snippet ?? active.Url) { Class = "text-xs leading-relaxed text-secondary" },
-                ],
-            };
-            preview.Attributes["data-slot"] = "arc-source-cards-preview";
-            children.Add(preview);
+            Ref = _gridRef,
+            Role = Role.List,
+            AriaLabel = labels.List,
+            Class = "grid w-full gap-[8px]",
+            Style = "grid-template-columns:" + gridTemplateCols + ";",
+            Children = gridChildren,
+        };
+        grid.Attributes["data-slot"] = "arc-source-cards-grid";
+        grid.Attributes["data-columns"] = _columns.ToString(CultureInfo.InvariantCulture);
+        grid.Attributes["aria-busy"] = status == SourceCardsStatus.Searching ? "true" : "false";
+        if (status == SourceCardsStatus.Searching)
+        {
+            grid.Attributes["data-item-status"] = labels.Busy;
         }
 
-        if (!string.IsNullOrEmpty(Query))
+        float targetGridH = ComputeGridHeight(_plan.Count, _columns);
+        if (!_gridHeightEngine.IsInitialized)
         {
-            children.Add(new UIText("Query: " + Query) { Class = "text-[11px] text-muted truncate" });
+            _gridHeightEngine.SetTarget(targetGridH, EffectiveMotionLevel, animate: false);
         }
+        var gridClip = new Div
+        {
+            Ref = _gridClipRef,
+            Class = "w-full",
+            Style = BuildGridClipStyle(),
+            Children = [grid],
+        };
+        gridClip.Attributes["data-slot"] = "arc-source-cards-grid-box";
+
+        // 4. Retained Hover/Focus Preview Overlay (always mounted; 0 DOM rebuilds on open/switch/close!)
+        var previewSurface = new DrawingSurface(_paintPreview)
+        {
+            Ref = _previewSurfaceRef,
+            Measure = _measurePreview,
+            ClipToBounds = false,
+            Class = "block pointer-events-none",
+        };
+        previewSurface.Attributes["aria-hidden"] = "true";
+
+        var previewWrap = new Div
+        {
+            Ref = _previewWrapRef,
+            Class = "pointer-events-none absolute z-40",
+            Style = BuildPreviewWrapStyle(),
+            Children = [previewSurface],
+        };
+        previewWrap.Attributes["data-slot"] = "arc-source-cards-preview";
+        previewWrap.Attributes["data-open"] = IsPreviewOpen ? "true" : "false";
+        previewWrap.Attributes["data-placement"] = _previewEngine.Placement.ToString();
+        previewWrap.Attributes["aria-hidden"] = IsPreviewOpen ? "false" : "true";
+
+        // 5. Polite screen-reader live region
+        var announcer = new Span
+        {
+            Ref = _announcerRef,
+            Class = "sr-only",
+            AriaLabel = _lastAnnouncement,
+        };
+        announcer.Attributes["role"] = "status";
+        announcer.Attributes["aria-live"] = "polite";
+        announcer.Attributes["aria-atomic"] = "true";
+        announcer.Attributes["data-slot"] = "arc-source-cards-announcer";
+
+        // 6. Width observer probe (0 paint cost; keeps container width exact even if status row is hidden)
+        var widthProbe = new DrawingSurface(static _ => { })
+        {
+            Measure = static _ => new Size(0f, 0f),
+            Class = "pointer-events-none absolute inset-x-0 top-0 h-0 block",
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width > 1f)
+                {
+                    UpdateContainerWidth(box.Width);
+                }
+            },
+        };
+        widthProbe.Attributes["aria-hidden"] = "true";
+
+        var root = new Div
+        {
+            Ref = _rootRef,
+            OnPointerDownCapture = _ => MarkInteracted(),
+            OnKeyDownCapture = e =>
+            {
+                if (e.Key != "Tab" && e.Key != "Shift")
+                {
+                    MarkInteracted();
+                }
+            },
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Escape" && IsPreviewOpen)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    HidePreview(immediately: false);
+                }
+            },
+            Children = [widthProbe, statusRow, providedAnswer, gridClip, previewWrap, announcer],
+        };
+
+        ApplyRootDataAttributes(root, status, _isExpanded, empty);
 
         return ArcSpecialAiParts.Style(
-            new Div { Children = children },
+            root,
             "arc-source-cards",
-            "flex w-full max-w-[560px] flex-col gap-2.5 rounded-panel border border-border bg-surface p-4 shadow-resting",
+            "relative flex w-full flex-col text-foreground",
             Class,
             Rest);
     }
 
-    private static string ExtractHost(string url)
+    private Node? BuildAnswerContent()
     {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host))
+        if (IsSimulating)
         {
-            string h = uri.Host;
-            return h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h[4..] : h;
+            var sim = ActiveSimulation!;
+            int shown = Math.Min(sim.AnswerShown, sim.AnswerWords.Count);
+            if (shown <= 0) return null;
+
+            var parts = new NodeList(shown * 2);
+            var textBuf = new System.Text.StringBuilder(64);
+            for (int i = 0; i < shown; i++)
+            {
+                string token = sim.AnswerWords[i];
+                if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
+                {
+                    if (textBuf.Length > 0)
+                    {
+                        parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
+                        textBuf.Clear();
+                    }
+                    parts.Add(new SourceCitation
+                    {
+                        Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
+                        Number = num,
+                    });
+                    if (trailing.Length > 0)
+                    {
+                        textBuf.Append(trailing);
+                    }
+                    textBuf.Append(' ');
+                }
+                else
+                {
+                    textBuf.Append(token).Append(' ');
+                }
+            }
+            if (textBuf.Length > 0)
+            {
+                parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
+            }
+
+            return new Div
+            {
+                Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
+                Children = parts,
+            };
         }
-        return url;
+
+        return _content;
     }
 
-    private static string HostLetter(string host)
-        => string.IsNullOrWhiteSpace(host) ? "S" : new string(char.ToUpperInvariant(host[0]), 1);
+    private Node BuildCardNode(SourceCardsSource source, int number, SourceCardsLabels labels)
+    {
+        string key = source.Key;
+        string domain = SourceCardsFormat.Domain(source.Url);
+        string letter = SourceCardsFormat.Monogram(domain, source.Site ?? source.Title);
+
+        if (!_cardEngines.TryGetValue(key, out var engine))
+        {
+            engine = new SourceCardsCardEngine();
+            engine.StartEnter(EffectiveMotionLevel, animate: _initialized);
+            _cardEngines[key] = engine;
+        }
+        engine.SetHighlighted(EffectiveHighlighted == number, EffectiveMotionLevel);
+
+        if (!_cardBtnRefs.TryGetValue(key, out var btnRef))
+        {
+            btnRef = new Ref<Element>();
+            _cardBtnRefs[key] = btnRef;
+        }
+        if (!_cardSurfaceRefs.TryGetValue(key, out var surfRef))
+        {
+            surfRef = new Ref<Element>();
+            _cardSurfaceRefs[key] = surfRef;
+        }
+
+        var srcCaptured = source;
+        int numCaptured = number;
+        string domCaptured = domain;
+        string letCaptured = letter;
+
+        var surface = new DrawingSurface(ctx =>
+        {
+            engine.Paint(
+                ctx.DrawingContext,
+                ctx.TextEngine,
+                new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+                srcCaptured,
+                numCaptured,
+                domCaptured,
+                letCaptured,
+                ArcThemeManager.PeekTokens(),
+                _icons);
+        })
+        {
+            Ref = surfRef,
+            Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
+            ClipToBounds = false,
+            Class = "block h-[78px] w-full pointer-events-none",
+        };
+        surface.Attributes["aria-hidden"] = "true";
+
+        string cardName = labels.CardName(number, source.Title, domain, EffectiveOpensLinks);
+        var btn = new UIButton
+        {
+            Key = "card-" + key,
+            Ref = btnRef,
+            AriaLabel = cardName,
+            Class = "relative block h-[78px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
+            OnClick = _ => HandleCardClick(srcCaptured, numCaptured),
+            OnPointerEnter = e => HandleCardPointerEnter(numCaptured, e.PointerType),
+            OnPointerLeave = _ => HandleCardPointerLeave(numCaptured),
+            OnFocus = _ => HandleCardFocus(numCaptured),
+            OnBlur = _ => HandleCardBlur(numCaptured),
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Enter" || e.Key == " ")
+                {
+                    e.PreventDefault();
+                    HandleCardClick(srcCaptured, numCaptured);
+                }
+                else if (e.Key == "Escape" && IsPreviewOpen)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    HidePreview(immediately: false);
+                }
+            },
+            Children = [surface],
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["role"] = "listitem";
+        btn.Attributes["data-slot"] = "arc-source-cards-item";
+        btn.Attributes["data-number"] = SourceCardsFormat.Number(number);
+        btn.Attributes["data-highlighted"] = engine.IsHighlighted ? "true" : "false";
+        btn.Attributes["data-domain"] = domain;
+        return btn;
+    }
+
+    private Node BuildSkeletonNode(int index)
+    {
+        var surfRef = new Ref<Element>();
+        _skeletonSurfaceRefs.Add(surfRef);
+
+        var surface = new DrawingSurface(_paintSkeleton)
+        {
+            Ref = surfRef,
+            Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
+            ClipToBounds = false,
+            Class = "block h-[78px] w-full pointer-events-none",
+        };
+        surface.Attributes["aria-hidden"] = "true";
+
+        var slot = new Div
+        {
+            Key = FormattableString.Invariant($"skeleton-{index}"),
+            Class = "h-[78px] w-full pointer-events-none",
+            Children = [surface],
+        };
+        slot.Attributes["aria-hidden"] = "true";
+        slot.Attributes["data-slot"] = "arc-source-cards-skeleton";
+        return slot;
+    }
+
+    private Node BuildStackNode(IReadOnlyList<SourceCardsSource> sources, SourceCardsLabels labels)
+    {
+        int hiddenCount = Math.Max(0, sources.Count - _max);
+        string sites = _stackEngine.SitesText;
+        string stackName = labels.StackName(hiddenCount, sites);
+
+        var surface = new DrawingSurface(_paintStack)
+        {
+            Ref = _stackSurfaceRef,
+            Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
+            ClipToBounds = false,
+            Class = "block h-[78px] w-full pointer-events-none",
+        };
+        surface.Attributes["aria-hidden"] = "true";
+
+        var btn = new UIButton
+        {
+            Key = "source-cards-stack",
+            Ref = _stackBtnRef,
+            AriaLabel = stackName,
+            Class = "relative block h-[78px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
+            OnClick = _ => HandleStackClick(fromKeyboard: false),
+            OnPointerEnter = _ => HandleStackHover(true),
+            OnPointerLeave = _ => HandleStackHover(false),
+            OnFocus = _ =>
+            {
+                _stackEngine.IsFocused = true;
+                (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            },
+            OnBlur = _ =>
+            {
+                _stackEngine.IsFocused = false;
+                (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            },
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Enter" || e.Key == " ")
+                {
+                    e.PreventDefault();
+                    HandleStackClick(fromKeyboard: true);
+                }
+            },
+            Children = [surface],
+        };
+        btn.Attributes["type"] = "button";
+        btn.Attributes["data-slot"] = "arc-source-cards-stack";
+        btn.Attributes["data-hidden-count"] = hiddenCount.ToString(CultureInfo.InvariantCulture);
+        btn.Attributes["data-highlighted"] = _stackEngine.IsHighlighted ? "true" : "false";
+        return btn;
+    }
+
+    // ------------------------------------------------------------------ Interactions (Cards, Stack, Retry, Citations, Preview)
+
+    private void HandleCardClick(SourceCardsSource source, int number)
+    {
+        MarkInteracted();
+        HidePreview(immediately: false);
+        var args = new SourceCardsSourceEventArgs(source, number);
+        SourceInvoked?.Invoke(this, args);
+        OnSourceInvoked?.Invoke(source, number);
+        OnOpenSource?.Invoke(source, number - 1);
+    }
+
+    private void HandleCardPointerEnter(int number, PointerType pointerType)
+    {
+        if (pointerType == PointerType.Touch) return;
+
+        var motion = EffectiveMotionLevel;
+        if (CardEngineOf(number) is { } eng && eng.SetHovered(true, motion))
+        {
+            InvalidateCardSurface(number);
+        }
+
+        _hoveredCardNumber = number;
+        _previewGraceRemainingSec = 0.0;
+
+        if (IsPreviewOpen)
+        {
+            // An open preview switches to the next card immediately and glides.
+            ShowPreviewForSource(number);
+        }
+        else
+        {
+            _previewIntentRemainingSec = SourceCardsTokens.PreviewIntent.TotalSeconds;
+        }
+        UpdateClock();
+    }
+
+    private void HandleCardPointerLeave(int number)
+    {
+        var motion = EffectiveMotionLevel;
+        if (CardEngineOf(number) is { } eng && eng.SetHovered(false, motion))
+        {
+            InvalidateCardSurface(number);
+        }
+
+        if (_hoveredCardNumber != number) return;
+        _hoveredCardNumber = null;
+        _previewIntentRemainingSec = 0.0;
+
+        if (!IsPreviewOpen || _focusedCardNumber == number)
+        {
+            UpdateClock();
+            return;
+        }
+
+        _previewGraceRemainingSec = SourceCardsTokens.PreviewGrace.TotalSeconds;
+        UpdateClock();
+    }
+
+    private void HandleCardFocus(int number)
+    {
+        _focusedCardNumber = number;
+        if (CardEngineOf(number) is { } eng)
+        {
+            eng.IsFocused = true;
+            InvalidateCardSurface(number);
+        }
+        // Keyboard focus opens preview immediately.
+        ShowPreviewForSource(number);
+    }
+
+    private void HandleCardBlur(int number)
+    {
+        if (_focusedCardNumber == number) _focusedCardNumber = null;
+        if (CardEngineOf(number) is { } eng)
+        {
+            eng.IsFocused = false;
+            InvalidateCardSurface(number);
+        }
+        if (_previewedCardNumber == number && _hoveredCardNumber != number)
+        {
+            HidePreview(immediately: false);
+        }
+    }
+
+    private void HandleStackHover(bool hovered)
+    {
+        if (_stackEngine.SetHovered(hovered, EffectiveMotionLevel))
+        {
+            (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            UpdateClock();
+        }
+    }
+
+    private void HandleStackClick(bool fromKeyboard)
+    {
+        MarkInteracted();
+        _pendingFocusAfterStackExpand = fromKeyboard;
+        SetExpandedCore(true);
+    }
+
+    private void HandleRetryClick()
+    {
+        MarkInteracted();
+        ActiveSimulation?.Restart();
+        OnRetry?.Invoke();
+        RetryRequested?.Invoke(this, EventArgs.Empty);
+        UpdateClock();
+    }
+
+    private void SetExpandedCore(bool expanded)
+    {
+        if (_isExpanded == expanded) return;
+        _isExpanded = expanded;
+        RefreshAfterStateChange(animate: true);
+        OnExpandedChanged?.Invoke(expanded);
+        ExpandedChanged?.Invoke(this, new SourceCardsExpandedEventArgs(expanded));
+    }
+
+    // ------------------------------------------------------------------ Citations & Highlight
+
+    internal void RegisterCitation(SourceCitation citation)
+    {
+        if (!_citations.Contains(citation))
+        {
+            _citations.Add(citation);
+        }
+        SyncCitation(citation);
+    }
+
+    internal void UnregisterCitation(SourceCitation citation) => _citations.Remove(citation);
+
+    internal string ComputeCitationName(int number)
+    {
+        var sources = DisplayedSources;
+        var src = number >= 1 && number <= sources.Count ? sources[number - 1] : null;
+        return EffectiveLabels.CitationName(
+            number,
+            src?.Title,
+            src is null ? null : SourceCardsFormat.Domain(src.Url));
+    }
+
+    internal void SyncCitation(SourceCitation citation)
+    {
+        citation.SetAccessibleName(ComputeCitationName(citation.Number));
+        citation.SetHighlighted(EffectiveHighlighted is { } h && h == citation.Number);
+    }
+
+    internal void OnCitationClicked(SourceCitation citation)
+    {
+        MarkInteracted();
+        _hoverCitationNumber = null;
+        HighlightCore(citation.Number, fromCitation: true);
+    }
+
+    internal void OnCitationHoverStarted(SourceCitation citation)
+    {
+        if (_hoverCitationNumber == citation.Number) return;
+        _hoverCitationNumber = citation.Number;
+        SyncHighlightImperative();
+        UpdateClock();
+    }
+
+    internal void OnCitationHoverEnded(SourceCitation citation)
+    {
+        if (_hoverCitationNumber != citation.Number) return;
+        _hoverCitationNumber = null;
+        SyncHighlightImperative();
+        UpdateClock();
+    }
+
+    private void HighlightCore(int number, bool fromCitation)
+    {
+        if (number < 1) return;
+        if (number > _max && number <= DisplayedSources.Count && !_isExpanded)
+        {
+            SetExpandedCore(true);
+        }
+        _highlighted = number;
+        _timedHighlightNumber = number;
+        _highlightRemainingSec = SourceCardsTokens.HighlightFor.TotalSeconds;
+        SyncHighlightImperative();
+        if (fromCitation)
+        {
+            RaiseHighlightChanged(number);
+        }
+        UpdateClock();
+    }
+
+    private void RaiseHighlightChanged(int? number)
+    {
+        OnHighlightChanged?.Invoke(number);
+        HighlightChanged?.Invoke(this, new SourceCardsHighlightEventArgs(number));
+    }
+
+    // ------------------------------------------------------------------ Preview Positioning (0 DOM rebuilds!)
+
+    private void ShowPreviewCore(SourceCardsSource source, int number)
+    {
+        _previewIntentRemainingSec = 0.0;
+        _previewGraceRemainingSec = 0.0;
+
+        if (_previewedCardNumber is { } prev && prev != number && CardElementOf(prev) is { } prevEl)
+        {
+            prevEl.SetAttributeOverride("aria-description", null);
+        }
+
+        float containerW = ResolveContainerWidth();
+        float wanted = SourceCardsTokens.PreviewWidth;
+        float previewW = containerW > 1f ? MathF.Min(wanted, containerW) : wanted;
+
+        float cardLeft = 0f;
+        float cardRight = previewW;
+        float cardTop = 0f;
+        float cardBottom = SourceCardsTokens.CardHeight;
+
+        if (CardElementOf(number) is { } cardEl && _rootRef.Current is { } rootEl
+            && cardEl.BoundingRect.IsFinite && rootEl.BoundingRect.IsFinite)
+        {
+            var cr = cardEl.BoundingRect;
+            var rr = rootEl.BoundingRect;
+            cardLeft = cr.X - rr.X;
+            cardRight = cr.Right - rr.X;
+            cardTop = cr.Y - rr.Y;
+            cardBottom = cr.Bottom - rr.Y;
+        }
+        else
+        {
+            // Fallback geometric estimate before layout
+            int idx = number - 1;
+            int col = idx % Math.Max(1, _columns);
+            int row = idx / Math.Max(1, _columns);
+            float cellW = MathF.Max(120f, (containerW - SourceCardsTokens.GridGap * (_columns - 1)) / Math.Max(1, _columns));
+            cardLeft = col * (cellW + SourceCardsTokens.GridGap);
+            cardRight = cardLeft + cellW;
+            cardTop = SourceCardsTokens.StatusHeight + SourceCardsTokens.StatusMarginBottom + row * (SourceCardsTokens.CardHeight + SourceCardsTokens.GridGap);
+            cardBottom = cardTop + SourceCardsTokens.CardHeight;
+        }
+
+        bool fitsLeft = containerW <= 1f || cardLeft + previewW <= containerW + 0.5f;
+        float targetX = fitsLeft ? cardLeft : MathF.Max(0f, cardRight - previewW);
+        float estH = MathF.Max(100f, _previewEngine.MeasuredHeight);
+        float aboveY = cardTop - estH - SourceCardsTokens.PreviewOffset;
+        bool placeBelow = false; // Official placement defaults above (TopEdgeAlignedLeft / TopEdgeAlignedRight)
+        float targetY = placeBelow ? cardBottom + SourceCardsTokens.PreviewOffset : aboveY;
+
+        var placement = (placeBelow, fitsLeft) switch
+        {
+            (false, true) => SourceCardsPreviewPlacement.TopEdgeAlignedLeft,
+            (false, false) => SourceCardsPreviewPlacement.TopEdgeAlignedRight,
+            (true, true) => SourceCardsPreviewPlacement.BottomEdgeAlignedLeft,
+            (true, false) => SourceCardsPreviewPlacement.BottomEdgeAlignedRight,
+        };
+
+        _previewedCardNumber = number;
+        if (CardElementOf(number) is { } curEl)
+        {
+            string help = string.IsNullOrWhiteSpace(source.Snippet) ? source.Title : source.Snippet!;
+            curEl.SetAttributeOverride("aria-description", help);
+        }
+
+        _previewEngine.Show(source, targetX, targetY, previewW, placement, EffectiveMotionLevel);
+        SyncPreviewWrapImperative();
+        if (_previewSurfaceRef.Current is DrawingSurfaceElement surfEl)
+        {
+            surfEl.InvalidateLayout();
+            surfEl.InvalidatePaint();
+        }
+        UpdateClock();
+    }
+
+    // ------------------------------------------------------------------ State Refresh & Imperative DOM Sync
+
+    private void RefreshAfterStateChange(bool animate)
+    {
+        var status = EffectiveStatus;
+        var sources = DisplayedSources;
+        bool empty = IsEmptyResult;
+
+        RebuildCellPlan(status, sources);
+        PruneStaleCards(sources);
+        SyncAllEngines(animate);
+
+        bool needsRebuild = NeedsStructuralRebuild(sources);
+        if (needsRebuild)
+        {
+            Invalidate();
+        }
+
+        // Always sync imperative overrides so previously applied SetStyleOverride / SetAttributeOverride
+        // values never go stale across reconciled structural rebuilds.
+        SyncStatusRowImperative();
+        SyncGridDimensionsImperative(animateHeight: animate);
+        SyncHighlightImperative();
+        SyncCitationsImperative();
+        SyncCardAccessibleNamesImperative();
+        InvalidateAllSurfaces();
+
+        AnnounceState(status, sources.Count, empty);
+        UpdateClock();
+
+        if (_pendingFocusAfterStackExpand)
+        {
+            _pendingFocusAfterStackExpand = false;
+            int targetNum = _max + 1;
+            if (CardElementOf(targetNum) is { } nextCard)
+            {
+                nextCard.Focus();
+            }
+        }
+    }
+
+    private bool NeedsStructuralRebuild(IReadOnlyList<SourceCardsSource> sources)
+    {
+        int planHash = ComputePlanHash(_plan, sources);
+        int answerShown = ActiveSimulation?.AnswerShown ?? 0;
+        return planHash != _builtCellHash
+            || answerShown != _builtAnswerShown
+            || IsSimulating != _builtSimulating
+            || !ReferenceEquals(_content, _builtContent)
+            || !ReferenceEquals(EffectiveLabels, _builtLabels);
+    }
+
+    private void RebuildCellPlan(SourceCardsStatus status, IReadOnlyList<SourceCardsSource> sources)
+    {
+        int reserved = status == SourceCardsStatus.Searching ? EffectiveTotal ?? 0 : 0;
+        _plan = SourceCardsFormat.Plan(sources.Count, reserved, _max, _isExpanded);
+        _columns = SourceCardsFormat.Columns(ResolveContainerWidth(), _max);
+    }
+
+    private void PruneStaleCards(IReadOnlyList<SourceCardsSource> sources)
+    {
+        if (_cardEngines.Count <= sources.Count) return;
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < sources.Count; i++) active.Add(sources[i].Key);
+
+        List<string>? dead = null;
+        foreach (string key in _cardEngines.Keys)
+        {
+            if (!active.Contains(key))
+            {
+                (dead ??= new List<string>(4)).Add(key);
+            }
+        }
+        if (dead is null) return;
+        for (int i = 0; i < dead.Count; i++)
+        {
+            _cardEngines.Remove(dead[i]);
+            _cardBtnRefs.Remove(dead[i]);
+            _cardSurfaceRefs.Remove(dead[i]);
+        }
+    }
+
+    private void SyncAllEngines(bool animate)
+    {
+        var status = EffectiveStatus;
+        var sources = DisplayedSources;
+        var labels = EffectiveLabels;
+        var motion = EffectiveMotionLevel;
+
+        _statusEngine.Configure(status, IsEmptyResult, DisplayedWord, DisplayedCount, DisplayedMeta, motion, animate);
+
+        if (sources.Count > _max)
+        {
+            var hidden = new List<SourceCardsSource>(sources.Count - _max);
+            var siteNames = new List<string>(sources.Count - _max);
+            for (int i = _max; i < sources.Count; i++)
+            {
+                var src = sources[i];
+                hidden.Add(src);
+                siteNames.Add(string.IsNullOrWhiteSpace(src.Site) ? SourceCardsFormat.Domain(src.Url) : src.Site!);
+            }
+            string sitesSummary = SourceCardsFormat.Sites(siteNames);
+            _stackEngine.Configure(hidden, labels.More(hidden.Count), sitesSummary, motion, animate);
+        }
+
+        float targetGridH = ComputeGridHeight(_plan.Count, _columns);
+        _gridHeightEngine.SetTarget(targetGridH, motion, animate && _initialized);
+    }
+
+    private void SyncStatusRowImperative()
+    {
+        var status = EffectiveStatus;
+        var sources = DisplayedSources;
+        var labels = EffectiveLabels;
+        bool empty = IsEmptyResult;
+        bool overflow = sources.Count > _max;
+        bool showRetry = EffectiveAllowsRetry && (status == SourceCardsStatus.Error || empty);
+        bool showToggle = overflow && !showRetry;
+        bool showRow = _isStatusVisible || overflow || showRetry;
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-status", StatusAttribute(status));
+            rootEl.SetAttributeOverride("data-expanded", _isExpanded ? "true" : "false");
+            rootEl.SetAttributeOverride("data-empty", empty ? "true" : "false");
+            rootEl.SetAttributeOverride("data-simulating", IsSimulating ? "true" : "false");
+            rootEl.SetAttributeOverride("data-motion", EffectiveMotionLevel.ToString().ToLowerInvariant());
+        }
+
+        if (_statusRowRef.Current is { } rowEl)
+        {
+            rowEl.SetStyleOverride("display", showRow ? "flex" : "none");
+            rowEl.SetStyleOverride("margin-bottom", showRow ? "10px" : "0px");
+        }
+        if (_statusLeftRef.Current is { } leftEl)
+        {
+            leftEl.SetStyleOverride("display", _isStatusVisible ? "flex" : "none");
+        }
+        if (_retryBtnRef.Current is { } retryEl)
+        {
+            retryEl.SetStyleOverride("display", showRetry ? "inline-flex" : "none");
+            retryEl.SetAttributeOverride("aria-label", status == SourceCardsStatus.Error ? labels.Retry : labels.SearchAgain);
+        }
+        if (_retryTextRef.Current is { } rtEl)
+        {
+            rtEl.SetStyleOverride("display", status == SourceCardsStatus.Error ? "inline" : "none");
+        }
+        if (_searchAgainTextRef.Current is { } saEl)
+        {
+            saEl.SetStyleOverride("display", status == SourceCardsStatus.Error ? "none" : "inline");
+        }
+        if (_toggleBtnRef.Current is { } togEl)
+        {
+            togEl.SetStyleOverride("display", showToggle ? "inline-flex" : "none");
+            togEl.SetAttributeOverride("aria-expanded", _isExpanded ? "true" : "false");
+            togEl.SetAttributeOverride("aria-label", _isExpanded ? labels.ShowLess : labels.ShowAll);
+        }
+        if (_showAllTextRef.Current is { } allEl)
+        {
+            allEl.SetStyleOverride("display", _isExpanded ? "none" : "inline");
+        }
+        if (_showLessTextRef.Current is { } lessEl)
+        {
+            lessEl.SetStyleOverride("display", _isExpanded ? "inline" : "none");
+        }
+        (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void SyncGridDimensionsImperative(bool animateHeight)
+    {
+        var motion = EffectiveMotionLevel;
+        float targetH = ComputeGridHeight(_plan.Count, _columns);
+        _gridHeightEngine.SetTarget(targetH, motion, animateHeight && _initialized);
+
+        if (_gridRef.Current is { } gridEl)
+        {
+            gridEl.SetStyleOverride("grid-template-columns", FormattableString.Invariant($"repeat({_columns}, minmax(0, 1fr))"));
+            gridEl.SetAttributeOverride("data-columns", _columns.ToString(CultureInfo.InvariantCulture));
+            gridEl.SetAttributeOverride("aria-busy", EffectiveStatus == SourceCardsStatus.Searching ? "true" : "false");
+            gridEl.SetAttributeOverride("data-item-status", EffectiveStatus == SourceCardsStatus.Searching ? EffectiveLabels.Busy : null);
+        }
+        SyncGridClipImperative();
+    }
+
+    private void SyncGridClipImperative()
+    {
+        if (_gridClipRef.Current is not { } clipEl) return;
+        if (_gridHeightEngine.IsAnimating(EffectiveMotionLevel))
+        {
+            clipEl.SetStyleOverride("height", FormattableString.Invariant($"{Math.Max(0.0, _gridHeightEngine.CurrentHeight):0.##}px"));
+            clipEl.SetStyleOverride("overflow", "hidden");
+        }
+        else
+        {
+            clipEl.SetStyleOverride("height", null);
+            clipEl.SetStyleOverride("overflow", "visible");
+        }
+    }
+
+    private string BuildGridClipStyle()
+    {
+        if (_gridHeightEngine.IsAnimating(EffectiveMotionLevel))
+        {
+            return FormattableString.Invariant($"height:{Math.Max(0.0, _gridHeightEngine.CurrentHeight):0.##}px;overflow:hidden;");
+        }
+        return "overflow:visible;";
+    }
+
+    private void SyncHighlightImperative()
+    {
+        int? hl = EffectiveHighlighted;
+        var sources = DisplayedSources;
+        var motion = EffectiveMotionLevel;
+
+        if (_rootRef.Current is { } rootEl)
+        {
+            rootEl.SetAttributeOverride("data-highlighted", hl?.ToString(CultureInfo.InvariantCulture));
+        }
+
+        for (int i = 0; i < sources.Count; i++)
+        {
+            bool isHl = hl == i + 1;
+            string key = sources[i].Key;
+            if (_cardEngines.TryGetValue(key, out var eng) && eng.SetHighlighted(isHl, motion))
+            {
+                if (_cardSurfaceRefs.TryGetValue(key, out var sr))
+                {
+                    (sr.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                }
+            }
+            if (_cardBtnRefs.TryGetValue(key, out var br) && br.Current is { } btnEl)
+            {
+                btnEl.SetAttributeOverride("data-highlighted", isHl ? "true" : "false");
+            }
+        }
+
+        bool stackHl = hl is { } n && n > _max && !_isExpanded;
+        if (_stackEngine.SetHighlighted(stackHl, motion))
+        {
+            (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        if (_stackBtnRef.Current is { } stackEl)
+        {
+            stackEl.SetAttributeOverride("data-highlighted", stackHl ? "true" : "false");
+        }
+
+        SyncCitationsImperative();
+    }
+
+    private void SyncCitationsImperative()
+    {
+        for (int i = 0; i < _citations.Count; i++)
+        {
+            SyncCitation(_citations[i]);
+        }
+    }
+
+    private void SyncCardAccessibleNamesImperative()
+    {
+        var sources = DisplayedSources;
+        var labels = EffectiveLabels;
+        bool opens = EffectiveOpensLinks;
+        for (int i = 0; i < sources.Count; i++)
+        {
+            var src = sources[i];
+            if (_cardBtnRefs.TryGetValue(src.Key, out var br) && br.Current is { } btnEl)
+            {
+                string dom = SourceCardsFormat.Domain(src.Url);
+                btnEl.SetAttributeOverride("aria-label", labels.CardName(i + 1, src.Title, dom, opens));
+            }
+        }
+    }
+
+    private void SyncPreviewWrapImperative()
+    {
+        if (_previewWrapRef.Current is not { } wrapEl) return;
+        bool visible = _previewEngine.IsVisible;
+        wrapEl.SetAttributeOverride("data-open", IsPreviewOpen ? "true" : "false");
+        wrapEl.SetAttributeOverride("data-placement", _previewEngine.Placement.ToString());
+        wrapEl.SetAttributeOverride("aria-hidden", IsPreviewOpen ? "false" : "true");
+        wrapEl.SetStyleOverride("visibility", visible ? "visible" : "hidden");
+        wrapEl.SetStyleOverride("left", FormattableString.Invariant($"{_previewEngine.GlideX.Value:0.##}px"));
+        wrapEl.SetStyleOverride("top", FormattableString.Invariant($"{_previewEngine.GlideY.Value:0.##}px"));
+        wrapEl.SetStyleOverride("width", FormattableString.Invariant($"{_previewEngine.Width:0.##}px"));
+    }
+
+    private string BuildPreviewWrapStyle()
+    {
+        string vis = _previewEngine.IsVisible ? "visible" : "hidden";
+        return FormattableString.Invariant(
+            $"visibility:{vis};left:{_previewEngine.GlideX.Value:0.##}px;top:{_previewEngine.GlideY.Value:0.##}px;width:{_previewEngine.Width:0.##}px;");
+    }
+
+    private void UpdateContainerWidth(float width)
+    {
+        if (MathF.Abs(_containerWidth - width) < 0.5f && _hasMeasuredWidth) return;
+        _containerWidth = width;
+        _hasMeasuredWidth = true;
+        int nextCols = SourceCardsFormat.Columns(width, _max);
+        if (nextCols != _columns)
+        {
+            _columns = nextCols;
+            SyncGridDimensionsImperative(animateHeight: false);
+        }
+    }
+
+    private float ResolveContainerWidth()
+    {
+        if (_rootRef.Current is { } rootEl && rootEl.BoundingRect.IsFinite && rootEl.BoundingRect.Width > 1f)
+        {
+            _containerWidth = rootEl.BoundingRect.Width;
+            _hasMeasuredWidth = true;
+        }
+        return _containerWidth;
+    }
+
+    private static float ComputeGridHeight(int cellCount, int columns)
+    {
+        int rows = SourceCardsFormat.Rows(cellCount, columns);
+        return rows <= 0 ? 0f : rows * SourceCardsTokens.CardHeight + (rows - 1) * SourceCardsTokens.GridGap;
+    }
+
+    // ------------------------------------------------------------------ Observable Sources & Simulation Hooks
+
+    private void ObserveSources(IReadOnlyList<SourceCardsSource>? sources)
+    {
+        if (_observedSources is not null)
+        {
+            _observedSources.CollectionChanged -= OnSourcesCollectionChanged;
+            _observedSources = null;
+        }
+        if (sources is INotifyCollectionChanged obs && IsMounted)
+        {
+            _observedSources = obs;
+            _observedSources.CollectionChanged += OnSourcesCollectionChanged;
+        }
+    }
+
+    private void OnSourcesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!IsMounted) return;
+        RefreshAfterStateChange(animate: true);
+    }
+
+    private void UpdateSimulationHook()
+    {
+        var wanted = IsMounted ? ActiveSimulation : null;
+        if (!ReferenceEquals(wanted, _hookedSim))
+        {
+            UnhookSimulation();
+            _hookedSim = wanted;
+            if (_hookedSim is not null)
+            {
+                _hookedSim.Changed += OnSimulationChanged;
+                _hookedSim.Cued += OnSimulationCued;
+            }
+        }
+        if (wanted is null)
+        {
+            UpdateClock();
+            return;
+        }
+        if (!wanted.HasStarted)
+        {
+            if (!_simulatedAnnounced)
+            {
+                _simulatedAnnounced = true;
+                Announce(EffectiveLabels.AnnounceSimulated);
+            }
+            wanted.Restart();
+        }
+        UpdateClock();
+    }
+
+    private void UnhookSimulation()
+    {
+        if (_hookedSim is null) return;
+        _hookedSim.Changed -= OnSimulationChanged;
+        _hookedSim.Cued -= OnSimulationCued;
+        _hookedSim = null;
+    }
+
+    private void OnSimulationChanged(object? sender, EventArgs e)
+    {
+        if (!IsMounted || !ReferenceEquals(sender, ActiveSimulation)) return;
+        RefreshAfterStateChange(animate: true);
+    }
+
+    private void OnSimulationCued(SourceCardsSimulationCue cue)
+    {
+        if (!IsMounted) return;
+        switch (cue)
+        {
+            case SourceCardsSimulationCue.Reset:
+                _isExpanded = false;
+                _highlighted = null;
+                _timedHighlightNumber = null;
+                _highlightRemainingSec = 0.0;
+                SyncHighlightImperative();
+                break;
+            case SourceCardsSimulationCue.FirstTour:
+                Tour(2);
+                break;
+            case SourceCardsSimulationCue.SecondTour:
+                Tour(_max + 2);
+                break;
+            case SourceCardsSimulationCue.Collapse:
+                _isExpanded = false;
+                RefreshAfterStateChange(animate: true);
+                break;
+        }
+    }
+
+    private void Tour(int number)
+    {
+        int count = DisplayedSources.Count;
+        if (count > 0)
+        {
+            HighlightCore(Math.Min(number, count), fromCitation: false);
+        }
+    }
+
+    private void MarkInteracted()
+    {
+        if (ActiveSimulation is { } sim)
+        {
+            sim.Interacted = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ Announcements
+
+    private void AnnounceState(SourceCardsStatus status, int count, bool empty)
+    {
+        string key = status switch
+        {
+            SourceCardsStatus.Searching => "searching:" + EffectiveQuery,
+            SourceCardsStatus.Error => "error:" + EffectiveError,
+            _ => empty ? "empty" : "done",
+        };
+        if (string.Equals(key, _announcedKey, StringComparison.Ordinal)) return;
+
+        bool first = _announcedKey is null;
+        _announcedKey = key;
+        if (first && status == SourceCardsStatus.Done && !empty)
+        {
+            // A finished list shown from the start (history) has nothing to announce.
+            return;
+        }
+
+        var labels = EffectiveLabels;
+        string msg = status switch
+        {
+            SourceCardsStatus.Searching => labels.AnnounceSearching(EffectiveQuery),
+            SourceCardsStatus.Error => labels.AnnounceFailed(EffectiveError),
+            _ => empty ? labels.Empty : labels.AnnounceFound(count),
+        };
+        Announce(msg);
+    }
+
+    private void Announce(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _lastAnnouncement = text;
+        _announcements.Add(text);
+        _announcerRef.Current?.SetAttributeOverride("aria-label", text);
+    }
+
+    // ------------------------------------------------------------------ Theme & Surface Paint Callbacks
+
+    private void HandleThemeChanged(ArcThemeState state)
+    {
+        if (!IsMounted) return;
+        _icons.Clear();
+        if (EffectiveMotionLevel == ArcMotionLevel.Off)
+        {
+            SnapAllEngines();
+        }
+        SyncStatusRowImperative();
+        for (int i = 0; i < _citations.Count; i++)
+        {
+            _citations[i].RefreshThemeImperative();
+        }
+        InvalidateAllSurfaces();
+        UpdateClock();
+    }
+
+    private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
+        => _statusEngine.Paint(
+            ctx.DrawingContext,
+            ctx.TextEngine,
+            new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(),
+            EffectiveMotionLevel,
+            _icons);
+
+    private void PaintStackSurface(DrawingSurfacePaintContext ctx)
+        => _stackEngine.Paint(
+            ctx.DrawingContext,
+            ctx.TextEngine,
+            new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(),
+            _icons);
+
+    private void PaintSkeletonSurface(DrawingSurfacePaintContext ctx)
+        => SourceCardsSkeletonPainter.Paint(
+            ctx.DrawingContext,
+            new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(),
+            _skeletonPhase,
+            EffectiveMotionLevel);
+
+    private void PaintPreviewSurface(DrawingSurfacePaintContext ctx)
+        => _previewEngine.Paint(
+            ctx.DrawingContext,
+            ctx.TextEngine,
+            ArcThemeManager.PeekTokens(),
+            EffectiveMotionLevel,
+            _icons);
+
+    private void InvalidateCardSurface(int number)
+    {
+        var sources = DisplayedSources;
+        if (number < 1 || number > sources.Count) return;
+        if (_cardSurfaceRefs.TryGetValue(sources[number - 1].Key, out var sr))
+        {
+            (sr.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateAllSurfaces()
+    {
+        (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_previewSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        foreach (var sr in _cardSurfaceRefs.Values)
+        {
+            (sr.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        for (int i = 0; i < _skeletonSurfaceRefs.Count; i++)
+        {
+            (_skeletonSurfaceRefs[i].Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+    }
+
+    private void SnapAllEngines()
+    {
+        _statusEngine.Snap();
+        _stackEngine.Snap();
+        _previewEngine.Snap();
+        _gridHeightEngine.Snap();
+        foreach (var eng in _cardEngines.Values) eng.Snap();
+        SyncGridClipImperative();
+        SyncPreviewWrapImperative();
+    }
+
+    // ------------------------------------------------------------------ Single UIClock Frame Loop (0 idle timers, 0 DOM rebuilds!)
+
+    private bool HasVisibleSkeletons()
+    {
+        for (int i = 0; i < _plan.Count; i++)
+        {
+            if (_plan[i].Kind == SourceCardsCellKind.Skeleton) return true;
+        }
+        return false;
+    }
+
+    private bool NeedsClock()
+    {
+        if (!IsMounted) return false;
+        if (ActiveSimulation is { HasMoreBeats: true }) return true;
+        if (_previewIntentRemainingSec > 0.0 || _previewGraceRemainingSec > 0.0) return true;
+        if (_highlightRemainingSec > 0.0 && _timedHighlightNumber.HasValue) return true;
+
+        var motion = EffectiveMotionLevel;
+        if (motion == ArcMotionLevel.Off) return false;
+
+        if (_statusEngine.IsAnimating(motion)) return true;
+        if (_stackEngine.IsAnimating(motion)) return true;
+        if (_previewEngine.IsAnimating(motion)) return true;
+        if (_gridHeightEngine.IsAnimating(motion)) return true;
+        if (motion == ArcMotionLevel.Full && HasVisibleSkeletons()) return true;
+
+        foreach (var eng in _cardEngines.Values)
+        {
+            if (eng.IsAnimating(motion)) return true;
+        }
+        return false;
+    }
+
+    private void UpdateClock()
+    {
+        if (!NeedsClock())
+        {
+            StopClock();
+            return;
+        }
+        if (_frameTimer is not null) return;
+        if (Root?.Clock is not { } clock) return;
+        _lastClock = clock.Now;
+        _hasClock = true;
+        _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
+    }
+
+    private void StopClock()
+    {
+        _frameTimer?.Dispose();
+        _frameTimer = null;
+        _hasClock = false;
+    }
+
+    private void StepFrame()
+    {
+        _frameTimer = null;
+        if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+
+        double rawDt = 0.016;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_hasClock)
+            {
+                rawDt = Math.Max(0.0, (now - _lastClock).TotalSeconds);
+            }
+            _lastClock = now;
+            _hasClock = true;
+        }
+
+        // Simulation & behavioral timers use full elapsed dt so AdvanceClock(500) works deterministically in one jump.
+        if (ActiveSimulation is { HasMoreBeats: true } sim)
+        {
+            sim.Advance(rawDt);
+        }
+
+        if (_previewIntentRemainingSec > 0.0)
+        {
+            _previewIntentRemainingSec -= rawDt;
+            if (_previewIntentRemainingSec <= 0.0)
+            {
+                _previewIntentRemainingSec = 0.0;
+                if (_hoveredCardNumber is { } hov)
+                {
+                    ShowPreviewForSource(hov);
+                }
+            }
+        }
+
+        if (_previewGraceRemainingSec > 0.0)
+        {
+            _previewGraceRemainingSec -= rawDt;
+            if (_previewGraceRemainingSec <= 0.0)
+            {
+                _previewGraceRemainingSec = 0.0;
+                if (_hoveredCardNumber is null)
+                {
+                    HidePreview(immediately: false);
+                }
+            }
+        }
+
+        if (_highlightRemainingSec > 0.0 && _timedHighlightNumber is { } hlNum)
+        {
+            _highlightRemainingSec -= rawDt;
+            if (_highlightRemainingSec <= 0.0)
+            {
+                EndHighlight(hlNum);
+            }
+        }
+
+        // Visual engines step smoothly (clamped dt <= 0.1s per frame for spring stability).
+        double visualDt = Math.Clamp(rawDt, 0.0, 0.1);
+        StepVisualEngines(visualDt, EffectiveMotionLevel);
+
+        if (NeedsClock() && Root?.Clock is { } nextClock)
+        {
+            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+        }
+        else
+        {
+            _hasClock = false;
+        }
+    }
+
+    private void StepVisualEngines(double dt, ArcMotionLevel motion)
+    {
+        if (_statusEngine.Step(dt, motion))
+        {
+            (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+
+        if (_stackEngine.Step(dt, motion))
+        {
+            (_stackSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+
+        if (_previewEngine.Step(dt, motion))
+        {
+            SyncPreviewWrapImperative();
+            (_previewSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+
+        if (_gridHeightEngine.Step(dt, motion))
+        {
+            SyncGridClipImperative();
+        }
+
+        if (motion == ArcMotionLevel.Full && HasVisibleSkeletons())
+        {
+            _skeletonPhase += dt;
+            for (int i = 0; i < _skeletonSurfaceRefs.Count; i++)
+            {
+                (_skeletonSurfaceRefs[i].Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
+        }
+
+        foreach (var kv in _cardEngines)
+        {
+            if (kv.Value.Step(dt, motion) && _cardSurfaceRefs.TryGetValue(kv.Key, out var sr))
+            {
+                (sr.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Helpers
+
+    private static int ComputePlanHash(List<SourceCardsCell> plan, IReadOnlyList<SourceCardsSource> sources)
+    {
+        var hc = new HashCode();
+        hc.Add(plan.Count);
+        for (int i = 0; i < plan.Count; i++)
+        {
+            var cell = plan[i];
+            hc.Add((int)cell.Kind);
+            hc.Add(cell.Index);
+            if (cell.Kind == SourceCardsCellKind.Card && cell.Index < sources.Count)
+            {
+                hc.Add(sources[cell.Index].Key, StringComparer.Ordinal);
+                hc.Add(sources[cell.Index].Title, StringComparer.Ordinal);
+            }
+        }
+        return hc.ToHashCode();
+    }
+
+    private void ApplyRootDataAttributes(Div root, SourceCardsStatus status, bool expanded, bool empty)
+    {
+        root.Attributes["data-status"] = StatusAttribute(status);
+        root.Attributes["data-expanded"] = expanded ? "true" : "false";
+        root.Attributes["data-empty"] = empty ? "true" : "false";
+        root.Attributes["data-simulating"] = IsSimulating ? "true" : "false";
+        root.Attributes["data-motion"] = EffectiveMotionLevel.ToString().ToLowerInvariant();
+        if (EffectiveHighlighted is { } hl)
+        {
+            root.Attributes["data-highlighted"] = hl.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private static string StatusAttribute(SourceCardsStatus status) => status switch
+    {
+        SourceCardsStatus.Searching => "searching",
+        SourceCardsStatus.Error => "error",
+        _ => "done",
+    };
 }

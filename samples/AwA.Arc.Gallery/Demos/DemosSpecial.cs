@@ -37,6 +37,7 @@ public static partial class ComponentDemoRegistry
                 new("ActivityRings", "Concentric fitness-style multi-ring completion gauges.", static () => BuildAmbientStage(new ActivityRings(), "Live spring-animated concentric rings with goal telemetry.", minHeightPx: 260)),
                 new("BookingPill", "Compact interactive reservation pill with slot confirmation.", static () => BuildAmbientStage(new BookingPill(), "Click Place, Dates, or Guests to expand inline booking panels.", minHeightPx: 260)),
                 new("DateReel", "Tactile horizontal scrolling date picker reel.", static () => BuildAmbientStage(new DateReel(), "Use scroll, click, or arrow keys to spin the date reels.", minHeightPx: 240)),
+                new("ServerRack", "Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.", static () => BuildStudioStage(new ServerRack(), "Click or drag any blade to pull it out on telescopic rails; click a power button to run a full power cycle.", minHeightPx: 440)),
                 new("TimeDial", "Rotary circular time dial with radial hand selection.", static () => BuildAmbientStage(new TimeDial(), "Rotate the hand or tap +/- and AM/PM to dial an exact time.", minHeightPx: 260)),
             ],
             ["special-docks-tabs"] =

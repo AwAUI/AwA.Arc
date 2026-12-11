@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace AwA.Arc.Special.Ai;
+
+/// <summary>Progress stage of an invited friend in <see cref="ReferralCard"/>.</summary>
+public enum ReferralStage
+{
+    /// <summary>The invite went out; the friend has not signed up yet.</summary>
+    Invited,
+
+    /// <summary>The friend created an account but has not paid yet.</summary>
+    SignedUp,
+
+    /// <summary>The friend subscribed, so both sides earned the reward.</summary>
+    Earned,
+}
+
+/// <summary>Share destination channel for <see cref="ReferralCard"/>.</summary>
+public enum ReferralShareChannel
+{
+    /// <summary>A public post on a social network (send glyph).</summary>
+    Post,
+
+    /// <summary>A share to a professional network or group (people glyph).</summary>
+    Network,
+
+    /// <summary>An email from the user's own mail app (mail glyph and <c>mailto:</c> link).</summary>
+    Email,
+}
+
+/// <summary>A single referral record displayed inside <see cref="ReferralCard"/>.</summary>
+public sealed record ReferralEntry(
+    string Id,
+    string Email,
+    ReferralStage Stage,
+    string? Name = null,
+    string? InvitedLabel = null)
+{
+    /// <summary>Optional timestamp for when the invite was sent; formatted via <see cref="ReferralCardLabels.Date"/> when <see cref="InvitedLabel"/> is null.</summary>
+    public DateTimeOffset? InvitedAt { get; init; }
+
+    /// <summary>Returns a copy of this referral at another stage with the same id so the row updates in place.</summary>
+    public ReferralEntry WithStage(ReferralStage stage) => this with { Stage = stage };
+
+    /// <summary>Returns a copy of this referral with a display name (e.g., once a friend signs up).</summary>
+    public ReferralEntry WithName(string? name) => this with { Name = name };
+}
+
+/// <summary>Bonus milestone unlocked after reaching a target count of earned referrals.</summary>
+public sealed record ReferralMilestone(int Goal, string Reward, string? Detail = null);
+
+/// <summary>
+/// Event payload raised when a share button is pressed in <see cref="ReferralCard"/>.
+/// Set <see cref="Handled"/> to true when the host app opens <see cref="Url"/>; otherwise the card treats the share as simulated.
+/// </summary>
+public sealed class ReferralShareEventArgs
+{
+    public ReferralShareEventArgs(ReferralShareChannel channel, string url, string link, string? message)
+    {
+        Channel = channel;
+        Url = url;
+        Link = link;
+        Message = message;
+    }
+
+    /// <summary>The share channel button that was pressed.</summary>
+    public ReferralShareChannel Channel { get; }
+
+    /// <summary>A ready share URL built via <see cref="ReferralCard.BuildShareUrl"/>.</summary>
+    public string Url { get; }
+
+    /// <summary>The full invite link.</summary>
+    public string Link { get; }
+
+    /// <summary>The optional message accompanying the link.</summary>
+    public string? Message { get; }
+
+    /// <summary>Set to true by a listener that handled opening <see cref="Url"/>.</summary>
+    public bool Handled { get; set; }
+}
+
+/// <summary>Event payload raised after invites have been sent (or simulated) in <see cref="ReferralCard"/>.</summary>
+public sealed class ReferralInvitesEventArgs
+{
+    public ReferralInvitesEventArgs(IReadOnlyList<string> emails, bool isSimulated)
+    {
+        Emails = emails;
+        IsSimulated = isSimulated;
+    }
+
+    /// <summary>The email addresses that were sent, in order.</summary>
+    public IReadOnlyList<string> Emails { get; }
+
+    /// <summary>True when no <see cref="ReferralCard.InviteHandler"/> was configured and the send was simulated.</summary>
+    public bool IsSimulated { get; }
+}
+
+/// <summary>
+/// One beat of a <see cref="ReferralCardSimulation"/>: after <see cref="Delay"/>, the referral <see cref="Id"/>
+/// moves to <see cref="Stage"/> (taking <see cref="Name"/> when it has none yet).
+/// </summary>
+public sealed class ReferralCardSimulationBeat
+{
+    public ReferralCardSimulationBeat()
+    {
+    }
+
+    public ReferralCardSimulationBeat(TimeSpan delay, string id, ReferralStage stage, string? name = null)
+    {
+        Delay = delay;
+        Id = id;
+        Stage = stage;
+        Name = name;
+    }
+
+    /// <summary>Pause before this beat at full motion (halved under reduced motion).</summary>
+    public TimeSpan Delay { get; set; }
+
+    /// <summary>The referral id to update.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>The target stage for this beat.</summary>
+    public ReferralStage Stage { get; set; }
+
+    /// <summary>Optional friend name assigned when the referral does not yet have one.</summary>
+    public string? Name { get; set; }
+
+    public override string ToString() => $"{Id} → {Stage}";
+}
+
+/// <summary>
+/// A referral program for <see cref="ReferralCard"/> to play while <see cref="ReferralCard.Referrals"/> is null:
+/// its starting list and optional beats that move friends through the funnel stages.
+/// </summary>
+public sealed class ReferralCardSimulation
+{
+    /// <summary>Everyone invited when the program starts, newest first.</summary>
+    public IReadOnlyList<ReferralEntry> Referrals { get; set; } = [];
+
+    /// <summary>Ordered beats that advance referrals through stages.</summary>
+    public IReadOnlyList<ReferralCardSimulationBeat> Beats { get; set; } = [];
+
+    /// <summary>Creates the default 4-friend referral program matching the Arc showcase.</summary>
+    public static ReferralCardSimulation CreateDefault(bool includeBeats = false)
+    {
+        ReferralEntry[] initial =
+        [
+            new("r-1", "elena@northstar.io", ReferralStage.Earned, "Elena Park", "2d ago"),
+            new("r-2", "marcus@studio42.dev", ReferralStage.Earned, "Marcus Lin", "5d ago"),
+            new("r-3", "priya@kestrel.ai", ReferralStage.SignedUp, "Priya Nair", "1d ago"),
+            new("r-4", "devon@fieldwork.co", ReferralStage.Invited, null, "4h ago"),
+        ];
+
+        ReferralCardSimulationBeat[] beats = includeBeats
+            ? [
+                new(TimeSpan.FromSeconds(1.8), "r-4", ReferralStage.SignedUp, "Devon Brooks"),
+                new(TimeSpan.FromSeconds(2.4), "r-3", ReferralStage.Earned),
+                new(TimeSpan.FromSeconds(2.6), "r-4", ReferralStage.Earned),
+            ]
+            : [];
+
+        return new ReferralCardSimulation
+        {
+            Referrals = initial,
+            Beats = beats,
+        };
+    }
+}
+
+/// <summary>
+/// Complete localization table for every visible string and screen-reader announcement in <see cref="ReferralCard"/>
+/// (1:1 port of official <c>TKCode.Arc.ReferralCardLabels</c>).
+/// </summary>
+public sealed class ReferralCardLabels
+{
+    /// <summary>The English defaults.</summary>
+    public static ReferralCardLabels Default { get; } = new();
+
+    public Func<string, string> Title { get; init; } = reward => $"Give {reward}, get {reward}";
+
+    public Func<string, string> Description { get; init; } = reward =>
+        $"Friends get {reward} off their first month. You get {reward} in credit for each friend who subscribes.";
+
+    public string TitleWithoutReward { get; init; } = "Invite friends";
+    public string DescriptionWithoutReward { get; init; } = "Share your invite link, or invite friends by email.";
+    public string LinkLabel { get; init; } = "Your invite link";
+    public string Copy { get; init; } = "Copy";
+    public string Copied { get; init; } = "Copied";
+    public string CopyLink { get; init; } = "Copy invite link";
+    public string LinkCopied { get; init; } = "Invite link copied";
+    public string SharePost { get; init; } = "Share in a post";
+    public string ShareNetwork { get; init; } = "Share with your network";
+    public string ShareEmail { get; init; } = "Share by email";
+    public Func<string, string> Shared { get; init; } = channel => $"{channel}: opened";
+    public string ShareSimulated { get; init; } = "Simulated, nothing was posted.";
+    public string EmailLabel { get; init; } = "Invite by email";
+    public string EmailPlaceholder { get; init; } = "friend@example.com";
+    public string Send { get; init; } = "Send";
+    public Func<string, string> RemoveChip { get; init; } = email => $"Remove {email}";
+    public string NotValid { get; init; } = "not a valid address";
+    public string HintIdle { get; init; } = "Press Enter, comma or space after each address.";
+    public Func<int, string> HintReady { get; init; } = count =>
+        count == 1 ? "1 address ready. Press Enter or Send." : $"{count} addresses ready. Press Enter or Send.";
+    public Func<int, string> HintSending { get; init; } = count =>
+        count == 1 ? "Sending 1 invite…" : $"Sending {count} invites…";
+    public Func<int, string> HintSent { get; init; } = count =>
+        count == 1 ? "Invite sent to 1 friend." : $"Invites sent to {count} friends.";
+    public Func<int, string> HintSimulated { get; init; } = count =>
+        count == 1 ? "Simulated 1 invite, nothing was sent." : $"Simulated {count} invites, nothing was sent.";
+    public Func<string, string> ErrorInvalid { get; init; } = text => $"{text} is not a valid email address.";
+    public string ErrorFixChips { get; init; } = "Fix or remove the addresses marked as not valid.";
+    public Func<string, string> ErrorDuplicate { get; init; } = email => $"{email} is already in the list.";
+    public Func<string, string> ErrorAlreadyInvited { get; init; } = email => $"{email} was already invited.";
+    public Func<int, string> ErrorLimit { get; init; } = max => $"You can send up to {max} invites at a time.";
+    public string ErrorEmpty { get; init; } = "Add at least one email address.";
+    public string ErrorSend { get; init; } = "Could not send the invites. Nothing was sent.";
+    public string Invited { get; init; } = "Invited";
+    public string SignedUp { get; init; } = "Signed up";
+    public string Earned { get; init; } = "Earned";
+    public string StageInvited { get; init; } = "Invited";
+    public string StageSignedUp { get; init; } = "Signed up";
+    public Func<string, string> StageEarned { get; init; } = reward => $"Earned {reward}";
+    public Func<int, string, string> MilestoneToGo { get; init; } = (remaining, reward) =>
+        remaining == 1 ? $"1 more paid referral to unlock {reward}" : $"{remaining} more paid referrals to unlock {reward}";
+    public Func<string, string> MilestoneUnlocked { get; init; } = reward => $"{reward} unlocked";
+    public Func<int, int, string> MilestoneValue { get; init; } = (paid, goal) => $"{paid} of {goal} paid referrals";
+    public string MilestoneName { get; init; } = "Milestone progress";
+    public Func<string, string> MilestoneAnnouncement { get; init; } = reward => $"Milestone unlocked: {reward}";
+    public string ListLabel { get; init; } = "Your invites";
+    public string ListEmpty { get; init; } = "No invites yet. Friends you invite show up here.";
+    public Func<string, string, string> StageAnnouncement { get; init; } = (who, stage) => $"{who}: {stage}";
+    public Func<DateTimeOffset, string> Date { get; init; } = date =>
+        date.ToLocalTime().ToString("MMM d", CultureInfo.GetCultureInfo("en-US"));
+}
+
+/// <summary>Kind of status hint shown beneath the email invite field.</summary>
+internal enum ReferralCardHintKind
+{
+    Idle,
+    Ready,
+    Sending,
+    Sent,
+    Error,
+}
+
+/// <summary>An email chip staged in the invite composer.</summary>
+internal sealed record ReferralChipItem(string Email, bool IsValid);

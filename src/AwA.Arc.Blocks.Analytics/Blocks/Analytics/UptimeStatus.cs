@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using AwAUI;
+using AwAUI.Graphics;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -31,6 +32,9 @@ public sealed partial class UptimeStatus : Component
     private readonly State<int> _selectedDay = new(89);
     private readonly State<int> _incidentWeek = new(0);
     private readonly State<string> _announcement = new("");
+    private readonly Dictionary<string, Ref<Element>> _stripRefs = new(StringComparer.Ordinal);
+    private string? _hoveredServiceId;
+    private int _hoveredDay = -1;
 
     public string Title { get; set; } = "System uptime & SLA status";
     public string Subtitle { get; set; } = "90-day daily availability across core services, response latency percentiles, and incident history.";
@@ -60,47 +64,83 @@ public sealed partial class UptimeStatus : Component
             Children = [new UIText(allOperational ? "All systems operational" : "Degraded performance")],
         };
 
-        // 90-day uptime strips per service
+        // 90-day uptime strips per service — rendered on retained DrawingSurface (4 surfaces instead of 360 DOM buttons -> 120fps scroll!)
         var serviceCards = new NodeList(services.Count);
         for (int i = 0; i < services.Count; i++)
         {
             var svc = services[i];
+            string svcIdCap = svc.Id;
             bool isSelected = string.Equals(svc.Id, active.Id, StringComparison.Ordinal);
 
-            var bars = new NodeList(90);
-            for (int d = 0; d < 90; d++)
+            if (!_stripRefs.TryGetValue(svcIdCap, out var stripRef))
             {
-                int st = d < svc.DayStatus90.Count ? svc.DayStatus90[d] : 0;
-                bool isDaySelected = isSelected && d == day;
-                string colCls = st switch
-                {
-                    2 => "bg-danger",
-                    1 => "bg-warning",
-                    _ => "bg-success",
-                };
-                int dayCap = d;
-                string svcIdCap = svc.Id;
-
-                var barBtn = new UIButton
-                {
-                    Class = BlockParts.Cn(
-                        "flex-1 h-7 rounded-[2px] cursor-pointer transition-opacity outline-none",
-                        colCls,
-                        isDaySelected ? "ring-2 ring-foreground opacity-100" : "opacity-85 hover:opacity-100"),
-                    OnClick = _ =>
-                    {
-                        _selectedServiceId.Value = svcIdCap;
-                        _selectedDay.Value = dayCap;
-                        _announcement.Value = string.Format(CultureInfo.InvariantCulture, "{0} Day -{1}: {2}", svc.Name, 89 - dayCap, StatusLabel(st));
-                    },
-                };
-                barBtn.Attributes["type"] = "button";
-                barBtn.Attributes["aria-label"] = string.Format(CultureInfo.InvariantCulture, "{0} day {1} {2}", svc.Name, d + 1, StatusLabel(st));
-                bars.Add(barBtn);
+                stripRef = new Ref<Element>();
+                _stripRefs[svcIdCap] = stripRef;
             }
+
+            var statusData = svc.DayStatus90;
+            int selectedDayForStrip = isSelected ? day : -1;
+
+            var barStrip = new DrawingSurface(ctx =>
+            {
+                var bounds = ctx.ContentBox;
+                if (bounds.Width <= 10f || bounds.Height <= 4f) return;
+                var dc = ctx.DrawingContext;
+                var tk = ArcThemeManager.PeekTokens();
+
+                const int count = 90;
+                const float gap = 2f;
+                float barW = MathF.Max(1.5f, (bounds.Width - gap * (count - 1)) / count);
+                float barH = bounds.Height - 4f;
+                float topY = bounds.Top + 2f;
+                int hovDay = string.Equals(_hoveredServiceId, svcIdCap, StringComparison.Ordinal) ? _hoveredDay : -1;
+
+                for (int d = 0; d < count; d++)
+                {
+                    int st = d < statusData.Count ? statusData[d] : 0;
+                    Color baseCol = st switch
+                    {
+                        2 => tk.Danger,
+                        1 => tk.Warning,
+                        _ => tk.Success,
+                    };
+                    bool isDaySel = d == selectedDayForStrip;
+                    bool isDayHov = d == hovDay;
+                    float x = bounds.Left + d * (barW + gap);
+                    var rect = new Rect(x, topY, barW, barH);
+                    var rr = new RoundRect(rect, 2f);
+                    dc.FillRoundRect(rr, isDaySel || isDayHov ? baseCol : ArcColor.WithOpacity(baseCol, 0.85));
+                    if (isDaySel)
+                    {
+                        dc.StrokeRoundRect(new RoundRect(new Rect(x - 1f, topY - 1f, barW + 2f, barH + 2f), 2.5f), tk.Foreground, new Stroke(1.5f));
+                    }
+                }
+            })
+            {
+                Ref = stripRef,
+                Width = 560f,
+                Height = 32f,
+                PaintVersion = HashCode.Combine(svcIdCap, selectedDayForStrip, statusData.Count),
+                ClipToBounds = false,
+                Style = "width: 100%; height: 32px;",
+                Class = "block cursor-pointer select-none",
+                OnPointerMove = e => UpdateStripHover(svcIdCap, stripRef, e),
+                OnPointerLeave = _ => ClearStripHover(svcIdCap, stripRef),
+                OnClick = e =>
+                {
+                    int clickedDay = HitTestDay(stripRef, e);
+                    int st = clickedDay < statusData.Count ? statusData[clickedDay] : 0;
+                    _selectedServiceId.Value = svcIdCap;
+                    _selectedDay.Value = clickedDay;
+                    _announcement.Value = string.Format(CultureInfo.InvariantCulture, "{0} Day -{1}: {2}", svc.Name, 89 - clickedDay, StatusLabel(st));
+                },
+            };
+            barStrip.Attributes["data-slot"] = "arc-uptime-strip";
+            barStrip.Attributes["aria-label"] = svc.Name + " 90-day uptime history";
 
             serviceCards.Add(new Div
             {
+                Key = svcIdCap,
                 Class = BlockParts.Cn(
                     "arc-analytics-surface flex flex-col gap-2 rounded-panel border p-3.5",
                     isSelected ? "border-accent bg-accent-subtle/25" : "border-border bg-surface-raised"),
@@ -116,7 +156,7 @@ public sealed partial class UptimeStatus : Component
                                 Class = "flex items-center gap-2 text-left cursor-pointer bg-transparent border-0 p-0",
                                 OnClick = _ =>
                                 {
-                                    _selectedServiceId.Value = svc.Id;
+                                    _selectedServiceId.Value = svcIdCap;
                                     _announcement.Value = "Selected service " + svc.Name;
                                 },
                                 Children =
@@ -129,7 +169,7 @@ public sealed partial class UptimeStatus : Component
                             new UIText(svc.UptimePct.ToString("0.00", CultureInfo.InvariantCulture) + "% uptime") { Class = "text-xs font-semibold text-foreground tabular-nums" },
                         ],
                     },
-                    new Div { Class = "flex items-center gap-[2px] w-full", Children = bars },
+                    barStrip,
                     new Div
                     {
                         Class = "flex items-center justify-between text-[10px] text-muted",
@@ -161,12 +201,12 @@ public sealed partial class UptimeStatus : Component
 
         var bottomGrid = new Div
         {
-            Class = "grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4",
+            Class = "grid grid-cols-1 2xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-4",
             Children =
             [
                 new Div
                 {
-                    Class = "flex flex-col gap-3 rounded-panel border border-border bg-surface-raised p-4 overflow-x-auto",
+                    Class = "flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface-raised p-4 overflow-x-auto",
                     Children =
                     [
                         new Div
@@ -255,6 +295,35 @@ public sealed partial class UptimeStatus : Component
                 },
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
+    }
+
+    private static int HitTestDay(Ref<Element> stripRef, PointerEvent e)
+    {
+        if (stripRef.Current is not { } el) return 89;
+        var rect = el.GetBoundingClientRect();
+        if (rect.Width <= 1f) return 89;
+        float rel = Math.Clamp((e.Position.X - rect.Left) / rect.Width, 0f, 0.9999f);
+        return Math.Clamp((int)(rel * 90f), 0, 89);
+    }
+
+    private void UpdateStripHover(string svcId, Ref<Element> stripRef, PointerEvent e)
+    {
+        int nextDay = HitTestDay(stripRef, e);
+        if (string.Equals(_hoveredServiceId, svcId, StringComparison.Ordinal) && _hoveredDay == nextDay)
+        {
+            return;
+        }
+        _hoveredServiceId = svcId;
+        _hoveredDay = nextDay;
+        (stripRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void ClearStripHover(string svcId, Ref<Element> stripRef)
+    {
+        if (!string.Equals(_hoveredServiceId, svcId, StringComparison.Ordinal)) return;
+        _hoveredServiceId = null;
+        _hoveredDay = -1;
+        (stripRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private static string StatusLabel(int code) => code switch

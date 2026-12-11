@@ -120,8 +120,11 @@ public sealed partial class ConnectedScatter : Component
         Color axisColor = tokens.Border;
         Color surfaceColor = tokens.Surface;
 
-        var plot = new PaintSurface((dc, bounds) =>
+        var plot = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 10f || bounds.Height <= 10f) return;
             float padL = 32f, padR = 24f, padT = 22f, padB = 26f;
             float pw = MathF.Max(1f, bounds.Width - padL - padR);
             float ph = MathF.Max(1f, bounds.Height - padT - padB);
@@ -199,8 +202,10 @@ public sealed partial class ConnectedScatter : Component
         {
             Width = 580f,
             Height = 270f,
+            PaintVersion = HashCode.Combine(headIdx, series.Name, pts.Count),
+            ClipToBounds = true,
             Style = "width: 100%; height: 270px;",
-            Class = "block",
+            Class = "block select-none",
         };
 
         // Dual metric readouts

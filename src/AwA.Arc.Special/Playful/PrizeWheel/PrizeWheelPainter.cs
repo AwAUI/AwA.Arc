@@ -39,6 +39,13 @@ internal sealed class PrizeWheelPainter
     private static readonly Stroke s_pointerStroke = new(0.8f);
     private static readonly VectorPath s_sliceEdgeCircle = VectorPath.FromEllipse(CircleRect(200f, 200f, (float)SliceRadius));
     private static readonly VectorPath s_hairlineCircle = VectorPath.FromEllipse(CircleRect(200f, 200f, (float)HairlineRadius));
+    private static readonly VectorPath s_pivotPinPath = VectorPath.FromEllipse(CircleRect((float)PrizeWheelModel.PivotX, (float)PrizeWheelModel.PivotY, 2.6f));
+
+    private readonly record struct ShadowListKey(int CxKey, int CyKey, int RadiusKey, bool Dark, Color Accent);
+    private readonly record struct InteriorListKey(int GeometryVersion, bool Dark, Color Accent, int Winner, bool Won);
+    private readonly record struct PegsListKey(int GeometryVersion, bool Dark, Color Accent);
+    private readonly record struct RimListKey(int RimWidthKey, bool Dark, Color Accent);
+    private readonly record struct HubBodyListKey(int CxKey, int CyKey, int RadiusKey, bool Dark, Color Accent);
 
     private readonly List<VectorPath> _slices = new();
     private readonly List<TextLayout?> _labels = new();
@@ -56,6 +63,17 @@ internal sealed class PrizeWheelPainter
     private Paint? _rimPaint;
     private VectorPath? _pointerPath;
 
+    private DisplayList? _wheelShadowList;
+    private ShadowListKey _wheelShadowKey;
+    private DisplayList? _interiorList;
+    private InteriorListKey _interiorKey;
+    private DisplayList? _pegsList;
+    private PegsListKey _pegsKey;
+    private DisplayList? _rimList;
+    private RimListKey _rimKey;
+    private DisplayList? _hubBodyList;
+    private HubBodyListKey _hubBodyKey;
+
     private TextLayout? _hubLayout;
     private string? _hubText;
     private float _hubFontSize;
@@ -64,6 +82,17 @@ internal sealed class PrizeWheelPainter
     public void InvalidateGeometry()
     {
         _geometryVersion = -1;
+        _interiorList = null;
+        _pegsList = null;
+    }
+
+    public void ReleaseCaches()
+    {
+        _wheelShadowList = null;
+        _interiorList = null;
+        _pegsList = null;
+        _rimList = null;
+        _hubBodyList = null;
     }
 
     public void Paint(
@@ -94,15 +123,12 @@ internal sealed class PrizeWheelPainter
 
         float unit = side / (float)Box;
         var center = new Point(viewport.Width * 0.5f, viewport.Height * 0.5f);
+        bool isDark = palette.RimColor.R < 0.5f;
 
-        // 1. Multi-layer soft wheel shadow (hugs outer rim edge seamlessly)
+        // 1. Multi-layer soft wheel shadow (cached DPI-independent DisplayList)
         float outerRimRadius = (float)(RimRadius + Math.Max(2.0, rimWidth) * 0.5);
         float shadowR = outerRimRadius * unit;
-        var shadowShape = new RoundRect(CircleRect(center.X, center.Y, shadowR), shadowR);
-        for (int i = 0; i < palette.WheelShadows.Length; i++)
-        {
-            dc.DrawBoxShadow(shadowShape, palette.WheelShadows[i]);
-        }
+        dc.DrawDisplayList(EnsureWheelShadowList(center, shadowR, palette, isDark));
 
         // 2. Wheel body in the 400-unit drawing box
         dc.Save();
@@ -110,24 +136,31 @@ internal sealed class PrizeWheelPainter
             * Matrix3x2.CreateTranslation(center.X - 200f * unit, center.Y - 200f * unit);
         dc.Transform(boxMatrix);
 
-        // 2a. Rotating wheel interior: slices, winner highlight, dividers, radial labels
+        float rotRad = (float)Radians(model.Rotation);
+
+        // 2a. Rotating wheel interior: cached DisplayList when settled/spinning, live cross-fade only during 360ms highlight
         dc.Save();
-        dc.Transform(Matrix3x2.CreateRotation((float)Radians(model.Rotation), new Vector2(200f, 200f)));
-        DrawWheelInterior(dc, model, palette, winnerIndex, highlight);
+        dc.Transform(Matrix3x2.CreateRotation(rotRad, new Vector2(200f, 200f)));
+        bool canCacheInterior = winnerIndex < 0 || highlight <= 0.001 || highlight >= 0.999;
+        if (canCacheInterior)
+        {
+            bool won = winnerIndex >= 0 && highlight >= 0.999;
+            int bakedWinner = won ? winnerIndex : -1;
+            dc.DrawDisplayList(EnsureInteriorList(model, palette, geometryVersion, isDark, bakedWinner, won));
+        }
+        else
+        {
+            DrawWheelInterior(dc, model, palette, winnerIndex, highlight);
+        }
         dc.Restore();
 
-        // 2b. Stationary brushed metallic rim with fixed diagonal sheen + inner/outer hairlines
-        dc.StrokePath(s_sliceEdgeCircle, palette.Edge, s_edgeStroke);
-        if (_rimPaint is { } rimPaint && _rimAnnulusPath is not null)
-        {
-            dc.FillPath(_rimAnnulusPath, rimPaint);
-        }
-        dc.StrokePath(s_hairlineCircle, palette.OuterHairline, s_hairlineStroke);
+        // 2b. Stationary brushed metallic rim with fixed diagonal sheen + inner/outer hairlines (cached DisplayList)
+        dc.DrawDisplayList(EnsureRimList(palette, rimWidth, isDark));
 
-        // 2c. Rotating metallic rim pegs with specular highlights
+        // 2c. Rotating metallic rim pegs with specular highlights (cached DisplayList, zero per-frame VectorPath allocs)
         dc.Save();
-        dc.Transform(Matrix3x2.CreateRotation((float)Radians(model.Rotation), new Vector2(200f, 200f)));
-        DrawPegs(dc, model, palette);
+        dc.Transform(Matrix3x2.CreateRotation(rotRad, new Vector2(200f, 200f)));
+        dc.DrawDisplayList(EnsurePegsList(model, palette, geometryVersion, isDark));
         dc.Restore();
 
         // 2d. Spring-deflected tapered capsule pointer + metallic pivot pin
@@ -136,7 +169,127 @@ internal sealed class PrizeWheelPainter
         dc.Restore();
 
         // 3. Center metallic hub button, charge ring, and label (in pixel coordinates)
-        DrawHub(dc, engine, side, center, unit, palette, charge, hubScale, hubLabelOpacity, hubText, isClaimed);
+        DrawHub(dc, engine, side, center, unit, palette, isDark, charge, hubScale, hubLabelOpacity, hubText, isClaimed);
+    }
+
+    private DisplayList EnsureWheelShadowList(Point center, float shadowR, PrizeWheelPalette palette, bool isDark)
+    {
+        var key = new ShadowListKey(
+            (int)MathF.Round(center.X * 4f),
+            (int)MathF.Round(center.Y * 4f),
+            (int)MathF.Round(shadowR * 4f),
+            isDark,
+            palette.Accent);
+        if (_wheelShadowList is not null && _wheelShadowKey == key)
+        {
+            return _wheelShadowList;
+        }
+        using var rec = new DrawingContext(256);
+        var shadowShape = new RoundRect(CircleRect(center.X, center.Y, shadowR), shadowR);
+        for (int i = 0; i < palette.WheelShadows.Length; i++)
+        {
+            rec.DrawBoxShadow(shadowShape, palette.WheelShadows[i]);
+        }
+        _wheelShadowList = rec.Finish();
+        _wheelShadowKey = key;
+        return _wheelShadowList;
+    }
+
+    private DisplayList EnsureInteriorList(
+        PrizeWheelModel model,
+        PrizeWheelPalette palette,
+        int geometryVersion,
+        bool isDark,
+        int bakedWinner,
+        bool bakedWon)
+    {
+        var key = new InteriorListKey(geometryVersion, isDark, palette.Accent, bakedWinner, bakedWon);
+        if (_interiorList is not null && _interiorKey == key)
+        {
+            return _interiorList;
+        }
+        using var rec = new DrawingContext(2048);
+        DrawWheelInterior(rec, model, palette, bakedWinner, bakedWon ? 1.0 : 0.0);
+        _interiorList = rec.Finish();
+        _interiorKey = key;
+        return _interiorList;
+    }
+
+    private DisplayList EnsureRimList(PrizeWheelPalette palette, double rimWidth, bool isDark)
+    {
+        var key = new RimListKey((int)Math.Round(rimWidth * 100.0), isDark, palette.Accent);
+        if (_rimList is not null && _rimKey == key)
+        {
+            return _rimList;
+        }
+        using var rec = new DrawingContext(256);
+        rec.StrokePath(s_sliceEdgeCircle, palette.Edge, s_edgeStroke);
+        if (_rimPaint is { } rimPaint && _rimAnnulusPath is not null)
+        {
+            rec.FillPath(_rimAnnulusPath, rimPaint);
+        }
+        rec.StrokePath(s_hairlineCircle, palette.OuterHairline, s_hairlineStroke);
+        _rimList = rec.Finish();
+        _rimKey = key;
+        return _rimList;
+    }
+
+    private DisplayList EnsurePegsList(PrizeWheelModel model, PrizeWheelPalette palette, int geometryVersion, bool isDark)
+    {
+        var key = new PegsListKey(geometryVersion, isDark, palette.Accent);
+        if (_pegsList is not null && _pegsKey == key)
+        {
+            return _pegsList;
+        }
+        using var rec = new DrawingContext(512);
+        DrawPegs(rec, model, palette);
+        _pegsList = rec.Finish();
+        _pegsKey = key;
+        return _pegsList;
+    }
+
+    private DisplayList EnsureHubBodyList(Point center, float radius, PrizeWheelPalette palette, bool isDark)
+    {
+        var key = new HubBodyListKey(
+            (int)MathF.Round(center.X * 4f),
+            (int)MathF.Round(center.Y * 4f),
+            (int)MathF.Round(radius * 4f),
+            isDark,
+            palette.Accent);
+        if (_hubBodyList is not null && _hubBodyKey == key)
+        {
+            return _hubBodyList;
+        }
+        using var rec = new DrawingContext(512);
+        var hubRect = CircleRect(center.X, center.Y, radius);
+        var hubRoundRect = new RoundRect(hubRect, radius);
+
+        for (int i = 0; i < palette.HubOuterShadows.Length; i++)
+        {
+            rec.DrawBoxShadow(hubRoundRect, palette.HubOuterShadows[i]);
+        }
+
+        // Brushed metallic hub gradient fill (top-left to bottom-right).
+        // BlendMode.Src on opaque stops gives exact anti-aliased SrcOver coverage while avoiding
+        // AwAUI.Render Vector128Kernels.SrcOver inverted coverage mask bug.
+        var hubBrush = new LinearGradientBrush(
+            new Point(hubRect.Left, hubRect.Top),
+            new Point(hubRect.Right, hubRect.Bottom),
+            [
+                new GradientStop(0.00f, palette.HubTop),
+                new GradientStop(0.55f, palette.HubMiddle),
+                new GradientStop(1.00f, palette.HubBottom),
+            ]);
+        rec.FillEllipse(hubRect, new Paint(hubBrush, BlendMode.Src));
+
+        for (int i = 0; i < palette.HubInsetShadows.Length; i++)
+        {
+            rec.DrawBoxShadow(hubRoundRect, palette.HubInsetShadows[i]);
+        }
+
+        _hubBodyList = rec.Finish();
+        _hubBodyKey = key;
+        return _hubBodyList;
     }
 
     private void DrawWheelInterior(
@@ -248,10 +401,9 @@ internal sealed class PrizeWheelPainter
         dc.StrokePath(_pointerPath, palette.PointerStroke, s_pointerStroke);
         dc.Restore();
 
-        // Metallic pivot pin on top of the pointer head
-        var pinPath = VectorPath.FromEllipse(CircleRect(pivot.X, pivot.Y, 2.6f));
-        dc.FillPath(pinPath, palette.PegFill);
-        dc.StrokePath(pinPath, palette.PegStroke, s_pegStroke);
+        // Metallic pivot pin on top of the pointer head (cached static path)
+        dc.FillPath(s_pivotPinPath, palette.PegFill);
+        dc.StrokePath(s_pivotPinPath, palette.PegStroke, s_pegStroke);
     }
 
     private void DrawHub(
@@ -261,6 +413,7 @@ internal sealed class PrizeWheelPainter
         Point center,
         float unit,
         PrizeWheelPalette palette,
+        bool isDark,
         double charge,
         double hubScale,
         double hubLabelOpacity,
@@ -270,39 +423,15 @@ internal sealed class PrizeWheelPainter
         float radius = (float)HubRadius * unit;
         float scale = (float)hubScale;
 
-        dc.Save();
-        if (MathF.Abs(scale - 1f) > 0.0005f)
+        bool hasScale = MathF.Abs(scale - 1f) > 0.0005f;
+        if (hasScale)
         {
+            dc.Save();
             dc.Transform(Matrix3x2.CreateScale(scale, scale, new Vector2(center.X, center.Y)));
         }
 
-        var hubRect = CircleRect(center.X, center.Y, radius);
-        var hubRoundRect = new RoundRect(hubRect, radius);
-
-        // Outer hub elevation shadows
-        for (int i = 0; i < palette.HubOuterShadows.Length; i++)
-        {
-            dc.DrawBoxShadow(hubRoundRect, palette.HubOuterShadows[i]);
-        }
-
-        // Brushed metallic hub gradient fill (top-left to bottom-right).
-        // BlendMode.Src on opaque stops gives exact anti-aliased SrcOver coverage while avoiding
-        // AwAUI.Render Vector128Kernels.SrcOver inverted coverage mask bug.
-        var hubBrush = new LinearGradientBrush(
-            new Point(hubRect.Left, hubRect.Top),
-            new Point(hubRect.Right, hubRect.Bottom),
-            [
-                new GradientStop(0.00f, palette.HubTop),
-                new GradientStop(0.55f, palette.HubMiddle),
-                new GradientStop(1.00f, palette.HubBottom),
-            ]);
-        dc.FillEllipse(hubRect, new Paint(hubBrush, BlendMode.Src));
-
-        // Inner bevel/highlight shadows
-        for (int i = 0; i < palette.HubInsetShadows.Length; i++)
-        {
-            dc.DrawBoxShadow(hubRoundRect, palette.HubInsetShadows[i]);
-        }
+        // Cached hub body DisplayList (outer elevation shadows + metallic gradient fill + inner bevel shadows)
+        dc.DrawDisplayList(EnsureHubBodyList(center, radius, palette, isDark));
 
         // Clockwise accent charge arc ring while holding the hub
         if (charge > 0.001)
@@ -324,7 +453,7 @@ internal sealed class PrizeWheelPainter
             if (_hubLayout is { } layout)
             {
                 Color baseFg = isClaimed ? palette.MutedColor : palette.HubForeground;
-                Color fg = hubLabelOpacity < 0.999
+                Color fg = hubLabelOpacity < 0.995
                     ? Oklch.WithAlpha(baseFg, baseFg.A * Math.Clamp(hubLabelOpacity, 0.0, 1.0))
                     : baseFg;
                 var origin = new Point(center.X - layout.Width * 0.5f, center.Y - layout.Height * 0.5f);
@@ -332,7 +461,10 @@ internal sealed class PrizeWheelPainter
             }
         }
 
-        dc.Restore();
+        if (hasScale)
+        {
+            dc.Restore();
+        }
     }
 
     private void EnsureCaches(

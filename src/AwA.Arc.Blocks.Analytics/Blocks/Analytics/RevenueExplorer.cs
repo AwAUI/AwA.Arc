@@ -104,8 +104,11 @@ public sealed partial class RevenueExplorer : Component
         Color gridCol = tokens.BorderSubtle;
         Color cursorCol = tokens.Foreground;
 
-        var surface = new PaintSurface((dc, bounds) =>
+        var surface = new DrawingSurface(ctx =>
         {
+            var dc = ctx.DrawingContext;
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 10f || bounds.Height <= 10f) return;
             float padX = 16f, padT = 16f, padB = 16f;
             float pw = MathF.Max(1f, bounds.Width - padX * 2f);
             float ph = MathF.Max(1f, bounds.Height - padT - padB);
@@ -209,8 +212,10 @@ public sealed partial class RevenueExplorer : Component
         {
             Width = 640f,
             Height = 250f,
+            PaintVersion = HashCode.Combine(idx, showNew, showExp, showChurn, slice.Length),
+            ClipToBounds = true,
             Style = "width: 100%; height: 250px;",
-            Class = "block",
+            Class = "block select-none",
         };
 
         var seriesBar = new Div
