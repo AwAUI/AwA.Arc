@@ -11,7 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
-    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />

@@ -176,7 +176,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         }
         if (!string.IsNullOrEmpty(_markdownContent))
         {
-            children.Add(new Markdown { Text = _markdownContent, Class = "text-xs" });
+            children.Add(ArcMarkdownRenderer.Render(_markdownContent, "text-xs"));
         }
 
         return new Div

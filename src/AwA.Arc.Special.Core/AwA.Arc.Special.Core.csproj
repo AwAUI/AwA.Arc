@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Shared styling, color, spring, and canvas drawing helpers for AwA.Arc.Special.* and AwA.Arc.Special.Ai.* packages.</Description>
+    <RootNamespace>AwA.Arc.Special</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Special" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Motion" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Surfaces" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Visuals" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Growth" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Agents" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Writing" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Ops" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Multimodal" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Mascots" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Tests" />
+  </ItemGroup>
+</Project>

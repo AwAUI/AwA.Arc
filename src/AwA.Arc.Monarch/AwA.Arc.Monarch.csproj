@@ -4,9 +4,10 @@
     <RootNamespace>AwA.Arc.Editor</RootNamespace>
     <PackageId>AwA.Arc.Monarch</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Description>Pure .NET Monarch syntax tokenizer and 89 built-in Monaco language definitions shared by AwA.Arc.Highlighting and AwA.Arc.Editor. Zero UI or third-party dependencies, NativeAOT and trimming safe.</Description>
+    <Description>Pure .NET Monarch syntax tokenizer and 21 core built-in Monaco language definitions (install AwA.Arc.Monarch.Languages.Extra for 68 additional grammars) shared by AwA.Arc.Highlighting and AwA.Arc.Editor. Zero UI or third-party dependencies, NativeAOT and trimming safe.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Monarch.Languages.Extra" />
     <InternalsVisibleTo Include="AwA.Arc.Highlighting" />
     <InternalsVisibleTo Include="AwA.Arc.Editor" />
     <InternalsVisibleTo Include="AwA.Arc.Editor.Controls" />

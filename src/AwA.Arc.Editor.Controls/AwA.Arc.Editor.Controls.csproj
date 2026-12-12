@@ -8,13 +8,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AwA.Arc\AwA.Arc.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Primitives\AwA.Arc.Primitives.csproj" />
     <ProjectReference Include="..\AwA.Arc.Editor\AwA.Arc.Editor.csproj" />
-    <ProjectReference Include="..\AwA.Arc.Editor.Lsp\AwA.Arc.Editor.Lsp.csproj" />
-    <ProjectReference Include="..\AwA.Arc.Markdown\AwA.Arc.Markdown.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Editor.Controls.Lsp" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>
 </Project>

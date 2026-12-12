@@ -1,27 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
-    <Description>Full-page interactive Screen blocks for AwA.Arc (Calendars, Commerce, Dashboards, InboxSupport, PeopleCustomers, Projects).</Description>
+    <Description>Umbrella package referencing all AwA.Arc.Blocks.Screens.* full-page Screen block packages (Commerce, Support, Workspace) for AwA.Arc.</Description>
     <RootNamespace>AwA.Arc.Blocks</RootNamespace>
-    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
-    <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
-    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
-    <ProjectReference Include="../AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
-    <ProjectReference Include="../AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Svg/AwAUI.Svg.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Screens.Commerce/AwA.Arc.Blocks.Screens.Commerce.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Screens.Support/AwA.Arc.Blocks.Screens.Support.csproj" />
+    <ProjectReference Include="../AwA.Arc.Blocks.Screens.Workspace/AwA.Arc.Blocks.Screens.Workspace.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <AwAUITailwindStylesheet Include="Styles/arc-blocks-screens.css" ClassName="ArcBlocksScreensTailwind" />
-    <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
-  </ItemGroup>
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

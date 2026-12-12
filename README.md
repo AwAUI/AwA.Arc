@@ -88,30 +88,35 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
-## Packages (41 Total)
+## Packages (62 Total)
 
-All 41 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled.
+All 62 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled.
 
-### Core, Theming & Fonts (4)
+### Core, Theming & Fonts (5)
 
 | Package | Contents |
 |---|---|
-| `AwA.Arc.Core` | OKLCH / OKLab color math & 10-step palette generator, 8 accent presets, `ArcDesignTokens`, reactive `ArcThemeManager` / `ArcTheme`, physics spring engine (`Springs`, `MotionValue`), gesture physics (`RubberBand`, `MomentumProjector`), text/number primitives (`ArcFormatting`, `WordDiff`, `WordPacer`), and 222 built-in Lucide SVG icons (`ArcIcons`). |
-| `AwA.Arc.Fonts` | Embedded SIL OFL 1.1 open-source typography (`Geist`, `Geist Mono`, `Silkscreen`, `VT323`) with AwAUI font collection registration helpers (`ArcFontCollections`). |
+| `AwA.Arc.Core` | OKLCH / OKLab color math & 10-step palette generator, 8 accent presets, `ArcDesignTokens`, reactive `ArcThemeManager` / `ArcTheme`, physics spring engine (`Springs`, `MotionValue`), gesture physics (`RubberBand`, `MomentumProjector`), text/number primitives (`ArcFormatting`, `WordDiff`, `WordPacer`), `ArcMarkdownRenderer` bridge, and 222 built-in Lucide SVG icons (`ArcIcons`). |
+| `AwA.Arc.Fonts` | Embedded SIL OFL 1.1 open-source typography (`Geist`, `Geist Mono`) with AwAUI font collection registration helpers (`ArcFontCollections`). |
+| `AwA.Arc.Fonts.Pixel` | Optional embedded pixel fonts (`Silkscreen`, `VT323`, SIL OFL 1.1) for the Arc Pixel theme (`ArcPixelFonts`, `UseArcPixelFonts()`). |
 | `AwA.Arc.Themes.Corners` | Global corner style overrides (`ArcCornerStyle.Default`, `Half`, `Square`, `Scale(factor)`) and fluent `ArcThemeBuilder` extensions (`HalfCorners()`, `SquareCorners()`, `Corners(...)`). |
 | `AwA.Arc.Themes.Pixel` | Retro pixel-art theme via token overrides only: Sweetie-16 inspired Light/Dark 16-color palettes, square corners, hard zero-blur offset shadows, pixel font stacks, and `ArcPixelRendering` (`image-rendering: pixelated`). |
 
-### Core Components, Pro, Charts & Visuals (5)
+### Core Components, Pro, Charts & Visuals (9)
 
 | Package | Contents |
 |---|---|
-| `AwA.Arc` | Main component library with **120+ components** (156 component source files) spanning all **22 Arc sidebar groups** plus Forms, Window/Content, Layout panels, and Illustrations: Buttons (`Button`, `CopyButton`, `ActionButton`, `ActionSwap`, `ButtonGroup`, `ConfirmMorph`, `ExpandingButtonGroup`, `FloatingButtonGroup`, `IconMorph`, `SplitButton`, `ThemeSwitcher`), Gestures (`HoldToConfirm`, `Reactions`, `SwipeActions`), Menus (`DropdownMenu`, `ContextMenu`, `RadialMenu`, `UserMenu`), TextFields (`Input`, `Textarea`, `PasswordField`, `PasswordStrength`, `SearchBox`, `SearchField`, `ExpandingSearch`, `InlineEdit`, `Field`, `FieldFrame`), SpecialInputs (`NumberField`, `MoneyInput`, `PhoneInput`, `MentionInput`, `ScrubInput`, `TagInput`, `ShortcutRecorder`, `TokenTextEditor`, `OnScreenKeyboard`), Selects (`Select`, `MultiSelect`, `MorphSelect`, `Combobox`, `Cascader`, `ChipGroup`, `TreeSelect`, `TransferBox`), Toggles (`Switch`, `Checkbox`, `RadioGroup`, `RadioCards`, `SegmentedControl`, `ToggleGroup`, `EnumSelector`, `BillingToggle`, `BillingPrice`, `Rating`), Sliders (`Slider`, `ElasticSlider`, `LensRange`, `RangeHistogramSlider`, `RulerSlider`), Pickers (`Calendar`, `DatePicker`, `DateRangePicker`, `TimePicker`, `ColorPicker`), Editors (`FileDropzone`, `PropertyGrid`, `SignaturePad`), Navigation (`Tabs`, `FluidTabControl`, `Breadcrumb`, `Pagination`), Expand (`Accordion`, `ExpandableCard`, `ExpandableClamp`, `ExpandableText`, `ScrollArea`, `ResizablePanels`), Overlays (`Dialog`, `Drawer`, `BottomSheet`, `Popover`, `HoverCard`, `HoverCardProfile`, `SplashScreen`, `Tooltip`), Messages (`Alert`, `Toast`, `AnnouncementBar`, `CookieConsent`), Progress (`Progress`, `ProgressRing`, `Skeleton`, `Stepper`, `Countdown`, `OnboardingChecklist`, `UsageMeter`), Avatars (`Avatar`, `AvatarGroup`, `Badge`), Cards (`Card`, `MetricCard`, `MetricTicker`, `EmptyState`), Charts (`ActivityHeatmap`, `AnimatedCounter`, `BarChart`, `BrushChart`, `DonutChart`, `Gauge`, `LineChart`, `Ridgeline`, `SlopeChart`, `Sparkline`, `Streamgraph`, `Treemap`, `WaffleChart`), Tables (`Table`, `TreeTable`, `TreeView`, `ReorderableList`, `CodeBlock`, `JsonViewer`, `FilterToolbar`, `TextFilterBox`, `NumberFilterBox`), Activity (`Timeline`, `CommentThread`), Media (`Carousel`, `CardStack`, `ImageCompare`, `PageViewer`), TextEffects (`TextShimmer`, `TextReveal`, `TextMorph`, `InViewTitle`, `SlotText`, `WaveText`), Forms (`Form`), Window/Content (`ArcWindow`, `TitleBar`, `WindowCaptionButtons`), Layout (`BackToTop`, `CyclicPanel`, `FullScreenPanel`, `Sticky`, `TilePanel`, `WaterfallPanel`), and Illustrations (`DataFlow`, `MultiRegionFailover`, `PaymentFlow`, `VectorSearch`). |
+| `AwA.Arc` | Umbrella package referencing `AwA.Arc.Primitives`, `AwA.Arc.Charts`, `AwA.Arc.Tables`, and `AwA.Arc.Extras` (all sharing `namespace AwA.Arc`). |
+| `AwA.Arc.Primitives` | Core UI primitives used as the lightweight base across Arc packages: Buttons, Gestures, Menus, TextFields, SpecialInputs, Selects, Toggles, Sliders, Pickers, Navigation, Expand, Overlays, Messages, Progress, Avatars, Cards, TextEffects, Forms, Window/Content, Layout, `AnimatedCounter`, and `CodeBlock`. |
+| `AwA.Arc.Charts` | Core data visualization charts: `ActivityHeatmap`, `BarChart`, `BrushChart`, `DonutChart`, `Gauge`, `LineChart`, `Ridgeline`, `SlopeChart`, `Sparkline`, `Streamgraph`, `Treemap`, and `WaffleChart`. |
+| `AwA.Arc.Tables` | Structured data views: `Table`, `TreeTable`, `TreeView`, `ReorderableList`, `JsonViewer`, `FilterToolbar`, `TextFilterBox`, and `NumberFilterBox`. |
+| `AwA.Arc.Extras` | Composite UI kits: Activity (`Timeline`, `CommentThread`), Media (`Carousel`, `CardStack`, `ImageCompare`, `PageViewer`), Editors (`FileDropzone`, `PropertyGrid`, `SignaturePad`), and Illustrations (`DataFlow`, `MultiRegionFailover`, `PaymentFlow`, `VectorSearch`). |
 | `AwA.Arc.Pro` | Extended interactive components: `PresenceStack`, `SplitBar`, `AvatarUpload` (with crop), `MegaMenuMorph`, `ShareAccess`, and `EmojiPicker`. |
 | `AwA.Arc.AdvancedCharts` | **10 advanced data visualizations & grid**: `Beeswarm`, `ChordDiagram`, `DataGrid`, `FunnelChart`, `RaceBarChart`, `RadarChart`, `RealtimeStream`, `SankeyFlow`, `SunburstChart`, and `WindRoseChart`. |
 | `AwA.Arc.QrCode` | Zero-dependency ISO/IEC 18004 QR encoder (`QrEncoder`, versions 1–40, payload helpers, SVG export) and `QrCode` component with styled modules, center logo safe cutout, and status overlays. |
 | `AwA.Arc.GradientMesh` | Interactive multi-point `GradientMesh` canvas, mesh interpolation math, swatch presets, and CSS/SVG exporter. |
 
-### Markdown, Chat & StreamMark Engine (6)
+### Markdown, Chat & StreamMark Engine (7)
 
 | Package | Contents |
 |---|---|
@@ -119,27 +124,40 @@ All 41 library packages under `src/` share one version and target `net10.0;net11
 | `AwA.Arc.Chat` | Conversational UI kit: `ChatThread`, `ChatComposer`, file attachments, drafts, participants, and message reactions. |
 | `AwA.Arc.StreamMark` | Standalone incremental streaming Markdown engine (`MarkdownView`, `MarkdownStream`, virtualized `TranscriptView`) with C# port of `remend` incomplete-token repair and zero Markdig dependency. |
 | `AwA.Arc.StreamMark.Mermaid` | Pure-managed Mermaid diagram plugin powered by `Mermaider` → CSS color resolution → native AwAUI `SvgDocument` vector rendering (zero Skia, zero browser). |
-| `AwA.Arc.StreamMark.RaTeX` | High-speed LaTeX math plugin over `libratex_ffi` (RaTeX) with embedded KaTeX OpenType math fonts rendered directly via AwAUI glyph runs and vector paths. |
+| `AwA.Arc.StreamMark.RaTeX` | Managed LaTeX math plugin over `libratex_ffi` (RaTeX) with embedded KaTeX OpenType math fonts rendered directly via AwAUI glyph runs and vector paths. Pair with a platform native package. |
+| `AwA.Arc.StreamMark.RaTeX.Native.osx-arm64` | Native macOS arm64 RaTeX FFI binary (`libratex_ffi.dylib`) for `AwA.Arc.StreamMark.RaTeX`. |
 | `AwA.Arc.StreamMark.TextMate` | Incremental TextMate syntax highlighting plugin for StreamMark using `TextMateSharp` and `TextMateSharp.Grammars`. |
 
-### Code Editor, LSP & Syntax Highlighting (5)
+### Code Editor, LSP & Syntax Highlighting (7)
 
 | Package | Contents |
 |---|---|
 | `AwA.Arc.Editor` | Pure .NET code editor engine modeled on Monaco / VS Code: piece-tree text buffer, undo/redo stack, multi-cursor, folding, bracket pair colorization, decorations, diff algorithms, fuzzy filters, find/replace, and language feature registries. |
-| `AwA.Arc.Editor.Controls` | Native AwAUI code editor UI controls: viewport rendering, minimap, gutter, inline widgets, hover/suggest popups, peek view, and diff view. |
+| `AwA.Arc.Editor.Controls` | Native AwAUI code editor UI controls (decoupled from LSP and Markdown): viewport rendering, minimap, gutter, inline widgets, hover/suggest popups, peek view, and diff view. |
+| `AwA.Arc.Editor.Controls.Lsp` | Optional bridge package connecting `CodeEditor` to `LanguageClient` (`AttachLanguageClient`). |
 | `AwA.Arc.Editor.Lsp` | Language Server Protocol (LSP) client integration bridging diagnostics, completion, hover, signature help, definitions, references, code actions, rename, formatting, and semantic tokens to `AwA.Arc.Editor`. |
-| `AwA.Arc.Monarch` | Pure .NET Monarch tokenizer engine and built-in language grammars converted from `monaco-editor`. |
+| `AwA.Arc.Monarch` | Pure .NET Monarch tokenizer engine plus 21 mainstream core language grammars (C#, JS, TS, HTML, CSS, SCSS, XML, YAML, Markdown, Python, SQL, Shell, Rust, Go, C/C++, Java, Dockerfile, GraphQL, Razor, INI). |
+| `AwA.Arc.Monarch.Languages.Extra` | Optional extended grammar pack adding 68 additional Monaco Monarch languages (`MonarchExtraLanguages.Register()`). |
 | `AwA.Arc.Highlighting` | Pure .NET syntax highlighting integration (`ArcHighlighting.Enable()`) wiring `AwA.Arc.Monarch` tokenizers into `CodeBlock`, `RichTextEditor`, and `Markdown` without native dependencies. |
 
-### Special Effects & AI Components (2)
+### Special Effects & AI Components (12)
 
 | Package | Contents |
 |---|---|
-| `AwA.Arc.Special` | **70 rich interactive & motion components**: audio widgets (`NowPlaying`, `VoiceOrb`, `VoiceRecorder`), glass/surfaces (`HoloCard`, `SheetStack`, `WalletStack`, `ControlCenter`, `CardToArticle`, `LinkUnfurl`), cursor effects (`DotGrid`, `GravityWell`, `InkFluid`), docks & tabs (`ToolDock`, `LiquidTabBar`, `MorphNav`, `OrbitMenu`, `ShareSheet`), loaders, galleries, data widgets, playful controls, and type effects. |
-| `AwA.Arc.Special.Ai` | **51 AI-native components & animated explainers**: agent status, tool calls, `AgentPlan`, `AgentCursor`, `AgentHandoff`, agent timelines, context window visualizers, token/attention/RAG/MoE/diffusion explainers, and streaming reasoning widgets. |
+| `AwA.Arc.Special.Core` | Shared styling, color, spring, and canvas drawing helpers for `AwA.Arc.Special.*` and `AwA.Arc.Special.Ai.*`. |
+| `AwA.Arc.Special` | Umbrella package referencing `AwA.Arc.Special.Motion`, `AwA.Arc.Special.Surfaces`, and `AwA.Arc.Special.Visuals` (**70 rich interactive & motion components**). |
+| `AwA.Arc.Special.Motion` | Loaders, cursor effects (`DotGrid`, `GravityWell`, `InkFluid`), kinetic typography, and playful physics components. |
+| `AwA.Arc.Special.Surfaces` | Docks & tabs (`ToolDock`, `LiquidTabBar`, `MorphNav`, `OrbitMenu`, `ShareSheet`), surfaces (`ControlCenter`, `SheetStack`, `WalletStack`), glass cards, navigation, overlays, and messages. |
+| `AwA.Arc.Special.Visuals` | Interactive illustrations, galleries (`CoverFlow`, `LightboxGallery`), audio/video widgets (`NowPlaying`, `VoiceOrb`, `VoiceRecorder`), data visualizers, and specialty sliders. |
+| `AwA.Arc.Special.Growth` | 7 SaaS growth & conversion widgets (`LiveVisitors`, `ReferralCard`, `TeamSwitcher`, `UpgradePrompt`, `TrialBanner`, `SocialProofToast`, `InstallSnippet`). |
+| `AwA.Arc.Special.Ai` | Umbrella package referencing all `AwA.Arc.Special.Ai.*` AI interactive packages (plus `AwA.Arc.Special.Growth`). |
+| `AwA.Arc.Special.Ai.Agents` | Agent orchestration & execution explainers (`ToolCall`, `AgentPlan`, `AgentTimeline`, `AiWorkflow`, `AgentStatus`, `AgentHandoff`, `AgentCursor`, `ReasoningBlock`). |
+| `AwA.Arc.Special.Ai.Writing` | Prompt, writing, and inline assistance widgets (`GhostText`, `CodeSuggestion`, `AiCommandPalette`, `StarterPrompts`, `ToneTuner`, `AiTranslate`, `TldrToggle`, `ReplyDraft`, `MeetingSummary`, `SmartFormFill`, `ResponseFeedback`, `SourceCards`). |
+| `AwA.Arc.Special.Ai.Ops` | Model ops, telemetry, and data workflows (`ProviderStatus`, `ProviderKeys`, `TrainingRun`, `ContextWindow`, `GenerationStats`, `ModelCard`, `LlmCostCalculator`, `ConnectorSetup`, `AskYourData`, `EnrichColumn`, `PiiRedaction`, `TicketRouter`). |
+| `AwA.Arc.Special.Ai.Multimodal` | Voice, vision, and multimodal widgets (`DictationButton`, `SpeechPlayer`, `ImageGeneration`, `ImageReveal`, `SketchToImage`, `DesignToCode`). |
+| `AwA.Arc.Special.Ai.Mascots` | Animated AI mascots & ambient spark widgets (`AiMascot`, `CubeMascot`, `GhostMascot`, `PixelMascot`, `AiSpark`, `BuildingBlocks`). |
 
-### Blocks, Whole Screens & Mobile (8)
+### Blocks, Whole Screens & Mobile (11)
 
 | Package | Contents |
 |---|---|
@@ -149,7 +167,10 @@ All 41 library packages under `src/` share one version and target `net10.0;net11
 | `AwA.Arc.Blocks.Analytics` | 22 analytics, finance, line-chart & showpiece blocks: `KpiDrilldown`, `MetricExplorer`, `RevenueExplorer`, `MrrWaterfall`, `CohortRetention`, `PivotBuilder`, `ChoroplethExplorer`, `HorizonChart`, `BudgetVariance`, `ActivityTerrain`, `RevenueGlobe`, `CustomerGalaxy`, `ExplodedView`, and more. |
 | `AwA.Arc.Blocks.App` | App shell, authentication, settings, billing/pricing, onboarding, notifications, command palette, search, and workspace blocks (`Sidebar`, `CommandPalette`, `InboxSidebar`, `DocsSidebar`, `EmptyStates`, and more). |
 | `AwA.Arc.Blocks.Marketing` | Marketing, landing, commerce & content blocks: heroes (`HeroSignup`, `AuroraHero`), feature bento/comparison/scroll story, social proof (`LogoMarquee`, `StatsBand`), pricing, checkout/wallet/seat map/delivery tracker, FAQ, changelog, blog grid, headers, and footers. |
-| `AwA.Arc.Blocks.Screens` | 14 complete whole-screen compositions: `MetricsDashboard`, `MarketTerminal`, `KanbanBoard`, `ProjectBoard`, `GanttTimeline`, `WeekCalendar`, `MonthCalendar`, `TeamDirectory`, `InboxTriage`, `SupportConversation`, `HelpCenter`, `ProductListing`, `ProductDetail`, and `InvoiceStudio`. |
+| `AwA.Arc.Blocks.Screens` | Umbrella package referencing `AwA.Arc.Blocks.Screens.Commerce`, `AwA.Arc.Blocks.Screens.Support`, and `AwA.Arc.Blocks.Screens.Workspace` (14 whole-screen compositions). |
+| `AwA.Arc.Blocks.Screens.Commerce` | Commerce & People whole-screen compositions: `ProductListing`, `ProductDetail`, `InvoiceStudio`, and `TeamDirectory`. |
+| `AwA.Arc.Blocks.Screens.Support` | Support & Calendar whole-screen compositions: `InboxTriage`, `SupportConversation`, `HelpCenter`, `MonthCalendar`, and `WeekCalendar`. |
+| `AwA.Arc.Blocks.Screens.Workspace` | Projects & Dashboards whole-screen compositions: `MetricsDashboard`, `MarketTerminal`, `KanbanBoard`, `ProjectBoard`, and `GanttTimeline`. |
 | `AwA.Arc.Mobile` | **36 touch-first mobile components** with 44px touch targets: mobile buttons, sheets, tab bars, navigation bars, `PullToRefresh`, `InfiniteScroll`, `CarouselPager`, `ListGroup` / `ListCell` / `ListItem`, swipeable rows, and mobile pickers. |
 
 ### Productivity & Workspace Controls (5)
@@ -193,7 +214,7 @@ Building requires the **.NET 11 SDK** (pinned in [`global.json`](global.json)) a
 # Clone AwAUI alongside AwA.Arc (if not already present)
 git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
 
-# Build the entire 49-project solution (40 libraries + 2 gallery projects + 7 test suites)
+# Build the entire 71-project solution (62 libraries + 2 gallery projects + 7 test suites)
 dotnet build AwA.Arc.slnx
 
 # Or specify a custom AwAUI checkout path
@@ -225,7 +246,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 | Path | Description |
 |---|---|
-| `src/` | All 40 modular `AwA.Arc.*` library packages (`net10.0;net11.0`, NativeAOT & trimming ready). |
+| `src/` | All 62 modular `AwA.Arc.*` library packages (`net10.0;net11.0`, NativeAOT & trimming ready). |
 | `samples/AwA.Arc.Gallery` | Cross-platform interactive component gallery application. |
 | `samples/AwA.Arc.Gallery.Desktop` | Desktop host for macOS, Windows, and Linux (`--dark`, `--devtools`, `--software`, `--page`). |
 | `tests/` | 7 xUnit test suites covering core math, headless UI rendering, productivity, special/AI, blocks/mobile, and media/protocol packages. |

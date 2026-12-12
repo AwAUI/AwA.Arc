@@ -7,6 +7,8 @@ public sealed class MonarchHighlightingTests
     [Fact]
     public void Monarch_ships_89_built_in_languages_and_highlighting_resolves_aliases()
     {
+        Assert.Equal(21, BuiltInLanguages.Core.Count);
+        MonarchExtraLanguages.Register();
         Assert.True(BuiltInLanguages.All.Count >= 89);
 
         ArcHighlighting.Enable();

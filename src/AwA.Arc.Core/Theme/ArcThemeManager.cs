@@ -17,7 +17,7 @@ public static class ArcThemeManager
     private static readonly State<ArcDesignTokens> s_tokens = new(ArcThemeState.Default.ResolveTokens());
     private static readonly List<WeakReference<Element>> s_attached = new();
     private static readonly object s_gate = new();
-    private static Action? s_registerStyles;
+    private static readonly List<Action> s_styleRegistrars = new();
 
     /// <summary>Current reactive theme state. Reading inside a component <c>Build()</c> subscribes to theme changes.</summary>
     public static ArcThemeState Current => s_state.Value;
@@ -40,11 +40,36 @@ public static class ArcThemeManager
     /// <summary>Raised whenever <see cref="Apply(ArcThemeState)"/> changes the active theme.</summary>
     public static event Action<ArcThemeState>? Changed;
 
-    /// <summary>Called by AwA.Arc to hook up its generated Tailwind stylesheet registration.</summary>
-    public static void SetStyleRegistrar(Action registrar) => s_registerStyles = registrar;
+    /// <summary>Called by AwA.Arc packages to hook up generated Tailwind stylesheet registration.</summary>
+    public static void SetStyleRegistrar(Action registrar) => AddStyleRegistrar(registrar);
 
-    /// <summary>Ensures the bundled Arc stylesheet is registered with AwAUI.</summary>
-    public static void RegisterStyles() => s_registerStyles?.Invoke();
+    /// <summary>Adds an idempotent Tailwind stylesheet registrar invoked by <see cref="RegisterStyles"/>.</summary>
+    public static void AddStyleRegistrar(Action registrar)
+    {
+        ArgumentNullException.ThrowIfNull(registrar);
+        lock (s_gate)
+        {
+            if (!s_styleRegistrars.Contains(registrar))
+            {
+                s_styleRegistrars.Add(registrar);
+            }
+        }
+    }
+
+    /// <summary>Ensures all bundled Arc stylesheets from loaded packages are registered with AwAUI.</summary>
+    public static void RegisterStyles()
+    {
+        Action[] snapshot;
+        lock (s_gate)
+        {
+            if (s_styleRegistrars.Count == 0) return;
+            snapshot = s_styleRegistrars.ToArray();
+        }
+        foreach (var registrar in snapshot)
+        {
+            registrar();
+        }
+    }
 
     /// <summary>Attaches a <see cref="UIRoot"/> so all future <see cref="Apply(Action{ArcThemeBuilder})"/> calls update it automatically.</summary>
     public static void Attach(UIRoot root)

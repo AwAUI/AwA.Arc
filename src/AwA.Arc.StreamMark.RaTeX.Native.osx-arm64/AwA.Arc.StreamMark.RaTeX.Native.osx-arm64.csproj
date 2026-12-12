@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.StreamMark.RaTeX.Native.osx-arm64</AssemblyName>
+    <PackageId>AwA.Arc.StreamMark.RaTeX.Native.osx-arm64</PackageId>
+    <Description>Native macOS arm64 RaTeX FFI binary (libratex_ffi.dylib) for AwA.Arc.StreamMark.RaTeX.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="runtimes\**" CopyToOutputDirectory="PreserveNewest" Link="runtimes\%(RecursiveDir)%(Filename)%(Extension)" Pack="true" PackagePath="runtimes/" Visible="false" />
+  </ItemGroup>
+</Project>

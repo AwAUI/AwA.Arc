@@ -3,7 +3,7 @@
     <AssemblyName>AwA.Arc.Fonts</AssemblyName>
     <RootNamespace>AwA.Arc.Fonts</RootNamespace>
     <PackageId>AwA.Arc.Fonts</PackageId>
-    <Description>Geist and Geist Mono (SIL OFL 1.1, Vercel) for AwA.Arc, plus optional Silkscreen and VT323 pixel fonts (SIL OFL 1.1) for the Arc Pixel theme, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions.</Description>
+    <Description>Geist and Geist Mono (SIL OFL 1.1, Vercel) for AwA.Arc, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions. Install AwA.Arc.Fonts.Pixel for optional Silkscreen and VT323 pixel fonts.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,18 +14,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Fonts.Pixel" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets/Geist/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.Geist.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets/GeistMono/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.GeistMono.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Assets/ArcPixel/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.ArcPixel.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets/OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.OFL.txt" />
-    <EmbeddedResource Include="Assets/Silkscreen-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.Silkscreen-OFL.txt" />
-    <EmbeddedResource Include="Assets/VT323-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.VT323-OFL.txt" />
     <None Include="Assets/OFL.txt" Pack="true" PackagePath="licenses/Geist-OFL.txt" />
-    <None Include="Assets/Silkscreen-OFL.txt" Pack="true" PackagePath="licenses/Silkscreen-OFL.txt" />
-    <None Include="Assets/VT323-OFL.txt" Pack="true" PackagePath="licenses/VT323-OFL.txt" />
   </ItemGroup>
 </Project>

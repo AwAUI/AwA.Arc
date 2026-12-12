@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Fonts.Pixel</AssemblyName>
+    <RootNamespace>AwA.Arc.Fonts</RootNamespace>
+    <PackageId>AwA.Arc.Fonts.Pixel</PackageId>
+    <Description>Silkscreen and VT323 pixel fonts (SIL OFL 1.1) for the AwA.Arc Pixel theme, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/ArcPixel/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.ArcPixel.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/Silkscreen-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.Silkscreen-OFL.txt" />
+    <EmbeddedResource Include="Assets/VT323-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.VT323-OFL.txt" />
+    <None Include="Assets/Silkscreen-OFL.txt" Pack="true" PackagePath="licenses/Silkscreen-OFL.txt" />
+    <None Include="Assets/VT323-OFL.txt" Pack="true" PackagePath="licenses/VT323-OFL.txt" />
+  </ItemGroup>
+</Project>

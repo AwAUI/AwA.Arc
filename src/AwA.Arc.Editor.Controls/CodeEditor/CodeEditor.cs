@@ -17,7 +17,6 @@ using AwA.Arc.Editor.ViewModel;
 using EditCommand = AwA.Arc.Editor.Commands.ICommand;
 using EditorViewModel = AwA.Arc.Editor.ViewModel.ViewModel;
 using PlatformCommand = AwA.Arc.Editor.Platform.Command;
-using StreamMark.AwAUI;
 
 namespace AwA.Arc;
 

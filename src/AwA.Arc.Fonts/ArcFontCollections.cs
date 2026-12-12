@@ -12,11 +12,12 @@ using AwAUI.UI;
 namespace AwA.Arc.Fonts;
 
 /// <summary>
-/// Metadata and lazy cached embedded OpenType binary loader for a font asset shipped in <c>AwA.Arc.Fonts</c>.
+/// Metadata and lazy cached embedded OpenType binary loader for a font asset shipped in <c>AwA.Arc.Fonts*</c>.
 /// NativeAOT and trimming safe (reads directly from <see cref="Assembly.GetManifestResourceStream(string)"/>).
 /// </summary>
 public sealed class ArcFontAsset
 {
+    private readonly Assembly _resourceAssembly;
     private readonly Lazy<ReadOnlyMemory<byte>> _bytes;
     private readonly Lazy<FontSource> _source;
 
@@ -26,19 +27,21 @@ public sealed class ArcFontAsset
         FontWeight weight,
         FontStyle style,
         string collectionKey,
-        string licenseResourceName)
+        string licenseResourceName,
+        Assembly? resourceAssembly = null)
     {
+        _resourceAssembly = resourceAssembly ?? typeof(ArcFontAsset).Assembly;
         ResourceName = resourceName;
         FamilyName = familyName;
         Weight = weight;
         Style = style;
         CollectionKey = collectionKey;
         LicenseResourceName = licenseResourceName;
-        _bytes = new Lazy<ReadOnlyMemory<byte>>(() => LoadResourceBytes(resourceName));
+        _bytes = new Lazy<ReadOnlyMemory<byte>>(() => LoadResourceBytes(_resourceAssembly, resourceName));
         _source = new Lazy<FontSource>(() => new EmbeddedFontSource(resourceName, _bytes));
     }
 
-    /// <summary>Embedded manifest resource name inside <c>AwA.Arc.Fonts</c>.</summary>
+    /// <summary>Embedded manifest resource name inside the owning font assembly.</summary>
     public string ResourceName { get; }
 
     /// <summary>Canonical CSS / OpenType family name (e.g. <c>"Geist"</c>, <c>"Geist Mono"</c>, <c>"Silkscreen"</c>, <c>"VT323"</c>).</summary>
@@ -66,15 +69,24 @@ public sealed class ArcFontAsset
     public OpenTypeFace LoadFace() => OpenTypeFace.Load(GetBytes(), faceIndex: 0);
 
     /// <summary>Reads the associated SIL OFL 1.1 license text.</summary>
-    public string ReadLicenseText() => ArcFonts.ReadLicenseText(LicenseResourceName);
+    public string ReadLicenseText() => ReadEmbeddedLicenseText(_resourceAssembly, LicenseResourceName);
 
-    private static ReadOnlyMemory<byte> LoadResourceBytes(string resourceName)
+    private static ReadOnlyMemory<byte> LoadResourceBytes(Assembly assembly, string resourceName)
     {
-        using var stream = typeof(ArcFontAsset).Assembly.GetManifestResourceStream(resourceName)
-            ?? throw new FileNotFoundException($"Embedded font resource '{resourceName}' was not found in AwA.Arc.Fonts.", resourceName);
+        using var stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new FileNotFoundException($"Embedded font resource '{resourceName}' was not found in {assembly.GetName().Name}.", resourceName);
         var buffer = new byte[stream.Length];
         stream.ReadExactly(buffer);
         return buffer;
+    }
+
+    internal static string ReadEmbeddedLicenseText(Assembly assembly, string resourceName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
+        using var stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new FileNotFoundException($"Embedded license resource '{resourceName}' was not found in {assembly.GetName().Name}.", resourceName);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     private sealed class EmbeddedFontSource(string name, Lazy<ReadOnlyMemory<byte>> bytes) : FontSource
@@ -148,17 +160,6 @@ public sealed class GeistMonoFontCollection : EmbeddedArcFontCollection
     }
 }
 
-/// <summary>Silkscreen (400, 700) and VT323 (400) as the font collection <c>fonts:ArcPixel</c>; family names <c>"Silkscreen"</c> and <c>"VT323"</c>.</summary>
-public sealed class ArcPixelFontCollection : EmbeddedArcFontCollection
-{
-    public const string CollectionKey = "fonts:ArcPixel";
-
-    public ArcPixelFontCollection()
-        : base(CollectionKey, [ArcFonts.SilkscreenFamily, ArcFonts.Vt323Family], ArcFonts.PixelAssets)
-    {
-    }
-}
-
 /// <summary>Catalog of embedded open-source fonts (SIL OFL 1.1) and recommended CSS font stacks for AwA.Arc.</summary>
 public static class ArcFonts
 {
@@ -208,63 +209,25 @@ public static class ArcFonts
         GeistMonoFontCollection.CollectionKey,
         GeistLicenseResource);
 
-    public static ArcFontAsset SilkscreenRegular { get; } = new(
-        "AwA.Arc.Fonts.Assets.ArcPixel.Silkscreen-Regular.ttf",
-        SilkscreenFamily,
-        FontWeight.Normal,
-        FontStyle.Normal,
-        ArcPixelFontCollection.CollectionKey,
-        SilkscreenLicenseResource);
-
-    public static ArcFontAsset SilkscreenBold { get; } = new(
-        "AwA.Arc.Fonts.Assets.ArcPixel.Silkscreen-Bold.ttf",
-        SilkscreenFamily,
-        FontWeight.Bold,
-        FontStyle.Normal,
-        ArcPixelFontCollection.CollectionKey,
-        SilkscreenLicenseResource);
-
-    public static ArcFontAsset Vt323Regular { get; } = new(
-        "AwA.Arc.Fonts.Assets.ArcPixel.VT323-Regular.ttf",
-        Vt323Family,
-        FontWeight.Normal,
-        FontStyle.Normal,
-        ArcPixelFontCollection.CollectionKey,
-        Vt323LicenseResource);
-
     public static IReadOnlyList<ArcFontAsset> GeistAssets { get; } = [GeistRegular, GeistMedium];
     public static IReadOnlyList<ArcFontAsset> GeistMonoAssets { get; } = [GeistMonoRegular, GeistMonoMedium];
-    public static IReadOnlyList<ArcFontAsset> PixelAssets { get; } = [SilkscreenRegular, SilkscreenBold, Vt323Regular];
     public static IReadOnlyList<ArcFontAsset> AllAssets { get; } =
-        [GeistRegular, GeistMedium, GeistMonoRegular, GeistMonoMedium, SilkscreenRegular, SilkscreenBold, Vt323Regular];
+        [GeistRegular, GeistMedium, GeistMonoRegular, GeistMonoMedium];
 
     public static GeistFontCollection Geist { get; } = new();
     public static GeistMonoFontCollection GeistMono { get; } = new();
-    public static ArcPixelFontCollection Pixel { get; } = new();
 
-    /// <summary>Reads one of the embedded SIL OFL 1.1 license files.</summary>
+    /// <summary>Reads one of the embedded SIL OFL 1.1 license files from <c>AwA.Arc.Fonts</c>.</summary>
     public static string ReadLicenseText(string resourceName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
-        using var stream = typeof(ArcFonts).Assembly.GetManifestResourceStream(resourceName)
-            ?? throw new FileNotFoundException($"Embedded license resource '{resourceName}' was not found in AwA.Arc.Fonts.", resourceName);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
-    }
+        => ArcFontAsset.ReadEmbeddedLicenseText(typeof(ArcFonts).Assembly, resourceName);
 
     public static string GeistLicenseText => ReadLicenseText(GeistLicenseResource);
-    public static string SilkscreenLicenseText => ReadLicenseText(SilkscreenLicenseResource);
-    public static string Vt323LicenseText => ReadLicenseText(Vt323LicenseResource);
 
-    /// <summary>Creates an AwAUI <see cref="FontCollection"/> pre-registered with Geist + Geist Mono (and optionally pixel fonts).</summary>
-    public static FontCollection CreateFontCollection(bool includePixel = false, bool includeSystemFonts = true)
+    /// <summary>Creates an AwAUI <see cref="FontCollection"/> pre-registered with Geist + Geist Mono.</summary>
+    public static FontCollection CreateFontCollection(bool includeSystemFonts = true)
     {
         var collection = includeSystemFonts ? SystemFonts.CreateCollection() : new FontCollection();
         collection.UseArcFonts();
-        if (includePixel)
-        {
-            collection.UseArcPixelFonts();
-        }
         return collection;
     }
 }
@@ -272,7 +235,7 @@ public static class ArcFonts
 /// <summary>
 /// Idempotent AwAUI font registration extensions for <see cref="FontManager"/>, <see cref="TextEngine"/>,
 /// <see cref="RenderPipeline"/>, <see cref="UIRoot"/>, and <see cref="ArcThemeBuilder"/>.
-/// Calling <c>UseArcFonts()</c> / <c>UseArcPixelFonts()</c> repeatedly on the same manager is a safe no-op.
+/// Calling <c>UseArcFonts()</c> repeatedly on the same manager is a safe no-op.
 /// </summary>
 public static class ArcFontRegistrationExtensions
 {
@@ -294,50 +257,11 @@ public static class ArcFontRegistrationExtensions
         return collection;
     }
 
-    /// <summary>Registers the pixel fonts (Silkscreen, VT323) into <paramref name="fontManager"/> (idempotent per manager).</summary>
-    public static FontManager UseArcPixelFonts(this FontManager fontManager)
-    {
-        ArgumentNullException.ThrowIfNull(fontManager);
-        RegisterOnce(fontManager, ArcFonts.Pixel);
-        return fontManager;
-    }
-
-    /// <summary>Registers the pixel fonts (Silkscreen, VT323) into <paramref name="collection"/> (idempotent per collection).</summary>
-    public static FontCollection UseArcPixelFonts(this FontCollection collection)
-    {
-        ((FontManager)collection).UseArcPixelFonts();
-        return collection;
-    }
-
-    /// <summary>Registers Geist, Geist Mono, and the pixel fonts (Silkscreen, VT323) into <paramref name="fontManager"/>.</summary>
-    public static FontManager UseAllArcFonts(this FontManager fontManager)
-    {
-        ArgumentNullException.ThrowIfNull(fontManager);
-        fontManager.UseArcFonts();
-        fontManager.UseArcPixelFonts();
-        return fontManager;
-    }
-
-    /// <summary>Registers Geist, Geist Mono, and the pixel fonts (Silkscreen, VT323) into <paramref name="collection"/>.</summary>
-    public static FontCollection UseAllArcFonts(this FontCollection collection)
-    {
-        ((FontManager)collection).UseAllArcFonts();
-        return collection;
-    }
-
     /// <summary>Registers Geist and Geist Mono into <paramref name="textEngine"/>'s <see cref="TextEngine.Fonts"/>.</summary>
     public static TextEngine UseArcFonts(this TextEngine textEngine)
     {
         ArgumentNullException.ThrowIfNull(textEngine);
         textEngine.Fonts.UseArcFonts();
-        return textEngine;
-    }
-
-    /// <summary>Registers Silkscreen and VT323 into <paramref name="textEngine"/>'s <see cref="TextEngine.Fonts"/>.</summary>
-    public static TextEngine UseArcPixelFonts(this TextEngine textEngine)
-    {
-        ArgumentNullException.ThrowIfNull(textEngine);
-        textEngine.Fonts.UseArcPixelFonts();
         return textEngine;
     }
 
@@ -349,27 +273,11 @@ public static class ArcFontRegistrationExtensions
         return pipeline;
     }
 
-    /// <summary>Registers Silkscreen and VT323 into <paramref name="pipeline"/>'s text engine.</summary>
-    public static RenderPipeline UseArcPixelFonts(this RenderPipeline pipeline)
-    {
-        ArgumentNullException.ThrowIfNull(pipeline);
-        pipeline.TextEngine.UseArcPixelFonts();
-        return pipeline;
-    }
-
     /// <summary>Registers Geist and Geist Mono into <paramref name="root"/>'s <see cref="UIRoot.TextEngine"/> if present.</summary>
     public static UIRoot UseArcFonts(this UIRoot root)
     {
         ArgumentNullException.ThrowIfNull(root);
         root.TextEngine?.UseArcFonts();
-        return root;
-    }
-
-    /// <summary>Registers Silkscreen and VT323 into <paramref name="root"/>'s <see cref="UIRoot.TextEngine"/> if present.</summary>
-    public static UIRoot UseArcPixelFonts(this UIRoot root)
-    {
-        ArgumentNullException.ThrowIfNull(root);
-        root.TextEngine?.UseArcPixelFonts();
         return root;
     }
 
@@ -384,40 +292,24 @@ public static class ArcFontRegistrationExtensions
             .CssVariable("--arc-font-mono", ArcFonts.GeistMonoFontStack);
     }
 
-    /// <summary>Configures Arc theme CSS font stacks to prefer Silkscreen and VT323, optionally registering them into <paramref name="fontManager"/>.</summary>
-    public static ArcThemeBuilder UseArcPixelFonts(this ArcThemeBuilder builder, FontManager? fontManager = null)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        fontManager?.UseArcPixelFonts();
-        return builder
-            .CssVariable("--arc-font-body", ArcFonts.PixelFontStack)
-            .CssVariable("--arc-font-display", ArcFonts.PixelDisplayFontStack)
-            .CssVariable("--arc-font-mono", ArcFonts.PixelFontStack);
-    }
-
     /// <summary>Returns true if Geist and Geist Mono have been registered into <paramref name="fontManager"/>.</summary>
     public static bool HasArcFonts(this FontManager fontManager)
     {
         ArgumentNullException.ThrowIfNull(fontManager);
-        if (!s_registered.TryGetValue(fontManager, out var set)) return false;
-        lock (set)
-        {
-            return set.Contains(GeistFontCollection.CollectionKey) && set.Contains(GeistMonoFontCollection.CollectionKey);
-        }
+        return HasCollection(fontManager, GeistFontCollection.CollectionKey)
+            && HasCollection(fontManager, GeistMonoFontCollection.CollectionKey);
     }
 
-    /// <summary>Returns true if the pixel font collection (Silkscreen &amp; VT323) has been registered into <paramref name="fontManager"/>.</summary>
-    public static bool HasArcPixelFonts(this FontManager fontManager)
+    internal static bool HasCollection(FontManager fontManager, string collectionKey)
     {
-        ArgumentNullException.ThrowIfNull(fontManager);
         if (!s_registered.TryGetValue(fontManager, out var set)) return false;
         lock (set)
         {
-            return set.Contains(ArcPixelFontCollection.CollectionKey);
+            return set.Contains(collectionKey);
         }
     }
 
-    private static void RegisterOnce(FontManager fontManager, EmbeddedArcFontCollection collection)
+    internal static void RegisterOnce(FontManager fontManager, EmbeddedArcFontCollection collection)
     {
         var set = s_registered.GetOrCreateValue(fontManager);
         lock (set)

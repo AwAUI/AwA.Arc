@@ -17,6 +17,7 @@
     <ProjectReference Include="../../src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Pixel/AwA.Arc.Themes.Pixel.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Fonts.Pixel/AwA.Arc.Fonts.Pixel.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Blocks.Core/AwA.Arc.Blocks.Core.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
@@ -60,6 +61,7 @@
     <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Dock/AwA.Arc.Dock.csproj" />
@@ -78,12 +80,14 @@
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/gallery.css" ClassName="GalleryTailwind" />
     <AwAUITailwindImport Include="Styles/gallery-extensions.css" />
-    <AwAUITailwindSource Include="../../src/AwA.Arc/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Primitives/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Charts/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Tables/**/*.cs" />
+    <AwAUITailwindSource Include="../../src/AwA.Arc.Extras/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Pro/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.QrCode/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.GradientMesh/**/*.cs" />
-    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special/**/*.cs" />
-    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special.Ai/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special*/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.AdvancedCharts/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Blocks*/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Mobile/**/*.cs" />

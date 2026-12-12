@@ -385,7 +385,7 @@ internal sealed class SuggestController : ICodeEditorContribution
             }
             if (!string.IsNullOrEmpty(docMd))
             {
-                detailNodes.Add(new Markdown { Text = docMd, Class = "text-xs" });
+                detailNodes.Add(ArcMarkdownRenderer.Render(docMd, "text-xs"));
             }
             containerChildren.Add(new Div
             {

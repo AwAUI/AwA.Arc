@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Editor.Controls.Lsp</AssemblyName>
+    <RootNamespace>AwA.Arc</RootNamespace>
+    <PackageId>AwA.Arc.Editor.Controls.Lsp</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>LSP client attachment extensions bridging AwA.Arc.Editor.Controls and AwA.Arc.Editor.Lsp.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AwA.Arc.Editor.Controls\AwA.Arc.Editor.Controls.csproj" />
+    <ProjectReference Include="..\AwA.Arc.Editor.Lsp\AwA.Arc.Editor.Lsp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

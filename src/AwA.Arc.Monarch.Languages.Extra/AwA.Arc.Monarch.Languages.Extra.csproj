@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AwA.Arc.Monarch.Languages.Extra</AssemblyName>
+    <RootNamespace>AwA.Arc.Editor</RootNamespace>
+    <PackageId>AwA.Arc.Monarch.Languages.Extra</PackageId>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>68 extended built-in Monaco Monarch language definitions (ABAP, Bicep, Clojure, Dart, Elixir, Freemarker2, F#, HCL, Kotlin, Lua, MDX, PHP, PowerQuery, PowerShell, Protobuf, Ruby, Scala, Solidity, Swift, Verilog, WGSL, etc.) for AwA.Arc.Monarch.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+  </ItemGroup>
+</Project>

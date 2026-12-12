@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AwA.Arc.Editor.Controls" />
+    <InternalsVisibleTo Include="AwA.Arc.Editor.Controls.Lsp" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>
 </Project>

@@ -9,18 +9,22 @@
   <ItemGroup>
     <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Fonts.Pixel/AwA.Arc.Fonts.Pixel.csproj" />
     <ProjectReference Include="../../src/AwA.Arc/AwA.Arc.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Monarch.Languages.Extra/AwA.Arc.Monarch.Languages.Extra.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark/AwA.Arc.StreamMark.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.TextMate/AwA.Arc.StreamMark.TextMate.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Editor/AwA.Arc.Editor.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Editor.Lsp/AwA.Arc.Editor.Lsp.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Editor.Controls.Lsp/AwA.Arc.Editor.Controls.Lsp.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Pro/AwA.Arc.Pro.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />

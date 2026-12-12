@@ -403,12 +403,12 @@ public sealed class StreamMarkAndFontsParityTests
     [Fact]
     public void ArcFonts_LoadsAllEmbeddedOpenTypeAssets_AndOflLicenses()
     {
-        Assert.Equal(7, ArcFonts.AllAssets.Count);
+        Assert.Equal(4, ArcFonts.AllAssets.Count);
         Assert.Equal(2, ArcFonts.GeistAssets.Count);
         Assert.Equal(2, ArcFonts.GeistMonoAssets.Count);
-        Assert.Equal(3, ArcFonts.PixelAssets.Count);
+        Assert.Equal(3, ArcPixelFonts.Assets.Count);
 
-        foreach (var asset in ArcFonts.AllAssets)
+        foreach (var asset in ArcFonts.AllAssets.Concat(ArcPixelFonts.Assets))
         {
             var bytes = asset.GetBytes();
             Assert.True(bytes.Length > 10_000, $"Expected non-trivial TTF payload for {asset.ResourceName}, got {bytes.Length} bytes");
@@ -429,8 +429,8 @@ public sealed class StreamMarkAndFontsParityTests
         }
 
         Assert.Contains("Version 1.1", ArcFonts.GeistLicenseText, StringComparison.Ordinal);
-        Assert.Contains("Silkscreen", ArcFonts.SilkscreenLicenseText, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("VT323", ArcFonts.Vt323LicenseText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Silkscreen", ArcPixelFonts.SilkscreenLicenseText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("VT323", ArcPixelFonts.Vt323LicenseText, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

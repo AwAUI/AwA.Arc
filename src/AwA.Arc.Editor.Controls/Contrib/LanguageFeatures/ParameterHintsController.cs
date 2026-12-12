@@ -154,11 +154,11 @@ internal sealed class ParameterHintsController : ICodeEditorContribution
 
         if (paramIdx >= 0 && paramIdx < sig.Parameters.Count && sig.Parameters[paramIdx].Documentation is { } pDoc && !string.IsNullOrEmpty(pDoc.Content))
         {
-            body.Add(new Markdown { Text = pDoc.Content, Class = "text-xs mt-1.5 border-t border-border pt-1.5" });
+            body.Add(ArcMarkdownRenderer.Render(pDoc.Content, "text-xs mt-1.5 border-t border-border pt-1.5"));
         }
         else if (sig.Documentation is { } sDoc && !string.IsNullOrEmpty(sDoc.Content))
         {
-            body.Add(new Markdown { Text = sDoc.Content, Class = "text-xs mt-1.5 border-t border-border pt-1.5" });
+            body.Add(ArcMarkdownRenderer.Render(sDoc.Content, "text-xs mt-1.5 border-t border-border pt-1.5"));
         }
 
         return new Div

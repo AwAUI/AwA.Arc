@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
-    <ProjectReference Include="../AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
@@ -26,6 +26,9 @@
     <InternalsVisibleTo Include="AwA.Arc.Blocks.App" />
     <InternalsVisibleTo Include="AwA.Arc.Blocks.Marketing" />
     <InternalsVisibleTo Include="AwA.Arc.Blocks.Screens" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Screens.Commerce" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Screens.Support" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Screens.Workspace" />
     <InternalsVisibleTo Include="AwA.Arc.Blocks" />
     <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
   </ItemGroup>
