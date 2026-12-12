@@ -646,6 +646,7 @@ internal sealed partial class DockLayoutGalleryDemo : Component
         _layout = new DockLayout
         {
             Workspace = _workspace,
+            OnLayoutChanged = _ => _rev.Value = _rev.Peek() + 1,
             Class = "w-full h-[460px]",
         };
 

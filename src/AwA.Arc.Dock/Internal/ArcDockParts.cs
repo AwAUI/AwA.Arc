@@ -72,6 +72,7 @@ internal static class ArcDockParts
             Class = Cn(
                 "inline-flex size-6 shrink-0 items-center justify-center rounded-control border-0 bg-transparent p-0 text-muted hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 extraClass),
+            OnPointerDown = e => e.StopPropagation(),
             OnClick = e =>
             {
                 e.StopPropagation();

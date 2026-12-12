@@ -199,7 +199,7 @@ public sealed class DockTests
             Workspace = ws,
             Class = "w-full h-full",
         };
-        host.Mount(new Div { Class = "w-[1200px] h-[760px]", Children = [layout] });
+        host.Mount(new Div { Style = "width: 1200px; height: 760px;", Children = [layout] });
 
         using var bmp = host.RenderBitmap(Color.White);
         int painted = ProductivityHost.CountNonColorPixels(bmp, Color.White);
@@ -216,5 +216,141 @@ public sealed class DockTests
         using var bmpSwitcher = host.RenderBitmap(Color.White);
         Assert.True(ProductivityHost.CountNonColorPixels(bmpSwitcher, Color.White) > 1500);
         layout.ClosePaneSwitcher();
+    }
+
+    [Fact]
+    public void DockLayout_HeaderActionButtons_AutoHidePinFloatMaximizeAndClose_WorkOnPointerClick()
+    {
+        using var host = new ProductivityHost(1200, 760);
+        var ws = CreateSampleWorkspace();
+
+        var layout = new DockLayout
+        {
+            Workspace = ws,
+            Class = "w-full h-full",
+        };
+        host.Mount(new Div { Style = "width: 1200px; height: 760px;", Children = [layout] });
+
+        // 1. Click Auto-hide button on Explorer group header
+        var autoHideBtn = host.FindAllBySlot("arc-dock-action-autohide")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Auto-hide Explorer", StringComparison.Ordinal));
+        host.Click(autoHideBtn);
+
+        Assert.Single(ws.LeftAutoHide);
+        Assert.Equal("explorer", ws.LeftAutoHide[0].Pane.Id);
+        Assert.Equal(DockPaneState.AutoHidden, ws.FindPane("explorer")!.State);
+
+        // 2. Click the auto-hide edge strip tab to expand flyout, then click Pin button in flyout
+        var stripTab = host.FindAllBySlot("arc-dock-autohide-tab")
+            .First(e => string.Equals(e.GetAttribute("data-pane-id"), "explorer", StringComparison.Ordinal));
+        host.Click(stripTab);
+        host.Clock.Advance(TimeSpan.FromMilliseconds(300));
+        host.Frame();
+
+        Assert.NotNull(ws.ExpandedFlyout);
+        Assert.Equal("explorer", ws.ExpandedFlyout!.Pane.Id);
+
+        var pinBtn = host.FindBySlot("arc-dock-flyout-pin");
+        Assert.NotNull(pinBtn);
+        host.Click(pinBtn!);
+
+        Assert.Empty(ws.LeftAutoHide);
+        Assert.Null(ws.ExpandedFlyout);
+        Assert.Equal(DockPaneState.Docked, ws.FindPane("explorer")!.State);
+
+        // 3. Click Float button on Output group header
+        var floatBtn = host.FindAllBySlot("arc-dock-action-float")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Float Output", StringComparison.Ordinal));
+        host.Click(floatBtn);
+
+        Assert.Single(ws.Floats);
+        Assert.Equal(DockPaneState.Floating, ws.FindPane("output")!.State);
+
+        // 4. Click Maximize and then Restore button on Properties group header
+        var maxBtn = host.FindAllBySlot("arc-dock-action-maximize")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Maximize group", StringComparison.Ordinal));
+        host.Click(maxBtn);
+        Assert.True(ws.IsMaximized);
+
+        var restoreBtn = host.FindAllBySlot("arc-dock-action-maximize")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Restore layout", StringComparison.Ordinal));
+        host.Click(restoreBtn);
+        Assert.False(ws.IsMaximized);
+
+        // 5. Click Close button on Properties group header
+        var closeBtn = host.FindAllBySlot("arc-dock-action-close")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Close Properties", StringComparison.Ordinal));
+        host.Click(closeBtn);
+        Assert.Null(ws.FindPane("props"));
+    }
+
+    [Fact]
+    public void DockLayout_AutoHidingMaximizedSinglePane_ClearsMaximizedState()
+    {
+        using var host = new ProductivityHost(1200, 760);
+        var ws = CreateSampleWorkspace();
+        Assert.True(ws.MaximizePane("props"));
+        Assert.True(ws.IsMaximized);
+
+        var layout = new DockLayout
+        {
+            Workspace = ws,
+            Class = "w-full h-full",
+        };
+        host.Mount(new Div { Style = "width: 1200px; height: 760px;", Children = [layout] });
+
+        var autoHideBtn = host.FindAllBySlot("arc-dock-action-autohide")
+            .First(e => string.Equals(e.GetAttribute("aria-label"), "Auto-hide Properties", StringComparison.Ordinal));
+        host.Click(autoHideBtn);
+
+        Assert.Single(ws.RightAutoHide);
+        Assert.False(ws.IsMaximized);
+        Assert.Null(ws.MaximizedPaneId);
+        Assert.Null(ws.MaximizedGroupId);
+    }
+
+    [Fact]
+    public void DockLayout_TabPointerDown_StartsPaneDragNotGroupDrag()
+    {
+        using var host = new ProductivityHost(1200, 760);
+        var ws = CreateSampleWorkspace();
+
+        var layout = new DockLayout
+        {
+            Workspace = ws,
+            Class = "w-full h-full",
+        };
+        host.Mount(new Div { Style = "width: 1200px; height: 760px;", Children = [layout] });
+
+        var readmeTab = host.FindAllBySlot("arc-dock-tab")
+            .First(e => string.Equals(e.GetAttribute("data-pane-id"), "doc-readme", StringComparison.Ordinal));
+        var rect = readmeTab.BoundingRect;
+        var pt = new Point(rect.Left + rect.Width * 0.5f, rect.Top + rect.Height * 0.5f);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down,
+            AwAUI.Platform.PointerType.Mouse,
+            1,
+            pt,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None,
+            TimeSpan.FromMilliseconds(16)));
+
+        Assert.True(layout.DragSession.IsActive);
+        Assert.False(layout.DragSession.IsGroupDrag);
+        Assert.Equal("doc-readme", layout.DragSession.DraggedPane?.Id);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up,
+            AwAUI.Platform.PointerType.Mouse,
+            1,
+            pt,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None,
+            TimeSpan.FromMilliseconds(32)));
+        host.Frame();
+        Assert.False(layout.DragSession.IsActive);
     }
 }

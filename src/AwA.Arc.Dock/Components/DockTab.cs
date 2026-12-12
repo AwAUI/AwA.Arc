@@ -126,6 +126,7 @@ public sealed partial class DockTab : Component
                 }
                 if (e.Button == PointerButtons.Left)
                 {
+                    e.StopPropagation();
                     OnActivate?.Invoke(pane);
                     if (!IsLocked && pane.CanMove)
                     {

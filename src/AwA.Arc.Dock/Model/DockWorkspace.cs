@@ -710,6 +710,10 @@ public sealed class DockWorkspace
         using (BeginBatch())
         {
             DetachPaneInternal(pane);
+            if (string.Equals(_maximizedPaneId, pane.Id, StringComparison.Ordinal))
+            {
+                _maximizedPaneId = null;
+            }
             var group = new DockGroup(DockGroupKind.Tool, pane);
             dockFloat = new DockFloat(group, x, y, width, height)
             {
@@ -913,6 +917,10 @@ public sealed class DockWorkspace
         using (BeginBatch())
         {
             DetachPaneInternal(pane);
+            if (string.Equals(_maximizedPaneId, pane.Id, StringComparison.Ordinal))
+            {
+                _maximizedPaneId = null;
+            }
             pane.State = DockPaneState.AutoHidden;
             pane.IsPinned = false;
             pane.AutoHideEdge = resolvedEdge;

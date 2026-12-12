@@ -130,6 +130,7 @@ public sealed partial class DockGroupView : Component
             var actionBar = new Div
             {
                 Class = "flex shrink-0 items-center gap-0.5 px-1.5",
+                OnPointerDown = e => e.StopPropagation(),
                 Children = actions,
             };
             actionBar.Attributes["data-slot"] = "arc-dock-group-actions";
