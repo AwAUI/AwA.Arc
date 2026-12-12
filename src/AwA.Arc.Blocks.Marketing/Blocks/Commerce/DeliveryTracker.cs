@@ -44,8 +44,21 @@ public sealed partial class DeliveryTracker : Component
     ];
 
     private readonly State<int> _stageIndex = new(3);
-    private readonly State<bool> _stageInitialized = new(false);
+    private bool _stageInitialized;
     private readonly State<string> _announcement = new("");
+    private int _renderedStage = 3;
+    private double _renderedProgress = 0.75;
+    private readonly Action<DrawingSurfacePaintContext> _drawRoute;
+
+    public DeliveryTracker()
+    {
+        _drawRoute = ctx =>
+        {
+            var bounds = ctx.ContentBox;
+            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+            DrawRoute(ctx.DrawingContext, bounds, _renderedProgress, _renderedStage, ArcThemeManager.PeekTokens());
+        };
+    }
 
     public string OrderId { get; set; } = "ARC-48291";
     public string Carrier { get; set; } = "Arc Express · Priority Air";
@@ -58,15 +71,19 @@ public sealed partial class DeliveryTracker : Component
 
     protected override Node Build()
     {
-        if (!_stageInitialized.Peek())
+        if (!_stageInitialized)
         {
-            _stageInitialized.Value = true;
-            _stageIndex.Value = Math.Clamp(InitialStage, 0, DefaultStageNames.Length - 1);
+            _stageInitialized = true;
+            int initial = Math.Clamp(InitialStage, 0, DefaultStageNames.Length - 1);
+            if (_stageIndex.Peek() != initial)
+                _stageIndex.Value = initial;
         }
 
         int stage = Math.Clamp(_stageIndex.Value, 0, DefaultStageNames.Length - 1);
         var scans = Scans is { Count: > 0 } ? Scans : DefaultScans;
         double progress = stage / (double)(DefaultStageNames.Length - 1);
+        _renderedStage = stage;
+        _renderedProgress = progress;
 
         string etaHeadline = stage switch
         {
@@ -93,12 +110,7 @@ public sealed partial class DeliveryTracker : Component
         }
 
         // Route graphic canvas
-        var routeCanvas = new DrawingSurface(ctx =>
-        {
-            var bounds = ctx.ContentBox;
-            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
-            DrawRoute(ctx.DrawingContext, bounds, progress, stage, ArcThemeManager.PeekTokens());
-        })
+        var routeCanvas = new DrawingSurface(_drawRoute)
         {
             Width = 560f,
             Height = 112f,

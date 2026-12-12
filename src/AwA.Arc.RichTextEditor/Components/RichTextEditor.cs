@@ -48,10 +48,18 @@ public sealed partial class RichTextEditor : Component
     private int _surfaceLayoutVersion;
     private int _surfacePaintVersion;
 
+    private readonly Func<DrawingSurfaceMeasureContext, AwAUI.Size> _measureDelegate;
+    private readonly Action<DrawingSurfacePaintContext> _paintDelegate;
+
     public RichTextEditor()
     {
         _surface = new RichTextEditorSurface(this);
+        _measureDelegate = _surface.Measure;
+        _paintDelegate = _surface.Paint;
     }
+
+    private void FocusSurfaceNoScroll() =>
+        _surfaceRef.Current?.Focus(new FocusOptions { Origin = FocusOrigin.Pointer, PreventScroll = true });
 
     /// <summary>Controlled or initial structured document.</summary>
     public RichTextDocument? Document { get; set; }
@@ -196,8 +204,8 @@ public sealed partial class RichTextEditor : Component
             Class = readOnly
                 ? "block w-full outline-none cursor-default select-none"
                 : "block w-full outline-none cursor-text select-none",
-            Measure = _surface.Measure,
-            Draw = _surface.Paint,
+            Measure = _measureDelegate,
+            Draw = _paintDelegate,
             LayoutVersion = _surfaceLayoutVersion,
             PaintVersion = _surfacePaintVersion,
             ClipToBounds = false,
@@ -405,7 +413,7 @@ public sealed partial class RichTextEditor : Component
             _engine.ClearFind();
             _surfacePaintVersion++;
             _surface.InvalidatePaint();
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
         }
         else if (!string.IsNullOrEmpty(_findQuery.Peek()))
         {
@@ -425,7 +433,7 @@ public sealed partial class RichTextEditor : Component
         }
         else
         {
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
         }
         BumpChrome();
     }
@@ -437,7 +445,7 @@ public sealed partial class RichTextEditor : Component
         if (string.IsNullOrEmpty(url)) _engine.RemoveLink();
         else _engine.SetLink(url);
         _showLinkBar.Value = false;
-        _surfaceRef.Current?.Focus();
+        FocusSurfaceNoScroll();
         BumpChrome();
     }
 
@@ -522,7 +530,7 @@ public sealed partial class RichTextEditor : Component
             case "hr": _engine.InsertHorizontalRule(); break;
         }
 
-        _surfaceRef.Current?.Focus();
+        FocusSurfaceNoScroll();
         BumpChrome();
     }
 
@@ -578,7 +586,7 @@ public sealed partial class RichTextEditor : Component
                 }
                 e.PreventDefault();
                 e.StopPropagation();
-                _surfaceRef.Current?.Focus();
+                FocusSurfaceNoScroll();
                 BumpChrome();
             }
         }
@@ -589,7 +597,7 @@ public sealed partial class RichTextEditor : Component
         if (ReadOnly) return;
         _surface.ClearTableCellFocus();
         _engine.ToggleMark(mark);
-        _surfaceRef.Current?.Focus();
+        FocusSurfaceNoScroll();
         BumpChrome();
     }
 

@@ -728,7 +728,9 @@ public sealed partial class DataGrid
                 Key = col.Key,
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                    "flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
+                    isEditing
+                        ? "relative flex shrink-0 items-center overflow-visible border-r border-border-subtle/40 px-3 cursor-cell select-none"
+                        : "flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
                     AlignClass(col.EffectiveAlign),
                     ArcDataGridParts.Cn(bgClass, isActive && !isEditing ? "ring-2 ring-inset ring-accent z-20" : null)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
@@ -741,6 +743,7 @@ public sealed partial class DataGrid
             rowCells.Add(cellDiv);
         }
 
+        bool isEditingRow = _editSession.IsEditing && string.Equals(_editSession.RowId, row.Id, StringComparison.Ordinal);
         string stripeClass = Striped && (displayRowIndex % 2 == 1) ? "bg-surface-muted/25" : "bg-surface";
         string rowPosClass = topPx.HasValue
             ? "arc-dg-row absolute inset-x-0 top-0 flex items-stretch border-b border-border-subtle"
@@ -752,6 +755,7 @@ public sealed partial class DataGrid
             Ref = rowRef,
             Class = ArcDataGridParts.Cn(
                 rowPosClass,
+                isEditingRow ? (topPx.HasValue ? "z-40" : "relative z-40") : null,
                 isChecked ? "bg-accent-subtle/30" : (isPinnedBand ? "bg-surface-muted/35" : stripeClass),
                 "hover:bg-surface-muted/40"),
             Style = topPx.HasValue
@@ -822,6 +826,7 @@ public sealed partial class DataGrid
                         string.Equals(opt, currentStr, StringComparison.OrdinalIgnoreCase)
                             ? "bg-accent-subtle text-accent font-medium"
                             : "bg-transparent text-foreground hover:bg-surface-muted"),
+                    OnPointerDown = e => e.StopPropagation(),
                     OnClick = _ =>
                     {
                         _editSession.CommitValue(store, opt);
@@ -834,6 +839,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Class = "absolute top-full left-0 z-40 mt-0.5 flex min-w-[140px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
+                OnPointerDown = e => e.StopPropagation(),
                 Children = optNodes,
             };
         }

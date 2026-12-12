@@ -113,7 +113,7 @@ public sealed partial class RichTextEditor
         row.Add(ToolbarIconButton(ArcIcons.Eraser, "Clear Formatting", false, false, () =>
         {
             _engine.ClearFormatting();
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
             BumpChrome();
         }));
 
@@ -135,19 +135,19 @@ public sealed partial class RichTextEditor
         {
             _surface.ClearTableCellFocus();
             _engine.InsertCodeBlock("csharp", "// Write code here");
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
         }));
         row.Add(ToolbarIconButton(ArcIcons.Table, "Insert Table", activeKind == RichTextBlockKind.Table, false, () =>
         {
             _surface.ClearTableCellFocus();
             _engine.InsertTable(3, 3);
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
         }));
         row.Add(ToolbarIconButton(ArcIcons.Minus, "Insert Divider", false, false, () =>
         {
             _surface.ClearTableCellFocus();
             _engine.InsertHorizontalRule();
-            _surfaceRef.Current?.Focus();
+            FocusSurfaceNoScroll();
         }));
 
         row.Add(BuildToolbarDivider());
@@ -218,7 +218,7 @@ public sealed partial class RichTextEditor
                 {
                     _showBlockMenu.Value = false;
                     _engine.SetBlockKind(opt.Kind);
-                    _surfaceRef.Current?.Focus();
+                    FocusSurfaceNoScroll();
                     BumpChrome();
                 },
                 Children =
@@ -268,7 +268,7 @@ public sealed partial class RichTextEditor
                 OnClick = _ =>
                 {
                     _engine.SetTextColor(colorArg);
-                    _surfaceRef.Current?.Focus();
+                    FocusSurfaceNoScroll();
                     BumpChrome();
                 },
                 Children = [new UIText("A")],
@@ -286,7 +286,7 @@ public sealed partial class RichTextEditor
                 OnClick = _ =>
                 {
                     _engine.SetBackgroundColor(colorArg);
-                    _surfaceRef.Current?.Focus();
+                    FocusSurfaceNoScroll();
                     BumpChrome();
                 },
                 Children =
@@ -478,7 +478,7 @@ public sealed partial class RichTextEditor
     {
         _blockHandleMenuBlock.Value = -1;
         _surface.ReleaseHandlePin();
-        _surfaceRef.Current?.Focus();
+        FocusSurfaceNoScroll();
         BumpChrome();
     }
 
@@ -522,7 +522,7 @@ public sealed partial class RichTextEditor
                 {
                     _engine.SetCodeBlockLanguage(blockIndex, lang);
                     _codeLangMenuBlock.Value = -1;
-                    _surfaceRef.Current?.Focus();
+                    FocusSurfaceNoScroll();
                     BumpChrome();
                 },
                 Children = [new UIText(lang)],

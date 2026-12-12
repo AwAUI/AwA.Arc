@@ -1279,6 +1279,7 @@ public sealed partial class DataGrid : Component
                                     string.Equals(opt, val, StringComparison.OrdinalIgnoreCase)
                                         ? "bg-accent-subtle text-accent font-medium"
                                         : "bg-transparent text-foreground hover:bg-surface-muted"),
+                                OnPointerDown = e => e.StopPropagation(),
                                 OnClick = _ => CommitDirectValue(row, col, val, opt),
                             };
                             ob.Attributes["type"] = "button";
@@ -1286,7 +1287,8 @@ public sealed partial class DataGrid : Component
                         }
                         content = new Div
                         {
-                            Class = "absolute top-full left-0 z-30 mt-0.5 flex min-w-[136px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating animate-arc-menu-in",
+                            Class = "absolute top-full left-0 z-40 mt-0.5 flex min-w-[136px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating animate-arc-menu-in",
+                            OnPointerDown = e => e.StopPropagation(),
                             Children = optBtns,
                         };
                     }
@@ -1453,7 +1455,9 @@ public sealed partial class DataGrid : Component
             scrollContentChildren.Add(new Div
             {
                 Ref = _bodyRef,
-                Class = virtualize ? "relative z-0 w-full" : "relative z-0 flex w-full flex-col",
+                Class = editingCell.HasValue
+                    ? (virtualize ? "relative z-40 w-full" : "relative z-40 flex w-full flex-col")
+                    : (virtualize ? "relative z-0 w-full" : "relative z-0 flex w-full flex-col"),
                 Style = virtualize
                     ? FormattableString.Invariant($"height: {totalDisplay * rowH:0}px; min-width: {totalColW:0}px;")
                     : FormattableString.Invariant($"min-width: {totalColW:0}px;"),

@@ -86,6 +86,7 @@ internal sealed partial class RichTextEditorSurface
             {
                 _activeTableCell = new TableCellCaret(tableBlockIdx, row, col, cellOffset, cellOffset);
                 _isDraggingTableCellSelection = true;
+                _element?.SetPointerCapture(e.PointerId);
             }
             _owner.NotifyOverlayStateChanged();
             ResetCaretBlink();
@@ -141,6 +142,7 @@ internal sealed partial class RichTextEditorSurface
             _dragAnchor = hitPos;
         }
         _isDraggingSelection = true;
+        _element?.SetPointerCapture(e.PointerId);
         _owner.NotifyOverlayStateChanged();
         ResetCaretBlink();
     }
@@ -174,6 +176,11 @@ internal sealed partial class RichTextEditorSurface
 
         if (_isDraggingTableCellSelection && _activeTableCell is { } tc)
         {
+            if ((e.Buttons & PointerButtons.Left) == 0)
+            {
+                _isDraggingTableCellSelection = false;
+                return;
+            }
             if (TryHitTableCell(local, out int bIdx, out int r, out int c, out int offset) &&
                 bIdx == tc.BlockIndex && r == tc.Row && c == tc.Col)
             {
@@ -188,6 +195,11 @@ internal sealed partial class RichTextEditorSurface
 
         if (_isDraggingSelection)
         {
+            if ((e.Buttons & PointerButtons.Left) == 0)
+            {
+                _isDraggingSelection = false;
+                return;
+            }
             var pos = HitTestPosition(local);
             var nextSel = new RichTextSelection(_dragAnchor, pos);
             if (nextSel != Engine.Selection)
@@ -210,6 +222,7 @@ internal sealed partial class RichTextEditorSurface
         _columnDrag = null;
         if (wasDragging)
         {
+            _element?.ReleasePointerCapture(e.PointerId);
             _owner.NotifyOverlayStateChanged();
             InvalidatePaint();
         }

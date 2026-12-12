@@ -22,6 +22,7 @@ public sealed partial class GalleryComponentsView : Component
     private static readonly string[] s_tabs = ["All", "Core", "Inputs", "Overlays", "Data & Media", "Applications", "Special", "Blocks & Mobile"];
     private static readonly string[] s_uiFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly string[] s_monoFonts = ["Geist Mono", "JetBrains Mono", "SF Mono", "ui-monospace", "monospace"];
+    private static readonly Stroke s_borderStroke = new(1f);
 
     private const float CardRadius = 22f;
     private const float CardPad = 16f;
@@ -44,17 +45,24 @@ public sealed partial class GalleryComponentsView : Component
     private readonly Dictionary<string, TextLayout> _countCache = new(64, StringComparer.Ordinal);
     private readonly Dictionary<string, TextLayout> _pillCache = new(512, StringComparer.Ordinal);
 
+    private string _activeTab = "All";
+    private string _activeQuery = string.Empty;
     private string _layoutKey = string.Empty;
     private float _layoutWidth;
     private float _totalHeight = 400f;
     private int _hoveredCard = -1;
     private int _hoveredPill = -1;
+    private int _surfaceVersion;
     private bool _themeSubscribed;
     private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<DrawingSurfacePaintContext> _drawAtlas;
+    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureAtlas;
 
     public GalleryComponentsView()
     {
         _onThemeChanged = _ => InvalidateSurface();
+        _drawAtlas = ctx => PaintAtlas(ctx, _activeTab, _activeQuery);
+        _measureAtlas = ctx => MeasureAtlas(ctx, _activeTab, _activeQuery);
     }
 
     public Action<GalleryRoute>? OnNavigate { get; set; }
@@ -81,6 +89,13 @@ public sealed partial class GalleryComponentsView : Component
     {
         string activeTab = _tab.Value;
         string query = _query.Value.Trim();
+        if (!string.Equals(_activeTab, activeTab, StringComparison.Ordinal)
+            || !string.Equals(_activeQuery, query, StringComparison.Ordinal))
+        {
+            _activeTab = activeTab;
+            _activeQuery = query;
+            _surfaceVersion++;
+        }
 
         var tabOptions = new SegmentedOption[s_tabs.Length];
         for (int i = 0; i < s_tabs.Length; i++)
@@ -133,11 +148,13 @@ public sealed partial class GalleryComponentsView : Component
         Node atlasBody;
         if (totalMatches > 0)
         {
-            var atlasSurface = new DrawingSurface(ctx => PaintAtlas(ctx, activeTab, query))
+            var atlasSurface = new DrawingSurface(_drawAtlas)
             {
                 Ref = _surfaceRef,
                 Class = "block w-full cursor-default select-none",
-                Measure = ctx => MeasureAtlas(ctx, activeTab, query),
+                Measure = _measureAtlas,
+                LayoutVersion = _surfaceVersion,
+                PaintVersion = _surfaceVersion,
                 OnPointerMove = e => HandlePointerMove(e),
                 OnPointerLeave = _ => ClearHover(),
                 OnPointerDown = e => HandlePointerDown(e),
@@ -165,7 +182,6 @@ public sealed partial class GalleryComponentsView : Component
         {
             Ref = _scrollRef,
             Class = "relative flex-1 min-h-0 w-full overflow-y-auto overscroll-contain bg-background",
-            OnScroll = _ => InvalidateSurface(),
             Children =
             [
                 new Div
@@ -296,23 +312,8 @@ public sealed partial class GalleryComponentsView : Component
         if (w <= 4f) return;
         EnsureLayout(ctx.TextEngine, w, activeTab, query);
 
-        // Compute visible Y window relative to the surface for strict viewport culling
-        float visTop = 0f;
-        float visBottom = _totalHeight;
-        if (_scrollRef.Current is { } scrollEl && _surfaceRef.Current is { } surfEl)
-        {
-            var sRect = scrollEl.BoundingRect;
-            var aRect = surfEl.BoundingRect;
-            if (sRect.IsFinite && aRect.IsFinite && sRect.Height > 10f)
-            {
-                visTop = MathF.Max(0f, sRect.Y - aRect.Y - 120f);
-                visBottom = MathF.Min(_totalHeight, (sRect.Y + sRect.Height) - aRect.Y + 120f);
-            }
-        }
-
         var dc = ctx.DrawingContext;
         var tokens = ArcThemeManager.PeekTokens();
-        var borderStroke = new Stroke(1f);
 
         Color cardBg = tokens.Surface;
         Color cardBorder = tokens.BorderSubtle;
@@ -328,14 +329,10 @@ public sealed partial class GalleryComponentsView : Component
         for (int i = 0; i < _cards.Count; i++)
         {
             var card = _cards[i];
-            if (card.Bounds.Bottom < visTop || card.Bounds.Y > visBottom)
-            {
-                continue;
-            }
 
             var rrect = new RoundRect(card.Bounds, CardRadius);
             dc.FillRoundRect(rrect, cardBg);
-            dc.StrokePath(VectorPath.FromRoundRect(rrect), cardBorder, borderStroke);
+            dc.StrokeRoundRect(rrect, cardBorder, s_borderStroke);
 
             var titleLayout = GetTitleLayout(ctx.TextEngine, card.Title);
             float titleY = card.Bounds.Y + CardPad + (HeaderH - titleLayout.Height) * 0.5f;
@@ -350,15 +347,11 @@ public sealed partial class GalleryComponentsView : Component
             for (int j = 0; j < pills.Count; j++)
             {
                 var pill = pills[j];
-                if (pill.Bounds.Bottom < visTop || pill.Bounds.Y > visBottom)
-                {
-                    continue;
-                }
 
                 bool hovered = i == _hoveredCard && j == _hoveredPill;
                 var prrect = new RoundRect(pill.Bounds, PillRadius);
                 dc.FillRoundRect(prrect, hovered ? pillBgHover : pillBg);
-                dc.StrokePath(VectorPath.FromRoundRect(prrect), hovered ? pillBorderHover : pillBorder, borderStroke);
+                dc.StrokeRoundRect(prrect, hovered ? pillBorderHover : pillBorder, s_borderStroke);
 
                 var pLayout = GetPillLayout(ctx.TextEngine, pill.Title);
                 float textY = pill.Bounds.Y + (pill.Bounds.Height - pLayout.Height) * 0.5f;
