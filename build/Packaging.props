@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    所有 src 项目的 NuGet 公共元数据（与 AwAUI 仓库的 build/Packaging.props 对应）。
+    版本号默认取 Directory.Build.props 的 Version；发布工作流会按 tag 覆盖成
+    -p:Version=<tag>，因此这里不重复定义版本。
+    仓库地址、许可证、标签等公共字段在 Directory.Build.props 中。
+  -->
+  <PropertyGroup Condition="'$(IsSrcProject)' == 'true'">
+    <Company>AwA.Arc</Company>
+    <Product>AwA.Arc</Product>
+    <!-- 个别包在自己的 csproj 里覆盖成更精确的描述 -->
+    <Description Condition="'$(Description)' == ''">AwA.Arc: Arc design language components for AwAUI.</Description>
+    <!-- 图标与 README 的实际打包项在 Directory.Build.targets 中按 IsPackable 补齐 -->
+    <PackageIcon>package-icon.png</PackageIcon>
+    <PackageReadmeFile Condition="'$(PackageReadmeFile)' == ''">README.md</PackageReadmeFile>
+    <PackageOutputPath>$(RepoRoot)artifacts/packages</PackageOutputPath>
+    <!-- 符号包：nuget.org 的 .snupkg 源与包一同推送 -->
+    <IncludeSymbols Condition="'$(IncludeSymbols)' == ''">true</IncludeSymbols>
+    <SymbolPackageFormat Condition="'$(SymbolPackageFormat)' == ''">snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+</Project>
