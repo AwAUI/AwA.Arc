@@ -24,9 +24,13 @@ public enum ToastTone
 public sealed partial class Toast : Component
 {
     private readonly ControllableState<bool> _open = new();
-    private readonly State<double> _dragX = new(0);
+    private readonly Ref<Element> _pillRef = new();
     private long? _pointerId;
     private double _startX;
+    private double _liveDragX;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }
@@ -43,6 +47,7 @@ public sealed partial class Toast : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
         if (!isOpen)
         {
@@ -96,24 +101,33 @@ public sealed partial class Toast : Component
             rowChildren.Add(actionBtn);
         }
 
-        double dragOffset = _dragX.Value;
         var pill = new Div
         {
+            Ref = _pillRef,
             Class = "arc-mobile-sheet mx-auto flex min-h-[48px] w-full max-w-[440px] items-center gap-2.5 rounded-pill border border-border bg-surface-raised px-4 py-1.5 text-foreground shadow-floating touch-none",
-            Style = dragOffset != 0
-                ? "transform: translateX(" + dragOffset.ToString("0.##", CultureInfo.InvariantCulture) + "px)"
-                : "",
             Children = rowChildren,
             OnPointerDown = e =>
             {
                 if (!Dismissible) return;
                 _pointerId = e.PointerId;
                 _startX = e.Position.X;
+                _liveDragX = 0;
+                e.CurrentTarget?.SetPointerCapture(e.PointerId);
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || !Dismissible) return;
-                _dragX.Value = e.Position.X - _startX;
+                double dx = e.Position.X - _startX;
+                _liveDragX = dx;
+                if (_pillRef.Current is { IsAttached: true } pillEl)
+                {
+                    double opacity = Math.Clamp(1.0 - Math.Abs(dx) / 180.0, 0.25, 1.0);
+                    pillEl.SetStyleOverrides(
+                    [
+                        new("transform", FormattableString.Invariant($"translateX({dx:0.##}px)")),
+                        new("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture)),
+                    ]);
+                }
             },
             OnPointerUp = e => FinishSwipe(e, cancelled: false),
             OnPointerCancel = e => FinishSwipe(e, cancelled: true),
@@ -144,8 +158,11 @@ public sealed partial class Toast : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        double offset = _dragX.Peek();
-        _dragX.Value = 0;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        double offset = _liveDragX;
+        _liveDragX = 0;
+        _pillRef.Current?.SetStyleOverride("transform", null);
+        _pillRef.Current?.SetStyleOverride("opacity", null);
         if (!cancelled && Dismissible && Math.Abs(offset) >= 64)
         {
             Dismiss();

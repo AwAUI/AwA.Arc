@@ -27,10 +27,18 @@ public sealed partial class PullToRefresh : Component
     private const double MaxStretch = 160;
 
     private readonly ControllableState<bool> _refreshing = new();
-    private readonly State<double> _pullDistance = new(0);
+    private readonly State<PullToRefreshState> _pullPhase = new(PullToRefreshState.Idle);
+    private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _indicatorRef = new();
+    private readonly Ref<Element> _arrowRef = new();
     private long? _pointerId;
     private double _startY;
+    private double _livePullDistance;
+    private bool _isPulling;
     private bool _thresholdReached;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? IsRefreshing { get; set; }
     public bool DefaultIsRefreshing { get; set; }
@@ -47,7 +55,7 @@ public sealed partial class PullToRefresh : Component
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     /// <summary>Current pull distance in pixels.</summary>
-    public double PullDistance => _pullDistance.Value;
+    public double PullDistance => _isPulling ? _livePullDistance : 0;
 
     /// <summary>Current refresh lifecycle state.</summary>
     public PullToRefreshState State
@@ -56,7 +64,7 @@ public sealed partial class PullToRefresh : Component
         {
             bool isRefreshing = IsRefreshing ?? _refreshing.Value;
             if (isRefreshing) return PullToRefreshState.Refreshing;
-            double dist = _pullDistance.Peek();
+            double dist = _isPulling ? _livePullDistance : 0;
             if (dist <= 0.5) return PullToRefreshState.Idle;
             double threshold = Math.Max(1, PullThreshold);
             return dist >= threshold ? PullToRefreshState.Ready : PullToRefreshState.Pulling;
@@ -70,8 +78,14 @@ public sealed partial class PullToRefresh : Component
         {
             return;
         }
-        _pullDistance.Value = 0;
+        _isPulling = false;
+        _livePullDistance = 0;
         _thresholdReached = false;
+        ClearPullOverrides();
+        if (_pullPhase.Peek() != PullToRefreshState.Idle)
+        {
+            _pullPhase.Value = PullToRefreshState.Idle;
+        }
         _refreshing.Set(true);
         Haptics.Trigger(HapticKind.Medium);
         OnRefresh?.Invoke();
@@ -99,16 +113,12 @@ public sealed partial class PullToRefresh : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool refreshing = _refreshing.Sync(IsRefreshing, DefaultIsRefreshing, IsRefreshingChanged);
         double threshold = Math.Max(1, PullThreshold);
-        double pull = refreshing ? threshold : _pullDistance.Value;
-        PullToRefreshState state = refreshing
-            ? PullToRefreshState.Refreshing
-            : pull <= 0.5
-                ? PullToRefreshState.Idle
-                : pull >= threshold
-                    ? PullToRefreshState.Ready
-                    : PullToRefreshState.Pulling;
+        PullToRefreshState phase = _pullPhase.Value;
+        double pull = refreshing ? threshold : (_isPulling ? _livePullDistance : 0);
+        PullToRefreshState state = refreshing ? PullToRefreshState.Refreshing : phase;
 
         double progress = Math.Clamp(pull / threshold, 0, 1);
         double arrowAngle = progress * 180.0;
@@ -123,6 +133,7 @@ public sealed partial class PullToRefresh : Component
         {
             var arrowWrap = new Span
             {
+                Ref = _arrowRef,
                 Class = "inline-flex items-center justify-center text-secondary",
                 Style = string.Concat("transform: rotate(", arrowAngle.ToString("0.#", CultureInfo.InvariantCulture), "deg)"),
                 Children = [MobileParts.Glyph(ArcIcons.ArrowDown, "size-4 shrink-0 pointer-events-none")],
@@ -137,6 +148,7 @@ public sealed partial class PullToRefresh : Component
         double indicatorHeight = state == PullToRefreshState.Idle ? 0 : Math.Max(44, pull);
         var indicator = new Div
         {
+            Ref = _indicatorRef,
             Class = MobileParts.Cn(
                 "flex w-full items-center justify-center gap-2 overflow-hidden bg-surface-muted/40",
                 state == PullToRefreshState.Idle ? "h-0 opacity-0" : "min-h-[44px] opacity-100"),
@@ -158,32 +170,42 @@ public sealed partial class PullToRefresh : Component
 
         var root = new Div
         {
+            Ref = _rootRef,
             Children = [indicator, content],
             OnPointerDown = e =>
             {
                 if (Disabled || refreshing) return;
                 _pointerId = e.PointerId;
                 _startY = e.Position.Y;
+                _isPulling = true;
+                _livePullDistance = 0;
                 _thresholdReached = false;
+                e.CurrentTarget?.SetPointerCapture(e.PointerId);
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || Disabled || refreshing) return;
                 double deltaY = e.Position.Y - _startY;
-                if (deltaY <= 0)
-                {
-                    _pullDistance.Value = 0;
-                    _thresholdReached = false;
-                    return;
-                }
-                double stretched = RubberBand.Apply(deltaY, MaxStretch, 0.8);
+                double stretched = deltaY <= 0 ? 0 : RubberBand.Apply(deltaY, MaxStretch, 0.8);
+                _livePullDistance = stretched;
                 bool reached = stretched >= threshold;
                 if (reached && !_thresholdReached)
                 {
                     Haptics.Trigger(HapticKind.Medium);
                 }
                 _thresholdReached = reached;
-                _pullDistance.Value = stretched;
+
+                PullToRefreshState nextPhase = stretched <= 0.5
+                    ? PullToRefreshState.Idle
+                    : reached
+                        ? PullToRefreshState.Ready
+                        : PullToRefreshState.Pulling;
+                if (nextPhase != _pullPhase.Peek())
+                {
+                    _pullPhase.Value = nextPhase;
+                }
+
+                ApplyPullVisual(stretched, threshold);
             },
             OnPointerUp = e => EndPull(e, threshold, cancelled: false),
             OnPointerCancel = e => EndPull(e, threshold, cancelled: true),
@@ -206,6 +228,36 @@ public sealed partial class PullToRefresh : Component
             Rest);
     }
 
+    private void ApplyPullVisual(double stretched, double threshold)
+    {
+        _rootRef.Current?.SetAttributeOverride("data-pull-distance", stretched.ToString("0.##", CultureInfo.InvariantCulture));
+        if (_indicatorRef.Current is { IsAttached: true } indEl)
+        {
+            double h = stretched <= 0.5 ? 0 : Math.Max(44, stretched);
+            indEl.SetStyleOverrides(
+            [
+                new("height", FormattableString.Invariant($"{h:0.##}px")),
+                new("opacity", stretched <= 0.5 ? "0" : "1"),
+            ]);
+        }
+        if (_arrowRef.Current is { IsAttached: true } arrowEl)
+        {
+            double angle = Math.Clamp(stretched / threshold, 0, 1) * 180.0;
+            arrowEl.SetStyleOverride("transform", FormattableString.Invariant($"rotate({angle:0.#}deg)"));
+        }
+    }
+
+    private void ClearPullOverrides()
+    {
+        _rootRef.Current?.SetAttributeOverride("data-pull-distance", null);
+        if (_indicatorRef.Current is { } indEl)
+        {
+            indEl.SetStyleOverride("height", null);
+            indEl.SetStyleOverride("opacity", null);
+        }
+        _arrowRef.Current?.SetStyleOverride("transform", null);
+    }
+
     private void EndPull(PointerEvent e, double threshold, bool cancelled)
     {
         if (_pointerId != e.PointerId)
@@ -213,9 +265,16 @@ public sealed partial class PullToRefresh : Component
             return;
         }
         _pointerId = null;
-        double pulled = _pullDistance.Peek();
-        _pullDistance.Value = 0;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        double pulled = _livePullDistance;
+        _isPulling = false;
+        _livePullDistance = 0;
         _thresholdReached = false;
+        ClearPullOverrides();
+        if (_pullPhase.Peek() != PullToRefreshState.Idle)
+        {
+            _pullPhase.Value = PullToRefreshState.Idle;
+        }
 
         if (!cancelled && !Disabled && pulled >= threshold)
         {

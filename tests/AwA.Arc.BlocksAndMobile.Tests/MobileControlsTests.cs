@@ -622,4 +622,200 @@ public sealed class MobileControlsTests
         host.Frame();
         Assert.Equal(1, activeDetent);
     }
+
+    [Fact]
+    public void MobileGestures_RemainingEightControls_ZeroRebuildsDuringDrag_AndWheelPickerMomentumSettle()
+    {
+        using var host = new BlocksAndMobileHost(430f, 840f);
+        long tMs = 16;
+
+        void Drag(int pointerId, Point from, float totalDx, float totalDy, int steps, int stepMs = 16, Action? afterDown = null, Action? beforeUp = null)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Touch, pointerId,
+                from, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(tMs)));
+            host.Frame();
+            afterDown?.Invoke();
+            for (int i = 1; i <= steps; i++)
+            {
+                tMs += stepMs;
+                float frac = (float)i / steps;
+                host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                    AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Touch, pointerId,
+                    new Point(from.X + totalDx * frac, from.Y + totalDy * frac),
+                    AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                    AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(tMs)));
+                host.Frame();
+            }
+            beforeUp?.Invoke();
+            tMs += stepMs;
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Touch, pointerId,
+                new Point(from.X + totalDx, from.Y + totalDy),
+                AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(tMs)));
+            host.Frame();
+        }
+
+        // 1. PullToRefresh: 20 moves within Pulling phase -> 0 per-pixel rebuilds (at most 1 discrete Idle->Pulling phase change)
+        int refreshed = 0;
+        var ptr = new PullToRefresh
+        {
+            PullThreshold = 80,
+            OnRefresh = () => refreshed++,
+            Children = [new Div { Style = "height: 240px;", Children = [new UIText("Feed")] }],
+        };
+        host.Mount(new Div { Style = "width: 400px;", Children = [ptr] });
+        var ptrRect = host.FindBySlot("arc-mobile-pull-to-refresh")!.GetBoundingClientRect();
+        int ptrBuildsAfterStart = 0;
+        Drag(10, new Point(ptrRect.Center.X, ptrRect.Top + 40f), 0f, 45f, steps: 20,
+            afterDown: () => ptrBuildsAfterStart = ptr.BuildCount,
+            beforeUp: () => Assert.True(ptr.BuildCount <= ptrBuildsAfterStart + 1,
+                $"Expected at most 1 discrete phase build during 20 PullToRefresh moves, got {ptr.BuildCount - ptrBuildsAfterStart}."));
+        Assert.Equal(0, refreshed);
+
+        // 2. NavigationStack: 20 left-edge swipe-back moves -> 0 rebuilds during move + spring snap-back with 0 per-frame rebuilds
+        var navStack = new MobileNavigationStack
+        {
+            Root = new Page { Title = "Root", Children = [new UIText("Root page")] },
+        };
+        host.Mount(navStack);
+        navStack.Push(new Page { Title = "Child", Children = [new UIText("Child page")] });
+        host.Frame();
+        var navRect = host.FindBySlot("arc-mobile-navigation-stack")!.GetBoundingClientRect();
+        int navBuildsAfterDown = 0;
+        Drag(11, new Point(navRect.Left + 8f, navRect.Center.Y), 72f, 0f, steps: 20, stepMs: 24,
+            afterDown: () => navBuildsAfterDown = navStack.BuildCount,
+            beforeUp: () => Assert.Equal(navBuildsAfterDown, navStack.BuildCount));
+        Assert.Equal(2, navStack.Depth);
+        int navBuildsBeforeSpring = navStack.BuildCount;
+        for (int f = 0; f < 10; f++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.Frame();
+        }
+        Assert.Equal(navBuildsBeforeSpring, navStack.BuildCount);
+        host.Clock.Advance(TimeSpan.FromMilliseconds(1000));
+        host.Frame();
+        Assert.False(navStack.IsAnimating);
+
+        // 3. SideDrawer: 20 leftward closing drag moves -> 0 rebuilds during drag, closes past threshold
+        bool drawerOpen = true;
+        var drawer = new SideDrawer
+        {
+            DefaultOpen = true,
+            OpenChanged = v => drawerOpen = v,
+            DrawerContent = new Div { Class = "p-4", Children = [new UIText("Drawer")] },
+            Children = [new Div { Class = "p-4", Children = [new UIText("Main")] }],
+        };
+        host.Mount(drawer);
+        var panelRect = host.FindBySlot("arc-mobile-side-drawer-panel")!.GetBoundingClientRect();
+        int drawerBuilds = drawer.BuildCount;
+        Drag(12, panelRect.Center, -120f, 0f, steps: 20,
+            beforeUp: () => Assert.Equal(drawerBuilds, drawer.BuildCount));
+        Assert.False(drawerOpen);
+
+        // 4. ModalPage: 20 downward grabber drag moves -> 0 rebuilds during drag, dismisses past threshold
+        bool modalOpen = true;
+        var modal = new ModalPage
+        {
+            DefaultOpen = true,
+            Title = "Details",
+            OpenChanged = v => modalOpen = v,
+            Children = [new Div { Class = "p-4", Children = [new UIText("Body")] }],
+        };
+        host.Mount(modal);
+        var modalGrab = host.FindBySlot("arc-mobile-modal-page-grabber")!.GetBoundingClientRect();
+        int modalBuilds = modal.BuildCount;
+        Drag(13, modalGrab.Center, 0f, 140f, steps: 20,
+            beforeUp: () => Assert.Equal(modalBuilds, modal.BuildCount));
+        Assert.False(modalOpen);
+
+        // 5. BannerNotification: 20 upward swipe moves -> 0 rebuilds during drag, dismisses past threshold
+        int bannerDismissed = 0;
+        var banner = new BannerNotification
+        {
+            DefaultOpen = true,
+            Title = "Synced",
+            Message = "Draft saved",
+            OnDismiss = () => bannerDismissed++,
+        };
+        host.Mount(new Div { Class = "p-4", Children = [banner] });
+        var bannerRect = host.FindBySlot("arc-mobile-banner-card")!.GetBoundingClientRect();
+        int bannerBuilds = banner.BuildCount;
+        Drag(14, bannerRect.Center, 0f, -60f, steps: 20,
+            beforeUp: () => Assert.Equal(bannerBuilds, banner.BuildCount));
+        Assert.Equal(1, bannerDismissed);
+
+        // 6. MobileToast: 20 horizontal swipe moves -> 0 rebuilds during drag, dismisses past threshold
+        int toastDismissed = 0;
+        var mobileToast = new MobileToast
+        {
+            DefaultOpen = true,
+            Message = "Copied link",
+            OnDismiss = () => toastDismissed++,
+        };
+        host.Mount(new Div { Class = "p-4", Children = [mobileToast] });
+        var pillRect = host.FindBySlot("arc-mobile-toast-pill")!.GetBoundingClientRect();
+        int toastBuilds = mobileToast.BuildCount;
+        Drag(15, pillRect.Center, 96f, 0f, steps: 20,
+            beforeUp: () => Assert.Equal(toastBuilds, mobileToast.BuildCount));
+        Assert.Equal(1, toastDismissed);
+
+        // 7. TouchSlider (uncontrolled without ValueChanged/ShowValue): 20 moves -> 0 rebuilds during drag
+        var slider = new TouchSlider
+        {
+            Min = 0,
+            Max = 100,
+            Step = 1,
+            DefaultValue = 25,
+            ShowValue = false,
+        };
+        host.Mount(new Div { Style = "width: 360px; padding: 16px;", Children = [slider] });
+        var sliderCtrl = host.FindBySlot("arc-mobile-touch-slider-control")!;
+        var sliderTrack = host.FindBySlot("arc-mobile-touch-slider-track")!;
+        var sliderRect = sliderTrack.GetBoundingClientRect();
+        int sliderBuilds = slider.BuildCount;
+        Drag(16, new Point(sliderRect.Left + sliderRect.Width * 0.25f, sliderRect.Center.Y),
+            sliderRect.Width * 0.5f, 0f, steps: 20,
+            beforeUp: () => Assert.Equal(sliderBuilds, slider.BuildCount));
+        Assert.Equal("75", sliderCtrl.GetAttribute("aria-valuenow"));
+
+        // 8. WheelPicker: continuous sub-step drag -> 0 rebuilds; fast flick projects momentum & springs smoothly with 0 per-frame rebuilds
+        int selectedWheel = 2;
+        var wheel = new WheelPicker
+        {
+            Items = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct"],
+            DefaultSelectedIndex = 2,
+            SelectedIndexChanged = idx => selectedWheel = idx,
+        };
+        host.Mount(new Div { Style = "width: 240px; padding: 16px;", Children = [wheel] });
+        var wheelEl = host.FindBySlot("arc-mobile-wheel-picker")!;
+        var wheelRect = wheelEl.GetBoundingClientRect();
+
+        // Sub-step drag (20px < 40px row height): 15 moves -> 0 VDOM rebuilds
+        int wheelBuildsSubStep = wheel.BuildCount;
+        Drag(17, wheelRect.Center, 0f, -20f, steps: 15, stepMs: 24,
+            beforeUp: () => Assert.Equal(wheelBuildsSubStep, wheel.BuildCount));
+        // Spring snaps residual sub-step offset back to 0 with 0 per-frame rebuilds
+        int wheelBuildsSpring = wheel.BuildCount;
+        Assert.True(wheel.IsAnimating, "Expected WheelPicker residual offset spring settle after release.");
+        for (int f = 0; f < 10; f++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.Frame();
+        }
+        Assert.Equal(wheelBuildsSpring, wheel.BuildCount);
+        host.Clock.Advance(TimeSpan.FromMilliseconds(1000));
+        host.Frame();
+        Assert.False(wheel.IsAnimating);
+
+        // Fast upward flick -> projects forward across multiple rows
+        Drag(18, wheelRect.Center, 0f, -90f, steps: 4, stepMs: 8);
+        host.Clock.Advance(TimeSpan.FromMilliseconds(1000));
+        host.Frame();
+        Assert.True(selectedWheel > 3, $"Expected fast upward flick to project past index 3, got {selectedWheel}.");
+        Assert.False(wheel.IsAnimating);
+    }
 }

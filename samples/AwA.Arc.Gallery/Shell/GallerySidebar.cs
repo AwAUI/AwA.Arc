@@ -52,20 +52,17 @@ public sealed partial class GallerySidebar : Component
         bool filtering = query.Length > 0;
 
         var selectedEntry = GalleryCatalog.FindBySlug(SelectedSlug);
-        UseEffect(() =>
+        if (!string.Equals(_lastSelectedSlug, SelectedSlug, StringComparison.OrdinalIgnoreCase))
         {
-            if (!string.Equals(_lastSelectedSlug, SelectedSlug, StringComparison.OrdinalIgnoreCase))
+            _lastSelectedSlug = SelectedSlug;
+            if (selectedEntry is { IsDoc: false })
             {
-                _lastSelectedSlug = SelectedSlug;
-                if (selectedEntry is { IsDoc: false })
-                {
-                    // Remember the active group as expanded without triggering a redundant second Build():
-                    // line 189 already renders selectedEntry.CategoryCode open on this pass.
-                    _expandedGroups.Peek().Add(selectedEntry.CategoryCode);
-                }
+                // Ensure the active page's group starts expanded on the same build pass without
+                // triggering a redundant second Build(), while still allowing the user to manually
+                // collapse that group afterwards via ToggleGroup.
+                _expandedGroups.Peek().Add(selectedEntry.CategoryCode);
             }
-            return null;
-        }, SelectedSlug);
+        }
         var expanded = _expandedGroups.Value;
 
         // Top: Search box + All/Ready/Planned segmented control (ArcGallery exact spacing)

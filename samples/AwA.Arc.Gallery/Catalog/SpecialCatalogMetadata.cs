@@ -73,11 +73,6 @@ internal static class SpecialCatalogMetadata
         ["special-loaders"] =
         [
             new("BlackHole", "Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion."),
-            new("m1", "Release 2.4 changelog"),
-            new("m2", "Q4 optical glass audit"),
-            new("m3", "Legacy CSS token cleanup"),
-            new("m4", "Draft sprint retrospective"),
-            new("m5", "Unused feature flags"),
             new("ArmingSwitch", "Guarded two-step safety arming switch for critical actions."),
             new("CelebrateButton", "Confetti-bursting milestone confirmation button."),
             new("ChargeSession", "EV/battery charging progress session readout with pulse."),

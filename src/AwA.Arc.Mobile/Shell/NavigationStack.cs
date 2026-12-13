@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using AwA.Arc.Gestures;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 
 namespace AwA.Arc.Mobile;
@@ -24,6 +26,7 @@ public sealed class NavigationEventArgs(NavigationKind kind, Node page) : EventA
 /// Mobile page navigation stack supporting <see cref="Push"/>, <see cref="Pop"/>, <see cref="PopToRoot"/>,
 /// left-edge swipe-back gesture with parallax preview, and <see cref="MobileBackNavigation"/> integration.
 /// </summary>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class NavigationStack : Component
 {
     /// <summary>Fraction of container width the underlying page shifts during a push/pop parallax transition.</summary>
@@ -34,12 +37,25 @@ public sealed partial class NavigationStack : Component
 
     private readonly List<Node> _stack = new();
     private readonly State<int> _revision = new(0);
-    private readonly State<double> _swipeOffset = new(0);
+    private readonly State<bool> _swipeActive = new(false);
+    private readonly MotionValue _swipeMotion = new(0.0);
     private readonly Ref<Element> _hostRef = new();
+    private readonly Ref<Element> _topLayerRef = new();
+    private readonly Ref<Element> _underLayerRef = new();
+    private readonly Ref<Element> _dimRef = new();
     private IDisposable? _backRegistration;
     private Node? _lastRoot;
     private long? _pointerId;
     private double _startX;
+    private double _liveSwipeX;
+    private double _lastMoveX;
+    private TimeSpan _lastMoveTime;
+    private double _velocityX;
+    private double _swipeHostWidth = 375.0;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _swipeMotion.IsAnimating;
 
     public new Node? Root { get; set; }
     public bool IsSwipeBackEnabled { get; set; } = true;
@@ -80,8 +96,8 @@ public sealed partial class NavigationStack : Component
     {
         ArgumentNullException.ThrowIfNull(page);
         EnsureInitialized();
+        ResetSwipeImmediate();
         _stack.Add(page);
-        _swipeOffset.Value = 0;
         _revision.Value = _revision.Peek() + 1;
         RaiseNavigated(NavigationKind.Push, page);
     }
@@ -94,8 +110,8 @@ public sealed partial class NavigationStack : Component
         {
             return false;
         }
+        ResetSwipeImmediate();
         _stack.RemoveAt(_stack.Count - 1);
-        _swipeOffset.Value = 0;
         _revision.Value = _revision.Peek() + 1;
         RaiseNavigated(NavigationKind.Pop, _stack[^1]);
         return true;
@@ -109,8 +125,8 @@ public sealed partial class NavigationStack : Component
         {
             return false;
         }
+        ResetSwipeImmediate();
         _stack.RemoveRange(1, _stack.Count - 1);
-        _swipeOffset.Value = 0;
         _revision.Value = _revision.Peek() + 1;
         RaiseNavigated(NavigationKind.Pop, _stack[0]);
         return true;
@@ -118,12 +134,68 @@ public sealed partial class NavigationStack : Component
 
     protected override void OnUnmount()
     {
+        _swipeMotion.Dispose();
         _backRegistration?.Dispose();
         _backRegistration = null;
     }
 
+    private void ResetSwipeImmediate()
+    {
+        _swipeMotion.Stop();
+        _swipeMotion.Jump(0.0);
+        _liveSwipeX = 0.0;
+        _velocityX = 0.0;
+        ClearSwipeOverrides();
+        if (_swipeActive.Peek())
+        {
+            _swipeActive.Value = false;
+        }
+    }
+
+    private void ApplySwipeVisual(double swipeX)
+    {
+        double clamped = Math.Clamp(swipeX, 0.0, Math.Max(1.0, _swipeHostWidth));
+        _liveSwipeX = clamped;
+        double progress = Math.Clamp(clamped / Math.Max(1.0, _swipeHostWidth), 0.0, 1.0);
+
+        if (_topLayerRef.Current is { IsAttached: true } topEl)
+        {
+            topEl.SetStyleOverride(
+                "transform",
+                clamped > 0.05 ? FormattableString.Invariant($"translate3d({clamped:0.##}px, 0, 0)") : null);
+        }
+        if (_underLayerRef.Current is { IsAttached: true } underEl)
+        {
+            double parallaxX = -ParallaxFraction * (_swipeHostWidth - clamped);
+            underEl.SetStyleOverride("transform", FormattableString.Invariant($"translate3d({parallaxX:0.##}px, 0, 0)"));
+        }
+        if (_dimRef.Current is { IsAttached: true } dimEl)
+        {
+            double dimOpacity = Math.Clamp((1.0 - progress) * 0.25, 0.0, 0.25);
+            dimEl.SetStyleOverride("opacity", dimOpacity.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+
+        if (_pointerId is null && !_swipeMotion.IsAnimating && clamped <= 0.1)
+        {
+            ClearSwipeOverrides();
+            if (_swipeActive.Peek())
+            {
+                _swipeActive.Value = false;
+            }
+        }
+    }
+
+    private void ClearSwipeOverrides()
+    {
+        _topLayerRef.Current?.SetStyleOverride("transform", null);
+        _underLayerRef.Current?.SetStyleOverride("transform", null);
+        _dimRef.Current?.SetStyleOverride("opacity", null);
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
+        _swipeMotion.OnUpdate ??= ApplySwipeVisual;
         // Touch revision so Push/Pop trigger rebuilds
         _ = _revision.Value;
 
@@ -151,20 +223,23 @@ public sealed partial class NavigationStack : Component
             };
         });
 
-        double swipeX = Math.Max(0, _swipeOffset.Value);
+        bool swipeActive = _swipeActive.Value;
+        double swipeX = swipeActive ? Math.Max(0, _liveSwipeX) : 0;
         double hostWidth = _hostRef.Current is { BoundingRect.Width: > 1 } el ? el.BoundingRect.Width : 375.0;
+        _swipeHostWidth = hostWidth;
         double progress = Math.Clamp(swipeX / hostWidth, 0, 1);
 
         var layers = new NodeList();
 
-        if (swipeX > 0.5 && _stack.Count >= 2)
+        if (swipeActive && _stack.Count >= 2)
         {
             double parallaxX = -ParallaxFraction * (hostWidth - swipeX);
             var underLayer = new Div
             {
                 Key = "under-" + (_stack.Count - 2).ToString(CultureInfo.InvariantCulture),
+                Ref = _underLayerRef,
                 Class = "absolute inset-0 z-0 overflow-hidden",
-                Style = "transform: translateX(" + parallaxX.ToString("0.##", CultureInfo.InvariantCulture) + "px)",
+                Style = "transform: translate3d(" + parallaxX.ToString("0.##", CultureInfo.InvariantCulture) + "px, 0, 0)",
                 Children = [_stack[^2]],
             };
             underLayer.Attributes["data-slot"] = "arc-mobile-nav-under";
@@ -173,6 +248,7 @@ public sealed partial class NavigationStack : Component
             double dimOpacity = Math.Clamp((1.0 - progress) * 0.25, 0, 0.25);
             var dim = new Div
             {
+                Ref = _dimRef,
                 Class = "pointer-events-none absolute inset-0 z-10 bg-foreground",
                 Style = "opacity: " + dimOpacity.ToString("0.###", CultureInfo.InvariantCulture),
             };
@@ -185,9 +261,10 @@ public sealed partial class NavigationStack : Component
             var topLayer = new Div
             {
                 Key = "top-" + (_stack.Count - 1).ToString(CultureInfo.InvariantCulture),
+                Ref = _topLayerRef,
                 Class = "relative z-20 flex h-full w-full flex-col bg-background shadow-floating",
-                Style = swipeX > 0
-                    ? "transform: translateX(" + swipeX.ToString("0.##", CultureInfo.InvariantCulture) + "px)"
+                Style = swipeX > 0.05
+                    ? "transform: translate3d(" + swipeX.ToString("0.##", CultureInfo.InvariantCulture) + "px, 0, 0)"
                     : "",
                 Children = [_stack[^1]],
             };
@@ -203,24 +280,43 @@ public sealed partial class NavigationStack : Component
             {
                 if (!swipeEnabled || !canGoBack) return;
                 double localX = e.Position.X;
-                if (_hostRef.Current is { BoundingRect.IsFinite: true } el)
+                if (_hostRef.Current is { BoundingRect.IsFinite: true } elRect)
                 {
-                    localX -= el.BoundingRect.Left;
+                    localX -= elRect.BoundingRect.Left;
+                    if (elRect.BoundingRect.Width > 1f) _swipeHostWidth = elRect.BoundingRect.Width;
                 }
                 if (localX <= EdgeWidth)
                 {
+                    _swipeMotion.Stop();
                     _pointerId = e.PointerId;
                     _startX = e.Position.X;
+                    _lastMoveX = e.Position.X;
+                    _lastMoveTime = e.Timestamp;
+                    _velocityX = 0;
+                    _liveSwipeX = 0;
+                    if (!_swipeActive.Peek())
+                    {
+                        _swipeActive.Value = true;
+                    }
                     e.CurrentTarget?.SetPointerCapture(e.PointerId);
                 }
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId) return;
-                _swipeOffset.Value = Math.Max(0, e.Position.X - _startX);
+                double dt = (e.Timestamp - _lastMoveTime).TotalSeconds;
+                if (dt > 0.001)
+                {
+                    double instV = (e.Position.X - _lastMoveX) / dt;
+                    _velocityX = _velocityX * 0.4 + instV * 0.6;
+                }
+                _lastMoveX = e.Position.X;
+                _lastMoveTime = e.Timestamp;
+                double nextX = Math.Clamp(e.Position.X - _startX, 0.0, _swipeHostWidth);
+                ApplySwipeVisual(nextX);
             },
-            OnPointerUp = e => EndSwipe(e, hostWidth, cancelled: false),
-            OnPointerCancel = e => EndSwipe(e, hostWidth, cancelled: true),
+            OnPointerUp = e => EndSwipe(e, _swipeHostWidth, cancelled: false),
+            OnPointerCancel = e => EndSwipe(e, _swipeHostWidth, cancelled: true),
         };
         host.Attributes["data-depth"] = _stack.Count.ToString(CultureInfo.InvariantCulture);
         host.Attributes["data-can-go-back"] = canGoBack ? "true" : "false";
@@ -238,23 +334,35 @@ public sealed partial class NavigationStack : Component
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
-        double offset = _swipeOffset.Peek();
-        _swipeOffset.Value = 0;
+        double offset = _liveSwipeX;
+        double vel = _velocityX;
+        _velocityX = 0;
 
-        if (cancelled) return;
-
-        Span<double> snapPoints = [0, hostWidth];
-        int chosen = MomentumProjector.SelectSnapPoint(
-            snapPoints,
-            offset,
-            0,
-            SnapProjection.Linear(TimeSpan.FromMilliseconds(180)));
-
-        if (chosen == 1 && CanGoBack)
+        if (!cancelled)
         {
-            Haptics.Trigger(HapticKind.Light);
-            Pop();
+            Span<double> snapPoints = [0, hostWidth];
+            int chosen = MomentumProjector.SelectSnapPoint(
+                snapPoints,
+                offset,
+                vel,
+                SnapProjection.Linear(TimeSpan.FromMilliseconds(180)));
+
+            if (chosen == 1 && CanGoBack)
+            {
+                Haptics.Trigger(HapticKind.Light);
+                Pop();
+                return;
+            }
         }
+
+        if (offset > 0.5 && !MobileParts.IsReducedMotion && base.Root?.Clock is { } clock)
+        {
+            _swipeMotion.Jump(offset);
+            _swipeMotion.AnimateTo(clock, 0.0, ArcSpring.Smooth, initialVelocity: vel);
+            return;
+        }
+
+        ResetSwipeImmediate();
     }
 
     private void EnsureInitialized()

@@ -95,7 +95,7 @@ public sealed partial class GalleryToc : Component
 
         return new Div
         {
-            Class = "hidden xl:flex w-[196px] shrink-0 flex-col pt-9 pr-8",
+            Class = "gallery-toc-rail w-[196px] shrink-0 flex-col pt-9 pr-8",
             Children =
             [
                 new UIText("On this page") { Class = "mb-2.5 text-[13px] font-medium text-foreground" },

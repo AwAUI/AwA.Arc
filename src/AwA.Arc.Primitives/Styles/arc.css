@@ -269,8 +269,8 @@
     to { opacity: 1; transform: translateX(0px); }
   }
 
-  /* Toast rise entrance */
-  --animate-arc-toast-in: arc-toast-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) both;
+  /* Toast rise entrance (backwards fill only so completed entrance never overrides ToastStack depth/expand/swipe transforms) */
+  --animate-arc-toast-in: arc-toast-in 467ms linear(0, 0.0463, 0.1523, 0.2825, 0.415, 0.5378, 0.6447, 0.7339, 0.8057, 0.8619, 0.9046, 0.9363, 0.9593, 0.9754, 0.9864, 0.9937, 0.9982, 1.0009, 1.0023, 1.0029, 1.003, 1.0027, 1.0024, 1.002, 1.0016, 1.0013, 1.001, 1.0007, 1) backwards;
   @keyframes arc-toast-in {
     0% { opacity: 0; transform: translateY(12px) scale(0.97); }
     40% { opacity: 1; }

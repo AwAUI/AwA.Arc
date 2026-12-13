@@ -21,10 +21,16 @@ public enum ModalPagePresentation
 public sealed partial class ModalPage : Component
 {
     private readonly ControllableState<bool> _open = new();
-    private readonly State<double> _dragY = new(0);
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly Ref<Element> _scrimRef = new();
     private IDisposable? _backRegistration;
     private long? _pointerId;
     private double _startY;
+    private double _liveDragY;
+    private bool _dragMoved;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }
@@ -48,6 +54,7 @@ public sealed partial class ModalPage : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
         bool dismissible = Dismissible;
         bool isFullScreen = Presentation == ModalPagePresentation.FullScreen;
@@ -68,9 +75,10 @@ public sealed partial class ModalPage : Component
                     return true;
                 });
             }
-            if (!isOpen && _dragY.Peek() != 0)
+            if (!isOpen && _liveDragY != 0)
             {
-                _dragY.Value = 0;
+                _liveDragY = 0;
+                ClearDragOverrides();
             }
             return () =>
             {
@@ -98,16 +106,27 @@ public sealed partial class ModalPage : Component
                 {
                     _pointerId = e.PointerId;
                     _startY = e.Position.Y;
+                    _liveDragY = 0;
+                    _dragMoved = false;
+                    _surfaceRef.Current?.SetStyleOverride("transition", "none");
                     e.CurrentTarget?.SetPointerCapture(e.PointerId);
                 },
                 OnPointerMove = e =>
                 {
                     if (_pointerId != e.PointerId) return;
-                    _dragY.Value = Math.Max(0, e.Position.Y - _startY);
+                    double dy = Math.Max(0, e.Position.Y - _startY);
+                    if (dy > 4) _dragMoved = true;
+                    _liveDragY = dy;
+                    _surfaceRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translateY({dy:0.##}px)"));
+                    double alpha = Math.Clamp(1.0 - dy / 320.0, 0.2, 1.0);
+                    _scrimRef.Current?.SetStyleOverride("opacity", alpha.ToString("0.###", CultureInfo.InvariantCulture));
                 },
                 OnPointerUp = e => FinishDrag(e, cancelled: false),
                 OnPointerCancel = e => FinishDrag(e, cancelled: true),
-                OnClick = _ => _open.Set(false),
+                OnClick = _ =>
+                {
+                    if (!_dragMoved) _open.Set(false);
+                },
             };
             grabber.Attributes["type"] = "button";
             grabber.Attributes["aria-label"] = "Dismiss modal page";
@@ -176,17 +195,14 @@ public sealed partial class ModalPage : Component
             surfaceChildren.Add(footerSlot);
         }
 
-        double offset = _dragY.Value;
         var surface = new Div
         {
+            Ref = _surfaceRef,
             Class = MobileParts.Cn(
                 "arc-mobile-sheet relative z-10 flex w-full flex-col overflow-hidden bg-background text-foreground shadow-floating",
                 isFullScreen
                     ? "h-full"
                     : "mt-4 h-[calc(100%-1rem)] rounded-t-[24px] border-t border-x border-border"),
-            Style = offset > 0
-                ? "transform: translateY(" + offset.ToString("0.##", CultureInfo.InvariantCulture) + "px)"
-                : "",
             Children = surfaceChildren,
         };
         surface.Attributes["data-slot"] = "arc-mobile-modal-page-surface";
@@ -199,6 +215,7 @@ public sealed partial class ModalPage : Component
 
         var scrim = new Div
         {
+            Ref = _scrimRef,
             Class = "absolute inset-0 bg-scrim",
             OnPointerDown = _ =>
             {
@@ -233,13 +250,24 @@ public sealed partial class ModalPage : Component
             Rest);
     }
 
+    private void ClearDragOverrides()
+    {
+        if (_surfaceRef.Current is { } s)
+        {
+            s.SetStyleOverride("transition", null);
+            s.SetStyleOverride("transform", null);
+        }
+        _scrimRef.Current?.SetStyleOverride("opacity", null);
+    }
+
     private void FinishDrag(PointerEvent e, bool cancelled)
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
-        double offset = _dragY.Peek();
-        _dragY.Value = 0;
+        double offset = _liveDragY;
+        _liveDragY = 0;
+        ClearDragOverrides();
         if (!cancelled && Dismissible && offset >= 100)
         {
             Haptics.Trigger(HapticKind.Light);

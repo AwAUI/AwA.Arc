@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using AwA.Arc;
 using AwA.Arc.Motion;
+using AdvDataGrid = AwA.Arc.AdvancedCharts.DataGrid;
+using AdvDataGridColumn = AwA.Arc.AdvancedCharts.DataGridColumn;
+using AdvDataGridRow = AwA.Arc.AdvancedCharts.DataGridRow;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -688,6 +691,196 @@ public sealed class LayoutMotionPerformanceFidelityTests
         host.PointerUp(new Point(trackRect.Left + trackRect.Width * 0.75f, trackRect.Center.Y));
         Assert.Equal("idle", host.FindBySlot("arc-slider")!.GetAttribute("data-state"));
         Assert.Equal("75", host.FindBySlot("arc-slider")!.GetAttribute("aria-valuenow"));
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Table_ColumnResizeDrag_ZeroRebuildsDuringPointerMove_AndCommitsOnUp()
+    {
+        using var host = new ArcTestHost(width: 900f, height: 480f);
+        var table = new Table
+        {
+            ResizableColumns = true,
+            Columns =
+            [
+                new("Name", "name", Width: "180px"),
+                new("Role", "role", Width: "140px"),
+                new("Region", "region", Width: "140px"),
+            ],
+            Rows =
+            [
+                new("r1", new Dictionary<string, string> { ["name"] = "Ada", ["role"] = "Staff", ["region"] = "US" }),
+                new("r2", new Dictionary<string, string> { ["name"] = "Grace", ["role"] = "Principal", ["region"] = "EU" }),
+                new("r3", new Dictionary<string, string> { ["name"] = "Linus", ["role"] = "Lead", ["region"] = "APAC" }),
+            ],
+        };
+
+        host.Mount(new Div { Style = "width: 820px; padding: 16px;", Children = [table] });
+        var handles = host.FindAllBySlot("arc-table-resize-handle");
+        Assert.NotEmpty(handles);
+
+        var handle = handles[0];
+        var handlePt = handle.GetBoundingClientRect().Center;
+        var colCells = host.FindAll(e => e.GetAttribute("data-col-key") == "name");
+        Assert.True(colCells.Count >= 4, $"Expected header + 3 body cells tagged with data-col-key=name, got {colCells.Count}.");
+        float initialW = colCells[0].GetBoundingClientRect().Width;
+
+        host.PointerDown(handlePt);
+        int buildsDuringDrag = table.BuildCount;
+
+        for (int i = 1; i <= 20; i++)
+        {
+            host.PointerMove(new Point(handlePt.X + i * 3f, handlePt.Y));
+        }
+
+        Assert.Equal(buildsDuringDrag, table.BuildCount);
+        float liveW = colCells[0].GetBoundingClientRect().Width;
+        Assert.True(liveW > initialW + 40f, $"Expected live imperative resize width > {initialW + 40f:0.0}px, got {liveW:0.0}px.");
+
+        host.PointerUp(new Point(handlePt.X + 60f, handlePt.Y));
+        var committedCells = host.FindAll(e => e.GetAttribute("data-col-key") == "name");
+        float finalW = committedCells[0].GetBoundingClientRect().Width;
+        Assert.True(finalW > initialW + 40f, $"Expected committed width > {initialW + 40f:0.0}px, got {finalW:0.0}px.");
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void AdvancedDataGrid_ColumnResizeDrag_ZeroRebuildsDuringPointerMove_AndCommitsOnUp()
+    {
+        AwA.Arc.AdvancedCharts.ArcAdvancedChartsControls.Register();
+        using var host = new ArcTestHost(width: 920f, height: 460f);
+        var grid = new AdvDataGrid
+        {
+            Title = "Zero-Rebuild Resize",
+            PageSize = 0,
+            MaxHeight = 280f,
+            Columns =
+            [
+                new AdvDataGridColumn("account", "Account", Width: 180f),
+                new AdvDataGridColumn("owner", "Owner", Width: 150f),
+                new AdvDataGridColumn("arr", "ARR", Width: 130f),
+            ],
+            Rows =
+            [
+                new AdvDataGridRow("r1", new Dictionary<string, string> { ["account"] = "Northwind", ["owner"] = "Owen", ["arr"] = "$9,600" }),
+                new AdvDataGridRow("r2", new Dictionary<string, string> { ["account"] = "Lumen", ["owner"] = "Tyler", ["arr"] = "$37,800" }),
+                new AdvDataGridRow("r3", new Dictionary<string, string> { ["account"] = "Aether", ["owner"] = "Nora", ["arr"] = "$52,400" }),
+            ],
+        };
+
+        host.Mount(new Div { Style = "width: 860px; padding: 16px;", Children = [grid] });
+        var handles = host.FindAll(e => (e.GetAttribute("class") ?? "").Contains("cursor-col-resize", StringComparison.Ordinal));
+        Assert.NotEmpty(handles);
+
+        var handlePt = handles[0].GetBoundingClientRect().Center;
+        var colCells = host.FindAll(e => e.GetAttribute("data-col-key") == "account");
+        Assert.True(colCells.Count >= 4, $"Expected header + 3 body cells for account column, got {colCells.Count}.");
+        float initialW = colCells[0].GetBoundingClientRect().Width;
+
+        host.PointerDown(handlePt);
+        int buildsDuringDrag = grid.BuildCount;
+
+        for (int i = 1; i <= 20; i++)
+        {
+            host.PointerMove(new Point(handlePt.X + i * 3f, handlePt.Y));
+        }
+
+        Assert.Equal(buildsDuringDrag, grid.BuildCount);
+        float liveW = colCells[0].GetBoundingClientRect().Width;
+        Assert.True(liveW > initialW + 40f, $"Expected live imperative resize width > {initialW + 40f:0.0}px, got {liveW:0.0}px.");
+
+        host.PointerUp(new Point(handlePt.X + 60f, handlePt.Y));
+        var finalCells = host.FindAll(e => e.GetAttribute("data-col-key") == "account");
+        float finalW = finalCells[0].GetBoundingClientRect().Width;
+        Assert.True(finalW > initialW + 40f, $"Expected committed resize width > {initialW + 40f:0.0}px, got {finalW:0.0}px.");
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void ToastStack_SwipeToDismissAndDynamicExpandedHeight_ZeroDragRebuilds()
+    {
+        using var host = new ArcTestHost(width: 900f, height: 600f);
+        var store = new ToastStore();
+        var stack = new ToastStack
+        {
+            Store = store,
+            Position = ToastPosition.BottomRight,
+        };
+
+        host.Mount(new Div { Style = "position: relative; width: 900px; height: 600px;", Children = [stack] });
+        store.Show("Short notification", description: "Compact single-line status.", durationMs: 0);
+        store.Show(
+            "Detailed deployment summary",
+            description: "Multi-line description covering canary rollout across us-east, eu-central, and ap-northeast regions with zero regressions detected in P99 latency.",
+            durationMs: 0);
+        host.Frame();
+        host.AdvanceClock(520); // finish arc-toast-in entrance animation
+
+        // Hover front toast to expand stack -> dynamic measured heights prevent overlap between tall and short cards
+        var initialToasts = host.FindAllBySlot("arc-toast");
+        Assert.Equal(2, initialToasts.Count);
+        host.MoveTo(initialToasts[^1]);
+        host.AdvanceClock(800); // finish Morph expand transition
+
+        var toasts = host.FindAllBySlot("arc-toast");
+        Assert.Equal(2, toasts.Count);
+        var backRect = toasts[0].GetBoundingClientRect();
+        var frontRect = toasts[1].GetBoundingClientRect();
+        Assert.True(
+            backRect.Bottom <= frontRect.Top + 2f || frontRect.Bottom <= backRect.Top + 2f,
+            $"Expected expanded multi-line toasts not to overlap: front={frontRect}, back={backRect}.");
+
+        // Horizontal swipe past dismiss threshold on front toast: 20 moves -> ZERO VDOM rebuilds during drag, then dismisses on up
+        var startPt = new Point(frontRect.Left + 80f, frontRect.Center.Y);
+        int buildsBeforeSwipe = stack.BuildCount;
+        host.PointerDown(startPt);
+        for (int i = 1; i <= 20; i++)
+        {
+            host.PointerMove(new Point(startPt.X + i * 6f, startPt.Y));
+        }
+        Assert.Equal(buildsBeforeSwipe, stack.BuildCount);
+
+        host.PointerUp(new Point(startPt.X + 120f, startPt.Y));
+        Assert.Single(store.Entries);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void ScrubInput_SubStepPointerMove_DeduplicatesRebuilds()
+    {
+        using var host = new ArcTestHost(width: 500f, height: 220f);
+        double latest = 50;
+        var scrub = new ScrubInput
+        {
+            Label = "Opacity",
+            Minimum = 0,
+            Maximum = 100,
+            Step = 10,
+            PixelsPerStep = 20,
+            DefaultValue = 50,
+            ValueChanged = v => latest = v,
+        };
+
+        host.Mount(new Div { Style = "width: 320px; padding: 16px;", Children = [scrub] });
+        var handle = host.FindBySlot("arc-scrub-handle")!;
+        var startPt = handle.GetBoundingClientRect().Center;
+
+        host.PointerDown(startPt);
+        int buildsAfterDown = scrub.BuildCount;
+
+        // 15 sub-step pointer moves totaling +6px (< half of PixelsPerStep=20 -> still rounds to 50) must trigger ZERO rebuilds
+        for (int i = 1; i <= 15; i++)
+        {
+            host.PointerMove(new Point(startPt.X + i * 0.4f, startPt.Y));
+        }
+        Assert.Equal(buildsAfterDown, scrub.BuildCount);
+        Assert.Equal(50.0, latest);
+
+        // Moving past one full step (+24px -> 60) updates value cleanly
+        host.PointerMove(new Point(startPt.X + 24f, startPt.Y));
+        Assert.Equal(60.0, latest);
+
+        host.PointerUp(new Point(startPt.X + 24f, startPt.Y));
         Assert.Empty(host.Diagnostics);
     }
 }

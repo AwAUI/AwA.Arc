@@ -25,7 +25,18 @@ public sealed partial class WorkflowCanvas : Component
     private static readonly TimeSpan AnimationFrameInterval = TimeSpan.FromMilliseconds(33);
 
     private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _gridSurfaceRef = new();
+    private readonly Ref<Element> _edgeSurfaceRef = new();
+    private readonly Ref<Element> _worldLayerRef = new();
+    private readonly Dictionary<string, Ref<Element>> _edgeLabelRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Element> _dragNodeElements = new(StringComparer.Ordinal);
+    private readonly PathBuilder _labelPathBuilder = new();
     private readonly State<int> _revision = new(0);
+    private Action<DrawingSurfacePaintContext>? _paintGridDelegate;
+    private Action<DrawingSurfacePaintContext>? _paintEdgesDelegate;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     private double _zoom = 1.0;
     private double _panX;
@@ -399,6 +410,8 @@ public sealed partial class WorkflowCanvas : Component
     protected override void OnUnmount()
     {
         StopAnimationLoop();
+        ClearDragNodeOverrides();
+        _edgeLabelRefs.Clear();
         AttachGraph(null);
     }
 
@@ -437,9 +450,111 @@ public sealed partial class WorkflowCanvas : Component
 
     private void NotifyViewportChanged()
     {
+        ApplyViewportImperatively();
         OnViewportChanged?.Invoke(_zoom, Offset);
-        BumpScene();
+        SceneChanged?.Invoke();
     }
+
+    private void ApplyViewportImperatively()
+    {
+        if (_worldLayerRef.Current is { IsAttached: true } worldEl)
+        {
+            worldEl.SetStyleOverride(
+                "transform",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "translate({0:0.##}px, {1:0.##}px) scale({2:0.####})",
+                    _panX,
+                    _panY,
+                    _zoom));
+        }
+        _rootRef.Current?.SetAttributeOverride("data-zoom", _zoom.ToString("0.##", CultureInfo.InvariantCulture));
+        UpdateEdgeLabelPositionsImperatively();
+        InvalidateGridLayer();
+        InvalidateEdgeLayer();
+    }
+
+    private void InvalidateGridLayer()
+    {
+        if (_gridSurfaceRef.Current is DrawingSurfaceElement surface)
+        {
+            surface.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateEdgeLayer()
+    {
+        if (_edgeSurfaceRef.Current is DrawingSurfaceElement surface)
+        {
+            surface.InvalidatePaint();
+        }
+    }
+
+    private void UpdateEdgeLabelPositionsImperatively()
+    {
+        if (_edgeLabelRefs.Count == 0 || Graph is not { } graph) return;
+        var defaultEdgeStyle = EdgeStyle;
+        var layoutDir = LayoutDirection;
+        float scale = (float)_zoom;
+        for (int i = 0; i < graph.Edges.Count; i++)
+        {
+            var edge = graph.Edges[i];
+            if (string.IsNullOrWhiteSpace(edge.Label)) continue;
+            if (!_edgeLabelRefs.TryGetValue(edge.Id, out var r) || r.Current is not { IsAttached: true } el) continue;
+            if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt)) continue;
+
+            var startScreen = WorldToScreen(src.GetPortWorldPosition(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir));
+            var endScreen = WorldToScreen(tgt.GetPortWorldPosition(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir));
+            var startSide = src.GetPortSide(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir);
+            var endSide = tgt.GetPortSide(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
+            var style = edge.Style ?? defaultEdgeStyle;
+            WorkflowEdgeGeometry.BuildPath(_labelPathBuilder, startScreen, startSide, endScreen, endSide, style, scale, out var mid, out _);
+
+            el.SetStyleOverrides(
+            [
+                new("left", FormattableString.Invariant($"{mid.X:0.##}px")),
+                new("top", FormattableString.Invariant($"{mid.Y:0.##}px")),
+            ]);
+        }
+    }
+
+    private void CollectDragNodeElements()
+    {
+        _dragNodeElements.Clear();
+        if (_worldLayerRef.Current is not { IsAttached: true } worldEl) return;
+        for (int i = 0; i < worldEl.Children.Count; i++)
+        {
+            var child = worldEl.Children[i];
+            string? id = child.GetAttribute("data-node-id");
+            if (id is not null && _dragStartPositions.ContainsKey(id))
+            {
+                _dragNodeElements[id] = child;
+            }
+        }
+    }
+
+    private void ClearDragNodeOverrides()
+    {
+        foreach (var el in _dragNodeElements.Values)
+        {
+            el.SetStyleOverride("left", null);
+            el.SetStyleOverride("top", null);
+        }
+        _dragNodeElements.Clear();
+    }
+
+    private Ref<Element> GetEdgeLabelRef(string edgeId)
+    {
+        if (!_edgeLabelRefs.TryGetValue(edgeId, out var r))
+        {
+            r = new Ref<Element>();
+            _edgeLabelRefs[edgeId] = r;
+        }
+        return r;
+    }
+
+    private void SetInteractionCursor(string? cursor)
+        => _rootRef.Current?.SetStyleOverride("cursor", cursor);
 
     private void BumpScene()
     {
@@ -490,7 +605,7 @@ public sealed partial class WorkflowCanvas : Component
             _animTimer = null;
             if (!IsMounted || !HasAnimatedEdges()) return;
             _flowPhase = (_flowPhase + 0.025f) % 1f;
-            _revision.Value = _revision.Peek() + 1;
+            InvalidateEdgeLayer();
             ScheduleNext();
         }
 
@@ -507,6 +622,7 @@ public sealed partial class WorkflowCanvas : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         // Keep graph subscription in sync when Graph prop changes across renders
         var graph = Graph;
         UseEffect(() =>
@@ -535,28 +651,42 @@ public sealed partial class WorkflowCanvas : Component
         int gridPaintVersion = HashCode.Combine(rev, tokens.IsDark, gridStyle, gridSize, zoom, panX, panY);
         int edgePaintVersion = HashCode.Combine(rev, graphVer, tokens.IsDark, defaultEdgeStyle, layoutDir, draft, marquee, flowPhase);
 
-        // Layer 1: Background Grid DrawingSurface
-        var gridLayer = new DrawingSurface(ctx => DrawGrid(ctx.DrawingContext, ctx.ContentBox, tokens, gridStyle, gridSize, zoom, panX, panY))
+        _paintGridDelegate ??= ctx => DrawGrid(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            ArcThemeManager.PeekTokens(),
+            GridStyle,
+            GridSize > 2 ? GridSize : 20.0,
+            _zoom,
+            _panX,
+            _panY);
+
+        _paintEdgesDelegate ??= ctx => DrawEdgesAndOverlays(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            Graph,
+            ArcThemeManager.PeekTokens(),
+            EdgeStyle,
+            LayoutDirection,
+            _zoom,
+            _panX,
+            _panY,
+            _draftConnection,
+            _marqueeScreen,
+            _flowPhase);
+
+        // Layer 1: Background Grid DrawingSurface (retained, zero-rebuild repaint on pan/zoom)
+        var gridLayer = new DrawingSurface(_paintGridDelegate)
         {
+            Ref = _gridSurfaceRef,
             Class = "pointer-events-none absolute inset-0 w-full h-full",
             PaintVersion = gridPaintVersion,
         };
 
         // Layer 2: Edges + Arrowheads + Animated Running Highlight + Draft Wire + Marquee Box
-        var edgeLayer = new DrawingSurface(ctx => DrawEdgesAndOverlays(
-            ctx.DrawingContext,
-            ctx.ContentBox,
-            graph,
-            tokens,
-            defaultEdgeStyle,
-            layoutDir,
-            zoom,
-            panX,
-            panY,
-            draft,
-            marquee,
-            flowPhase))
+        var edgeLayer = new DrawingSurface(_paintEdgesDelegate)
         {
+            Ref = _edgeSurfaceRef,
             Class = "pointer-events-none absolute inset-0 w-full h-full",
             PaintVersion = edgePaintVersion,
         };
@@ -591,6 +721,7 @@ public sealed partial class WorkflowCanvas : Component
 
         var worldLayer = new Div
         {
+            Ref = _worldLayerRef,
             Class = "absolute left-0 top-0 pointer-events-none",
             Style = string.Format(
                 CultureInfo.InvariantCulture,
@@ -624,6 +755,7 @@ public sealed partial class WorkflowCanvas : Component
                 labelChildren.Add(new Div
                 {
                     Key = "edge-lbl-" + edge.Id,
+                    Ref = GetEdgeLabelRef(edge.Id),
                     Class = WorkflowParts.Cn(
                         "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shadow-resting",
                         edge.IsSelected
@@ -934,7 +1066,7 @@ public sealed partial class WorkflowCanvas : Component
         {
             if (!IsPanZoomEnabled) return;
             BeginCapture(InteractionMode.Panning, e.PointerId);
-            BumpScene();
+            SetInteractionCursor("grabbing");
             return;
         }
 
@@ -968,12 +1100,13 @@ public sealed partial class WorkflowCanvas : Component
             _marqueeAdditive = shift;
             _marqueeScreen = new Rect(local.X, local.Y, 0, 0);
             BeginCapture(InteractionMode.Marquee, e.PointerId);
-            BumpScene();
+            SetInteractionCursor("crosshair");
+            InvalidateEdgeLayer();
         }
         else if (IsPanZoomEnabled)
         {
             BeginCapture(InteractionMode.Panning, e.PointerId);
-            BumpScene();
+            SetInteractionCursor("grabbing");
         }
         else
         {
@@ -992,7 +1125,7 @@ public sealed partial class WorkflowCanvas : Component
             _lastPointerScreen = localMid;
             _dragMoved = false;
             BeginCapture(InteractionMode.Panning, e.PointerId);
-            BumpScene();
+            SetInteractionCursor("grabbing");
             return;
         }
 
@@ -1033,6 +1166,7 @@ public sealed partial class WorkflowCanvas : Component
             _dragStartPositions[node.Id] = (node.X, node.Y);
         }
 
+        CollectDragNodeElements();
         BeginCapture(InteractionMode.DraggingNodes, e.PointerId);
     }
 
@@ -1079,7 +1213,8 @@ public sealed partial class WorkflowCanvas : Component
             curWorld);
 
         BeginCapture(InteractionMode.Connecting, e.PointerId);
-        BumpScene();
+        SetInteractionCursor("crosshair");
+        InvalidateEdgeLayer();
     }
 
     private void HandleCanvasPointerMove(PointerEvent e)
@@ -1115,6 +1250,10 @@ public sealed partial class WorkflowCanvas : Component
                     graph.History.BeginTransaction("Move nodes");
                     _dragTransactionOpen = true;
                 }
+                if (_dragNodeElements.Count == 0)
+                {
+                    CollectDragNodeElements();
+                }
                 double z = _zoom > 1e-6 ? _zoom : 1.0;
                 double worldDx = totalDx / z;
                 double worldDy = totalDy / z;
@@ -1132,9 +1271,19 @@ public sealed partial class WorkflowCanvas : Component
                         }
                         n.X = nx;
                         n.Y = ny;
+                        if (_dragNodeElements.TryGetValue(kv.Key, out var nodeEl) && nodeEl.IsAttached)
+                        {
+                            nodeEl.SetStyleOverrides(
+                            [
+                                new("left", FormattableString.Invariant($"{nx:0.##}px")),
+                                new("top", FormattableString.Invariant($"{ny:0.##}px")),
+                            ]);
+                        }
                     }
                 }
-                graph.NotifyChanged();
+                UpdateEdgeLabelPositionsImperatively();
+                InvalidateEdgeLayer();
+                SceneChanged?.Invoke();
                 break;
             }
             case InteractionMode.Connecting:
@@ -1147,6 +1296,9 @@ public sealed partial class WorkflowCanvas : Component
                 {
                     snapPos = hn.GetPortWorldPosition(hoverPortId);
                 }
+                bool hoverChanged = !string.Equals(draft.HoverTargetNodeId, hoverNodeId, StringComparison.Ordinal)
+                    || !string.Equals(draft.HoverTargetPortId, hoverPortId, StringComparison.Ordinal)
+                    || draft.IsTargetValid != valid;
                 _draftConnection = draft with
                 {
                     CurrentWorld = snapPos,
@@ -1154,7 +1306,11 @@ public sealed partial class WorkflowCanvas : Component
                     HoverTargetPortId = hoverPortId,
                     IsTargetValid = valid,
                 };
-                BumpScene();
+                InvalidateEdgeLayer();
+                if (hoverChanged)
+                {
+                    BumpScene();
+                }
                 break;
             }
             case InteractionMode.Marquee:
@@ -1164,7 +1320,7 @@ public sealed partial class WorkflowCanvas : Component
                 float w = MathF.Abs(local.X - _pointerDownScreen.X);
                 float h = MathF.Abs(local.Y - _pointerDownScreen.Y);
                 _marqueeScreen = new Rect(left, top, w, h);
-                BumpScene();
+                InvalidateEdgeLayer();
                 break;
             }
         }
@@ -1175,6 +1331,7 @@ public sealed partial class WorkflowCanvas : Component
         if (_mode == InteractionMode.None || e.PointerId != _activePointerId) return;
 
         var mode = _mode;
+        bool needsRebuild = false;
         switch (mode)
         {
             case InteractionMode.Panning:
@@ -1185,10 +1342,12 @@ public sealed partial class WorkflowCanvas : Component
                 break;
 
             case InteractionMode.DraggingNodes:
+                ClearDragNodeOverrides();
                 if (_dragTransactionOpen)
                 {
                     Graph?.History.Commit();
                     _dragTransactionOpen = false;
+                    Graph?.NotifyChanged();
                 }
                 _dragStartPositions.Clear();
                 break;
@@ -1205,7 +1364,9 @@ public sealed partial class WorkflowCanvas : Component
                         OnEdgeConnected?.Invoke(created);
                     }
                 }
+                needsRebuild = _draftConnection is { HoverTargetNodeId: not null };
                 _draftConnection = null;
+                InvalidateEdgeLayer();
                 break;
 
             case InteractionMode.Marquee:
@@ -1220,11 +1381,16 @@ public sealed partial class WorkflowCanvas : Component
                     Graph?.ClearSelection();
                 }
                 _marqueeScreen = null;
+                InvalidateEdgeLayer();
                 break;
         }
 
+        SetInteractionCursor(null);
         EndCapture();
-        BumpScene();
+        if (needsRebuild)
+        {
+            BumpScene();
+        }
     }
 
     private void HandleCanvasPointerCancel(PointerEvent e)
@@ -1235,16 +1401,24 @@ public sealed partial class WorkflowCanvas : Component
 
     private void CancelActiveInteraction()
     {
+        ClearDragNodeOverrides();
         if (_dragTransactionOpen)
         {
             Graph?.History.Rollback();
             _dragTransactionOpen = false;
+            Graph?.NotifyChanged();
         }
         _dragStartPositions.Clear();
+        bool hadHover = _draftConnection is { HoverTargetNodeId: not null };
         _draftConnection = null;
         _marqueeScreen = null;
+        SetInteractionCursor(null);
         EndCapture();
-        BumpScene();
+        InvalidateEdgeLayer();
+        if (hadHover)
+        {
+            BumpScene();
+        }
     }
 
     private void HandleKeyDown(KeyEvent e)

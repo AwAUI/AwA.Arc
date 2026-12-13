@@ -67,4 +67,14 @@
       radial-gradient(ellipse 75% 65% at 15% 10%, var(--arc-accent-subtle), transparent 65%),
       radial-gradient(ellipse 65% 55% at 88% 20%, var(--arc-control-on-subtle), transparent 60%);
   }
+
+  /* Dedicated responsive display rule so GalleryToc cannot be hidden by a later-registered satellite stylesheet's .hidden utility. */
+  .gallery-toc-rail {
+    display: none;
+  }
+  @media (width >= 80rem) {
+    .gallery-toc-rail {
+      display: flex;
+    }
+  }
 }

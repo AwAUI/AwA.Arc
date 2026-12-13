@@ -217,6 +217,10 @@ public sealed partial class ScrubInput : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+
     protected override void OnUnmount()
     {
         _invalidTimer?.Dispose();
@@ -226,6 +230,7 @@ public sealed partial class ScrubInput : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         double current = Normalize(_value.Sync(Value.HasValue, Value ?? 0, Normalize(DefaultValue), ValueChanged));
         string currentUnit = _unit.Sync(Unit is not null, Unit ?? "", DefaultUnit, UnitChanged);
         var units = BuildUnitList(currentUnit, Units);
@@ -265,8 +270,15 @@ public sealed partial class ScrubInput : Component
                 double scale = e.Modifiers.HasFlag(KeyModifiers.Shift) ? 10.0 : e.Modifiers.HasFlag(KeyModifiers.Alt) ? 0.1 : 1.0;
                 double steps = Math.Truncate(dx / pxPerStep);
                 double next = Normalize(Round(drag.StartValue + steps * step * scale, step * scale));
+                if (Math.Abs(next - _lastScrubbedValue) <= 1e-12)
+                {
+                    return;
+                }
                 _lastScrubbedValue = next;
-                _draft.Value = null;
+                if (_draft.Peek() is not null)
+                {
+                    _draft.Value = null;
+                }
                 _value.Set(next);
             },
             OnPointerUp = e =>

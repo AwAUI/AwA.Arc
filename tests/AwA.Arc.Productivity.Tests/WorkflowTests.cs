@@ -1,5 +1,6 @@
 using AwA.Arc.Workflow;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Productivity.Tests;
@@ -198,7 +199,7 @@ public sealed class WorkflowTests
             },
         ];
 
-        host.Mount(new Div { Class = "w-[1200px] h-[720px] relative", Children = [canvas] });
+        host.Mount(new Div { Style = "width: 1200px; height: 720px; position: relative;", Children = [canvas] });
 
         // Test coordinate conversion round-trip & zoom controls
         var worldPt = new Point(250f, 180f);
@@ -210,5 +211,136 @@ public sealed class WorkflowTests
         using var bmp = host.RenderBitmap(Color.White);
         int painted = ProductivityHost.CountNonColorPixels(bmp, Color.White);
         Assert.True(painted > 4000, $"Expected WorkflowCanvas + Minimap + ZoomControls to paint, got {painted} pixels.");
+    }
+
+    [Fact]
+    public void WorkflowCanvas_RunningEdgeAnimationPanZoomNodeDragAndMarquee_ZeroRebuilds()
+    {
+        using var host = new ProductivityHost(1200, 720);
+        var graph = CreateSamplePipeline(); // 'transform' node is Running -> 30fps animated edge dots active
+        graph.SelectNode("trigger"); // pre-select so drag doesn't change selection
+        var canvas = new WorkflowCanvas
+        {
+            Graph = graph,
+            GridStyle = WorkflowGridStyle.Dots,
+            EdgeStyle = WorkflowEdgeStyle.Bezier,
+            Class = "w-full h-full",
+        };
+        host.Mount(new Div { Style = "width: 1200px; height: 720px; position: relative;", Children = [canvas] });
+
+        var canvasEl = host.FindBySlot("arc-workflow-canvas")!;
+        var canvasRect = canvasEl.GetBoundingClientRect();
+        int baseBuilds = canvas.BuildCount;
+
+        // 1. 30fps running-edge animation ticks (10 ticks = ~330ms): ZERO VDOM rebuilds!
+        for (int i = 0; i < 10; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(34));
+            host.Frame();
+        }
+        Assert.Equal(baseBuilds, canvas.BuildCount);
+
+        // 2. Canvas panning (20 pointer moves on empty canvas area): ZERO VDOM rebuilds!
+        double startPanX = canvas.PanX;
+        double startPanY = canvas.PanY;
+        var emptyPt = new Point(canvasRect.Left + 1000f, canvasRect.Top + 600f);
+        TimeSpan t = TimeSpan.FromMilliseconds(400);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 1, emptyPt,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, t));
+        host.Frame();
+        for (int i = 1; i <= 20; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Move, PointerType.Mouse, 1, new Point(emptyPt.X - i * 4f, emptyPt.Y - i * 2f),
+                PointerButtons.None, PointerButtons.Left, KeyModifiers.None, t));
+            host.Frame();
+        }
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 1, new Point(emptyPt.X - 80f, emptyPt.Y - 40f),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
+        host.Frame();
+
+        Assert.Equal(baseBuilds, canvas.BuildCount);
+        Assert.True(Math.Abs(canvas.PanX - (startPanX - 80.0)) < 2.0, $"Expected PanX ~ {startPanX - 80.0}, got {canvas.PanX}");
+        Assert.True(Math.Abs(canvas.PanY - (startPanY - 40.0)) < 2.0, $"Expected PanY ~ {startPanY - 40.0}, got {canvas.PanY}");
+
+        // 3. Wheel zoom (5 steps): ZERO VDOM rebuilds!
+        double zoomBefore = canvas.Zoom;
+        for (int i = 0; i < 5; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Wheel, PointerType.Mouse, 1, canvasRect.Center,
+                PointerButtons.None, PointerButtons.None, KeyModifiers.None, t,
+                wheelDeltaY: 120f, preciseWheel: false));
+            host.Frame();
+        }
+        Assert.Equal(baseBuilds, canvas.BuildCount);
+        Assert.True(canvas.Zoom > zoomBefore + 0.1, $"Expected wheel zoom to increase from {zoomBefore:0.##}, got {canvas.Zoom:0.##}");
+
+        // 4. Node dragging (20 moves): ZERO VDOM rebuilds during drag, commits once on pointer up!
+        canvas.ResetZoom();
+        canvas.SetPan(0, 0);
+        host.Frame();
+        var triggerNode = graph.FindNode("trigger")!;
+        double origNodeX = triggerNode.X;
+        double origNodeY = triggerNode.Y;
+        var triggerEl = host.FindAll(e => e.GetAttribute("data-node-id") == "trigger").First();
+        var nodePt = triggerEl.GetBoundingClientRect().Center;
+
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 2, nodePt,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, t));
+        host.Frame();
+        int buildsAfterNodeDown = canvas.BuildCount;
+        for (int i = 1; i <= 20; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Move, PointerType.Mouse, 2, new Point(nodePt.X + i * 3f, nodePt.Y + i * 2f),
+                PointerButtons.None, PointerButtons.Left, KeyModifiers.None, t));
+            host.Frame();
+        }
+        Assert.Equal(buildsAfterNodeDown, canvas.BuildCount);
+        Assert.True(triggerNode.X > origNodeX + 20.0, $"Expected live dragged node X > {origNodeX + 20.0}, got {triggerNode.X}");
+
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 2, new Point(nodePt.X + 60f, nodePt.Y + 40f),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
+        host.Frame();
+
+        // Undo reverts the single committed drag transaction cleanly
+        Assert.True(graph.History.Undo());
+        host.Frame();
+        Assert.Equal(origNodeX, triggerNode.X, 1);
+        Assert.Equal(origNodeY, triggerNode.Y, 1);
+
+        // 5. Shift+drag marquee box (20 moves): ZERO VDOM rebuilds during drag!
+        int buildsBeforeMarquee = canvas.BuildCount;
+        var marqueeStart = new Point(canvasRect.Left + 950f, canvasRect.Top + 520f);
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 3, marqueeStart,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.Shift, t));
+        host.Frame();
+        for (int i = 1; i <= 20; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Move, PointerType.Mouse, 3, new Point(marqueeStart.X + i * 4f, marqueeStart.Y + i * 3f),
+                PointerButtons.None, PointerButtons.Left, KeyModifiers.Shift, t));
+            host.Frame();
+        }
+        Assert.Equal(buildsBeforeMarquee, canvas.BuildCount);
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 3, new Point(marqueeStart.X + 80f, marqueeStart.Y + 60f),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.Shift, t));
+        host.Frame();
     }
 }

@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using AwA.Arc.DataGrid;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Productivity.Tests;
@@ -237,5 +238,64 @@ public sealed class DataGridTests
         using var bmp = host.RenderBitmap(Color.White);
         int painted = ProductivityHost.CountNonColorPixels(bmp, Color.White);
         Assert.True(painted > 6000, $"Expected DataGrid to render toolbar + header + rows + totals, got {painted} pixels.");
+    }
+
+    [Fact]
+    public void DataGrid_ColumnResizeDrag_ZeroRebuildsDuringPointerMove_AndCommitsOnUp()
+    {
+        using var host = new ProductivityHost(1200, 640);
+        var store = CreateSampleStore(rowCount: 40);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Store = store,
+            Title = "Zero-Rebuild Resize",
+            ShowToolbar = false,
+            ShowTotals = true,
+            ShowStatusBar = false,
+            Height = 460f,
+        };
+
+        host.Mount(new Div { Class = "w-[1160px] p-4", Children = [grid] });
+        var handles = host.FindAll(e => (e.GetAttribute("class") ?? "").Contains("cursor-col-resize", StringComparison.Ordinal));
+        Assert.NotEmpty(handles);
+
+        var handle = handles[0];
+        var handleRect = handle.GetBoundingClientRect();
+        if (!handleRect.IsFinite || handleRect.Width <= 0f) handleRect = handle.BoundingRect;
+        var startPt = handleRect.Center;
+
+        var colCells = host.FindAll(e => e.GetAttribute("data-col-key") == "name");
+        Assert.True(colCells.Count >= 5, $"Expected header + visible body + totals cells for 'name', got {colCells.Count}.");
+        float initialW = colCells[0].GetBoundingClientRect().Width;
+
+        TimeSpan t = TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 1, startPt,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, t));
+        host.Frame();
+
+        int buildsDuringDrag = grid.BuildCount;
+        for (int i = 1; i <= 20; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Move, PointerType.Mouse, 1, new Point(startPt.X + i * 3f, startPt.Y),
+                PointerButtons.None, PointerButtons.Left, KeyModifiers.None, t));
+            host.Frame();
+        }
+
+        Assert.Equal(buildsDuringDrag, grid.BuildCount);
+        float liveW = colCells[0].GetBoundingClientRect().Width;
+        Assert.True(liveW > initialW + 40f, $"Expected live imperative column width > {initialW + 40f:0.0}px, got {liveW:0.0}px.");
+
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 1, new Point(startPt.X + 60f, startPt.Y),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
+        host.Frame();
+
+        var finalCells = host.FindAll(e => e.GetAttribute("data-col-key") == "name");
+        float finalW = finalCells[0].GetBoundingClientRect().Width;
+        Assert.True(finalW > initialW + 40f, $"Expected committed column width > {initialW + 40f:0.0}px, got {finalW:0.0}px.");
     }
 }

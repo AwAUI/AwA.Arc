@@ -57,7 +57,9 @@ public sealed partial class Table : Component
     private readonly TableViewIndex _viewIndex = new();
     private readonly ScrollController _scrollController = new();
     private readonly RowFlipAnimator _flipAnimator = new();
+    private readonly Ref<Element> _tableRootRef = new();
     private readonly Ref<Element> _bodyRef = new();
+    private readonly List<Element> _resizingColElements = new();
 
     private string? _anchorRowId;
     private double _scrollTop;
@@ -71,10 +73,13 @@ public sealed partial class Table : Component
     private long _lastOrderHash;
     private bool _hasOrderHash;
 
-    // Column resize drag state
+    // Column resize drag state (imperative zero-rebuild during move)
     private string? _resizingColumnKey;
+    private long? _resizePointerId;
+    private Element? _resizingHandleEl;
     private double _resizeStartX;
     private double _resizeStartWidth;
+    private bool _hasPendingResize;
 
     /// <summary>Column definitions rendered in the header and each row.</summary>
     public IReadOnlyList<TableColumn> Columns { get; set; } = Array.Empty<TableColumn>();
@@ -264,12 +269,14 @@ public sealed partial class Table : Component
 
     protected override void OnUnmount()
     {
+        ClearResizeOverrides();
         _flipAnimator.Dispose();
         _uncontrolledSelectedIds.Clear();
         _resizedWidths.Clear();
         _scrollController.Stop();
         _anchorRowId = null;
         _resizingColumnKey = null;
+        _resizePointerId = null;
         _readyNotified = false;
         _hasOrderHash = false;
     }
@@ -650,6 +657,7 @@ public sealed partial class Table : Component
 
         var tableRoot = new Div
         {
+            Ref = _tableRootRef,
             Role = Role.Grid,
             TabIndex = 0,
             OnKeyDown = HandleKeyDown,
@@ -784,6 +792,7 @@ public sealed partial class Table : Component
                     };
                     btn.Attributes["type"] = "button";
                     btn.Attributes["role"] = "columnheader";
+                    btn.Attributes["data-col-key"] = col.Key;
                     btn.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
                     if (isSorted) btn.Attributes["data-sorted"] = "true";
                     headerCells.Add(btn);
@@ -812,6 +821,7 @@ public sealed partial class Table : Component
                         Children = [btn, BuildResizeHandle(col)],
                     };
                     wrapper.Attributes["role"] = "columnheader";
+                    wrapper.Attributes["data-col-key"] = col.Key;
                     wrapper.Attributes["aria-sort"] = !isSorted ? "none" : (isDescending ? "descending" : "ascending");
                     if (isSorted) wrapper.Attributes["data-sorted"] = "true";
                     headerCells.Add(wrapper);
@@ -837,6 +847,7 @@ public sealed partial class Table : Component
                     Children = nonSortChildren,
                 };
                 nonSortHeader.Attributes["role"] = "columnheader";
+                nonSortHeader.Attributes["data-col-key"] = col.Key;
                 headerCells.Add(nonSortHeader);
             }
         }
@@ -963,6 +974,7 @@ public sealed partial class Table : Component
                 Style = CombineStyles(widthStyle, colTint),
                 Children = [content],
             };
+            cellDiv.Attributes["data-col-key"] = col.Key;
             if (ci == sortedColumnIndex)
             {
                 cellDiv.Attributes["data-sorted"] = "true";
@@ -1108,42 +1120,121 @@ public sealed partial class Table : Component
         double minWidth = col.MinWidth ?? TableTokens.MinColumnWidth;
         var handle = new Div
         {
-            Class = "w-2 self-stretch shrink-0 cursor-col-resize hover:bg-accent/35 rounded-sm ml-1",
+            Class = "w-2 self-stretch shrink-0 cursor-col-resize hover:bg-accent/35 rounded-sm ml-1 touch-none select-none",
             OnPointerDown = e =>
             {
+                if (e.Button != PointerButtons.Left) return;
                 e.StopPropagation();
+                e.PreventDefault();
+                ClearResizeOverrides();
                 _resizingColumnKey = colKey;
+                _resizePointerId = e.PointerId;
                 _resizeStartX = e.Position.X;
+                _hasPendingResize = false;
+                CollectColumnElements(_tableRootRef.Current, colKey, _resizingColElements);
+                double measuredW = _resizingColElements.Count > 0 && _resizingColElements[0].BoundingRect.Width > 1f
+                    ? _resizingColElements[0].BoundingRect.Width
+                    : ParseWidthOrDefault(col.Width, Math.Max(minWidth, 140.0));
                 _resizeStartWidth = _resizedWidths.TryGetValue(colKey, out double existing)
                     ? existing
-                    : ParseWidthOrDefault(col.Width, Math.Max(minWidth, 140.0));
+                    : Math.Max(minWidth, measuredW);
+                if (e.CurrentTarget is { } handleEl)
+                {
+                    handleEl.SetPointerCapture(e.PointerId);
+                    _resizingHandleEl = handleEl;
+                    handleEl.SetStyleOverride("background-color", "var(--arc-accent)");
+                }
             },
             OnPointerMove = e =>
             {
-                if (!string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal))
+                if (!string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal) || _resizePointerId != e.PointerId)
                 {
                     return;
                 }
                 e.StopPropagation();
                 double next = Math.Max(minWidth, _resizeStartWidth + (e.Position.X - _resizeStartX));
-                if (!_resizedWidths.TryGetValue(colKey, out double prev) || Math.Abs(prev - next) >= 1.0)
+                if (!_resizedWidths.TryGetValue(colKey, out double prev) || Math.Abs(prev - next) >= 0.5)
                 {
                     _resizedWidths[colKey] = next;
-                    _columnWidthVersion.Value = _columnWidthVersion.Peek() + 1;
+                    _hasPendingResize = true;
+                    string wStr = FormattableString.Invariant($"{next:0.##}px");
+                    for (int i = 0; i < _resizingColElements.Count; i++)
+                    {
+                        var cell = _resizingColElements[i];
+                        if (cell.IsAttached)
+                        {
+                            cell.SetStyleOverrides([new("width", wStr), new("flex", "0 0 auto")]);
+                        }
+                    }
                 }
             },
-            OnPointerUp = e =>
-            {
-                if (string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal))
-                {
-                    e.StopPropagation();
-                    _resizingColumnKey = null;
-                }
-            },
+            OnPointerUp = e => FinishColumnResize(e, colKey, cancelled: false),
+            OnPointerCancel = e => FinishColumnResize(e, colKey, cancelled: true),
         };
         handle.Attributes["data-slot"] = "arc-table-resize-handle";
         handle.Attributes["aria-hidden"] = "true";
         return handle;
+    }
+
+    private void FinishColumnResize(PointerEvent e, string colKey, bool cancelled)
+    {
+        if (!string.Equals(_resizingColumnKey, colKey, StringComparison.Ordinal) || _resizePointerId != e.PointerId)
+        {
+            return;
+        }
+        e.StopPropagation();
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        bool commit = _hasPendingResize;
+        double startW = _resizeStartWidth;
+        _resizingColumnKey = null;
+        _resizePointerId = null;
+        _hasPendingResize = false;
+        ClearResizeOverrides();
+        if (cancelled && commit)
+        {
+            _resizedWidths[colKey] = startW;
+            _columnWidthVersion.Value = _columnWidthVersion.Peek() + 1;
+        }
+        else if (commit)
+        {
+            _columnWidthVersion.Value = _columnWidthVersion.Peek() + 1;
+        }
+    }
+
+    private void ClearResizeOverrides()
+    {
+        if (_resizingHandleEl is { } h)
+        {
+            h.SetStyleOverride("background-color", null);
+            _resizingHandleEl = null;
+        }
+        for (int i = 0; i < _resizingColElements.Count; i++)
+        {
+            var cell = _resizingColElements[i];
+            cell.SetStyleOverride("width", null);
+            cell.SetStyleOverride("flex", null);
+        }
+        _resizingColElements.Clear();
+    }
+
+    private static void CollectColumnElements(Element? root, string colKey, List<Element> results)
+    {
+        results.Clear();
+        if (root is null) return;
+        var stack = new Stack<Element>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (string.Equals(cur.GetAttribute("data-col-key"), colKey, StringComparison.Ordinal))
+            {
+                results.Add(cur);
+            }
+            for (int i = cur.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(cur.Children[i]);
+            }
+        }
     }
 
     private void BuildLoadingSkeletonRows(

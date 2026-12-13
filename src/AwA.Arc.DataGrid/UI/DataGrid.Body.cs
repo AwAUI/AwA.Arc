@@ -336,6 +336,7 @@ public sealed partial class DataGrid
                 Children = [headerBtn, resizeHandle],
             };
             cell.Attributes["role"] = "columnheader";
+            cell.Attributes["data-col-key"] = col.Key;
             headerCells.Add(cell);
         }
 
@@ -740,6 +741,7 @@ public sealed partial class DataGrid
             };
             cellDiv.Attributes["role"] = "gridcell";
             cellDiv.Attributes["data-slot"] = "arc-datagrid-cell";
+            cellDiv.Attributes["data-col-key"] = col.Key;
             rowCells.Add(cellDiv);
         }
 
@@ -964,7 +966,7 @@ public sealed partial class DataGrid
                 content = new Span(string.Empty);
             }
 
-            cells.Add(new Div
+            var totCell = new Div
             {
                 Key = "tot-" + col.Key,
                 Class = ArcDataGridParts.Cn(
@@ -973,7 +975,9 @@ public sealed partial class DataGrid
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
                 Children = [content],
-            });
+            };
+            totCell.Attributes["data-col-key"] = col.Key;
+            cells.Add(totCell);
         }
 
         var row = new Div

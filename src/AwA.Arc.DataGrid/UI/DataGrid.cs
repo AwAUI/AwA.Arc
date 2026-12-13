@@ -53,10 +53,15 @@ public sealed partial class DataGrid : Component
     private readonly State<string?> _statusMessage = new((string?)null);
     private readonly State<HashSet<string>> _flashedKeys = new(static () => new HashSet<string>(StringComparer.Ordinal));
 
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _bodyRef = new();
     private readonly RowFlipAnimator _flipAnimator = new();
+    private readonly List<Element> _resizingColElements = new();
     private IDisposable? _flashTimer;
     private bool _initialized;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     // Pointer interaction states
     private bool _draggingSelection;
@@ -64,8 +69,11 @@ public sealed partial class DataGrid : Component
     private DataGridCellAddress? _fillTarget;
     private long? _dragPointerId;
     private string? _resizingColKey;
+    private Element? _resizingHandleEl;
     private double _resizeStartX;
     private double _resizeStartW;
+    private double _resizePendingW;
+    private bool _hasPendingResize;
     private long? _resizePointerId;
     private double _lastClickMs = -1000.0;
     private DataGridCellAddress? _lastClickAddr;
@@ -286,6 +294,7 @@ public sealed partial class DataGrid : Component
 
     protected override void OnUnmount()
     {
+        ClearColumnResizeOverrides();
         _flashTimer?.Dispose();
         _flashTimer = null;
         if (_boundStore is not null)
@@ -353,6 +362,7 @@ public sealed partial class DataGrid : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         SyncStoreBinding();
         DataGridStore store = ActiveStore;
 
@@ -490,6 +500,7 @@ public sealed partial class DataGrid : Component
 
         var root = new Div
         {
+            Ref = _rootRef,
             Class = "relative flex w-full flex-col overflow-hidden rounded-panel border border-border bg-surface text-foreground shadow-resting",
             Children = rootChildren,
         };

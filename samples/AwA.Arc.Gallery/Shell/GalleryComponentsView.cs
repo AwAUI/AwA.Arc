@@ -401,12 +401,21 @@ public sealed partial class GalleryComponentsView : Component
     {
         cardIdx = -1;
         pillIdx = -1;
-        if (_surfaceRef.Current is not { } surfEl || !surfEl.BoundingRect.IsFinite)
+        if (_surfaceRef.Current is not { } surfEl)
         {
             return false;
         }
-        float lx = clientPos.X - surfEl.BoundingRect.X;
-        float ly = clientPos.Y - surfEl.BoundingRect.Y;
+        var rect = surfEl.GetBoundingClientRect();
+        if (!rect.IsFinite || rect.Width <= 1f)
+        {
+            rect = surfEl.BoundingRect;
+        }
+        if (!rect.IsFinite)
+        {
+            return false;
+        }
+        float lx = clientPos.X - rect.X;
+        float ly = clientPos.Y - rect.Y;
 
         for (int i = 0; i < _cards.Count; i++)
         {

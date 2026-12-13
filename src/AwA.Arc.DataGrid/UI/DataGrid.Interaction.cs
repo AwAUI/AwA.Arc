@@ -140,31 +140,97 @@ public sealed partial class DataGrid
         if (e.Button != PointerButtons.Left) return;
         e.StopPropagation();
         e.PreventDefault();
+        ClearColumnResizeOverrides();
         _resizingColKey = colKey;
         _resizeStartX = e.Position.X;
         _resizeStartW = startWidth;
+        _resizePendingW = startWidth;
+        _hasPendingResize = false;
         _resizePointerId = e.PointerId;
-        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        CollectColumnElements(_rootRef.Current, colKey, _resizingColElements);
+        if (e.CurrentTarget is { } handleEl)
+        {
+            handleEl.SetPointerCapture(e.PointerId);
+            _resizingHandleEl = handleEl;
+            handleEl.SetStyleOverride("background-color", "var(--arc-accent)");
+        }
     }
 
     private void MoveColumnResize(PointerEvent e, DataGridColumn col)
     {
         if (_resizingColKey != col.Key || _resizePointerId != e.PointerId) return;
         double nextW = col.ClampWidth(_resizeStartW + (e.Position.X - _resizeStartX));
-        var next = new Dictionary<string, double>(_colWidths.Peek(), StringComparer.Ordinal)
+        if (Math.Abs(nextW - _resizePendingW) < 0.5) return;
+        _resizePendingW = nextW;
+        _hasPendingResize = true;
+        string flexVal = FormattableString.Invariant($"0 0 {nextW:0}px");
+        string widthVal = FormattableString.Invariant($"{nextW:0}px");
+        for (int i = 0; i < _resizingColElements.Count; i++)
         {
-            [col.Key] = nextW,
-        };
-        _colWidths.Value = next;
+            var cell = _resizingColElements[i];
+            if (cell.IsAttached)
+            {
+                cell.SetStyleOverrides([new("flex", flexVal), new("width", widthVal)]);
+            }
+        }
     }
 
     private void EndColumnResize(PointerEvent e)
     {
         if (_resizePointerId != e.PointerId) return;
+        string? colKey = _resizingColKey;
+        double pendingW = _resizePendingW;
+        bool commit = _hasPendingResize;
         _resizingColKey = null;
         _resizePointerId = null;
+        _hasPendingResize = false;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        ClearColumnResizeOverrides();
+        if (commit && colKey is not null)
+        {
+            var next = new Dictionary<string, double>(_colWidths.Peek(), StringComparer.Ordinal)
+            {
+                [colKey] = pendingW,
+            };
+            _colWidths.Value = next;
+        }
         NotifyLayoutChanged();
+    }
+
+    private void ClearColumnResizeOverrides()
+    {
+        if (_resizingHandleEl is { } h)
+        {
+            h.SetStyleOverride("background-color", null);
+            _resizingHandleEl = null;
+        }
+        for (int i = 0; i < _resizingColElements.Count; i++)
+        {
+            var cell = _resizingColElements[i];
+            cell.SetStyleOverride("flex", null);
+            cell.SetStyleOverride("width", null);
+        }
+        _resizingColElements.Clear();
+    }
+
+    private static void CollectColumnElements(Element? root, string colKey, List<Element> results)
+    {
+        results.Clear();
+        if (root is null) return;
+        var stack = new Stack<Element>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (string.Equals(cur.GetAttribute("data-col-key"), colKey, StringComparison.Ordinal))
+            {
+                results.Add(cur);
+            }
+            for (int i = cur.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(cur.Children[i]);
+            }
+        }
     }
 
     private void HandleGridKeyDown(KeyEvent e, DataGridStore store, DataGridView view, int pageSize)

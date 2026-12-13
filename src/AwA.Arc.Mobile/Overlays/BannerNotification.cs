@@ -24,10 +24,14 @@ public enum BannerTone
 public sealed partial class BannerNotification : Component
 {
     private readonly ControllableState<bool> _open = new();
-    private readonly State<double> _dragY = new(0);
+    private readonly Ref<Element> _cardRef = new();
     private bool _wasOpen;
     private long? _pointerId;
     private double _startY;
+    private double _liveDragY;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }
@@ -45,6 +49,7 @@ public sealed partial class BannerNotification : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
         var tone = Tone;
 
@@ -61,9 +66,11 @@ public sealed partial class BannerNotification : Component
                 });
             }
             _wasOpen = isOpen;
-            if (!isOpen && _dragY.Peek() != 0)
+            if (!isOpen && _liveDragY != 0)
             {
-                _dragY.Value = 0;
+                _liveDragY = 0;
+                _cardRef.Current?.SetStyleOverride("transform", null);
+                _cardRef.Current?.SetStyleOverride("opacity", null);
             }
             return null;
         }, isOpen, tone);
@@ -161,27 +168,36 @@ public sealed partial class BannerNotification : Component
             rowChildren.Add(closeBtn);
         }
 
-        double dragOffset = _dragY.Value;
         var card = new Div
         {
+            Ref = _cardRef,
             Class = MobileParts.Cn(
                 "arc-mobile-sheet mx-auto flex w-full max-w-[500px] items-center gap-3 rounded-[18px] border px-3.5 py-2.5 shadow-floating touch-none",
                 toneSurfaceClass),
-            Style = dragOffset != 0
-                ? "transform: translateY(" + dragOffset.ToString("0.##", CultureInfo.InvariantCulture) + "px)"
-                : "",
             Children = rowChildren,
             OnPointerDown = e =>
             {
                 if (!Dismissible) return;
                 _pointerId = e.PointerId;
                 _startY = e.Position.Y;
+                _liveDragY = 0;
+                e.CurrentTarget?.SetPointerCapture(e.PointerId);
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || !Dismissible) return;
                 double delta = e.Position.Y - _startY;
-                _dragY.Value = Math.Min(16, delta);
+                double dy = Math.Min(16, delta);
+                _liveDragY = dy;
+                if (_cardRef.Current is { IsAttached: true } cardEl)
+                {
+                    double opacity = dy < 0 ? Math.Clamp(1.0 + dy / 96.0, 0.35, 1.0) : 1.0;
+                    cardEl.SetStyleOverrides(
+                    [
+                        new("transform", FormattableString.Invariant($"translateY({dy:0.##}px)")),
+                        new("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture)),
+                    ]);
+                }
             },
             OnPointerUp = e => FinishDrag(e, cancelled: false),
             OnPointerCancel = e => FinishDrag(e, cancelled: true),
@@ -212,8 +228,11 @@ public sealed partial class BannerNotification : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        double offset = _dragY.Peek();
-        _dragY.Value = 0;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        double offset = _liveDragY;
+        _liveDragY = 0;
+        _cardRef.Current?.SetStyleOverride("transform", null);
+        _cardRef.Current?.SetStyleOverride("opacity", null);
         if (!cancelled && Dismissible && offset <= -32)
         {
             Dismiss();

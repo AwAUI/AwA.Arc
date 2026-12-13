@@ -35,11 +35,15 @@ public sealed class GallerySmokeTests
         var componentsNav = host.FindAll(e => e.Tag == "button" && e.TextContent == "Components").First();
         host.Click(componentsNav);
         Assert.Contains("Filter components", host.Root.RootElement.TextContent + host.FindAll(e => e.Tag == "input").FirstOrDefault()?.GetAttribute("placeholder"), StringComparison.Ordinal);
-        Assert.Contains("Buttons", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        var atlas = host.FindBySlot("gallery-components-atlas");
+        Assert.NotNull(atlas);
+        var atlasRect = atlas!.GetBoundingClientRect();
+        Assert.True(atlasRect.Width > 600f && atlasRect.Height > 300f, $"Expected Components Atlas DrawingSurface to lay out full masonry grid, got {atlasRect}.");
+        using var atlasBmp = host.RenderBitmap();
+        Assert.True(ArcTestHost.CountNonColorPixels(atlasBmp, Color.White) > 5000);
 
-        // 3. Click a visible top-row component tile ("Button") -> opens 280px Sidebar + PageView + Right TOC
-        var buttonTile = host.FindAll(e => e.Tag == "button" && e.TextContent == "Button").First();
-        host.Click(buttonTile);
+        // 3. Click the first top-row component pill ("Button") on the Atlas DrawingSurface -> opens 280px Sidebar + PageView + Right TOC
+        host.ClickAt(new Point(atlasRect.X + 36f, atlasRect.Y + 65f));
         Assert.Contains("On this page", host.Root.RootElement.TextContent, StringComparison.Ordinal);
         Assert.Contains("Implemented", host.Root.RootElement.TextContent, StringComparison.Ordinal);
         Assert.Contains("dotnet add package AwA.Arc", host.Root.RootElement.TextContent, StringComparison.Ordinal);

@@ -16,6 +16,11 @@ namespace AwA.Arc.Tests.Fidelity;
 [Collection("ArcTheme")]
 public sealed class FullScreenPanelFidelityTests
 {
+    static FullScreenPanelFidelityTests()
+    {
+        new AwA.Arc.Gallery.ArcGalleryApp().Initialize();
+    }
+
     [Fact]
     public void InlineAutoHeightPanel_DoesNotCollapseBodyContent()
     {

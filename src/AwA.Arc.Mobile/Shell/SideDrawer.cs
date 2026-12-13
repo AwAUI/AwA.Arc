@@ -19,11 +19,16 @@ public enum SideDrawerEdge
 public sealed partial class SideDrawer : Component
 {
     private readonly ControllableState<bool> _open = new();
-    private readonly State<double> _dragX = new(0);
+    private readonly Ref<Element> _panelRef = new();
+    private readonly Ref<Element> _scrimRef = new();
     private IDisposable? _backRegistration;
     private bool _wasOpen;
     private long? _pointerId;
     private double _startX;
+    private double _liveDragX;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }
@@ -46,6 +51,7 @@ public sealed partial class SideDrawer : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
         bool dismissible = DismissOnBackdrop;
         bool isRight = Edge == SideDrawerEdge.Right;
@@ -73,9 +79,10 @@ public sealed partial class SideDrawer : Component
                     return true;
                 });
             }
-            else if (_dragX.Peek() != 0)
+            else if (_liveDragX != 0)
             {
-                _dragX.Value = 0;
+                _liveDragX = 0;
+                ClearDragOverrides();
             }
 
             return () =>
@@ -133,17 +140,14 @@ public sealed partial class SideDrawer : Component
                 panelSections.Add(footerSlot);
             }
 
-            double dragOffset = _dragX.Value;
             string style = string.Concat(
                 "width: ",
                 width.ToString("0.##", CultureInfo.InvariantCulture),
-                "px; max-width: 85vw;",
-                dragOffset != 0
-                    ? " transform: translateX(" + dragOffset.ToString("0.##", CultureInfo.InvariantCulture) + "px);"
-                    : "");
+                "px; max-width: 85vw;");
 
             var panel = new Div
             {
+                Ref = _panelRef,
                 Class = MobileParts.Cn(
                     "arc-mobile-sheet relative z-10 flex h-full flex-col bg-surface-raised text-foreground shadow-floating touch-pan-y",
                     isRight ? "border-l border-border" : "border-r border-border"),
@@ -154,12 +158,19 @@ public sealed partial class SideDrawer : Component
                     if (!dismissible) return;
                     _pointerId = e.PointerId;
                     _startX = e.Position.X;
+                    _liveDragX = 0;
+                    _panelRef.Current?.SetStyleOverride("transition", "none");
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
                 },
                 OnPointerMove = e =>
                 {
                     if (_pointerId != e.PointerId || !dismissible) return;
                     double delta = e.Position.X - _startX;
-                    _dragX.Value = isRight ? Math.Max(0, delta) : Math.Min(0, delta);
+                    double offset = isRight ? Math.Max(0, delta) : Math.Min(0, delta);
+                    _liveDragX = offset;
+                    _panelRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translateX({offset:0.##}px)"));
+                    double alpha = Math.Clamp(1.0 - Math.Abs(offset) / Math.Max(120.0, width), 0.15, 1.0);
+                    _scrimRef.Current?.SetStyleOverride("opacity", alpha.ToString("0.###", CultureInfo.InvariantCulture));
                 },
                 OnPointerUp = e => FinishSwipe(e, isRight, width, cancelled: false),
                 OnPointerCancel = e => FinishSwipe(e, isRight, width, cancelled: true),
@@ -170,6 +181,7 @@ public sealed partial class SideDrawer : Component
 
             var scrim = new Div
             {
+                Ref = _scrimRef,
                 Class = "absolute inset-0 bg-scrim",
                 OnPointerDown = _ =>
                 {
@@ -212,12 +224,24 @@ public sealed partial class SideDrawer : Component
             Rest);
     }
 
+    private void ClearDragOverrides()
+    {
+        if (_panelRef.Current is { } p)
+        {
+            p.SetStyleOverride("transition", null);
+            p.SetStyleOverride("transform", null);
+        }
+        _scrimRef.Current?.SetStyleOverride("opacity", null);
+    }
+
     private void FinishSwipe(PointerEvent e, bool isRight, double width, bool cancelled)
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        double offset = _dragX.Peek();
-        _dragX.Value = 0;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        double offset = _liveDragX;
+        _liveDragX = 0;
+        ClearDragOverrides();
 
         if (cancelled || !DismissOnBackdrop) return;
         double closingDist = isRight ? offset : -offset;

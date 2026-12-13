@@ -169,8 +169,13 @@ public sealed partial class DataGrid : Component
     private static readonly SpringSpec SnappySpring = ArcMotionPresets.Snappy;
     private static readonly TimeSpan AnimFrameInterval = TimeSpan.FromMilliseconds(16);
 
+    private readonly Ref<Element> _viewportRef = new();
     private readonly Ref<Element> _bodyRef = new();
     private readonly RowFlipAnimator _flipAnimator = new();
+    private readonly List<Element> _resizingColElements = new();
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
     private SpringRect _selRect;
     private SpringRect _actRect;
     private SpringRect _fillRect;
@@ -198,8 +203,11 @@ public sealed partial class DataGrid : Component
     private bool _selectingRange;
     private bool _draggingFill;
     private string? _resizingColKey;
+    private Element? _resizingHandleEl;
     private double _resizeStartX;
     private float _resizeStartW;
+    private float _resizePendingW;
+    private bool _hasPendingResize;
     private long? _resizePointerId;
     private bool _initialized;
 
@@ -233,6 +241,7 @@ public sealed partial class DataGrid : Component
 
     protected override void OnUnmount()
     {
+        ClearResizeOverrides();
         _flashTimer?.Dispose();
         _flashTimer = null;
         _animTimer?.Dispose();
@@ -266,6 +275,7 @@ public sealed partial class DataGrid : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var allCols = Columns ?? Array.Empty<DataGridColumn>();
         var allRows = Rows ?? Array.Empty<DataGridRow>();
 
@@ -1027,6 +1037,7 @@ public sealed partial class DataGrid : Component
                     : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                 Children = hdrCellKids,
             };
+            hdrCell.Attributes["data-col-key"] = col.Key;
             if (colInRange) hdrCell.Attributes["data-in-range"] = "true";
             headerCells.Add(hdrCell);
         }
@@ -1361,6 +1372,7 @@ public sealed partial class DataGrid : Component
                         Children = [cellInner],
                     };
                     cellDiv.Attributes["data-slot"] = "arc-datagrid-cell";
+                    cellDiv.Attributes["data-col-key"] = col.Key;
                     rowCells.Add(cellDiv);
                 }
 
@@ -1521,7 +1533,7 @@ public sealed partial class DataGrid : Component
                 }
 
                 bool isStickyPin = stickyLefts[c] >= 0f;
-                totalCells.Add(new Div
+                var totCell = new Div
                 {
                     Key = "tot-" + col.Key,
                     Class = AdvChartParts.Cn(
@@ -1532,7 +1544,9 @@ public sealed partial class DataGrid : Component
                         ? FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px; left: {stickyLefts[c]:0.##}px;")
                         : FormattableString.Invariant($"flex: {colW:0} 0 {colW:0}px;"),
                     Children = [totNode],
-                });
+                };
+                totCell.Attributes["data-col-key"] = col.Key;
+                totalCells.Add(totCell);
             }
 
             var totRow = new Div
@@ -1548,6 +1562,7 @@ public sealed partial class DataGrid : Component
 
         var gridViewport = new Div
         {
+            Ref = _viewportRef,
             TabIndex = 0,
             Class = "relative w-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
             Style = FormattableString.Invariant($"max-height: {viewH:0}px;"),
@@ -2394,28 +2409,91 @@ public sealed partial class DataGrid : Component
         if (e.Button != PointerButtons.Left) return;
         e.StopPropagation();
         e.PreventDefault();
+        ClearResizeOverrides();
         _resizingColKey = colKey;
         _resizeStartX = e.Position.X;
         _resizeStartW = startW;
+        _resizePendingW = startW;
+        _hasPendingResize = false;
         _resizePointerId = e.PointerId;
-        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        CollectColumnElements(_viewportRef.Current, colKey, _resizingColElements);
+        if (e.CurrentTarget is { } handleEl)
+        {
+            handleEl.SetPointerCapture(e.PointerId);
+            _resizingHandleEl = handleEl;
+            handleEl.SetStyleOverride("background-color", "var(--arc-accent)");
+        }
     }
 
     private void MoveResize(PointerEvent e, DataGridColumn col)
     {
         if (_resizingColKey != col.Key || _resizePointerId != e.PointerId) return;
         float nextW = Math.Clamp(_resizeStartW + (float)(e.Position.X - _resizeStartX), col.MinWidth, 560f);
-        _snapNextOverlay = true; // Official motion spec: resizing a column snaps selection immediately
-        var next = new Dictionary<string, float>(_colWidths.Peek(), StringComparer.Ordinal) { [col.Key] = nextW };
-        _colWidths.Value = next;
+        if (MathF.Abs(nextW - _resizePendingW) < 0.5f) return;
+        _resizePendingW = nextW;
+        _hasPendingResize = true;
+        string flexVal = FormattableString.Invariant($"{nextW:0} 0 {nextW:0}px");
+        for (int i = 0; i < _resizingColElements.Count; i++)
+        {
+            var cell = _resizingColElements[i];
+            if (cell.IsAttached)
+            {
+                cell.SetStyleOverride("flex", flexVal);
+            }
+        }
     }
 
     private void EndResize(PointerEvent e)
     {
         if (_resizePointerId != e.PointerId) return;
+        string? colKey = _resizingColKey;
+        float pendingW = _resizePendingW;
+        bool commit = _hasPendingResize;
         _resizingColKey = null;
         _resizePointerId = null;
+        _hasPendingResize = false;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        ClearResizeOverrides();
+        if (commit && colKey is not null)
+        {
+            _snapNextOverlay = true; // Official motion spec: resizing a column snaps selection immediately
+            var next = new Dictionary<string, float>(_colWidths.Peek(), StringComparer.Ordinal) { [colKey] = pendingW };
+            _colWidths.Value = next;
+        }
+    }
+
+    private void ClearResizeOverrides()
+    {
+        if (_resizingHandleEl is { } h)
+        {
+            h.SetStyleOverride("background-color", null);
+            _resizingHandleEl = null;
+        }
+        for (int i = 0; i < _resizingColElements.Count; i++)
+        {
+            _resizingColElements[i].SetStyleOverride("flex", null);
+        }
+        _resizingColElements.Clear();
+    }
+
+    private static void CollectColumnElements(Element? root, string colKey, List<Element> results)
+    {
+        results.Clear();
+        if (root is null) return;
+        var stack = new Stack<Element>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (string.Equals(cur.GetAttribute("data-col-key"), colKey, StringComparison.Ordinal))
+            {
+                results.Add(cur);
+            }
+            for (int i = cur.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(cur.Children[i]);
+            }
+        }
     }
 
     private void CycleSort(string key, bool multi)
