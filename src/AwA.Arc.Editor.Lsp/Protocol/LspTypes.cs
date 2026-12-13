@@ -209,6 +209,13 @@ internal sealed class DidCloseTextDocumentParams(TextDocumentIdentifier textDocu
     public TextDocumentIdentifier TextDocument { get; } = textDocument;
 }
 
+internal sealed class DidSaveTextDocumentParams(TextDocumentIdentifier textDocument)
+{
+    public TextDocumentIdentifier TextDocument { get; } = textDocument;
+
+    public string? Text { get; init; }
+}
+
 // ---- diagnostics ----
 
 internal sealed class LspCodeDescription(string href)

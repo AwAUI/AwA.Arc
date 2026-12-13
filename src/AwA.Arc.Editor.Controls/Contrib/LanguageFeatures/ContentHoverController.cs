@@ -179,13 +179,15 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             children.Add(ArcMarkdownRenderer.Render(_markdownContent, "text-xs"));
         }
 
-        return new Div
+        var overlay = new Div
         {
             Style = $"position:absolute;left:{x:F0}px;top:{y:F0}px;z-index:48;",
             Class = "max-w-[420px] max-h-[260px] overflow-y-auto rounded-panel border border-border bg-surface-raised p-2.5 shadow-floating",
             OnPointerDown = e => e.StopPropagation(),
             Children = children,
         };
+        overlay.Attributes["data-slot"] = "code-editor-hover";
+        return overlay;
     }
 
     private void RunOnUi(Action action)

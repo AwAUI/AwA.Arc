@@ -44,6 +44,10 @@ internal sealed partial class LspProviders
         return (document, connection);
     }
 
+    private bool IsStillValid(LspDocument document, int? expectedVersion = null) =>
+        _client.IsRunning && document.IsOpen && !document.Model.IsDisposed()
+        && (expectedVersion is null || document.Model.GetVersionId() == expectedVersion.Value);
+
     /// <summary>
     /// Sends a request and gives its result; null when the result is null, the server gave up on it (cancelled, content
     /// modified) or failed (logged). A cancelled <paramref name="token"/> cancels the request and throws, as providers do.

@@ -23,11 +23,13 @@ internal sealed partial class LspProviders : ICompletionItemProvider, IHoverProv
         {
             return null;
         }
+        var requestVersion = model.GetVersionId();
         var parameters = new CompletionParams(document.Identifier, LspConvert.FromPosition(position))
         {
             Context = new LspCompletionContext(LspConvert.FromCompletionTriggerKind(context.TriggerKind)) { TriggerCharacter = context.TriggerCharacter },
         };
-        if (await Request(connection, "textDocument/completion", parameters, s_json.CompletionParams, token) is not { } result)
+        if (await Request(connection, "textDocument/completion", parameters, s_json.CompletionParams, token) is not { } result
+            || !IsStillValid(document, requestVersion))
         {
             return null;
         }
@@ -146,7 +148,12 @@ internal sealed partial class LspProviders : ICompletionItemProvider, IHoverProv
         {
             return null;
         }
+        var requestVersion = model.GetVersionId();
         var result = await Request(connection, "textDocument/hover", PositionParams(document, position), s_json.TextDocumentPositionParams, token);
+        if (!IsStillValid(document, requestVersion))
+        {
+            return null;
+        }
         return LspConvert.ToHover(Read(result, s_json.LspHover));
     }
 
@@ -162,6 +169,7 @@ internal sealed partial class LspProviders : ICompletionItemProvider, IHoverProv
         {
             return null;
         }
+        var requestVersion = model.GetVersionId();
         var parameters = new SignatureHelpParams(document.Identifier, LspConvert.FromPosition(position))
         {
             Context = new LspSignatureHelpContext((int)context.TriggerKind, context.IsRetrigger)
@@ -171,7 +179,7 @@ internal sealed partial class LspProviders : ICompletionItemProvider, IHoverProv
             },
         };
         var result = Read(await Request(connection, "textDocument/signatureHelp", parameters, s_json.SignatureHelpParams, token), s_json.LspSignatureHelp);
-        if (result is null || result.Signatures.Length == 0)
+        if (!IsStillValid(document, requestVersion) || result is null || result.Signatures.Length == 0)
         {
             return null;
         }

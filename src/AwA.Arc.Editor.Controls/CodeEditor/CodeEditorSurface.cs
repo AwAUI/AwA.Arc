@@ -495,6 +495,8 @@ internal sealed class CodeEditorSurface : IDisposable
         _viewLineCache.Clear();
     }
 
+    internal Color ResolveTokenColor(int colorId) => _textCache.ResolveColor(colorId, _palette.Foreground);
+
     public void InvalidateKeybindings() => _keybindingResolver = null;
 
     public void InvalidateLayers(CodeEditorLayers layers)

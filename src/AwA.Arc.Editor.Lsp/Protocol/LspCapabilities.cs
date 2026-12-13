@@ -56,7 +56,7 @@ internal static class LspClientCapabilities
             w.WriteBoolean("dynamicRegistration", false);
             w.WriteBoolean("willSave", false);
             w.WriteBoolean("willSaveWaitUntil", false);
-            w.WriteBoolean("didSave", false);
+            w.WriteBoolean("didSave", true);
             w.WriteEndObject();
 
             w.WriteStartObject("publishDiagnostics");
@@ -268,7 +268,25 @@ internal sealed class LspServerCapabilities
                 SyncKind = TryGet(sync, "change", out var change) && change.TryGetInt32(out var changeKind)
                     ? (LspTextDocumentSyncKind)changeKind
                     : LspTextDocumentSyncKind.None;
+                if (TryGet(sync, "save", out var save))
+                {
+                    if (save.ValueKind == JsonValueKind.True)
+                    {
+                        Save = true;
+                    }
+                    else if (save.ValueKind == JsonValueKind.Object)
+                    {
+                        Save = true;
+                        SaveIncludeText = Bool(save, "includeText");
+                    }
+                }
             }
+        }
+
+        if (TryGet(raw, "workspace", out var workspace) && workspace.ValueKind == JsonValueKind.Object
+            && TryGet(workspace, "workspaceFolders", out var wsFolders) && wsFolders.ValueKind == JsonValueKind.Object)
+        {
+            WorkspaceFoldersSupported = Bool(wsFolders, "supported");
         }
 
         if (Provider(raw, "completionProvider", out var completion))
@@ -357,6 +375,12 @@ internal sealed class LspServerCapabilities
     public bool OpenClose { get; }
 
     public LspTextDocumentSyncKind SyncKind { get; }
+
+    public bool Save { get; }
+
+    public bool SaveIncludeText { get; }
+
+    public bool WorkspaceFoldersSupported { get; }
 
     public bool Completion { get; }
 

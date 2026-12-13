@@ -10,7 +10,7 @@ using AwA.Arc.Editor.Platform.Markers;
 namespace AwA.Arc.Editor.Lsp;
 
 /// <summary>A text model attached to a <see cref="LanguageClient"/>; disposing it closes the document on the server.</summary>
-internal sealed class LspDocument : IDisposable
+internal sealed class LspDocument : ILspDocumentBinding
 {
     private static readonly LspJsonContext s_json = LspJsonContext.Default;
 
@@ -27,6 +27,7 @@ internal sealed class LspDocument : IDisposable
         Model = model;
         Features = features;
         Markers = markers;
+        DocumentUri = uri;
         Uri = LspConvert.FromUri(uri);
         UriKey = LspConvert.UriKey(Uri);
         _languageIdOverride = languageId;
@@ -38,6 +39,8 @@ internal sealed class LspDocument : IDisposable
     public LanguageFeatures Features { get; }
 
     public MarkerService Markers { get; }
+
+    public Uri DocumentUri { get; }
 
     /// <summary>The URI the server knows the document by.</summary>
     public string Uri { get; }
@@ -111,15 +114,36 @@ internal sealed class LspDocument : IDisposable
         IsOpen = false;
     }
 
-    /// <summary>Shows the published diagnostics as markers on the model.</summary>
-    public void ApplyDiagnostics(LspPublishedDiagnostics diagnostics)
+    /// <summary>Sends <c>textDocument/didSave</c> when negotiated by the server.</summary>
+    public void NotifyDidSave(string? savedText = null)
     {
-        if (_detached)
+        if (_detached || !IsOpen || !_client.IsRunning || _client.Connection is not { IsClosed: false } connection
+            || _client.Capabilities is not { Save: true } capabilities)
         {
             return;
         }
+        var parameters = new DidSaveTextDocumentParams(Identifier)
+        {
+            Text = capabilities.SaveIncludeText ? (savedText ?? (Model.IsDisposed() ? null : Model.GetValue())) : null,
+        };
+        connection.SendNotification("textDocument/didSave", parameters, s_json.DidSaveTextDocumentParams);
+        _client.NotifyProtocolEvent(LanguageClientProtocolEventKind.DidSave, DocumentUri, Version);
+    }
+
+    /// <summary>Shows the published diagnostics as markers on the model; returns false if detached or stale.</summary>
+    public bool ApplyDiagnostics(LspPublishedDiagnostics diagnostics)
+    {
+        if (_detached || Model.IsDisposed())
+        {
+            return false;
+        }
+        if (diagnostics.Version is { } publishedVersion && publishedVersion < Model.GetVersionId())
+        {
+            return false;
+        }
         _diagnostics = diagnostics.Items.Count == 0 ? null : diagnostics;
         Markers.ChangeOne(_client.MarkerOwner, Model.Uri, diagnostics.Items.Select(static item => item.Marker).ToList());
+        return true;
     }
 
     /// <summary>The protocol values of the published diagnostics that touch a range (a code action's context).</summary>
@@ -154,6 +178,7 @@ internal sealed class LspDocument : IDisposable
         }
         var item = new TextDocumentItem(Uri, LanguageId, Version, Model.GetValue());
         connection.SendNotification("textDocument/didOpen", new DidOpenTextDocumentParams(item), s_json.DidOpenTextDocumentParams);
+        _client.NotifyProtocolEvent(LanguageClientProtocolEventKind.DidOpen, DocumentUri, Version);
     }
 
     private void SendClose()
@@ -163,6 +188,7 @@ internal sealed class LspDocument : IDisposable
             return;
         }
         connection.SendNotification("textDocument/didClose", new DidCloseTextDocumentParams(Identifier), s_json.DidCloseTextDocumentParams);
+        _client.NotifyProtocolEvent(LanguageClientProtocolEventKind.DidClose, DocumentUri, Version);
     }
 
     private void OnDidChangeContent(ModelContentChangedEvent e)
@@ -198,6 +224,7 @@ internal sealed class LspDocument : IDisposable
         }
         var parameters = new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(Uri, e.VersionId), changes);
         connection.SendNotification("textDocument/didChange", parameters, s_json.DidChangeTextDocumentParams);
+        _client.NotifyProtocolEvent(LanguageClientProtocolEventKind.DidChange, DocumentUri, e.VersionId);
     }
 
     private void OnDidChangeLanguage(ModelLanguageChangedEvent e)

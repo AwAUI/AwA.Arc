@@ -451,7 +451,10 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         var vm = ViewModel;
         switch (handlerId)
         {
-            case EditorHandler.CompositionStart: vm?.StartComposition(); return;
+            case EditorHandler.CompositionStart:
+                GetContribution<SuggestController>(SuggestController.Id)?.Hide();
+                vm?.StartComposition();
+                return;
             case EditorHandler.CompositionEnd: vm?.EndComposition(source); return;
             case EditorHandler.Type:
                 if (vm is not null && payload is TypePayload { Text.Length: > 0 } t) TypeText(source, t.Text);
@@ -918,6 +921,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         OnCursorPositionChanged = o.OnCursorPositionChanged;
         OnCursorSelectionChanged = o.OnCursorSelectionChanged;
         OnUndoRedoStateChanged = o.OnUndoRedoStateChanged;
+        SuppressSuggestPredicate = o.SuppressSuggestPredicate;
         SyncProps(initial: false);
     }
 

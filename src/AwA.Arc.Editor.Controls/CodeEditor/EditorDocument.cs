@@ -157,6 +157,7 @@ public sealed partial class EditorDocument : IDisposable
         Model.DidChangeContent -= Notify;
         Changed = null;
         ContentChanged = null;
+        LanguageChanged = null;
         markers.Dispose();
         Decorations.Dispose();
         Model.Dispose();

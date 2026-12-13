@@ -18,6 +18,24 @@ public sealed class LanguageClientOptions
     /// <summary>The workspace root (a folder URI, usually <c>file:///...</c>); null when the documents have no workspace.</summary>
     public Uri? RootUri { get; init; }
 
+    /// <summary>
+    /// Optional explicit workspace folder URIs for multi-root workspaces. When null or empty, falls back to
+    /// <see cref="RootUri"/> if set.
+    /// </summary>
+    public IReadOnlyList<Uri>? WorkspaceFolders { get; init; }
+
+    /// <summary>
+    /// Optional synchronization context used to dispatch incoming notifications, requests, and disconnect events.
+    /// When null, <see cref="SynchronizationContext.Current"/> captured at <see cref="LanguageClient.StartAsync"/> is used.
+    /// </summary>
+    public SynchronizationContext? SynchronizationContext { get; init; }
+
+    /// <summary>
+    /// Optional handler for server <c>workspace/configuration</c> requests. Given an optional section name and scope URI,
+    /// returns the configuration JSON element (or null for server defaults).
+    /// </summary>
+    public Func<string?, Uri?, System.Text.Json.JsonElement?>? ConfigurationProvider { get; init; }
+
     /// <summary>The server's initialization options as JSON text (sent as <c>initializationOptions</c>); null for none.</summary>
     public string? InitializationOptions { get; init; }
 
@@ -68,4 +86,106 @@ public sealed class LanguageClientMessageEventArgs : EventArgs
 
     /// <summary>The text of the message.</summary>
     public string Message { get; }
+}
+
+/// <summary>Severity of a published LSP diagnostic.</summary>
+public enum LanguageClientDiagnosticSeverity
+{
+    Error = 1,
+    Warning = 2,
+    Information = 3,
+    Hint = 4,
+}
+
+/// <summary>A single 1-based editor diagnostic published by a <see cref="LanguageClient"/>.</summary>
+public sealed record LanguageClientDiagnostic(
+    int StartLineNumber,
+    int StartColumn,
+    int EndLineNumber,
+    int EndColumn,
+    LanguageClientDiagnosticSeverity Severity,
+    string Message,
+    string? Source = null,
+    string? Code = null);
+
+/// <summary>Arguments raised when a language server publishes diagnostics for a document URI.</summary>
+public sealed class LanguageClientDiagnosticsEventArgs : EventArgs
+{
+    public LanguageClientDiagnosticsEventArgs(
+        Uri documentUri,
+        int? version,
+        IReadOnlyList<LanguageClientDiagnostic> diagnostics,
+        bool appliedToDocument)
+    {
+        DocumentUri = documentUri;
+        Version = version;
+        Diagnostics = diagnostics;
+        AppliedToDocument = appliedToDocument;
+    }
+
+    public Uri DocumentUri { get; }
+    public int? Version { get; }
+    public IReadOnlyList<LanguageClientDiagnostic> Diagnostics { get; }
+    public bool AppliedToDocument { get; }
+}
+
+/// <summary>A 1-based navigation target returned by a <see cref="LanguageClient"/>.</summary>
+public sealed record LanguageClientLocation(
+    Uri TargetUri,
+    int StartLineNumber,
+    int StartColumn,
+    int EndLineNumber,
+    int EndColumn);
+
+/// <summary>A completion item returned by a <see cref="LanguageClient"/> query.</summary>
+public sealed record LanguageClientCompletionItem(
+    string Label,
+    string? InsertText = null,
+    string? Detail = null,
+    string? Documentation = null,
+    int Kind = 0);
+
+/// <summary>A hover result returned by a <see cref="LanguageClient"/> query.</summary>
+public sealed record LanguageClientHover(
+    IReadOnlyList<string> Contents,
+    int? StartLineNumber = null,
+    int? StartColumn = null,
+    int? EndLineNumber = null,
+    int? EndColumn = null);
+
+/// <summary>A single signature item returned by <c>textDocument/signatureHelp</c>.</summary>
+public sealed record LanguageClientSignatureInformation(
+    string Label,
+    string? Documentation,
+    IReadOnlyList<string> Parameters);
+
+/// <summary>A signature help result returned by a <see cref="LanguageClient"/> query.</summary>
+public sealed record LanguageClientSignatureHelp(
+    IReadOnlyList<LanguageClientSignatureInformation> Signatures,
+    int ActiveSignature,
+    int ActiveParameter);
+
+/// <summary>Kind of document-sync protocol message exchanged by <see cref="LanguageClient"/>.</summary>
+public enum LanguageClientProtocolEventKind
+{
+    DidOpen = 0,
+    DidChange = 1,
+    DidSave = 2,
+    DidClose = 3,
+    PublishDiagnostics = 4,
+}
+
+/// <summary>Protocol notification trace event emitted when a document sync or diagnostics notification is processed.</summary>
+public sealed record LanguageClientProtocolEvent(
+    LanguageClientProtocolEventKind Kind,
+    Uri DocumentUri,
+    int? Version);
+
+/// <summary>A document-level LSP binding that survives view splits and view unmounts until disposed.</summary>
+public interface ILspDocumentBinding : IDisposable
+{
+    Uri DocumentUri { get; }
+    string LanguageId { get; }
+    bool IsOpen { get; }
+    void NotifyDidSave(string? savedText = null);
 }

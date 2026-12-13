@@ -51,8 +51,38 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
     /// <summary>Raised when the connection ends without <see cref="StopAsync"/> (the server exited or a stream failed).</summary>
     public event EventHandler? Disconnected;
 
+    /// <summary>Raised when the server publishes diagnostics for a document URI.</summary>
+    public event EventHandler<LanguageClientDiagnosticsEventArgs>? DiagnosticsPublished;
+
+    /// <summary>Raised when this client sends or receives a document-sync/diagnostics notification.</summary>
+    public event Action<LanguageClientProtocolEvent>? ProtocolEvent;
+
     /// <summary>Whether the session is initialized and the connection open.</summary>
     public bool IsRunning => _state == State.Running;
+
+    /// <summary>Whether the server negotiated completion support.</summary>
+    public bool SupportsCompletion => _capabilities is { Completion: true };
+
+    /// <summary>Whether the server negotiated hover support.</summary>
+    public bool SupportsHover => _capabilities is { Hover: true };
+
+    /// <summary>Whether the server negotiated signature help support.</summary>
+    public bool SupportsSignatureHelp => _capabilities is { SignatureHelp: true };
+
+    /// <summary>Whether the server negotiated go-to-definition support.</summary>
+    public bool SupportsDefinition => _capabilities is { Definition: true };
+
+    /// <summary>Whether the server negotiated <c>textDocument/didSave</c> notifications.</summary>
+    public bool SupportsDidSave => _capabilities is { Save: true };
+
+    /// <summary>Whether the server requested full text in <c>textDocument/didSave</c> notifications.</summary>
+    public bool SupportsDidSaveIncludeText => _capabilities is { SaveIncludeText: true };
+
+    /// <summary>Whether the server declared workspace folders support.</summary>
+    public bool SupportsWorkspaceFolders => _capabilities is { WorkspaceFoldersSupported: true };
+
+    /// <summary>The negotiated position encoding (defaults to <c>utf-16</c>).</summary>
+    public string NegotiatedPositionEncoding => _capabilities?.PositionEncoding ?? "utf-16";
 
     /// <summary>The name the server gave in its <c>initialize</c> answer, if any.</summary>
     public string? ServerName { get; private set; }
@@ -94,7 +124,7 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         }
 
         _state = State.Starting;
-        _context = SynchronizationContext.Current;
+        _context = _options.SynchronizationContext ?? SynchronizationContext.Current;
         var connection = new JsonRpcConnection(input, output, _context);
         _connection = connection;
         RegisterHandlers(connection);
@@ -103,6 +133,7 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         connection.Start();
 
         var root = _options.RootUri;
+        var workspaceFolders = BuildWorkspaceFolders();
         var parameters = new InitializeParams
         {
             ProcessId = Environment.ProcessId,
@@ -113,7 +144,7 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
             Capabilities = LspClientCapabilities.Value,
             InitializationOptions = initializationOptions,
             Trace = "off",
-            WorkspaceFolders = root is null ? null : [new WorkspaceFolder(LspConvert.FromUri(root), WorkspaceName(root))],
+            WorkspaceFolders = workspaceFolders,
         };
         JsonElement result;
         try
@@ -162,6 +193,7 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
             document.Detach(sendClose: false);
         }
         _documents.Clear();
+        _diagnostics.Clear();
         if (wasRunning && !connection.IsClosed)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -220,7 +252,10 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
     /// <param name="markers">Where diagnostics go (an editor's <c>MarkerService</c>); they are set on the model's URI.</param>
     /// <param name="documentUri">The URI the server knows the document by; null uses the model's URI.</param>
     /// <param name="languageId">The server's language id; null uses the model's language (and follows its changes).</param>
-    internal IDisposable Attach(TextModel model, LanguageFeatures features, MarkerService markers, Uri? documentUri = null, string? languageId = null)
+    internal IDisposable Attach(TextModel model, LanguageFeatures features, MarkerService markers, Uri? documentUri = null, string? languageId = null) =>
+        AttachBinding(model, features, markers, documentUri, languageId);
+
+    internal ILspDocumentBinding AttachBinding(TextModel model, LanguageFeatures features, MarkerService markers, Uri? documentUri = null, string? languageId = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(features);
@@ -229,11 +264,13 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         {
             throw new InvalidOperationException("The language client has been stopped.");
         }
-        if (_documents.Any(document => document.Model == model))
+        var targetUri = documentUri ?? model.Uri;
+        var targetKey = LspConvert.UriKey(targetUri);
+        if (_documents.Any(document => document.Model == model || document.UriKey == targetKey))
         {
-            throw new InvalidOperationException("The model is already attached to this client.");
+            throw new InvalidOperationException("The model or document URI is already attached to this client.");
         }
-        var lspDocument = new LspDocument(this, model, features, markers, documentUri ?? model.Uri, languageId);
+        var lspDocument = new LspDocument(this, model, features, markers, targetUri, languageId);
         _documents.Add(lspDocument);
         if (_state == State.Running)
         {
@@ -241,6 +278,234 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         }
         return lspDocument;
     }
+
+    internal async Task<IReadOnlyList<LanguageClientLocation>> RequestDefinitionAsync(
+        TextModel model,
+        TextPosition position,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetDocument(model) is not { } document || _connection is not { IsClosed: false } connection
+            || _capabilities is not { Definition: true })
+        {
+            return [];
+        }
+        var requestVersion = model.GetVersionId();
+        var parameters = new TextDocumentPositionParams(document.Identifier, LspConvert.FromPosition(position));
+        try
+        {
+            var raw = await connection.SendRequest("textDocument/definition", parameters, s_json.TextDocumentPositionParams, cancellationToken).ConfigureAwait(false);
+            if (!IsRunning || !document.IsOpen || model.IsDisposed() || model.GetVersionId() != requestVersion || LspConvert.IsNull(raw))
+            {
+                return [];
+            }
+            var parsed = raw.Deserialize(s_json.LspLocationResult);
+            var links = LspConvert.ToLocationLinks(parsed);
+            if (links is null || links.Count == 0)
+            {
+                return [];
+            }
+            var result = new List<LanguageClientLocation>(links.Count);
+            foreach (var link in links)
+            {
+                var range = link.TargetSelectionRange ?? link.Range;
+                result.Add(new LanguageClientLocation(link.Uri, range.StartLineNumber, range.StartColumn, range.EndLineNumber, range.EndColumn));
+            }
+            return result;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/definition failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    internal async Task<IReadOnlyList<LanguageClientCompletionItem>> RequestCompletionsAsync(
+        TextModel model,
+        TextPosition position,
+        string? triggerCharacter = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetDocument(model) is not { } document || _connection is not { IsClosed: false } connection
+            || _capabilities is not { Completion: true })
+        {
+            return [];
+        }
+        var requestVersion = model.GetVersionId();
+        var triggerKind = string.IsNullOrEmpty(triggerCharacter) ? 1 : 2;
+        var parameters = new CompletionParams(document.Identifier, LspConvert.FromPosition(position))
+        {
+            Context = new LspCompletionContext(triggerKind) { TriggerCharacter = triggerCharacter },
+        };
+        try
+        {
+            var raw = await connection.SendRequest("textDocument/completion", parameters, s_json.CompletionParams, cancellationToken).ConfigureAwait(false);
+            if (!IsRunning || !document.IsOpen || model.IsDisposed() || model.GetVersionId() != requestVersion || LspConvert.IsNull(raw))
+            {
+                return [];
+            }
+            var parsed = raw.Deserialize(s_json.LspCompletionResult);
+            var lspItems = parsed switch
+            {
+                LspCompletionItem[] array => array,
+                LspCompletionList list => list.Items,
+                _ => [],
+            };
+            if (lspItems.Length == 0)
+            {
+                return [];
+            }
+            var result = new List<LanguageClientCompletionItem>(lspItems.Length);
+            foreach (var item in lspItems)
+            {
+                string? doc = item.Documentation switch
+                {
+                    string text => text,
+                    LspMarkupContent markup => markup.Value,
+                    _ => null,
+                };
+                string? editNewText = item.TextEdit switch
+                {
+                    LspTextEdit edit => edit.NewText,
+                    LspInsertReplaceEdit insertReplace => insertReplace.NewText,
+                    _ => null,
+                };
+                result.Add(new LanguageClientCompletionItem(
+                    item.Label,
+                    item.InsertText ?? editNewText,
+                    item.Detail,
+                    doc,
+                    item.Kind ?? 0));
+            }
+            return result;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/completion failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    internal async Task<LanguageClientHover?> RequestHoverAsync(
+        TextModel model,
+        TextPosition position,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetDocument(model) is not { } document || _connection is not { IsClosed: false } connection
+            || _capabilities is not { Hover: true })
+        {
+            return null;
+        }
+        var requestVersion = model.GetVersionId();
+        var parameters = new TextDocumentPositionParams(document.Identifier, LspConvert.FromPosition(position));
+        try
+        {
+            var raw = await connection.SendRequest("textDocument/hover", parameters, s_json.TextDocumentPositionParams, cancellationToken).ConfigureAwait(false);
+            if (!IsRunning || !document.IsOpen || model.IsDisposed() || model.GetVersionId() != requestVersion || LspConvert.IsNull(raw))
+            {
+                return null;
+            }
+            var hover = LspConvert.ToHover(raw.Deserialize(s_json.LspHover));
+            if (hover is null || hover.Contents.Count == 0)
+            {
+                return null;
+            }
+            var texts = hover.Contents.Select(static c => c.Value).Where(static v => !string.IsNullOrEmpty(v)).ToArray();
+            if (texts.Length == 0)
+            {
+                return null;
+            }
+            return new LanguageClientHover(
+                texts,
+                hover.Range?.StartLineNumber,
+                hover.Range?.StartColumn,
+                hover.Range?.EndLineNumber,
+                hover.Range?.EndColumn);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/hover failed: {rpc.Message}");
+            }
+            return null;
+        }
+    }
+
+    internal async Task<LanguageClientSignatureHelp?> RequestSignatureHelpAsync(
+        TextModel model,
+        TextPosition position,
+        string? triggerCharacter = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetDocument(model) is not { } document || _connection is not { IsClosed: false } connection
+            || _capabilities is not { SignatureHelp: true })
+        {
+            return null;
+        }
+        var requestVersion = model.GetVersionId();
+        var triggerKind = string.IsNullOrEmpty(triggerCharacter) ? 1 : 2;
+        var parameters = new SignatureHelpParams(document.Identifier, LspConvert.FromPosition(position))
+        {
+            Context = new LspSignatureHelpContext(triggerKind, false) { TriggerCharacter = triggerCharacter },
+        };
+        try
+        {
+            var raw = await connection.SendRequest("textDocument/signatureHelp", parameters, s_json.SignatureHelpParams, cancellationToken).ConfigureAwait(false);
+            if (!IsRunning || !document.IsOpen || model.IsDisposed() || model.GetVersionId() != requestVersion || LspConvert.IsNull(raw))
+            {
+                return null;
+            }
+            var lspSig = raw.Deserialize(s_json.LspSignatureHelp);
+            if (lspSig is null || lspSig.Signatures.Length == 0)
+            {
+                return null;
+            }
+            var converted = LspConvert.ToSignatureHelp(lspSig);
+            var sigs = converted.Signatures.Select(static s => new LanguageClientSignatureInformation(
+                s.Label,
+                s.Documentation switch
+                {
+                    { } doc => doc switch
+                    {
+                        string plain => plain,
+                        MarkdownString markdown => markdown.Value,
+                        _ => null,
+                    },
+                    null => null,
+                },
+                s.Parameters.Select(p =>
+                {
+                    if (!string.IsNullOrEmpty(p.Label))
+                    {
+                        return p.Label;
+                    }
+                    if (p.LabelOffsets is var (start, end)
+                        && start >= 0 && end >= start && end <= s.Label.Length)
+                    {
+                        return s.Label[start..end];
+                    }
+                    return string.Empty;
+                }).ToArray())).ToArray();
+            return new LanguageClientSignatureHelp(sigs, converted.ActiveSignature, converted.ActiveParameter);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/signatureHelp failed: {rpc.Message}");
+            }
+            return null;
+        }
+    }
+
+    internal void NotifyProtocolEvent(LanguageClientProtocolEventKind kind, Uri documentUri, int? version) =>
+        ProtocolEvent?.Invoke(new LanguageClientProtocolEvent(kind, documentUri, version));
 
     /// <summary>The attached document of a model; null when the model is not attached (or the session is not running).</summary>
     internal LspDocument? GetDocument(TextModel model)
@@ -363,11 +628,26 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
             document.Detach(sendClose: false);
         }
         _documents.Clear();
+        _diagnostics.Clear();
         if (error is not null)
         {
             Log(LanguageClientMessageType.Error, "The connection to the language server failed: " + error.Message);
         }
         Disconnected?.Invoke(this, EventArgs.Empty);
+    }
+
+    private WorkspaceFolder[]? BuildWorkspaceFolders()
+    {
+        if (_options.WorkspaceFolders is { Count: > 0 } folders)
+        {
+            var result = new WorkspaceFolder[folders.Count];
+            for (var i = 0; i < folders.Count; i++)
+            {
+                result[i] = new WorkspaceFolder(LspConvert.FromUri(folders[i]), WorkspaceName(folders[i]));
+            }
+            return result;
+        }
+        return _options.RootUri is { } root ? [new WorkspaceFolder(LspConvert.FromUri(root), WorkspaceName(root))] : null;
     }
 
     private static string WorkspaceName(Uri root)

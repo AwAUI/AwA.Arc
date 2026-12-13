@@ -31,7 +31,12 @@ internal sealed partial class LspProviders :
         {
             return null;
         }
+        var requestVersion = model.GetVersionId();
         var result = await Request(connection, method, PositionParams(document, position), s_json.TextDocumentPositionParams, token);
+        if (!IsStillValid(document, requestVersion))
+        {
+            return null;
+        }
         return LspConvert.ToLocationLinks(ReadStruct(result, s_json.LspLocationResult));
     }
 

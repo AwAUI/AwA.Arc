@@ -58,17 +58,48 @@ public sealed partial class LanguageClient
         }
         var diagnostics = new LspPublishedDiagnostics(published.Uri, published.Version, items);
         var key = LspConvert.UriKey(published.Uri);
-        if (items.Count == 0)
-        {
-            _diagnostics.Remove(key);
-        }
-        else
-        {
-            _diagnostics[key] = diagnostics;
-        }
+        var applied = true;
         if (FindDocument(published.Uri) is { IsOpen: true } document)
         {
-            document.ApplyDiagnostics(diagnostics);
+            applied = document.ApplyDiagnostics(diagnostics);
+        }
+        if (applied)
+        {
+            if (items.Count == 0)
+            {
+                _diagnostics.Remove(key);
+            }
+            else
+            {
+                _diagnostics[key] = diagnostics;
+            }
+        }
+        var publishedUri = LspConvert.ToUri(published.Uri);
+        NotifyProtocolEvent(LanguageClientProtocolEventKind.PublishDiagnostics, publishedUri, published.Version);
+        if (DiagnosticsPublished is { } handler)
+        {
+            var publicItems = new List<LanguageClientDiagnostic>(items.Count);
+            foreach (var item in items)
+            {
+                var m = item.Marker;
+                var severity = m.Severity switch
+                {
+                    MarkerSeverity.Error => LanguageClientDiagnosticSeverity.Error,
+                    MarkerSeverity.Warning => LanguageClientDiagnosticSeverity.Warning,
+                    MarkerSeverity.Info => LanguageClientDiagnosticSeverity.Information,
+                    _ => LanguageClientDiagnosticSeverity.Hint,
+                };
+                publicItems.Add(new LanguageClientDiagnostic(
+                    m.StartLineNumber,
+                    m.StartColumn,
+                    m.EndLineNumber,
+                    m.EndColumn,
+                    severity,
+                    m.Message ?? string.Empty,
+                    m.Source,
+                    m.Code));
+            }
+            handler(this, new LanguageClientDiagnosticsEventArgs(publishedUri, published.Version, publicItems, applied));
         }
     }
 
@@ -154,18 +185,46 @@ public sealed partial class LanguageClient
         return new ApplyWorkspaceEditResult(true);
     }
 
-    private static Task<JsonValueWriter?> OnConfiguration(JsonElement parameters, CancellationToken cancellationToken)
+    private Task<JsonValueWriter?> OnConfiguration(JsonElement parameters, CancellationToken cancellationToken)
     {
-        // No settings: one null per item, which servers read as "use your defaults".
-        var count = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
-            ? items.GetArrayLength()
-            : 0;
+        var values = new List<JsonElement?>();
+        if (parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            var provider = _options.ConfigurationProvider;
+            foreach (var item in items.EnumerateArray())
+            {
+                if (provider is null || item.ValueKind != JsonValueKind.Object)
+                {
+                    values.Add(null);
+                    continue;
+                }
+                var section = item.TryGetProperty("section", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+                Uri? scopeUri = item.TryGetProperty("scopeUri", out var u) && u.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(u.GetString())
+                    ? LspConvert.ToUri(u.GetString()!)
+                    : null;
+                try
+                {
+                    values.Add(provider(section, scopeUri));
+                }
+                catch
+                {
+                    values.Add(null);
+                }
+            }
+        }
         return Task.FromResult<JsonValueWriter?>(writer =>
         {
             writer.WriteStartArray();
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < values.Count; i++)
             {
-                writer.WriteNullValue();
+                if (values[i] is { ValueKind: not JsonValueKind.Undefined } element)
+                {
+                    element.WriteTo(writer);
+                }
+                else
+                {
+                    writer.WriteNullValue();
+                }
             }
             writer.WriteEndArray();
         });
@@ -173,18 +232,21 @@ public sealed partial class LanguageClient
 
     private Task<JsonValueWriter?> OnWorkspaceFolders(JsonElement parameters, CancellationToken cancellationToken)
     {
-        if (_options.RootUri is not { } root)
+        var folders = BuildWorkspaceFolders();
+        if (folders is null || folders.Length == 0)
         {
             return Task.FromResult<JsonValueWriter?>(null);
         }
-        var folder = new WorkspaceFolder(LspConvert.FromUri(root), WorkspaceName(root));
         return Task.FromResult<JsonValueWriter?>(writer =>
         {
             writer.WriteStartArray();
-            writer.WriteStartObject();
-            writer.WriteString("uri", folder.Uri);
-            writer.WriteString("name", folder.Name);
-            writer.WriteEndObject();
+            foreach (var folder in folders)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("uri", folder.Uri);
+                writer.WriteString("name", folder.Name);
+                writer.WriteEndObject();
+            }
             writer.WriteEndArray();
         });
     }

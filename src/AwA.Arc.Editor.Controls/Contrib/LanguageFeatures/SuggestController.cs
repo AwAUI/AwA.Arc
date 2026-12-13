@@ -4,6 +4,7 @@ using AwA.Arc.Editor;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Platform;
+using AwA.Arc.Editor.Tokens;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
@@ -24,7 +25,11 @@ internal sealed class SuggestController : ICodeEditorContribution
     public static EditorAction TriggerSuggestAction { get; } = EditorAction.Create(
         "editor.action.triggerSuggest", "Trigger Suggest", EditorContextKeys.Writable,
         static (e, _) => e.GetContribution<SuggestController>(Id)?.TriggerAsync(CompletionTriggerKind.Invoke, null) ?? Task.CompletedTask,
-        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Space));
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Space)
+        {
+            Mac = new PlatformKeybindings { Primary = KeyMod.WinCtrl | (int)KeyCode.Space },
+            Secondary = [KeyMod.WinCtrl | (int)KeyCode.Space],
+        });
 
     public static EditorCommand AcceptSelectedCommand { get; } = EditorCommand.Create(
         "acceptSelectedSuggestion", SuggestWidgetVisibleKey,
@@ -55,6 +60,7 @@ internal sealed class SuggestController : ICodeEditorContribution
     private readonly List<SuggestEntry> _filtered = [];
     private CancellationTokenSource? _cts;
     private TextPosition _triggerPosition = new(1, 1);
+    private bool _triggeredByCharacter;
     private int _selectedIndex;
     private bool _isOpen;
     private bool _showDetails = true;
@@ -64,6 +70,7 @@ internal sealed class SuggestController : ICodeEditorContribution
         _editor = editor;
         _visibleKey = SuggestWidgetVisibleKey.BindTo(editor.ContextKeyService);
         _editor.DidType += OnDidType;
+        _editor.DidChangeModelContent += OnModelContentChanged;
         _editor.DidChangeCursorSelection += OnCursorChanged;
         _editor.DidChangeTextFocus += OnFocusChanged;
     }
@@ -72,9 +79,29 @@ internal sealed class SuggestController : ICodeEditorContribution
     public int VisibleItemCount => _filtered.Count;
     public CompletionItem? SelectedItem => _selectedIndex >= 0 && _selectedIndex < _filtered.Count ? _filtered[_selectedIndex].Item : null;
 
+    public IReadOnlyList<CodeEditorCompletionItem> GetVisibleItemsSnapshot()
+    {
+        if (!_isOpen || _filtered.Count == 0) return [];
+        var list = new List<CodeEditorCompletionItem>(_filtered.Count);
+        for (var i = 0; i < _filtered.Count; i++)
+        {
+            list.Add(CodeEditorCompletionMapping.FromInternalItem(_filtered[i].Item));
+        }
+        return list;
+    }
+
+    private bool IsSuppressed() =>
+        _editor.IsEffectiveReadOnly
+        || _editor.Surface.TextInputClient.IsComposing
+        || _editor.SuppressSuggestPredicate?.Invoke() == true;
+
     public async Task TriggerAsync(CompletionTriggerKind triggerKind, string? triggerCharacter)
     {
-        if (_editor.IsReadOnly || _editor.GetPosition() is not { } pos) return;
+        if (IsSuppressed() || _editor.GetPosition() is not { } pos)
+        {
+            Hide();
+            return;
+        }
 
         var providers = _editor.LanguageFeatures.CompletionProvider.Ordered(_editor.Model);
         if (providers.Count == 0)
@@ -122,19 +149,26 @@ internal sealed class SuggestController : ICodeEditorContribution
 
         RunOnUi(() =>
         {
-            if (ct.IsCancellationRequested || model.IsDisposed() || model.GetVersionId() != version) return;
+            if (ct.IsCancellationRequested || model.IsDisposed() || model.GetVersionId() != version || IsSuppressed())
+            {
+                Hide();
+                return;
+            }
             _allEntries.Clear();
             _allEntries.AddRange(gathered);
             _triggerPosition = pos;
+            _triggeredByCharacter = triggerKind == CompletionTriggerKind.TriggerCharacter;
             Refilter();
             if (_filtered.Count == 0)
             {
                 Hide();
                 return;
             }
+            var wasOpen = _isOpen;
             _isOpen = true;
             _visibleKey.Set(true);
             _editor.SetOverlay(Id, BuildOverlay);
+            if (!wasOpen) _editor.NotifySuggestVisibilityChanged(true);
             _ = ResolveSelectedAsync();
         });
     }
@@ -161,20 +195,30 @@ internal sealed class SuggestController : ICodeEditorContribution
         _cts?.Cancel();
         if (!_isOpen) return;
         _isOpen = false;
+        _triggeredByCharacter = false;
         _visibleKey.Set(false);
         _allEntries.Clear();
         _filtered.Clear();
         _selectedIndex = 0;
         _editor.SetOverlay(Id, null);
+        _editor.NotifySuggestVisibilityChanged(false);
     }
 
     private void ApplyItem(CompletionItem item)
     {
-        if (_editor.IsReadOnly || _editor.GetPosition() is not { } pos) return;
+        if (IsSuppressed() || _editor.GetPosition() is not { } pos) return;
         var replaceRange = item.Range.Replace;
-        if (pos.LineNumber == replaceRange.EndLineNumber && pos.Column > replaceRange.EndColumn)
+        var maxCol = _editor.Model.GetLineMaxColumn(pos.LineNumber);
+        if (pos.LineNumber == replaceRange.EndLineNumber)
         {
-            replaceRange = new TextRange(replaceRange.StartLineNumber, replaceRange.StartColumn, pos.LineNumber, pos.Column);
+            if (pos.Column > replaceRange.EndColumn)
+            {
+                replaceRange = new TextRange(replaceRange.StartLineNumber, replaceRange.StartColumn, pos.LineNumber, pos.Column);
+            }
+            else if (replaceRange.EndColumn > maxCol)
+            {
+                replaceRange = new TextRange(replaceRange.StartLineNumber, replaceRange.StartColumn, pos.LineNumber, maxCol);
+            }
         }
 
         _editor.PushUndoStop();
@@ -230,6 +274,12 @@ internal sealed class SuggestController : ICodeEditorContribution
     private void OnDidType(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
+        if (IsSuppressed())
+        {
+            Hide();
+            return;
+        }
+
         var lastChar = text[^1].ToString();
 
         // Check if any provider lists this trigger char
@@ -241,18 +291,81 @@ internal sealed class SuggestController : ICodeEditorContribution
             return;
         }
 
+        var ch = text[^1];
+        var isWordChar = char.IsLetterOrDigit(ch) || ch == '_' || (ch == '-' && _editor.Model.GetLanguageId() is "css" or "scss");
         if (_isOpen)
         {
-            if (char.IsLetterOrDigit(text[^1]) || text[^1] == '_')
+            if (isWordChar)
             {
                 Refilter();
                 if (_filtered.Count == 0) Hide();
-                else _editor.InvalidateOverlays();
+                else
+                {
+                    _editor.InvalidateOverlays();
+                    _ = ResolveSelectedAsync();
+                }
             }
             else
             {
                 Hide();
             }
+            return;
+        }
+
+        // Auto-suggest while typing identifier characters (outside comments/strings/regex, and not pure digits).
+        if (isWordChar && providers.Count > 0 && _editor.HasTextFocus && _editor.GetPosition() is { } pos)
+        {
+            var word = WorkspaceEditApplier.GetWordUntil(_editor.Model, pos);
+            if (word.Length >= 1 && (char.IsLetter(word[0]) || word[0] == '_') && !IsInCommentOrString(pos, word.Length))
+            {
+                _ = TriggerAsync(CompletionTriggerKind.Invoke, null);
+            }
+        }
+    }
+
+    private bool IsInCommentOrString(TextPosition pos, int wordLength)
+    {
+        var model = _editor.Model;
+        if (model.IsDisposed() || pos.LineNumber < 1 || pos.LineNumber > model.GetLineCount()) return false;
+        if (model.Tokenization.IsCheapToTokenize(pos.LineNumber))
+        {
+            model.Tokenization.ForceTokenization(pos.LineNumber);
+        }
+        var tokens = model.Tokenization.GetLineTokens(pos.LineNumber);
+        if (tokens.GetCount() == 0) return false;
+        var offset = Math.Max(0, pos.Column - 1 - Math.Max(1, wordLength));
+        var idx = tokens.FindTokenIndexAtOffset(offset);
+        var kind = tokens.GetStandardTokenType(idx);
+        return kind is StandardTokenType.Comment or StandardTokenType.String or StandardTokenType.RegEx;
+    }
+
+    private void OnModelContentChanged(ModelContentChangedEvent e)
+    {
+        if (!_isOpen) return;
+        if (IsSuppressed() || e.IsFlush || e.IsUndoing || e.IsRedoing)
+        {
+            Hide();
+            return;
+        }
+
+        if (_editor.GetPosition() is not { } pos || pos.LineNumber != _triggerPosition.LineNumber)
+        {
+            Hide();
+            return;
+        }
+
+        // Handle Backspace / deletion while popup is open: refilter if still on a word, else hide.
+        if (e.Changes.Any(static c => c.RangeLength > 0 && c.Text.Length == 0))
+        {
+            var word = WorkspaceEditApplier.GetWordUntil(_editor.Model, pos);
+            if (word.Length == 0 && !_triggeredByCharacter)
+            {
+                Hide();
+                return;
+            }
+            Refilter();
+            if (_filtered.Count == 0) Hide();
+            else _editor.InvalidateOverlays();
         }
     }
 
@@ -271,17 +384,45 @@ internal sealed class SuggestController : ICodeEditorContribution
         if (!focused && _isOpen) Hide();
     }
 
+    private static bool IsLocalItem(CompletionItem item) =>
+        string.Equals(item.ExtensionId, CodeEditorCompletionSources.Local, StringComparison.Ordinal);
+
     private void Refilter()
     {
         _filtered.Clear();
         var pos = _editor.GetPosition() ?? _triggerPosition;
         var word = WorkspaceEditApplier.GetWordUntil(_editor.Model, pos);
 
+        // Track external (e.g., LSP) labels so local fallback keywords/words never duplicate or obscure LSP type info.
+        HashSet<string>? externalLabels = null;
+        for (var i = 0; i < _allEntries.Count; i++)
+        {
+            var item = _allEntries[i].Item;
+            if (!IsLocalItem(item))
+            {
+                externalLabels ??= new HashSet<string>(StringComparer.Ordinal);
+                externalLabels.Add(item.Label.Label);
+            }
+        }
+
+        HashSet<string>? seenLocalLabels = null;
         foreach (var entry in _allEntries)
         {
+            var isLocal = IsLocalItem(entry.Item);
+            if (isLocal)
+            {
+                if (externalLabels is not null && externalLabels.Contains(entry.Item.Label.Label))
+                    continue;
+                seenLocalLabels ??= new HashSet<string>(StringComparer.Ordinal);
+                if (!seenLocalLabels.Add(entry.Item.Label.Label))
+                    continue;
+            }
+
             var target = entry.Item.FilterText ?? entry.Item.Label.Label;
             var score = FuzzyScore(word, target);
             if (score < 0) continue;
+            // Prioritize external/LSP semantic suggestions above local keyword/word fallbacks without hiding either.
+            if (!isLocal) score += 250;
             if (entry.Item.Preselect) score += 10000;
             _filtered.Add(entry with { Score = score });
         }
@@ -354,7 +495,7 @@ internal sealed class SuggestController : ICodeEditorContribution
                 rowChildren.Add(new UIText(item.Detail ?? item.Label.Detail!) { Class = "ml-auto pl-3 text-[11px] text-muted truncate max-w-[140px]" });
             }
 
-            listNodes.Add(new UIButton
+            var rowButton = new UIButton
             {
                 Key = $"sg-{i}",
                 Class = ArcParts.Cn(
@@ -362,7 +503,12 @@ internal sealed class SuggestController : ICodeEditorContribution
                     active ? "bg-accent-subtle text-foreground" : "hover:bg-surface-muted"),
                 OnClick = _ => { _selectedIndex = idx; AcceptSelected(); },
                 Children = rowChildren,
-            });
+            };
+            rowButton.Attributes["data-slot"] = "code-editor-suggest-item";
+            rowButton.Attributes["data-selected"] = active ? "true" : "false";
+            rowButton.Attributes["data-source"] = IsLocalItem(item) ? CodeEditorCompletionSources.Local : CodeEditorCompletionSources.External;
+            rowButton.Attributes["data-label"] = item.Label.Label;
+            listNodes.Add(rowButton);
         }
 
         var containerChildren = new NodeList(2)
@@ -394,13 +540,15 @@ internal sealed class SuggestController : ICodeEditorContribution
             });
         }
 
-        return new Div
+        var overlay = new Div
         {
             Style = $"position:absolute;left:{x:F0}px;top:{Math.Max(4, y):F0}px;z-index:50;",
             Class = "flex items-start gap-1.5",
             OnPointerDown = e => e.StopPropagation(),
             Children = containerChildren,
         };
+        overlay.Attributes["data-slot"] = "code-editor-suggest";
+        return overlay;
     }
 
     private static (string Badge, string Class) KindBadge(CompletionItemKind kind) => kind switch
@@ -425,6 +573,7 @@ internal sealed class SuggestController : ICodeEditorContribution
     public void Dispose()
     {
         _editor.DidType -= OnDidType;
+        _editor.DidChangeModelContent -= OnModelContentChanged;
         _editor.DidChangeCursorSelection -= OnCursorChanged;
         _editor.DidChangeTextFocus -= OnFocusChanged;
         Hide();

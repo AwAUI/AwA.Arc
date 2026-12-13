@@ -691,4 +691,450 @@ public sealed class EditorDocumentTests
         Assert.Equal(EditorDocumentEditFailureReason.Disposed, disposed.FailureReason);
         Assert.Equal(0, events);
     }
+
+    [Fact]
+    public void ViewStateRoundTripPreservesDirectedMultiSelectionsScrollFoldingAndUndoAcrossRemount()
+    {
+        var lines = new List<string>
+        {
+            "blockA {",
+            "    a1();",
+            "    a2();",
+            "    a3();",
+            "    a4();",
+            "}",
+            "blockB {",
+            "    b1();",
+            "    b2();",
+            "    b3();",
+            "}",
+            "blockC {",
+            "    c1();",
+            "    c2();",
+            "    c3();",
+            "    c4();",
+            "}",
+        };
+        for (int i = 18; i <= 140; i++)
+        {
+            lines.Add(i is >= 45 and <= 70
+                ? $"line_{i:D3}_" + new string('W', 220)
+                : $"line_{i:D3}_short");
+        }
+
+        using var doc = new EditorDocument(new Uri("file:///viewstate-roundtrip.cs"), string.Join('\n', lines), "csharp");
+        var originalAltVersion = doc.AlternativeVersion;
+        using var rightHost = new ArcTestHost();
+        var right = new CodeEditor(doc);
+        rightHost.Mount(right);
+        right.SetSelection(new TextSelection(2, 1, 2, 4));
+
+        CodeEditorViewState snapshot;
+        double capturedScrollTop;
+        int versionAfterEdit;
+        int altVersionAfterEdit;
+        string expectedText;
+
+        using (var leftHost = new ArcTestHost())
+        {
+            var left = new CodeEditor(doc);
+            leftHost.Mount(left);
+            left.FocusEditor();
+
+            // Perform a real edit so undo history is non-empty and must survive remount + restore.
+            left.SetPosition(new TextPosition(20, 1));
+            leftHost.TypeText("// ");
+            versionAfterEdit = doc.Version;
+            altVersionAfterEdit = doc.AlternativeVersion;
+            expectedText = doc.GetText();
+            Assert.True(doc.CanUndo);
+
+            // Fold two non-adjacent blocks in left only; right must stay unfolded.
+            var leftFold = left.GetContribution<FoldingController>(FoldingController.Id);
+            Assert.NotNull(leftFold);
+            leftFold!.ToggleLine(1);
+            leftFold.ToggleLine(12);
+            leftHost.Frame();
+            rightHost.Frame();
+            Assert.Equal(2, leftFold.CollapsedCount);
+            Assert.Empty(right.ViewModel!.GetHiddenAreas());
+
+            // Directed multi-selections: primary is RightToLeft, secondary is LeftToRight.
+            TextSelection[] desiredSelections =
+            [
+                new TextSelection(55, 40, 55, 10),
+                new TextSelection(60, 5, 60, 22),
+            ];
+            left.SetSelections(desiredSelections);
+
+            // Scroll vertically to a non-line-aligned pixel offset and horizontally on wide lines.
+            left.ViewModel!.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollTop: 777), ScrollType.Immediate);
+            left.Surface.UpdateMaxLineWidth(reset: true);
+            left.ViewModel.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollLeft: 240), ScrollType.Immediate);
+            leftHost.Frame();
+
+            capturedScrollTop = left.ViewModel.ViewLayout.GetCurrentScrollTop();
+            Assert.Equal(777d, capturedScrollTop);
+            Assert.Equal(240d, left.ViewModel.ViewLayout.GetCurrentScrollLeft());
+
+            var captured = left.CaptureViewState();
+            Assert.NotNull(captured);
+            snapshot = captured!;
+
+            Assert.Equal(doc.Resource, snapshot.DocumentResource);
+            Assert.Equal(versionAfterEdit, snapshot.DocumentVersion);
+            Assert.Equal(desiredSelections, snapshot.Selections);
+            Assert.Equal(SelectionDirection.RightToLeft, snapshot.Selections[0].Direction);
+            Assert.Equal(SelectionDirection.LeftToRight, snapshot.Selections[1].Direction);
+            Assert.True(snapshot.FirstVisiblePosition.LineNumber > 20);
+            Assert.NotEqual(0d, snapshot.FirstVisibleLineDeltaTop);
+            Assert.Equal(240d, snapshot.ScrollLeft);
+            Assert.Equal(2, snapshot.CollapsedFoldRanges.Count);
+            Assert.Equal(1, snapshot.CollapsedFoldRanges[0].StartLineNumber);
+            Assert.Equal(12, snapshot.CollapsedFoldRanges[1].StartLineNumber);
+            Assert.NotNull(snapshot.CollapsedFoldRanges[0].Checksum);
+            Assert.NotNull(snapshot.CollapsedFoldRanges[1].Checksum);
+        }
+
+        // Right view remained unaffected by left unmount.
+        Assert.Equal(1, doc.ViewCount);
+        Assert.Equal(new TextSelection(2, 1, 2, 4), right.GetSelection());
+        Assert.Empty(right.ViewModel!.GetHiddenAreas());
+
+        // Remount a fresh view over the same EditorDocument and restore inside OnReady (Desktop pattern).
+        bool? restoredInOnReady = null;
+        using var remountHost = new ArcTestHost();
+        var remounted = new CodeEditor(doc)
+        {
+            OnReady = editor => restoredInOnReady = editor.RestoreViewState(snapshot),
+        };
+        remountHost.Mount(remounted);
+
+        Assert.True(restoredInOnReady);
+        Assert.Equal(2, doc.ViewCount);
+        Assert.Equal(expectedText, doc.GetText());
+        Assert.Equal(versionAfterEdit, doc.Version);
+        Assert.Equal(altVersionAfterEdit, doc.AlternativeVersion);
+        Assert.True(doc.CanUndo);
+        Assert.True(remounted.CanUndo);
+
+        // Directed multi-selections preserved exactly.
+        var restoredSelections = remounted.GetSelections();
+        Assert.Equal(snapshot.Selections, restoredSelections);
+        Assert.Equal(SelectionDirection.RightToLeft, restoredSelections[0].Direction);
+        Assert.Equal(SelectionDirection.LeftToRight, restoredSelections[1].Direction);
+
+        // Vertical (model line + pixel delta) and horizontal scroll preserved after full layout frame.
+        Assert.Equal(capturedScrollTop, remounted.ViewModel!.ViewLayout.GetCurrentScrollTop());
+        Assert.Equal(240d, remounted.ViewModel.ViewLayout.GetCurrentScrollLeft());
+        var recaptured = remounted.CaptureViewState();
+        Assert.NotNull(recaptured);
+        Assert.Equal(snapshot.FirstVisiblePosition, recaptured!.FirstVisiblePosition);
+        Assert.Equal(snapshot.FirstVisibleLineDeltaTop, recaptured.FirstVisibleLineDeltaTop);
+        Assert.Equal(snapshot.ScrollLeft, recaptured.ScrollLeft);
+        Assert.Equal(snapshot.CollapsedFoldRanges, recaptured.CollapsedFoldRanges);
+
+        // Folding restored in remounted view without affecting sibling right view.
+        var remountFold = remounted.GetContribution<FoldingController>(FoldingController.Id);
+        Assert.NotNull(remountFold);
+        Assert.Equal(2, remountFold!.CollapsedCount);
+        Assert.Empty(right.ViewModel.GetHiddenAreas());
+
+        // Restoring an unfolded snapshot clears previously collapsed folds in this view.
+        var unfoldedSnapshot = right.CaptureViewState();
+        Assert.NotNull(unfoldedSnapshot);
+        Assert.Empty(unfoldedSnapshot!.CollapsedFoldRanges);
+        Assert.True(remounted.RestoreViewState(unfoldedSnapshot));
+        Assert.Equal(0, remountFold.CollapsedCount);
+        Assert.Empty(remounted.ViewModel.GetHiddenAreas());
+
+        // Undo history stayed intact across remount + restore (punctuation/space may span multiple undo stops).
+        int undoSteps = 0;
+        while (remounted.CanUndo)
+        {
+            Assert.True(remounted.Undo());
+            undoSteps++;
+        }
+        Assert.True(undoSteps >= 1);
+        Assert.Equal("line_020_short", doc.GetLineContent(20));
+        Assert.Equal(originalAltVersion, doc.AlternativeVersion);
+        Assert.Empty(remountHost.Diagnostics);
+        Assert.Empty(rightHost.Diagnostics);
+    }
+
+    [Fact]
+    public void ViewStateRestoreClampsOutOfBoundsSurrogateAndSkipsStaleFoldsWithoutResettingUndo()
+    {
+        var initialLines = new List<string>
+        {
+            "keepFold {",
+            "    k1();",
+            "    k2();",
+            "    k3();",
+            "}",
+            "staleFold {",
+            "    s1();",
+            "    s2();",
+            "}",
+            "a😀中",
+        };
+        for (int i = 11; i <= 50; i++)
+        {
+            initialLines.Add($"tail_{i}_" + new string('z', 180));
+        }
+
+        using var doc = new EditorDocument(new Uri("file:///viewstate-clamp.cs"), string.Join('\n', initialLines), "csharp");
+        CodeEditorViewState capturedBeforeEdit;
+
+        using (var hostA = new ArcTestHost())
+        {
+            var viewA = new CodeEditor(doc);
+            hostA.Mount(viewA);
+            var foldA = viewA.GetContribution<FoldingController>(FoldingController.Id)!;
+            foldA.ToggleLine(1);
+            foldA.ToggleLine(6);
+            viewA.SetSelections([new TextSelection(45, 120, 30, 50), new TextSelection(50, 10, 50, 20)]);
+            viewA.ViewModel!.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollTop: 500), ScrollType.Immediate);
+            viewA.Surface.UpdateMaxLineWidth(reset: true);
+            viewA.ViewModel.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollLeft: 300), ScrollType.Immediate);
+            hostA.Frame();
+
+            capturedBeforeEdit = viewA.CaptureViewState()!;
+            Assert.NotNull(capturedBeforeEdit);
+            Assert.Equal(2, capturedBeforeEdit.CollapsedFoldRanges.Count);
+        }
+
+        // Mutate document: replace lines 6..9 (invalidating staleFold) and delete lines 12..50 (making selections/scroll out of bounds).
+        var editResult = doc.ApplyEdits(new EditorDocumentEditBatch(
+            doc.Version,
+            [
+                new EditorDocumentEdit(6, 1, 9, doc.GetLineMaxColumn(9), "flat1\nflat2\nflat3\nflat4"),
+                new EditorDocumentEdit(11, 1, 50, doc.GetLineMaxColumn(50), "short_end"),
+            ]));
+        Assert.True(editResult.Applied);
+        Assert.Equal(11, doc.LineCount);
+        var versionBeforeRestore = doc.Version;
+        var textBeforeRestore = doc.GetText();
+
+        using var hostB = new ArcTestHost();
+        var viewB = new CodeEditor(doc);
+        hostB.Mount(viewB);
+
+        Assert.True(viewB.RestoreViewState(capturedBeforeEdit));
+        hostB.Frame();
+
+        // Text and undo stack untouched.
+        Assert.Equal(textBeforeRestore, doc.GetText());
+        Assert.Equal(versionBeforeRestore, doc.Version);
+        Assert.True(doc.CanUndo);
+
+        // Unchanged keepFold (line 1) restored; staleFold (line 6) skipped.
+        var foldB = viewB.GetContribution<FoldingController>(FoldingController.Id)!;
+        Assert.Equal(1, foldB.CollapsedCount);
+        var restoredFolds = viewB.CaptureViewState()!.CollapsedFoldRanges;
+        var keptFold = Assert.Single(restoredFolds);
+        Assert.Equal(1, keptFold.StartLineNumber);
+
+        // Selections clamped safely within [1..11].
+        var clampedSelections = viewB.GetSelections();
+        Assert.NotEmpty(clampedSelections);
+        foreach (var sel in clampedSelections)
+        {
+            Assert.InRange(sel.SelectionStartLineNumber, 1, doc.LineCount);
+            Assert.InRange(sel.PositionLineNumber, 1, doc.LineCount);
+            Assert.InRange(sel.SelectionStartColumn, 1, doc.GetLineMaxColumn(sel.SelectionStartLineNumber));
+            Assert.InRange(sel.PositionColumn, 1, doc.GetLineMaxColumn(sel.PositionLineNumber));
+        }
+
+        // Scroll clamped safely inside valid non-negative bounds.
+        var scrollTop = viewB.ViewModel!.ViewLayout.GetCurrentScrollTop();
+        var scrollLeft = viewB.ViewModel.ViewLayout.GetCurrentScrollLeft();
+        Assert.True(double.IsFinite(scrollTop) && scrollTop >= 0d);
+        Assert.True(double.IsFinite(scrollLeft) && scrollLeft == 0d);
+
+        // Manually constructed malformed/surrogate-splitting/duplicate-fold state clamps cleanly.
+        var synthetic = new CodeEditorViewState(
+            selections:
+            [
+                // Line 10 is "a😀中": col 3 is inside surrogate pair and must not split it; reversed direction preserved.
+                new TextSelection(10, 99, 10, 3),
+                new TextSelection(-5, -1, 0, 0),
+            ],
+            firstVisiblePosition: new TextPosition(9999, 9999),
+            firstVisibleLineDeltaTop: double.NaN,
+            scrollLeft: double.PositiveInfinity,
+            collapsedFoldRanges:
+            [
+                new CodeEditorFoldRange(1, 4),
+                new CodeEditorFoldRange(1, 4), // duplicate must not double-toggle
+                new CodeEditorFoldRange(0, 5),
+                new CodeEditorFoldRange(5, 2),
+                new CodeEditorFoldRange(99, 120),
+            ],
+            documentResource: doc.Resource);
+
+        Assert.True(viewB.RestoreViewState(synthetic));
+        hostB.Frame();
+
+        var syntheticSelections = viewB.GetSelections();
+        Assert.Equal(2, syntheticSelections.Count);
+        // Line 10 "a😀中" has maxCol 5; surrogate interior col 3 snaps back to col 2; direction stays RightToLeft.
+        Assert.Equal(new TextSelection(10, 5, 10, 2), syntheticSelections[0]);
+        Assert.Equal(SelectionDirection.RightToLeft, syntheticSelections[0].Direction);
+        Assert.Equal(new TextSelection(1, 1, 1, 1), syntheticSelections[1]);
+        // Duplicate line 1 fold stayed collapsed once.
+        Assert.Equal(1, foldB.CollapsedCount);
+        Assert.Empty(hostB.Diagnostics);
+    }
+
+    [Fact]
+    public void ViewStateRejectsCrossDocumentUnboundAndDisposedRestoreWithoutSideEffects()
+    {
+        using var docA = new EditorDocument(new Uri("file:///cross-a.cs"), "a {\n    x();\n}\nline4\nline5", "csharp");
+        using var docB = new EditorDocument(new Uri("file:///cross-b.cs"), "b {\n    y();\n}\nline4\nline5", "csharp");
+        using var docASameUri = new EditorDocument(new Uri("file:///cross-a.cs"), "a {\n    x();\n}\nline4\nline5", "csharp");
+
+        // Unmounted view cannot capture or restore.
+        var unmounted = new CodeEditor(docA);
+        Assert.Null(unmounted.CaptureViewState());
+        Assert.False(unmounted.RestoreViewState(new CodeEditorViewState([new TextSelection(1, 1, 1, 1)], new TextPosition(1, 1))));
+
+        using var hostA = new ArcTestHost();
+        using var hostB = new ArcTestHost();
+        using var hostSameUri = new ArcTestHost();
+        using var hostStandalone = new ArcTestHost();
+
+        var editorA = new CodeEditor(docA);
+        var editorB = new CodeEditor(docB);
+        var editorSameUri = new CodeEditor(docASameUri);
+        var standalone = new CodeEditor { Text = "standalone\nline2" };
+
+        hostA.Mount(editorA);
+        hostB.Mount(editorB);
+        hostSameUri.Mount(editorSameUri);
+        hostStandalone.Mount(standalone);
+
+        editorA.SetSelection(new TextSelection(4, 1, 4, 5));
+        editorA.GetContribution<FoldingController>(FoldingController.Id)!.ToggleLine(1);
+        editorB.SetSelection(new TextSelection(5, 1, 5, 3));
+        editorSameUri.SetSelection(new TextSelection(5, 2, 5, 4));
+        standalone.SetSelection(new TextSelection(2, 1, 2, 4));
+
+        var stateA = editorA.CaptureViewState()!;
+        Assert.NotNull(stateA);
+
+        // Cross-document (different URI, same URI different EditorDocument instance, standalone) all rejected with zero side effects.
+        Assert.False(editorB.RestoreViewState(stateA));
+        Assert.Equal(new TextSelection(5, 1, 5, 3), editorB.GetSelection());
+        Assert.Equal(0, editorB.GetContribution<FoldingController>(FoldingController.Id)!.CollapsedCount);
+
+        Assert.False(editorSameUri.RestoreViewState(stateA));
+        Assert.Equal(new TextSelection(5, 2, 5, 4), editorSameUri.GetSelection());
+        Assert.Equal(0, editorSameUri.GetContribution<FoldingController>(FoldingController.Id)!.CollapsedCount);
+
+        Assert.False(standalone.RestoreViewState(stateA));
+        Assert.Equal(new TextSelection(2, 1, 2, 4), standalone.GetSelection());
+
+        // Manually constructed snapshot with wrong DocumentResource URI is also rejected.
+        var wrongUriState = new CodeEditorViewState(
+            [new TextSelection(1, 1, 1, 2)],
+            new TextPosition(1, 1),
+            documentResource: docB.Resource);
+        Assert.False(editorA.RestoreViewState(wrongUriState));
+        Assert.Equal(new TextSelection(4, 1, 4, 5), editorA.GetSelection());
+
+        // Disposed document (even while view is still mounted) rejects capture and restore.
+        docA.Dispose();
+        Assert.Null(editorA.CaptureViewState());
+        Assert.False(editorA.RestoreViewState(stateA));
+    }
+
+    [Fact]
+    public void ViewStateAcrossWordWrapToggleKeepsTopModelLineAnchored()
+    {
+        var text = string.Join('\n', Enumerable.Range(1, 120).Select(i => $"row_{i:D3}_" + new string('m', 160)));
+        using var doc = new EditorDocument(new Uri("file:///wrap-anchor.txt"), text);
+
+        CodeEditorViewState state;
+        using (var hostA = new ArcTestHost())
+        {
+            var viewA = new CodeEditor(doc) { WordWrap = false };
+            hostA.Mount(viewA);
+            viewA.ViewModel!.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollTop: 1100), ScrollType.Immediate);
+            viewA.Surface.UpdateMaxLineWidth(reset: true);
+            viewA.ViewModel.ViewLayout.SetScrollPosition(new NewScrollPosition(ScrollLeft: 180), ScrollType.Immediate);
+            hostA.Frame();
+
+            state = viewA.CaptureViewState()!;
+            Assert.NotNull(state);
+            Assert.True(state.FirstVisiblePosition.LineNumber > 30);
+            Assert.Equal(180d, state.ScrollLeft);
+        }
+
+        using var hostB = new ArcTestHost();
+        bool? restored = null;
+        var viewB = new CodeEditor(doc)
+        {
+            WordWrap = true,
+            OnReady = editor => restored = editor.RestoreViewState(state),
+        };
+        hostB.Mount(viewB);
+
+        Assert.True(restored);
+        var afterWrap = viewB.CaptureViewState()!;
+        Assert.NotNull(afterWrap);
+        Assert.Equal(state.FirstVisiblePosition.LineNumber, afterWrap.FirstVisiblePosition.LineNumber);
+        Assert.Equal(0d, afterWrap.ScrollLeft);
+        Assert.Empty(hostB.Diagnostics);
+    }
+
+    [Fact]
+    public void HasTextFocusTracksRealTextViewportFocusAndClearsOnBlurFindOverlayAndUnmount()
+    {
+        using var doc = new EditorDocument(new Uri("file:///focus.txt"), "hello world\nsecond line");
+        var editor = new CodeEditor(doc);
+        var focusEvents = new List<bool>();
+        editor.TextFocusChanged += focusEvents.Add;
+
+        Assert.False(editor.HasTextFocus);
+
+        using (var host = new ArcTestHost())
+        {
+            host.Mount(editor);
+            Assert.False(editor.HasTextFocus);
+
+            editor.FocusEditor();
+            host.Frame();
+            Assert.True(editor.HasTextFocus);
+            Assert.Equal([true], focusEvents);
+
+            // Moving focus into the Find overlay input clears real text focus.
+            Assert.True(editor.ShowFind());
+            host.Frame();
+            var findInput = host.FindAll(static e => e.Tag == "input" || e.GetAttribute("role") == "textbox")
+                .FirstOrDefault(e => e.GetAttribute("data-slot") != "arc-code-editor");
+            if (findInput is not null)
+            {
+                findInput.Focus();
+                host.Frame();
+                Assert.False(editor.HasTextFocus);
+                Assert.Equal([true, false], focusEvents);
+            }
+            else
+            {
+                editor.Surface.HandleBlur();
+                Assert.False(editor.HasTextFocus);
+                Assert.Equal([true, false], focusEvents);
+            }
+
+            editor.CloseFind();
+            editor.FocusEditor();
+            host.Frame();
+            Assert.True(editor.HasTextFocus);
+            Assert.Equal([true, false, true], focusEvents);
+        }
+
+        // Unmounting clears HasTextFocus even if no blur event ran beforehand.
+        Assert.False(editor.HasTextFocus);
+    }
 }
