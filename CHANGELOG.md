@@ -2,6 +2,33 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.3] - 2026-12-13
+
+### 新增与完善
+
+- **共享滑动高亮 (`ArcListHighlight`)**：为全系下拉菜单与选择器补齐平滑滑动高亮胶囊（支持 `Snappy` 弹簧过渡、危险操作高亮色及减少动态效果策略），覆盖 `DropdownMenu` / `ContextMenu` / `UserMenu`、`Select`、`Combobox`、`MorphSelect`、`ExpandingSearch`、`MultiSelect`、`TreeSelect`、`TimePicker`、`Cascader`、`MentionInput` 与 `CommentThreadComposer`。
+- **交互与动效保真**：
+  - `ExpandingSearch` 升级为单一持久化外框，展开/收起采用 `MotionValue` + `ArcSpring.Morph` 弹簧宽度过渡。
+  - `ScrollArea` 新增可选渐隐边缘遮罩（`ShowFadeMask` / `FadeSizePx`），随滚动进度命令式渐显/渐隐。
+  - `MetricTicker` 接入 `LayoutFlipAnimator`，自动轮播时平滑 FLIP 滑动。
+  - `ToastStack` 支持动态测量高度展开防重叠及水平滑动关闭；`WorkflowCanvas` 支持平滑平移、节点拖拽、框选与撤销同步；`AwA.Arc.Mobile` 全系手势控件（`PullToRefresh`、`WheelPicker`、`TouchSlider`、`NavigationStack`、`SideDrawer`、`ModalPage`、`BannerNotification`、`Toast`）补齐连续物理手势与边界反馈。
+
+### 性能
+
+- **表格与数据网格零重建**：`AwA.Arc.AdvancedCharts.DataGrid` 移除 60Hz `_animTick` 状态刷新，选区/焦点/填充框弹簧滑动与横向滚动固定列同步全程 0 VDOM 重建；`AwA.Arc.DataGrid` 与 `AwA.Arc.Tables` 列宽拖拽改由命令式样式覆盖驱动，选区/填充拖拽增加同单元格去重；`ScrubInput` 亚步长移动去重。
+- **多媒体 / PDF / 终端 / 二维码全面升级保留式 `DrawingSurface`**：`AudioPlayer`、`VideoPlayer`、`PdfViewer`、`TerminalView`、`QrCode` 全部移除活跃 `PaintSurface` 分配，改为保留式 `DrawingSurface` + 缓存委托；音频/视频亚秒级进度与音量拖拽、PDF/终端文字拖选及终端流式输出全程 **0 VDOM 重建**；`QrCode` 新增编码矩阵与绘制签名缓存；`GalleryComponentsView` Atlas 画布接入真实 Y 轴视口剔除与 overscan 缓冲。
+- **高频悬停/指示器零重建**：`FloatingButtonGroup` 滑动与按压深化、`DateRangePicker` 双月 84 天范围悬停预览、`Rating` 星级悬停预览、`PhoneInput` / `MoneyInput` 下拉悬停与方向键导航、`BillingToggle` / `Ribbon` 指示器与 `Slider`（含 `ShowValue = true`）拖拽均改为零外层 VDOM 重建路径。
+
+### 修复
+
+- **Toast 动画填充模式**：将 `arc-toast-in` 由 `both` 调整为 `backwards` 并在拖拽时暂停入场动画，修复展开卡片与手势平移冲突导致重叠的问题。
+- **Gallery 演示修复**：修复 `.gallery-toc-rail` 被卫星包扫描出的 `.hidden` 类覆盖、侧边栏活动分组展开时机、`GalleryComponentsView` 命中测试坐标及目录元数据残留条目。
+
+### 测试
+
+- 新增 20+ 项零重建与动效保真回归测试，覆盖 `AdvancedCharts.DataGrid`、`AwA.Arc.DataGrid`、`WorkflowCanvas`、`ToastStack`、`ScrubInput`、`AudioPlayer`、`VideoPlayer`、`PdfViewer`、`TerminalView`、`FloatingButtonGroup`、`ExpandingSearch`、全系菜单与选择器、`ScrollArea`、`MetricTicker`、`DateRangePicker`、`Rating`、`PhoneInput`、`MoneyInput`、`MentionInput`、`Slider`、`BillingToggle` 与移动端手势控件。
+- 全方案 Release（`net10.0` + `net11.0`）0 警告 0 错误，全部 7 个测试集共 2,444 项测试 100% 通过。
+
 ## [0.1.2] - 2026-12-13
 
 ### 新增
