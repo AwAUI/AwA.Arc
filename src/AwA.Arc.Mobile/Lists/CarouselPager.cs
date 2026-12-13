@@ -16,10 +16,14 @@ public sealed partial class CarouselPager : Component
     private const double SwipeThreshold = 40;
 
     private readonly ControllableState<int> _selectedIndex = new();
-    private readonly State<double> _dragOffset = new(0);
+    private readonly Ref<Element> _trackRef = new();
     private long? _pointerId;
     private double _startX;
+    private double _liveDragOffset;
     private int _lastPageCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public int? SelectedIndex { get; set; }
     public int DefaultSelectedIndex { get; set; }
@@ -80,6 +84,7 @@ public sealed partial class CarouselPager : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var pages = ResolvePages();
         int count = pages.Count;
         _lastPageCount = count;
@@ -89,7 +94,6 @@ public sealed partial class CarouselPager : Component
             ? Math.Clamp(_selectedIndex.Sync(SelectedIndex, rawDefault, SelectedIndexChanged), 0, count - 1)
             : 0;
 
-        double dragPx = _dragOffset.Value;
         var trackChildren = new NodeList();
         for (int i = 0; i < count; i++)
         {
@@ -106,17 +110,16 @@ public sealed partial class CarouselPager : Component
         }
 
         string transform = string.Concat(
-            "transform: translateX(calc(-",
+            "transform: translateX(-",
             (current * 100).ToString(CultureInfo.InvariantCulture),
-            "% + ",
-            dragPx.ToString("0.##", CultureInfo.InvariantCulture),
-            "px))");
+            "%)");
 
         var track = new Div
         {
+            Ref = _trackRef,
             Class = MobileParts.Cn(
                 "flex w-full",
-                _pointerId is null && !MobileParts.IsReducedMotion ? "transition-transform duration-300" : null),
+                !MobileParts.IsReducedMotion ? "transition-transform duration-300" : null),
             Style = transform,
             Children = trackChildren,
         };
@@ -131,13 +134,21 @@ public sealed partial class CarouselPager : Component
                 if (count <= 1) return;
                 _pointerId = e.PointerId;
                 _startX = e.Position.X;
-                _dragOffset.Value = 0;
+                _liveDragOffset = 0;
+                _trackRef.Current?.SetStyleOverride("transition", "none");
                 e.CurrentTarget?.SetPointerCapture(e.PointerId);
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId) return;
-                _dragOffset.Value = e.Position.X - _startX;
+                double dx = e.Position.X - _startX;
+                _liveDragOffset = dx;
+                if (_trackRef.Current is { IsAttached: true } trackEl)
+                {
+                    trackEl.SetStyleOverride(
+                        "transform",
+                        FormattableString.Invariant($"translateX(calc(-{current * 100}% + {dx:0.##}px))"));
+                }
             },
             OnPointerUp = e => FinishSwipe(e, current, count, cancelled: false),
             OnPointerCancel = e => FinishSwipe(e, current, count, cancelled: true),
@@ -229,8 +240,13 @@ public sealed partial class CarouselPager : Component
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
-        double delta = _dragOffset.Peek();
-        _dragOffset.Value = 0;
+        double delta = _liveDragOffset;
+        _liveDragOffset = 0;
+        if (_trackRef.Current is { } trackEl)
+        {
+            trackEl.SetStyleOverride("transition", null);
+            trackEl.SetStyleOverride("transform", null);
+        }
 
         if (cancelled || count <= 1) return;
 

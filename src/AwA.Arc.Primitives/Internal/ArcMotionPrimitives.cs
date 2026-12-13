@@ -825,6 +825,9 @@ public sealed partial class ArcSpringDisclosure : Component
 
         bool storedMounted = _mounted.Value;
         bool storedAnimating = _animating.Value;
+        bool isStartingOpen = _initialized && open && !storedMounted
+            && ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full
+            && Root?.Clock is not null;
 
         UseEffect(() =>
         {
@@ -945,7 +948,7 @@ public sealed partial class ArcSpringDisclosure : Component
         }, open, spring);
 
         bool mounted = _initialized ? storedMounted : open;
-        bool animating = _initialized ? storedAnimating : false;
+        bool animating = (_initialized ? storedAnimating : false) || isStartingOpen;
 
         if (!mounted && !open)
         {
@@ -961,7 +964,7 @@ public sealed partial class ArcSpringDisclosure : Component
 
         if (animating)
         {
-            double clampedH = Math.Max(0.0, _currentHeight);
+            double clampedH = isStartingOpen ? 0.0 : Math.Max(0.0, _currentHeight);
             double fadeDenom = Math.Max(1.0, Math.Min(_lastNaturalHeight, 44.0));
             double opacity = Math.Clamp(clampedH / fadeDenom, 0.0, 1.0);
             var clip = new Div

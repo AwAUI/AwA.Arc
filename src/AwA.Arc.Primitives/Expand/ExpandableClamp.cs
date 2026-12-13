@@ -159,10 +159,18 @@ public partial class ExpandableClamp : Component
         bool animating = _animating.Value;
         double animatedH = _height.Peek();
 
+        // Zero-frame-flash height lock on the exact toggle frame before UseEffect starts the spring
+        bool isStartingToggle = _lastOpen.HasValue && _lastOpen.Value != open && motion == ArcMotionLevel.Full && measured > collapsedH + 1.0;
+        double startHoldH = open ? collapsedH : measured;
+
         string? viewportStyle = null;
         if (animating)
         {
             viewportStyle = FormattableString.Invariant($"height: {Math.Max(0.0, animatedH):0.##}px;");
+        }
+        else if (isStartingToggle)
+        {
+            viewportStyle = FormattableString.Invariant($"height: {Math.Max(0.0, startHoldH):0.##}px;");
         }
         else if (!open)
         {
@@ -177,11 +185,14 @@ public partial class ExpandableClamp : Component
         };
 
         var viewportChildren = new NodeList(2) { body };
-        if (IsFadeEnabled && !open)
+        if (IsFadeEnabled)
         {
             var fade = new Div
             {
-                Class = "pointer-events-none absolute inset-x-0 bottom-0 h-8",
+                Key = "__arc-expandable-clamp-fade",
+                Class = ArcParts.Cn(
+                    "pointer-events-none absolute inset-x-0 bottom-0 h-8 transition-opacity duration-[240ms]",
+                    open ? "opacity-0" : "opacity-100"),
                 Style = "background: linear-gradient(180deg, transparent 0%, var(--arc-surface) 92%);",
             };
             fade.Attributes["aria-hidden"] = "true";

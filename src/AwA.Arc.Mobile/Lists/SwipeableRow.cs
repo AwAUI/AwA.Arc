@@ -40,11 +40,19 @@ public sealed partial class SwipeableRow : Component
     private readonly State<SwipeRowSide> _revealedSide = new(SwipeRowSide.None);
     private readonly State<double> _offsetX = new(0);
     private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _contentRef = new();
+    private readonly Ref<Element> _leadingTrayRef = new();
+    private readonly Ref<Element> _trailingTrayRef = new();
 
     private long? _pointerId;
     private double _startX;
     private double _originOffset;
+    private double _liveOffsetX;
+    private bool _isDragging;
     private bool _fullSwipeArmed;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public IReadOnlyList<SwipeRowAction>? LeadingActions { get; set; }
     public IReadOnlyList<SwipeRowAction>? TrailingActions { get; set; }
@@ -60,7 +68,7 @@ public sealed partial class SwipeableRow : Component
     public SwipeRowSide RevealedSide => _revealedSide.Value;
 
     /// <summary>Current horizontal content offset in pixels.</summary>
-    public double SwipeOffset => _offsetX.Value;
+    public double SwipeOffset => _isDragging ? _liveOffsetX : _offsetX.Value;
 
     private double LeadingWidth => (LeadingActions?.Count ?? 0) * Math.Max(MobileParts.MinTouchTarget, ActionWidth);
     private double TrailingWidth => (TrailingActions?.Count ?? 0) * Math.Max(MobileParts.MinTouchTarget, ActionWidth);
@@ -87,13 +95,17 @@ public sealed partial class SwipeableRow : Component
     public void Close()
     {
         _pointerId = null;
+        _isDragging = false;
+        _liveOffsetX = 0;
         _fullSwipeArmed = false;
+        ClearDragOverrides();
         _revealedSide.Value = SwipeRowSide.None;
         _offsetX.Value = 0;
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var side = _revealedSide.Value;
         double offset = _offsetX.Value;
         double actionW = Math.Max(MobileParts.MinTouchTarget, ActionWidth);
@@ -118,6 +130,7 @@ public sealed partial class SwipeableRow : Component
 
         var contentHost = new Div
         {
+            Ref = _contentRef,
             Class = "relative z-10 w-full min-h-[44px] bg-surface touch-pan-y select-none" +
                     (_pointerId is null && !MobileParts.IsReducedMotion ? " transition-transform duration-200" : ""),
             Style = transformStyle,
@@ -213,6 +226,7 @@ public sealed partial class SwipeableRow : Component
 
         var tray = new Div
         {
+            Ref = side == SwipeRowSide.Leading ? _leadingTrayRef : _trailingTrayRef,
             Class = MobileParts.Cn(
                 "absolute inset-y-0 z-0 flex items-stretch",
                 alignClass,
@@ -234,7 +248,10 @@ public sealed partial class SwipeableRow : Component
         _pointerId = e.PointerId;
         _startX = e.Position.X;
         _originOffset = _offsetX.Peek();
+        _liveOffsetX = _originOffset;
+        _isDragging = true;
         _fullSwipeArmed = false;
+        _contentRef.Current?.SetStyleOverride("transition", "none");
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
     }
 
@@ -296,7 +313,30 @@ public sealed partial class SwipeableRow : Component
             _fullSwipeArmed = armed;
         }
 
-        _offsetX.Value = clamped;
+        _liveOffsetX = clamped;
+        if (_contentRef.Current is { IsAttached: true } contentEl)
+        {
+            contentEl.SetStyleOverride("transform", FormattableString.Invariant($"translateX({clamped:0.##}px)"));
+        }
+        _rootRef.Current?.SetAttributeOverride("data-swipe-offset", clamped.ToString("0.##", CultureInfo.InvariantCulture));
+        if (_leadingTrayRef.Current is { IsAttached: true } leadEl)
+        {
+            bool showLead = clamped > 0.5;
+            leadEl.SetStyleOverrides(
+            [
+                new("opacity", showLead ? "1" : "0"),
+                new("pointer-events", showLead ? "auto" : "none"),
+            ]);
+        }
+        if (_trailingTrayRef.Current is { IsAttached: true } trailEl)
+        {
+            bool showTrail = clamped < -0.5;
+            trailEl.SetStyleOverrides(
+            [
+                new("opacity", showTrail ? "1" : "0"),
+                new("pointer-events", showTrail ? "auto" : "none"),
+            ]);
+        }
     }
 
     private void EndDrag(PointerEvent e, bool cancelled)
@@ -306,11 +346,13 @@ public sealed partial class SwipeableRow : Component
             return;
         }
         _pointerId = null;
+        _isDragging = false;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
 
-        double current = _offsetX.Peek();
+        double current = _liveOffsetX;
         bool armed = _fullSwipeArmed;
         _fullSwipeArmed = false;
+        ClearDragOverrides();
 
         if (cancelled)
         {
@@ -352,6 +394,26 @@ public sealed partial class SwipeableRow : Component
         }
 
         Close();
+    }
+
+    private void ClearDragOverrides()
+    {
+        _rootRef.Current?.SetAttributeOverride("data-swipe-offset", null);
+        if (_contentRef.Current is { } contentEl)
+        {
+            contentEl.SetStyleOverride("transform", null);
+            contentEl.SetStyleOverride("transition", null);
+        }
+        if (_leadingTrayRef.Current is { } leadEl)
+        {
+            leadEl.SetStyleOverride("opacity", null);
+            leadEl.SetStyleOverride("pointer-events", null);
+        }
+        if (_trailingTrayRef.Current is { } trailEl)
+        {
+            trailEl.SetStyleOverride("opacity", null);
+            trailEl.SetStyleOverride("pointer-events", null);
+        }
     }
 
     private void InvokeAction(SwipeRowAction action, SwipeRowSide side)

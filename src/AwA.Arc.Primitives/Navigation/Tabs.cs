@@ -24,6 +24,9 @@ public sealed partial class Tabs : Component
 {
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly string _id = ArcParts.NextId("arc-tabs");
+    private readonly List<string> _triggerOrder = new();
+    private string? _previousValue;
+    private int _direction = 1;
 
     public string? Value { get; set; }
     public string? DefaultValue { get; set; }
@@ -41,6 +44,17 @@ public sealed partial class Tabs : Component
             DefaultValue ?? "",
             ValueChanged);
 
+        if (_previousValue is not null && !string.Equals(_previousValue, activeValue, StringComparison.Ordinal))
+        {
+            int prevIdx = _triggerOrder.IndexOf(_previousValue);
+            int nextIdx = _triggerOrder.IndexOf(activeValue);
+            if (prevIdx >= 0 && nextIdx >= 0)
+            {
+                _direction = nextIdx >= prevIdx ? 1 : -1;
+            }
+        }
+        _previousValue = activeValue;
+
         var root = ArcParts.Style(
             new Div { Children = Children ?? new NodeList() },
             "arc-tabs",
@@ -49,14 +63,24 @@ public sealed partial class Tabs : Component
             Rest);
         root.Attributes["data-variant"] = Variant == TabsVariant.Line ? "line" : "pill";
 
-        return Provide(new Scope(_id, activeValue, Variant, _value), root);
+        return Provide(new Scope(_id, activeValue, Variant, _value, _direction, RegisterTriggerOrder), root);
     }
 
-    internal sealed class Scope(string id, string activeValue, TabsVariant variant, ControllableState<string> state)
+    private void RegisterTriggerOrder(string value)
+    {
+        if (!_triggerOrder.Contains(value))
+        {
+            _triggerOrder.Add(value);
+        }
+    }
+
+    internal sealed class Scope(string id, string activeValue, TabsVariant variant, ControllableState<string> state, int direction, Action<string> registerTrigger)
     {
         internal string ActiveValue { get; } = activeValue;
         internal TabsVariant Variant { get; } = variant;
+        internal int Direction { get; } = direction;
         internal void Select(string value) => state.Set(value);
+        internal void RegisterTrigger(string value) => registerTrigger(value);
         internal string TriggerId(string value) => id + "-trigger-" + value;
         internal string ContentId(string value) => id + "-content-" + value;
     }
@@ -66,12 +90,15 @@ public sealed partial class Tabs : Component
 public sealed partial class TabsList : Component
 {
     private readonly Ref<Element> _listRef = new();
+    private readonly Ref<Element> _indicatorRef = new();
     private Dictionary<string, Ref<Element>>? _triggerRefs;
     private readonly State<(float Left, float Width, bool Ready)> _indicator = new((0f, 0f, false));
     private float _lastListWidth = float.NaN;
     private float _lastTriggerRelLeft = float.NaN;
     private float _lastTriggerWidth = float.NaN;
     private string? _lastMeasuredValue;
+    private float _appliedLeft;
+    private float _appliedWidth;
 
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
@@ -113,17 +140,20 @@ public sealed partial class TabsList : Component
 
         if (indicator.Ready)
         {
+            float left = _appliedWidth > 0f ? _appliedLeft : indicator.Left;
+            float width = _appliedWidth > 0f ? _appliedWidth : indicator.Width;
             var slidingIndicator = new Span
             {
                 Key = "__arc-tabs-indicator",
+                Ref = _indicatorRef,
                 Class = isLine
                     ? "pointer-events-none absolute -bottom-px left-0 z-0 h-[2px] rounded-pill bg-foreground"
                     : "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
                 Style = string.Concat(
                     "transform: translateX(",
-                    indicator.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    left.ToString("0.##", CultureInfo.InvariantCulture),
                     "px); width: ",
-                    indicator.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
             slidingIndicator.Attributes["aria-hidden"] = "true";
@@ -167,7 +197,17 @@ public sealed partial class TabsList : Component
                     : 0f;
                 float left = relLeft - borderLeft;
                 float width = triggerRect.Width;
+                _appliedLeft = left;
+                _appliedWidth = width;
                 var prev = _indicator.Peek();
+                if (prev.Ready && _indicatorRef.Current is { IsAttached: true } indEl)
+                {
+                    indEl.SetStyleOverrides([
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("width", FormattableString.Invariant($"{width:0.##}px")),
+                    ]);
+                    return;
+                }
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
                 {
                     _indicator.Value = (left, width, true);
@@ -220,6 +260,7 @@ public sealed partial class TabsTrigger : Component
         bool hasListScope = TryUse<TabsList.ListScope>(out var listScope);
         bool indicatorReady = hasListScope && listScope.IndicatorReady;
         string value = Value;
+        scope.RegisterTrigger(value);
         bool active = string.Equals(scope.ActiveValue, value, StringComparison.Ordinal);
 
         string defaultClass = scope.Variant == TabsVariant.Line
@@ -288,6 +329,10 @@ public sealed partial class TabsContent : Component
         if (!active && !ForceMount)
             return new Fragment();
 
+        string directionAnim = scope.Direction < 0
+            ? "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-control data-[state=active]:animate-arc-tab-prev"
+            : "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-control data-[state=active]:animate-arc-tab-next";
+
         var panel = ArcParts.Style(
             new Div
             {
@@ -297,12 +342,13 @@ public sealed partial class TabsContent : Component
                 Children = Children ?? new NodeList(),
             },
             "arc-tabs-content",
-            "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-control data-[state=active]:animate-arc-tab-next",
+            directionAnim,
             Class,
             Rest);
 
         panel.Attributes["aria-labelledby"] = scope.TriggerId(Value);
         panel.Attributes["data-state"] = active ? "active" : "inactive";
+        panel.Attributes["data-direction"] = scope.Direction < 0 ? "prev" : "next";
         if (!active)
         {
             panel.Style = "display: none";

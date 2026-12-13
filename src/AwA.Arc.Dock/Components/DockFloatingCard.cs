@@ -13,11 +13,17 @@ namespace AwA.Arc.Dock;
 /// </summary>
 public sealed partial class DockFloatingCard : Component
 {
+    private readonly Ref<Element> _cardRef = new();
     private PointerDragSession<(double StartX, double StartY)> _moveDrag;
     private PointerDragSession<(double StartW, double StartH)> _resizeDrag;
     private readonly State<int> _geomTick = new(0);
+    private bool _hasPendingMove;
+    private bool _hasPendingResize;
     private double _lastTitleClickMs;
     private bool _hasLastTitleClick;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Floating model represented by this card.</summary>
     public DockFloat? Float { get; set; }
@@ -53,12 +59,14 @@ public sealed partial class DockFloatingCard : Component
 
     protected override void OnUnmount()
     {
+        ClearCardOverrides();
         _moveDrag.End();
         _resizeDrag.End();
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         _ = _geomTick.Value;
         var fl = Float;
         if (fl is null || fl.Root is null)
@@ -118,8 +126,8 @@ public sealed partial class DockFloatingCard : Component
             Style = IsLocked || maximized ? "" : "cursor: move; touch-action: none;",
             OnPointerDown = e => BeginMove(e, fl),
             OnPointerMove = e => UpdateMove(e, fl),
-            OnPointerUp = e => _moveDrag.EndIfMatches(e),
-            OnPointerCancel = _ => _moveDrag.End(),
+            OnPointerUp = e => EndMove(e, fl),
+            OnPointerCancel = _ => CancelMove(fl),
             Children =
             [
                 new Div
@@ -159,8 +167,8 @@ public sealed partial class DockFloatingCard : Component
                 Style = "cursor: nwse-resize; touch-action: none;",
                 OnPointerDown = e => BeginResize(e, fl),
                 OnPointerMove = e => UpdateResize(e, fl),
-                OnPointerUp = e => _resizeDrag.EndIfMatches(e),
-                OnPointerCancel = _ => _resizeDrag.End(),
+                OnPointerUp = e => EndResize(e, fl),
+                OnPointerCancel = _ => CancelResize(fl),
             };
             resizeGrip.Attributes["data-slot"] = "arc-dock-float-resize";
             resizeGrip.Attributes["aria-label"] = "Resize floating window";
@@ -175,6 +183,7 @@ public sealed partial class DockFloatingCard : Component
 
         var card = new Div
         {
+            Ref = _cardRef,
             Style = posStyle,
             OnPointerDown = _ =>
             {
@@ -244,6 +253,7 @@ public sealed partial class DockFloatingCard : Component
         if (OnBringToFront is not null) OnBringToFront(fl);
         else (Workspace ?? fl.Workspace)?.BringFloatToFront(fl);
 
+        _hasPendingMove = false;
         _moveDrag.Begin(bar, e, (fl.X, fl.Y));
     }
 
@@ -256,8 +266,41 @@ public sealed partial class DockFloatingCard : Component
         var (startX, startY) = _moveDrag.State;
         double nextX = Math.Max(0, startX + (e.Position.X - _moveDrag.StartPosition.X));
         double nextY = Math.Max(0, startY + (e.Position.Y - _moveDrag.StartPosition.Y));
-        fl.SetBounds(nextX, nextY, fl.Width, fl.Height);
-        _geomTick.Value = _geomTick.Peek() + 1;
+        fl.SetBoundsQuiet(nextX, nextY, fl.Width, fl.Height);
+        _hasPendingMove = true;
+        if (_cardRef.Current is { IsAttached: true } cardEl)
+        {
+            cardEl.SetStyleOverrides(
+            [
+                new("left", FormattableString.Invariant($"{nextX:0.#}px")),
+                new("top", FormattableString.Invariant($"{nextY:0.#}px")),
+            ]);
+        }
+    }
+
+    private void EndMove(PointerEvent e, DockFloat fl)
+    {
+        if (!_moveDrag.EndIfMatches(e)) return;
+        bool commit = _hasPendingMove;
+        _hasPendingMove = false;
+        ClearCardOverrides();
+        if (commit)
+        {
+            fl.SetBounds(fl.X, fl.Y, fl.Width, fl.Height);
+        }
+    }
+
+    private void CancelMove(DockFloat fl)
+    {
+        var (startX, startY) = _moveDrag.State;
+        if (!_moveDrag.End()) return;
+        bool revert = _hasPendingMove;
+        _hasPendingMove = false;
+        ClearCardOverrides();
+        if (revert)
+        {
+            fl.SetBounds(startX, startY, fl.Width, fl.Height);
+        }
     }
 
     private void BeginResize(PointerEvent e, DockFloat fl)
@@ -268,6 +311,7 @@ public sealed partial class DockFloatingCard : Component
         }
         e.PreventDefault();
         e.StopPropagation();
+        _hasPendingResize = false;
         _resizeDrag.Begin(grip, e, (fl.Width, fl.Height));
     }
 
@@ -280,7 +324,51 @@ public sealed partial class DockFloatingCard : Component
         var (startW, startH) = _resizeDrag.State;
         double nextW = Math.Max(DockFloat.MinWidth, startW + (e.Position.X - _resizeDrag.StartPosition.X));
         double nextH = Math.Max(DockFloat.MinHeight, startH + (e.Position.Y - _resizeDrag.StartPosition.Y));
-        fl.SetBounds(fl.X, fl.Y, nextW, nextH);
-        _geomTick.Value = _geomTick.Peek() + 1;
+        fl.SetBoundsQuiet(fl.X, fl.Y, nextW, nextH);
+        _hasPendingResize = true;
+        if (_cardRef.Current is { IsAttached: true } cardEl)
+        {
+            cardEl.SetStyleOverrides(
+            [
+                new("width", FormattableString.Invariant($"{nextW:0.#}px")),
+                new("height", FormattableString.Invariant($"{nextH:0.#}px")),
+            ]);
+        }
+    }
+
+    private void EndResize(PointerEvent e, DockFloat fl)
+    {
+        if (!_resizeDrag.EndIfMatches(e)) return;
+        bool commit = _hasPendingResize;
+        _hasPendingResize = false;
+        ClearCardOverrides();
+        if (commit)
+        {
+            fl.SetBounds(fl.X, fl.Y, fl.Width, fl.Height);
+        }
+    }
+
+    private void CancelResize(DockFloat fl)
+    {
+        var (startW, startH) = _resizeDrag.State;
+        if (!_resizeDrag.End()) return;
+        bool revert = _hasPendingResize;
+        _hasPendingResize = false;
+        ClearCardOverrides();
+        if (revert)
+        {
+            fl.SetBounds(fl.X, fl.Y, startW, startH);
+        }
+    }
+
+    private void ClearCardOverrides()
+    {
+        if (_cardRef.Current is { } cardEl)
+        {
+            cardEl.SetStyleOverride("left", null);
+            cardEl.SetStyleOverride("top", null);
+            cardEl.SetStyleOverride("width", null);
+            cardEl.SetStyleOverride("height", null);
+        }
     }
 }

@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.Platform;
@@ -7,15 +9,30 @@ using AwAUI.UI;
 
 namespace AwA.Arc;
 
-/// <summary>Two panes separated by an interactive draggable Arc grip handle supporting pointer drag and keyboard resizing.</summary>
+/// <summary>
+/// Two panes separated by an interactive draggable Arc grip handle supporting zero-rebuild pointer drag,
+/// smooth spring double-click reset, and keyboard resizing.
+/// </summary>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class ResizablePanels : Component
 {
     private readonly ControllableState<double> _ratio = new();
+    private readonly MotionValue _resetMotion = new(0.5);
     private readonly Ref<Element> _containerRef = new();
+    private readonly Ref<Element> _firstPaneRef = new();
+    private readonly Ref<Element> _handleRef = new();
     private PointerDragSession<double> _drag;
+    private double _liveRatio = 0.5;
+    private bool _hasLiveRatio;
+    private bool _isDragging;
     private bool _hasLastDown;
     private double _lastDownMs;
     private Point _lastDownPosition;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _resetMotion.IsAnimating;
+    internal double CurrentRatio => _hasLiveRatio ? _liveRatio : Clamp(InitialRatio);
 
     public bool Vertical { get; set; }
     public double InitialRatio { get; set; } = 0.5;
@@ -28,15 +45,53 @@ public sealed partial class ResizablePanels : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override void OnUnmount()
+    {
+        _drag.End();
+        _isDragging = false;
+        _resetMotion.Dispose();
+    }
+
+    private void ApplyRatioOverride(double ratio)
+    {
+        double clamped = Clamp(ratio);
+        _liveRatio = clamped;
+        _hasLiveRatio = true;
+
+        if (_firstPaneRef.Current is { IsAttached: true } pane)
+        {
+            pane.SetStyleOverride("flex", "0 0 " + FormatPercent(clamped) + "%");
+        }
+        if (_handleRef.Current is { IsAttached: true } handle)
+        {
+            handle.SetAttributeOverride("aria-valuenow", Math.Round(clamped * 100.0).ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void ClearRatioOverride()
+    {
+        _firstPaneRef.Current?.SetStyleOverride("flex", null);
+        _handleRef.Current?.SetAttributeOverride("aria-valuenow", null);
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
+        _resetMotion.OnUpdate ??= ApplyRatioOverride;
         double ratio = Clamp(_ratio.Sync(Ratio, Clamp(InitialRatio), RatioChanged));
+        if (!_isDragging && !_resetMotion.IsAnimating)
+        {
+            _liveRatio = ratio;
+            _hasLiveRatio = true;
+        }
         bool horizontal = !Vertical;
+        double renderRatio = (_isDragging || _resetMotion.IsAnimating) && _hasLiveRatio ? _liveRatio : ratio;
 
         var firstPane = new Div
         {
+            Ref = _firstPaneRef,
             Class = "min-h-0 min-w-0 overflow-auto",
-            Style = "flex: 0 0 " + FormatPercent(ratio) + "%; min-width: 0; min-height: 0; box-sizing: border-box;",
+            Style = "flex: 0 0 " + FormatPercent(renderRatio) + "%; min-width: 0; min-height: 0; box-sizing: border-box;",
             Children = First is null ? [] : [First],
         };
         firstPane.Attributes["data-slot"] = "arc-resizable-pane";
@@ -66,6 +121,7 @@ public sealed partial class ResizablePanels : Component
 
         var handle = new Div
         {
+            Ref = _handleRef,
             Role = Role.Separator,
             TabIndex = 0,
             Class = horizontal
@@ -75,16 +131,17 @@ public sealed partial class ResizablePanels : Component
             Children = [hitArea, gripPill],
             OnPointerDown = e => HandlePointerDown(e),
             OnPointerMove = e => HandlePointerMove(e, horizontal),
-            OnPointerUp = e => _drag.EndIfMatches(e),
-            OnPointerCancel = _ => _drag.End(),
+            OnPointerUp = e => HandlePointerEnd(e),
+            OnPointerCancel = _ => HandlePointerCancel(),
             OnKeyDown = e => HandleKeyDown(e, horizontal),
         };
         handle.AriaLabel = "Resize panels";
         handle.Attributes["data-slot"] = "arc-resizable-handle";
+        handle.Attributes["data-dragging"] = _isDragging ? "true" : "false";
         handle.Attributes["aria-orientation"] = horizontal ? "vertical" : "horizontal";
         handle.Attributes["aria-valuemin"] = Math.Round(MinRatio * 100).ToString(CultureInfo.InvariantCulture);
         handle.Attributes["aria-valuemax"] = Math.Round(MaxRatio * 100).ToString(CultureInfo.InvariantCulture);
-        handle.Attributes["aria-valuenow"] = Math.Round(ratio * 100).ToString(CultureInfo.InvariantCulture);
+        handle.Attributes["aria-valuenow"] = Math.Round(renderRatio * 100).ToString(CultureInfo.InvariantCulture);
 
         var secondPane = new Div
         {
@@ -110,8 +167,6 @@ public sealed partial class ResizablePanels : Component
         return container;
     }
 
-    protected override void OnUnmount() => _drag.End();
-
     private void HandlePointerDown(PointerEvent e)
     {
         if (e.DefaultPrevented || e.Button != PointerButtons.Left || e.CurrentTarget is not { IsDisabled: false } handle)
@@ -129,11 +184,34 @@ public sealed partial class ResizablePanels : Component
         e.PreventDefault();
         if (doubleClick)
         {
-            _ratio.Set(Clamp(InitialRatio));
+            double target = Clamp(InitialRatio);
+            double from = CurrentRatio;
+            if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full &&
+                Root?.Clock is { } clock &&
+                Math.Abs(from - target) > 0.002)
+            {
+                _resetMotion.Jump(from);
+                _resetMotion.AnimateTo(clock, target, ArcSpring.Smooth, onSettled: () =>
+                {
+                    if (!IsMounted) return;
+                    ClearRatioOverride();
+                    _ratio.Set(target);
+                });
+            }
+            else
+            {
+                _resetMotion.Stop();
+                ClearRatioOverride();
+                _ratio.Set(target);
+            }
             return;
         }
 
-        _drag.Begin(handle, e, _ratio.Value);
+        _resetMotion.Stop();
+        double startRatio = CurrentRatio;
+        _drag.Begin(handle, e, startRatio);
+        _isDragging = true;
+        _handleRef.Current?.SetAttributeOverride("data-dragging", "true");
     }
 
     private void HandlePointerMove(PointerEvent e, bool horizontal)
@@ -148,7 +226,40 @@ public sealed partial class ResizablePanels : Component
 
         var start = _drag.StartPosition;
         double delta = (horizontal ? e.Position.X - start.X : e.Position.Y - start.Y) / extent;
-        _ratio.Set(Clamp(_drag.State + delta));
+        double next = Clamp(_drag.State + delta);
+        if (Math.Abs(next - _liveRatio) < 1e-5)
+            return;
+
+        // Zero-rebuild live drag: update pane flex & ARIA imperatively without rebuilding both child subtrees!
+        ApplyRatioOverride(next);
+        if (Ratio.HasValue)
+        {
+            RatioChanged?.Invoke(next);
+        }
+    }
+
+    private void HandlePointerEnd(PointerEvent e)
+    {
+        if (!_drag.EndIfMatches(e))
+            return;
+
+        _isDragging = false;
+        _handleRef.Current?.SetAttributeOverride("data-dragging", null);
+        double committed = CurrentRatio;
+        ClearRatioOverride();
+        _ratio.Set(committed);
+    }
+
+    private void HandlePointerCancel()
+    {
+        if (!_drag.End())
+            return;
+
+        _isDragging = false;
+        _handleRef.Current?.SetAttributeOverride("data-dragging", null);
+        double committed = CurrentRatio;
+        ClearRatioOverride();
+        _ratio.Set(committed);
     }
 
     private void HandleKeyDown(KeyEvent e, bool horizontal)
@@ -157,12 +268,13 @@ public sealed partial class ResizablePanels : Component
             return;
 
         double step = (e.Modifiers & KeyModifiers.Shift) != 0 ? 0.1 : 0.02;
+        double cur = CurrentRatio;
         double? next = e.Key switch
         {
-            "ArrowLeft" when horizontal => _ratio.Value - step,
-            "ArrowRight" when horizontal => _ratio.Value + step,
-            "ArrowUp" when !horizontal => _ratio.Value - step,
-            "ArrowDown" when !horizontal => _ratio.Value + step,
+            "ArrowLeft" when horizontal => cur - step,
+            "ArrowRight" when horizontal => cur + step,
+            "ArrowUp" when !horizontal => cur - step,
+            "ArrowDown" when !horizontal => cur + step,
             "Home" => MinRatio,
             "End" => MaxRatio,
             _ => null,
@@ -171,6 +283,8 @@ public sealed partial class ResizablePanels : Component
             return;
 
         e.PreventDefault();
+        _resetMotion.Stop();
+        ClearRatioOverride();
         _ratio.Set(Clamp(value));
     }
 

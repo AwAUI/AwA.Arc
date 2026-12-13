@@ -877,6 +877,20 @@ public sealed class DockWorkspace
         {
             return;
         }
+        bool alreadyOnTop = dockFloat.ZOrder > 0;
+        for (int i = 0; i < _floats.Count; i++)
+        {
+            var other = _floats[i];
+            if (!ReferenceEquals(other, dockFloat) && other.ZOrder >= dockFloat.ZOrder)
+            {
+                alreadyOnTop = false;
+                break;
+            }
+        }
+        if (alreadyOnTop)
+        {
+            return;
+        }
         int nextZ = _nextFloatZOrder++;
         if (dockFloat.ZOrder != nextZ)
         {

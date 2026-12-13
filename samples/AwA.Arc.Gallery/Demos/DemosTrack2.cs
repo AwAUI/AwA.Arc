@@ -804,16 +804,16 @@ public static partial class ComponentDemoRegistry
         map["back-to-top"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Interactive scroll threshold & return to top",
-                    "Simulate scrolling down a long feed to reveal BackToTop past Threshold = 200px, then click it to snap back to 0px.",
+                    "Live scroll feed, progress ring & spring return",
+                    "Bind directly to a ScrollController for zero-rebuild scroll tracking, a live circular accent progress ring, and interruptible spring smooth scroll back to top.",
                     toasts => new Track2BackToTopHeroDemo { Toasts = toasts },
                     """
                     new BackToTop
                     {
-                        ScrollOffset = scrollY,
-                        Threshold = 200,
-                        Label = "Top",
-                        OnScrollToTop = () => scrollY = 0,
+                        ScrollController = scroller,
+                        Threshold = 140,
+                        ShowProgress = true,
+                        SmoothScroll = true,
                     };
                     """,
                     IsHero: true),
@@ -837,8 +837,10 @@ public static partial class ComponentDemoRegistry
                     """),
             ],
             [
-                new("ScrollOffset", "double", "0", "Current vertical scroll position in pixels."),
+                new("ScrollController", "ScrollController?", "null", "Direct scroll controller observed with zero parent rebuilds and spring return."),
+                new("ScrollOffset", "double", "0", "Manual vertical scroll position when ScrollController is null."),
                 new("Threshold", "double", "200", "Offset above which the trigger appears."),
+                new("ShowProgress / SmoothScroll", "bool", "false / true", "Circular accent scroll progress ring and spring smooth scroll-to-top."),
                 new("Placement", "BackToTopPlacement", "BottomRight", "Corner anchor: BottomRight, BottomLeft, TopRight, TopLeft."),
                 new("Label / Size", "string? / ControlSize", "null / Medium", "Optional text label and button scale."),
                 new("OnScrollToTop", "Action?", "null", "Callback invoked when activated."),
@@ -847,13 +849,15 @@ public static partial class ComponentDemoRegistry
         map["cyclic-panel"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Seamless wrap-around horizontal carousel",
-                    "Step endlessly past the last item back into the first, or jump directly to any slot index.",
+                    "Seamless wrap-around spring carousel with swipe",
+                    "Drag horizontally or click arrows to slide endlessly past the last item into the first with zero-rebuild spring physics and off-edge wrap buffers.",
                     _ => new Track2CyclicPanelHeroDemo(),
                     """
                     new CyclicPanel
                     {
                         VisibleItemCount = 3,
+                        EnableSwipe = true,
+                        AnimateTransitions = true,
                         Offset = offset,
                         OffsetChanged = i => offset = i,
                         Items = featureTiles,
@@ -897,19 +901,21 @@ public static partial class ComponentDemoRegistry
                 new("Orientation", "CyclicOrientation", "Horizontal", "Horizontal or Vertical layout direction."),
                 new("VisibleItemCount", "int", "3", "Number of simultaneously visible slots."),
                 new("Offset / OffsetChanged", "int? / Action<int>?", "0 / null", "Controlled starting slot index."),
+                new("EnableSwipe / AnimateTransitions", "bool", "true / true", "Zero-rebuild pointer drag/flick and spring slide transitions."),
                 new("ShowControls", "bool", "true", "Shows previous/next wrap controls."),
             ]);
 
         map["full-screen-panel"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Expandable analytics stage",
-                    "Click Full screen (or the external toggle) to expand a chart, log, or canvas over the viewport; press Escape to restore.",
+                    "FLIP morph expandable analytics stage",
+                    "Click Full screen to morph smoothly from the inline card into the viewport overlay or blurred backdrop stage; press Escape to restore.",
                     _ => new Track2FullScreenPanelHeroDemo(),
                     """
                     new FullScreenPanel
                     {
                         Title = "Cluster Telemetry Canvas",
+                        Mode = FullScreenMode.Overlay,
                         IsFullScreen = expanded,
                         FullScreenChanged = v => expanded = v,
                         ExitOnEscape = true,
@@ -919,7 +925,7 @@ public static partial class ComponentDemoRegistry
                     IsHero: true),
                 new ComponentDemoSection(
                     "Viewport mode container",
-                    "Use FullScreenMode.Viewport to expand inside a framed viewport overlay with backdrop scrim.",
+                    "Use FullScreenMode.Viewport to expand inside a framed viewport overlay with blurred backdrop scrim.",
                     _ => new FullScreenPanel
                     {
                         Title = "SQL Query Inspector",
@@ -969,15 +975,14 @@ public static partial class ComponentDemoRegistry
         map["sticky"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Pinned section headers with stuck elevation",
-                    "Toggle stuck elevation or switch between Top and Bottom edge pinning for grouped feeds and action bars.",
+                    "Live scrollable pinned section headers",
+                    "Scroll the release feed to watch Sticky headers pin automatically with frosted backdrop blur, elevation shadow, and zero rebuilds between crossings.",
                     _ => new Track2StickyHeroDemo(),
                     """
                     new Sticky
                     {
                         Edge = StickyEdge.Top,
-                        Offset = 0,
-                        IsStuck = isStuck,
+                        ScrollController = scroller,
                         ElevateWhenStuck = true,
                         Children = [headerBar],
                     };
@@ -1023,21 +1028,25 @@ public static partial class ComponentDemoRegistry
             [
                 new("Edge", "StickyEdge", "Top", "Edge to stick against: Top or Bottom."),
                 new("Offset", "float", "0", "Pin offset in logical pixels."),
-                new("IsStuck / ElevateWhenStuck", "bool", "false / true", "Applies elevated surface shadow while pinned."),
+                new("ScrollController / AutoObserveScroll", "ScrollController? / bool", "null / true", "Observes scroll container to detect stuck state with zero idle rebuilds."),
+                new("IsStuck / ElevateWhenStuck", "bool", "false / true", "Applies frosted surface blur & shadow while pinned."),
+                new("StuckChanged", "Action<bool>?", "null", "Raised when automatic stuck state flips."),
                 new("Enabled", "bool", "true", "Temporarily disables sticky behavior when false."),
             ]);
 
         map["tile-panel"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Bento dashboard grid with span packing",
-                    "Switch column count (3 / 4 / 5) to watch multi-span tiles pack cleanly without overlap.",
+                    "Dense bento dashboard with 2D FLIP spring reflow",
+                    "Switch column counts, toggle dense packing, or shuffle tiles to watch multi-span bento cards glide smoothly into place without gaps.",
                     _ => new Track2TilePanelHeroDemo(),
                     """
                     new TilePanel
                     {
                         Columns = 4,
                         RowHeight = 76f,
+                        Dense = true,
+                        AnimateLayout = true,
                         Tiles =
                         [
                             new("hero", heroTile, ColumnSpan: 2, RowSpan: 2),
@@ -1072,20 +1081,22 @@ public static partial class ComponentDemoRegistry
             [
                 new("Columns", "int", "4", "Total grid columns."),
                 new("RowHeight / Gap", "float", "104 / 12", "Base row height and inter-tile gap in logical pixels."),
+                new("Dense / AnimateLayout", "bool", "true / true", "Dense hole-free packing and zero-rebuild 2D FLIP spring reflow."),
                 new("Tiles", "IReadOnlyList<TileItem>?", "null", "Tiles with ColumnSpan and RowSpan."),
             ]);
 
         map["waterfall-panel"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Shortest-column masonry gallery",
-                    "Variable-height cards automatically balance into the shortest column. Toggle between 2, 3, and 4 columns.",
+                    "Shortest-column masonry with 2D FLIP spring reflow",
+                    "Variable-height cards balance into the shortest column and glide smoothly on 2D springs when changing columns, shuffling, or inserting cards.",
                     _ => new Track2WaterfallPanelHeroDemo(),
                     """
                     new WaterfallPanel
                     {
                         Columns = 3,
                         Gap = 12f,
+                        AnimateLayout = true,
                         Items = masonryCards,
                     };
                     """,
@@ -1111,8 +1122,9 @@ public static partial class ComponentDemoRegistry
                     """),
             ],
             [
-                new("Columns", "int", "3", "Number of masonry columns."),
+                new("Columns / MinColumnWidth", "int / float?", "3 / null", "Column count or optional responsive minimum column width."),
                 new("Gap", "float", "12", "Spacing between columns and stacked items."),
+                new("AnimateLayout", "bool", "true", "Smooth 2D FLIP spring reflow with zero per-frame rebuilds."),
                 new("Items", "IReadOnlyList<WaterfallItem>?", "null", "Items with EstimatedHeight hints for shortest-column balancing."),
             ]);
 
@@ -3191,14 +3203,51 @@ public static partial class ComponentDemoRegistry
 
     private sealed partial class Track2BackToTopHeroDemo : Component
     {
-        private readonly State<double> _offset = new(420);
+        private readonly ScrollController _scroller = new();
+        private readonly State<string> _style = new("progress");
+        private bool _seededScroll;
         public ToastStore? Toasts { get; set; }
 
         protected override Node Build()
         {
+            bool progressMode = _style.Value == "progress";
+            UseEffect(() =>
+            {
+                if (_seededScroll) return null;
+                _seededScroll = true;
+                Root?.RequestAfterLayout(() =>
+                {
+                    if (IsMounted) _scroller.JumpTo(0f, 340f);
+                });
+                return null;
+            });
+
+            var rows = new NodeList(12);
+            for (int i = 1; i <= 12; i++)
+            {
+                rows.Add(new Div
+                {
+                    Key = "feed-" + i.ToString(CultureInfo.InvariantCulture),
+                    Class = "flex items-center justify-between rounded-control border border-border-subtle bg-surface-muted/35 px-3 py-2.5",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-col gap-0.5",
+                            Children =
+                            [
+                                new UIText($"Release milestone #{i:00}") { Class = "text-xs font-medium text-foreground" },
+                                new UIText("Zero-rebuild ScrollController observation & spring return") { Class = "text-[11px] text-secondary" },
+                            ],
+                        },
+                        new Badge { Variant = i % 3 == 0 ? BadgeVariant.Accent : BadgeVariant.Default, Children = [new UIText($"v2.{i}")] },
+                    ],
+                });
+            }
+
             return new Div
             {
-                Class = "flex w-full max-w-[520px] flex-col gap-3",
+                Class = "flex w-full max-w-[540px] flex-col gap-3",
                 Children =
                 [
                     new Div
@@ -3206,40 +3255,44 @@ public static partial class ComponentDemoRegistry
                         Class = "flex flex-wrap items-center justify-between gap-2",
                         Children =
                         [
-                            new UIText($"Scroll offset: {_offset.Value:0}px (threshold: 200px)") { Class = "text-xs text-secondary" },
+                            new SegmentedControl
+                            {
+                                Size = ControlSize.Small,
+                                Value = _style.Value,
+                                ValueChanged = v => _style.Value = v,
+                                Options = [new("progress", "Progress Ring"), new("pill", "Labeled Pill")],
+                            },
                             new Div
                             {
                                 Class = "flex items-center gap-1.5",
                                 Children =
                                 [
-                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _offset.Value = 80, Children = [new UIText("80px")] },
-                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _offset.Value = 360, Children = [new UIText("360px")] },
-                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _offset.Value = 840, Children = [new UIText("840px")] },
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 0f), Children = [new UIText("Top")] },
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 300f), Children = [new UIText("300px")] },
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 9999f), Children = [new UIText("Bottom")] },
                                 ],
                             },
                         ],
                     },
                     new Div
                     {
-                        Class = "relative h-36 w-full rounded-panel border border-border-subtle bg-surface p-4",
+                        Class = "relative h-56 w-full overflow-hidden rounded-panel border border-border-subtle bg-surface",
                         Children =
                         [
-                            new UIText(_offset.Value >= 200
-                                ? "Scrolled past 200px — click the floating BackToTop button in the corner."
-                                : "Near top of page — BackToTop stays hidden below 200px.")
+                            new Div
                             {
-                                Class = "text-xs text-secondary",
+                                Class = "flex h-full w-full flex-col gap-2 overflow-y-auto overscroll-contain p-3.5",
+                                ScrollController = _scroller,
+                                Children = rows,
                             },
                             new BackToTop
                             {
-                                ScrollOffset = _offset.Value,
-                                Threshold = 200,
-                                Label = "Top",
-                                OnScrollToTop = () =>
-                                {
-                                    _offset.Value = 0;
-                                    Toasts?.Show("Returned to top", "Scroll offset reset to 0px", ToastTone.Info, 1500);
-                                },
+                                ScrollController = _scroller,
+                                Threshold = 140,
+                                ShowProgress = progressMode,
+                                SmoothScroll = true,
+                                Label = progressMode ? null : "Top",
+                                OnScrollToTop = () => Toasts?.Show("Springing to top", "Zero-rebuild smooth scroll initiated", ToastTone.Info, 1500),
                             },
                         ],
                     },
@@ -3262,6 +3315,8 @@ public static partial class ComponentDemoRegistry
                     new CyclicPanel
                     {
                         VisibleItemCount = 3,
+                        EnableSwipe = true,
+                        AnimateTransitions = true,
                         Offset = _offset.Value,
                         OffsetChanged = i => _offset.Value = i,
                         Items =
@@ -3279,7 +3334,7 @@ public static partial class ComponentDemoRegistry
                         Class = "flex items-center justify-between text-xs text-secondary",
                         Children =
                         [
-                            new UIText($"Active leading slot index: {_offset.Value}"),
+                            new UIText($"Active leading slot: {_offset.Value} · drag or use arrows to loop seamlessly"),
                             new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _offset.Value = 0, Children = [new UIText("Reset to 0")] },
                         ],
                     },
@@ -3292,6 +3347,7 @@ public static partial class ComponentDemoRegistry
     {
         private readonly State<bool> _full = new(false);
         private readonly State<string> _range = new("1h");
+        private readonly State<string> _mode = new("overlay");
 
         protected override Node Build()
         {
@@ -3302,14 +3358,32 @@ public static partial class ComponentDemoRegistry
                 _ => ("14.2k req/s", "24.6 ms", "12 / 12", "+6.1% vs prev hour"),
             };
 
+            var mode = _mode.Value == "viewport" ? FullScreenMode.Viewport : FullScreenMode.Overlay;
+
             return new Div
             {
                 Class = "flex w-full max-w-[580px] flex-col gap-3",
                 Children =
                 [
+                    new Div
+                    {
+                        Class = "flex items-center justify-between gap-2",
+                        Children =
+                        [
+                            new UIText("Presentation mode:") { Class = "text-xs text-secondary" },
+                            new SegmentedControl
+                            {
+                                Size = ControlSize.Small,
+                                Value = _mode.Value,
+                                ValueChanged = v => _mode.Value = v,
+                                Options = [new("overlay", "Overlay"), new("viewport", "Viewport Scrim")],
+                            },
+                        ],
+                    },
                     new FullScreenPanel
                     {
                         Title = "Cluster Telemetry Canvas",
+                        Mode = mode,
                         IsFullScreen = _full.Value,
                         FullScreenChanged = v => _full.Value = v,
                         ExitOnEscape = true,
@@ -3350,7 +3424,7 @@ public static partial class ComponentDemoRegistry
                                         Class = "flex items-center justify-between rounded-control border border-border-subtle bg-surface-muted/50 px-3 py-2 text-xs text-secondary",
                                         Children =
                                         [
-                                            new UIText("State is preserved when toggling full screen."),
+                                            new UIText("State is preserved while FLIP-morphing into full screen."),
                                             new UIText($"Window: {_range.Value}") { Class = "font-mono text-[11px] text-muted" },
                                         ],
                                     },
@@ -3358,7 +3432,7 @@ public static partial class ComponentDemoRegistry
                             },
                         ],
                     },
-                    new UIText(_full.Value ? "Viewing in fullscreen overlay (press Esc to exit)." : "Click Full screen in the header to expand over the viewport.")
+                    new UIText(_full.Value ? "Viewing in fullscreen overlay (press Esc to exit)." : "Click Full screen in the header to morph smoothly over the viewport.")
                     {
                         Class = "text-xs text-muted",
                     },
@@ -3369,64 +3443,110 @@ public static partial class ComponentDemoRegistry
 
     private sealed partial class Track2StickyHeroDemo : Component
     {
-        private readonly State<bool> _stuck = new(true);
+        private readonly ScrollController _scroller = new();
+        private readonly State<bool> _decStuck = new(false);
 
         protected override Node Build()
         {
+            Node MakeReleaseGroup(string key, string heading, bool showLiveBadge, string[] notes)
+            {
+                var items = new NodeList(notes.Length);
+                for (int i = 0; i < notes.Length; i++)
+                {
+                    items.Add(new Div
+                    {
+                        Key = key + "-item-" + i.ToString(CultureInfo.InvariantCulture),
+                        Class = "rounded-control border border-border-subtle/70 bg-surface-muted/30 px-3 py-2 text-xs text-secondary",
+                        Children = [new UIText(notes[i])],
+                    });
+                }
+
+                return new Div
+                {
+                    Key = key,
+                    Class = "flex flex-col",
+                    Children =
+                    [
+                        new Sticky
+                        {
+                            Edge = StickyEdge.Top,
+                            Offset = 0,
+                            ScrollController = _scroller,
+                            ElevateWhenStuck = true,
+                            StuckChanged = showLiveBadge ? s => _decStuck.Value = s : null,
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-foreground",
+                                    Children =
+                                    [
+                                        new UIText(heading),
+                                        new Badge
+                                        {
+                                            Variant = showLiveBadge && _decStuck.Value ? BadgeVariant.Accent : BadgeVariant.Default,
+                                            Children = [new UIText(showLiveBadge && _decStuck.Value ? "Pinned" : "Section")],
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "flex flex-col gap-2 px-4 py-3",
+                            Children = items,
+                        },
+                    ],
+                };
+            }
+
             return new Div
             {
-                Class = "flex w-full max-w-[520px] flex-col gap-3",
+                Class = "flex w-full max-w-[540px] flex-col gap-3",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex items-center justify-between",
+                        Class = "flex flex-wrap items-center justify-between gap-2",
                         Children =
                         [
-                            new UIText("Toggle stuck elevation state:") { Class = "text-xs text-secondary" },
-                            new ArcButton
+                            new UIText("Scroll feed to auto-elevate pinned headers:") { Class = "text-xs text-secondary" },
+                            new Div
                             {
-                                Size = ControlSize.Small,
-                                Variant = ButtonVariant.Secondary,
-                                OnClick = _ => _stuck.Value = !_stuck.Value,
-                                Children = [new UIText(_stuck.Value ? "IsStuck = true" : "IsStuck = false")],
+                                Class = "flex items-center gap-1.5",
+                                Children =
+                                [
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 0f), Children = [new UIText("Top")] },
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 150f), Children = [new UIText("Mid")] },
+                                    new ArcButton { Size = ControlSize.Small, Variant = ButtonVariant.Ghost, OnClick = _ => _scroller.JumpTo(0f, 360f), Children = [new UIText("Bottom")] },
+                                ],
                             },
                         ],
                     },
                     new Div
                     {
-                        Class = "overflow-hidden rounded-panel border border-border-subtle bg-surface",
+                        Class = "h-56 overflow-y-auto overscroll-contain rounded-panel border border-border-subtle bg-surface",
+                        ScrollController = _scroller,
                         Children =
                         [
-                            new Sticky
-                            {
-                                Edge = StickyEdge.Top,
-                                Offset = 0,
-                                IsStuck = _stuck.Value,
-                                ElevateWhenStuck = true,
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-foreground",
-                                        Children =
-                                        [
-                                            new UIText("December 2026 Releases"),
-                                            new Badge { Variant = _stuck.Value ? BadgeVariant.Accent : BadgeVariant.Default, Children = [new UIText(_stuck.Value ? "Pinned" : "Inline")] },
-                                        ],
-                                    },
-                                ],
-                            },
-                            new Div
-                            {
-                                Class = "flex flex-col gap-2 px-4 py-3 text-xs text-secondary",
-                                Children =
-                                [
-                                    new UIText("• v2.4.0 — Added 71 parity components and interactive playgrounds"),
-                                    new UIText("• v2.3.8 — Improved TreeTable keyboard focus restoration"),
-                                    new UIText("• v2.3.5 — Pure-managed GradientMesh PNG & CSS export"),
-                                ],
-                            },
+                            MakeReleaseGroup("dec", "December 2026 Releases", true,
+                            [
+                                "• v2.5.0 — Zero-rebuild 2D FLIP spring engine for WaterfallPanel & TilePanel",
+                                "• v2.4.6 — ScrollController auto-elevation for Sticky & BackToTop progress ring",
+                                "• v2.4.2 — Imperative gliding tabs, Dock sashes, and Mobile gesture drags",
+                            ]),
+                            MakeReleaseGroup("nov", "November 2026 Releases", false,
+                            [
+                                "• v2.4.0 — Added 71 parity components and interactive playgrounds",
+                                "• v2.3.8 — Improved TreeTable keyboard focus restoration",
+                                "• v2.3.5 — Pure-managed GradientMesh PNG & CSS export",
+                            ]),
+                            MakeReleaseGroup("oct", "October 2026 Releases", false,
+                            [
+                                "• v2.3.0 — Dockable IDE workspace with floating cards & auto-hide flyouts",
+                                "• v2.2.4 — Perceptually uniform OKLCH ramp tokens for light & dark themes",
+                                "• v2.2.0 — NativeAOT reflection-free compilation across all 14 packages",
+                            ]),
                         ],
                     },
                 ],
@@ -3437,10 +3557,42 @@ public static partial class ComponentDemoRegistry
     private sealed partial class Track2TilePanelHeroDemo : Component
     {
         private readonly State<string> _cols = new("4");
+        private readonly State<bool> _dense = new(true);
+        private readonly State<int> _orderVersion = new(0);
 
         protected override Node Build()
         {
             int cols = int.TryParse(_cols.Value, out int c) ? c : 4;
+            int rot = _orderVersion.Value % 3;
+
+            TileItem[] tiles = rot switch
+            {
+                1 =>
+                [
+                    new("cpu", MakeDemoTile("CPU Load", "24% avg")),
+                    new("hero", MakeDemoTile("Global Revenue", "$4.82M ARR · +12.4% QoQ"), ColumnSpan: 2, RowSpan: 2),
+                    new("net", MakeDemoTile("Edge Network", "1.48 Gbps · 240 PoPs"), ColumnSpan: 2),
+                    new("mem", MakeDemoTile("Memory", "61% used")),
+                    new("slo", MakeDemoTile("Uptime SLO", "99.99%")),
+                ],
+                2 =>
+                [
+                    new("net", MakeDemoTile("Edge Network", "1.48 Gbps · 240 PoPs"), ColumnSpan: 2),
+                    new("mem", MakeDemoTile("Memory", "61% used")),
+                    new("slo", MakeDemoTile("Uptime SLO", "99.99%")),
+                    new("hero", MakeDemoTile("Global Revenue", "$4.82M ARR · +12.4% QoQ"), ColumnSpan: 2, RowSpan: 2),
+                    new("cpu", MakeDemoTile("CPU Load", "24% avg")),
+                ],
+                _ =>
+                [
+                    new("hero", MakeDemoTile("Global Revenue", "$4.82M ARR · +12.4% QoQ"), ColumnSpan: 2, RowSpan: 2),
+                    new("cpu", MakeDemoTile("CPU Load", "24% avg")),
+                    new("mem", MakeDemoTile("Memory", "61% used")),
+                    new("net", MakeDemoTile("Edge Network", "1.48 Gbps · 240 PoPs"), ColumnSpan: 2),
+                    new("slo", MakeDemoTile("Uptime SLO", "99.99%")),
+                ],
+            };
+
             return new Div
             {
                 Class = "flex w-full max-w-[620px] flex-col gap-3",
@@ -3448,16 +3600,36 @@ public static partial class ComponentDemoRegistry
                 [
                     new Div
                     {
-                        Class = "flex items-center justify-between",
+                        Class = "flex flex-wrap items-center justify-between gap-2",
                         Children =
                         [
-                            new UIText("Grid columns:") { Class = "text-xs text-secondary" },
                             new SegmentedControl
                             {
                                 Size = ControlSize.Small,
                                 Value = _cols.Value,
                                 ValueChanged = v => _cols.Value = v,
                                 Options = [new("3", "3 cols"), new("4", "4 cols"), new("5", "5 cols")],
+                            },
+                            new Div
+                            {
+                                Class = "flex items-center gap-2",
+                                Children =
+                                [
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = _dense.Value ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                                        OnClick = _ => _dense.Value = !_dense.Value,
+                                        Children = [new UIText(_dense.Value ? "Dense: On" : "Dense: Off")],
+                                    },
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = ButtonVariant.Secondary,
+                                        OnClick = _ => _orderVersion.Value = _orderVersion.Peek() + 1,
+                                        Children = [new UIText("Shuffle")],
+                                    },
+                                ],
                             },
                         ],
                     },
@@ -3466,14 +3638,9 @@ public static partial class ComponentDemoRegistry
                         Columns = cols,
                         RowHeight = 76f,
                         Gap = 10f,
-                        Tiles =
-                        [
-                            new("hero", MakeDemoTile("Global Revenue", "$4.82M ARR · +12.4% QoQ"), ColumnSpan: 2, RowSpan: 2),
-                            new("cpu", MakeDemoTile("CPU Load", "24% avg")),
-                            new("mem", MakeDemoTile("Memory", "61% used")),
-                            new("net", MakeDemoTile("Edge Network", "1.48 Gbps · 240 PoPs"), ColumnSpan: 2),
-                            new("slo", MakeDemoTile("Uptime SLO", "99.99%")),
-                        ],
+                        Dense = _dense.Value,
+                        AnimateLayout = true,
+                        Tiles = tiles,
                     },
                 ],
             };
@@ -3483,10 +3650,40 @@ public static partial class ComponentDemoRegistry
     private sealed partial class Track2WaterfallPanelHeroDemo : Component
     {
         private readonly State<string> _cols = new("3");
+        private readonly State<int> _shuffle = new(0);
+        private readonly State<int> _extraCount = new(0);
+
+        private static readonly (string Key, string Title, string Desc, double Est)[] s_baseCards =
+        [
+            ("w1", "Motion Architecture", "Every spring transition is solved ahead of time into CSS linear() stops for zero-overhead smoothness.", 150),
+            ("w2", "OKLCH", "Uniform contrast.", 78),
+            ("w3", "TreeTable", "Hierarchy-preserving sorting with tri-state checkboxes.", 116),
+            ("w4", "QrCode", "Versions 1–40 with Rounded and Dots modules.", 102),
+            ("w5", "GradientMesh", "Pure-managed linear-light blending with film grain.", 128),
+            ("w6", "Pixel Theme", "Sweetie-16 palette.", 82),
+        ];
 
         protected override Node Build()
         {
             int cols = int.TryParse(_cols.Value, out int c) ? c : 3;
+            int rot = _shuffle.Value;
+            int extra = _extraCount.Value;
+
+            var items = new List<WaterfallItem>(s_baseCards.Length + extra);
+            for (int i = 0; i < s_baseCards.Length; i++)
+            {
+                var card = s_baseCards[(i + rot) % s_baseCards.Length];
+                items.Add(new WaterfallItem(card.Key, MakeDemoTile(card.Title, card.Desc), card.Est));
+            }
+            for (int i = 0; i < extra; i++)
+            {
+                int n = i + 1;
+                items.Add(new WaterfallItem(
+                    "extra-" + n.ToString(CultureInfo.InvariantCulture),
+                    MakeDemoTile($"Dynamic Card #{n}", n % 2 == 0 ? "Smoothly fades & slides into the shortest column." : "Zero per-frame VDOM rebuilds."),
+                    n % 2 == 0 ? 118 : 88));
+            }
+
             return new Div
             {
                 Class = "flex w-full max-w-[640px] flex-col gap-3",
@@ -3494,10 +3691,9 @@ public static partial class ComponentDemoRegistry
                 [
                     new Div
                     {
-                        Class = "flex items-center justify-between",
+                        Class = "flex flex-wrap items-center justify-between gap-2",
                         Children =
                         [
-                            new UIText("Masonry columns:") { Class = "text-xs text-secondary" },
                             new SegmentedControl
                             {
                                 Size = ControlSize.Small,
@@ -3505,21 +3701,35 @@ public static partial class ComponentDemoRegistry
                                 ValueChanged = v => _cols.Value = v,
                                 Options = [new("2", "2 cols"), new("3", "3 cols"), new("4", "4 cols")],
                             },
+                            new Div
+                            {
+                                Class = "flex items-center gap-2",
+                                Children =
+                                [
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = ButtonVariant.Secondary,
+                                        OnClick = _ => _shuffle.Value = _shuffle.Peek() + 1,
+                                        Children = [new UIText("Shuffle")],
+                                    },
+                                    new ArcButton
+                                    {
+                                        Size = ControlSize.Small,
+                                        Variant = ButtonVariant.Ghost,
+                                        OnClick = _ => _extraCount.Value = (_extraCount.Peek() + 1) % 5,
+                                        Children = [new UIText(extra == 4 ? "Reset cards" : "+ Add card")],
+                                    },
+                                ],
+                            },
                         ],
                     },
                     new WaterfallPanel
                     {
                         Columns = cols,
                         Gap = 10f,
-                        Items =
-                        [
-                            new("w1", MakeDemoTile("Motion Architecture", "Every spring transition is solved ahead of time into CSS linear() stops for zero-overhead smoothness."), 150),
-                            new("w2", MakeDemoTile("OKLCH", "Uniform contrast."), 78),
-                            new("w3", MakeDemoTile("TreeTable", "Hierarchy-preserving sorting with tri-state checkboxes."), 116),
-                            new("w4", MakeDemoTile("QrCode", "Versions 1–40 with Rounded and Dots modules."), 102),
-                            new("w5", MakeDemoTile("GradientMesh", "Pure-managed linear-light blending with film grain."), 128),
-                            new("w6", MakeDemoTile("Pixel Theme", "Sweetie-16 palette."), 82),
-                        ],
+                        AnimateLayout = true,
+                        Items = items,
                     },
                 ],
             };

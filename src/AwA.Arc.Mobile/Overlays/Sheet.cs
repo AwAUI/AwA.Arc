@@ -20,10 +20,14 @@ public sealed partial class Sheet : Component
 
     private readonly ControllableState<bool> _open = new();
     private readonly ControllableState<int> _detentIndex = new();
-    private readonly State<double> _dragY = new(0);
+    private readonly Ref<Element> _panelRef = new();
     private IDisposable? _backRegistration;
     private long? _pointerId;
     private double _startY;
+    private double _liveDragY;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public bool? Open { get; set; }
     public bool DefaultOpen { get; set; }
@@ -71,6 +75,7 @@ public sealed partial class Sheet : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         bool isOpen = _open.Sync(Open, DefaultOpen, OpenChanged);
         double[] stops = ResolveStops();
         bool hasDetents = stops.Length > 0;
@@ -97,9 +102,10 @@ public sealed partial class Sheet : Component
                     return true;
                 });
             }
-            if (!isOpen && _dragY.Peek() != 0)
+            if (!isOpen && _liveDragY != 0)
             {
-                _dragY.Value = 0;
+                _liveDragY = 0;
+                ClearPanelDragOverrides();
             }
             return () =>
             {
@@ -128,15 +134,23 @@ public sealed partial class Sheet : Component
                 {
                     _pointerId = e.PointerId;
                     _startY = e.Position.Y;
+                    _liveDragY = 0;
+                    _panelRef.Current?.SetStyleOverride("transition", "none");
                     e.CurrentTarget?.SetPointerCapture(e.PointerId);
                 },
                 OnPointerMove = e =>
                 {
                     if (_pointerId != e.PointerId) return;
                     double delta = e.Position.Y - _startY;
-                    _dragY.Value = delta < 0
+                    bool canExpandUp = hasDetents && detentIdx < stops.Length - 1;
+                    double dragY = delta < 0 && !canExpandUp
                         ? -RubberBand.Apply(-delta, RubberStretch)
                         : delta;
+                    _liveDragY = dragY;
+                    if (_panelRef.Current is { IsAttached: true } panelEl)
+                    {
+                        panelEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({dragY:0.##}px)"));
+                    }
                 },
                 OnPointerUp = e => FinishDrag(e, stops, detentIdx, cancelled: false),
                 OnPointerCancel = e => FinishDrag(e, stops, detentIdx, cancelled: true),
@@ -197,18 +211,15 @@ public sealed partial class Sheet : Component
         body.Attributes["data-slot"] = "arc-mobile-sheet-body";
         panelChildren.Add(body);
 
-        double dragOffset = _dragY.Value;
         string heightStyle = hasDetents
             ? "height: " + (stops[detentIdx] * 100.0).ToString("0.##", CultureInfo.InvariantCulture) + "vh; "
             : "max-height: 90vh; ";
-        string transformStyle = dragOffset != 0
-            ? "transform: translateY(" + dragOffset.ToString("0.##", CultureInfo.InvariantCulture) + "px);"
-            : "";
 
         var panel = new Div
         {
+            Ref = _panelRef,
             Class = "arc-mobile-sheet relative z-10 mx-auto flex w-full max-w-[540px] flex-col overflow-hidden rounded-t-[24px] border-t border-x border-border bg-surface-raised text-foreground shadow-floating",
-            Style = heightStyle + transformStyle,
+            Style = heightStyle,
             Children = panelChildren,
         };
         panel.Attributes["data-slot"] = "arc-mobile-sheet-panel";
@@ -260,8 +271,9 @@ public sealed partial class Sheet : Component
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
-        double delta = _dragY.Peek();
-        _dragY.Value = 0;
+        double delta = _liveDragY;
+        _liveDragY = 0;
+        ClearPanelDragOverrides();
 
         if (cancelled) return;
 
@@ -290,6 +302,15 @@ public sealed partial class Sheet : Component
         {
             Haptics.Trigger(HapticKind.Light);
             _open.Set(false);
+        }
+    }
+
+    private void ClearPanelDragOverrides()
+    {
+        if (_panelRef.Current is { } panelEl)
+        {
+            panelEl.SetStyleOverride("transition", null);
+            panelEl.SetStyleOverride("transform", null);
         }
     }
 

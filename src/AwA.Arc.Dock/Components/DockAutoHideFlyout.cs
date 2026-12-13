@@ -12,8 +12,13 @@ namespace AwA.Arc.Dock;
 /// </summary>
 public sealed partial class DockAutoHideFlyout : Component
 {
+    private readonly Ref<Element> _cardRef = new();
     private PointerDragSession<double> _resizeDrag;
     private readonly State<int> _resizeTick = new(0);
+    private bool _hasPendingResize;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Currently expanded auto-hide entry, or null when collapsed.</summary>
     public DockAutoHideEntry? Entry { get; set; }
@@ -40,11 +45,13 @@ public sealed partial class DockAutoHideFlyout : Component
 
     protected override void OnUnmount()
     {
+        ClearCardOverrides();
         _resizeDrag.End();
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         _ = _resizeTick.Value;
         var entry = Entry;
         if (entry is null)
@@ -121,8 +128,8 @@ public sealed partial class DockAutoHideFlyout : Component
             Style = "touch-action: none; " + (IsLocked ? "" : horizontalDrawer ? "cursor: col-resize;" : "cursor: row-resize;"),
             OnPointerDown = e => BeginResize(e, entry),
             OnPointerMove = e => UpdateResize(e, entry),
-            OnPointerUp = e => _resizeDrag.EndIfMatches(e),
-            OnPointerCancel = _ => _resizeDrag.End(),
+            OnPointerUp = e => EndResize(e),
+            OnPointerCancel = _ => CancelResize(entry),
         };
         grip.Attributes["data-slot"] = "arc-dock-flyout-grip";
 
@@ -141,6 +148,7 @@ public sealed partial class DockAutoHideFlyout : Component
         var card = ArcDockParts.Style(
             new Div
             {
+                Ref = _cardRef,
                 Style = sizeStyle,
                 OnPointerDown = e => e.StopPropagation(),
                 Children = [header, body, grip],
@@ -173,6 +181,7 @@ public sealed partial class DockAutoHideFlyout : Component
         }
         e.PreventDefault();
         e.StopPropagation();
+        _hasPendingResize = false;
         _resizeDrag.Begin(grip, e, entry.Extent);
     }
 
@@ -190,6 +199,49 @@ public sealed partial class DockAutoHideFlyout : Component
             _ => _resizeDrag.StartPosition.Y - e.Position.Y,
         };
         entry.Extent = _resizeDrag.State + delta;
-        _resizeTick.Value = _resizeTick.Peek() + 1;
+        _hasPendingResize = true;
+        if (_cardRef.Current is { IsAttached: true } cardEl)
+        {
+            bool horizontalDrawer = entry.Edge is DockEdge.Left or DockEdge.Right;
+            double clamped = Math.Clamp(entry.Extent, 180, 720);
+            cardEl.SetStyleOverride(
+                horizontalDrawer ? "width" : "height",
+                FormattableString.Invariant($"{clamped:0.#}px"));
+        }
+    }
+
+    private void EndResize(PointerEvent e)
+    {
+        if (!_resizeDrag.EndIfMatches(e)) return;
+        bool commit = _hasPendingResize;
+        _hasPendingResize = false;
+        ClearCardOverrides();
+        if (commit)
+        {
+            _resizeTick.Value = _resizeTick.Peek() + 1;
+        }
+    }
+
+    private void CancelResize(DockAutoHideEntry entry)
+    {
+        double startExtent = _resizeDrag.State;
+        if (!_resizeDrag.End()) return;
+        bool revert = _hasPendingResize;
+        _hasPendingResize = false;
+        ClearCardOverrides();
+        if (revert)
+        {
+            entry.Extent = startExtent;
+            _resizeTick.Value = _resizeTick.Peek() + 1;
+        }
+    }
+
+    private void ClearCardOverrides()
+    {
+        if (_cardRef.Current is { } cardEl)
+        {
+            cardEl.SetStyleOverride("width", null);
+            cardEl.SetStyleOverride("height", null);
+        }
     }
 }

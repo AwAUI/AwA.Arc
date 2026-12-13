@@ -505,4 +505,121 @@ public sealed class MobileControlsTests
             TextEditMenuPresenter.Platform = prev;
         }
     }
+
+    [Fact]
+    public void MobileGestures_SwipeableRow_CarouselPager_AndSheet_DragWithZeroPerMoveRebuilds()
+    {
+        using var host = new BlocksAndMobileHost(430f, 840f);
+
+        // 1. SwipeableRow: 20 pointer moves -> 0 VDOM rebuilds while tracking finger, snaps trailing open on up
+        var swipeRow = new SwipeableRow
+        {
+            LeadingActions = [new SwipeRowAction("Pin", ArcIcons.Pin)],
+            TrailingActions = [new SwipeRowAction("Delete", ArcIcons.Trash2, Destructive: true)],
+            Children = [new Div { Style = "height: 52px;", Children = [new UIText("Inbox message")] }],
+        };
+        host.Mount(new Div { Style = "width: 400px; padding: 16px;", Children = [swipeRow] });
+
+        var content = host.FindBySlot("arc-mobile-swipeable-content")!;
+        var startSwipe = content.BoundingRect.Center;
+        int swipeBuilds = swipeRow.BuildCount;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Touch, 1,
+            startSwipe, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(16)));
+        for (int i = 1; i <= 20; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Touch, 1,
+                new Point(startSwipe.X - i * 3f, startSwipe.Y), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(16 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(swipeBuilds, swipeRow.BuildCount);
+        Assert.True(swipeRow.SwipeOffset < -40.0);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Touch, 1,
+            new Point(startSwipe.X - 60f, startSwipe.Y), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(400)));
+        host.Frame();
+        Assert.Equal(SwipeRowSide.Trailing, swipeRow.RevealedSide);
+
+        // 2. CarouselPager: 20 pointer moves -> 0 VDOM rebuilds, advances page on release
+        int pageIdx = 0;
+        var pager = new CarouselPager
+        {
+            SelectedIndexChanged = i => pageIdx = i,
+            Items =
+            [
+                new Div { Style = "height: 160px;", Children = [new UIText("Slide 1")] },
+                new Div { Style = "height: 160px;", Children = [new UIText("Slide 2")] },
+                new Div { Style = "height: 160px;", Children = [new UIText("Slide 3")] },
+            ],
+        };
+        host.Mount(new Div { Style = "width: 400px; padding: 16px;", Children = [pager] });
+
+        var viewport = host.FindBySlot("arc-mobile-carousel-viewport")!;
+        var vpPt = viewport.BoundingRect.Center;
+        int pagerBuilds = pager.BuildCount;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Touch, 2,
+            vpPt, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(500)));
+        for (int i = 1; i <= 20; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Touch, 2,
+                new Point(vpPt.X - i * 4f, vpPt.Y), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(500 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(pagerBuilds, pager.BuildCount);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Touch, 2,
+            new Point(vpPt.X - 80f, vpPt.Y), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(900)));
+        host.Frame();
+        Assert.Equal(1, pageIdx);
+
+        // 3. Sheet: 20 vertical grabber drag moves -> 0 VDOM rebuilds, snaps to taller detent on release
+        int activeDetent = 0;
+        var sheet = new Sheet
+        {
+            DefaultOpen = true,
+            Title = "Options",
+            Detents = [0.4, 0.85],
+            ActiveDetentIndexChanged = idx => activeDetent = idx,
+            Children = [new Div { Style = "height: 120px;", Children = [new UIText("Sheet body")] }],
+        };
+        host.Mount(sheet);
+
+        var grabber = host.FindBySlot("arc-mobile-sheet-grabber")!;
+        var grabPt = grabber.BoundingRect.Center;
+        int sheetBuilds = sheet.BuildCount;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Touch, 3,
+            grabPt, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1000)));
+        for (int i = 1; i <= 20; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Touch, 3,
+                new Point(grabPt.X, grabPt.Y - i * 8f), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1000 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(sheetBuilds, sheet.BuildCount);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Touch, 3,
+            new Point(grabPt.X, grabPt.Y - 160f), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1400)));
+        host.Frame();
+        Assert.Equal(1, activeDetent);
+    }
 }

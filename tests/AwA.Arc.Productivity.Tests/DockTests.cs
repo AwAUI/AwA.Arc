@@ -353,4 +353,108 @@ public sealed class DockTests
         host.Frame();
         Assert.False(layout.DragSession.IsActive);
     }
+
+    [Fact]
+    public void DockLayout_SashFloatAndAutoHideDrags_ZeroRebuildsDuringPointerMove()
+    {
+        using var host = new ProductivityHost(1200, 760);
+        var ws = CreateSampleWorkspace();
+        ws.AutoHidePane("props", DockEdge.Right);
+        var fl = ws.FloatPane("output", 120, 100, 360, 240)!;
+
+        var layout = new DockLayout
+        {
+            Workspace = ws,
+            Class = "w-full h-full",
+        };
+        host.Mount(new Div { Style = "width: 1200px; height: 760px;", Children = [layout] });
+
+        // 1. Sash drag -> 0 workspace version bumps / full-tree rebuilds during 20 pointer moves!
+        var sash = host.FindBySlot("arc-dock-sash")!;
+        var sashPt = sash.BoundingRect.Center;
+        var rootSplit = (DockSplit)ws.Root!;
+        double initialFirstWeight = rootSplit.Children[0].Weight;
+        int versionBeforeSash = ws.Version;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Mouse, 1,
+            sashPt, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(16)));
+        for (int i = 1; i <= 20; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Mouse, 1,
+                new Point(sashPt.X + i * 5f, sashPt.Y), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(16 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(versionBeforeSash, ws.Version);
+        Assert.True(rootSplit.Children[0].Weight > initialFirstWeight + 0.02);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Mouse, 1,
+            new Point(sashPt.X + 100f, sashPt.Y), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(400)));
+        host.Frame();
+        Assert.Equal(versionBeforeSash + 1, ws.Version);
+
+        // 2. Floating card titlebar drag -> 0 workspace rebuilds during 20 pointer moves!
+        var titleBar = host.FindBySlot("arc-dock-float-titlebar")!;
+        var titlePt = titleBar.BoundingRect.Center;
+        double startX = fl.X;
+        int versionBeforeMove = ws.Version;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Mouse, 2,
+            titlePt, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(500)));
+        for (int i = 1; i <= 20; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Mouse, 2,
+                new Point(titlePt.X + i * 4f, titlePt.Y + i * 2f), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(500 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(versionBeforeMove, ws.Version);
+        Assert.True(fl.X >= startX + 75.0);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Mouse, 2,
+            new Point(titlePt.X + 80f, titlePt.Y + 40f), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(900)));
+        host.Frame();
+        Assert.Equal(versionBeforeMove + 1, ws.Version);
+
+        // 3. Auto-hide flyout grip drag -> 0 rebuilds during 15 pointer moves!
+        ws.ExpandFlyout("props");
+        host.Frame();
+        host.Clock.Advance(TimeSpan.FromMilliseconds(300));
+        host.Frame();
+        var flyoutGrip = host.FindBySlot("arc-dock-flyout-grip")!;
+        var gripPt = flyoutGrip.BoundingRect.Center;
+        double startExtent = ws.ExpandedFlyout!.Extent;
+        int versionBeforeFlyout = ws.Version;
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down, AwAUI.Platform.PointerType.Mouse, 3,
+            gripPt, AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1000)));
+        for (int i = 1; i <= 15; i++)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Move, AwAUI.Platform.PointerType.Mouse, 3,
+                new Point(gripPt.X - i * 4f, gripPt.Y), AwAUI.Platform.PointerButtons.None, AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1000 + i * 16)));
+            host.Frame();
+        }
+        Assert.Equal(versionBeforeFlyout, ws.Version);
+        Assert.True(ws.ExpandedFlyout!.Extent > startExtent + 40.0);
+
+        host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up, AwAUI.Platform.PointerType.Mouse, 3,
+            new Point(gripPt.X - 60f, gripPt.Y), AwAUI.Platform.PointerButtons.Left, AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1300)));
+        host.Frame();
+    }
 }

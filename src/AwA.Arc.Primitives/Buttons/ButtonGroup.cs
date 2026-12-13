@@ -10,7 +10,7 @@ namespace AwA.Arc;
 
 /// <summary>
 /// Groups adjacent buttons horizontally or vertically with shared borders, inner content press-sink
-/// (group frame stays stationary), and a gliding hover highlight across attached segments.
+/// (group frame stays stationary), and a zero-rebuild gliding hover highlight across attached segments.
 /// </summary>
 public sealed partial class ButtonGroup : Component
 {
@@ -31,7 +31,15 @@ public sealed partial class ButtonGroup : Component
         });
 
     private readonly Ref<Element> _groupRef = new();
-    private readonly State<(float Left, float Top, float Width, float Height, bool Visible)> _highlight = new((0f, 0f, 0f, 0f, false));
+    private readonly Ref<Element> _gliderRef = new();
+    private float _lastLeft;
+    private float _lastTop;
+    private float _lastWidth;
+    private float _lastHeight;
+    private bool _visible;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public Orientation Orientation { get; set; } = Orientation.Horizontal;
     public bool Attached { get; set; } = true;
@@ -41,20 +49,21 @@ public sealed partial class ButtonGroup : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         string baseClass = Attached
             ? AttachedVariants.Of(Orientation)
             : DetachedVariants.Of(Orientation);
 
-        var hl = _highlight.Value;
         var children = new NodeList();
-        if (Attached && hl.Width > 0f && hl.Height > 0f)
+        if (Attached)
         {
             var glider = new Span
             {
                 Key = "__arc-button-group-highlight",
+                Ref = _gliderRef,
                 Class = "pointer-events-none absolute top-0 left-0 z-0 rounded-[14px] bg-surface-muted",
                 Style = FormattableString.Invariant(
-                    $"transform: translate({hl.Left:0.##}px, {hl.Top:0.##}px); width: {hl.Width:0.##}px; height: {hl.Height:0.##}px; opacity: {(hl.Visible ? "1" : "0")};"),
+                    $"transform: translate({_lastLeft:0.##}px, {_lastTop:0.##}px); width: {_lastWidth:0.##}px; height: {_lastHeight:0.##}px; opacity: {(_visible ? "1" : "0")};"),
             };
             glider.Attributes["aria-hidden"] = "true";
             glider.Attributes["data-slot"] = "arc-button-group-highlight";
@@ -117,14 +126,24 @@ public sealed partial class ButtonGroup : Component
         float width = Math.Max(0f, segRect.Width - inset * 2f);
         float height = Math.Max(0f, segRect.Height - inset * 2f);
 
-        var prev = _highlight.Peek();
-        if (!prev.Visible ||
-            Math.Abs(prev.Left - left) > 0.5f ||
-            Math.Abs(prev.Top - top) > 0.5f ||
-            Math.Abs(prev.Width - width) > 0.5f ||
-            Math.Abs(prev.Height - height) > 0.5f)
+        if (!_visible ||
+            Math.Abs(_lastLeft - left) > 0.5f ||
+            Math.Abs(_lastTop - top) > 0.5f ||
+            Math.Abs(_lastWidth - width) > 0.5f ||
+            Math.Abs(_lastHeight - height) > 0.5f)
         {
-            _highlight.Value = (left, top, width, height, true);
+            _lastLeft = left;
+            _lastTop = top;
+            _lastWidth = width;
+            _lastHeight = height;
+            _visible = true;
+
+            _gliderRef.Current?.SetStyleOverrides([
+                new("transform", FormattableString.Invariant($"translate({left:0.##}px, {top:0.##}px)")),
+                new("width", FormattableString.Invariant($"{width:0.##}px")),
+                new("height", FormattableString.Invariant($"{height:0.##}px")),
+                new("opacity", "1"),
+            ]);
         }
     }
 
@@ -132,10 +151,10 @@ public sealed partial class ButtonGroup : Component
 
     private void HideHighlight()
     {
-        var prev = _highlight.Peek();
-        if (prev.Visible)
+        if (_visible)
         {
-            _highlight.Value = (prev.Left, prev.Top, prev.Width, prev.Height, false);
+            _visible = false;
+            _gliderRef.Current?.SetStyleOverride("opacity", "0");
         }
     }
 

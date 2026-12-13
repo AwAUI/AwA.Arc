@@ -19,7 +19,7 @@ public sealed record ReactionItem(
 
 /// <summary>
 /// Interactive pill reaction chips that toggle active accent styling, increment or decrement counts,
-/// and pop with P27 physical velocity-impulse spring overshoot on tap.
+/// and pop with P27 physical velocity-impulse spring overshoot on tap (zero per-frame VDOM rebuilds).
 /// </summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Per-reaction MotionValue instances are disposed in Component.OnUnmount.")]
 public sealed partial class Reactions : Component
@@ -39,7 +39,24 @@ public sealed partial class Reactions : Component
     private readonly State<int> _revision = new(0);
     private Dictionary<string, (bool Reacted, int Count)>? _overrides;
     private Dictionary<string, MotionValue>? _impulses;
+    private Dictionary<string, Ref<Element>>? _chipRefs;
     private IReadOnlyList<ReactionItem>? _overrideSource;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+
+    internal bool IsAnimating
+    {
+        get
+        {
+            if (_impulses is null) return false;
+            foreach (var mv in _impulses.Values)
+            {
+                if (mv.IsAnimating) return true;
+            }
+            return false;
+        }
+    }
 
     public IReadOnlyList<ReactionItem>? Items { get; set; }
     public Action<ReactionItem>? OnToggle { get; set; }
@@ -58,13 +75,45 @@ public sealed partial class Reactions : Component
             _impulses.Clear();
             _impulses = null;
         }
+        _chipRefs?.Clear();
+        _chipRefs = null;
         _overrides?.Clear();
         _overrides = null;
         _overrideSource = null;
     }
 
+    private Ref<Element> GetChipRef(string id)
+    {
+        _chipRefs ??= new Dictionary<string, Ref<Element>>(StringComparer.Ordinal);
+        if (!_chipRefs.TryGetValue(id, out var chipRef))
+        {
+            chipRef = new Ref<Element>();
+            _chipRefs[id] = chipRef;
+        }
+        return chipRef;
+    }
+
+    private void ApplyImpulseScale(string id, double impulseVal)
+    {
+        if (_chipRefs is null || !_chipRefs.TryGetValue(id, out var chipRef) || chipRef.Current is not { IsAttached: true } el)
+        {
+            return;
+        }
+
+        if (Math.Abs(impulseVal) > 0.0005)
+        {
+            double scale = Math.Max(0.85, 1.0 + impulseVal * ImpulseScaleFactor);
+            el.SetStyleOverride("transform", FormattableString.Invariant($"scale({scale:0.####})"));
+        }
+        else
+        {
+            el.SetStyleOverride("transform", null);
+        }
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
         _ = _revision.Value;
 
         if (!ReferenceEquals(_overrideSource, Items))
@@ -97,9 +146,9 @@ public sealed partial class Reactions : Component
                     count = local.Count;
                 }
 
-                // Only read/subscribe to MotionValue if this chip was actually tapped (zero MotionValues at rest!)
+                // Read non-reactively (Peek): 60Hz velocity-impulse pop runs via OnUpdate -> SetStyleOverride (0 per-frame DOM rebuilds!)
                 double impulseVal = (_impulses is not null && _impulses.TryGetValue(id, out var mv))
-                    ? mv.Value
+                    ? mv.Peek()
                     : 0.0;
                 double scale = Math.Max(0.85, 1.0 + impulseVal * ImpulseScaleFactor);
                 string chipStyle = Math.Abs(impulseVal) > 0.0005
@@ -124,6 +173,7 @@ public sealed partial class Reactions : Component
                 var chip = new UIButton
                 {
                     Key = id,
+                    Ref = GetChipRef(id),
                     Disabled = Disabled,
                     Class = ChipBaseClass,
                     Style = chipStyle,
@@ -167,7 +217,11 @@ public sealed partial class Reactions : Component
         _impulses ??= new Dictionary<string, MotionValue>(StringComparer.Ordinal);
         if (!_impulses.TryGetValue(id, out var mv))
         {
-            mv = new MotionValue(0);
+            string capturedId = id;
+            mv = new MotionValue(0)
+            {
+                OnUpdate = val => ApplyImpulseScale(capturedId, val),
+            };
             _impulses[id] = mv;
         }
         return mv;

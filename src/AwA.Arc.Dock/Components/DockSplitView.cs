@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -12,8 +13,16 @@ namespace AwA.Arc.Dock;
 public sealed partial class DockSplitView : Component
 {
     private readonly Ref<Element> _containerRef = new();
+    private readonly Dictionary<string, Ref<Element>> _slotRefs = new(StringComparer.Ordinal);
     private PointerDragSession<(int DividerIndex, double StartFirstWeight, double StartSecondWeight, double TotalWeight)> _sashDrag;
-    private readonly State<int> _activeSashIndex = new(-1);
+    private Element? _activeSashElement;
+    private DockSplit? _draggingSplit;
+    private double _pendingFirstWeight;
+    private double _pendingSecondWeight;
+    private bool _hasPendingResize;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Split node rendered by this view.</summary>
     public DockSplit? Split { get; set; }
@@ -49,11 +58,24 @@ public sealed partial class DockSplitView : Component
 
     protected override void OnUnmount()
     {
+        ClearDragOverrides();
         _sashDrag.End();
+        _slotRefs.Clear();
+    }
+
+    private Ref<Element> GetSlotRef(string nodeId)
+    {
+        if (!_slotRefs.TryGetValue(nodeId, out var r))
+        {
+            r = new Ref<Element>();
+            _slotRefs[nodeId] = r;
+        }
+        return r;
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var split = Split;
         if (split is null || split.Children.Count == 0)
         {
@@ -62,7 +84,6 @@ public sealed partial class DockSplitView : Component
 
         bool horizontal = split.Orientation == DockOrientation.Horizontal;
         var children = split.Children;
-        int activeSash = _activeSashIndex.Value;
         double totalWeight = split.TotalWeight();
         if (totalWeight <= 0) totalWeight = children.Count;
 
@@ -76,6 +97,7 @@ public sealed partial class DockSplitView : Component
             var slot = new Div
             {
                 Key = "slot-" + child.Id,
+                Ref = GetSlotRef(child.Id),
                 Class = "flex min-h-0 min-w-0 overflow-hidden",
                 Style = FormattableString.Invariant(
                     $"flex: 1 1 {pct:0.###}%; min-width: {(horizontal ? Math.Min(child.MinSize, 120) : 0):0.#}px; min-height: {(!horizontal ? Math.Min(child.MinSize, 80) : 0):0.#}px;"),
@@ -88,8 +110,7 @@ public sealed partial class DockSplitView : Component
             if (i < children.Count - 1)
             {
                 int dividerIdx = i;
-                bool isDraggingSash = activeSash == dividerIdx;
-                items.Add(BuildSash(split, dividerIdx, horizontal, isDraggingSash));
+                items.Add(BuildSash(split, dividerIdx, horizontal, isDragging: false));
             }
         }
 
@@ -235,7 +256,13 @@ public sealed partial class DockSplitView : Component
         double w2 = split.Children[dividerIndex + 1].Weight;
         double total = split.TotalWeight();
         _sashDrag.Begin(handle, e, (dividerIndex, w1, w2, total));
-        _activeSashIndex.Value = dividerIndex;
+        _draggingSplit = split;
+        _activeSashElement = handle;
+        _pendingFirstWeight = w1;
+        _pendingSecondWeight = w2;
+        _hasPendingResize = false;
+        handle.SetAttributeOverride("data-dragging", "true");
+        handle.SetStyleOverride("background-color", "var(--arc-accent)");
     }
 
     private void UpdateSashDrag(PointerEvent e, DockSplit split, bool horizontal)
@@ -267,23 +294,79 @@ public sealed partial class DockSplitView : Component
         double nextW1 = Math.Clamp(startW1 + deltaWeight, minWeight, pair - minWeight);
         double nextW2 = pair - nextW1;
 
-        split.ResizeChildren(idx, nextW1, idx + 1, nextW2);
+        var firstChild = split.Children[idx];
+        var secondChild = split.Children[idx + 1];
+        firstChild.Weight = nextW1;
+        secondChild.Weight = nextW2;
+        _pendingFirstWeight = nextW1;
+        _pendingSecondWeight = nextW2;
+        _hasPendingResize = true;
+
+        double safeTotal = total > 0 ? total : split.Children.Count;
+        double pct1 = (nextW1 / safeTotal) * 100.0;
+        double pct2 = (nextW2 / safeTotal) * 100.0;
+        if (_slotRefs.TryGetValue(firstChild.Id, out var firstRef) && firstRef.Current is { IsAttached: true } firstEl)
+        {
+            firstEl.SetStyleOverride("flex", FormattableString.Invariant($"1 1 {pct1:0.###}%"));
+        }
+        if (_slotRefs.TryGetValue(secondChild.Id, out var secondRef) && secondRef.Current is { IsAttached: true } secondEl)
+        {
+            secondEl.SetStyleOverride("flex", FormattableString.Invariant($"1 1 {pct2:0.###}%"));
+        }
     }
 
     private void EndSashDrag(PointerEvent e)
     {
+        var state = _sashDrag.State;
         if (_sashDrag.EndIfMatches(e))
         {
-            _activeSashIndex.Value = -1;
+            var split = _draggingSplit;
+            bool commit = _hasPendingResize;
+            double w1 = _pendingFirstWeight;
+            double w2 = _pendingSecondWeight;
+            ClearDragOverrides();
+            if (commit && split is not null)
+            {
+                split.ResizeChildren(state.DividerIndex, w1, state.DividerIndex + 1, w2);
+            }
         }
     }
 
     private void CancelSashDrag()
     {
+        var state = _sashDrag.State;
         if (_sashDrag.End())
         {
-            _activeSashIndex.Value = -1;
+            var split = _draggingSplit;
+            bool revert = _hasPendingResize;
+            ClearDragOverrides();
+            if (revert && split is not null)
+            {
+                split.ResizeChildren(state.DividerIndex, state.StartFirstWeight, state.DividerIndex + 1, state.StartSecondWeight);
+            }
         }
+    }
+
+    private void ClearDragOverrides()
+    {
+        if (_activeSashElement is { } sashEl)
+        {
+            sashEl.SetStyleOverride("background-color", null);
+            sashEl.SetAttributeOverride("data-dragging", null);
+            _activeSashElement = null;
+        }
+        if (_draggingSplit is { } split)
+        {
+            for (int i = 0; i < split.Children.Count; i++)
+            {
+                if (_slotRefs.TryGetValue(split.Children[i].Id, out var r))
+                {
+                    r.Current?.SetStyleOverride("flex", null);
+                }
+            }
+            _draggingSplit = null;
+        }
+        _hasPendingResize = false;
     }
 
     private void HandleSashKeyDown(KeyEvent e, DockSplit split, int dividerIndex, bool horizontal)

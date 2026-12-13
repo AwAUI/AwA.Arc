@@ -770,10 +770,24 @@
     transition: transform 717ms var(--ease-arc-smooth);
   }
 
-  /* P7 Gliding indicators (SegmentedControl, Tabs, BillingToggle, ButtonGroup) */
+  /* P7 Gliding indicators (SegmentedControl, Tabs, FluidTabControl, BillingToggle, ButtonGroup) */
   span[data-slot=arc-segmented-thumb],
-  span[data-slot=arc-tabs-indicator] {
+  span[data-slot=arc-tabs-indicator],
+  span[data-slot=arc-fluid-tab-indicator] {
     transition: transform 733ms var(--ease-arc-morph), width 733ms var(--ease-arc-morph);
+  }
+  button[data-slot=arc-back-to-top] {
+    transition: opacity 200ms var(--ease-arc-standard),
+                transform 360ms var(--ease-arc-snappy),
+                background-color 160ms var(--ease-arc-standard),
+                border-color 160ms var(--ease-arc-standard);
+  }
+  div[data-slot=arc-resizable-handle][data-dragging=true] {
+    background-color: var(--arc-accent);
+  }
+  div[data-slot=arc-resizable-handle][data-dragging=true] > div[data-slot=arc-resizable-grip] {
+    border-color: var(--arc-accent);
+    transform: translate(-50%, -50%) scale(1.06);
   }
   span[data-slot=arc-billing-thumb] {
     transition: transform 604ms var(--ease-arc-settle), width 604ms var(--ease-arc-settle);
@@ -813,6 +827,7 @@
     transform-origin: center center;
     transition: transform 467ms var(--ease-arc-snappy), box-shadow 160ms var(--ease-arc-standard);
   }
+  [data-slot=arc-slider][data-state=dragging] div[data-slot=arc-slider-thumb-visual],
   [data-slot=arc-slider-control][data-state=dragging] div[data-slot=arc-slider-thumb-visual] {
     transform: scale(1.16);
     transition: transform 120ms var(--ease-arc-standard), box-shadow 160ms var(--ease-arc-standard);
@@ -899,9 +914,13 @@
 [data-arc-motion=reduced] .arc-toast-item,
 [data-arc-motion=reduced] span[data-slot=arc-segmented-thumb],
 [data-arc-motion=reduced] span[data-slot=arc-tabs-indicator],
+[data-arc-motion=reduced] span[data-slot=arc-fluid-tab-indicator],
+[data-arc-motion=reduced] span[data-slot=arc-pagination-indicator],
+[data-arc-motion=reduced] span[data-slot=arc-toggle-group-indicator],
 [data-arc-motion=reduced] span[data-slot=arc-billing-thumb],
 [data-arc-motion=reduced] span[data-slot=arc-button-group-highlight],
-[data-arc-motion=reduced] span[data-slot=arc-floating-highlight] {
+[data-arc-motion=reduced] span[data-slot=arc-floating-highlight],
+[data-arc-motion=reduced] button[data-slot=arc-back-to-top] {
   transition: none !important;
 }
 
@@ -919,9 +938,13 @@
 [data-arc-motion=off] div[data-slot=arc-split-button],
 [data-arc-motion=off] span[data-slot=arc-segmented-thumb],
 [data-arc-motion=off] span[data-slot=arc-tabs-indicator],
+[data-arc-motion=off] span[data-slot=arc-fluid-tab-indicator],
+[data-arc-motion=off] span[data-slot=arc-pagination-indicator],
+[data-arc-motion=off] span[data-slot=arc-toggle-group-indicator],
 [data-arc-motion=off] span[data-slot=arc-billing-thumb],
 [data-arc-motion=off] span[data-slot=arc-button-group-highlight],
 [data-arc-motion=off] span[data-slot=arc-floating-highlight],
+[data-arc-motion=off] button[data-slot=arc-back-to-top],
 [data-arc-motion=off] div[data-slot=arc-radio-indicator],
 [data-arc-motion=off] div[data-slot=arc-card],
 [data-arc-motion=off] span[data-slot=arc-theme-icon-wrap],
@@ -943,9 +966,13 @@
   span[data-slot=arc-switch-thumb],
   span[data-slot=arc-segmented-thumb],
   span[data-slot=arc-tabs-indicator],
+  span[data-slot=arc-fluid-tab-indicator],
+  span[data-slot=arc-pagination-indicator],
+  span[data-slot=arc-toggle-group-indicator],
   span[data-slot=arc-billing-thumb],
   span[data-slot=arc-button-group-highlight],
   span[data-slot=arc-floating-highlight],
+  button[data-slot=arc-back-to-top],
   .arc-toast-item,
   .arc-digit-reel,
   .arc-chevron {

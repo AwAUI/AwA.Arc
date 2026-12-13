@@ -206,12 +206,17 @@ public sealed class DockFloat
     /// <summary>Updates position and size atomically.</summary>
     public void SetBounds(double x, double y, double width, double height)
     {
+        SetBoundsQuiet(x, y, width, height);
+        Changed?.Invoke(this, EventArgs.Empty);
+        Workspace?.NotifyNodeMutation(DockLayoutChangeKind.Resize);
+    }
+
+    internal void SetBoundsQuiet(double x, double y, double width, double height)
+    {
         _x = double.IsFinite(x) ? x : _x;
         _y = double.IsFinite(y) ? y : _y;
         _width = double.IsFinite(width) ? Math.Max(MinWidth, width) : _width;
         _height = double.IsFinite(height) ? Math.Max(MinHeight, height) : _height;
-        Changed?.Invoke(this, EventArgs.Empty);
-        Workspace?.NotifyNodeMutation(DockLayoutChangeKind.Resize);
     }
 
     internal void SetRootInternal(DockNode? value)

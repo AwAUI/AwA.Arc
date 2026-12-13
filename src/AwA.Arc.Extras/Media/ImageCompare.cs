@@ -7,14 +7,23 @@ namespace AwA.Arc;
 
 /// <summary>
 /// Interactive split-view comparator for two visual panels with percentage clipping,
-/// pointer-captured drag divider, handle grip, and keyboard arrow adjustments.
+/// zero-rebuild pointer-captured drag divider, tactile handle grip, and keyboard arrow adjustments.
 /// </summary>
 public sealed partial class ImageCompare : Component
 {
     private readonly State<double?> _position = new((double?)null);
-    private readonly State<bool> _dragging = new(false);
     private readonly Ref<Element> _containerRef = new();
+    private readonly Ref<Element> _beforeLayerRef = new();
+    private readonly Ref<Element> _dividerRef = new();
+    private readonly Ref<Element> _knobRef = new();
     private PointerDragSession<double> _drag;
+    private double _livePosition = 0.5;
+    private bool _hasLivePosition;
+    private bool _dragging;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal double CurrentPosition => _hasLivePosition ? _livePosition : Math.Clamp(_position.Peek() ?? InitialPosition, 0.0, 1.0);
 
     public Node? Before { get; set; }
     public Node? After { get; set; }
@@ -28,12 +37,42 @@ public sealed partial class ImageCompare : Component
     protected override void OnUnmount()
     {
         _drag.End();
+        _dragging = false;
+    }
+
+    private void ApplyPositionImperatively(double pos, bool isDragging)
+    {
+        double clamped = Math.Clamp(pos, 0.0, 1.0);
+        _livePosition = clamped;
+        _hasLivePosition = true;
+
+        string leftPct = (clamped * 100.0).ToString("0.##", CultureInfo.InvariantCulture) + "%";
+        string rightInsetPct = ((1.0 - clamped) * 100.0).ToString("0.##", CultureInfo.InvariantCulture) + "%";
+
+        _beforeLayerRef.Current?.SetStyleOverride("clip-path", "inset(0 " + rightInsetPct + " 0 0)");
+        _dividerRef.Current?.SetStyleOverride("left", leftPct);
+        _knobRef.Current?.SetStyleOverride("transform", isDragging ? "translate(-50%, -50%) scale(1.08)" : null);
+        _containerRef.Current?.SetAttributeOverride("aria-valuenow", Math.Round(clamped * 100.0).ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void ClearImperativeOverrides()
+    {
+        _beforeLayerRef.Current?.SetStyleOverride("clip-path", null);
+        _dividerRef.Current?.SetStyleOverride("left", null);
+        _knobRef.Current?.SetStyleOverride("transform", null);
+        _containerRef.Current?.SetAttributeOverride("aria-valuenow", null);
     }
 
     protected override Node Build()
     {
-        double pos = Math.Clamp(_position.Value ?? InitialPosition, 0.0, 1.0);
-        bool dragging = _dragging.Value;
+        _buildCount++;
+        double storedPos = Math.Clamp(_position.Value ?? InitialPosition, 0.0, 1.0);
+        if (!_dragging)
+        {
+            _livePosition = storedPos;
+            _hasLivePosition = true;
+        }
+        double pos = _dragging && _hasLivePosition ? _livePosition : storedPos;
         float height = MathF.Max(80f, Height);
 
         string leftPct = (pos * 100.0).ToString("0.##", CultureInfo.InvariantCulture) + "%";
@@ -48,6 +87,7 @@ public sealed partial class ImageCompare : Component
 
         var beforeLayer = new Div
         {
+            Ref = _beforeLayerRef,
             Class = "absolute inset-0 overflow-hidden",
             Style = "clip-path: inset(0 " + rightInsetPct + " 0 0);",
             Children = [Before],
@@ -56,15 +96,15 @@ public sealed partial class ImageCompare : Component
 
         var divider = new Div
         {
+            Ref = _dividerRef,
             Class = "absolute top-0 bottom-0 w-0.5 bg-surface-raised shadow-raised pointer-events-none",
             Style = "left: " + leftPct + "; transform: translateX(-50%);",
             Children =
             [
                 new Div
                 {
-                    Class = ArcParts.Cn(
-                        "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-pill border border-border bg-surface-raised text-foreground shadow-raised transition-transform",
-                        dragging ? "scale-105" : null),
+                    Ref = _knobRef,
+                    Class = "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-pill border border-border bg-surface-raised text-foreground shadow-raised transition-transform",
                     Children = [ArcParts.Glyph(ArcIcons.GripVertical, "size-4 pointer-events-none")],
                 },
             ],
@@ -105,7 +145,7 @@ public sealed partial class ImageCompare : Component
             OnPointerMove = HandlePointerMove,
             OnPointerUp = HandlePointerEnd,
             OnPointerCancel = HandlePointerEnd,
-            OnKeyDown = e => HandleKeyDown(e, pos),
+            OnKeyDown = e => HandleKeyDown(e, CurrentPosition),
             Children = children,
         };
         root.Attributes["aria-label"] = "Comparison slider";
@@ -130,8 +170,8 @@ public sealed partial class ImageCompare : Component
 
         double next = ComputePosition(e, el);
         _drag.Begin(el, e, next);
-        _dragging.Value = true;
-        _position.Value = next;
+        _dragging = true;
+        ApplyPositionImperatively(next, isDragging: true);
     }
 
     private void HandlePointerMove(PointerEvent e)
@@ -141,14 +181,18 @@ public sealed partial class ImageCompare : Component
             return;
         }
 
-        _position.Value = ComputePosition(e, el);
+        // Zero-rebuild live clipping & divider slide (Before/After subtrees never rebuild during drag!)
+        ApplyPositionImperatively(ComputePosition(e, el), isDragging: true);
     }
 
     private void HandlePointerEnd(PointerEvent e)
     {
         if (_drag.EndIfMatches(e))
         {
-            _dragging.Value = false;
+            _dragging = false;
+            double committed = _livePosition;
+            ClearImperativeOverrides();
+            _position.Value = committed;
         }
     }
 
@@ -166,6 +210,7 @@ public sealed partial class ImageCompare : Component
         if (next.HasValue)
         {
             e.PreventDefault();
+            ClearImperativeOverrides();
             _position.Value = next.Value;
         }
     }

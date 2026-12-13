@@ -34,12 +34,15 @@ public sealed partial class SegmentedControl : Component
 
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _thumbRef = new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
     private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
     private float _lastTrackWidth = float.NaN;
     private float _lastItemRelLeft = float.NaN;
     private float _lastItemWidth = float.NaN;
     private string? _lastMeasuredKey;
+    private float _appliedLeft;
+    private float _appliedWidth;
 
     public IReadOnlyList<SegmentedOption>? Options { get; set; }
     public string? Value { get; set; }
@@ -153,15 +156,18 @@ public sealed partial class SegmentedControl : Component
 
         if (thumb.Ready && activeKey is not null)
         {
+            float left = _appliedWidth > 0f ? _appliedLeft : thumb.Left;
+            float width = _appliedWidth > 0f ? _appliedWidth : thumb.Width;
             var slidingThumb = new Span
             {
                 Key = "__arc-segmented-thumb",
+                Ref = _thumbRef,
                 Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
                 Style = string.Concat(
                     "transform: translateX(",
-                    thumb.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    left.ToString("0.##", CultureInfo.InvariantCulture),
                     "px); width: ",
-                    thumb.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
             slidingThumb.Attributes["aria-hidden"] = "true";
@@ -208,7 +214,17 @@ public sealed partial class SegmentedControl : Component
                     : 0f;
                 float left = relLeft - borderLeft;
                 float width = itemRect.Width;
+                _appliedLeft = left;
+                _appliedWidth = width;
                 var prev = _thumb.Peek();
+                if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
+                {
+                    thumbEl.SetStyleOverrides([
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("width", FormattableString.Invariant($"{width:0.##}px")),
+                    ]);
+                    return;
+                }
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
                 {
                     _thumb.Value = (left, width, true);

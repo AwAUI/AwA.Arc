@@ -1,5 +1,8 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using AwA.Arc.Motion;
+using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -17,13 +20,27 @@ public enum FullScreenMode
 
 /// <summary>
 /// Container panel that expands its content seamlessly into a full-viewport overlay portal
-/// with a built-in toggle button, footprint-preserving placeholder, and global Escape key exit.
+/// with a built-in toggle button, footprint-preserving placeholder, smooth zero-rebuild FLIP
+/// spring expansion from the inline card geometry, and global Escape key exit.
 /// </summary>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class FullScreenPanel : Component
 {
     private readonly ControllableState<bool> _fullScreen = new();
+    private readonly MotionValue _morphProgress = new(1.0);
     private readonly Ref<Element> _inlineRef = new();
+    private readonly Ref<Element> _portalSurfaceRef = new();
+
+    private Rect _savedInlineRect;
     private float _savedInlineHeight;
+    private double _flipDx;
+    private double _flipDy;
+    private double _flipScale = 1.0;
+    private bool _wasFull;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _morphProgress.IsAnimating;
 
     /// <summary>Controlled full-screen state.</summary>
     public bool? IsFullScreen { get; set; }
@@ -63,10 +80,15 @@ public sealed partial class FullScreenPanel : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override void OnUnmount()
+    {
+        _morphProgress.Dispose();
+    }
+
     /// <summary>Expands this panel into full-screen mode.</summary>
     public void EnterFullScreen()
     {
-        CaptureInlineHeight();
+        CaptureInlineGeometry();
         _fullScreen.Set(true);
     }
 
@@ -79,22 +101,110 @@ public sealed partial class FullScreenPanel : Component
         bool current = _fullScreen.Sync(IsFullScreen, DefaultFullScreen, FullScreenChanged);
         if (!current)
         {
-            CaptureInlineHeight();
+            CaptureInlineGeometry();
         }
         _fullScreen.Set(!current);
     }
 
-    private void CaptureInlineHeight()
+    private void CaptureInlineGeometry()
     {
-        if (_inlineRef.Current is { } el && el.BoundingRect.Height > 0f)
+        if (_inlineRef.Current is { IsAttached: true } el)
         {
-            _savedInlineHeight = el.BoundingRect.Height;
+            var rect = el.BoundingRect;
+            if (!rect.IsFinite || rect.Height <= 0f) rect = el.GetBoundingClientRect();
+            if (rect.IsFinite && rect.Height > 0f)
+            {
+                _savedInlineRect = rect;
+                _savedInlineHeight = rect.Height;
+            }
         }
+    }
+
+    private void ApplyMorphTransform(double progress)
+    {
+        if (_portalSurfaceRef.Current is not { IsAttached: true } el)
+        {
+            return;
+        }
+
+        double p = Math.Clamp(progress, 0.0, 1.0);
+        if (p >= 0.998)
+        {
+            el.SetStyleOverride("transform", null);
+            el.SetStyleOverride("opacity", null);
+            return;
+        }
+
+        double inv = 1.0 - p;
+        double tx = _flipDx * inv;
+        double ty = _flipDy * inv;
+        double s = _flipScale + (1.0 - _flipScale) * p;
+        double opacity = Math.Clamp(0.76 + 0.24 * p, 0.0, 1.0);
+
+        el.SetStyleOverride(
+            "transform",
+            FormattableString.Invariant($"translate3d({tx:0.##}px, {ty:0.##}px, 0) scale({s:0.####})"));
+        el.SetStyleOverride("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         bool full = _fullScreen.Sync(IsFullScreen, DefaultFullScreen, FullScreenChanged);
+        var motion = ArcThemeManager.MotionLevel;
+        _morphProgress.OnUpdate ??= ApplyMorphTransform;
+
+        // Capture geometry before transitioning inline -> fullscreen (even when controlled externally)
+        if (full && !_wasFull && _savedInlineRect.Width <= 1f)
+        {
+            CaptureInlineGeometry();
+        }
+
+        UseEffect(() =>
+        {
+            bool entering = full && !_wasFull;
+            _wasFull = full;
+
+            if (!full)
+            {
+                _morphProgress.Stop();
+                _morphProgress.Jump(1.0);
+                return null;
+            }
+
+            if (!entering || motion != ArcMotionLevel.Full || Root is not { } root)
+            {
+                _morphProgress.Jump(1.0);
+                return null;
+            }
+
+            root.RequestAfterLayout(() =>
+            {
+                if (!IsMounted || _portalSurfaceRef.Current is not { IsAttached: true } surfaceEl)
+                {
+                    return;
+                }
+
+                var targetRect = surfaceEl.BoundingRect;
+                if (targetRect.IsFinite && targetRect.Width > 10f && targetRect.Height > 10f &&
+                    _savedInlineRect.IsFinite && _savedInlineRect.Width > 10f && _savedInlineRect.Height > 10f)
+                {
+                    _flipDx = Math.Clamp((_savedInlineRect.Center.X - targetRect.Center.X) * 0.14, -20.0, 20.0);
+                    _flipDy = Math.Clamp((_savedInlineRect.Center.Y - targetRect.Center.Y) * 0.14, -10.0, 5.0);
+                    _flipScale = 0.975;
+                }
+                else
+                {
+                    _flipDx = 0.0;
+                    _flipDy = 5.0;
+                    _flipScale = 0.975;
+                }
+
+                _morphProgress.Jump(0.0);
+                _morphProgress.AnimateTo(root.Clock, 1.0, ArcSpring.Smooth);
+            });
+            return null;
+        }, full, motion);
 
         var headerRight = new NodeList(4);
         if (HeaderActions is { Count: > 0 })
@@ -126,12 +236,12 @@ public sealed partial class FullScreenPanel : Component
         {
             var toggleBtn = new UIButton
             {
-                Class = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground arc-press-97 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ =>
                 {
                     if (!full)
                     {
-                        CaptureInlineHeight();
+                        CaptureInlineGeometry();
                     }
                     _fullScreen.Set(!full);
                 },
@@ -212,6 +322,7 @@ public sealed partial class FullScreenPanel : Component
 
         if (full)
         {
+            surface.Ref = _portalSurfaceRef;
             Node portalRoot;
             if (Mode == FullScreenMode.Viewport)
             {
@@ -224,7 +335,8 @@ public sealed partial class FullScreenPanel : Component
 
                 var backdrop = new Div
                 {
-                    Class = "fixed inset-0 z-50 flex flex-col bg-scrim p-4 sm:p-6",
+                    Class = "fixed inset-0 z-50 flex flex-col bg-scrim p-4 sm:p-6 animate-arc-backdrop-in",
+                    Style = "backdrop-filter: blur(6px);",
                     Children = [framedSurface],
                 };
                 backdrop.Attributes["data-slot"] = "arc-fullscreen-backdrop";

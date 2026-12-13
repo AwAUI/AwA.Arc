@@ -14,7 +14,15 @@ public sealed partial class Slider : Component
     private readonly ControllableState<double> _value = new();
     private readonly State<bool> _dragging = new(false);
     private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _fillRef = new();
+    private readonly Ref<Element> _thumbRef = new();
+    private readonly Ref<Element> _interactiveRef = new();
     private DragState? _drag;
+    private double _liveDragValue;
+    private bool _hasLiveDragValue;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public double? Value { get; set; }
     public double? DefaultValue { get; set; }
@@ -29,6 +37,7 @@ public sealed partial class Slider : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         double min = double.IsFinite(Min) ? Min : 0;
         double max = double.IsFinite(Max) && Max >= min ? Max : min;
         double step = double.IsFinite(Step) && Step > 0 ? Step : 1;
@@ -47,6 +56,7 @@ public sealed partial class Slider : Component
 
         var fill = new Div
         {
+            Ref = _fillRef,
             Class = "pointer-events-none absolute inset-y-0 left-0 rounded-pill bg-control-fill",
             Style = "width: " + percent,
         };
@@ -68,6 +78,7 @@ public sealed partial class Slider : Component
 
         var thumb = new Div
         {
+            Ref = _thumbRef,
             Class = "pointer-events-none absolute top-1/2 flex items-center justify-center shrink-0",
             Style = "left: " + percent + "; transform: translate(-50%, -50%)",
             Children = [thumbVisual],
@@ -83,6 +94,7 @@ public sealed partial class Slider : Component
 
         var interactive = new UIButton
         {
+            Ref = _interactiveRef,
             Role = Role.Slider,
             Disabled = Disabled,
             Class = "group/slider relative flex h-7 w-full min-w-0 flex-1 touch-none items-center border-0 bg-transparent px-2.5 py-0 select-none outline-none cursor-pointer " +
@@ -142,9 +154,18 @@ public sealed partial class Slider : Component
         }
 
         host.SetPointerCapture(e.PointerId);
-        _drag = new DragState(host, e.PointerId);
-        _dragging.Value = true;
-        ApplyFraction(fraction, min, max, step);
+        bool imperativeFastPath = CanUseImperativeDrag();
+        _drag = new DragState(host, e.PointerId, imperativeFastPath);
+        _hasLiveDragValue = false;
+        if (imperativeFastPath)
+        {
+            _interactiveRef.Current?.SetAttributeOverride("data-state", "dragging");
+        }
+        else
+        {
+            _dragging.Value = true;
+        }
+        ApplyFraction(fraction, min, max, step, commit: !imperativeFastPath);
     }
 
     private void MoveDrag(PointerEvent e, DragState drag, double min, double max, double step)
@@ -156,7 +177,7 @@ public sealed partial class Slider : Component
         }
         if (TryPointerFraction(e, out double fraction))
         {
-            ApplyFraction(fraction, min, max, step);
+            ApplyFraction(fraction, min, max, step, commit: !drag.ImperativeFastPath);
         }
     }
 
@@ -164,16 +185,25 @@ public sealed partial class Slider : Component
     {
         var drag = _drag;
         if (drag is null || drag.PointerId != e.PointerId) return;
+        double? committedValue = null;
         try
         {
             if (commit && !e.DefaultPrevented && TryPointerFraction(e, out double fraction))
             {
-                ApplyFraction(fraction, min, max, step);
+                committedValue = ComputeSnapped(fraction, min, max, step);
+            }
+            else if (commit && drag.ImperativeFastPath && _hasLiveDragValue)
+            {
+                committedValue = _liveDragValue;
             }
         }
         finally
         {
             StopDrag();
+        }
+        if (committedValue.HasValue)
+        {
+            _value.Set(committedValue.Value);
         }
     }
 
@@ -182,7 +212,15 @@ public sealed partial class Slider : Component
         var drag = _drag;
         if (drag is null) return;
         _drag = null;
+        _hasLiveDragValue = false;
         drag.Host.ReleasePointerCapture(drag.PointerId);
+        if (drag.ImperativeFastPath)
+        {
+            _fillRef.Current?.SetStyleOverride("width", null);
+            _thumbRef.Current?.SetStyleOverride("left", null);
+            _interactiveRef.Current?.SetAttributeOverride("data-state", null);
+            _interactiveRef.Current?.SetAttributeOverride("aria-valuenow", null);
+        }
         if (_dragging.Peek())
         {
             _dragging.Value = false;
@@ -233,11 +271,34 @@ public sealed partial class Slider : Component
         return double.IsFinite(fraction);
     }
 
-    private void ApplyFraction(double fraction, double min, double max, double step)
+    private bool CanUseImperativeDrag()
+        => !Value.HasValue
+           && ValueChanged is null
+           && !ShowValue
+           && _fillRef.Current is { IsAttached: true }
+           && _thumbRef.Current is { IsAttached: true };
+
+    private static double ComputeSnapped(double fraction, double min, double max, double step)
     {
         double clamped = Math.Clamp(fraction, 0.0, 1.0);
         double raw = min + clamped * (max - min);
-        double snapped = SnapToStep(raw, min, max, step);
+        return SnapToStep(raw, min, max, step);
+    }
+
+    private void ApplyFraction(double fraction, double min, double max, double step, bool commit)
+    {
+        double snapped = ComputeSnapped(fraction, min, max, step);
+        if (!commit && _fillRef.Current is { IsAttached: true } fillEl && _thumbRef.Current is { IsAttached: true } thumbEl)
+        {
+            _liveDragValue = snapped;
+            _hasLiveDragValue = true;
+            double frac = max > min ? (snapped - min) / (max - min) : 0.0;
+            string percent = (frac * 100.0).ToString("0.####", CultureInfo.InvariantCulture) + "%";
+            fillEl.SetStyleOverride("width", percent);
+            thumbEl.SetStyleOverride("left", percent);
+            _interactiveRef.Current?.SetAttributeOverride("aria-valuenow", snapped.ToString("R", CultureInfo.InvariantCulture));
+            return;
+        }
         _value.Set(snapped);
     }
 
@@ -272,9 +333,10 @@ public sealed partial class Slider : Component
         return Math.Max(0, places);
     }
 
-    private sealed class DragState(Element host, long pointerId)
+    private sealed class DragState(Element host, long pointerId, bool imperativeFastPath)
     {
         internal Element Host { get; } = host;
         internal long PointerId { get; } = pointerId;
+        internal bool ImperativeFastPath { get; } = imperativeFastPath;
     }
 }

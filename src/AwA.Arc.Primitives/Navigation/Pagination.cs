@@ -12,12 +12,18 @@ public sealed partial class Pagination : Component
 {
     private readonly ControllableState<int> _page = new();
     private readonly Ref<Element> _navRef = new();
-    private readonly State<(float Left, float Width, bool Ready)> _pill = new((0f, 0f, false));
+    private readonly Ref<Element> _indicatorRef = new();
+    private readonly State<bool> _pillReady = new(false);
     private Dictionary<int, Ref<Element>>? _pageRefs;
+    private float _pillLeft;
+    private float _pillWidth;
     private float _lastNavWidth = float.NaN;
     private float _lastRelLeft = float.NaN;
     private float _lastPillWidth = float.NaN;
     private int _lastMeasuredPage = -1;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public int? Page { get; set; }
     public int DefaultPage { get; set; } = 1;
@@ -46,25 +52,27 @@ public sealed partial class Pagination : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         int total = Math.Max(1, TotalPages);
         int siblings = Math.Max(0, SiblingCount);
         int raw = _page.Sync(Page, Math.Clamp(DefaultPage, 1, total), PageChanged);
         int current = Math.Clamp(raw, 1, total);
-        var pill = _pill.Value;
+        bool pillReady = _pillReady.Value;
 
         var items = new NodeList();
 
-        if (pill.Ready)
+        if (pillReady)
         {
             var indicator = new Span
             {
                 Key = "__arc-pagination-indicator",
+                Ref = _indicatorRef,
                 Class = "pointer-events-none absolute top-0 bottom-0 left-0 z-0 rounded-pill bg-accent shadow-resting transition-[transform,width] duration-[733ms] ease-[var(--ease-arc-morph)]",
                 Style = string.Concat(
                     "transform: translateX(",
-                    pill.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    _pillLeft.ToString("0.##", CultureInfo.InvariantCulture),
                     "px); width: ",
-                    pill.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    _pillWidth.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
             indicator.Attributes["aria-hidden"] = "true";
@@ -119,7 +127,7 @@ public sealed partial class Pagination : Component
                     Class = active
                         ? ArcParts.Cn(
                             "relative z-10 inline-flex min-w-9 h-9 items-center justify-center rounded-pill px-3 text-sm font-semibold text-accent-foreground transition-colors arc-press-96 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
-                            pill.Ready ? null : "bg-accent shadow-resting")
+                            pillReady ? null : "bg-accent shadow-resting")
                         : "relative z-10 inline-flex min-w-9 h-9 items-center justify-center rounded-pill px-3 text-sm font-medium text-secondary transition-colors arc-press-96 hover:bg-surface-muted hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer",
                     Children = [label],
                     OnClick = e =>
@@ -162,7 +170,7 @@ public sealed partial class Pagination : Component
                 if (_navRef.Current is not { IsAttached: true } navEl) return;
                 if (_pageRefs is null || !_pageRefs.TryGetValue(current, out var activeRef) || activeRef.Current is not { IsAttached: true } pageEl)
                 {
-                    if (_pill.Peek().Ready) _pill.Value = (0f, 0f, false);
+                    if (_pillReady.Peek()) _pillReady.Value = false;
                     return;
                 }
 
@@ -172,7 +180,7 @@ public sealed partial class Pagination : Component
 
                 float relLeft = pageRect.Left - navRect.Left;
                 if (_lastMeasuredPage == current
-                    && _pill.Peek().Ready
+                    && _pillReady.Peek()
                     && Math.Abs(_lastNavWidth - navRect.Width) <= 0.25f
                     && Math.Abs(_lastRelLeft - relLeft) <= 0.25f
                     && Math.Abs(_lastPillWidth - pageRect.Width) <= 0.25f)
@@ -185,10 +193,28 @@ public sealed partial class Pagination : Component
                 _lastRelLeft = relLeft;
                 _lastPillWidth = pageRect.Width;
 
-                var prevPill = _pill.Peek();
-                if (!prevPill.Ready || Math.Abs(prevPill.Left - relLeft) > 0.5f || Math.Abs(prevPill.Width - pageRect.Width) > 0.5f)
+                bool wasReady = _pillReady.Peek();
+                bool changed = !wasReady
+                    || Math.Abs(_pillLeft - relLeft) > 0.5f
+                    || Math.Abs(_pillWidth - pageRect.Width) > 0.5f;
+                if (!changed) return;
+
+                _pillLeft = relLeft;
+                _pillWidth = pageRect.Width;
+                if (wasReady && _indicatorRef.Current is { IsAttached: true } indicatorEl)
                 {
-                    _pill.Value = (relLeft, pageRect.Width, true);
+                    string transformVal = FormattableString.Invariant($"translateX({relLeft:0.##}px)");
+                    string widthVal = FormattableString.Invariant($"{pageRect.Width:0.##}px");
+                    indicatorEl.SetStyleOverrides(
+                    [
+                        new("transform", transformVal),
+                        new("width", widthVal),
+                    ]);
+                    indicatorEl.SetAttributeOverride("style", string.Concat("transform: ", transformVal, "; width: ", widthVal, ";"));
+                }
+                else
+                {
+                    _pillReady.Value = true;
                 }
             }
 

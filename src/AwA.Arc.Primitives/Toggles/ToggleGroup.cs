@@ -37,8 +37,15 @@ public sealed partial class ToggleGroup : Component
 {
     private readonly ControllableState<IReadOnlyList<string>> _selected = new(ValueListComparer.Instance);
     private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _thumbRef = new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
     private readonly State<(float Left, float Width, bool Ready)> _thumb = new((0f, 0f, false));
+    private float _lastTrackWidth = float.NaN;
+    private float _lastItemRelLeft = float.NaN;
+    private float _lastItemWidth = float.NaN;
+    private string? _lastMeasuredKey;
+    private float _appliedLeft;
+    private float _appliedWidth;
 
     /// <summary>Options rendered in the toggle row.</summary>
     public IReadOnlyList<ToggleGroupOption> Options { get; set; } = Array.Empty<ToggleGroupOption>();
@@ -211,15 +218,18 @@ public sealed partial class ToggleGroup : Component
 
         if (useGlidingThumb && activeSingleKey is not null)
         {
+            float left = _appliedWidth > 0f ? _appliedLeft : thumb.Left;
+            float width = _appliedWidth > 0f ? _appliedWidth : thumb.Width;
             var slidingFill = new Span
             {
                 Key = "__arc-toggle-group-fill",
+                Ref = _thumbRef,
                 Class = "pointer-events-none absolute top-0 bottom-0 left-0 z-0 rounded-[10px] bg-accent-subtle transition-[transform,width] duration-[220ms] ease-arc-morph",
                 Style = string.Concat(
                     "transform: translateX(",
-                    thumb.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                    left.ToString("0.##", CultureInfo.InvariantCulture),
                     "px); width: ",
-                    thumb.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                    width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
             slidingFill.Attributes["aria-hidden"] = "true";
@@ -250,13 +260,37 @@ public sealed partial class ToggleGroup : Component
                 var itemRect = itemEl.BoundingRect;
                 if (!trackRect.IsFinite || !itemRect.IsFinite || itemRect.Width <= 0f) return;
 
+                float relLeft = itemRect.Left - trackRect.Left;
+                if (string.Equals(_lastMeasuredKey, activeSingleKey, StringComparison.Ordinal)
+                    && _thumb.Peek().Ready
+                    && Math.Abs(_lastTrackWidth - trackRect.Width) <= 0.25f
+                    && Math.Abs(_lastItemRelLeft - relLeft) <= 0.25f
+                    && Math.Abs(_lastItemWidth - itemRect.Width) <= 0.25f)
+                {
+                    return;
+                }
+                _lastMeasuredKey = activeSingleKey;
+                _lastTrackWidth = trackRect.Width;
+                _lastItemRelLeft = relLeft;
+                _lastItemWidth = itemRect.Width;
+
                 float borderLeft = trackEl.ComputedStyle is { } cs
                     && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
                     ? cs.BorderLeftWidth
                     : 0f;
-                float left = itemRect.Left - trackRect.Left - borderLeft;
+                float left = relLeft - borderLeft;
                 float width = itemRect.Width;
+                _appliedLeft = left;
+                _appliedWidth = width;
                 var prev = _thumb.Peek();
+                if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
+                {
+                    thumbEl.SetStyleOverrides([
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("width", FormattableString.Invariant($"{width:0.##}px")),
+                    ]);
+                    return;
+                }
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
                 {
                     _thumb.Value = (left, width, true);
