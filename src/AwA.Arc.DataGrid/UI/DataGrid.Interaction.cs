@@ -50,6 +50,7 @@ public sealed partial class DataGrid
         }
 
         _draggingSelection = true;
+        _lastDragCell = addr;
         _dragPointerId = e.PointerId;
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
@@ -57,14 +58,18 @@ public sealed partial class DataGrid
 
     private void HandleCellPointerEnter(int rowIdx, int colIdx)
     {
+        var next = new DataGridCellAddress(rowIdx, colIdx);
         if (_draggingFill)
         {
-            _fillTarget = new DataGridCellAddress(rowIdx, colIdx);
+            if (_fillTarget == next) return;
+            _fillTarget = next;
             BumpRevision();
             return;
         }
         if (_draggingSelection)
         {
+            if (_lastDragCell == next) return;
+            _lastDragCell = next;
             _selection.ExtendTo(rowIdx, colIdx);
             OnSelectionChanged?.Invoke(_selection);
             BumpRevision();
@@ -78,6 +83,7 @@ public sealed partial class DataGrid
         e.PreventDefault();
         _draggingFill = true;
         _fillTarget = new DataGridCellAddress(rowIdx, colIdx);
+        _lastDragCell = _fillTarget;
         _dragPointerId = e.PointerId;
         _bodyRef.Current?.SetPointerCapture(e.PointerId);
         BumpRevision();
@@ -97,13 +103,17 @@ public sealed partial class DataGrid
         int dispRow = view.BodyLines[bodyLine].DisplayRowIndex;
         if (dispRow < 0 || dispRow >= view.DisplayRows.Count) return;
 
+        var next = new DataGridCellAddress(dispRow, col);
         if (_draggingFill)
         {
-            _fillTarget = new DataGridCellAddress(dispRow, col);
+            if (_fillTarget == next) return;
+            _fillTarget = next;
             BumpRevision();
         }
         else if (_draggingSelection)
         {
+            if (_lastDragCell == next) return;
+            _lastDragCell = next;
             _selection.ExtendTo(dispRow, col);
             OnSelectionChanged?.Invoke(_selection);
             BumpRevision();
@@ -112,6 +122,8 @@ public sealed partial class DataGrid
 
     private void EndPointerInteractions(PointerEvent e, DataGridStore store, DataGridView view)
     {
+        if (!_draggingFill && !_draggingSelection && _dragPointerId != e.PointerId) return;
+
         if (_draggingFill && _fillTarget.HasValue && _selection.PrimaryRange is { } srcRange)
         {
             DataGridCellRange dstRange = DataGridFillSeries.ComputeAxisLockedBounds(srcRange, _fillTarget.Value);
@@ -132,6 +144,7 @@ public sealed partial class DataGrid
         _draggingSelection = false;
         _draggingFill = false;
         _fillTarget = null;
+        _lastDragCell = null;
         BumpRevision();
     }
 

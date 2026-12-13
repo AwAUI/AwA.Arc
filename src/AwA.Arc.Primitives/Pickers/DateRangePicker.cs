@@ -63,7 +63,12 @@ public sealed partial class DateRangePicker : Component
     private readonly State<DateOnly> _viewMonth;
     private readonly State<DateOnly?> _draftStart = new((DateOnly?)null);
     private readonly State<DateOnly?> _draftEnd = new((DateOnly?)null);
-    private readonly State<DateOnly?> _hoverDay = new((DateOnly?)null);
+    private readonly List<(DateOnly Day, Ref<Element> Ref)> _dayCells = new(84);
+    private readonly List<Ref<Element>> _dayRefPool = new(84);
+    private DateOnly? _hoverDay;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public DateRangePicker()
     {
@@ -113,6 +118,7 @@ public sealed partial class DateRangePicker : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var applied = _selected.Sync(SelectedRange.HasValue, SelectedRange, DefaultRange, SelectedRangeChanged);
         bool isOpen = !Disabled && _open.Value;
         var today = DateOnly.FromDateTime(DateTime.Today);
@@ -205,7 +211,7 @@ public sealed partial class DateRangePicker : Component
     {
         var draftStart = _draftStart.Value;
         var draftEnd = _draftEnd.Value;
-        var hover = _hoverDay.Value;
+        var hover = _hoverDay;
         var viewMonth = _viewMonth.Value;
 
         DateRange? previewRange = null;
@@ -217,6 +223,19 @@ public sealed partial class DateRangePicker : Component
         {
             previewRange = DateRange.Ordered(draftStart.Value, hover.Value);
         }
+
+        // Reset pooled day refs & clear any prior imperative hover preview overrides before building months
+        for (int i = 0; i < _dayCells.Count; i++)
+        {
+            var el = _dayCells[i].Ref.Current;
+            if (el is not null)
+            {
+                el.SetAttributeOverride("data-preview-selected", null);
+                el.SetAttributeOverride("data-preview-in-range", null);
+            }
+        }
+        _dayCells.Clear();
+        int dayPoolCursor = 0;
 
         var bodyRow = new Div { Class = "flex flex-row" };
 
@@ -246,9 +265,9 @@ public sealed partial class DateRangePicker : Component
                     OnClick = _ =>
                     {
                         var clamped = ClampRange(presetRange);
+                        _hoverDay = null;
                         _draftStart.Value = clamped.Start;
                         _draftEnd.Value = clamped.End;
-                        _hoverDay.Value = null;
                         _viewMonth.Value = FirstOfMonth(clamped.Start);
                     },
                     Children = [new UIText(preset.Label)],
@@ -261,7 +280,11 @@ public sealed partial class DateRangePicker : Component
             bodyRow.Children.Add(presetCol);
         }
 
-        var monthsRow = new Div { Class = "flex flex-row gap-5 p-4" };
+        var monthsRow = new Div
+        {
+            Class = "flex flex-row gap-5 p-4",
+            OnPointerLeave = _ => UpdateHoverPreview(null),
+        };
         for (int m = 0; m < monthCount; m++)
         {
             var monthDate = AddMonths(viewMonth, m);
@@ -272,7 +295,8 @@ public sealed partial class DateRangePicker : Component
                 draftEnd,
                 previewRange,
                 showPrev: m == 0,
-                showNext: m == monthCount - 1));
+                showNext: m == monthCount - 1,
+                ref dayPoolCursor));
         }
 
         string statusText;
@@ -346,7 +370,8 @@ public sealed partial class DateRangePicker : Component
         DateOnly? draftEnd,
         DateRange? previewRange,
         bool showPrev,
-        bool showNext)
+        bool showNext,
+        ref int dayPoolCursor)
     {
         var culture = CultureInfo.CurrentCulture;
         var firstDay = CalendarMath.ResolveFirstDayOfWeek(culture, null);
@@ -408,16 +433,24 @@ public sealed partial class DateRangePicker : Component
                                 : "rounded-pill text-muted opacity-45 hover:bg-surface-muted");
 
             var capturedDay = day;
+            if (dayPoolCursor >= _dayRefPool.Count)
+            {
+                _dayRefPool.Add(new Ref<Element>());
+            }
+            var dayRef = _dayRefPool[dayPoolCursor++];
+            _dayCells.Add((day, dayRef));
+
             var btn = new UIButton
             {
+                Ref = dayRef,
                 Disabled = isDisabled,
                 Class = cellClass,
                 AriaLabel = dt.ToString("D", culture),
                 OnPointerEnter = _ =>
                 {
-                    if (!isDisabled && draftStart.HasValue && !draftEnd.HasValue)
+                    if (!isDisabled)
                     {
-                        _hoverDay.Value = capturedDay;
+                        UpdateHoverPreview(capturedDay);
                     }
                 },
                 OnClick = _ => HandleDayClick(capturedDay),
@@ -443,6 +476,32 @@ public sealed partial class DateRangePicker : Component
         };
     }
 
+    private void UpdateHoverPreview(DateOnly? hoverDay)
+    {
+        var draftStart = _draftStart.Peek();
+        var draftEnd = _draftEnd.Peek();
+        if (!draftStart.HasValue || draftEnd.HasValue)
+        {
+            hoverDay = null;
+        }
+        if (_hoverDay == hoverDay) return;
+        _hoverDay = hoverDay;
+
+        DateRange? preview = draftStart.HasValue && hoverDay.HasValue
+            ? DateRange.Ordered(draftStart.Value, hoverDay.Value)
+            : null;
+
+        for (int i = 0; i < _dayCells.Count; i++)
+        {
+            var (day, cellRef) = _dayCells[i];
+            if (cellRef.Current is not { IsAttached: true } el) continue;
+            bool isEndpoint = preview.HasValue && (day == preview.Value.Start || day == preview.Value.End);
+            bool isInRange = preview.HasValue && preview.Value.Contains(day) && !isEndpoint;
+            el.SetAttributeOverride("data-preview-selected", isEndpoint ? "true" : null);
+            el.SetAttributeOverride("data-preview-in-range", isInRange ? "true" : null);
+        }
+    }
+
     private void HandleDayClick(DateOnly day)
     {
         var start = _draftStart.Peek();
@@ -450,31 +509,31 @@ public sealed partial class DateRangePicker : Component
 
         if (!start.HasValue || end.HasValue)
         {
+            _hoverDay = null;
             _draftStart.Value = day;
             _draftEnd.Value = null;
-            _hoverDay.Value = null;
         }
         else
         {
             var ordered = DateRange.Ordered(start.Value, day);
+            _hoverDay = null;
             _draftStart.Value = ordered.Start;
             _draftEnd.Value = ordered.End;
-            _hoverDay.Value = null;
         }
     }
 
     private void OpenPanel(DateRange? applied, DateOnly today)
     {
+        _hoverDay = null;
         _draftStart.Value = applied?.Start;
         _draftEnd.Value = applied?.End;
-        _hoverDay.Value = null;
         _viewMonth.Value = FirstOfMonth(applied?.Start ?? today);
         _open.Value = true;
     }
 
     private void ClosePanel()
     {
-        _hoverDay.Value = null;
+        _hoverDay = null;
         _open.Value = false;
     }
 

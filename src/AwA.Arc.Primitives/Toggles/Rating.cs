@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
@@ -7,12 +8,18 @@ using UIButton = AwAUI.UI.Button;
 namespace AwA.Arc;
 
 /// <summary>
-/// Interactive star rating control with hover preview, keyboard stepping, and optional read-only mode.
+/// Interactive star rating control with zero-rebuild hover preview, keyboard stepping, and optional read-only mode.
 /// </summary>
 public sealed partial class Rating : Component
 {
     private readonly ControllableState<int> _value = new();
-    private readonly State<int> _hovered = new(0);
+    private readonly List<Ref<Element>> _starRefs = new(5);
+    private int _hovered;
+    private int _renderedMax;
+    private int _currentValue;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public int? Value { get; set; }
     public int DefaultValue { get; set; }
@@ -26,11 +33,24 @@ public sealed partial class Rating : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         int max = Math.Max(1, Max);
         int rawValue = _value.Sync(Value, DefaultValue, ValueChanged);
         int current = Math.Clamp(rawValue, 0, max);
         bool interactive = !ReadOnly && !Disabled;
-        int preview = interactive && _hovered.Value > 0 ? Math.Clamp(_hovered.Value, 1, max) : current;
+        _currentValue = current;
+        _renderedMax = max;
+        if (!interactive) _hovered = 0;
+        int preview = interactive && _hovered > 0 ? Math.Clamp(_hovered, 1, max) : current;
+
+        for (int i = 0; i < _starRefs.Count; i++)
+        {
+            _starRefs[i].Current?.SetAttributeOverride("data-filled", null);
+        }
+        while (_starRefs.Count < max)
+        {
+            _starRefs.Add(new Ref<Element>());
+        }
 
         string starGlyphClass = Size switch
         {
@@ -49,19 +69,16 @@ public sealed partial class Rating : Component
             var button = new UIButton
             {
                 Key = star,
+                Ref = _starRefs[i - 1],
                 Role = Role.Radio,
                 Disabled = Disabled,
                 Class = ArcParts.Cn(
                     "inline-flex items-center justify-center rounded-[10px] bg-transparent border-0 p-1 transition-[transform,color] duration-[467ms] ease-[var(--ease-arc-snappy)] outline-none select-none " +
                     "focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-45",
-                    interactive ? "cursor-pointer hover:scale-[1.12] active:scale-[0.86]" : "cursor-default",
-                    filled ? "text-warning" : "text-border-strong"),
+                    interactive ? "cursor-pointer hover:scale-[1.12] active:scale-[0.86]" : "cursor-default"),
                 OnPointerEnter = _ =>
                 {
-                    if (interactive)
-                    {
-                        _hovered.Value = star;
-                    }
+                    if (interactive) UpdateHoverPreview(star);
                 },
                 OnClick = e =>
                 {
@@ -100,13 +117,7 @@ public sealed partial class Rating : Component
         var root = ArcParts.Style(
             new Div
             {
-                OnPointerLeave = _ =>
-                {
-                    if (_hovered.Peek() != 0)
-                    {
-                        _hovered.Value = 0;
-                    }
-                },
+                OnPointerLeave = _ => UpdateHoverPreview(0),
                 Children = stars,
             },
             "arc-rating",
@@ -118,5 +129,17 @@ public sealed partial class Rating : Component
         root.Attributes["data-readonly"] = ReadOnly ? "true" : null;
         root.Attributes["data-disabled"] = Disabled ? "" : null;
         return root;
+    }
+
+    private void UpdateHoverPreview(int nextHover)
+    {
+        if (_hovered == nextHover) return;
+        _hovered = nextHover;
+        int preview = nextHover > 0 ? Math.Clamp(nextHover, 1, _renderedMax) : _currentValue;
+        int count = Math.Min(_renderedMax, _starRefs.Count);
+        for (int i = 0; i < count; i++)
+        {
+            _starRefs[i].Current?.SetAttributeOverride("data-filled", (i + 1) <= preview ? "true" : "false");
+        }
     }
 }

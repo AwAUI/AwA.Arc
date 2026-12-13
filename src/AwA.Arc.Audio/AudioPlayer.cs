@@ -32,6 +32,22 @@ public sealed partial class AudioPlayer : Component
     private bool _scrubbingVolume;
     private bool _loopInitialized;
     private bool _inBuild;
+    private int _buildCount;
+    private int _paintVersion;
+    private int _lastDisplayedPosSec = -1;
+    private int _lastDisplayedDurSec = -1;
+    private readonly Action<DrawingSurfacePaintContext> _drawWave;
+    private readonly Action<DrawingSurfacePaintContext> _drawVolume;
+    private readonly Action<DrawingSurfacePaintContext> _drawCover;
+
+    internal int BuildCount => _buildCount;
+
+    public AudioPlayer()
+    {
+        _drawWave = PaintWaveform;
+        _drawVolume = PaintVolumeBar;
+        _drawCover = PaintCover;
+    }
 
     public IAudioPlayer? Player { get; set; }
     public AudioSource? Source { get; set; }
@@ -123,7 +139,52 @@ public sealed partial class AudioPlayer : Component
     private void OnPlayerTick(object? sender, EventArgs e)
     {
         if (_inBuild) return;
+        InvalidateWaveSurface();
+        if (_subscribedPlayer is { } p)
+        {
+            int posSec = (int)Math.Max(0.0, Math.Floor(p.Position.TotalSeconds));
+            int durSec = (int)Math.Max(0.0, Math.Floor(p.Duration.TotalSeconds));
+            if (posSec == _lastDisplayedPosSec && durSec == _lastDisplayedDurSec)
+            {
+                return;
+            }
+        }
         _revision.Value = _revision.Peek() + 1;
+    }
+
+    private void InvalidateWaveSurface()
+    {
+        (_waveRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateVolumeSurface()
+    {
+        (_volumeRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void PaintWaveform(DrawingSurfacePaintContext ctx)
+    {
+        var player = ActivePlayer;
+        var tokens = ArcThemeManager.PeekTokens();
+        double durationSec = Math.Max(0.0, player.Duration.TotalSeconds);
+        double positionSec = Math.Clamp(player.Position.TotalSeconds, 0.0, durationSec > 0 ? durationSec : 0.0);
+        float progress = durationSec > 0 ? (float)(positionSec / durationSec) : 0f;
+        DrawWaveform(ctx.DrawingContext, ctx.ContentBox, progress, _peaks, ShowWaveform, tokens.Accent, tokens.BorderStrong);
+    }
+
+    private void PaintCover(DrawingSurfacePaintContext ctx)
+    {
+        var bounds = ctx.ContentBox;
+        if (DrawCover is { } coverDraw) coverDraw(ctx.DrawingContext, bounds);
+        else if (Cover is { IsDisposed: false } coverBmp) ctx.DrawingContext.DrawImage(coverBmp, bounds);
+    }
+
+    private void PaintVolumeBar(DrawingSurfacePaintContext ctx)
+    {
+        var player = ActivePlayer;
+        var tokens = ArcThemeManager.PeekTokens();
+        float volLevel = player.IsMuted ? 0f : (float)Math.Clamp(player.Volume, 0.0, 1.0);
+        DrawVolumeBar(ctx.DrawingContext, ctx.ContentBox, volLevel, tokens.Accent, tokens.BorderStrong);
     }
 
     private void SeekFromClientX(IAudioPlayer player, float clientX, float fallbackWidth, double durationSec)
@@ -160,13 +221,22 @@ public sealed partial class AudioPlayer : Component
             }
         }
         double vol = Math.Clamp(localX / MathF.Max(1f, width), 0.0, 1.0);
-        player.IsMuted = vol < 0.01;
+        bool wasMuted = player.IsMuted;
+        bool nextMuted = vol < 0.01;
+        if (Math.Abs(player.Volume - vol) < 0.002 && wasMuted == nextMuted) return;
+        player.IsMuted = nextMuted;
         player.Volume = vol;
-        _revision.Value = _revision.Peek() + 1;
+        InvalidateVolumeSurface();
+        if (wasMuted != nextMuted)
+        {
+            _revision.Value = _revision.Peek() + 1;
+        }
     }
 
     protected override Node Build()
     {
+        _buildCount++;
+        _paintVersion++;
         _ = _revision.Value;
         var player = ActivePlayer;
         _inBuild = true;
@@ -179,11 +249,12 @@ public sealed partial class AudioPlayer : Component
             _inBuild = false;
         }
 
-        var tokens = ArcThemeManager.Tokens;
+        _ = ArcThemeManager.Tokens;
         bool playing = player.State == AudioPlaybackState.Playing;
         double durationSec = Math.Max(0.0, player.Duration.TotalSeconds);
         double positionSec = Math.Clamp(player.Position.TotalSeconds, 0.0, durationSec > 0 ? durationSec : 0.0);
-        double progress = durationSec > 0 ? positionSec / durationSec : 0.0;
+        _lastDisplayedPosSec = (int)Math.Floor(positionSec);
+        _lastDisplayedDurSec = (int)Math.Floor(durationSec);
         float w = Math.Clamp(Width, 260f, 1200f);
 
         var transportChildren = new NodeList(4);
@@ -258,13 +329,13 @@ public sealed partial class AudioPlayer : Component
         loopBtn.Attributes["type"] = "button";
         loopBtn.Attributes["data-slot"] = "arc-audio-loop";
 
-        float volLevel = player.IsMuted ? 0f : (float)Math.Clamp(player.Volume, 0.0, 1.0);
         const float volW = 54f;
-        var volumeBar = new PaintSurface((dc, bounds) => DrawVolumeBar(dc, bounds, volLevel, tokens.Accent, tokens.BorderStrong))
+        var volumeBar = new DrawingSurface(_drawVolume)
         {
             Ref = _volumeRef,
             Width = volW,
             Height = 14f,
+            PaintVersion = _paintVersion,
             Style = "width: 54px; height: 14px;",
             Class = "block cursor-pointer select-none",
             OnPointerDown = e =>
@@ -280,19 +351,28 @@ public sealed partial class AudioPlayer : Component
             },
             OnPointerUp = e =>
             {
+                if (!_scrubbingVolume) return;
+                _scrubbingVolume = false;
+                _volumeRef.Current?.ReleasePointerCapture(e.PointerId);
+                _revision.Value = _revision.Peek() + 1;
+            },
+            OnPointerCancel = e =>
+            {
+                if (!_scrubbingVolume) return;
                 _scrubbingVolume = false;
                 _volumeRef.Current?.ReleasePointerCapture(e.PointerId);
             },
         };
+        volumeBar.Attributes["data-slot"] = "arc-audio-volume";
 
         float waveW = MathF.Max(120f, w - 32f);
         float waveH = ShowWaveform ? 40f : 12f;
-        var peaks = _peaks;
-        var waveform = new PaintSurface((dc, bounds) => DrawWaveform(dc, bounds, (float)progress, peaks, ShowWaveform, tokens.Accent, tokens.BorderStrong))
+        var waveform = new DrawingSurface(_drawWave)
         {
             Ref = _waveRef,
             Width = waveW,
             Height = waveH,
+            PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", waveW, waveH),
             Class = "block cursor-pointer select-none",
             OnPointerDown = e =>
@@ -317,26 +397,23 @@ public sealed partial class AudioPlayer : Component
                 _waveRef.Current?.ReleasePointerCapture(e.PointerId);
             },
         };
+        waveform.Attributes["data-slot"] = "arc-audio-waveform";
 
         var leftHeader = new NodeList(3);
         if (DrawCover is not null || Cover is { IsDisposed: false })
         {
-            var coverDraw = DrawCover;
-            var coverBmp = Cover;
             leftHeader.Add(new Div
             {
                 Class = "overflow-hidden rounded-control border border-border shrink-0",
                 Style = "width: 48px; height: 48px;",
                 Children =
                 [
-                    new PaintSurface((dc, bounds) =>
-                    {
-                        if (coverDraw is not null) coverDraw(dc, bounds);
-                        else if (coverBmp is { IsDisposed: false }) dc.DrawImage(coverBmp, bounds);
-                    })
+                    new DrawingSurface(_drawCover)
                     {
                         Width = 48f,
                         Height = 48f,
+                        PaintVersion = _paintVersion,
+                        AlwaysRepaint = false,
                         Style = "width: 48px; height: 48px;",
                         Class = "block",
                     },

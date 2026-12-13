@@ -61,6 +61,10 @@ public sealed partial class TreeSelect : Component
     private readonly State<string> _query = new("");
     private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
     private readonly Ref<Element> _searchRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Root tree nodes.</summary>
     public IReadOnlyList<TreeSelectNode> Nodes { get; set; } = Array.Empty<TreeSelectNode>();
@@ -129,6 +133,7 @@ public sealed partial class TreeSelect : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var roots = Nodes ?? Array.Empty<TreeSelectNode>();
         bool isMultiple = SelectionMode == TreeSelectMode.Multiple;
         bool open = !Disabled && _open.Value;
@@ -315,13 +320,25 @@ public sealed partial class TreeSelect : Component
             var overrides = _expandedOverrides.Value;
             RenderNodes(roots, 0, trimmed, overrides, isMultiple, singleSelected, checkedLeaves, rows);
 
+            NodeList treeChildren;
+            if (rows.Count > 0)
+            {
+                treeChildren = new NodeList(rows.Count + 1);
+                treeChildren.Add(_highlight.BuildGlider("rounded-[10px]"));
+                treeChildren.AddRange(rows);
+            }
+            else
+            {
+                treeChildren = [new UIText("No matching items.") { Class = "py-6 text-center text-sm text-muted" }];
+            }
+
             var treeList = new Div
             {
+                Ref = _highlight.ContainerRef,
                 Role = Role.Tree,
-                Class = "flex max-h-64 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
-                Children = rows.Count > 0
-                    ? rows
-                    : [new UIText("No matching items.") { Class = "py-6 text-center text-sm text-muted" }],
+                Class = "relative isolate flex max-h-64 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
+                OnPointerLeave = _ => _highlight.Hide(),
+                Children = treeChildren,
             };
             treeList.Attributes["data-slot"] = "arc-tree-select-tree";
             popupChildren.Add(treeList);
@@ -336,7 +353,11 @@ public sealed partial class TreeSelect : Component
             {
                 if (Disabled) return;
                 _open.Value = next;
-                if (!next) _query.Value = "";
+                if (!next)
+                {
+                    _query.Value = "";
+                    _highlight.Reset();
+                }
             },
             Children =
             [
@@ -454,16 +475,26 @@ public sealed partial class TreeSelect : Component
 
             int indentPx = depth * 16 + 8;
             var captured = node;
+            var rowRef = new Ref<Element>();
             var rowBtn = new UIButton
             {
                 Key = node.Value,
+                Ref = rowRef,
                 Role = Role.TreeItem,
                 Disabled = !node.IsEnabled && !hasChildren,
                 Class = ArcParts.Cn(
-                    "flex w-full min-h-[34px] items-center gap-2 rounded-[10px] py-1.5 pr-2.5 text-left transition-colors outline-none select-none cursor-pointer hover:bg-surface-muted",
+                    "relative z-10 flex w-full min-h-[34px] items-center gap-2 rounded-[10px] py-1.5 pr-2.5 text-left transition-colors outline-none select-none cursor-pointer",
                     !node.IsEnabled ? "opacity-45" : null,
                     isChecked && !isMultiple ? "bg-accent-subtle/60" : null),
                 Style = "padding-left: " + indentPx.ToString(CultureInfo.InvariantCulture) + "px;",
+                OnPointerEnter = _ =>
+                {
+                    if (captured.IsEnabled || hasChildren) _highlight.MoveTo(rowRef.Current, isScrollable: true);
+                },
+                OnFocusIn = _ =>
+                {
+                    if (captured.IsEnabled || hasChildren) _highlight.MoveTo(rowRef.Current, isScrollable: true);
+                },
                 OnClick = _ =>
                 {
                     if (isMultiple)

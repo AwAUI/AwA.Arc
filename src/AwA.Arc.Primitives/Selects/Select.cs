@@ -45,8 +45,13 @@ public sealed partial class Select : Component
 
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly State<bool> _open = new(false);
-    private readonly State<int> _activeIndex = new(-1);
-    private readonly Ref<Element> _listRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _itemRefs = new();
+    private int _activeIndex = -1;
+    private int _renderedItemCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
     public string? Value { get; set; }
@@ -61,10 +66,11 @@ public sealed partial class Select : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
         string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
         bool open = !Disabled && _open.Value;
-        int activeIndex = _activeIndex.Value;
+        int activeIndex = _activeIndex;
 
         SelectOption? selected = FindSelected(options, current);
 
@@ -76,6 +82,19 @@ public sealed partial class Select : Component
             }
             return null;
         }, Disabled);
+
+        UseEffect(() =>
+        {
+            if (open)
+            {
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
+            }
+            return null;
+        }, open, options.Count);
 
         var valueRow = new Div { Class = "flex min-w-0 flex-1 items-center gap-2 text-left" };
         if (selected is not null)
@@ -123,17 +142,29 @@ public sealed partial class Select : Component
 
         var list = new Div
         {
-            Ref = _listRef,
+            Ref = _highlight.ContainerRef,
             Role = Role.ListBox,
             TabIndex = -1,
-            Class = "flex max-h-64 flex-col gap-0.5 overflow-y-auto overscroll-contain outline-none",
+            Class = "relative isolate flex max-h-64 flex-col gap-0.5 overflow-y-auto overscroll-contain outline-none",
             OnKeyDown = e => HandleListKeyDown(e, options),
         };
         list.Attributes["data-slot"] = "arc-select-list";
 
         // Only construct option buttons & closures while the dropdown is open (zero wasted subtree when closed)
+        _renderedItemCount = open ? options.Count : 0;
         if (open)
         {
+            for (int i = 0; i < _itemRefs.Count; i++)
+            {
+                _itemRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            while (_itemRefs.Count < options.Count)
+            {
+                _itemRefs.Add(new Ref<Element>());
+            }
+
+            list.Children.Add(_highlight.BuildGlider("rounded-[14px]"));
+
             for (int i = 0; i < options.Count; i++)
             {
                 int index = i;
@@ -150,15 +181,14 @@ public sealed partial class Select : Component
 
                 var itemBtn = new UIButton
                 {
+                    Ref = _itemRefs[i],
                     Role = Role.Option,
                     Disabled = !option.IsEnabled,
-                    Class = ArcParts.Cn(
-                        "flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[14px] px-[11px] py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
-                        "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-45",
-                        isHighlighted ? "bg-surface-muted" : null),
+                    Class = "relative z-10 flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[14px] px-[11px] py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
+                            "disabled:pointer-events-none disabled:opacity-45",
                     OnPointerEnter = _ =>
                     {
-                        if (option.IsEnabled) _activeIndex.Value = index;
+                        if (option.IsEnabled) SetActiveIndex(index);
                     },
                     OnClick = _ => SelectItem(option),
                 };
@@ -218,7 +248,7 @@ public sealed partial class Select : Component
                             OnOpenAutoFocus = e =>
                             {
                                 e.PreventDefault();
-                                _listRef.Current?.Focus();
+                                _highlight.ContainerRef.Current?.Focus();
                             },
                             Children = [list],
                         },
@@ -243,8 +273,42 @@ public sealed partial class Select : Component
         {
             selectedIndex = FindFirstEnabled(options);
         }
-        _activeIndex.Value = selectedIndex;
+        _activeIndex = selectedIndex;
         _open.Value = true;
+    }
+
+    private void SetActiveIndex(int nextIndex)
+    {
+        if (nextIndex != _activeIndex)
+        {
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            _activeIndex = nextIndex;
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "true");
+            }
+        }
+
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted || !_open.Peek()) return;
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
     }
 
     private void SelectItem(SelectOption option)
@@ -262,24 +326,24 @@ public sealed partial class Select : Component
         {
             case "ArrowDown":
                 e.PreventDefault();
-                _activeIndex.Value = StepEnabled(options, _activeIndex.Peek(), 1);
+                SetActiveIndex(StepEnabled(options, _activeIndex, 1));
                 break;
             case "ArrowUp":
                 e.PreventDefault();
-                _activeIndex.Value = StepEnabled(options, _activeIndex.Peek(), -1);
+                SetActiveIndex(StepEnabled(options, _activeIndex, -1));
                 break;
             case "Home":
                 e.PreventDefault();
-                _activeIndex.Value = FindFirstEnabled(options);
+                SetActiveIndex(FindFirstEnabled(options));
                 break;
             case "End":
                 e.PreventDefault();
-                _activeIndex.Value = FindLastEnabled(options);
+                SetActiveIndex(FindLastEnabled(options));
                 break;
             case "Enter":
             case " ":
                 e.PreventDefault();
-                int idx = _activeIndex.Peek();
+                int idx = _activeIndex;
                 if ((uint)idx < (uint)options.Count && options[idx].IsEnabled)
                 {
                     SelectItem(options[idx]);

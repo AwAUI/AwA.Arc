@@ -298,4 +298,63 @@ public sealed class DataGridTests
         float finalW = finalCells[0].GetBoundingClientRect().Width;
         Assert.True(finalW > initialW + 40f, $"Expected committed column width > {initialW + 40f:0.0}px, got {finalW:0.0}px.");
     }
+
+    [Fact]
+    public void DataGrid_DragSelectionWithinSameCell_DeduplicatesRebuilds()
+    {
+        using var host = new ProductivityHost(1200, 640);
+        var store = CreateSampleStore(rowCount: 30);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Store = store,
+            Title = "Drag Dedup",
+            ShowToolbar = false,
+            ShowTotals = false,
+            ShowStatusBar = false,
+            Height = 440f,
+        };
+
+        host.Mount(new Div { Class = "w-[1160px] p-4", Children = [grid] });
+        var nameCells = host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-cell" && e.GetAttribute("data-col-key") == "name");
+        var regionCells = host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-cell" && e.GetAttribute("data-col-key") == "region");
+        Assert.True(nameCells.Count >= 4 && regionCells.Count >= 4);
+
+        var startRect = nameCells[0].GetBoundingClientRect();
+        var startPt = startRect.Center;
+        TimeSpan t = TimeSpan.FromMilliseconds(16);
+
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 1, startPt,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, t));
+        host.Frame();
+
+        int buildsAfterDown = grid.BuildCount;
+
+        // 15 pointer moves strictly inside the same cell -> ZERO redundant rebuilds
+        for (int i = 1; i <= 15; i++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            float dx = ((i % 5) - 2) * 2f;
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Move, PointerType.Mouse, 1, new Point(startPt.X + dx, startPt.Y),
+                PointerButtons.None, PointerButtons.Left, KeyModifiers.None, t));
+            host.Frame();
+        }
+        Assert.Equal(buildsAfterDown, grid.BuildCount);
+
+        // Moving into a different cell updates selection cleanly
+        var targetPt = regionCells[2].GetBoundingClientRect().Center;
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Move, PointerType.Mouse, 1, targetPt,
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, t));
+        host.Frame();
+        Assert.True(grid.BuildCount > buildsAfterDown);
+
+        t += TimeSpan.FromMilliseconds(16);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 1, targetPt,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
+        host.Frame();
+    }
 }

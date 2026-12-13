@@ -801,6 +801,11 @@
   }
   span[data-slot=arc-floating-highlight] {
     transform-origin: center center;
+    background-color: color-mix(in oklab, var(--arc-foreground) 6.5%, transparent);
+    transition: opacity 160ms var(--ease-arc-standard),
+                background-color 160ms var(--ease-arc-standard);
+  }
+  span[data-slot=arc-floating-highlight][data-glide=true] {
     transition: transform 733ms var(--ease-arc-morph),
                 width 733ms var(--ease-arc-morph),
                 height 733ms var(--ease-arc-morph),
@@ -808,8 +813,24 @@
                 background-color 160ms var(--ease-arc-standard);
   }
   span[data-slot=arc-floating-highlight][data-pressing=true] {
+    background-color: color-mix(in oklab, var(--arc-foreground) 11%, transparent);
     transition-duration: 120ms, 733ms, 733ms, 160ms, 120ms;
     transition-timing-function: var(--ease-arc-standard), var(--ease-arc-morph), var(--ease-arc-morph), var(--ease-arc-standard), var(--ease-arc-standard);
+  }
+  span[data-slot=arc-list-highlight] {
+    background-color: var(--arc-surface-muted);
+    transition: opacity 140ms var(--ease-arc-standard),
+                background-color 140ms var(--ease-arc-standard);
+  }
+  span[data-slot=arc-list-highlight][data-glide=true] {
+    transition: transform 467ms var(--ease-arc-snappy),
+                width 467ms var(--ease-arc-snappy),
+                height 467ms var(--ease-arc-snappy),
+                opacity 140ms var(--ease-arc-standard),
+                background-color 140ms var(--ease-arc-standard);
+  }
+  span[data-slot=arc-list-highlight][data-danger=true] {
+    background-color: var(--arc-danger-subtle);
   }
 
   /* P28 ToastStack collapsed-to-expanded depth glide */
@@ -881,6 +902,30 @@
   }
 }
 
+/* Zero-rebuild hover preview states (unlayered so imperative attribute overrides win cleanly over utilities) */
+button[data-slot=arc-rating-star][data-filled=true] {
+  color: var(--arc-warning);
+}
+button[data-slot=arc-rating-star][data-filled=false] {
+  color: var(--arc-border-strong);
+}
+button[data-slot=arc-date-range-day][data-preview-selected=true] {
+  border-radius: var(--arc-radius-pill);
+  background-color: var(--arc-accent);
+  color: var(--arc-accent-foreground);
+  font-weight: 600;
+}
+button[data-slot=arc-date-range-day][data-preview-in-range=true] {
+  border-radius: 6px;
+  background-color: var(--arc-accent-subtle);
+  color: var(--arc-accent);
+}
+button[data-slot=arc-phone-country-option][data-active=true],
+button[data-slot=arc-money-currency-option][data-active=true] {
+  color: var(--arc-foreground);
+  font-weight: 500;
+}
+
 /* Motion policy: Reduced (removes spatial scale/slide/blur/rotation, keeps crisp 120ms fades) */
 [data-arc-motion=reduced] .arc-btn,
 [data-arc-motion=reduced] .arc-btn:active,
@@ -920,6 +965,7 @@
 [data-arc-motion=reduced] span[data-slot=arc-billing-thumb],
 [data-arc-motion=reduced] span[data-slot=arc-button-group-highlight],
 [data-arc-motion=reduced] span[data-slot=arc-floating-highlight],
+[data-arc-motion=reduced] span[data-slot=arc-list-highlight],
 [data-arc-motion=reduced] button[data-slot=arc-back-to-top] {
   transition: none !important;
 }
@@ -944,6 +990,7 @@
 [data-arc-motion=off] span[data-slot=arc-billing-thumb],
 [data-arc-motion=off] span[data-slot=arc-button-group-highlight],
 [data-arc-motion=off] span[data-slot=arc-floating-highlight],
+[data-arc-motion=off] span[data-slot=arc-list-highlight],
 [data-arc-motion=off] button[data-slot=arc-back-to-top],
 [data-arc-motion=off] div[data-slot=arc-radio-indicator],
 [data-arc-motion=off] div[data-slot=arc-card],
@@ -972,6 +1019,7 @@
   span[data-slot=arc-billing-thumb],
   span[data-slot=arc-button-group-highlight],
   span[data-slot=arc-floating-highlight],
+  span[data-slot=arc-list-highlight],
   button[data-slot=arc-back-to-top],
   .arc-toast-item,
   .arc-digit-reel,

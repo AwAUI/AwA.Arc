@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.Controls.Primitives;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -29,23 +31,39 @@ public sealed record ExpandingSearchItem(
     object? Tag = null);
 
 /// <summary>
-/// Arc expanding search: waits as a compact circular icon button until activated, expands into a search field,
-/// displays <see cref="Suggestions"/> when empty and ranked, grouped results with highlighted match spans while typing.
+/// Arc expanding search: waits as a compact circular icon button until activated, smoothly springs open via
+/// <see cref="ArcSpring.Morph"/> into a search field with zero per-frame VDOM rebuilds, and displays
+/// <see cref="Suggestions"/> when empty and ranked, grouped results with highlighted match spans while typing.
 /// ArrowUp/ArrowDown navigate, Enter invokes, Escape collapses back into the trigger.
 /// </summary>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MotionValue is disposed in Component.OnUnmount.")]
 public sealed partial class ExpandingSearch : Component
 {
+    private const double DefaultCollapsedWidth = 44.0;
     private const string PanelClass =
-        "z-50 min-w-[var(--aw-popper-anchor-width,280px)] max-w-[var(--aw-popper-available-width,100vw)] " +
+        "z-50 max-w-[var(--aw-popper-available-width,100vw)] " +
         "overflow-hidden rounded-[20px] border border-border bg-surface-raised p-1.5 text-foreground shadow-floating outline-none " +
         "origin-(--aw-popper-transform-origin) data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out " +
         "data-[state=closed]:pointer-events-none";
 
     private readonly ControllableState<bool> _expanded = new();
     private readonly ControllableState<string> _query = new(StringComparer.Ordinal);
-    private readonly State<int> _activeIndex = new(0);
     private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _fieldRef = new();
+    private readonly Ref<Element> _shellRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _rowRefs = new();
+    private readonly MotionValue _width = new(DefaultCollapsedWidth);
+    private int _activeIndex;
+    private int _renderedRowCount;
+    private double _collapsedWidth = DefaultCollapsedWidth;
+    private bool _widthInitialized;
+    private bool _wasExpanded;
+    private double _lastTargetWidth = DefaultCollapsedWidth;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _width.IsAnimating;
+    internal double CurrentWidth => _width.Peek();
 
     /// <summary>Accessible name of the trigger button and search field.</summary>
     public string Label { get; set; } = "Search";
@@ -103,11 +121,44 @@ public sealed partial class ExpandingSearch : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override void OnUnmount() => _width.Dispose();
+
+    private void ApplyWidthOverride(double width)
+    {
+        if (_shellRef.Current is not { IsAttached: true } shell) return;
+        double clamped = Math.Max(_collapsedWidth * 0.92, width);
+        shell.SetStyleOverride("width", FormattableString.Invariant($"{clamped:0.##}px"));
+    }
+
+    private void MeasureCollapsedWidth()
+    {
+        if (_shellRef.Current is not { IsAttached: true } shell) return;
+        var rect = shell.BoundingRect;
+        if (!rect.IsFinite || rect.Height <= 0f) rect = shell.GetBoundingClientRect();
+        if (rect.IsFinite && rect.Height >= 24f)
+        {
+            _collapsedWidth = rect.Height;
+        }
+    }
+
     protected override Node Build()
     {
+        _buildCount++;
+        _width.OnUpdate ??= ApplyWidthOverride;
+
         bool isExpanded = !Disabled && _expanded.Sync(Expanded, DefaultExpanded, ExpandedChanged);
         string query = _query.Sync(Query is not null, Query ?? "", DefaultQuery, QueryChanged);
         string trimmed = query.Trim();
+        double expandedWidth = double.IsFinite(ExpandedWidth) && ExpandedWidth > 140 ? ExpandedWidth : 340;
+
+        if (!_widthInitialized)
+        {
+            _widthInitialized = true;
+            _wasExpanded = isExpanded;
+            double initialTarget = isExpanded ? expandedWidth : _collapsedWidth;
+            _lastTargetWidth = initialTarget;
+            _width.Jump(initialTarget);
+        }
 
         var items = Items ?? Array.Empty<ExpandingSearchItem>();
         var suggestions = Suggestions;
@@ -126,32 +177,70 @@ public sealed partial class ExpandingSearch : Component
         }
 
         bool showPanel = isExpanded && (showingSuggestions || trimmed.Length > 0);
-        int activeIndex = visible.Count == 0 ? -1 : Math.Clamp(_activeIndex.Value, 0, visible.Count - 1);
+        int activeIndex = visible.Count == 0 ? -1 : Math.Clamp(_activeIndex, 0, visible.Count - 1);
+        _activeIndex = activeIndex;
 
         UseEffect(() =>
         {
+            if (showPanel && visible.Count > 0)
+            {
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
+            }
+            return null;
+        }, showPanel, trimmed, visible.Count);
+
+        UseEffect(() =>
+        {
+            MeasureCollapsedWidth();
+            double target = isExpanded ? expandedWidth : _collapsedWidth;
+            bool expandedChanged = isExpanded != _wasExpanded;
+            _wasExpanded = isExpanded;
+
+            if (expandedChanged)
+            {
+                _lastTargetWidth = target;
+                if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full && Root?.Clock is { } clock)
+                {
+                    _width.AnimateTo(clock, target, ArcSpring.Morph);
+                }
+                else
+                {
+                    _width.Jump(target);
+                }
+            }
+            else if (Math.Abs(target - _lastTargetWidth) > 0.5)
+            {
+                _lastTargetWidth = target;
+                _width.Jump(target);
+            }
+
             if (isExpanded)
             {
                 _inputRef.Current?.Focus();
             }
             return null;
-        }, isExpanded);
+        }, isExpanded, expandedWidth);
 
-        Node shell;
+        Node shellInner;
         if (!isExpanded)
         {
             var trigger = new UIButton
             {
+                Key = "__arc-expanding-search-trigger",
                 Disabled = Disabled,
                 AriaLabel = Label,
-                Class = "inline-flex size-[var(--arc-control-md)] items-center justify-center rounded-pill border border-border bg-surface text-secondary shadow-resting " +
-                        "transition-[border-color,background-color,color,transform] hover:border-border-strong hover:bg-surface-muted hover:text-foreground active:scale-95 " +
+                Class = "inline-flex h-full w-full items-center justify-center border-0 bg-transparent text-secondary " +
+                        "transition-[color,transform] hover:text-foreground active:scale-95 " +
                         "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
                 OnClick = _ =>
                 {
                     if (!Disabled)
                     {
-                        _activeIndex.Value = 0;
+                        _activeIndex = 0;
                         _expanded.Set(true);
                     }
                 },
@@ -159,7 +248,7 @@ public sealed partial class ExpandingSearch : Component
             };
             trigger.Attributes["type"] = "button";
             trigger.Attributes["data-slot"] = "arc-expanding-search-trigger";
-            shell = trigger;
+            shellInner = trigger;
         }
         else
         {
@@ -173,10 +262,10 @@ public sealed partial class ExpandingSearch : Component
                 Class = "h-full w-full min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
                 OnInput = e =>
                 {
+                    _activeIndex = 0;
                     _query.Set(e.Value);
-                    _activeIndex.Value = 0;
                 },
-                OnKeyDown = e => HandleKeyDown(e, visible, activeIndex),
+                OnKeyDown = e => HandleKeyDown(e, visible),
             };
             input.Attributes["data-slot"] = "arc-expanding-search-input";
             input.Attributes["aria-label"] = Label;
@@ -190,8 +279,8 @@ public sealed partial class ExpandingSearch : Component
                     e =>
                     {
                         e.StopPropagation();
+                        _activeIndex = 0;
                         _query.Set("");
-                        _activeIndex.Value = 0;
                         _inputRef.Current?.Focus();
                     },
                     "size-6 rounded-pill");
@@ -213,13 +302,10 @@ public sealed partial class ExpandingSearch : Component
                 trailing.Add(collapseBtn);
             }
 
-            double width = double.IsFinite(ExpandedWidth) && ExpandedWidth > 140 ? ExpandedWidth : 340;
-            var field = new Div
+            shellInner = new Div
             {
-                Ref = _fieldRef,
-                Class = "inline-flex h-[var(--arc-control-md)] max-w-full items-center gap-2 rounded-control border border-border-strong bg-surface px-3.5 shadow-resting " +
-                        "transition-[width,border-color] focus-within:border-foreground",
-                Style = "width: " + width.ToString("0.##", CultureInfo.InvariantCulture) + "px;",
+                Key = "__arc-expanding-search-inner",
+                Class = "flex h-full w-full min-w-0 items-center gap-2 px-3.5",
                 Children =
                 [
                     ArcParts.Glyph(ArcIcons.Search, "size-4 shrink-0 text-muted pointer-events-none"),
@@ -227,11 +313,25 @@ public sealed partial class ExpandingSearch : Component
                     new Div { Class = "flex shrink-0 items-center", Children = trailing },
                 ],
             };
-            field.Attributes["data-slot"] = "arc-expanding-search-field";
-            shell = field;
         }
 
-        var panelChildren = BuildPanelChildren(visible, trimmed, showingSuggestions, activeIndex);
+        double currentWidth = Math.Max(_collapsedWidth * 0.92, _width.Peek());
+        var shell = new Div
+        {
+            Key = "__arc-expanding-search-shell",
+            Ref = _shellRef,
+            Class = ArcParts.Cn(
+                "relative inline-flex h-[var(--arc-control-md)] max-w-full items-center overflow-hidden border bg-surface shadow-resting " +
+                "transition-[border-color,border-radius,background-color]",
+                isExpanded
+                    ? "rounded-control border-border-strong focus-within:border-foreground"
+                    : "rounded-pill border-border hover:border-border-strong hover:bg-surface-muted"),
+            Style = FormattableString.Invariant($"width: {currentWidth:0.##}px;"),
+            Children = [shellInner],
+        };
+        shell.Attributes["data-slot"] = isExpanded ? "arc-expanding-search-field" : "arc-expanding-search-shell";
+
+        var panelChildren = showPanel ? BuildPanelChildren(visible, trimmed, showingSuggestions, activeIndex) : new NodeList(0);
         var panelAttrs = new AttributeDictionary
         {
             ["data-slot"] = "arc-expanding-search-panel",
@@ -260,19 +360,20 @@ public sealed partial class ExpandingSearch : Component
                             Align = Anchor == ExpandingSearchAnchor.End ? PopperAlign.End : PopperAlign.Start,
                             SideOffset = 6,
                             Class = PanelClass,
+                            Style = FormattableString.Invariant($"width: {expandedWidth:0.##}px;"),
                             Attributes = panelAttrs,
                             OnOpenAutoFocus = e => e.PreventDefault(),
                             OnCloseAutoFocus = e => e.PreventDefault(),
                             OnFocusOutside = e =>
                             {
-                                if (e.Target is not null && (_fieldRef.Current?.IsInclusiveAncestorOf(e.Target) == true || _inputRef.Current?.IsInclusiveAncestorOf(e.Target) == true))
+                                if (e.Target is not null && (_shellRef.Current?.IsInclusiveAncestorOf(e.Target) == true || _inputRef.Current?.IsInclusiveAncestorOf(e.Target) == true))
                                 {
                                     e.PreventDefault();
                                 }
                             },
                             OnPointerDownOutside = e =>
                             {
-                                if (e.Target is not null && _fieldRef.Current?.IsInclusiveAncestorOf(e.Target) == true)
+                                if (e.Target is not null && _shellRef.Current?.IsInclusiveAncestorOf(e.Target) == true)
                                 {
                                     e.PreventDefault();
                                 }
@@ -304,6 +405,7 @@ public sealed partial class ExpandingSearch : Component
         int activeIndex)
     {
         var nodes = new NodeList();
+        _renderedRowCount = visible.Count;
         if (visible.Count == 0)
         {
             var empty = new Div
@@ -320,18 +422,35 @@ public sealed partial class ExpandingSearch : Component
             return nodes;
         }
 
+        for (int i = 0; i < _rowRefs.Count; i++)
+        {
+            _rowRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+        }
+        while (_rowRefs.Count < visible.Count)
+        {
+            _rowRefs.Add(new Ref<Element>());
+        }
+
+        var listBox = new Div
+        {
+            Ref = _highlight.ContainerRef,
+            Class = "relative isolate flex flex-col gap-0.5",
+        };
+        listBox.Children.Add(_highlight.BuildGlider("rounded-[12px]"));
+
         if (showingSuggestions)
         {
             var heading = new UIText(SuggestionsLabel)
             {
-                Class = "px-2.5 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
+                Class = "relative z-10 px-2.5 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
             };
             heading.Attributes["data-slot"] = "arc-expanding-search-group";
-            nodes.Add(heading);
+            listBox.Children.Add(heading);
             for (int i = 0; i < visible.Count; i++)
             {
-                nodes.Add(BuildResultRow(visible[i], i, i == activeIndex, query));
+                listBox.Children.Add(BuildResultRow(visible[i], i, i == activeIndex, query));
             }
+            nodes.Add(listBox);
             return nodes;
         }
 
@@ -358,21 +477,22 @@ public sealed partial class ExpandingSearch : Component
                 var heading = new UIText(groupName)
                 {
                     Class = ArcParts.Cn(
-                        "px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
+                        "relative z-10 px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
                         g > 0 ? "pt-2.5" : "pt-1.5"),
                 };
                 heading.Attributes["data-slot"] = "arc-expanding-search-group";
-                nodes.Add(heading);
+                listBox.Children.Add(heading);
             }
 
             var bucket = grouped[groupName];
             for (int j = 0; j < bucket.Count; j++)
             {
                 var (item, flatIdx) = bucket[j];
-                nodes.Add(BuildResultRow(item, flatIdx, flatIdx == activeIndex, query));
+                listBox.Children.Add(BuildResultRow(item, flatIdx, flatIdx == activeIndex, query));
             }
         }
 
+        nodes.Add(listBox);
         return nodes;
     }
 
@@ -388,11 +508,10 @@ public sealed partial class ExpandingSearch : Component
         var row = new UIButton
         {
             Key = item.Id.Length > 0 ? item.Id : item.Title,
+            Ref = _rowRefs[index],
             Role = Role.Option,
-            Class = ArcParts.Cn(
-                "flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-colors outline-none select-none cursor-pointer hover:bg-surface-muted",
-                active ? "bg-surface-muted" : null),
-            OnPointerEnter = _ => _activeIndex.Value = index,
+            Class = "relative z-10 flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-colors outline-none select-none cursor-pointer",
+            OnPointerEnter = _ => SetActiveIndex(index),
             OnClick = _ => Choose(item),
         };
         row.Attributes["type"] = "button";
@@ -406,6 +525,46 @@ public sealed partial class ExpandingSearch : Component
         }
         row.Children.Add(textCol);
         return row;
+    }
+
+    private void SetActiveIndex(int nextIndex)
+    {
+        if (nextIndex != _activeIndex)
+        {
+            if ((uint)_activeIndex < (uint)_renderedRowCount)
+            {
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "false");
+            }
+            _activeIndex = nextIndex;
+            if ((uint)_activeIndex < (uint)_renderedRowCount)
+            {
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "true");
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "true");
+            }
+        }
+
+        if ((uint)_activeIndex < (uint)_renderedRowCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeIndex].Current);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted) return;
+        if ((uint)_activeIndex < (uint)_renderedRowCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeIndex].Current);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
     }
 
     private static Node BuildHighlightedTitle(string title, string query)
@@ -434,7 +593,7 @@ public sealed partial class ExpandingSearch : Component
         return new Div { Class = "flex min-w-0 items-baseline truncate text-sm", Children = parts };
     }
 
-    private void HandleKeyDown(KeyEvent e, List<ExpandingSearchItem> visible, int activeIndex)
+    private void HandleKeyDown(KeyEvent e, List<ExpandingSearchItem> visible)
     {
         switch (e.Key)
         {
@@ -442,21 +601,21 @@ public sealed partial class ExpandingSearch : Component
                 e.PreventDefault();
                 if (visible.Count > 0)
                 {
-                    _activeIndex.Value = (activeIndex + 1) % visible.Count;
+                    SetActiveIndex((_activeIndex + 1) % visible.Count);
                 }
                 break;
             case "ArrowUp":
                 e.PreventDefault();
                 if (visible.Count > 0)
                 {
-                    _activeIndex.Value = (activeIndex - 1 + visible.Count) % visible.Count;
+                    SetActiveIndex((_activeIndex - 1 + visible.Count) % visible.Count);
                 }
                 break;
             case "Enter":
                 e.PreventDefault();
-                if ((uint)activeIndex < (uint)visible.Count)
+                if ((uint)_activeIndex < (uint)visible.Count)
                 {
-                    Choose(visible[activeIndex]);
+                    Choose(visible[_activeIndex]);
                 }
                 break;
             case "Escape":
@@ -475,7 +634,7 @@ public sealed partial class ExpandingSearch : Component
     private void Collapse()
     {
         _query.Set("");
-        _activeIndex.Value = 0;
+        _activeIndex = 0;
         _expanded.Set(false);
     }
 

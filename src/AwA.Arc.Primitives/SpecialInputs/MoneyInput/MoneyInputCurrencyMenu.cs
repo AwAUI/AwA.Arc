@@ -218,7 +218,8 @@ internal static class MoneyInputCurrencyMenuHelper
         Action<string> onSearchInput,
         Action<string, int> onHoverOption,
         Action<string> onSelectOption,
-        Action<KeyEvent> onMenuKeyDown)
+        Action<KeyEvent> onMenuKeyDown,
+        Func<string, Ref<Element>>? registerOptionRef = null)
     {
         var menuChildren = new NodeList();
 
@@ -324,9 +325,10 @@ internal static class MoneyInputCurrencyMenuHelper
                 var itemBtn = new UIButton
                 {
                     Key = code,
+                    Ref = registerOptionRef?.Invoke(code),
                     Class = ArcParts.Cn(
                         "relative z-10 flex min-h-[36px] w-full items-center gap-[10px] rounded-[14px] px-[10px] text-left transition-colors outline-none cursor-pointer",
-                        isSelected || isActive ? "text-foreground font-medium" : "text-secondary hover:text-foreground"),
+                        isSelected ? "text-foreground font-medium" : "text-secondary hover:text-foreground"),
                     OnPointerEnter = _ => onHoverOption(code, rowIndex),
                     OnClick = _ => onSelectOption(code),
                     Children = rowChildren,

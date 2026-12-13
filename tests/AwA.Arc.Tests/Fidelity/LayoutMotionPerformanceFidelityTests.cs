@@ -883,4 +883,669 @@ public sealed class LayoutMotionPerformanceFidelityTests
         host.PointerUp(new Point(startPt.X + 24f, startPt.Y));
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public void AdvancedDataGrid_SelectionSpringAndHorizontalScroll_ZeroPerFrameRebuilds()
+    {
+        AwA.Arc.AdvancedCharts.ArcAdvancedChartsControls.Register();
+        using var host = new ArcTestHost(width: 680f, height: 420f);
+        var grid = new AdvDataGrid
+        {
+            Title = "Zero-Rebuild Overlay Spring",
+            PageSize = 0,
+            MaxHeight = 240f,
+            ShowTotals = false,
+            Columns =
+            [
+                new AdvDataGridColumn("account", "Account", Width: 180f, Pinned: true),
+                new AdvDataGridColumn("owner", "Owner", Width: 180f),
+                new AdvDataGridColumn("region", "Region", Width: 180f),
+                new AdvDataGridColumn("stage", "Stage", Width: 180f),
+                new AdvDataGridColumn("arr", "ARR", Width: 180f),
+            ],
+            Rows =
+            [
+                new AdvDataGridRow("r1", new Dictionary<string, string> { ["account"] = "Northwind", ["owner"] = "Owen", ["region"] = "NA", ["stage"] = "Won", ["arr"] = "$9,600" }),
+                new AdvDataGridRow("r2", new Dictionary<string, string> { ["account"] = "Lumen", ["owner"] = "Tyler", ["region"] = "EU", ["stage"] = "Demo", ["arr"] = "$37,800" }),
+                new AdvDataGridRow("r3", new Dictionary<string, string> { ["account"] = "Aether", ["owner"] = "Nora", ["region"] = "APAC", ["stage"] = "Trial", ["arr"] = "$52,400" }),
+                new AdvDataGridRow("r4", new Dictionary<string, string> { ["account"] = "Helios", ["owner"] = "Mina", ["region"] = "NA", ["stage"] = "Negotiation", ["arr"] = "$84,000" }),
+            ],
+        };
+
+        host.Mount(new Div { Style = "width: 620px; padding: 12px;", Children = [grid] });
+        var ownerCells = host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-cell" && e.GetAttribute("data-col-key") == "owner");
+        var regionCells = host.FindAll(e => e.GetAttribute("data-slot") == "arc-datagrid-cell" && e.GetAttribute("data-col-key") == "region");
+        Assert.True(ownerCells.Count >= 4 && regionCells.Count >= 4);
+
+        // Select first cell, then jump to a different cell -> SnappySpring overlay glide runs with ZERO VDOM rebuilds
+        host.Click(ownerCells[0]);
+        host.Click(regionCells[2]);
+        Assert.True(grid.IsOverlayAnimating, "Expected AdvancedDataGrid selection/active overlay spring to animate on cell switch.");
+
+        int buildsAtGlideStart = grid.BuildCount;
+        for (int f = 0; f < 15; f++)
+        {
+            host.AdvanceClock(16);
+        }
+        Assert.Equal(buildsAtGlideStart, grid.BuildCount);
+
+        host.AdvanceClock(1200);
+        Assert.False(grid.IsOverlayAnimating);
+        Assert.Equal(buildsAtGlideStart, grid.BuildCount);
+
+        // Horizontal scroll over the grid body must snap pinned overlays with ZERO VDOM rebuilds
+        var scrollers = host.FindAll(e => (e.ClassName ?? string.Empty).Contains("overflow-auto", StringComparison.Ordinal));
+        Assert.NotEmpty(scrollers);
+        scrollers[0].ScrollController.JumpTo(120, 0);
+        host.Frame();
+        Assert.Equal(buildsAtGlideStart, grid.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void FloatingButtonGroup_HoverAndPressGlider_ZeroRebuilds()
+    {
+        using var host = new ArcTestHost(width: 640f, height: 240f);
+        var group = new FloatingButtonGroup
+        {
+            Variant = FloatingButtonGroupVariant.Floating,
+            Items =
+            [
+                new FloatingButtonItem("bold", "Bold", ArcIcons.Bold),
+                new FloatingButtonItem("italic", "Italic", ArcIcons.Italic),
+                new FloatingButtonItem("code", "Code", ArcIcons.Code),
+                new FloatingButtonItem("link", "Link", ArcIcons.Link),
+            ],
+        };
+
+        host.Mount(new Div { Class = "p-8", Children = [group] });
+        var items = host.FindAllBySlot("arc-floating-item");
+        Assert.Equal(4, items.Count);
+        var highlight = host.FindBySlot("arc-floating-highlight")!;
+        Assert.NotNull(highlight);
+
+        int buildsInitial = group.BuildCount;
+
+        // First hover snaps cleanly without glide; subsequent hovers enable data-glide=true — all with 0 rebuilds
+        host.MoveTo(items[0]);
+        Assert.Equal("1", highlight.GetStyleOverride("opacity"));
+        Assert.Null(highlight.GetAttribute("data-glide"));
+
+        host.MoveTo(items[1]);
+        Assert.Equal("true", highlight.GetAttribute("data-glide"));
+        host.MoveTo(items[2]);
+        host.MoveTo(items[3]);
+
+        // Press and release -> data-pressing toggles imperatively with 0 rebuilds
+        var center = items[2].GetBoundingClientRect().Center;
+        host.PointerDown(center);
+        Assert.Equal("true", highlight.GetAttribute("data-pressing"));
+        host.PointerUp(center);
+        Assert.Null(highlight.GetAttribute("data-pressing"));
+
+        // Pointer leaves tray -> fades out with 0 rebuilds
+        host.PointerMove(new Point(4f, 4f));
+        Assert.Equal("0", highlight.GetStyleOverride("opacity"));
+        Assert.Equal(buildsInitial, group.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void ExpandingSearch_MorphSpringExpandCollapseAndResultHover_ZeroPerFrameRebuilds()
+    {
+        using var host = new ArcTestHost(width: 640f, height: 420f);
+        var items = new ExpandingSearchItem[]
+        {
+            new("a", "Select", "Dropdown picker", "Inputs"),
+            new("b", "Slider", "Range input", "Inputs"),
+            new("c", "Switch", "Toggle control", "Inputs"),
+        };
+
+        var search = new ExpandingSearch
+        {
+            Label = "Search components",
+            ExpandedWidth = 340,
+            Items = items,
+            Suggestions = items,
+        };
+
+        host.Mount(new Div { Class = "p-8", Children = [search] });
+        var trigger = host.FindBySlot("arc-expanding-search-trigger")!;
+        host.Click(trigger);
+
+        Assert.True(search.IsAnimating, "Expected ExpandingSearch to animate width via ArcSpring.Morph on expand.");
+        int buildsAfterExpand = search.BuildCount;
+
+        for (int f = 0; f < 10; f++)
+        {
+            host.AdvanceClock(16);
+        }
+        Assert.Equal(buildsAfterExpand, search.BuildCount);
+        Assert.True(search.CurrentWidth > 80.0, $"Expected width expanding mid-spring, got {search.CurrentWidth:0.##}");
+
+        host.AdvanceClock(1200);
+        Assert.False(search.IsAnimating);
+        Assert.InRange(search.CurrentWidth, 336.0, 344.0);
+        Assert.Equal(buildsAfterExpand, search.BuildCount);
+
+        // Hover across suggestion items and navigate with ArrowDown -> ZERO rebuilds!
+        var rows = host.FindAllBySlot("arc-expanding-search-item");
+        Assert.Equal(3, rows.Count);
+        host.MoveTo(rows[1]);
+        host.MoveTo(rows[2]);
+        var input = host.FindBySlot("arc-expanding-search-input")!;
+        host.KeyDown(input, PhysicalKey.ArrowDown);
+        Assert.Equal(buildsAfterExpand, search.BuildCount);
+        Assert.NotNull(host.FindBySlot("arc-list-highlight"));
+
+        // Collapse via Escape -> springs smoothly back to circular width with ZERO per-frame rebuilds
+        host.KeyDown(input, PhysicalKey.Escape);
+        Assert.True(search.IsAnimating);
+        int buildsAfterCollapse = search.BuildCount;
+        for (int f = 0; f < 10; f++)
+        {
+            host.AdvanceClock(16);
+        }
+        Assert.Equal(buildsAfterCollapse, search.BuildCount);
+        host.AdvanceClock(1200);
+        Assert.False(search.IsAnimating);
+        Assert.InRange(search.CurrentWidth, 36.0, 52.0);
+        Assert.Equal(buildsAfterCollapse, search.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void MenusAndSelects_GlidingHighlightHoverAndKeyboard_ZeroRebuilds()
+    {
+        // 1. DropdownMenu / ArcMenuSurface
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            host.Mount(new Div
+            {
+                Class = "p-10",
+                Children =
+                [
+                    new DropdownMenu
+                    {
+                        Trigger = new Button { Children = [new UIText("Actions")] },
+                        Items =
+                        [
+                            new ArcMenuItem("edit", "Edit"),
+                            new ArcMenuItem("dup", "Duplicate"),
+                            new ArcMenuItem("del", "Delete", Danger: true),
+                        ],
+                    },
+                ],
+            });
+
+            var trigger = host.FindAll(e => e.Tag == "button")[0];
+            host.Click(trigger);
+            var menuItems = host.FindAllBySlot("arc-menu-item");
+            Assert.Equal(3, menuItems.Count);
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            Assert.NotNull(glider);
+
+            host.MoveTo(menuItems[0]);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Null(glider.GetAttribute("data-danger"));
+
+            host.MoveTo(menuItems[2]);
+            Assert.Equal("true", glider.GetAttribute("data-glide"));
+            Assert.Equal("true", glider.GetAttribute("data-danger"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        var options = new SelectOption[]
+        {
+            new("alpha", "Alpha"),
+            new("beta", "Beta"),
+            new("gamma", "Gamma"),
+        };
+
+        // 2. Select
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            string? picked = null;
+            var select = new Select { Options = options, ValueChanged = v => picked = v };
+            host.Mount(new Div { Class = "p-10 w-[260px]", Children = [select] });
+
+            host.Click(host.FindBySlot("arc-select-trigger")!);
+            var items = host.FindAllBySlot("arc-select-item");
+            Assert.Equal(3, items.Count);
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            int buildsWhenOpen = select.BuildCount;
+
+            host.MoveTo(items[0]);
+            host.MoveTo(items[1]);
+            var list = host.FindBySlot("arc-select-list")!;
+            host.KeyDown(list, PhysicalKey.ArrowDown); // moves active to index 2 ("gamma")
+            Assert.Equal(buildsWhenOpen, select.BuildCount);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Equal("true", items[2].GetAttribute("data-highlighted"));
+
+            host.KeyDown(list, PhysicalKey.Enter);
+            Assert.Equal("gamma", picked);
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 3. Combobox
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            string? picked = null;
+            var combo = new Combobox { Options = options, ValueChanged = v => picked = v };
+            host.Mount(new Div { Class = "p-10 w-[260px]", Children = [combo] });
+
+            host.Click(host.FindBySlot("arc-combobox-trigger")!);
+            var items = host.FindAllBySlot("arc-combobox-item");
+            Assert.Equal(3, items.Count);
+            int buildsWhenOpen = combo.BuildCount;
+
+            host.MoveTo(items[1]);
+            host.MoveTo(items[2]);
+            var search = host.FindBySlot("arc-combobox-search")!;
+            host.KeyDown(search, PhysicalKey.ArrowUp); // moves active to index 1 ("beta")
+            Assert.Equal(buildsWhenOpen, combo.BuildCount);
+            Assert.Equal("true", items[1].GetAttribute("data-highlighted"));
+
+            host.KeyDown(search, PhysicalKey.Enter);
+            Assert.Equal("beta", picked);
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 4. MorphSelect
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            string? picked = null;
+            var morph = new MorphSelect
+            {
+                Options =
+                [
+                    new MorphSelectOption("one", "One", Group: "Numbers"),
+                    new MorphSelectOption("two", "Two", Group: "Numbers"),
+                    new MorphSelectOption("three", "Three", Group: "Numbers"),
+                ],
+                ValueChanged = v => picked = v,
+            };
+            host.Mount(new Div { Class = "p-10", Children = [morph] });
+
+            host.Click(host.FindBySlot("arc-morph-select-trigger")!);
+            var opts = host.FindAllBySlot("arc-morph-select-option");
+            Assert.Equal(3, opts.Count);
+            int buildsWhenOpen = morph.BuildCount;
+
+            host.MoveTo(opts[0]);
+            host.MoveTo(opts[1]);
+            var list = host.FindBySlot("arc-morph-select-list")!;
+            host.KeyDown(list, PhysicalKey.ArrowDown); // moves active to index 2 ("three")
+            Assert.Equal(buildsWhenOpen, morph.BuildCount);
+            Assert.Equal("true", opts[2].GetAttribute("data-highlighted"));
+
+            host.KeyDown(list, PhysicalKey.Enter);
+            Assert.Equal("three", picked);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void ScrollArea_EdgeFade_AndMetricTicker_FlipRotate_ZeroPerFrameRebuilds()
+    {
+        // 1. ScrollArea edge fade masks update imperatively with 0 VDOM rebuilds
+        using (var host = new ArcTestHost(width: 480f, height: 280f))
+        {
+            var scroller = new ScrollController();
+            var scrollArea = new ScrollArea
+            {
+                ScrollController = scroller,
+                MaxHeight = "120px",
+                ShowFadeMask = true,
+                Children = [new Div { Style = "height: 600px;", Children = [new UIText("Scrollable body")] }],
+            };
+
+            host.Mount(new Div { Style = "width: 320px; padding: 16px;", Children = [scrollArea] });
+            var topFade = host.FindBySlot("arc-scroll-area-fade-top")!;
+            var bottomFade = host.FindBySlot("arc-scroll-area-fade-bottom")!;
+            Assert.Equal("0", topFade.GetStyleOverride("opacity"));
+            Assert.Equal("1", bottomFade.GetStyleOverride("opacity"));
+
+            int buildsInitial = scrollArea.BuildCount;
+            foreach (double y in new[] { 60.0, 180.0, 320.0 })
+            {
+                scroller.JumpTo(0, y);
+                host.Frame();
+            }
+            Assert.Equal(buildsInitial, scrollArea.BuildCount);
+            Assert.Equal("1", topFade.GetStyleOverride("opacity"));
+            Assert.Equal("1", bottomFade.GetStyleOverride("opacity"));
+
+            scroller.JumpTo(0, scroller.MaxOffset.Y);
+            host.Frame();
+            Assert.Equal(buildsInitial, scrollArea.BuildCount);
+            Assert.Equal("0", bottomFade.GetStyleOverride("opacity"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. MetricTicker auto-rotation uses zero-rebuild LayoutFlipAnimator
+        using (var host = new ArcTestHost(width: 720f, height: 200f))
+        {
+            var ticker = new MetricTicker
+            {
+                AutoRotate = true,
+                IntervalMs = 500,
+                Items =
+                [
+                    new MetricTickerItem("rev", "Revenue", "$1.2M", 4.2),
+                    new MetricTickerItem("usr", "Users", "48.3K", 1.8),
+                    new MetricTickerItem("lat", "P99", "24ms", -3.1),
+                    new MetricTickerItem("err", "Errors", "0.02%", -0.4),
+                ],
+            };
+
+            host.Mount(new Div { Class = "p-6", Children = [ticker] });
+            host.AdvanceClock(520);
+
+            Assert.Equal("1", host.FindBySlot("arc-metric-ticker")!.GetAttribute("data-offset"));
+            Assert.True(ticker.IsAnimating, "Expected MetricTicker rotation to play smooth FLIP spring.");
+            int buildsAfterRotate = ticker.BuildCount;
+
+            for (int f = 0; f < 10; f++)
+            {
+                host.AdvanceClock(16);
+            }
+            Assert.Equal(buildsAfterRotate, ticker.BuildCount);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void DateRangePicker_AndRating_HoverPreview_ZeroRebuilds()
+    {
+        // 1. DateRangePicker 84-day hover preview updates imperatively with 0 VDOM rebuilds
+        using (var host = new ArcTestHost(width: 900f, height: 600f))
+        {
+            var picker = new DateRangePicker { ShowPresets = true };
+            host.Mount(new Div { Class = "p-8 w-[320px]", Children = [picker] });
+
+            host.Click(host.FindBySlot("arc-date-range-picker-trigger")!);
+            var days = host.FindAllBySlot("arc-date-range-day");
+            Assert.True(days.Count >= 42);
+
+            // Pick a draft start date -> enters hover-preview range mode
+            host.Click(days[10]);
+            int buildsAfterStart = picker.BuildCount;
+
+            for (int i = 11; i <= 18; i++)
+            {
+                host.MoveTo(days[i]);
+            }
+            Assert.Equal(buildsAfterStart, picker.BuildCount);
+            Assert.Equal("true", days[18].GetAttribute("data-preview-selected"));
+            Assert.Equal("true", days[14].GetAttribute("data-preview-in-range"));
+
+            // Leaving the calendar clears hover preview with 0 rebuilds
+            host.PointerMove(new Point(4f, 4f));
+            Assert.Equal(buildsAfterStart, picker.BuildCount);
+            Assert.Null(days[14].GetAttribute("data-preview-in-range"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. Rating star hover preview updates data-filled imperatively with 0 VDOM rebuilds
+        using (var host = new ArcTestHost(width: 480f, height: 180f))
+        {
+            var rating = new Rating { DefaultValue = 2, Max = 5 };
+            host.Mount(new Div { Class = "p-8", Children = [rating] });
+
+            var stars = host.FindAllBySlot("arc-rating-star");
+            Assert.Equal(5, stars.Count);
+            Assert.Equal("true", stars[1].GetAttribute("data-filled"));
+            Assert.Equal("false", stars[4].GetAttribute("data-filled"));
+
+            int buildsInitial = rating.BuildCount;
+            host.MoveTo(stars[4]);
+            Assert.Equal(buildsInitial, rating.BuildCount);
+            Assert.Equal("true", stars[4].GetAttribute("data-filled"));
+
+            host.MoveTo(stars[0]);
+            Assert.Equal(buildsInitial, rating.BuildCount);
+            Assert.Equal("true", stars[0].GetAttribute("data-filled"));
+            Assert.Equal("false", stars[1].GetAttribute("data-filled"));
+
+            host.PointerMove(new Point(2f, 2f));
+            Assert.Equal(buildsInitial, rating.BuildCount);
+            Assert.Equal("true", stars[1].GetAttribute("data-filled"));
+            Assert.Equal("false", stars[2].GetAttribute("data-filled"));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void PhoneInput_AndMoneyInput_DropdownHover_ZeroRebuilds()
+    {
+        // 1. PhoneInput country dropdown hover -> 0 outer PhoneInput rebuilds AND 0 virtual list rebuilds
+        using (var host = new ArcTestHost(width: 640f, height: 520f))
+        {
+            var phone = new PhoneInput { DefaultCountry = "US" };
+            host.Mount(new Div { Class = "p-8 w-[340px]", Children = [phone] });
+
+            phone.OpenPicker();
+            host.Frame();
+            var options = host.FindAllBySlot("arc-phone-country-option");
+            Assert.True(options.Count >= 4);
+
+            int outerBuilds = phone.BuildCount;
+            int listBuilds = phone.ListBuildCount;
+
+            host.MoveTo(options[1]);
+            host.MoveTo(options[2]);
+            host.MoveTo(options[3]);
+
+            Assert.Equal(outerBuilds, phone.BuildCount);
+            Assert.Equal(listBuilds, phone.ListBuildCount);
+            Assert.Equal("true", options[3].GetAttribute("data-active"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. MoneyInput currency menu hover & ArrowDown -> 0 MoneyInput DOM rebuilds
+        using (var host = new ArcTestHost(width: 640f, height: 520f))
+        {
+            var money = new MoneyInput
+            {
+                DefaultCurrency = "USD",
+                Currencies = ["USD", "EUR", "GBP", "JPY"],
+            };
+            host.Mount(new Div { Class = "p-8 w-[320px]", Children = [money] });
+
+            money.OpenCurrencyMenu();
+            host.Frame();
+            var options = host.FindAllBySlot("arc-money-currency-option");
+            Assert.Equal(4, options.Count);
+
+            int buildsWhenOpen = money.SubtreeStats.DomBuilds;
+            host.MoveTo(options[1]);
+            host.MoveTo(options[2]);
+            var list = host.FindBySlot("arc-money-currency-list")!;
+            host.KeyDown(list, PhysicalKey.ArrowDown);
+
+            Assert.Equal(buildsWhenOpen, money.SubtreeStats.DomBuilds);
+            Assert.Equal("true", options[3].GetAttribute("data-active"));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void MentionInput_SliderShowValue_AndBillingToggle_ZeroRebuildPaths()
+    {
+        // 1. MentionInput suggestion hover + ArrowDown -> 0 VDOM rebuilds
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var mention = new MentionInput
+            {
+                DefaultValue = new MentionValue("@"),
+                People =
+                [
+                    new MentionPerson("u1", "Alice Chen", "Design"),
+                    new MentionPerson("u2", "Bob Lin", "Engineering"),
+                    new MentionPerson("u3", "Cara Park", "Product"),
+                ],
+            };
+            host.Mount(new Div { Class = "p-8 w-[360px]", Children = [mention] });
+
+            var rows = host.FindAllBySlot("arc-mention-suggestion-item");
+            Assert.Equal(3, rows.Count);
+            Assert.NotNull(host.FindBySlot("arc-list-highlight"));
+
+            int buildsOpen = mention.BuildCount;
+            host.MoveTo(rows[1]);
+            host.MoveTo(rows[2]);
+            Assert.Equal(buildsOpen, mention.BuildCount);
+            Assert.Equal("true", rows[2].GetAttribute("data-highlighted"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. Slider with ShowValue = true uses imperative drag fast path (0 outer Slider rebuilds)
+        using (var host = new ArcTestHost(width: 520f, height: 180f))
+        {
+            var slider = new Slider
+            {
+                DefaultValue = 20,
+                Min = 0,
+                Max = 100,
+                Step = 1,
+                ShowValue = true,
+            };
+            host.Mount(new Div { Class = "p-8 w-[360px]", Children = [slider] });
+
+            var track = host.FindBySlot("arc-slider-track")!;
+            var rect = track.GetBoundingClientRect();
+            int buildsBeforeDrag = slider.BuildCount;
+
+            host.PointerDown(new Point(rect.Left + rect.Width * 0.25f, rect.Center.Y));
+            for (int i = 1; i <= 15; i++)
+            {
+                float frac = 0.25f + i * 0.04f;
+                host.PointerMove(new Point(rect.Left + rect.Width * frac, rect.Center.Y));
+            }
+            Assert.Equal(buildsBeforeDrag, slider.BuildCount);
+            Assert.Equal("85", host.FindBySlot("arc-slider-value")!.TextContent);
+            host.PointerUp(new Point(rect.Left + rect.Width * 0.85f, rect.Center.Y));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 3. BillingToggle updates thumb imperatively without extra post-layout rebuild
+        using (var host = new ArcTestHost(width: 520f, height: 180f))
+        {
+            var toggle = new BillingToggle { DefaultPeriod = BillingPeriod.Monthly };
+            host.Mount(new Div { Class = "p-8", Children = [toggle] });
+
+            var options = host.FindAllBySlot("arc-billing-option");
+            Assert.Equal(2, options.Count);
+            int buildsReady = toggle.BuildCount;
+
+            host.Click(options[1]);
+            Assert.Equal(buildsReady + 1, toggle.BuildCount);
+            var thumb = host.FindBySlot("arc-billing-thumb")!;
+            Assert.NotNull(thumb.GetStyleOverride("transform"));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void RemainingPickers_GlidingHighlightHover_ZeroRebuilds()
+    {
+        var opts = new SelectOption[]
+        {
+            new("a", "Alpha"),
+            new("b", "Beta"),
+            new("c", "Gamma"),
+        };
+
+        // MultiSelect
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var ms = new MultiSelect { Options = opts };
+            host.Mount(new Div { Class = "p-8 w-[280px]", Children = [ms] });
+            host.Click(host.FindBySlot("arc-multi-select-trigger")!);
+            var rows = host.FindAllBySlot("arc-multi-select-option");
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            int builds = ms.BuildCount;
+            host.MoveTo(rows[0]);
+            host.MoveTo(rows[2]);
+            Assert.Equal(builds, ms.BuildCount);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Equal("true", glider.GetAttribute("data-glide"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // TreeSelect
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var ts = new TreeSelect
+            {
+                Nodes =
+                [
+                    new TreeSelectNode("eng", "Engineering", Children:
+                    [
+                        new TreeSelectNode("fe", "Frontend"),
+                        new TreeSelectNode("be", "Backend"),
+                    ]),
+                    new TreeSelectNode("des", "Design"),
+                ],
+            };
+            host.Mount(new Div { Class = "p-8 w-[280px]", Children = [ts] });
+            host.Click(host.FindBySlot("arc-tree-select-trigger")!);
+            var rows = host.FindAll(e => e.Role == Role.TreeItem);
+            Assert.True(rows.Count >= 3);
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            int builds = ts.BuildCount;
+            host.MoveTo(rows[0]);
+            host.MoveTo(rows[2]);
+            Assert.Equal(builds, ts.BuildCount);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Equal("true", glider.GetAttribute("data-glide"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // TimePicker
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var tp = new TimePicker { MinuteStep = 30 };
+            host.Mount(new Div { Class = "p-8 w-[220px]", Children = [tp] });
+            host.Click(host.FindBySlot("arc-time-picker-trigger")!);
+            var rows = host.FindAllBySlot("arc-time-picker-option");
+            Assert.True(rows.Count >= 4);
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            int builds = tp.BuildCount;
+            host.MoveTo(rows[0]);
+            host.MoveTo(rows[2]);
+            Assert.Equal(builds, tp.BuildCount);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Equal("true", glider.GetAttribute("data-glide"));
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // Cascader
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var cas = new Cascader
+            {
+                Options =
+                [
+                    new CascaderOption("na", "North America", Children: [new CascaderOption("us", "United States")]),
+                    new CascaderOption("eu", "Europe", Children: [new CascaderOption("de", "Germany")]),
+                    new CascaderOption("ap", "Asia Pacific"),
+                ],
+            };
+            host.Mount(new Div { Class = "p-8 w-[260px]", Children = [cas] });
+            host.Click(host.FindBySlot("arc-cascader-trigger")!);
+            var rows = host.FindAllBySlot("arc-cascader-option");
+            Assert.Equal(3, rows.Count);
+            var glider = host.FindBySlot("arc-list-highlight")!;
+            int builds = cas.BuildCount;
+            host.MoveTo(rows[0]);
+            host.MoveTo(rows[2]);
+            Assert.Equal(builds, cas.BuildCount);
+            Assert.Equal("1", glider.GetStyleOverride("opacity"));
+            Assert.Equal("true", glider.GetAttribute("data-glide"));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
 }

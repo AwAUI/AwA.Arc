@@ -44,9 +44,18 @@ public sealed record FloatingButtonItem(
 public sealed partial class FloatingButtonGroup : Component
 {
     private readonly Ref<Element> _trayRef = new();
+    private readonly Ref<Element> _highlightRef = new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
-    private readonly State<(float Left, float Top, float Width, float Height, bool Visible)> _highlight = new((0f, 0f, 0f, 0f, false));
-    private readonly State<bool> _pressing = new(false);
+    private float _hlLeft;
+    private float _hlTop;
+    private float _hlWidth;
+    private float _hlHeight;
+    private bool _hlVisible;
+    private bool _hlGlide;
+    private bool _pressing;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public IReadOnlyList<FloatingButtonItem> Items { get; set; } = Array.Empty<FloatingButtonItem>();
     public string Label { get; set; } = "Actions";
@@ -78,31 +87,30 @@ public sealed partial class FloatingButtonGroup : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var items = Items ?? Array.Empty<FloatingButtonItem>();
         bool vertical = Orientation == Orientation.Vertical;
         bool small = Size == ControlSize.Small;
-        bool pressing = _pressing.Value;
-        var hl = _highlight.Value;
+        bool pressing = _pressing;
         Side tooltipSide = TooltipPlacement ?? (vertical ? Side.Right : Side.Top);
 
         string buttonHeight = small ? "h-[30px]" : "h-[36px]";
         string iconSize = small ? "size-3.5 shrink-0 pointer-events-none" : "size-4 shrink-0 pointer-events-none";
 
         var trayChildren = new NodeList();
-        if (hl.Width > 0f && hl.Height > 0f)
         {
-            double scale = pressing ? 0.965 : (hl.Visible ? 1.0 : 0.94);
+            double scale = pressing ? 0.965 : (_hlVisible ? 1.0 : 0.94);
             var glider = new Span
             {
                 Key = "__arc-floating-highlight",
-                Class = ArcParts.Cn(
-                    "pointer-events-none absolute top-0 left-0 z-0 rounded-[12px]",
-                    pressing ? "bg-foreground/[0.11]" : "bg-foreground/[0.065]"),
+                Ref = _highlightRef,
+                Class = "pointer-events-none absolute top-0 left-0 z-0 rounded-[12px]",
                 Style = FormattableString.Invariant(
-                    $"transform: translate({hl.Left:0.##}px, {hl.Top:0.##}px) scale({scale:0.###}); width: {hl.Width:0.##}px; height: {hl.Height:0.##}px; opacity: {(hl.Visible ? "1" : "0")};"),
+                    $"transform: translate({_hlLeft:0.##}px, {_hlTop:0.##}px) scale({scale:0.###}); width: {_hlWidth:0.##}px; height: {_hlHeight:0.##}px; opacity: {(_hlVisible ? "1" : "0")};"),
             };
             glider.Attributes["aria-hidden"] = "true";
             glider.Attributes["data-slot"] = "arc-floating-highlight";
+            if (_hlVisible && _hlGlide) glider.Attributes["data-glide"] = "true";
             if (pressing) glider.Attributes["data-pressing"] = "true";
             trayChildren.Add(glider);
         }
@@ -169,11 +177,11 @@ public sealed partial class FloatingButtonGroup : Component
                     if (!item.Disabled && !e.DefaultPrevented)
                     {
                         MoveHighlightTo(itemRef.Current);
-                        _pressing.Value = true;
+                        SetPressing(true);
                     }
                 },
-                OnPointerUp = _ => { if (_pressing.Peek()) _pressing.Value = false; },
-                OnPointerCancel = _ => { if (_pressing.Peek()) _pressing.Value = false; },
+                OnPointerUp = _ => SetPressing(false),
+                OnPointerCancel = _ => SetPressing(false),
                 OnClick = e =>
                 {
                     if (item.Disabled || e.DefaultPrevented) return;
@@ -222,14 +230,14 @@ public sealed partial class FloatingButtonGroup : Component
                 Role = Role.Toolbar,
                 OnPointerLeave = _ =>
                 {
-                    if (_pressing.Peek()) _pressing.Value = false;
+                    SetPressing(false);
                     HideHighlight();
                 },
                 OnFocusOut = e =>
                 {
                     if (_trayRef.Current?.IsInclusiveAncestorOf(e.RelatedTarget) != true)
                     {
-                        if (_pressing.Peek()) _pressing.Value = false;
+                        SetPressing(false);
                         HideHighlight();
                     }
                 },
@@ -274,23 +282,54 @@ public sealed partial class FloatingButtonGroup : Component
         float width = itemRect.Width;
         float height = itemRect.Height;
 
-        var prev = _highlight.Peek();
-        if (!prev.Visible ||
-            Math.Abs(prev.Left - left) > 0.5f ||
-            Math.Abs(prev.Top - top) > 0.5f ||
-            Math.Abs(prev.Width - width) > 0.5f ||
-            Math.Abs(prev.Height - height) > 0.5f)
+        bool wasVisible = _hlVisible;
+        if (!wasVisible ||
+            Math.Abs(_hlLeft - left) > 0.5f ||
+            Math.Abs(_hlTop - top) > 0.5f ||
+            Math.Abs(_hlWidth - width) > 0.5f ||
+            Math.Abs(_hlHeight - height) > 0.5f)
         {
-            _highlight.Value = (left, top, width, height, true);
+            _hlLeft = left;
+            _hlTop = top;
+            _hlWidth = width;
+            _hlHeight = height;
+            _hlVisible = true;
+            _hlGlide = wasVisible;
+            ApplyHighlightImperatively();
         }
+    }
+
+    private void SetPressing(bool pressing)
+    {
+        if (_pressing == pressing) return;
+        _pressing = pressing;
+        if (pressing && _hlVisible)
+        {
+            _hlGlide = true;
+        }
+        ApplyHighlightImperatively();
     }
 
     private void HideHighlight()
     {
-        var prev = _highlight.Peek();
-        if (prev.Visible)
-        {
-            _highlight.Value = (prev.Left, prev.Top, prev.Width, prev.Height, false);
-        }
+        if (!_hlVisible && !_pressing) return;
+        _hlVisible = false;
+        _hlGlide = false;
+        _pressing = false;
+        ApplyHighlightImperatively();
+    }
+
+    private void ApplyHighlightImperatively()
+    {
+        if (_highlightRef.Current is not { IsAttached: true } el) return;
+        double scale = _pressing ? 0.965 : (_hlVisible ? 1.0 : 0.94);
+        el.SetAttributeOverride("data-glide", _hlVisible && _hlGlide ? "true" : null);
+        el.SetAttributeOverride("data-pressing", _pressing ? "true" : null);
+        el.SetStyleOverrides([
+            new("transform", FormattableString.Invariant($"translate({_hlLeft:0.##}px, {_hlTop:0.##}px) scale({scale:0.###})")),
+            new("width", FormattableString.Invariant($"{_hlWidth:0.##}px")),
+            new("height", FormattableString.Invariant($"{_hlHeight:0.##}px")),
+            new("opacity", _hlVisible ? "1" : "0"),
+        ]);
     }
 }

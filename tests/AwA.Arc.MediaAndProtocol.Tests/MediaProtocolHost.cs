@@ -121,6 +121,25 @@ internal sealed class MediaProtocolHost : IDisposable
         Frame();
     }
 
+    public void PointerDown(Point pt)
+    {
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Move, pt, PointerButtons.None, PointerButtons.None));
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Down, pt, PointerButtons.Left, PointerButtons.Left));
+        Frame();
+    }
+
+    public void PointerMove(Point pt, bool pressed = true)
+    {
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Move, pt, PointerButtons.None, pressed ? PointerButtons.Left : PointerButtons.None));
+        Frame();
+    }
+
+    public void PointerUp(Point pt)
+    {
+        Root.Input.DispatchPointer(Pointer(RawPointerEventType.Up, pt, PointerButtons.Left, PointerButtons.None));
+        Frame();
+    }
+
     private RawPointerEvent Pointer(RawPointerEventType type, Point p, PointerButtons changed, PointerButtons buttons)
     {
         _inputTime += TimeSpan.FromMilliseconds(16);

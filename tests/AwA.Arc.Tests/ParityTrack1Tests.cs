@@ -155,6 +155,7 @@ public sealed class ParityTrack1Tests
         // Prefix match "Select" must rank before word-boundary match "Multi Select"
         Assert.Contains("Select", rows[0].TextContent, StringComparison.Ordinal);
 
+        host.AdvanceClock(350);
         using var openBmp = host.RenderBitmap();
         Assert.True(ArcTestHost.CountNonColorPixels(openBmp, Color.White) > 500);
 

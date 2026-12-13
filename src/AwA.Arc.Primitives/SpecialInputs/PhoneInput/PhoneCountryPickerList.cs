@@ -172,12 +172,71 @@ internal sealed class PhoneCountryListLayout
 }
 
 /// <summary>
-/// Isolated virtualized viewport for the country picker list. Subscribes only to scroll-window and
-/// active-row ticks so scrolling and keyboard/pointer highlighting never rebuild the outer <see cref="PhoneInput"/>.
+/// Imperative active-row highlight controller shared between <see cref="PhoneInput"/> and
+/// <see cref="PhoneCountryVirtualList"/> so pointer hover and in-viewport keyboard stepping
+/// glide the highlight backdrop and toggle <c>data-active</c> with zero VDOM rebuilds.
+/// </summary>
+internal sealed class PhoneRowHighlightSync
+{
+    public Ref<Element> HighlightRef { get; } = new();
+    public Dictionary<int, Ref<Element>> RowRefs { get; } = new(32);
+    public int ListBuildCount { get; set; }
+
+    public void ClearBeforeBuild()
+    {
+        foreach (var kv in RowRefs)
+        {
+            kv.Value.Current?.SetAttributeOverride("data-active", null);
+        }
+        RowRefs.Clear();
+    }
+
+    public Ref<Element> RegisterRow(int rowIndex)
+    {
+        var r = new Ref<Element>();
+        RowRefs[rowIndex] = r;
+        return r;
+    }
+
+    public void UpdateActiveRow(int oldRow, int newRow, PhoneCountryListLayout layout)
+    {
+        if (oldRow >= 0 && oldRow != newRow && RowRefs.TryGetValue(oldRow, out var oldRef))
+        {
+            oldRef.Current?.SetAttributeOverride("data-active", "false");
+        }
+        if (newRow >= 0 && RowRefs.TryGetValue(newRow, out var newRef))
+        {
+            newRef.Current?.SetAttributeOverride("data-active", "true");
+        }
+        if (HighlightRef.Current is { IsAttached: true } hl)
+        {
+            if (newRow >= 0 && newRow < layout.RowCount)
+            {
+                double hlTop = layout.RowTop(newRow);
+                hl.SetAttributeOverride("data-active-row", newRow.ToString(CultureInfo.InvariantCulture));
+                hl.SetStyleOverrides([
+                    new("transform", FormattableString.Invariant($"translateY({hlTop:0.##}px)")),
+                    new("opacity", "1"),
+                ]);
+            }
+            else
+            {
+                hl.SetAttributeOverride("data-active-row", null);
+                hl.SetStyleOverride("opacity", "0");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Isolated virtualized viewport for the country picker list. Subscribes only to scroll-window ticks
+/// so scrolling and keyboard/pointer highlighting never rebuild the outer <see cref="PhoneInput"/>,
+/// and pointer hover/in-viewport highlighting never even rebuilds this virtualized list.
 /// </summary>
 internal sealed partial class PhoneCountryVirtualList : Component
 {
     public PhoneCountryListLayout? Layout { get; set; }
+    public PhoneRowHighlightSync? HighlightSync { get; set; }
     public State<int>? WindowTick { get; set; }
     public State<int>? ActiveTick { get; set; }
     public Func<double>? GetScrollTop { get; set; }
@@ -192,6 +251,11 @@ internal sealed partial class PhoneCountryVirtualList : Component
     {
         _ = WindowTick?.Value;
         _ = ActiveTick?.Value;
+        if (HighlightSync is { } syncCounter)
+        {
+            syncCounter.ListBuildCount++;
+            syncCounter.ClearBeforeBuild();
+        }
 
         var layout = Layout;
         if (layout is null || layout.RowCount == 0)
@@ -216,10 +280,10 @@ internal sealed partial class PhoneCountryVirtualList : Component
         int sliceCount = last >= first ? (last - first + 1) : 0;
         var children = new NodeList(sliceCount + 1);
 
-        // Gliding active-row highlight background (mirroring AtomUI.Arc's HighlightLayer)
-        if (activeRow >= 0 && activeRow < layout.RowCount)
+        // Persistent gliding active-row highlight background (mirroring AtomUI.Arc's HighlightLayer)
         {
-            double hlTop = layout.RowTop(activeRow);
+            bool hasActive = activeRow >= 0 && activeRow < layout.RowCount;
+            double hlTop = hasActive ? layout.RowTop(activeRow) : 0.0;
             string hlTransition = motion switch
             {
                 ArcMotionLevel.Full => "transition-[transform,opacity] duration-150 ease-out",
@@ -229,15 +293,16 @@ internal sealed partial class PhoneCountryVirtualList : Component
             var highlight = new Div
             {
                 Key = "__arc-phone-row-highlight",
+                Ref = HighlightSync?.HighlightRef,
                 Class = ArcParts.Cn(
                     "pointer-events-none absolute left-0 right-0 rounded-[14px] bg-surface-muted/90",
                     hlTransition),
                 Style = FormattableString.Invariant(
-                    $"top: 0px; height: {PhoneCountryListLayout.RowHeight:0.##}px; transform: translateY({hlTop:0.##}px);"),
+                    $"top: 0px; height: {PhoneCountryListLayout.RowHeight:0.##}px; transform: translateY({hlTop:0.##}px); opacity: {(hasActive ? "1" : "0")};"),
             };
             highlight.Attributes["aria-hidden"] = "true";
             highlight.Attributes["data-slot"] = "arc-phone-row-highlight";
-            highlight.Attributes["data-active-row"] = activeRow.ToString(CultureInfo.InvariantCulture);
+            if (hasActive) highlight.Attributes["data-active-row"] = activeRow.ToString(CultureInfo.InvariantCulture);
             children.Add(highlight);
         }
 
@@ -282,10 +347,11 @@ internal sealed partial class PhoneCountryVirtualList : Component
             var rowBtn = new UIButton
             {
                 Key = item.Key!,
+                Ref = HighlightSync?.RegisterRow(capturedRow),
                 Class = ArcParts.Cn(
                     "relative z-10 flex w-full items-center justify-between gap-2 rounded-[14px] border-0 bg-transparent px-3 text-left text-[13px] outline-none cursor-pointer",
                     motion == ArcMotionLevel.Off ? null : "transition-colors duration-100",
-                    isSelected || isActive ? "font-medium text-foreground" : "text-secondary hover:text-foreground"),
+                    isSelected ? "font-medium text-foreground" : "text-secondary hover:text-foreground"),
                 Style = FormattableString.Invariant(
                     $"position: absolute; top: {item.Top:0.##}px; left: 0; right: 0; height: {item.Height:0.##}px;"),
                 OnPointerEnter = _ => OnRowHover?.Invoke(capturedRow),

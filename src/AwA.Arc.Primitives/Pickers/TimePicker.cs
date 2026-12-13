@@ -55,6 +55,11 @@ public sealed partial class TimePicker : Component
 
     private readonly ControllableState<TimeOnly?> _selected = new();
     private readonly State<bool> _open = new(false);
+    private readonly ArcListHighlight _listHighlight = new();
+    private readonly Dictionary<string, ArcListHighlight> _columnHighlights = new(StringComparer.Ordinal);
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Controlled selected time. Leave null for uncontrolled mode.</summary>
     public TimeOnly? SelectedTime { get; set; }
@@ -96,6 +101,7 @@ public sealed partial class TimePicker : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var selected = _selected.Sync(
             SelectedTime.HasValue,
             SelectedTime,
@@ -149,6 +155,11 @@ public sealed partial class TimePicker : Component
                 if (!Disabled)
                 {
                     _open.Value = next;
+                    if (!next)
+                    {
+                        _listHighlight.Reset();
+                        foreach (var hl in _columnHighlights.Values) hl.Reset();
+                    }
                 }
             },
             Children =
@@ -200,10 +211,13 @@ public sealed partial class TimePicker : Component
         int step = Math.Clamp(MinuteStep, 1, 720);
         var list = new Div
         {
+            Ref = _listHighlight.ContainerRef,
             Role = Role.ListBox,
-            Class = "flex max-h-[250px] flex-col gap-0.5 overflow-y-auto overscroll-contain",
+            Class = "relative isolate flex max-h-[250px] flex-col gap-0.5 overflow-y-auto overscroll-contain",
+            OnPointerLeave = _ => _listHighlight.Hide(),
         };
         list.Attributes["data-slot"] = "arc-time-picker-list";
+        list.Children.Add(_listHighlight.BuildGlider("rounded-[12px]"));
 
         for (int totalMinutes = 0; totalMinutes < 24 * 60; totalMinutes += step)
         {
@@ -212,15 +226,19 @@ public sealed partial class TimePicker : Component
             string label = FormatTime(option, is24Hour, includeSeconds: false);
 
             var captured = option;
+            var itemRef = new Ref<Element>();
             var item = new UIButton
             {
                 Key = totalMinutes.ToString(CultureInfo.InvariantCulture),
+                Ref = itemRef,
                 Role = Role.Option,
                 Class = ArcParts.Cn(
-                    "flex w-full min-h-[34px] items-center justify-between gap-2 rounded-[12px] px-3 py-1.5 text-left text-sm tabular-nums transition-colors outline-none select-none cursor-pointer",
+                    "relative z-10 flex w-full min-h-[34px] items-center justify-between gap-2 rounded-[12px] px-3 py-1.5 text-left text-sm tabular-nums transition-colors outline-none select-none cursor-pointer",
                     isSelected
                         ? "bg-accent-subtle font-medium text-accent"
-                        : "text-foreground hover:bg-surface-muted"),
+                        : "text-foreground"),
+                OnPointerEnter = _ => _listHighlight.MoveTo(itemRef.Current, isScrollable: true),
+                OnFocusIn = _ => _listHighlight.MoveTo(itemRef.Current, isScrollable: true),
                 OnClick = _ =>
                 {
                     _selected.Set(captured);
@@ -332,30 +350,48 @@ public sealed partial class TimePicker : Component
         };
     }
 
-    private static Node BuildColumn(
+    private ArcListHighlight GetColumnHighlight(string partName)
+    {
+        if (!_columnHighlights.TryGetValue(partName, out var hl))
+        {
+            hl = new ArcListHighlight();
+            _columnHighlights[partName] = hl;
+        }
+        return hl;
+    }
+
+    private Node BuildColumn(
         string heading,
         string partName,
         List<(string Label, int Value, bool Selected)> items,
         Action<int> onPick)
     {
+        var hl = GetColumnHighlight(partName);
         var list = new Div
         {
-            Class = "flex max-h-[216px] w-[52px] flex-col gap-0.5 overflow-y-auto overscroll-contain",
+            Ref = hl.ContainerRef,
+            Class = "relative isolate flex max-h-[216px] w-[52px] flex-col gap-0.5 overflow-y-auto overscroll-contain",
+            OnPointerLeave = _ => hl.Hide(),
         };
         list.Attributes["data-slot"] = "arc-time-picker-column-" + partName;
+        list.Children.Add(hl.BuildGlider("rounded-[10px]"));
 
         for (int i = 0; i < items.Count; i++)
         {
             var (label, val, selected) = items[i];
             int captured = val;
+            var cellRef = new Ref<Element>();
             var btn = new UIButton
             {
                 Key = partName + "-" + val.ToString(CultureInfo.InvariantCulture),
+                Ref = cellRef,
                 Class = ArcParts.Cn(
-                    "flex h-8 w-full shrink-0 items-center justify-center rounded-[10px] text-xs tabular-nums transition-colors outline-none cursor-pointer",
+                    "relative z-10 flex h-8 w-full shrink-0 items-center justify-center rounded-[10px] text-xs tabular-nums transition-colors outline-none cursor-pointer",
                     selected
                         ? "bg-accent text-accent-foreground font-semibold"
-                        : "text-foreground hover:bg-surface-muted"),
+                        : "text-foreground"),
+                OnPointerEnter = _ => hl.MoveTo(cellRef.Current, isScrollable: true),
+                OnFocusIn = _ => hl.MoveTo(cellRef.Current, isScrollable: true),
                 OnClick = _ => onPick(captured),
                 Children = [new UIText(label)],
             };

@@ -17,8 +17,14 @@ namespace AwA.Arc;
 internal sealed partial class CommentThreadComposer : Component
 {
     private readonly State<int> _draftVersion = new(0);
-    private readonly State<int> _activeIndex = new(0);
     private readonly State<bool> _suggestionsDismissed = new(false);
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _rowRefs = new(5);
+    private int _activeIndex;
+    private int _renderedSuggestionCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     private string _draft = string.Empty;
     private string? _lastInitial;
@@ -38,6 +44,7 @@ internal sealed partial class CommentThreadComposer : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         if (IsCompact && !string.Equals(_lastInitial, InitialText, StringComparison.Ordinal))
         {
             _lastInitial = InitialText;
@@ -47,17 +54,28 @@ internal sealed partial class CommentThreadComposer : Component
         _ = _draftVersion.Value;
         string draft = _draft;
         bool dismissed = _suggestionsDismissed.Value;
-        int active = _activeIndex.Value;
 
         var query = dismissed ? null : CommentThreadTree.MatchMentionQuery(draft);
         List<CommentAuthor>? suggestions = query is { } q
             ? CommentThreadTree.FilterSuggestions(People, q.Term, maxCount: 5)
             : null;
         bool isSuggestionsOpen = suggestions is { Count: > 0 };
-        if (isSuggestionsOpen && active >= suggestions!.Count)
+        int active = isSuggestionsOpen ? Math.Clamp(_activeIndex, 0, suggestions!.Count - 1) : 0;
+        _activeIndex = active;
+        _renderedSuggestionCount = isSuggestionsOpen ? suggestions!.Count : 0;
+
+        UseEffect(() =>
         {
-            active = 0;
-        }
+            if (isSuggestionsOpen)
+            {
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
+            }
+            return null;
+        }, isSuggestionsOpen, query?.Term ?? "", _renderedSuggestionCount);
 
         string trimmed = draft.Trim();
         bool canSubmit = trimmed.Length > 0 && (!IsCompact || !string.Equals(trimmed, (InitialText ?? "").Trim(), StringComparison.Ordinal));
@@ -71,8 +89,8 @@ internal sealed partial class CommentThreadComposer : Component
                 : "flex-1 min-w-0 min-h-[38px] rounded-[14px] border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnInput = e =>
             {
+                _activeIndex = 0;
                 _suggestionsDismissed.Value = false;
-                _activeIndex.Value = 0;
                 _draft = e.Value;
                 _draftVersion.Value = _draftVersion.Peek() + 1;
             },
@@ -80,12 +98,12 @@ internal sealed partial class CommentThreadComposer : Component
             {
                 if (isSuggestionsOpen)
                 {
-                    InsertMention(suggestions![Math.Clamp(active, 0, suggestions.Count - 1)], query!.Value);
+                    InsertMention(suggestions![Math.Clamp(_activeIndex, 0, suggestions.Count - 1)], query!.Value);
                     return;
                 }
                 SubmitDraft(e.Value);
             },
-            OnKeyDown = e => HandleKeyDown(e, isSuggestionsOpen, suggestions, query, active),
+            OnKeyDown = e => HandleKeyDown(e, isSuggestionsOpen, suggestions, query),
         };
         input.Attributes["aria-label"] = Placeholder;
         input.Attributes["data-slot"] = IsCompact ? "arc-comment-edit-input" : "arc-comment-composer-input";
@@ -96,7 +114,19 @@ internal sealed partial class CommentThreadComposer : Component
         // Lazy on-demand: @mention suggestion list is ONLY mounted when open!
         if (isSuggestionsOpen)
         {
-            var rows = new NodeList(suggestions!.Count);
+            for (int i = 0; i < _rowRefs.Count; i++)
+            {
+                _rowRefs[i].Current?.SetAttributeOverride("aria-selected", null);
+                _rowRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            while (_rowRefs.Count < suggestions!.Count)
+            {
+                _rowRefs.Add(new Ref<Element>());
+            }
+
+            var rows = new NodeList(suggestions.Count + 1);
+            rows.Add(_highlight.BuildGlider("rounded-[10px]"));
+
             for (int i = 0; i < suggestions.Count; i++)
             {
                 var person = suggestions[i];
@@ -105,11 +135,10 @@ internal sealed partial class CommentThreadComposer : Component
                 var rowBtn = new UIButton
                 {
                     Key = "mention-" + person.Id,
-                    Class = ArcParts.Cn(
-                        "w-full h-8 px-2 rounded-[10px] flex items-center gap-2 text-left text-xs font-medium transition-colors cursor-pointer outline-none",
-                        isActive ? "bg-surface-muted text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
+                    Ref = _rowRefs[i],
+                    Class = "relative z-10 w-full h-8 px-2 rounded-[10px] flex items-center gap-2 text-left text-xs font-medium text-secondary hover:text-foreground transition-colors cursor-pointer outline-none",
                     OnClick = _ => InsertMention(person, query!.Value),
-                    OnPointerEnter = _ => _activeIndex.Value = capturedIndex,
+                    OnPointerEnter = _ => SetActiveIndex(capturedIndex),
                     Children =
                     [
                         CommentThreadVisuals.RenderAvatar(person, CommentThreadTokens.SuggestionAvatarDiameter, IsDark),
@@ -119,13 +148,15 @@ internal sealed partial class CommentThreadComposer : Component
                 rowBtn.Attributes["type"] = "button";
                 rowBtn.Attributes["role"] = "option";
                 rowBtn.Attributes["aria-selected"] = isActive ? "true" : "false";
+                if (isActive) rowBtn.Attributes["data-highlighted"] = "true";
                 rowBtn.Attributes["data-slot"] = "arc-comment-mention-option";
                 rows.Add(rowBtn);
             }
 
             var list = new Div
             {
-                Class = "mt-1.5 p-1 rounded-[14px] border border-border bg-surface shadow-sm flex flex-col gap-0.5",
+                Ref = _highlight.ContainerRef,
+                Class = "relative isolate mt-1.5 p-1 rounded-[14px] border border-border bg-surface shadow-sm flex flex-col gap-0.5",
                 Children = rows,
             };
             list.Attributes["role"] = "listbox";
@@ -207,12 +238,50 @@ internal sealed partial class CommentThreadComposer : Component
         return root;
     }
 
+    private void SetActiveIndex(int nextIndex)
+    {
+        if (nextIndex != _activeIndex)
+        {
+            if ((uint)_activeIndex < (uint)_renderedSuggestionCount)
+            {
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "false");
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            _activeIndex = nextIndex;
+            if ((uint)_activeIndex < (uint)_renderedSuggestionCount)
+            {
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("aria-selected", "true");
+                _rowRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "true");
+            }
+        }
+        if ((uint)_activeIndex < (uint)_renderedSuggestionCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeIndex].Current);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted) return;
+        if ((uint)_activeIndex < (uint)_renderedSuggestionCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeIndex].Current);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
     private void HandleKeyDown(
         KeyEvent e,
         bool isSuggestionsOpen,
         List<CommentAuthor>? suggestions,
-        (int Start, string Term)? query,
-        int active)
+        (int Start, string Term)? query)
     {
         if (isSuggestionsOpen && suggestions is not null && query is { } q)
         {
@@ -220,13 +289,13 @@ internal sealed partial class CommentThreadComposer : Component
             {
                 e.PreventDefault();
                 int step = e.PhysicalKey == PhysicalKey.ArrowDown ? 1 : -1;
-                _activeIndex.Value = (active + step + suggestions.Count) % suggestions.Count;
+                SetActiveIndex((_activeIndex + step + suggestions.Count) % suggestions.Count);
                 return;
             }
             if (e.PhysicalKey == PhysicalKey.Enter || e.PhysicalKey == PhysicalKey.Tab)
             {
                 e.PreventDefault();
-                InsertMention(suggestions[Math.Clamp(active, 0, suggestions.Count - 1)], q);
+                InsertMention(suggestions[Math.Clamp(_activeIndex, 0, suggestions.Count - 1)], q);
                 return;
             }
             if (e.PhysicalKey == PhysicalKey.Escape)
@@ -256,8 +325,8 @@ internal sealed partial class CommentThreadComposer : Component
         string current = _draft;
         int prefixEnd = Math.Clamp(query.Start, 0, current.Length);
         string next = current.Substring(0, prefixEnd) + "@" + person.Name + " ";
+        _activeIndex = 0;
         _suggestionsDismissed.Value = true;
-        _activeIndex.Value = 0;
         _draft = next;
         _draftVersion.Value = _draftVersion.Peek() + 1;
     }
@@ -280,7 +349,7 @@ internal sealed partial class CommentThreadComposer : Component
             _draft = string.Empty;
             _draftVersion.Value = _draftVersion.Peek() + 1;
         }
+        _activeIndex = 0;
         _suggestionsDismissed.Value = false;
-        _activeIndex.Value = 0;
     }
 }

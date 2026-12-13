@@ -105,9 +105,15 @@ public sealed partial class MentionInput : Component
     });
 
     private readonly ControllableState<MentionValue> _value = new();
-    private readonly State<int> _activeSuggestion = new(0);
     private readonly State<bool> _dismissed = new(false);
     private readonly Ref<Element> _editorRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _rowRefs = new();
+    private int _activeSuggestion;
+    private int _renderedSuggestionCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Controlled mention value (plain text + structured mention spans).</summary>
     public MentionValue? Value { get; set; }
@@ -155,6 +161,7 @@ public sealed partial class MentionInput : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var current = _value.Sync(
             Value is not null,
             Value ?? MentionValue.Empty,
@@ -170,7 +177,22 @@ public sealed partial class MentionInput : Component
             : new List<SuggestionItem>();
 
         bool popupOpen = hasTrigger;
-        int activeIdx = suggestions.Count == 0 ? -1 : Math.Clamp(_activeSuggestion.Value, 0, suggestions.Count - 1);
+        int activeIdx = suggestions.Count == 0 ? -1 : Math.Clamp(_activeSuggestion, 0, suggestions.Count - 1);
+        _activeSuggestion = activeIdx;
+        _renderedSuggestionCount = popupOpen ? suggestions.Count : 0;
+
+        UseEffect(() =>
+        {
+            if (popupOpen && suggestions.Count > 0)
+            {
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
+            }
+            return null;
+        }, popupOpen, activeTrigger?.Query ?? "", suggestions.Count);
 
         var editor = new TokenTextEditor
         {
@@ -185,8 +207,8 @@ public sealed partial class MentionInput : Component
             EditorRef = _editorRef,
             TextChanged = nextText =>
             {
+                _activeSuggestion = 0;
                 _dismissed.Value = false;
-                _activeSuggestion.Value = 0;
                 _value.Set(new MentionValue(nextText, current.Mentions));
             },
             TokensChanged = nextSpans =>
@@ -201,18 +223,18 @@ public sealed partial class MentionInput : Component
                 {
                     case "ArrowDown":
                         e.PreventDefault();
-                        if (suggestions.Count > 0) _activeSuggestion.Value = (activeIdx + 1) % suggestions.Count;
+                        if (suggestions.Count > 0) SetActiveSuggestion((_activeSuggestion + 1) % suggestions.Count);
                         break;
                     case "ArrowUp":
                         e.PreventDefault();
-                        if (suggestions.Count > 0) _activeSuggestion.Value = (activeIdx - 1 + suggestions.Count) % suggestions.Count;
+                        if (suggestions.Count > 0) SetActiveSuggestion((_activeSuggestion - 1 + suggestions.Count) % suggestions.Count);
                         break;
                     case "Enter":
                     case "Tab":
-                        if ((uint)activeIdx < (uint)suggestions.Count)
+                        if ((uint)_activeSuggestion < (uint)suggestions.Count)
                         {
                             e.PreventDefault();
-                            AcceptSuggestion(current, spans, activeTrigger!, suggestions[activeIdx]);
+                            AcceptSuggestion(current, spans, activeTrigger!, suggestions[_activeSuggestion]);
                         }
                         break;
                     case "Escape":
@@ -225,7 +247,11 @@ public sealed partial class MentionInput : Component
             Rest = Rest,
         };
 
-        var popupContent = new Div { Class = "flex max-h-60 min-w-[240px] flex-col gap-0.5 overflow-y-auto p-1.5" };
+        var popupContent = new Div
+        {
+            Ref = _highlight.ContainerRef,
+            Class = "relative isolate flex max-h-60 min-w-[240px] flex-col gap-0.5 overflow-y-auto p-1.5",
+        };
         popupContent.Attributes["data-slot"] = "arc-mention-suggestions";
 
         if (popupOpen && activeTrigger is not null)
@@ -233,7 +259,7 @@ public sealed partial class MentionInput : Component
             bool isChannel = string.Equals(activeTrigger.Trigger.Kind, "Channel", StringComparison.Ordinal);
             popupContent.Children.Add(new UIText(isChannel ? "Channels" : "People")
             {
-                Class = "px-2.5 pt-1 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
+                Class = "relative z-10 px-2.5 pt-1 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
             });
 
             if (suggestions.Count == 0)
@@ -245,6 +271,18 @@ public sealed partial class MentionInput : Component
             }
             else
             {
+                for (int i = 0; i < _rowRefs.Count; i++)
+                {
+                    _rowRefs[i].Current?.SetAttributeOverride("aria-selected", null);
+                    _rowRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+                }
+                while (_rowRefs.Count < suggestions.Count)
+                {
+                    _rowRefs.Add(new Ref<Element>());
+                }
+
+                popupContent.Children.Add(_highlight.BuildGlider("rounded-[12px]"));
+
                 for (int i = 0; i < suggestions.Count; i++)
                 {
                     int idx = i;
@@ -276,17 +314,17 @@ public sealed partial class MentionInput : Component
                     var row = new UIButton
                     {
                         Key = item.Id,
+                        Ref = _rowRefs[i],
                         Role = Role.Option,
-                        Class = ArcParts.Cn(
-                            "flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left transition-colors outline-none select-none cursor-pointer hover:bg-surface-muted",
-                            active ? "bg-surface-muted" : null),
-                        OnPointerEnter = _ => _activeSuggestion.Value = idx,
+                        Class = "relative z-10 flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left transition-colors outline-none select-none cursor-pointer",
+                        OnPointerEnter = _ => SetActiveSuggestion(idx),
                         OnClick = _ => AcceptSuggestion(current, spans, activeTrigger, captured),
                         Children = [leading, textCol],
                     };
                     row.Attributes["type"] = "button";
                     row.Attributes["data-slot"] = "arc-mention-suggestion-item";
                     row.Attributes["aria-selected"] = active ? "true" : "false";
+                    if (active) row.Attributes["data-highlighted"] = "true";
                     popupContent.Children.Add(row);
                 }
             }
@@ -345,8 +383,8 @@ public sealed partial class MentionInput : Component
         var (nextText, nextSpans) = TokenTextEditor.ApplyInsertToken(current.Text, spans, triggerState, item.Id, item.Label);
         var mentions = FromSpans(nextSpans);
         var nextValue = new MentionValue(nextText, mentions);
+        _activeSuggestion = 0;
         _dismissed.Value = false;
-        _activeSuggestion.Value = 0;
         _value.Set(nextValue);
 
         for (int i = 0; i < mentions.Count; i++)
@@ -358,6 +396,46 @@ public sealed partial class MentionInput : Component
             }
         }
         _editorRef.Current?.Focus();
+    }
+
+    private void SetActiveSuggestion(int nextIndex)
+    {
+        if (nextIndex != _activeSuggestion)
+        {
+            if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)
+            {
+                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("aria-selected", "false");
+                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            _activeSuggestion = nextIndex;
+            if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)
+            {
+                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("aria-selected", "true");
+                _rowRefs[_activeSuggestion].Current?.SetAttributeOverride("data-highlighted", "true");
+            }
+        }
+
+        if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeSuggestion].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted) return;
+        if ((uint)_activeSuggestion < (uint)_renderedSuggestionCount)
+        {
+            _highlight.MoveTo(_rowRefs[_activeSuggestion].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
     }
 
     private static List<SuggestionItem> BuildSuggestions(

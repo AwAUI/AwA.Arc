@@ -38,6 +38,10 @@ public sealed partial class Cascader : Component
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly State<bool> _open = new(false);
     private readonly State<IReadOnlyList<string>> _activeTrail = new(Array.Empty<string>());
+    private readonly List<ArcListHighlight> _columnHighlights = new(4);
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Root options (first column).</summary>
     public IReadOnlyList<CascaderOption> Options { get; set; } = Array.Empty<CascaderOption>();
@@ -85,6 +89,7 @@ public sealed partial class Cascader : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var roots = Options ?? Array.Empty<CascaderOption>();
         string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, next =>
         {
@@ -191,13 +196,22 @@ public sealed partial class Cascader : Component
                 string? activeAtLevel = level < trail.Count ? trail[level] : null;
                 CascaderOption? nextParent = null;
 
+                while (_columnHighlights.Count <= level)
+                {
+                    _columnHighlights.Add(new ArcListHighlight());
+                }
+                var colHighlight = _columnHighlights[level];
+
                 var col = new Div
                 {
                     Key = "col-" + level.ToString(CultureInfo.InvariantCulture),
-                    Class = "flex max-h-[280px] min-w-[168px] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1",
+                    Ref = colHighlight.ContainerRef,
+                    Class = "relative isolate flex max-h-[280px] min-w-[168px] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1",
+                    OnPointerLeave = _ => colHighlight.Hide(),
                 };
                 col.Attributes["data-slot"] = "arc-cascader-column";
                 col.Attributes["data-level"] = level.ToString(CultureInfo.InvariantCulture);
+                col.Children.Add(colHighlight.BuildGlider("rounded-[10px]"));
 
                 int capturedLevel = level;
                 for (int i = 0; i < levelOptions.Count; i++)
@@ -213,14 +227,16 @@ public sealed partial class Cascader : Component
                     }
 
                     var capturedOpt = opt;
+                    var itemRef = new Ref<Element>();
                     var itemBtn = new UIButton
                     {
                         Key = opt.Value,
+                        Ref = itemRef,
                         Role = Role.Option,
                         Disabled = !opt.IsEnabled,
                         Class = ArcParts.Cn(
-                            "flex w-full min-h-[34px] items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
-                            "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-45",
+                            "relative z-10 flex w-full min-h-[34px] items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
+                            "disabled:pointer-events-none disabled:opacity-45",
                             isSelected
                                 ? "bg-accent-subtle font-medium text-accent"
                                 : isTrailActive
@@ -228,10 +244,18 @@ public sealed partial class Cascader : Component
                                     : "text-foreground"),
                         OnPointerEnter = _ =>
                         {
-                            if (ExpandTrigger == CascaderExpandTrigger.Hover && capturedOpt.IsEnabled && hasChildren)
+                            if (capturedOpt.IsEnabled)
                             {
-                                UpdateTrail(capturedLevel, capturedOpt.Value);
+                                colHighlight.MoveTo(itemRef.Current, isScrollable: true);
+                                if (ExpandTrigger == CascaderExpandTrigger.Hover && hasChildren)
+                                {
+                                    UpdateTrail(capturedLevel, capturedOpt.Value);
+                                }
                             }
+                        },
+                        OnFocusIn = _ =>
+                        {
+                            if (capturedOpt.IsEnabled) colHighlight.MoveTo(itemRef.Current, isScrollable: true);
                         },
                         OnClick = _ =>
                         {
@@ -278,7 +302,11 @@ public sealed partial class Cascader : Component
             {
                 if (Disabled) return;
                 if (next) OpenMenu(selectedPath);
-                else _open.Value = false;
+                else
+                {
+                    _open.Value = false;
+                    for (int h = 0; h < _columnHighlights.Count; h++) _columnHighlights[h].Reset();
+                }
             },
             Children =
             [

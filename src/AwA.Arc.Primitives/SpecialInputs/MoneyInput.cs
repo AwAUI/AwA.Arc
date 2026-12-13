@@ -36,10 +36,11 @@ public sealed partial class MoneyInput : Component
     private readonly State<string?> _draft = new((string?)null);
     private readonly State<bool> _currencyMenuOpen = new(false);
     private readonly State<string> _currencySearch = new("");
-    private readonly State<string> _activeMenuCode = new("");
     private readonly State<bool> _touched = new(false);
     private readonly State<bool> _focused = new(false);
     private readonly State<string> _announcement = new("");
+    private readonly Dictionary<string, Ref<Element>> _menuOptionRefs = new(32, StringComparer.OrdinalIgnoreCase);
+    private string _activeMenuCode = "";
 
     private readonly Ref<Element> _frameRef = new();
     private readonly Ref<Element> _inputRef = new();
@@ -217,7 +218,7 @@ public sealed partial class MoneyInput : Component
         var codes = MoneyInputCurrencyMenuHelper.NormalizeCodes(Currencies ?? MoneyCurrencies.DefaultCodes);
         if (codes.Count <= 1) return;
         _currencySearch.Value = "";
-        _activeMenuCode.Value = _lastInfo.Code;
+        _activeMenuCode = _lastInfo.Code;
         _currencyMenuOpen.Value = true;
     }
 
@@ -616,13 +617,20 @@ public sealed partial class MoneyInput : Component
             var filtered = MoneyInputCurrencyMenuHelper.Filter(currencies, query, culture);
             _mountedOptions = filtered.Count;
 
-            string activeCode = _activeMenuCode.Value;
+            string activeCode = _activeMenuCode;
             if (string.IsNullOrEmpty(activeCode) || !ContainsCode(filtered, activeCode))
             {
                 activeCode = ContainsCode(filtered, active.Code)
                     ? active.Code
                     : (filtered.Count > 0 ? filtered[0].Code : active.Code);
+                _activeMenuCode = activeCode;
             }
+
+            foreach (var kv in _menuOptionRefs)
+            {
+                kv.Value.Current?.SetAttributeOverride("data-active", null);
+            }
+            _menuOptionRefs.Clear();
 
             menuContent = MoneyInputCurrencyMenuHelper.BuildMenuContent(
                 activeCurrency: active,
@@ -639,7 +647,7 @@ public sealed partial class MoneyInput : Component
                     var nextFiltered = MoneyInputCurrencyMenuHelper.Filter(currencies, nextQuery, culture);
                     if (nextFiltered.Count > 0)
                     {
-                        _activeMenuCode.Value = nextFiltered[0].Code;
+                        _activeMenuCode = nextFiltered[0].Code;
                         _highlightDriver.MoveToIndex(0, motion, () => IsMounted, () => Root?.Clock);
                     }
                     else
@@ -647,16 +655,15 @@ public sealed partial class MoneyInput : Component
                         _highlightDriver.Hide();
                     }
                 },
-                onHoverOption: (code, idx) =>
-                {
-                    if (!string.Equals(_activeMenuCode.Peek(), code, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _activeMenuCode.Value = code;
-                    }
-                    _highlightDriver.MoveToIndex(idx, motion, () => IsMounted, () => Root?.Clock);
-                },
+                onHoverOption: (code, idx) => SetActiveMenuCode(code, idx, motion),
                 onSelectOption: code => SelectCurrency(code, active, currentValue, culture),
-                onMenuKeyDown: e => HandleMenuKeyDown(e, filtered, activeCode, active, currentValue, culture, motion));
+                onMenuKeyDown: e => HandleMenuKeyDown(e, filtered, active, currentValue, culture, motion),
+                registerOptionRef: code =>
+                {
+                    var r = new Ref<Element>();
+                    _menuOptionRefs[code] = r;
+                    return r;
+                });
         }
         else
         {
@@ -702,7 +709,6 @@ public sealed partial class MoneyInput : Component
     private void HandleMenuKeyDown(
         KeyEvent e,
         IReadOnlyList<MoneyInputCurrencyInfo> filtered,
-        string activeCode,
         MoneyInputCurrencyInfo currentCurrency,
         decimal? currentValue,
         CultureInfo culture,
@@ -722,7 +728,7 @@ public sealed partial class MoneyInput : Component
         }
         if (filtered.Count == 0) return;
 
-        int at = IndexOfCode(filtered, activeCode);
+        int at = IndexOfCode(filtered, _activeMenuCode);
         switch (e.Key)
         {
             case "ArrowDown":
@@ -776,11 +782,27 @@ public sealed partial class MoneyInput : Component
         }
     }
 
+    private void SetActiveMenuCode(string nextCode, int index, ArcMotionLevel motion)
+    {
+        if (!string.Equals(_activeMenuCode, nextCode, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_activeMenuCode.Length > 0 && _menuOptionRefs.TryGetValue(_activeMenuCode, out var oldRef))
+            {
+                oldRef.Current?.SetAttributeOverride("data-active", null);
+            }
+            _activeMenuCode = nextCode;
+            if (_menuOptionRefs.TryGetValue(nextCode, out var newRef))
+            {
+                newRef.Current?.SetAttributeOverride("data-active", "true");
+            }
+        }
+        _highlightDriver.MoveToIndex(index, motion, () => IsMounted, () => Root?.Clock);
+    }
+
     private void MoveMenuActive(IReadOnlyList<MoneyInputCurrencyInfo> filtered, int index, ArcMotionLevel motion)
     {
         if (index < 0 || index >= filtered.Count) return;
-        _activeMenuCode.Value = filtered[index].Code;
-        _highlightDriver.MoveToIndex(index, motion, () => IsMounted, () => Root?.Clock);
+        SetActiveMenuCode(filtered[index].Code, index, motion);
     }
 
     private void SelectCurrency(string nextCode, MoneyInputCurrencyInfo previous, decimal? currentValue, CultureInfo culture)

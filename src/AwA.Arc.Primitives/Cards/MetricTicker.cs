@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -18,14 +19,22 @@ public sealed record MetricTickerItem(
 
 /// <summary>
 /// Horizontal KPI / telemetry ticker strip displaying live values and colored trend deltas,
-/// with optional UIClock-driven auto-rotation and hover pause.
+/// with optional UIClock-driven auto-rotation, smooth zero-rebuild FLIP transitions, and hover pause.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timer handle is disposed in Component.OnUnmount.")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timer handle and LayoutFlipAnimator are disposed in Component.OnUnmount.")]
 public sealed partial class MetricTicker : Component
 {
     private readonly State<int> _offset = new(0);
     private readonly State<bool> _paused = new(false);
+    private readonly LayoutFlipAnimator _flip = new();
+    private readonly Ref<Element> _stripRef = new();
     private IDisposable? _timer;
+    private int _lastStartOffset;
+    private bool _hasLastOffset;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal bool IsAnimating => _flip.IsAnimating;
 
     /// <summary>Metric items displayed across the ticker strip.</summary>
     public IReadOnlyList<MetricTickerItem> Items { get; set; } = Array.Empty<MetricTickerItem>();
@@ -51,10 +60,12 @@ public sealed partial class MetricTicker : Component
     {
         _timer?.Dispose();
         _timer = null;
+        _flip.Dispose();
     }
 
     protected override Node Build()
     {
+        _buildCount++;
         var items = Items ?? Array.Empty<MetricTickerItem>();
         int count = items.Count;
         bool paused = _paused.Value;
@@ -80,10 +91,14 @@ public sealed partial class MetricTicker : Component
         int startOffset = count > 0 ? ((_offset.Value % count) + count) % count : 0;
         var cells = new NodeList(count);
 
+        _flip.BeginBuild();
         for (int i = 0; i < count; i++)
         {
             var item = items[(startOffset + i) % count];
             var captured = item;
+            string itemKey = !string.IsNullOrEmpty(item.Id) ? item.Id : "mt-" + i.ToString(CultureInfo.InvariantCulture);
+            _flip.RegisterItem(itemKey);
+
             bool isPos = item.Change > 0;
             bool isNeg = item.Change < 0;
 
@@ -106,7 +121,8 @@ public sealed partial class MetricTicker : Component
 
             var cell = new UIButton
             {
-                Key = item.Id,
+                Key = itemKey,
+                Ref = _flip.GetItemRef(itemKey),
                 Class = "inline-flex shrink-0 items-center gap-2.5 rounded-control px-3 py-1.5 text-left hover:bg-surface-muted/70 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => OnItemClick?.Invoke(captured),
                 Children =
@@ -126,8 +142,14 @@ public sealed partial class MetricTicker : Component
             cells.Add(cell);
         }
 
+        bool rotated = _hasLastOffset && startOffset != _lastStartOffset;
+        _lastStartOffset = startOffset;
+        _hasLastOffset = true;
+        _flip.EndBuild(Root, _stripRef.Current, motion, rotated, fadeEnteringItems: false);
+
         var strip = new Div
         {
+            Ref = _stripRef,
             Role = Role.Region,
             AriaLabel = "Metric ticker",
             OnPointerEnter = _ =>

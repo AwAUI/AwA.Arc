@@ -140,4 +140,45 @@ public sealed class TerminalTests
         view.CommitImeText("测试");
         Assert.Equal("测试", Encoding.UTF8.GetString(capturedInput!));
     }
+
+    [Fact]
+    public void TerminalView_StreamingOutputAndSelectionDrag_ZeroRebuilds()
+    {
+        using var vt = new ManagedVtBackend(columns: 50, rows: 12);
+        vt.Feed("Ready $ \r\n");
+
+        var view = new TerminalView
+        {
+            Backend = vt,
+            ShowHeader = true,
+            Width = 520f,
+            Height = 280f,
+        };
+
+        using var host = new MediaProtocolHost(640f, 400f);
+        host.Mount(view);
+
+        int buildsInitial = view.BuildCount;
+
+        // Streaming 20 terminal output chunks must repaint the DrawingSurface with ZERO VDOM rebuilds
+        for (int i = 0; i < 20; i++)
+        {
+            vt.Feed($"log line {i:D2}: streaming zero-rebuild frame\r\n");
+            host.Frame();
+        }
+        Assert.Equal(buildsInitial, view.BuildCount);
+
+        // Dragging text selection across the terminal surface must also cause ZERO VDOM rebuilds
+        var surface = host.FindBySlot("arc-terminal-surface");
+        Assert.NotNull(surface);
+        var rect = surface!.GetBoundingClientRect();
+        var startPt = new Point(rect.Left + 20f, rect.Top + 20f);
+        host.PointerDown(startPt);
+        for (int i = 1; i <= 15; i++)
+        {
+            host.PointerMove(new Point(startPt.X + i * 10f, startPt.Y + i * 4f));
+        }
+        host.PointerUp(new Point(startPt.X + 150f, startPt.Y + 60f));
+        Assert.Equal(buildsInitial, view.BuildCount);
+    }
 }

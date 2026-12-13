@@ -37,7 +37,7 @@ public enum QrColorScheme
 }
 
 /// <summary>
-/// Generates and renders a scannable ISO/IEC 18004 QR Code using AwAUI's vector <see cref="PaintSurface"/>,
+/// Generates and renders a scannable ISO/IEC 18004 QR Code using AwAUI's retained vector <see cref="DrawingSurface"/>,
 /// supporting Square/Rounded/Dots modules, custom finder eye geometry, centered logo excavation,
 /// lifecycle status overlays (Loading/Expired/Scanned/Error), and vector SVG export.
 /// </summary>
@@ -45,6 +45,32 @@ public sealed partial class QrCode : Component
 {
     private const double MinIconScale = 0.10;
     private const double MaxIconScale = 0.30;
+
+    private readonly Action<DrawingSurfacePaintContext> _drawQr;
+    private string? _cachedValue;
+    private QrErrorCorrectionLevel _cachedEcc;
+    private bool _cachedBoost;
+    private int _cachedMinVer;
+    private int _cachedMaxVer;
+    private QrEncodeResult? _cachedEncode;
+    private int _paintSig;
+    private int _paintVersion;
+
+    // Paint snapshot read by retained DrawingSurface delegate
+    private QrMatrix? _paintMatrix;
+    private int _paintQuiet = 4;
+    private Color _paintFg = Color.Black;
+    private Color _paintBg = Color.White;
+    private Color _paintFinder = Color.Black;
+    private QrModuleShape _paintModuleShape;
+    private QrFinderShape _paintFinderShape;
+    private bool _paintHasCenter;
+    private double _paintIconScale = 0.22;
+
+    public QrCode()
+    {
+        _drawQr = PaintQr;
+    }
 
     public string? Value { get; set; }
     public QrErrorCorrectionLevel ErrorCorrectionLevel { get; set; } = QrErrorCorrectionLevel.Medium;
@@ -107,7 +133,7 @@ public sealed partial class QrCode : Component
         var tokens = ArcThemeManager.Tokens;
         float size = Math.Clamp(Size, 64f, 640f);
         int quiet = Math.Clamp(QuietZoneModules, 0, 8);
-        var encoded = EncodeCurrent();
+        var encoded = GetCachedEncode();
         var matrix = encoded.Matrix;
 
         var (fg, bg, finderColor) = ResolveColors(tokens);
@@ -116,11 +142,41 @@ public sealed partial class QrCode : Component
         bool hasCenter = CenterContent is not null;
         double iconScale = Math.Clamp(IconScale, MinIconScale, MaxIconScale);
 
-        var surface = new PaintSurface((dc, bounds) => DrawQr(
-            dc, bounds, matrix, quiet, fg, bg, finderColor, moduleShape, finderShape, hasCenter, iconScale))
+        var sig = new HashCode();
+        sig.Add(matrix);
+        sig.Add(quiet);
+        sig.Add(fg);
+        sig.Add(bg);
+        sig.Add(finderColor);
+        sig.Add(moduleShape);
+        sig.Add(finderShape);
+        sig.Add(hasCenter);
+        sig.Add(Math.Round(iconScale * 1000.0));
+        sig.Add(MathF.Round(size * 10f));
+        int nextSig = sig.ToHashCode();
+        if (_paintVersion == 0 || nextSig != _paintSig)
         {
+            _paintSig = nextSig;
+            _paintVersion++;
+        }
+
+        _paintMatrix = matrix;
+        _paintQuiet = quiet;
+        _paintFg = fg;
+        _paintBg = bg;
+        _paintFinder = finderColor;
+        _paintModuleShape = moduleShape;
+        _paintFinderShape = finderShape;
+        _paintHasCenter = hasCenter;
+        _paintIconScale = iconScale;
+
+        var surface = new DrawingSurface(_drawQr)
+        {
+            Key = "__arc-qr-surface",
             Width = size,
             Height = size,
+            PaintVersion = _paintVersion,
+            AlwaysRepaint = false,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", size, size),
             Class = "block",
         };
@@ -177,6 +233,48 @@ public sealed partial class QrCode : Component
         }
         root.Class = TailwindMerge.Cn(chrome, root.Class.Text, Class);
         return root;
+    }
+
+    private QrEncodeResult GetCachedEncode()
+    {
+        var ecc = ErrorCorrectionLevel;
+        if (CenterContent is not null && BoostErrorCorrection && ecc < QrErrorCorrectionLevel.High)
+        {
+            ecc = QrErrorCorrectionLevel.High;
+        }
+        if (_cachedEncode is { } cached
+            && string.Equals(_cachedValue, Value, StringComparison.Ordinal)
+            && _cachedEcc == ecc
+            && _cachedBoost == BoostErrorCorrection
+            && _cachedMinVer == MinVersion
+            && _cachedMaxVer == MaxVersion)
+        {
+            return cached;
+        }
+        var result = EncodeCurrent();
+        _cachedValue = Value;
+        _cachedEcc = ecc;
+        _cachedBoost = BoostErrorCorrection;
+        _cachedMinVer = MinVersion;
+        _cachedMaxVer = MaxVersion;
+        _cachedEncode = result;
+        return result;
+    }
+
+    private void PaintQr(DrawingSurfacePaintContext ctx)
+    {
+        DrawQr(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            _paintMatrix,
+            _paintQuiet,
+            _paintFg,
+            _paintBg,
+            _paintFinder,
+            _paintModuleShape,
+            _paintFinderShape,
+            _paintHasCenter,
+            _paintIconScale);
     }
 
     private (Color Fg, Color Bg, Color Finder) ResolveColors(ArcDesignTokens tokens)

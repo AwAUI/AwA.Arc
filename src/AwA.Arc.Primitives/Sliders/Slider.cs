@@ -13,6 +13,7 @@ public sealed partial class Slider : Component
 {
     private readonly ControllableState<double> _value = new();
     private readonly State<bool> _dragging = new(false);
+    private readonly State<string?> _liveValueLabel = new((string?)null);
     private readonly Ref<Element> _trackRef = new();
     private readonly Ref<Element> _fillRef = new();
     private readonly Ref<Element> _thumbRef = new();
@@ -128,11 +129,12 @@ public sealed partial class Slider : Component
             return ArcParts.Style(interactive, "arc-slider", null, Class, Rest);
         }
 
-        var valueLabel = new UIText(current.ToString("0.##", CultureInfo.InvariantCulture))
+        string formattedValue = current.ToString("0.##", CultureInfo.InvariantCulture);
+        var valueLabel = new SliderValueText
         {
-            Class = "min-w-[2.5rem] shrink-0 text-right text-xs font-medium tabular-nums text-secondary",
+            FallbackText = formattedValue,
+            LiveTextState = _liveValueLabel,
         };
-        valueLabel.Attributes["data-slot"] = "arc-slider-value";
 
         return ArcParts.Style(
             new Div { Children = [interactive, valueLabel] },
@@ -220,6 +222,10 @@ public sealed partial class Slider : Component
             _thumbRef.Current?.SetStyleOverride("left", null);
             _interactiveRef.Current?.SetAttributeOverride("data-state", null);
             _interactiveRef.Current?.SetAttributeOverride("aria-valuenow", null);
+            if (_liveValueLabel.Peek() is not null)
+            {
+                _liveValueLabel.Value = null;
+            }
         }
         if (_dragging.Peek())
         {
@@ -274,7 +280,6 @@ public sealed partial class Slider : Component
     private bool CanUseImperativeDrag()
         => !Value.HasValue
            && ValueChanged is null
-           && !ShowValue
            && _fillRef.Current is { IsAttached: true }
            && _thumbRef.Current is { IsAttached: true };
 
@@ -297,6 +302,14 @@ public sealed partial class Slider : Component
             fillEl.SetStyleOverride("width", percent);
             thumbEl.SetStyleOverride("left", percent);
             _interactiveRef.Current?.SetAttributeOverride("aria-valuenow", snapped.ToString("R", CultureInfo.InvariantCulture));
+            if (ShowValue)
+            {
+                string nextText = snapped.ToString("0.##", CultureInfo.InvariantCulture);
+                if (!string.Equals(_liveValueLabel.Peek(), nextText, StringComparison.Ordinal))
+                {
+                    _liveValueLabel.Value = nextText;
+                }
+            }
             return;
         }
         _value.Set(snapped);
@@ -338,5 +351,23 @@ public sealed partial class Slider : Component
         internal Element Host { get; } = host;
         internal long PointerId { get; } = pointerId;
         internal bool ImperativeFastPath { get; } = imperativeFastPath;
+    }
+
+    /// <summary>Isolated 1-node leaf for <see cref="Slider.ShowValue"/> so live drag updates never rebuild the outer slider.</summary>
+    private sealed partial class SliderValueText : Component
+    {
+        public string FallbackText { get; set; } = "";
+        public State<string?>? LiveTextState { get; set; }
+
+        protected override Node Build()
+        {
+            string display = LiveTextState?.Value ?? FallbackText;
+            var label = new UIText(display)
+            {
+                Class = "min-w-[2.5rem] shrink-0 text-right text-xs font-medium tabular-nums text-secondary",
+            };
+            label.Attributes["data-slot"] = "arc-slider-value";
+            return label;
+        }
     }
 }

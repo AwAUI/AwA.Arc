@@ -39,6 +39,11 @@ public sealed partial class PhoneInput : Component
     private readonly ScrollController _scrollController = new();
 
     private readonly PhoneCountryListLayout _layout = new();
+    private readonly PhoneRowHighlightSync _rowHighlightSync = new();
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+    internal int ListBuildCount => _rowHighlightSync.ListBuildCount;
 
     // Cached search index & layout inputs (mutated only when inputs change; zero State writes in Build)
     private IReadOnlyList<string>? _cachedCountriesProp;
@@ -230,6 +235,7 @@ public sealed partial class PhoneInput : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         EnsureIndex();
 
         string currentE164 = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
@@ -564,6 +570,7 @@ public sealed partial class PhoneInput : Component
             var virtualList = new PhoneCountryVirtualList
             {
                 Layout = _layout,
+                HighlightSync = _rowHighlightSync,
                 WindowTick = _windowTick,
                 ActiveTick = _activeTick,
                 GetScrollTop = () => _scrollTop,
@@ -748,9 +755,10 @@ public sealed partial class PhoneInput : Component
         if (row < 0 || row >= _layout.RowCount) return;
         if (_activeRow != row)
         {
+            int prevRow = _activeRow;
             _activeRow = row;
             _activeKey = _layout.KeyAt(row);
-            _activeTick.Value = _activeTick.Peek() + 1;
+            _rowHighlightSync.UpdateActiveRow(prevRow, row, _layout);
         }
         if (scrollIntoView)
         {

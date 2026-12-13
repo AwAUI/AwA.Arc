@@ -129,4 +129,34 @@ public sealed class PdfTests
         using var bmp = host.RenderBitmap(Color.Black);
         Assert.True(MediaProtocolHost.CountNonColorPixels(bmp, Color.Black) > 100000);
     }
+
+    [Fact]
+    public void PdfViewer_TextSelectionDrag_ZeroRebuilds()
+    {
+        using var doc = new SimulatedPdfDocument(pageCount: 3);
+        var viewer = new PdfViewer
+        {
+            Document = doc,
+            Width = 860f,
+            Height = 600f,
+        };
+
+        using var host = new MediaProtocolHost(960f, 700f);
+        host.Mount(viewer);
+
+        var canvas = host.FindBySlot("arc-pdf-canvas");
+        Assert.NotNull(canvas);
+        var rect = canvas!.GetBoundingClientRect();
+        int buildsBeforeDrag = viewer.BuildCount;
+
+        var startPt = new Point(rect.Left + rect.Width * 0.25f, rect.Top + rect.Height * 0.25f);
+        host.PointerDown(startPt);
+        for (int i = 1; i <= 20; i++)
+        {
+            host.PointerMove(new Point(startPt.X + i * 8f, startPt.Y + i * 3f));
+        }
+        host.PointerUp(new Point(startPt.X + 160f, startPt.Y + 60f));
+
+        Assert.Equal(buildsBeforeDrag, viewer.BuildCount);
+    }
 }

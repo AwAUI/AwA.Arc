@@ -63,6 +63,11 @@ internal sealed partial class ArcMenuSurface : Component
         "text-sm text-foreground shadow-floating outline-none origin-(--aw-popper-transform-origin) " +
         "data-[state=open]:animate-arc-menu-in data-[state=closed]:animate-arc-menu-out";
 
+    private readonly ArcListHighlight _highlight = new();
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
+
     public IReadOnlyList<ArcMenuItem>? Items { get; set; }
     public Node? Header { get; set; }
     public Side Side { get; set; } = Side.Bottom;
@@ -75,9 +80,19 @@ internal sealed partial class ArcMenuSurface : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var context = Use<PopoverPrimitive.Context>();
         var shared = context.Shared;
         bool open = context.Open;
+
+        UseEffect(() =>
+        {
+            if (!open)
+            {
+                _highlight.Reset();
+            }
+            return null;
+        }, open);
 
         var menuChildren = new NodeList();
         if (Header is not null)
@@ -87,13 +102,30 @@ internal sealed partial class ArcMenuSurface : Component
 
         if (Items is not null)
         {
+            var itemsBox = new Div
+            {
+                Ref = _highlight.ContainerRef,
+                Class = "relative isolate flex flex-col gap-0.5",
+                OnPointerLeave = _ => _highlight.Hide(),
+                OnFocusOut = e =>
+                {
+                    if (_highlight.ContainerRef.Current?.IsInclusiveAncestorOf(e.RelatedTarget) != true)
+                    {
+                        _highlight.Hide();
+                    }
+                },
+            };
+            itemsBox.Children.Add(_highlight.BuildGlider("rounded-[20px]"));
+
             bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
             int itemIdx = 0;
             for (int i = 0; i < Items.Count; i++)
             {
                 int staggerDelay = Items[i].IsSeparator ? 0 : Math.Min(itemIdx++, 4) * 35;
-                menuChildren.Add(BuildMenuItem(Items[i], shared, fullMotion && open, staggerDelay));
+                itemsBox.Children.Add(BuildMenuItem(Items[i], shared, fullMotion && open, staggerDelay));
             }
+
+            menuChildren.Add(itemsBox);
         }
 
         var attrs = ArcParts.AttributesFor("arc-menu-content", SurfaceClass, Class, Rest);
@@ -142,14 +174,14 @@ internal sealed partial class ArcMenuSurface : Component
         };
     }
 
-    private static Node BuildMenuItem(ArcMenuItem item, OpenableShared shared, bool stagger, int staggerDelayMs)
+    private Node BuildMenuItem(ArcMenuItem item, OpenableShared shared, bool stagger, int staggerDelayMs)
     {
         if (item.IsSeparator)
         {
             var sep = new Div
             {
                 Role = Role.Separator,
-                Class = "my-1 h-px bg-border-subtle",
+                Class = "relative z-10 my-1 h-px bg-border-subtle",
             };
             sep.Attributes["data-slot"] = "arc-menu-separator";
             return sep;
@@ -183,18 +215,18 @@ internal sealed partial class ArcMenuSurface : Component
         }
 
         string itemClass = item.Danger
-            ? "flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[20px] px-[11px] py-1.5 text-left text-sm font-medium text-danger " +
+            ? "relative z-10 flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[20px] px-[11px] py-1.5 text-left text-sm font-medium text-danger " +
               "transition-colors outline-none select-none cursor-pointer " +
-              "hover:bg-danger-subtle focus-visible:bg-danger-subtle " +
               "disabled:pointer-events-none disabled:opacity-45"
-            : "flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[20px] px-[11px] py-1.5 text-left text-sm font-medium text-foreground " +
+            : "relative z-10 flex w-full min-h-[36px] items-center justify-start gap-2.5 rounded-[20px] px-[11px] py-1.5 text-left text-sm font-medium text-foreground " +
               "transition-colors outline-none select-none cursor-pointer " +
-              "hover:bg-surface-muted focus-visible:bg-surface-muted " +
               "disabled:pointer-events-none disabled:opacity-45";
 
+        var itemRef = new Ref<Element>();
         var button = new UIButton
         {
             Key = item.Id,
+            Ref = itemRef,
             Role = Role.MenuItem,
             Disabled = !item.IsEnabled,
             Class = ArcParts.Cn(itemClass, stagger ? "animate-arc-menu-item-in" : null),
@@ -202,6 +234,14 @@ internal sealed partial class ArcMenuSurface : Component
                 ? FormattableString.Invariant($"animation-delay: {staggerDelayMs}ms;")
                 : null,
             Children = rowChildren,
+            OnPointerEnter = _ =>
+            {
+                if (item.IsEnabled) _highlight.MoveTo(itemRef.Current, danger: item.Danger);
+            },
+            OnFocusIn = _ =>
+            {
+                if (item.IsEnabled) _highlight.MoveTo(itemRef.Current, danger: item.Danger);
+            },
             OnClick = e =>
             {
                 if (!item.IsEnabled || e.DefaultPrevented) return;

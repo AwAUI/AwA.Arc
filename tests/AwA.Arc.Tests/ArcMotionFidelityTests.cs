@@ -617,10 +617,10 @@ public sealed class ArcMotionFidelityTests
         Assert.Equal(3, items.Count);
         Assert.NotNull(host.FindBySlot("arc-floating-separator"));
 
-        // Hover second item -> P7 highlight mounts, glides, and becomes visible
+        // Hover second item -> P7 highlight glides and becomes visible with zero VDOM rebuild
         host.MoveTo(items[1]);
         var highlight = host.FindBySlot("arc-floating-highlight")!;
-        Assert.Contains("opacity: 1", highlight.GetAttribute("style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("opacity: 1", highlight.InlineStyle ?? string.Empty, StringComparison.Ordinal);
 
         // Press second item -> highlight deepens (data-pressing=true)
         var center = items[1].GetBoundingClientRect().Center;

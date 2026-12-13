@@ -29,6 +29,16 @@ public sealed partial class Ribbon : Component
     private readonly State<double> _measuredWidth = new(double.PositiveInfinity);
     private readonly State<(float Left, float Width, bool Ready)> _indicator = new((0f, 0f, false));
     private readonly State<int> _tabDirection = new(0);
+    private readonly Ref<Element> _indicatorRef = new();
+    private float _appliedIndicatorLeft;
+    private float _appliedIndicatorWidth;
+    private float _lastStripWidth = float.NaN;
+    private float _lastTabRelLeft = float.NaN;
+    private float _lastTabWidth = float.NaN;
+    private string? _lastMeasuredTabKey;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _tabStripRef = new();
@@ -155,6 +165,7 @@ public sealed partial class Ribbon : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var tabs = Tabs ?? Array.Empty<RibbonTab>();
         int resolvedIndex = ResolveSelectedIndex(tabs);
         RibbonTab? activeTab = resolvedIndex >= 0 && resolvedIndex < tabs.Count ? tabs[resolvedIndex] : null;
@@ -219,14 +230,38 @@ public sealed partial class Ribbon : Component
                     return;
                 }
 
+                float relLeft = tabRect.Left - stripRect.Left;
+                if (string.Equals(_lastMeasuredTabKey, activeTabKey, StringComparison.Ordinal)
+                    && _indicator.Peek().Ready
+                    && Math.Abs(_lastStripWidth - stripRect.Width) <= 0.25f
+                    && Math.Abs(_lastTabRelLeft - relLeft) <= 0.25f
+                    && Math.Abs(_lastTabWidth - tabRect.Width) <= 0.25f)
+                {
+                    return;
+                }
+                _lastMeasuredTabKey = activeTabKey;
+                _lastStripWidth = stripRect.Width;
+                _lastTabRelLeft = relLeft;
+                _lastTabWidth = tabRect.Width;
+
                 float borderLeft = stripEl.ComputedStyle is { } cs
                     && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
                     ? cs.BorderLeftWidth
                     : 0f;
                 float inset = 8f;
-                float left = tabRect.Left - stripRect.Left - borderLeft + inset;
+                float left = relLeft - borderLeft + inset;
                 float width = Math.Max(0f, tabRect.Width - inset * 2f);
+                _appliedIndicatorLeft = left;
+                _appliedIndicatorWidth = width;
                 var prev = _indicator.Peek();
+                if (prev.Ready && _indicatorRef.Current is { IsAttached: true } indEl)
+                {
+                    indEl.SetStyleOverrides([
+                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
+                        new("width", FormattableString.Invariant($"{width:0.##}px")),
+                    ]);
+                    return;
+                }
                 if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
                 {
                     _indicator.Value = (left, width, true);
@@ -510,11 +545,13 @@ public sealed partial class Ribbon : Component
         var indicator = _indicator.Value;
         if (indicator.Ready && activeTab is not null && (!minimized || flyoutOpen))
         {
+            float indLeft = _appliedIndicatorWidth > 0f ? _appliedIndicatorLeft : indicator.Left;
+            float indWidth = _appliedIndicatorWidth > 0f ? _appliedIndicatorWidth : indicator.Width;
             string indicatorStyle = string.Concat(
                 "transform: translateX(",
-                indicator.Left.ToString("0.##", CultureInfo.InvariantCulture),
+                indLeft.ToString("0.##", CultureInfo.InvariantCulture),
                 "px); width: ",
-                indicator.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                indWidth.ToString("0.##", CultureInfo.InvariantCulture),
                 "px;",
                 !string.IsNullOrWhiteSpace(activeTab.ContextualAccent)
                     ? " background-color: " + activeTab.ContextualAccent + ";"
@@ -523,6 +560,7 @@ public sealed partial class Ribbon : Component
             var indicatorEl = new Span
             {
                 Key = "__arc-ribbon-indicator",
+                Ref = _indicatorRef,
                 Class = "pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] rounded-pill bg-accent arc-ribbon-indicator",
                 Style = indicatorStyle,
             };

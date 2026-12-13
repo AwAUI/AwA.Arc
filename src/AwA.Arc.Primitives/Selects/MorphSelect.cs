@@ -50,8 +50,14 @@ public sealed partial class MorphSelect : Component
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly State<bool> _open = new(false);
     private readonly State<string> _query = new("");
-    private readonly State<int> _activeIndex = new(0);
     private readonly Ref<Element> _searchRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _itemRefs = new();
+    private int _activeIndex;
+    private int _renderedItemCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Selectable options (may include <see cref="MorphSelectOption.Group"/> and <see cref="MorphSelectOption.Meta"/>).</summary>
     public IReadOnlyList<MorphSelectOption> Options { get; set; } = Array.Empty<MorphSelectOption>();
@@ -96,6 +102,7 @@ public sealed partial class MorphSelect : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var options = Options ?? Array.Empty<MorphSelectOption>();
         string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
         bool open = !Disabled && _open.Value;
@@ -114,17 +121,23 @@ public sealed partial class MorphSelect : Component
         bool showSearch = SearchMode == MorphSelectSearchMode.On ||
                           (SearchMode == MorphSelectSearchMode.Auto && options.Count > 8);
 
-        var filtered = FilterOptions(options, query);
-        int activeIndex = filtered.Count == 0 ? -1 : Math.Clamp(_activeIndex.Value, 0, filtered.Count - 1);
+        var filtered = open ? FilterOptions(options, query) : new List<MorphSelectOption>(0);
+        int activeIndex = filtered.Count == 0 ? -1 : Math.Clamp(_activeIndex, 0, filtered.Count - 1);
+        _activeIndex = activeIndex;
 
         UseEffect(() =>
         {
-            if (open && showSearch)
+            if (open)
             {
-                _searchRef.Current?.Focus();
+                if (showSearch) _searchRef.Current?.Focus();
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
             }
             return null;
-        }, open, showSearch);
+        }, open, showSearch, query, filtered.Count);
 
         var valueContent = new Div { Class = "flex min-w-0 items-center gap-2" };
         if (selected is not null)
@@ -188,6 +201,7 @@ public sealed partial class MorphSelect : Component
         trigger.Attributes["data-state"] = open ? "open" : "closed";
 
         var popupChildren = new NodeList();
+        _renderedItemCount = open ? filtered.Count : 0;
         if (open)
         {
             if (showSearch)
@@ -200,10 +214,10 @@ public sealed partial class MorphSelect : Component
                     Class = "h-9 min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
                     OnInput = e =>
                     {
+                        _activeIndex = 0;
                         _query.Value = e.Value;
-                        _activeIndex.Value = 0;
                     },
-                    OnKeyDown = e => HandleKeyDown(e, filtered, activeIndex),
+                    OnKeyDown = e => HandleKeyDown(e, filtered),
                 };
                 searchInput.Attributes["data-slot"] = "arc-morph-select-search";
                 popupChildren.Add(new Div
@@ -215,10 +229,11 @@ public sealed partial class MorphSelect : Component
 
             var list = new Div
             {
+                Ref = _highlight.ContainerRef,
                 Role = Role.ListBox,
                 TabIndex = -1,
-                Class = "flex max-h-[296px] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5 outline-none",
-                OnKeyDown = e => HandleKeyDown(e, filtered, activeIndex),
+                Class = "relative isolate flex max-h-[296px] flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5 outline-none",
+                OnKeyDown = e => HandleKeyDown(e, filtered),
             };
             list.Attributes["data-slot"] = "arc-morph-select-list";
 
@@ -228,6 +243,17 @@ public sealed partial class MorphSelect : Component
             }
             else
             {
+                for (int i = 0; i < _itemRefs.Count; i++)
+                {
+                    _itemRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+                }
+                while (_itemRefs.Count < filtered.Count)
+                {
+                    _itemRefs.Add(new Ref<Element>());
+                }
+
+                list.Children.Add(_highlight.BuildGlider("rounded-[12px]"));
+
                 // Preserve group order of first appearance
                 var groupOrder = new List<string>();
                 var groups = new Dictionary<string, List<(MorphSelectOption Opt, int FlatIndex)>>(StringComparer.Ordinal);
@@ -251,7 +277,7 @@ public sealed partial class MorphSelect : Component
                         list.Children.Add(new UIText(groupName)
                         {
                             Class = ArcParts.Cn(
-                                "px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
+                                "relative z-10 px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted select-none",
                                 g > 0 ? "pt-2.5" : "pt-1"),
                         });
                     }
@@ -283,16 +309,16 @@ public sealed partial class MorphSelect : Component
                         var btn = new UIButton
                         {
                             Key = opt.Value,
+                            Ref = _itemRefs[flatIdx],
                             Role = Role.Option,
                             Disabled = !opt.IsEnabled,
                             Class = ArcParts.Cn(
-                                "flex w-full min-h-[36px] items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left transition-colors outline-none select-none cursor-pointer " +
-                                "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-45",
-                                isHighlighted ? "bg-surface-muted" : null,
+                                "relative z-10 flex w-full min-h-[36px] items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left transition-colors outline-none select-none cursor-pointer " +
+                                "disabled:pointer-events-none disabled:opacity-45",
                                 isSelected ? "bg-accent-subtle/60" : null),
                             OnPointerEnter = _ =>
                             {
-                                if (capturedOpt.IsEnabled) _activeIndex.Value = capturedIdx;
+                                if (capturedOpt.IsEnabled) SetActiveIndex(capturedIdx);
                             },
                             OnClick = _ => SelectOption(capturedOpt),
                             Children = rowChildren,
@@ -300,6 +326,7 @@ public sealed partial class MorphSelect : Component
                         btn.Attributes["type"] = "button";
                         btn.Attributes["data-slot"] = "arc-morph-select-option";
                         btn.Attributes["aria-selected"] = isSelected ? "true" : "false";
+                        if (isHighlighted) btn.Attributes["data-highlighted"] = "true";
                         list.Children.Add(btn);
                     }
                 }
@@ -339,6 +366,7 @@ public sealed partial class MorphSelect : Component
                             {
                                 e.PreventDefault();
                                 if (showSearch) _searchRef.Current?.Focus();
+                                else _highlight.ContainerRef.Current?.Focus();
                             },
                             Children = popupChildren,
                         },
@@ -375,7 +403,7 @@ public sealed partial class MorphSelect : Component
                 break;
             }
         }
-        _activeIndex.Value = idx;
+        _activeIndex = idx;
         _open.Value = true;
     }
 
@@ -385,6 +413,44 @@ public sealed partial class MorphSelect : Component
         _query.Value = "";
     }
 
+    private void SetActiveIndex(int nextIndex)
+    {
+        if (nextIndex != _activeIndex)
+        {
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            _activeIndex = nextIndex;
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "true");
+            }
+        }
+
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted || !_open.Peek()) return;
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
     private void SelectOption(MorphSelectOption opt)
     {
         if (!opt.IsEnabled) return;
@@ -392,31 +458,31 @@ public sealed partial class MorphSelect : Component
         ClosePanel();
     }
 
-    private void HandleKeyDown(KeyEvent e, List<MorphSelectOption> filtered, int activeIndex)
+    private void HandleKeyDown(KeyEvent e, List<MorphSelectOption> filtered)
     {
         switch (e.Key)
         {
             case "ArrowDown":
                 e.PreventDefault();
-                if (filtered.Count > 0) _activeIndex.Value = StepEnabled(filtered, activeIndex, 1);
+                if (filtered.Count > 0) SetActiveIndex(StepEnabled(filtered, _activeIndex, 1));
                 break;
             case "ArrowUp":
                 e.PreventDefault();
-                if (filtered.Count > 0) _activeIndex.Value = StepEnabled(filtered, activeIndex, -1);
+                if (filtered.Count > 0) SetActiveIndex(StepEnabled(filtered, _activeIndex, -1));
                 break;
             case "Home":
                 e.PreventDefault();
-                if (filtered.Count > 0) _activeIndex.Value = 0;
+                if (filtered.Count > 0) SetActiveIndex(0);
                 break;
             case "End":
                 e.PreventDefault();
-                if (filtered.Count > 0) _activeIndex.Value = filtered.Count - 1;
+                if (filtered.Count > 0) SetActiveIndex(filtered.Count - 1);
                 break;
             case "Enter":
                 e.PreventDefault();
-                if ((uint)activeIndex < (uint)filtered.Count && filtered[activeIndex].IsEnabled)
+                if ((uint)_activeIndex < (uint)filtered.Count && filtered[_activeIndex].IsEnabled)
                 {
-                    SelectOption(filtered[activeIndex]);
+                    SelectOption(filtered[_activeIndex]);
                 }
                 break;
             case "Escape":

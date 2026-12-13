@@ -44,6 +44,10 @@ public sealed partial class MultiSelect : Component
     private readonly State<bool> _open = new(false);
     private readonly State<string> _query = new("");
     private readonly Ref<Element> _searchRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     /// <summary>Selectable options.</summary>
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
@@ -91,6 +95,7 @@ public sealed partial class MultiSelect : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
         var current = _values.Sync(
             Values is not null,
@@ -266,8 +271,10 @@ public sealed partial class MultiSelect : Component
             var filtered = FilterOptions(options, query);
             var list = new Div
             {
+                Ref = _highlight.ContainerRef,
                 Role = Role.ListBox,
-                Class = "flex max-h-60 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
+                Class = "relative isolate flex max-h-60 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
+                OnPointerLeave = _ => _highlight.Hide(),
             };
             list.Attributes["data-slot"] = "arc-multi-select-list";
             list.Attributes["aria-multiselectable"] = "true";
@@ -278,6 +285,7 @@ public sealed partial class MultiSelect : Component
             }
             else
             {
+                list.Children.Add(_highlight.BuildGlider("rounded-[12px]"));
                 for (int i = 0; i < filtered.Count; i++)
                 {
                     var opt = filtered[i];
@@ -304,15 +312,25 @@ public sealed partial class MultiSelect : Component
                     }
 
                     string val = opt.Value;
+                    var itemRef = new Ref<Element>();
                     var itemBtn = new UIButton
                     {
                         Key = opt.Value,
+                        Ref = itemRef,
                         Role = Role.Option,
                         Disabled = !opt.IsEnabled,
                         Class = ArcParts.Cn(
-                            "flex w-full min-h-[34px] items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
-                            "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-45",
+                            "relative z-10 flex w-full min-h-[34px] items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
+                            "disabled:pointer-events-none disabled:opacity-45",
                             isSelected ? "bg-accent-subtle/50" : null),
+                        OnPointerEnter = _ =>
+                        {
+                            if (opt.IsEnabled) _highlight.MoveTo(itemRef.Current, isScrollable: true);
+                        },
+                        OnFocusIn = _ =>
+                        {
+                            if (opt.IsEnabled) _highlight.MoveTo(itemRef.Current, isScrollable: true);
+                        },
                         OnClick = _ =>
                         {
                             if (opt.IsEnabled) ToggleValue(current, val);
@@ -338,7 +356,11 @@ public sealed partial class MultiSelect : Component
             {
                 if (Disabled) return;
                 _open.Value = next;
-                if (!next) _query.Value = "";
+                if (!next)
+                {
+                    _query.Value = "";
+                    _highlight.Reset();
+                }
             },
             Children =
             [

@@ -106,7 +106,6 @@ public sealed partial class DataGrid : Component
     private readonly State<HashSet<string>> _flashedKeys = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<string?> _statusMessage = new((string?)null);
     private readonly State<int> _historyVersion = new(0);
-    private readonly State<int> _animTick = new(0);
 
     private struct SpringRect
     {
@@ -171,14 +170,23 @@ public sealed partial class DataGrid : Component
 
     private readonly Ref<Element> _viewportRef = new();
     private readonly Ref<Element> _bodyRef = new();
+    private readonly Ref<Element> _selOverlayRef = new();
+    private readonly Ref<Element> _actOverlayRef = new();
+    private readonly Ref<Element> _fillOverlayRef = new();
+    private readonly Ref<Element> _fillHandleRef = new();
     private readonly RowFlipAnimator _flipAnimator = new();
     private readonly List<Element> _resizingColElements = new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
+    internal bool IsOverlayAnimating => _animTimer is not null;
     private SpringRect _selRect;
     private SpringRect _actRect;
     private SpringRect _fillRect;
+    private int _lastSelMinR = -1, _lastSelMaxR = -1, _lastSelMinC = -1, _lastSelMaxC = -1;
+    private bool _lastSelLeftPinned, _lastSelRightPinned;
+    private int _lastActR = -1, _lastActC = -1;
+    private bool _lastActPinned;
     private bool _snapNextOverlay;
     private IDisposable? _animTimer;
     private TimeSpan _lastAnimTime;
@@ -319,7 +327,6 @@ public sealed partial class DataGrid : Component
         float scrollTop = _scrollTop.Value;
         var edits = _edits.Value;
         var anchor = _anchor.Value;
-        _ = _animTick.Value;
         var extent = _extent.Value;
         var fillExtent = _fillExtent.Value;
         var editingCell = _editingCell.Value;
@@ -570,6 +577,12 @@ public sealed partial class DataGrid : Component
             int cMaxR = Math.Clamp(selMaxR, 0, totalDisplay - 1);
             bool leftPinned = pinnedCols.Contains(visibleCols[selMinC].Key);
             bool rightPinned = pinnedCols.Contains(visibleCols[selMaxC].Key);
+            _lastSelMinR = cMinR;
+            _lastSelMaxR = cMaxR;
+            _lastSelMinC = selMinC;
+            _lastSelMaxC = selMaxC;
+            _lastSelLeftPinned = leftPinned;
+            _lastSelRightPinned = rightPinned;
             double sx = _renderedColLefts[selMinC] + (leftPinned ? _scrollLeft : 0.0);
             double sy = cMinR * rowH;
             double rightX = _renderedColLefts[selMaxC] + _renderedColWidths[selMaxC] + (rightPinned ? _scrollLeft : 0.0);
@@ -579,6 +592,7 @@ public sealed partial class DataGrid : Component
         }
         else
         {
+            _lastSelMinR = _lastSelMaxR = _lastSelMinC = _lastSelMaxC = -1;
             _selRect.Clear();
         }
 
@@ -587,11 +601,15 @@ public sealed partial class DataGrid : Component
             int aR = Math.Clamp(anchor.Value.RowIdx, 0, totalDisplay - 1);
             int aC = anchor.Value.ColIdx;
             bool actPinned = pinnedCols.Contains(visibleCols[aC].Key);
+            _lastActR = aR;
+            _lastActC = aC;
+            _lastActPinned = actPinned;
             double ax = _renderedColLefts[aC] + (actPinned ? _scrollLeft : 0.0);
             needAnim |= _actRect.SetTarget(ax, aR * rowH, _renderedColWidths[aC], rowH, snapOverlay);
         }
         else
         {
+            _lastActR = _lastActC = -1;
             _actRect.Clear();
         }
 
@@ -1404,12 +1422,14 @@ public sealed partial class DataGrid : Component
 
             _flipAnimator.EndBuild(Root, _bodyRef.Current, motion);
 
-            // Floating spring-animated selection & fill-handle overlay layers (matching official data-grid rectLayer!)
+            // Floating spring-animated selection & fill-handle overlay layers (imperative 60Hz updates -> zero per-frame VDOM rebuilds)
+            ClearOverlayStyleOverrides();
             if (_fillRect.Active && hasFillPreview)
             {
                 var fillOverlay = new Div
                 {
                     Key = "__arc-fill-rect",
+                    Ref = _fillOverlayRef,
                     Class = "pointer-events-none absolute top-0 left-0 z-[24] rounded-[2px] border-[1.5px] border-dashed border-accent bg-accent-subtle/35",
                     Style = FormattableString.Invariant($"transform: translate3d({_fillRect.X:0.##}px, {_fillRect.Y:0.##}px, 0); width: {_fillRect.W:0.##}px; height: {_fillRect.H:0.##}px;"),
                 };
@@ -1422,6 +1442,7 @@ public sealed partial class DataGrid : Component
                 var selOverlay = new Div
                 {
                     Key = "__arc-sel-rect",
+                    Ref = _selOverlayRef,
                     Class = "pointer-events-none absolute top-0 left-0 z-[25] rounded-[2px] border border-accent bg-accent-subtle/20",
                     Style = FormattableString.Invariant($"transform: translate3d({_selRect.X:0.##}px, {_selRect.Y:0.##}px, 0); width: {_selRect.W:0.##}px; height: {_selRect.H:0.##}px;"),
                 };
@@ -1434,6 +1455,7 @@ public sealed partial class DataGrid : Component
                 var actOverlay = new Div
                 {
                     Key = "__arc-act-rect",
+                    Ref = _actOverlayRef,
                     Class = "pointer-events-none absolute top-0 left-0 z-[26] rounded-[2px] border-2 border-accent",
                     Style = FormattableString.Invariant($"transform: translate3d({_actRect.X:0.##}px, {_actRect.Y:0.##}px, 0); width: {_actRect.W:0.##}px; height: {_actRect.H:0.##}px;"),
                 };
@@ -1449,6 +1471,7 @@ public sealed partial class DataGrid : Component
                 var fillHandle = new Div
                 {
                     Key = "__arc-fill-handle",
+                    Ref = _fillHandleRef,
                     Class = "absolute z-[28] flex size-[16px] items-center justify-center cursor-crosshair",
                     Style = FormattableString.Invariant($"left: {hx:0.##}px; top: {hy:0.##}px;"),
                     OnPointerDown = e => BeginFillDrag(e, selMaxR, selMaxC),
@@ -1572,11 +1595,7 @@ public sealed partial class DataGrid : Component
                 if (changedX)
                 {
                     _scrollLeft = e.Offset.X;
-                    if (selMinR >= 0 && selMaxR >= selMinR && selMinC >= 0 && selMaxC >= selMinC)
-                    {
-                        _snapNextOverlay = true;
-                        _animTick.Value = _animTick.Peek() + 1;
-                    }
+                    SnapPinnedOverlaysOnHorizontalScroll();
                 }
                 if (virtualize)
                 {
@@ -1993,7 +2012,7 @@ public sealed partial class DataGrid : Component
             stillMoving |= _actRect.Step(dt, SnappySpring);
             stillMoving |= _fillRect.Step(dt, SnappySpring);
 
-            _animTick.Value = _animTick.Peek() + 1;
+            ApplyOverlayRectsImperatively();
             if (stillMoving)
             {
                 ScheduleNext();
@@ -2001,6 +2020,92 @@ public sealed partial class DataGrid : Component
         }
 
         ScheduleNext();
+    }
+
+    private void SnapPinnedOverlaysOnHorizontalScroll()
+    {
+        bool updated = false;
+        if (_selRect.Active && _lastSelMinR >= 0 && _lastSelMinC >= 0 && _lastSelMaxC < _renderedColLefts.Length)
+        {
+            if (_lastSelLeftPinned || _lastSelRightPinned)
+            {
+                double sx = _renderedColLefts[_lastSelMinC] + (_lastSelLeftPinned ? _scrollLeft : 0.0);
+                double rightX = _renderedColLefts[_lastSelMaxC] + _renderedColWidths[_lastSelMaxC] + (_lastSelRightPinned ? _scrollLeft : 0.0);
+                double sw = Math.Max(4.0, rightX - sx);
+                _selRect.SetTarget(sx, _lastSelMinR * _renderedRowH, sw, (_lastSelMaxR - _lastSelMinR + 1) * _renderedRowH, snap: true);
+                updated = true;
+            }
+        }
+        if (_actRect.Active && _lastActR >= 0 && _lastActC >= 0 && _lastActC < _renderedColLefts.Length && _lastActPinned)
+        {
+            double ax = _renderedColLefts[_lastActC] + _scrollLeft;
+            _actRect.SetTarget(ax, _lastActR * _renderedRowH, _renderedColWidths[_lastActC], _renderedRowH, snap: true);
+            updated = true;
+        }
+        if (updated)
+        {
+            ApplyOverlayRectsImperatively();
+        }
+    }
+
+    private void ApplyOverlayRectsImperatively()
+    {
+        if (_fillRect.Active && _fillOverlayRef.Current is { IsAttached: true } fillEl)
+        {
+            fillEl.SetStyleOverrides(
+            [
+                new("transform", FormattableString.Invariant($"translate3d({_fillRect.X:0.##}px, {_fillRect.Y:0.##}px, 0)")),
+                new("width", FormattableString.Invariant($"{_fillRect.W:0.##}px")),
+                new("height", FormattableString.Invariant($"{_fillRect.H:0.##}px")),
+            ]);
+        }
+        if (_selRect.Active && _selOverlayRef.Current is { IsAttached: true } selEl)
+        {
+            selEl.SetStyleOverrides(
+            [
+                new("transform", FormattableString.Invariant($"translate3d({_selRect.X:0.##}px, {_selRect.Y:0.##}px, 0)")),
+                new("width", FormattableString.Invariant($"{_selRect.W:0.##}px")),
+                new("height", FormattableString.Invariant($"{_selRect.H:0.##}px")),
+            ]);
+        }
+        if (_actRect.Active && _actOverlayRef.Current is { IsAttached: true } actEl)
+        {
+            actEl.SetStyleOverrides(
+            [
+                new("transform", FormattableString.Invariant($"translate3d({_actRect.X:0.##}px, {_actRect.Y:0.##}px, 0)")),
+                new("width", FormattableString.Invariant($"{_actRect.W:0.##}px")),
+                new("height", FormattableString.Invariant($"{_actRect.H:0.##}px")),
+            ]);
+        }
+        if (_selRect.Active && _fillHandleRef.Current is { IsAttached: true } handleEl)
+        {
+            double hx = _selRect.X + _selRect.W - 8.0;
+            double hy = _selRect.Y + _selRect.H - 8.0;
+            handleEl.SetStyleOverrides(
+            [
+                new("left", FormattableString.Invariant($"{hx:0.##}px")),
+                new("top", FormattableString.Invariant($"{hy:0.##}px")),
+            ]);
+        }
+    }
+
+    private void ClearOverlayStyleOverrides()
+    {
+        static void ClearRect(Element? el)
+        {
+            if (el is null) return;
+            el.SetStyleOverride("transform", null);
+            el.SetStyleOverride("width", null);
+            el.SetStyleOverride("height", null);
+        }
+        ClearRect(_fillOverlayRef.Current);
+        ClearRect(_selOverlayRef.Current);
+        ClearRect(_actOverlayRef.Current);
+        if (_fillHandleRef.Current is { } handleEl)
+        {
+            handleEl.SetStyleOverride("left", null);
+            handleEl.SetStyleOverride("top", null);
+        }
     }
 
     private void CaptureSortSnapshot()

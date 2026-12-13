@@ -33,10 +33,12 @@ public sealed partial class GalleryComponentsView : Component
     private const float PillH = 30f;
     private const float PillRadius = 10f;
     private const float PillGap = 6f;
+    private const float CullOverscanY = 280f;
 
     private readonly State<string> _tab = new("All");
     private readonly State<string> _query = new("");
 
+    private readonly ScrollController _scrollController = new();
     private readonly Ref<Element> _scrollRef = new();
     private readonly Ref<Element> _surfaceRef = new();
 
@@ -50,17 +52,23 @@ public sealed partial class GalleryComponentsView : Component
     private string _layoutKey = string.Empty;
     private float _layoutWidth;
     private float _totalHeight = 400f;
+    private float _lastPaintedScrollY = float.NaN;
     private int _hoveredCard = -1;
     private int _hoveredPill = -1;
     private int _surfaceVersion;
     private bool _themeSubscribed;
+    private bool _scrollSubscribed;
     private readonly Action<ArcThemeState> _onThemeChanged;
+    private readonly Action<ScrollEvent> _onScrolled;
     private readonly Action<DrawingSurfacePaintContext> _drawAtlas;
     private readonly Func<DrawingSurfaceMeasureContext, Size> _measureAtlas;
+
+    internal int LastPaintedCardCount { get; private set; }
 
     public GalleryComponentsView()
     {
         _onThemeChanged = _ => InvalidateSurface();
+        _onScrolled = _ => HandleScroll();
         _drawAtlas = ctx => PaintAtlas(ctx, _activeTab, _activeQuery);
         _measureAtlas = ctx => MeasureAtlas(ctx, _activeTab, _activeQuery);
     }
@@ -74,6 +82,11 @@ public sealed partial class GalleryComponentsView : Component
             _themeSubscribed = true;
             ArcThemeManager.Changed += _onThemeChanged;
         }
+        if (!_scrollSubscribed)
+        {
+            _scrollSubscribed = true;
+            _scrollController.Scrolled += _onScrolled;
+        }
     }
 
     protected override void OnUnmount()
@@ -82,6 +95,20 @@ public sealed partial class GalleryComponentsView : Component
         {
             _themeSubscribed = false;
             ArcThemeManager.Changed -= _onThemeChanged;
+        }
+        if (_scrollSubscribed)
+        {
+            _scrollSubscribed = false;
+            _scrollController.Scrolled -= _onScrolled;
+        }
+    }
+
+    private void HandleScroll()
+    {
+        float y = (float)_scrollController.OffsetY;
+        if (!float.IsFinite(_lastPaintedScrollY) || MathF.Abs(y - _lastPaintedScrollY) >= CullOverscanY * 0.45f)
+        {
+            InvalidateSurface();
         }
     }
 
@@ -181,6 +208,7 @@ public sealed partial class GalleryComponentsView : Component
         return new Div
         {
             Ref = _scrollRef,
+            ScrollController = _scrollController,
             Class = "relative flex-1 min-h-0 w-full overflow-y-auto overscroll-contain bg-background",
             Children =
             [
@@ -326,9 +354,29 @@ public sealed partial class GalleryComponentsView : Component
         var pillTextPaint = new Paint(tokens.TextSecondary);
         var pillHoverTextPaint = new Paint(tokens.Foreground);
 
+        float cullTop = float.NegativeInfinity;
+        float cullBottom = float.PositiveInfinity;
+        if (_scrollRef.Current is { IsAttached: true } scrollEl && _surfaceRef.Current is { IsAttached: true } surfEl)
+        {
+            var scrollRect = scrollEl.BoundingRect;
+            var surfRect = surfEl.BoundingRect;
+            if (scrollRect.IsFinite && surfRect.IsFinite && scrollRect.Height > 1f)
+            {
+                cullTop = (scrollRect.Top - surfRect.Top) - CullOverscanY;
+                cullBottom = (scrollRect.Bottom - surfRect.Top) + CullOverscanY;
+                _lastPaintedScrollY = (float)_scrollController.OffsetY;
+            }
+        }
+
+        int paintedCards = 0;
         for (int i = 0; i < _cards.Count; i++)
         {
             var card = _cards[i];
+            if (card.Bounds.Bottom < cullTop || card.Bounds.Y > cullBottom)
+            {
+                continue;
+            }
+            paintedCards++;
 
             var rrect = new RoundRect(card.Bounds, CardRadius);
             dc.FillRoundRect(rrect, cardBg);
@@ -358,6 +406,7 @@ public sealed partial class GalleryComponentsView : Component
                 pLayout.Paint(dc, new Point(pill.Bounds.X + PillPadX, textY), hovered ? pillHoverTextPaint : pillTextPaint);
             }
         }
+        LastPaintedCardCount = paintedCards;
     }
 
     private void HandlePointerMove(PointerEvent e)

@@ -50,6 +50,23 @@ public sealed partial class PdfViewer : Component
     private int _selAnchor = -1;
     private int _selCaret = -1;
     private bool _selecting;
+    private int _buildCount;
+    private int _paintVersion;
+    private PdfPageImage? _stageBitmap;
+    private float _stagePageW;
+    private float _stagePageH;
+    private float _stageSx = 1f;
+    private float _stageSy = 1f;
+    private List<PdfSearchMatch> _stagePageMatches = new();
+    private PdfSearchMatch? _stageActiveMatch;
+    private readonly Action<DrawingSurfacePaintContext> _drawStage;
+
+    internal int BuildCount => _buildCount;
+
+    public PdfViewer()
+    {
+        _drawStage = PaintStageCanvas;
+    }
 
     public PdfDocument? Document { get; set; }
     public PdfSource? Source { get; set; }
@@ -252,6 +269,7 @@ public sealed partial class PdfViewer : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         _ = _revision.Value;
         var doc = Document;
         SyncDocument(doc);
@@ -427,14 +445,18 @@ public sealed partial class PdfViewer : Component
                 int idx = i;
                 bool active = idx == activePage;
                 var thumb = EnsureThumbnail(doc, idx);
-                var preview = new PaintSurface((dc, bounds) =>
+                var preview = new DrawingSurface(ctx =>
                 {
-                    dc.FillRect(bounds, Color.White);
-                    if (thumb is not null) dc.DrawImage(thumb.Bitmap, bounds);
+                    var bounds = ctx.ContentBox;
+                    ctx.DrawingContext.FillRect(bounds, Color.White);
+                    if (thumb is not null) ctx.DrawingContext.DrawImage(thumb.Bitmap, bounds);
                 })
                 {
+                    Key = "pdf-thumb-" + idx.ToString(CultureInfo.InvariantCulture),
                     Width = 72f,
                     Height = 92f,
+                    PaintVersion = thumb is not null ? idx + 1 : 0,
+                    AlwaysRepaint = false,
                     Style = "width: 72px; height: 92px;",
                 };
 
@@ -507,78 +529,38 @@ public sealed partial class PdfViewer : Component
         float pageW = MathF.Max(64f, MathF.Round(pageSize.Width * drawScale));
         float pageH = MathF.Max(64f, MathF.Round(pageSize.Height * drawScale));
 
-        var bmp = EnsurePageBitmap(doc, pageIdx, (int)pageW, (int)pageH, rotation);
-        var pageMatches = new List<PdfSearchMatch>();
+        _stageBitmap = EnsurePageBitmap(doc, pageIdx, (int)pageW, (int)pageH, rotation);
+        _stagePageMatches.Clear();
         int activeMatchIdx = _activeMatchIndex.Value;
-        PdfSearchMatch? activeMatch = activeMatchIdx >= 0 && activeMatchIdx < _matches.Count ? _matches[activeMatchIdx] : null;
+        _stageActiveMatch = activeMatchIdx >= 0 && activeMatchIdx < _matches.Count ? _matches[activeMatchIdx] : null;
         foreach (var m in _matches)
         {
-            if (m.PageIndex == pageIdx) pageMatches.Add(m);
+            if (m.PageIndex == pageIdx) _stagePageMatches.Add(m);
         }
 
-        IReadOnlyList<Rect> selRects = [];
-        if (_currentPageText is not null && _selAnchor >= 0 && _selCaret >= 0 && _selAnchor != _selCaret)
-        {
-            int s = Math.Min(_selAnchor, _selCaret);
-            int e = Math.Max(_selAnchor, _selCaret);
-            selRects = _currentPageText.GetRects(s, e - s);
-        }
-
-        var links = _currentLinks;
         float sx = pageW / MathF.Max(1f, pageSize.Width);
         float sy = pageH / MathF.Max(1f, pageSize.Height);
+        _stagePageW = pageW;
+        _stagePageH = pageH;
+        _stageSx = sx;
+        _stageSy = sy;
+        _ = ArcThemeManager.Tokens;
+        _paintVersion++;
 
-        var stageBg = ArcThemeManager.Tokens.SurfaceMuted;
-        var canvas = new PaintSurface((dc, bounds) =>
-        {
-            dc.FillRect(bounds, stageBg);
-            float px = bounds.Left + MathF.Max(12f, (bounds.Width - pageW) * 0.5f);
-            float py = bounds.Top + MathF.Max(12f, (bounds.Height - pageH) * 0.5f);
-            var pageRect = new Rect(px, py, pageW, pageH);
-
-            dc.FillRect(pageRect, Color.White);
-            if (bmp is not null)
-            {
-                dc.DrawImage(bmp.Bitmap, pageRect);
-            }
-            dc.StrokeRect(pageRect, new Color(0.80f, 0.82f, 0.86f, 1f), new Stroke(1f));
-
-            // Search match highlights
-            foreach (var match in pageMatches)
-            {
-                bool isCurrent = ReferenceEquals(match, activeMatch);
-                var highlight = isCurrent ? new Color(0.98f, 0.56f, 0.14f, 0.45f) : new Color(0.98f, 0.82f, 0.22f, 0.35f);
-                foreach (var r in match.Rects)
-                {
-                    dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
-                }
-            }
-
-            // Selection highlights
-            var selColor = new Color(0.23f, 0.51f, 0.96f, 0.32f);
-            foreach (var r in selRects)
-            {
-                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), selColor);
-            }
-
-            // Link affordance boxes
-            var linkStroke = new Color(0.23f, 0.51f, 0.96f, 0.55f);
-            foreach (var link in links)
-            {
-                var lr = new Rect(px + link.Bounds.Left * sx, py + link.Bounds.Top * sy, link.Bounds.Width * sx, link.Bounds.Height * sy);
-                dc.DrawLine(new Point(lr.Left, lr.Bottom), new Point(lr.Right, lr.Bottom), linkStroke, new Stroke(1.2f));
-            }
-        })
+        var canvas = new DrawingSurface(_drawStage)
         {
             Ref = _canvasRef,
             Width = stageW,
             Height = stageH,
+            PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", stageW, stageH),
             Class = "block select-none",
             OnPointerDown = e => HandleCanvasPointerDown(e, stageW, stageH, pageW, pageH, sx, sy),
             OnPointerMove = e => HandleCanvasPointerMove(e, stageW, stageH, pageW, pageH, sx, sy),
             OnPointerUp = _ => _selecting = false,
+            OnPointerCancel = _ => _selecting = false,
         };
+        canvas.Attributes["data-slot"] = "arc-pdf-canvas";
 
         var stage = new Div
         {
@@ -620,9 +602,13 @@ public sealed partial class PdfViewer : Component
         if (_currentPageText is not null)
         {
             int caret = _currentPageText.CaretAt(pt);
+            bool changed = _selAnchor != caret || _selCaret != caret;
             _selAnchor = _selCaret = caret;
             _selecting = true;
-            _revision.Value = _revision.Peek() + 1;
+            if (changed)
+            {
+                InvalidateCanvasSurface();
+            }
         }
     }
 
@@ -630,9 +616,76 @@ public sealed partial class PdfViewer : Component
     {
         if (!_selecting || _currentPageText is null) return;
         var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
-        _selCaret = _currentPageText.CaretAt(pt);
+        int nextCaret = _currentPageText.CaretAt(pt);
+        if (nextCaret == _selCaret) return;
+        _selCaret = nextCaret;
         OnSelectionChanged?.Invoke(SelectedText);
-        _revision.Value = _revision.Peek() + 1;
+        InvalidateCanvasSurface();
+    }
+
+    private void InvalidateCanvasSurface()
+    {
+        (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void PaintStageCanvas(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var bounds = ctx.ContentBox;
+        var stageBg = ArcThemeManager.PeekTokens().SurfaceMuted;
+        dc.FillRect(bounds, stageBg);
+
+        float pageW = _stagePageW;
+        float pageH = _stagePageH;
+        float sx = _stageSx;
+        float sy = _stageSy;
+        float px = bounds.Left + MathF.Max(12f, (bounds.Width - pageW) * 0.5f);
+        float py = bounds.Top + MathF.Max(12f, (bounds.Height - pageH) * 0.5f);
+        var pageRect = new Rect(px, py, pageW, pageH);
+
+        dc.FillRect(pageRect, Color.White);
+        if (_stageBitmap is { } bmp)
+        {
+            dc.DrawImage(bmp.Bitmap, pageRect);
+        }
+        dc.StrokeRect(pageRect, new Color(0.80f, 0.82f, 0.86f, 1f), new Stroke(1f));
+
+        // Search match highlights
+        var activeMatch = _stageActiveMatch;
+        for (int i = 0; i < _stagePageMatches.Count; i++)
+        {
+            var match = _stagePageMatches[i];
+            bool isCurrent = ReferenceEquals(match, activeMatch);
+            var highlight = isCurrent ? new Color(0.98f, 0.56f, 0.14f, 0.45f) : new Color(0.98f, 0.82f, 0.22f, 0.35f);
+            foreach (var r in match.Rects)
+            {
+                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
+            }
+        }
+
+        // Live selection highlights (updated via zero-rebuild InvalidatePaint)
+        if (_currentPageText is not null && _selAnchor >= 0 && _selCaret >= 0 && _selAnchor != _selCaret)
+        {
+            int s = Math.Min(_selAnchor, _selCaret);
+            int e = Math.Max(_selAnchor, _selCaret);
+            var selRects = _currentPageText.GetRects(s, e - s);
+            var selColor = new Color(0.23f, 0.51f, 0.96f, 0.32f);
+            for (int i = 0; i < selRects.Count; i++)
+            {
+                var r = selRects[i];
+                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), selColor);
+            }
+        }
+
+        // Link affordance boxes
+        var linkStroke = new Color(0.23f, 0.51f, 0.96f, 0.55f);
+        var links = _currentLinks;
+        for (int i = 0; i < links.Count; i++)
+        {
+            var link = links[i];
+            var lr = new Rect(px + link.Bounds.Left * sx, py + link.Bounds.Top * sy, link.Bounds.Width * sx, link.Bounds.Height * sy);
+            dc.DrawLine(new Point(lr.Left, lr.Bottom), new Point(lr.Right, lr.Bottom), linkStroke, new Stroke(1.2f));
+        }
     }
 
     private Node BuildPasswordPrompt()

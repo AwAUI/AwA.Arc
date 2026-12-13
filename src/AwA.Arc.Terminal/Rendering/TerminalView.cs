@@ -40,6 +40,19 @@ public sealed partial class TerminalView : Component
     private ITerminalBackend? _subscribedBackend;
     private bool _selecting;
     private ViewportPoint _dragAnchor;
+    private ViewportPoint _lastDragPt;
+    private int _lastCols = -1;
+    private int _lastRows = -1;
+    private int _buildCount;
+    private int _paintVersion;
+    private readonly Action<DrawingSurfacePaintContext> _drawTerminal;
+
+    internal int BuildCount => _buildCount;
+
+    public TerminalView()
+    {
+        _drawTerminal = PaintTerminalSurface;
+    }
 
     public ITerminalBackend? Backend { get; set; }
     public float FontSize { get; set; } = 13f;
@@ -132,7 +145,28 @@ public sealed partial class TerminalView : Component
 
     private void OnBackendFrameChanged(object? sender, EventArgs e)
     {
+        if (_surfaceRef.Current is DrawingSurfaceElement surf
+            && _subscribedBackend is { } b
+            && b.Columns == _lastCols
+            && b.Rows == _lastRows)
+        {
+            surf.InvalidatePaint();
+            return;
+        }
         _revision.Value = _revision.Peek() + 1;
+    }
+
+    private void PaintTerminalSurface(DrawingSurfacePaintContext ctx)
+    {
+        var backend = ActiveBackend;
+        var metrics = Metrics;
+        float pad = Math.Clamp(Padding, 0f, 32f);
+        var frame = backend.CaptureFrame();
+        string? imeText = _localImeText.Peek() ?? ImeCompositionText;
+        DrawTerminal(
+            ctx.DrawingContext, ctx.ContentBox, frame, metrics, pad, _rowCache, BoldIsBright, MinimumContrastRatio,
+            CustomGlyphs, IsFocused, UnfocusedCursorStyle, MathF.Max(1f, CursorBarWidth), CursorTextColor,
+            HoveredLink, LinkForeground, imeText);
     }
 
     private void OnBackendTitleChanged(object? sender, string title)
@@ -147,41 +181,35 @@ public sealed partial class TerminalView : Component
 
     protected override Node Build()
     {
+        _buildCount++;
+        _paintVersion++;
         _ = _revision.Value;
+        _ = _localImeText.Value;
         var backend = ActiveBackend;
         SyncSubscription(backend);
+        _lastCols = backend.Columns;
+        _lastRows = backend.Rows;
 
         var metrics = Metrics;
         float pad = Math.Clamp(Padding, 0f, 32f);
         float width = Math.Clamp(Width, 160f, 2400f);
         float height = Math.Clamp(Height, 80f, 1600f);
-        var frame = backend.CaptureFrame();
-        bool boldIsBright = BoldIsBright;
-        double minContrast = MinimumContrastRatio;
-        bool customGlyphs = CustomGlyphs;
-        bool isFocused = IsFocused;
-        var unfocusedStyle = UnfocusedCursorStyle;
-        float cursorBarWidth = MathF.Max(1f, CursorBarWidth);
-        Color? cursorTextColor = CursorTextColor;
-        var hoveredLink = HoveredLink;
-        Color? linkFg = LinkForeground;
-        string? imeText = _localImeText.Value ?? ImeCompositionText;
 
-        var surface = new PaintSurface((dc, bounds) => DrawTerminal(
-            dc, bounds, frame, metrics, pad, _rowCache, boldIsBright, minContrast,
-            customGlyphs, isFocused, unfocusedStyle, cursorBarWidth, cursorTextColor,
-            hoveredLink, linkFg, imeText))
+        var surface = new DrawingSurface(_drawTerminal)
         {
             Ref = _surfaceRef,
             Width = width,
             Height = height,
+            PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", width, height),
             Class = "block cursor-text select-none",
             OnPointerDown = e => OnSurfacePointerDown(e, backend, metrics, pad),
             OnPointerMove = e => OnSurfacePointerMove(e, backend, metrics, pad),
             OnPointerUp = _ => _selecting = false,
+            OnPointerCancel = _ => _selecting = false,
             OnKeyDown = e => OnSurfaceKeyDown(e),
         };
+        surface.Attributes["data-slot"] = "arc-terminal-surface";
 
         var children = new NodeList(2);
         if (ShowHeader)
@@ -252,6 +280,7 @@ public sealed partial class TerminalView : Component
 
         _selecting = true;
         _dragAnchor = pt;
+        _lastDragPt = pt;
         backend.ClearSelection();
     }
 
@@ -259,6 +288,8 @@ public sealed partial class TerminalView : Component
     {
         if (!_selecting) return;
         var pt = HitTestCell(e, metrics, pad, backend);
+        if (pt == _lastDragPt) return;
+        _lastDragPt = pt;
         backend.Select(SelectionRequest.Range(_dragAnchor, pt));
     }
 

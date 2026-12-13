@@ -348,6 +348,86 @@ public sealed class AudioAndVideoTests
             Assert.NotNull(host.FindBySlot("arc-video-player"));
         }
     }
+
+    [Fact]
+    public void AudioPlayer_SubSecondTicksAndVolumeDrag_ZeroRebuilds()
+    {
+        byte[] wav = WavFile.Encode(new float[16000 * 5], 16000);
+        using var host = new MediaProtocolHost(640f, 300f);
+        var playerControl = new AudioPlayer
+        {
+            Source = AudioSource.FromBytes(wav),
+            Title = "Zero-Rebuild Audio",
+            Width = 480f,
+        };
+        host.Mount(playerControl);
+
+        // Settle at 1.0s then step sub-second positions inside second 1 -> 0 VDOM rebuilds
+        playerControl.ActivePlayer.Seek(TimeSpan.FromSeconds(1.0));
+        host.Frame();
+        int buildsAtSecond1 = playerControl.BuildCount;
+
+        for (int i = 1; i <= 10; i++)
+        {
+            playerControl.ActivePlayer.Seek(TimeSpan.FromSeconds(1.0 + i * 0.08));
+            host.Frame();
+        }
+        Assert.Equal(buildsAtSecond1, playerControl.BuildCount);
+
+        // Drag volume surface 15 steps -> 0 VDOM rebuilds during drag
+        var volEl = host.FindBySlot("arc-audio-volume");
+        Assert.NotNull(volEl);
+        var rect = volEl!.GetBoundingClientRect();
+        host.PointerDown(new Point(rect.Left + rect.Width * 0.25f, rect.Center.Y));
+        int buildsDuringDrag = playerControl.BuildCount;
+        for (int i = 1; i <= 15; i++)
+        {
+            float frac = 0.25f + i * 0.04f;
+            host.PointerMove(new Point(rect.Left + rect.Width * frac, rect.Center.Y));
+        }
+        Assert.Equal(buildsDuringDrag, playerControl.BuildCount);
+        Assert.True(playerControl.ActivePlayer.Volume > 0.7);
+        host.PointerUp(new Point(rect.Left + rect.Width * 0.85f, rect.Center.Y));
+    }
+
+    [Fact]
+    public async Task VideoPlayer_SubSecondTicksAndVolumeDrag_ZeroRebuilds()
+    {
+        using var simPlayer = ArcVideo.CreatePlayer();
+        await simPlayer.LoadAsync(VideoSource.FromBytes(new byte[] { 0, 1, 2, 3 }, "video/mp4", "perf.mp4"));
+        simPlayer.Seek(TimeSpan.FromSeconds(5.0));
+
+        var control = new VideoPlayer
+        {
+            Player = simPlayer,
+            Width = 640f,
+            Height = 360f,
+        };
+        using var host = new MediaProtocolHost(800f, 520f);
+        host.Mount(control);
+
+        int buildsAtSecond5 = control.BuildCount;
+        for (int i = 1; i <= 10; i++)
+        {
+            simPlayer.Seek(TimeSpan.FromSeconds(5.0 + i * 0.08));
+            host.Frame();
+        }
+        Assert.Equal(buildsAtSecond5, control.BuildCount);
+
+        var volEl = host.FindBySlot("arc-video-volume");
+        Assert.NotNull(volEl);
+        var rect = volEl!.GetBoundingClientRect();
+        host.PointerDown(new Point(rect.Left + rect.Width * 0.2f, rect.Center.Y));
+        int buildsDuringDrag = control.BuildCount;
+        for (int i = 1; i <= 15; i++)
+        {
+            float frac = 0.2f + i * 0.04f;
+            host.PointerMove(new Point(rect.Left + rect.Width * frac, rect.Center.Y));
+        }
+        Assert.Equal(buildsDuringDrag, control.BuildCount);
+        Assert.True(simPlayer.Volume > 0.7);
+        host.PointerUp(new Point(rect.Left + rect.Width * 0.8f, rect.Center.Y));
+    }
 }
 
 internal sealed partial class AudioStateParentHarness : AwAUI.UI.Component

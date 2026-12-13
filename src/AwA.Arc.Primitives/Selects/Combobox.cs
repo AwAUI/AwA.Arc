@@ -34,8 +34,14 @@ public sealed partial class Combobox : Component
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly State<bool> _open = new(false);
     private readonly State<string> _query = new("");
-    private readonly State<int> _activeIndex = new(0);
     private readonly Ref<Element> _searchRef = new();
+    private readonly ArcListHighlight _highlight = new();
+    private readonly List<Ref<Element>> _itemRefs = new();
+    private int _activeIndex;
+    private int _renderedItemCount;
+    private int _buildCount;
+
+    internal int BuildCount => _buildCount;
 
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
     public string? Value { get; set; }
@@ -50,14 +56,16 @@ public sealed partial class Combobox : Component
 
     protected override Node Build()
     {
+        _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
         string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
         bool open = !Disabled && _open.Value;
         string query = _query.Value;
-        int activeIndex = _activeIndex.Value;
 
         SelectOption? selected = FindSelected(options, current);
-        List<SelectOption> filtered = FilterOptions(options, query);
+        List<SelectOption> filtered = open ? FilterOptions(options, query) : new List<SelectOption>(0);
+        int activeIndex = filtered.Count == 0 ? -1 : Math.Clamp(_activeIndex, 0, filtered.Count - 1);
+        _activeIndex = activeIndex;
 
         UseEffect(() =>
         {
@@ -73,9 +81,14 @@ public sealed partial class Combobox : Component
             if (open)
             {
                 _searchRef.Current?.Focus();
+                Root?.RequestAfterLayout(SyncHighlightToActive);
+            }
+            else
+            {
+                _highlight.Reset();
             }
             return null;
-        }, open);
+        }, open, query, filtered.Count);
 
         var valueRow = new Div { Class = "flex min-w-0 flex-1 items-center gap-2 text-left" };
         if (selected is not null)
@@ -117,109 +130,128 @@ public sealed partial class Combobox : Component
         trigger.Attributes["aria-haspopup"] = "listbox";
         trigger.Attributes["aria-expanded"] = open ? "true" : "false";
 
-        var searchInput = new UIInput
+        var popupChildren = new NodeList();
+        _renderedItemCount = open ? filtered.Count : 0;
+        if (open)
         {
-            Ref = _searchRef,
-            Value = query,
-            Placeholder = SearchPlaceholder,
-            Class = "h-9 min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
-            OnInput = e =>
+            var searchInput = new UIInput
             {
-                _query.Value = e.Value;
-                _activeIndex.Value = 0;
-            },
-            OnKeyDown = e => HandleSearchKeyDown(e, filtered),
-        };
-        searchInput.Attributes["data-slot"] = "arc-combobox-search";
-
-        var searchRow = new Div
-        {
-            Class = "flex items-center gap-2 border-b border-border px-3 py-1",
-            Children =
-            [
-                ArcParts.Glyph(ArcIcons.Search, "size-4 shrink-0 text-muted pointer-events-none"),
-                searchInput,
-            ],
-        };
-        if (query.Length > 0)
-        {
-            searchRow.Children.Add(ArcParts.IconButton(
-                ArcIcons.X,
-                "Clear filter",
-                _ =>
+                Ref = _searchRef,
+                Value = query,
+                Placeholder = SearchPlaceholder,
+                Class = "h-9 min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
+                OnInput = e =>
                 {
-                    _query.Value = "";
-                    _activeIndex.Value = 0;
-                    _searchRef.Current?.Focus();
+                    _activeIndex = 0;
+                    _query.Value = e.Value;
                 },
-                "size-6 rounded-pill"));
-        }
-
-        var list = new Div
-        {
-            Role = Role.ListBox,
-            Class = "flex max-h-60 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
-        };
-        list.Attributes["data-slot"] = "arc-combobox-list";
-
-        if (filtered.Count == 0)
-        {
-            var empty = new UIText(EmptyText ?? "No results found.")
-            {
-                Class = "py-6 text-center text-sm text-muted",
+                OnKeyDown = e => HandleSearchKeyDown(e, filtered),
             };
-            empty.Attributes["data-slot"] = "arc-combobox-empty";
-            list.Children.Add(empty);
-        }
-        else
-        {
-            int clampedActive = Math.Clamp(activeIndex, 0, filtered.Count - 1);
-            for (int i = 0; i < filtered.Count; i++)
+            searchInput.Attributes["data-slot"] = "arc-combobox-search";
+
+            var searchRow = new Div
             {
-                int index = i;
-                var option = filtered[i];
-                bool isSelected = string.Equals(option.Value, current, StringComparison.Ordinal);
-                bool isHighlighted = index == clampedActive && option.IsEnabled;
-
-                var textCol = new Div { Class = "flex min-w-0 flex-1 flex-col text-left" };
-                textCol.Children.Add(new UIText(option.Label) { Class = "truncate text-sm font-medium text-foreground" });
-                if (!string.IsNullOrEmpty(option.Description))
-                {
-                    textCol.Children.Add(new UIText(option.Description) { Class = "truncate text-xs text-secondary" });
-                }
-
-                var itemBtn = new UIButton
-                {
-                    Role = Role.Option,
-                    Disabled = !option.IsEnabled,
-                    Class = ArcParts.Cn(
-                        "flex w-full items-center justify-start gap-2.5 rounded-[12px] px-2.5 py-2 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
-                        "hover:bg-surface-muted disabled:pointer-events-none disabled:opacity-40",
-                        isHighlighted ? "bg-surface-muted" : null,
-                        isSelected ? "bg-accent-subtle/60" : null),
-                    OnPointerEnter = _ =>
+                Class = "flex items-center gap-2 border-b border-border px-3 py-1",
+                Children =
+                [
+                    ArcParts.Glyph(ArcIcons.Search, "size-4 shrink-0 text-muted pointer-events-none"),
+                    searchInput,
+                ],
+            };
+            if (query.Length > 0)
+            {
+                searchRow.Children.Add(ArcParts.IconButton(
+                    ArcIcons.X,
+                    "Clear filter",
+                    _ =>
                     {
-                        if (option.IsEnabled) _activeIndex.Value = index;
+                        _activeIndex = 0;
+                        _query.Value = "";
+                        _searchRef.Current?.Focus();
                     },
-                    OnClick = _ => SelectItem(option),
-                };
-                itemBtn.Attributes["type"] = "button";
-                itemBtn.Attributes["data-slot"] = "arc-combobox-item";
-                itemBtn.Attributes["aria-selected"] = isSelected ? "true" : "false";
-                if (isHighlighted) itemBtn.Attributes["data-highlighted"] = "true";
-
-                if (option.Icon is not null)
-                {
-                    itemBtn.Children.Add(ArcParts.Glyph(option.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
-                }
-                itemBtn.Children.Add(textCol);
-                if (isSelected)
-                {
-                    itemBtn.Children.Add(ArcParts.Glyph(ArcIcons.Check, "size-4 shrink-0 text-foreground pointer-events-none"));
-                }
-
-                list.Children.Add(itemBtn);
+                    "size-6 rounded-pill"));
             }
+
+            var list = new Div
+            {
+                Ref = _highlight.ContainerRef,
+                Role = Role.ListBox,
+                Class = "relative isolate flex max-h-60 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5",
+            };
+            list.Attributes["data-slot"] = "arc-combobox-list";
+
+            if (filtered.Count == 0)
+            {
+                var empty = new UIText(EmptyText ?? "No results found.")
+                {
+                    Class = "py-6 text-center text-sm text-muted",
+                };
+                empty.Attributes["data-slot"] = "arc-combobox-empty";
+                list.Children.Add(empty);
+            }
+            else
+            {
+                for (int i = 0; i < _itemRefs.Count; i++)
+                {
+                    _itemRefs[i].Current?.SetAttributeOverride("data-highlighted", null);
+                }
+                while (_itemRefs.Count < filtered.Count)
+                {
+                    _itemRefs.Add(new Ref<Element>());
+                }
+
+                list.Children.Add(_highlight.BuildGlider("rounded-[12px]"));
+
+                for (int i = 0; i < filtered.Count; i++)
+                {
+                    int index = i;
+                    var option = filtered[i];
+                    bool isSelected = string.Equals(option.Value, current, StringComparison.Ordinal);
+                    bool isHighlighted = index == activeIndex && option.IsEnabled;
+
+                    var textCol = new Div { Class = "flex min-w-0 flex-1 flex-col text-left" };
+                    textCol.Children.Add(new UIText(option.Label) { Class = "truncate text-sm font-medium text-foreground" });
+                    if (!string.IsNullOrEmpty(option.Description))
+                    {
+                        textCol.Children.Add(new UIText(option.Description) { Class = "truncate text-xs text-secondary" });
+                    }
+
+                    var itemBtn = new UIButton
+                    {
+                        Ref = _itemRefs[i],
+                        Role = Role.Option,
+                        Disabled = !option.IsEnabled,
+                        Class = ArcParts.Cn(
+                            "relative z-10 flex w-full items-center justify-start gap-2.5 rounded-[12px] px-2.5 py-2 text-left text-sm transition-colors outline-none select-none cursor-pointer " +
+                            "disabled:pointer-events-none disabled:opacity-40",
+                            isSelected ? "bg-accent-subtle/60" : null),
+                        OnPointerEnter = _ =>
+                        {
+                            if (option.IsEnabled) SetActiveIndex(index);
+                        },
+                        OnClick = _ => SelectItem(option),
+                    };
+                    itemBtn.Attributes["type"] = "button";
+                    itemBtn.Attributes["data-slot"] = "arc-combobox-item";
+                    itemBtn.Attributes["aria-selected"] = isSelected ? "true" : "false";
+                    if (isHighlighted) itemBtn.Attributes["data-highlighted"] = "true";
+
+                    if (option.Icon is not null)
+                    {
+                        itemBtn.Children.Add(ArcParts.Glyph(option.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
+                    }
+                    itemBtn.Children.Add(textCol);
+                    if (isSelected)
+                    {
+                        itemBtn.Children.Add(ArcParts.Glyph(ArcIcons.Check, "size-4 shrink-0 text-foreground pointer-events-none"));
+                    }
+
+                    list.Children.Add(itemBtn);
+                }
+            }
+
+            popupChildren.Add(searchRow);
+            popupChildren.Add(list);
         }
 
         var contentAttrs = new AttributeDictionary
@@ -261,7 +293,7 @@ public sealed partial class Combobox : Component
                                 e.PreventDefault();
                                 _searchRef.Current?.Focus();
                             },
-                            Children = [searchRow, list],
+                            Children = popupChildren,
                         },
                     ],
                 },
@@ -272,7 +304,7 @@ public sealed partial class Combobox : Component
     private void OpenPopup()
     {
         _query.Value = "";
-        _activeIndex.Value = 0;
+        _activeIndex = 0;
         _open.Value = true;
     }
 
@@ -280,6 +312,44 @@ public sealed partial class Combobox : Component
     {
         _open.Value = false;
         _query.Value = "";
+    }
+
+    private void SetActiveIndex(int nextIndex)
+    {
+        if (nextIndex != _activeIndex)
+        {
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", null);
+            }
+            _activeIndex = nextIndex;
+            if ((uint)_activeIndex < (uint)_renderedItemCount)
+            {
+                _itemRefs[_activeIndex].Current?.SetAttributeOverride("data-highlighted", "true");
+            }
+        }
+
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
+    }
+
+    private void SyncHighlightToActive()
+    {
+        if (!IsMounted || !_open.Peek()) return;
+        if ((uint)_activeIndex < (uint)_renderedItemCount)
+        {
+            _highlight.MoveTo(_itemRefs[_activeIndex].Current, isScrollable: true);
+        }
+        else
+        {
+            _highlight.Hide();
+        }
     }
 
     private void SelectItem(SelectOption option)
@@ -297,21 +367,21 @@ public sealed partial class Combobox : Component
                 e.PreventDefault();
                 if (filtered.Count > 0)
                 {
-                    _activeIndex.Value = StepEnabled(filtered, _activeIndex.Peek(), 1);
+                    SetActiveIndex(StepEnabled(filtered, _activeIndex, 1));
                 }
                 break;
             case "ArrowUp":
                 e.PreventDefault();
                 if (filtered.Count > 0)
                 {
-                    _activeIndex.Value = StepEnabled(filtered, _activeIndex.Peek(), -1);
+                    SetActiveIndex(StepEnabled(filtered, _activeIndex, -1));
                 }
                 break;
             case "Enter":
                 e.PreventDefault();
                 if (filtered.Count > 0)
                 {
-                    int idx = Math.Clamp(_activeIndex.Peek(), 0, filtered.Count - 1);
+                    int idx = Math.Clamp(_activeIndex, 0, filtered.Count - 1);
                     if (filtered[idx].IsEnabled)
                     {
                         SelectItem(filtered[idx]);

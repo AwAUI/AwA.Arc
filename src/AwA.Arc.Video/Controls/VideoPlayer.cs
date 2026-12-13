@@ -32,6 +32,23 @@ public sealed partial class VideoPlayer : Component
     private bool _scrubbingVolume;
     private bool _loopingApplied;
     private bool _inBuild;
+    private int _buildCount;
+    private int _paintVersion;
+    private int _lastDisplayedPosSec = -1;
+    private int _lastDisplayedDurSec = -1;
+    private string? _lastChapterText;
+    private string? _lastCaptionKey;
+    private VideoTextTrack? _activeCaptionTrack;
+    private readonly Action<DrawingSurfacePaintContext> _drawSeek;
+    private readonly Action<DrawingSurfacePaintContext> _drawVolume;
+
+    internal int BuildCount => _buildCount;
+
+    public VideoPlayer()
+    {
+        _drawSeek = PaintSeekBar;
+        _drawVolume = PaintVolumeBar;
+    }
 
     public IVideoPlayer? Player { get; set; }
     public VideoSource? Source { get; set; }
@@ -140,9 +157,8 @@ public sealed partial class VideoPlayer : Component
             Unsubscribe();
             _subscribedPlayer = player;
             player.StateChanged += OnPlayerStateChanged;
-            player.PositionChanged += OnPlayerUpdated;
-            player.DurationChanged += OnPlayerUpdated;
-            player.FrameReady += OnPlayerUpdated;
+            player.PositionChanged += OnPlayerPositionChanged;
+            player.DurationChanged += OnPlayerDurationChanged;
         }
 
         if (!_loopingApplied && IsLooping)
@@ -180,9 +196,8 @@ public sealed partial class VideoPlayer : Component
         if (_subscribedPlayer is not null)
         {
             _subscribedPlayer.StateChanged -= OnPlayerStateChanged;
-            _subscribedPlayer.PositionChanged -= OnPlayerUpdated;
-            _subscribedPlayer.DurationChanged -= OnPlayerUpdated;
-            _subscribedPlayer.FrameReady -= OnPlayerUpdated;
+            _subscribedPlayer.PositionChanged -= OnPlayerPositionChanged;
+            _subscribedPlayer.DurationChanged -= OnPlayerDurationChanged;
             _subscribedPlayer = null;
         }
     }
@@ -197,10 +212,67 @@ public sealed partial class VideoPlayer : Component
         _revision.Value = _revision.Peek() + 1;
     }
 
-    private void OnPlayerUpdated(object? sender, EventArgs e)
+    private void OnPlayerDurationChanged(object? sender, EventArgs e)
     {
         if (_inBuild) return;
+        InvalidateSeekSurface();
         _revision.Value = _revision.Peek() + 1;
+    }
+
+    private void OnPlayerPositionChanged(object? sender, EventArgs e)
+    {
+        if (_inBuild) return;
+        InvalidateSeekSurface();
+        if (_subscribedPlayer is { } p)
+        {
+            int posSec = (int)Math.Max(0.0, Math.Floor(p.Position.TotalSeconds));
+            int durSec = (int)Math.Max(0.0, Math.Floor(p.Duration.TotalSeconds));
+            string? chapText = VideoChapters.At(Chapters, p.Position)?.Text;
+            string? capKey = ComputeCaptionKey(_activeCaptionTrack?.GetActiveCues(p.Position));
+            if (posSec == _lastDisplayedPosSec
+                && durSec == _lastDisplayedDurSec
+                && string.Equals(chapText, _lastChapterText, StringComparison.Ordinal)
+                && string.Equals(capKey, _lastCaptionKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    private static string? ComputeCaptionKey(IReadOnlyList<VideoCue>? cues)
+    {
+        if (cues is null || cues.Count == 0) return null;
+        if (cues.Count == 1) return cues[0].Text;
+        return cues.Count.ToString(CultureInfo.InvariantCulture) + ":" + cues[0].Text + ":" + cues[^1].Text;
+    }
+
+    private void InvalidateSeekSurface()
+    {
+        (_seekRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void InvalidateVolumeSurface()
+    {
+        (_volumeRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void PaintSeekBar(DrawingSurfacePaintContext ctx)
+    {
+        var player = ActivePlayer;
+        var tokens = ArcThemeManager.PeekTokens();
+        double durSec = Math.Max(0.0, player.Duration.TotalSeconds);
+        double posSec = Math.Clamp(player.Position.TotalSeconds, 0.0, durSec > 0 ? durSec : 0.0);
+        float progress = durSec > 0 ? (float)(posSec / durSec) : 0f;
+        DrawSeekBar(ctx.DrawingContext, ctx.ContentBox, progress, Chapters, durSec, tokens.Accent, tokens.BorderStrong);
+    }
+
+    private void PaintVolumeBar(DrawingSurfacePaintContext ctx)
+    {
+        var player = ActivePlayer;
+        var tokens = ArcThemeManager.PeekTokens();
+        float volFrac = player.IsMuted ? 0f : (float)Math.Clamp(player.Volume, 0.0, 1.0);
+        DrawVolumeBar(ctx.DrawingContext, ctx.ContentBox, volFrac, tokens.Accent, tokens.BorderStrong);
     }
 
     private void TogglePlayPause(IVideoPlayer player)
@@ -243,9 +315,16 @@ public sealed partial class VideoPlayer : Component
             }
         }
         double vol = Math.Clamp(localX / MathF.Max(1f, trackW), 0.0, 1.0);
-        player.IsMuted = vol < 0.01;
+        bool wasMuted = player.IsMuted;
+        bool nextMuted = vol < 0.01;
+        if (Math.Abs(player.Volume - vol) < 0.002 && wasMuted == nextMuted) return;
+        player.IsMuted = nextMuted;
         player.Volume = vol;
-        _revision.Value = _revision.Peek() + 1;
+        InvalidateVolumeSurface();
+        if (wasMuted != nextMuted)
+        {
+            _revision.Value = _revision.Peek() + 1;
+        }
     }
 
     private void OnKeyDown(KeyEvent e, IVideoPlayer player, List<VideoTextTrack> captionTracks)
@@ -297,6 +376,8 @@ public sealed partial class VideoPlayer : Component
 
     protected override Node Build()
     {
+        _buildCount++;
+        _paintVersion++;
         _ = _revision.Value;
         var player = ActivePlayer;
         _inBuild = true;
@@ -312,13 +393,18 @@ public sealed partial class VideoPlayer : Component
         var captionTracks = GetCaptionTracks();
         int capIdx = ResolveCaptionIndex(captionTracks, _selectedCaptionIndex.Value);
         var activeCaptionTrack = capIdx >= 0 && capIdx < captionTracks.Count ? captionTracks[capIdx] : null;
+        _activeCaptionTrack = activeCaptionTrack;
         var activeCues = activeCaptionTrack?.GetActiveCues(player.Position) ?? [];
         var chapters = Chapters;
         var currentChapter = VideoChapters.At(chapters, player.Position);
+        _lastDisplayedPosSec = (int)Math.Max(0.0, Math.Floor(player.Position.TotalSeconds));
+        _lastDisplayedDurSec = (int)Math.Max(0.0, Math.Floor(player.Duration.TotalSeconds));
+        _lastChapterText = currentChapter?.Text;
+        _lastCaptionKey = ComputeCaptionKey(activeCues);
 
         float w = Math.Clamp(Width, 240f, 2560f);
         float h = Math.Clamp(Height, 140f, 1440f);
-        var tokens = ArcThemeManager.Tokens;
+        _ = ArcThemeManager.Tokens;
         bool playing = player.State == VideoPlaybackState.Playing;
 
         var stageChildren = new NodeList(4)
@@ -371,15 +457,14 @@ public sealed partial class VideoPlayer : Component
         if (ShowControls)
         {
             double durSec = Math.Max(0.0, player.Duration.TotalSeconds);
-            double posSec = Math.Clamp(player.Position.TotalSeconds, 0.0, durSec > 0 ? durSec : 0.0);
-            float progress = durSec > 0 ? (float)(posSec / durSec) : 0f;
             float seekW = MathF.Max(120f, w - 24f);
 
-            var seekSurface = new PaintSurface((dc, bounds) => DrawSeekBar(dc, bounds, progress, chapters, durSec, tokens.Accent, tokens.BorderStrong))
+            var seekSurface = new DrawingSurface(_drawSeek)
             {
                 Ref = _seekRef,
                 Width = seekW,
                 Height = 16f,
+                PaintVersion = _paintVersion,
                 Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: 16px;", seekW),
                 Class = "block cursor-pointer select-none",
                 OnPointerDown = e =>
@@ -406,6 +491,7 @@ public sealed partial class VideoPlayer : Component
                     _seekRef.Current?.ReleasePointerCapture(e.PointerId);
                 },
             };
+            seekSurface.Attributes["data-slot"] = "arc-video-seek";
 
             var leftControls = new NodeList
             {
@@ -460,13 +546,13 @@ public sealed partial class VideoPlayer : Component
                 _revision.Value = _revision.Peek() + 1;
             }, active: player.IsMuted, slot: "arc-video-mute"));
 
-            float volFrac = player.IsMuted ? 0f : (float)Math.Clamp(player.Volume, 0.0, 1.0);
             const float volW = 54f;
-            var volSurface = new PaintSurface((dc, bounds) => DrawVolumeBar(dc, bounds, volFrac, tokens.Accent, tokens.BorderStrong))
+            var volSurface = new DrawingSurface(_drawVolume)
             {
                 Ref = _volumeRef,
                 Width = volW,
                 Height = 14f,
+                PaintVersion = _paintVersion,
                 Style = "width: 54px; height: 14px;",
                 Class = "block cursor-pointer select-none",
                 OnPointerDown = e =>
@@ -485,7 +571,13 @@ public sealed partial class VideoPlayer : Component
                     _scrubbingVolume = false;
                     _volumeRef.Current?.ReleasePointerCapture(e.PointerId);
                 },
+                OnPointerCancel = e =>
+                {
+                    _scrubbingVolume = false;
+                    _volumeRef.Current?.ReleasePointerCapture(e.PointerId);
+                },
             };
+            volSurface.Attributes["data-slot"] = "arc-video-volume";
             rightControls.Add(volSurface);
 
             var controls = new Div

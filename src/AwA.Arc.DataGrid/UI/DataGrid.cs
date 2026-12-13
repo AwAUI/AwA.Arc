@@ -67,6 +67,7 @@ public sealed partial class DataGrid : Component
     private bool _draggingSelection;
     private bool _draggingFill;
     private DataGridCellAddress? _fillTarget;
+    private DataGridCellAddress? _lastDragCell;
     private long? _dragPointerId;
     private string? _resizingColKey;
     private Element? _resizingHandleEl;
