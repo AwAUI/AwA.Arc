@@ -20,15 +20,8 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
 
     public TextInputOptions Options => new(TextInputContentType.Text, multiline: true, autoCorrect: false)
     {
-        IsReadOnly = surface.Editor?.IsReadOnly ?? false,
+        IsReadOnly = surface.Editor?.IsEffectiveReadOnly ?? false,
     };
-
-    private string ActiveLineText()
-    {
-        if (surface.Editor is not { ViewModel: { } vm } ed) return string.Empty;
-        var pos = vm.GetPosition();
-        return ed.Model.GetLineContent(pos.LineNumber);
-    }
 
     private int ActiveLineLength()
     {
@@ -91,9 +84,10 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
 
     public string GetText(TextInputRange range)
     {
-        var line = ActiveLineText();
-        var col = Math.Clamp(ActiveColumnOffset(), 0, line.Length);
-        var combined = _preedit.Length == 0 ? line : string.Concat(line.AsSpan(0, col), _preedit, line.AsSpan(col));
+        if (surface.Editor is not { ViewModel: { } vm } ed) return string.Empty;
+        var pos = vm.GetPosition();
+        var line = ed.Model.GetLineSource(pos.LineNumber);
+        var combined = line.Insert(Math.Clamp(pos.Column - 1, 0, line.Length), _preedit);
         var start = Math.Clamp(Math.Min(range.Start, range.End), 0, combined.Length);
         var end = Math.Clamp(Math.Max(range.Start, range.End), start, combined.Length);
         return combined.Substring(start, end - start);
@@ -148,7 +142,7 @@ internal sealed class CodeEditorTextInputClient(CodeEditorSurface surface) : ITe
 
     public void ReplaceRange(TextInputRange range, string text)
     {
-        if (surface.Editor is not { IsReadOnly: false, ViewModel: { } vm } editor) return;
+        if (surface.Editor is not { IsEffectiveReadOnly: false, ViewModel: { } vm } editor) return;
         if (_preedit.Length > 0)
         {
             var pre = _preedit;

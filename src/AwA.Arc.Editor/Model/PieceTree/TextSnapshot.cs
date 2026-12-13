@@ -68,7 +68,21 @@ internal sealed class TextSnapshot
     /// </summary>
     public ReadOnlySpan<char> GetLineContentSpan(int lineNumber, ref LineCursor cursor) => GetLine(lineNumber, ref cursor).AsSpan();
 
-    public int GetLineLength(int lineNumber) => GetLine(lineNumber).AsSpan().Length;
+    public int GetLineLength(int lineNumber) => GetLineSource(lineNumber).Length;
+
+    internal LineTextSource GetLineSource(int lineNumber)
+    {
+        int start = GetLineRange(lineNumber, out int end);
+        return new LineTextSource(this, start, end - start);
+    }
+
+    internal ReadOnlySpan<char> ReadPiece(int offset, int limit)
+    {
+        int index = FindPieceAtOffset(offset);
+        ref readonly var piece = ref _pieces[index];
+        int local = offset - _pieceStarts[index];
+        return piece.Buffer.GetSpan(piece.BufferStart + local, Math.Min(limit, piece.Length - local));
+    }
 
     /// <summary>The offset of a position (1-based line and column, column clamped to the line).</summary>
     public int GetOffsetAt(int lineNumber, int column)
@@ -87,6 +101,40 @@ internal sealed class TextSnapshot
 
     /// <summary>The whole text.</summary>
     public string GetText() => GetText(0, Length).ToString();
+
+    internal bool ContentEquals(string text)
+    {
+        if (Length != text.Length) return false;
+        int offset = 0;
+        foreach (var piece in _pieces)
+        {
+            if (!piece.Buffer.GetSpan(piece.BufferStart, piece.Length).SequenceEqual(text.AsSpan(offset, piece.Length)))
+                return false;
+            offset += piece.Length;
+        }
+        return true;
+    }
+
+    internal bool ContentEquals(TextSnapshot other)
+    {
+        if (Length != other.Length) return false;
+        int index = 0, offset = 0;
+        foreach (var piece in _pieces)
+        {
+            var remaining = piece.Buffer.GetSpan(piece.BufferStart, piece.Length);
+            while (!remaining.IsEmpty)
+            {
+                ref readonly var right = ref other._pieces[index];
+                int count = Math.Min(remaining.Length, right.Length - offset);
+                if (!remaining[..count].SequenceEqual(right.Buffer.GetSpan(right.BufferStart + offset, count)))
+                    return false;
+                remaining = remaining[count..];
+                offset += count;
+                if (offset == right.Length) { index++; offset = 0; }
+            }
+        }
+        return true;
+    }
 
     private RawLine GetLine(int lineNumber)
     {

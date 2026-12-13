@@ -1,10 +1,12 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Text;
 using AwA.Arc.Editor;
+using AwA.Arc.Editor.Model;
 using TokenFontStyle = AwA.Arc.Editor.Tokens.FontStyle;
 
 namespace AwA.Arc;
@@ -27,36 +29,78 @@ internal sealed class CodeEditorShapedLine : IDisposable
     private readonly CodeEditorTextMetrics _metrics;
     private readonly int _contentLength;
     private readonly int[]? _offsetToIndex;
-    private readonly Piece[] _pieces;
+    private Piece[] _pieces;
     private readonly CodeEditorLineColors? _colors;
 
-    internal CodeEditorShapedLine(CodeEditorTextCache cache, string content, int tabSize, CodeEditorLineColors? colors = null)
+    private readonly LineTextSource _gridSource;
+    private readonly string? _expanded;
+    private readonly List<TabStop>? _tabs;
+    private readonly record struct TabStop(int Offset, int Extra)
+    {
+        public int End => Offset + 1 + Extra;
+    }
+    private int DisplayLength => _expanded?.Length ?? _gridSource.Length + (_tabs?[^1].Extra ?? 0);
+
+    internal CodeEditorShapedLine(CodeEditorTextCache cache, LineTextSource source, int tabSize, CodeEditorLineColors? colors = null)
     {
         _cache = cache;
         _metrics = cache.Metrics;
-        _contentLength = content.Length;
+        _contentLength = source.Length;
         _colors = colors;
+        if (source.IsSegmented)
+        {
+            _gridSource = source;
+            int tab = Math.Max(1, tabSize);
+            if (_metrics.SupportsFastPath && colors is not { HasFontStyle: true } && TryScanGrid(source, tab, out var tabs))
+            {
+                _tabs = tabs;
+                IsFastPath = true;
+                _pieces = [];
+            }
+            else
+            {
+                _tabs = ScanFallbackTabs(source, tab);
+                _pieces = CreateFallbackPieces();
+            }
+            return;
+        }
+        var content = source.ToString();
         IsFastPath = _metrics.SupportsFastPath && IsFastPathText(content) && colors is not { HasFontStyle: true };
         if (IsFastPath)
         {
-            (Text, _offsetToIndex) = ExpandAsciiTabs(content, tabSize);
-            _pieces = CreateGridPieces(Text.Length, _metrics.CharWidth);
+            (_expanded, _offsetToIndex) = ExpandAsciiTabs(content, tabSize);
+            _pieces = Text.Length > CodeEditorTextCache.LongLineLength
+                ? [] : [new Piece(0, Text.Length, 0, Text.Length * _metrics.CharWidth)];
         }
         else
         {
-            (Text, _offsetToIndex, _pieces) = ExpandFallback(content, tabSize, _metrics.CharWidth);
+            (_expanded, _offsetToIndex, _pieces) = ExpandFallback(content, tabSize, _metrics.CharWidth);
         }
     }
 
-    internal string Text { get; }
+    internal string Text => _expanded ?? (_tabs is null ? _gridSource.ToString() :
+        string.Create(DisplayLength, this, static (dest, line) => line.CopyExpanded(0, dest)));
     internal bool IsFastPath { get; }
-    internal int PieceCount => _pieces.Length;
+    internal int PieceCount => IsFastPath && DisplayLength > CodeEditorTextCache.LongLineLength
+        ? (DisplayLength - 1) / CodeEditorTextCache.ChunkLength + 1 : _pieces.Length;
+    internal int MaterializedPieceCount => _pieces.Length;
     internal double Width => GetX(_contentLength + 1);
+
+    // Use the same conservative overscan as Draw. Hit testing only the two
+    // viewport edges would miss some logical offsets in bidirectional text.
+    internal (int Start, int End) VisibleOffsets(double left, double right)
+    {
+        if (IsFastPath || DisplayLength == 0) return (0, 0);
+        double margin = CodeEditorTextCache.ChunkLength * _metrics.CharWidth;
+        var first = _pieces[FindPieceByX(left - margin)];
+        var last = _pieces[FindPieceByX(right + margin)];
+        return (ToOffset(first.Start), ToOffset(last.Start + last.Length));
+    }
 
     internal double GetX(int column)
     {
         var index = ToIndex(Math.Clamp(column - 1, 0, _contentLength));
-        if (IsFastPath || Text.Length == 0)
+        if (IsFastPath || DisplayLength == 0)
         {
             return index * _metrics.CharWidth;
         }
@@ -69,7 +113,7 @@ internal sealed class CodeEditorShapedLine : IDisposable
     internal int GetColumn(double x)
     {
         int index;
-        if (IsFastPath || Text.Length == 0)
+        if (IsFastPath || DisplayLength == 0)
         {
             index = (int)Math.Round(Math.Max(0, x) / _metrics.CharWidth);
         }
@@ -80,12 +124,15 @@ internal sealed class CodeEditorShapedLine : IDisposable
             var hit = layout.HitTest(new Point((float)Math.Max(0, x - piece.Origin), (float)(_metrics.LineHeight * 0.5)));
             index = piece.Start + hit.Offset;
         }
-        return ToOffset(Math.Clamp(index, 0, Text.Length)) + 1;
+        return ToOffset(Math.Clamp(index, 0, DisplayLength)) + 1;
     }
 
     internal void Draw(DrawingContext dc, Color defaultForeground, double originX, double top, double visibleLeft, double visibleRight)
     {
-        if (Text.Length == 0) return;
+        if (DisplayLength == 0) return;
+
+        if (IsFastPath && DisplayLength > CodeEditorTextCache.LongLineLength)
+            EnsureGridWindow(visibleLeft, visibleRight);
 
         var margin = _pieces.Length > 1 && !IsFastPath ? CodeEditorTextCache.ChunkLength * _metrics.CharWidth : 0;
         foreach (var piece in _pieces)
@@ -155,9 +202,17 @@ internal sealed class CodeEditorShapedLine : IDisposable
         var map = _offsetToIndex;
         var offsetCursor = map is null ? start : ToOffset(start);
 
+        int chunkStart = _tabs is null ? start : ToOffset(start);
+        ReadOnlySpan<char> chunk = _expanded is null ? _gridSource.Read(chunkStart) : _expanded.AsSpan(start);
         for (var i = start; i < end; i++)
         {
-            var ch = Text[i];
+            int index = _tabs is null ? i : ToOffset(i);
+            if (index - chunkStart == chunk.Length)
+            {
+                chunk = _gridSource.Read(index);
+                chunkStart = index;
+            }
+            var ch = chunk[index - chunkStart];
             if (map is not null)
             {
                 while (offsetCursor + 1 < map.Length && map[offsetCursor + 1] <= i)
@@ -167,10 +222,10 @@ internal sealed class CodeEditorShapedLine : IDisposable
             }
             else
             {
-                offsetCursor = i;
+                offsetCursor = index;
             }
 
-            if (ch == ' ') continue;
+            if (ch is ' ' or '\t') continue;
 
             while (tokenIdx + 1 < tokenCount && offsetCursor >= tokenEnd)
             {
@@ -222,10 +277,36 @@ internal sealed class CodeEditorShapedLine : IDisposable
 
         var pStart = piece.Start;
         var pEnd = piece.Start + piece.Length;
+        ReadOnlySpan<char> contiguous = _expanded is not null ? _expanded.AsSpan(pStart) :
+            _tabs is null ? _gridSource.Read(pStart) : default;
+        char[]? rented = null;
+        try
+        {
+            Span<char> scratch = contiguous.Length >= piece.Length ? default : piece.Length <= CodeEditorTextCache.ChunkLength
+                ? stackalloc char[piece.Length] : (rented = ArrayPool<char>.Shared.Rent(piece.Length)).AsSpan(0, piece.Length);
+            if (!scratch.IsEmpty) CopyExpanded(pStart, scratch);
+            AddStyledText(pb, baseStyle, defaultForeground, pStart, pEnd,
+                scratch.IsEmpty ? contiguous[..piece.Length] : scratch);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<char>.Shared.Return(rented);
+        }
+
+        var layout = pb.Build();
+        layout.Layout(float.PositiveInfinity);
+        piece.Layout = layout;
+        piece.LayoutForeground = defaultForeground;
+        return layout;
+    }
+
+    private void AddStyledText(ParagraphBuilder pb, TextStyle baseStyle, Color defaultForeground,
+        int pStart, int pEnd, ReadOnlySpan<char> pieceText)
+    {
         if (_colors is null || _colors.Count == 0)
         {
             pb.PushStyle(baseStyle);
-            pb.AddText(Text.AsSpan(pStart, piece.Length));
+            pb.AddText(pieceText);
             pb.Pop();
         }
         else
@@ -252,37 +333,57 @@ internal sealed class CodeEditorShapedLine : IDisposable
                     {
                         FontFamilies = _metrics.FontFamilies,
                         FontSize = (float)_metrics.FontSize,
-                        LineHeight = lineHeight,
+                        LineHeight = baseStyle.LineHeight,
                         Color = color,
                         FontWeight = (fs & TokenFontStyle.Bold) != 0 ? FontWeight.Bold : FontWeight.Normal,
                         FontStyle = (fs & TokenFontStyle.Italic) != 0 ? FontStyle.Italic : FontStyle.Normal,
                         Decoration = deco,
                     });
                 }
-                pb.AddText(Text.AsSpan(cursor, tokenEndIdx - cursor));
+                pb.AddText(pieceText.Slice(cursor - pStart, tokenEndIdx - cursor));
                 pb.Pop();
                 cursor = tokenEndIdx;
             }
             if (cursor < pEnd)
             {
                 pb.PushStyle(baseStyle);
-                pb.AddText(Text.AsSpan(cursor, pEnd - cursor));
+                pb.AddText(pieceText[(cursor - pStart)..]);
                 pb.Pop();
             }
         }
-
-        var layout = pb.Build();
-        layout.Layout(float.PositiveInfinity);
-        piece.Layout = layout;
-        piece.LayoutForeground = defaultForeground;
-        return layout;
     }
 
-    private int ToIndex(int contentOffset) =>
-        _offsetToIndex is null ? contentOffset : _offsetToIndex[Math.Clamp(contentOffset, 0, _offsetToIndex.Length - 1)];
+    private int ToIndex(int contentOffset)
+    {
+        if (_tabs is not null)
+        {
+            int previous = PreviousTab(contentOffset, expanded: false);
+            return contentOffset + (previous < 0 ? 0 : _tabs[previous].Extra);
+        }
+        return _offsetToIndex is null ? contentOffset : _offsetToIndex[Math.Clamp(contentOffset, 0, _offsetToIndex.Length - 1)];
+    }
+
+    private int PreviousTab(int offset, bool expanded)
+    {
+        int lo = 0, hi = _tabs!.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            var tab = _tabs[mid];
+            if (expanded ? tab.End <= offset : tab.Offset < offset) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo - 1;
+    }
 
     private int ToOffset(int expandedIndex)
     {
+        if (_tabs is not null)
+        {
+            int previous = PreviousTab(expandedIndex, expanded: true);
+            int offset = expandedIndex - (previous < 0 ? 0 : _tabs[previous].Extra);
+            return previous + 1 == _tabs.Count ? offset : Math.Min(offset, _tabs[previous + 1].Offset);
+        }
         if (_offsetToIndex is null) return Math.Clamp(expandedIndex, 0, _contentLength);
         var lo = 0;
         var hi = _offsetToIndex.Length - 1;
@@ -315,6 +416,24 @@ internal sealed class CodeEditorShapedLine : IDisposable
 
     private static bool IsFastPathText(string text) => text.AsSpan().IndexOfAnyExcept(s_fastPathChars) < 0;
 
+    private static bool TryScanGrid(LineTextSource source, int tabSize, out List<TabStop>? tabs)
+    {
+        tabs = null;
+        int extra = 0;
+        for (int pos = 0; pos < source.Length;)
+        {
+            var span = source.Read(pos);
+            int special = span.IndexOfAnyExceptInRange(' ', '~');
+            if (special < 0) { pos += span.Length; continue; }
+            if (span[special] != '\t') return false;
+            pos += special;
+            extra += tabSize - (pos + extra) % tabSize - 1;
+            (tabs ??= []).Add(new TabStop(pos, extra));
+            pos++;
+        }
+        return true;
+    }
+
     private static (string Expanded, int[]? Map) ExpandAsciiTabs(string content, int tabSize)
     {
         if (!content.Contains('\t')) return (content, null);
@@ -339,21 +458,148 @@ internal sealed class CodeEditorShapedLine : IDisposable
         return (sb.ToString(), map);
     }
 
-    private static Piece[] CreateGridPieces(int length, double charWidth)
+    // Grid hit testing uses character offsets directly. Only drawing needs
+    // actual glyph runs, and scrolling must not retain the entire line.
+    private void EnsureGridWindow(double visibleLeft, double visibleRight)
     {
-        if (length <= CodeEditorTextCache.LongLineLength)
+        const int block = 128;
+        double charWidth = _metrics.CharWidth;
+        int lastBlock = (DisplayLength - 1) / block;
+        int first = (int)Math.Clamp(Math.Floor((visibleLeft / charWidth - 1) / block), 0, lastBlock);
+        int last = (int)Math.Clamp(Math.Floor((visibleRight / charWidth + 1) / block), first, lastBlock);
+        if (_pieces.Length == last - first + 1 && _pieces[0].Start == first * block) return;
+
+        var pieces = new Piece[last - first + 1];
+        int previous = _pieces.Length > 0 ? _pieces[0].Start / block : 0;
+        for (int i = first; i <= last; i++)
         {
-            return [new Piece(0, length, 0, length * charWidth)];
+            int start = i * block;
+            int len = Math.Min(block, DisplayLength - start);
+            pieces[i - first] = (uint)(i - previous) < (uint)_pieces.Length
+                ? _pieces[i - previous] : new Piece(start, len, start * charWidth, (start + len) * charWidth);
         }
-        var count = (length + CodeEditorTextCache.ChunkLength - 1) / CodeEditorTextCache.ChunkLength;
-        var pieces = new Piece[count];
-        for (var i = 0; i < count; i++)
+        _pieces = pieces;
+    }
+
+    // Even the first keystroke on a segmented line can visit hundreds of
+    // thousands of code units. Avoid tier-zero loops in the long-line path.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static List<TabStop>? ScanFallbackTabs(LineTextSource source, int tabSize)
+    {
+        // A vectorized count skips the column walk entirely on tab-free lines
+        // and avoids growing several large arrays on dense tabular text.
+        int count = 0;
+        for (int pos = 0; pos < source.Length;)
         {
-            var start = i * CodeEditorTextCache.ChunkLength;
-            var len = Math.Min(CodeEditorTextCache.ChunkLength, length - start);
-            pieces[i] = new Piece(start, len, start * charWidth, (start + len) * charWidth);
+            var span = source.Read(pos);
+            count += span.Count('\t');
+            pos += span.Length;
         }
-        return pieces;
+        if (count == 0) return null;
+        var tabs = new List<TabStop>(count);
+        int visual = 0, extra = 0;
+        for (int pos = 0; pos < source.Length;)
+        {
+            var span = source.Read(pos);
+            foreach (char ch in span)
+            {
+                if (ch == '\t')
+                {
+                    int spaces = tabSize - visual % tabSize;
+                    visual += spaces;
+                    extra += spaces - 1;
+                    tabs.Add(new TabStop(pos, extra));
+                    if (tabs.Count == count) return tabs;
+                }
+                else visual += IsWideChar(ch) ? 2 : 1;
+                pos++;
+            }
+        }
+        return tabs;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void CopyExpanded(int start, Span<char> destination)
+    {
+        if (_tabs is null)
+        {
+            _gridSource.CopyTo(start, destination);
+            return;
+        }
+        int previous = PreviousTab(start, expanded: true);
+        int next = previous + 1;
+        int offset = start - (previous < 0 ? 0 : _tabs[previous].Extra);
+        if (next < _tabs.Count) offset = Math.Min(offset, _tabs[next].Offset);
+        // Advance within a physical span across tabs. Re-seeking the piece
+        // tree once per tab is expensive for dense, tab-separated text.
+        ReadOnlySpan<char> part = default;
+        while (!destination.IsEmpty)
+        {
+            if (part.IsEmpty) part = _gridSource.Read(offset);
+            int count = Math.Min(part.Length, destination.Length);
+            if (next < _tabs.Count) count = Math.Min(count, _tabs[next].Offset - offset);
+            part[..count].CopyTo(destination);
+            offset += count;
+            start += count;
+            part = part[count..];
+            destination = destination[count..];
+            if (part.IsEmpty || next == _tabs.Count || offset != _tabs[next].Offset) continue;
+            var tab = _tabs[next++];
+            int spaces = Math.Min(tab.End - start, destination.Length);
+            destination[..spaces].Fill(' ');
+            destination = destination[spaces..];
+            start += spaces;
+            offset++;
+            part = part[1..];
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Piece[] CreateFallbackPieces()
+    {
+        const int block = CodeEditorTextCache.ChunkLength;
+        int length = DisplayLength;
+        var pieces = new List<Piece>((length - 1) / block + 1);
+        Span<char> window = stackalloc char[block + 2];
+        int start = 0, visual = 0;
+        while (start < length)
+        {
+            int remaining = length - start;
+            int size = Math.Min(remaining, window.Length);
+            ReadOnlySpan<char> contiguous = _tabs is null ? _gridSource.Read(start) : default;
+            if (contiguous.Length < size) CopyExpanded(start, window[..size]);
+            ReadOnlySpan<char> part = contiguous.Length >= size ? contiguous[..size] : window[..size];
+            int take = Math.Min(remaining, block);
+            // Include a complete code point of lookahead. A ZWJ sequence,
+            // combining mark or flag may extend past the nominal boundary.
+            if (take < remaining && !AwAUI.Unicode.TextSegmenter.IsGraphemeBoundary(part, take))
+            {
+                take = AwAUI.Unicode.TextSegmenter.GetPreviousGraphemeBoundary(part, take);
+                if (take == 0) take = LongClusterLength(start, remaining);
+            }
+            int origin = visual;
+            for (int i = 0; i < take; i++)
+                visual += IsWideChar(i < part.Length ? part[i] : _gridSource[ToOffset(start + i)]) ? 2 : 1;
+            pieces.Add(new Piece(start, take, origin * _metrics.CharWidth, visual * _metrics.CharWidth));
+            start += take;
+        }
+        return [.. pieces];
+    }
+
+    private int LongClusterLength(int start, int remaining)
+    {
+        for (int size = Math.Min(remaining, CodeEditorTextCache.ChunkLength * 2); ; size = (int)Math.Min(remaining, 2L * size))
+        {
+            var rented = ArrayPool<char>.Shared.Rent(size);
+            try
+            {
+                var span = rented.AsSpan(0, size);
+                CopyExpanded(start, span);
+                int end = AwAUI.Unicode.TextSegmenter.GetNextGraphemeBoundary(span, 0);
+                if (size == remaining || end < size - 1) return end;
+            }
+            finally { ArrayPool<char>.Shared.Return(rented); }
+        }
     }
 
     private static (string Expanded, int[]? Map, Piece[] Pieces) ExpandFallback(string content, int tabSize, double charWidth)

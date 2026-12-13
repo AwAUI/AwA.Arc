@@ -24,8 +24,14 @@ internal sealed class GuidesTextModelPart : IGuidesTextModelPart
     private ResolvedLanguageConfiguration GetLanguageConfiguration(string languageId) =>
         _languageConfigurationService.GetLanguageConfiguration(languageId);
 
-    private int ComputeIndentLevel(int lineIndex) =>
-        TextModelUtils.ComputeIndentLevel(_textModel.GetLineContentSpan(lineIndex + 1), _textModel.GetOptions().TabSize);
+    private int ComputeIndentLevel(int lineIndex)
+    {
+        int line = lineIndex + 1;
+        int tabSize = _textModel.GetOptions().TabSize;
+        return _textModel.GetLineLength(line) >= TextModel.SegmentedLineThreshold
+            ? _textModel.GetLineSource(line).IndentLevel(tabSize)
+            : TextModelUtils.ComputeIndentLevel(_textModel.GetLineContentSpan(line), tabSize);
+    }
 
     private static int CeilDiv(int value, int divisor) => (int)Math.Ceiling(value / (double)divisor);
 

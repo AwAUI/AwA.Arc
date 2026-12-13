@@ -419,7 +419,7 @@ internal partial class ViewModel
         return new ViewLineRenderingData(
             lineData.MinColumn,
             lineData.MaxColumn,
-            lineData.Content,
+            lineData.Source,
             lineData.ContinuesWithWrappedLine,
             mightContainRTL,
             mightContainNonBasicASCII,

@@ -500,23 +500,18 @@ internal sealed class LineHeightsManager
 
     private int BinarySearchOverOrderedCustomLinesArray(int lineNumber)
     {
-        var orderedCustomLines = _orderedCustomLines;
-        return Arrays.BinarySearch2(orderedCustomLines.Count, index =>
+        // This is called for every visible line on multiple paint layers. Keep
+        // BinarySearch2's complemented insertion index without a captured delegate.
+        int low = 0, high = _orderedCustomLines.Count - 1;
+        while (low <= high)
         {
-            var line = orderedCustomLines[index];
-            if (line.LineNumber == lineNumber)
-            {
-                return 0;
-            }
-            else if (line.LineNumber < lineNumber)
-            {
-                return -1;
-            }
-            else
-            {
-                return 1;
-            }
-        });
+            int middle = low + ((high - low) >> 1);
+            int current = _orderedCustomLines[middle].LineNumber;
+            if (current == lineNumber) return middle;
+            if (current < lineNumber) low = middle + 1;
+            else high = middle - 1;
+        }
+        return ~low;
     }
 
     private union PendingChange(InsertOrChangeChange, RemoveChange, LinesDeletedChange, LinesInsertedChange);

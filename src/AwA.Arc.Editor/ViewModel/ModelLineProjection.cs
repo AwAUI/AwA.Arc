@@ -447,7 +447,7 @@ internal sealed class IdentityModelLineProjection : IModelLineProjection
     public ViewLineData GetViewLineData(ISimpleModel model, int modelLineNumber, int outputLineIndex, int baseViewLineNumber)
     {
         var lineTokens = model.GetLineTokens(modelLineNumber);
-        var lineContent = lineTokens.GetLineContent();
+        var lineContent = lineTokens.Source;
         return new ViewLineData(
             lineContent,
             false,

@@ -107,6 +107,7 @@ internal sealed class CodeEditorSurface : IDisposable
     private int _minimapCacheVersion = -1;
     private int _minimapCacheLineCount = -1;
     private int _minimapCacheMaxCols = -1;
+    private bool _minimapProjected;
     private bool _markersCacheDirty = true;
     private Point _lastHoverLocal = new(float.NaN, float.NaN);
     private double _maxObservedLineWidth;
@@ -185,7 +186,7 @@ internal sealed class CodeEditorSurface : IDisposable
         _metrics = CodeEditorTextMetrics.CreatePlaceholder(editor.EffectiveFontFamilies, editor.FontSize);
         _textCache = new CodeEditorTextCache(_metrics);
         _textInputClient = new CodeEditorTextInputClient(this);
-        editor.MarkerService.MarkerChanged += OnMarkersChanged;
+        if (editor.Document is null) editor.MarkerService.MarkerChanged += OnMarkersChanged;
         RebuildTokenPalette();
     }
 
@@ -364,6 +365,11 @@ internal sealed class CodeEditorSurface : IDisposable
     public void Attach(UIRoot? root, Element? viewportEl)
     {
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
+        if (_editor.Document is not null)
+        {
+            _editor.MarkerService.MarkerChanged -= OnMarkersChanged;
+            _editor.MarkerService.MarkerChanged += OnMarkersChanged;
+        }
         _root = root;
         _viewportEl = viewportEl;
         if (_viewportEl is not null)
@@ -547,7 +553,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
         var cursorOpts = EditorOptions.Default with
         {
-            ReadOnly = _editor.IsReadOnly,
+            ReadOnly = _editor.IsEffectiveReadOnly,
             LineHeight = _metrics.LineHeight,
             TypicalHalfwidthCharacterWidth = _metrics.CharWidth,
             LayoutHeight = _viewportHeight,
@@ -690,9 +696,14 @@ internal sealed class CodeEditorSurface : IDisposable
             return cached;
         }
         var vm = _editor.ViewModel!;
-        var data = vm.GetViewportViewLineRenderingData(visibleRange, viewLineNumber);
+        // Reveal and IME can query a line before the viewport has scrolled to it.
+        var data = viewLineNumber >= visibleRange.StartLineNumber && viewLineNumber <= visibleRange.EndLineNumber
+            ? vm.GetViewportViewLineRenderingData(visibleRange, viewLineNumber)
+            : vm.GetViewLineRenderingData(viewLineNumber);
         var colors = ComputeLineColors(viewLineNumber, data);
-        var shaped = _textCache.GetLine(data.Content, data.TabSize, colors);
+        var shaped = data.Source.IsSegmented
+            ? new CodeEditorShapedLine(_textCache, data.Source, data.TabSize, colors)
+            : _textCache.GetLine(data.Content, data.TabSize, colors);
         if (_viewLineCache.Count > 256) _viewLineCache.Clear();
         _viewLineCache[viewLineNumber] = shaped;
         return shaped;
@@ -743,6 +754,35 @@ internal sealed class CodeEditorSurface : IDisposable
         }
 
         return CodeEditorLineColors.From(data.Tokens, _overrideScratch.Count > 0 ? _overrideScratch : null);
+    }
+
+    private void DrawUnicodeWarnings(DrawingContext dc, EditorViewModel vm, CodeEditorShapedLine shaped,
+        int line, double scrollLeft, double y, double height, CodeEditorDecorationStyle style, Color warning)
+    {
+        var (start, end) = shaped.VisibleOffsets(scrollLeft, scrollLeft + _contentWidth);
+        if (start >= end) return;
+
+        // Scan model text, not injected hints or the indentation of a wrapped view line.
+        var converter = vm.CoordinatesConverter;
+        var from = converter.ConvertViewPositionToModelPosition(new TextPosition(line, start + 1));
+        var to = converter.ConvertViewPositionToModelPosition(new TextPosition(line, end + 1));
+        var source = _editor.Model.GetLineSource(from.LineNumber);
+        int limit = Math.Min(source.Length, to.Column - 1);
+        var stroke = new Stroke((float)Math.Max(1, style.BorderThickness));
+        for (int offset = from.Column - 1; offset < limit;)
+        {
+            int index = UnicodeHighlighterController.NextWarning(source, offset, limit);
+            if (index < 0) break;
+            offset = index + 1;
+            var range = converter.ConvertModelRangeToViewRange(
+                new EditorTextRange(from.LineNumber, index + 1, from.LineNumber, index + 2));
+            if (range.StartLineNumber != line) continue;
+            double x = shaped.GetX(range.StartColumn);
+            double width = shaped.GetX(range.EndLineNumber == line ? range.EndColumn : vm.GetLineMaxColumn(line)) - x;
+            if (width <= 0) width = style.CollapsedWidth;
+            if (x + width < scrollLeft || x > scrollLeft + _contentWidth) continue;
+            dc.StrokeRect(new Rect((float)(_gutterWidth + x - scrollLeft), (float)y, (float)width, (float)height), warning, stroke);
+        }
     }
 
     // ---- 5 Independent Layer Render Callbacks ----
@@ -800,6 +840,11 @@ internal sealed class CodeEditorSurface : IDisposable
                     {
                         var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
                         var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
+                        if (opts.ClassName == UnicodeHighlighterController.SegmentedClass && border is { } warning)
+                        {
+                            DrawUnicodeWarnings(dc, vm, GetShapedLine(line, visibleRange), line, scrollLeft, y, h, st, warning);
+                            continue;
+                        }
                         Rect rect;
                         if (opts.IsWholeLine)
                         {
@@ -1216,6 +1261,66 @@ internal sealed class CodeEditorSurface : IDisposable
         }
     }
 
+    internal void ResetMinimap() => _minimapCacheVersion = -1;
+
+    internal bool MinimapUsesProjection => _minimapProjected || _editor.WordWrap || _editor.Model.HasInjectedText;
+
+    private static (int Indent, int End) MeasureMinimapBar(ReadOnlySpan<char> text, int maxCols)
+    {
+        int end = Math.Min(text.Length, maxCols);
+        int indent = 0;
+        while (indent < end && text[indent] is ' ' or '\t') indent++;
+        return indent == end ? default : (indent, end);
+    }
+
+    // Only advance the cache when the old and new line numbers correspond
+    // exactly. A missed version, folding or wrapping requires a fresh window.
+    internal bool UpdateMinimapForEdit(ModelContentChangedEvent change)
+    {
+        if (_minimapWidth <= 0 || change.IsFlush || MinimapUsesProjection ||
+            _minimapCacheVersion != change.VersionId - 1 || change.VersionId != _editor.Model.GetVersionId() ||
+            _editor.ViewModel is not { } vm || vm.GetLineCount() != _minimapCacheLineCount ||
+            _editor.Model.GetLineCount() != _minimapCacheLineCount)
+        {
+            ResetMinimap();
+            return true;
+        }
+
+        bool repaint = false;
+        foreach (var edit in change.Changes)
+        {
+            int line = edit.Range.StartLineNumber;
+            if (edit.Range.EndLineNumber != line || edit.Text.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            {
+                ResetMinimap();
+                return true;
+            }
+            if (!_minimapBarCache.TryGetValue(line, out var oldBar))
+            {
+                repaint = true;
+                continue;
+            }
+            var bar = MeasureModelBar(line, _minimapCacheMaxCols);
+            if (oldBar == bar) continue;
+            _minimapBarCache[line] = bar;
+            repaint = true;
+        }
+        _minimapCacheVersion = change.VersionId;
+        return repaint;
+    }
+
+    private (int Indent, int End) MeasureModelBar(int line, int maxCols)
+    {
+        var model = _editor.Model;
+        if (model.GetLineLength(line) < TextModel.SegmentedLineThreshold)
+            return MeasureMinimapBar(model.GetLineContentSpan(line), maxCols);
+        var source = model.GetLineSource(line);
+        int end = Math.Min(source.Length, maxCols);
+        int indent = 0;
+        while (indent < end && source[indent] is ' ' or '\t') indent++;
+        return indent == end ? default : (indent, end);
+    }
+
     public void RenderMinimap(DrawingSurfacePaintContext paint)
     {
         if (_minimapWidth <= 0 || _editor.ViewModel is not { } vm) return;
@@ -1250,9 +1355,11 @@ internal sealed class CodeEditorSurface : IDisposable
         // Sampled miniature code bars per visible line (sparse per-version cache — O(visible lines), never scans 20k lines on keystroke)
         var maxCols = Math.Max(10, (int)((_minimapWidth - 8) / 1.1));
         var ver = _editor.Model.GetVersionId();
-        if (_minimapCacheVersion != ver || _minimapCacheLineCount != lineCount || _minimapCacheMaxCols != maxCols)
+        bool projected = _editor.WordWrap || _editor.Model.HasInjectedText || lineCount != _editor.Model.GetLineCount();
+        if (_minimapCacheVersion != ver || _minimapCacheLineCount != lineCount || _minimapCacheMaxCols != maxCols || _minimapProjected != projected)
         {
             _minimapBarCache.Clear();
+            _minimapProjected = projected;
             _minimapCacheVersion = ver;
             _minimapCacheLineCount = lineCount;
             _minimapCacheMaxCols = maxCols;
@@ -1263,12 +1370,10 @@ internal sealed class CodeEditorSurface : IDisposable
         {
             if (!_minimapBarCache.TryGetValue(line, out var bar))
             {
-                var text = vm.GetLineContent(line);
-                var ind = 0;
-                while (ind < text.Length && (text[ind] == ' ' || text[ind] == '\t')) ind++;
-                var end = ind >= text.Length ? 0 : Math.Min(text.Length, maxCols);
-                bar = (ind, end);
-                if (_minimapBarCache.Count < 4096) _minimapBarCache[line] = bar;
+                bar = projected ? MeasureMinimapBar(vm.GetLineContent(line), maxCols) : MeasureModelBar(line, maxCols);
+                // Keep caching the current window after scrolling past the first 4096 lines.
+                if (_minimapBarCache.Count >= 4096) _minimapBarCache.Clear();
+                _minimapBarCache[line] = bar;
             }
             var (indent, endCol) = bar;
             if (endCol <= indent) continue;
@@ -1933,7 +2038,7 @@ internal sealed class CodeEditorSurface : IDisposable
         }
 
         // Unbound Enter inserts a newline (like upstream TextAreaInput)
-        if (!_editor.IsReadOnly && chord.KeyCode == AwA.Arc.Editor.KeyCode.Enter
+        if (!_editor.IsEffectiveReadOnly && chord.KeyCode == AwA.Arc.Editor.KeyCode.Enter
             && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0)
         {
             _editor.TypeText("keyboard", "\n");
@@ -1944,7 +2049,7 @@ internal sealed class CodeEditorSurface : IDisposable
         }
 
         // Direct typing fallback for printable keys when not dispatched via IME Commit
-        if (!_editor.IsReadOnly
+        if (!_editor.IsEffectiveReadOnly
             && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0
             && !string.IsNullOrEmpty(e.Text)
             && !char.IsControl(e.Text[0]))

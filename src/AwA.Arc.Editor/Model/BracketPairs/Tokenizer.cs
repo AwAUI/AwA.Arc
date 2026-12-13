@@ -120,10 +120,10 @@ internal sealed class TextBufferTokenizer : ITokenizer
     private bool _didPeek;
     private Token? _peeked;
 
-    public TextBufferTokenizer(ITokenizerSource textModel, LanguageAgnosticBracketTokens bracketTokens)
+    public TextBufferTokenizer(ITokenizerSource textModel, LanguageAgnosticBracketTokens bracketTokens, int resumeLine = int.MaxValue)
     {
         _textModel = textModel;
-        _reader = new NonPeekableTextBufferTokenizer(textModel, bracketTokens);
+        _reader = new NonPeekableTextBufferTokenizer(textModel, bracketTokens, resumeLine);
         Offset = Length.Zero;
         _textBufferLineCount = textModel.GetLineCount();
         _textBufferLastLineLength = textModel.GetLineLength(_textBufferLineCount);
@@ -177,13 +177,12 @@ internal sealed class TextBufferTokenizer : ITokenizer
 }
 
 /// <summary>Does not support peek.</summary>
-internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel, LanguageAgnosticBracketTokens bracketTokens)
+internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel, LanguageAgnosticBracketTokens bracketTokens, int resumeLine = int.MaxValue)
 {
     private readonly int _textBufferLineCount = textModel.GetLineCount();
     private readonly int _textBufferLastLineLength = textModel.GetLineLength(textModel.GetLineCount());
 
     private int _lineIdx;
-    private string? _line;
     private int _lineCharOffset;
     private LineTokens? _lineTokens;
     private int _lineTokenOffset;
@@ -199,7 +198,7 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
         if (lineIdx == _lineIdx)
         {
             _lineCharOffset = column;
-            if (_line is not null)
+            if (_lineTokens is not null)
             {
                 _lineTokenOffset = _lineCharOffset == 0 ? 0 : _lineTokens!.FindTokenIndexAtOffset(_lineCharOffset);
             }
@@ -208,7 +207,7 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
         {
             _lineIdx = lineIdx;
             _lineCharOffset = column;
-            _line = null;
+            _lineTokens = null;
         }
 
         _peekedToken = null;
@@ -230,10 +229,9 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
             return null;
         }
 
-        if (_line is null)
+        if (_lineTokens is null)
         {
             _lineTokens = textModel.GetLineTokens(_lineIdx + 1);
-            _line = _lineTokens.GetLineContent();
             _lineTokenOffset = _lineCharOffset == 0 ? 0 : _lineTokens.FindTokenIndexAtOffset(_lineCharOffset);
         }
 
@@ -277,7 +275,7 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
                         _cachedBracketTokens = brackets;
                     }
 
-                    if (brackets.TryFindNextBracket(_line!.AsSpan(_lineCharOffset, endOffset - _lineCharOffset), out var relativeIndex, out var foundToken))
+                    if (brackets.TryFindNextBracket(lineTokens.Source, _lineCharOffset, endOffset - _lineCharOffset, out var relativeIndex, out var foundToken))
                     {
                         peekedBracketToken = foundToken;
                         // Consume leading text of the token
@@ -315,9 +313,17 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
                 }
 
                 _lineIdx++;
+                // Give the parser a chance to resume at an old subtree before
+                // reading another line. Character-based chunks drift after edits.
+                if (_lineIdx >= resumeLine)
+                {
+                    _lineTokens = null;
+                    _lineTokenOffset = 0;
+                    _lineCharOffset = 0;
+                    break;
+                }
                 _lineTokens = textModel.GetLineTokens(_lineIdx + 1);
                 _lineTokenOffset = 0;
-                _line = _lineTokens.GetLineContent();
                 _lineCharOffset = 0;
 
                 lengthHeuristic += 33; // max 1000/33 = 30 lines
@@ -368,10 +374,23 @@ internal sealed class FastTokenizer : ITokenizer
         {
             for (var lineNumber = 1; lineNumber <= lineCount; lineNumber++)
             {
-                var lineSpan = textModel.GetLineContentSpan(lineNumber);
+                bool segmented = textModel.GetLineLength(lineNumber) >= TextModel.SegmentedLineThreshold;
+                var source = segmented ? textModel.GetLineSource(lineNumber) : default;
+                ReadOnlySpan<char> lineSpan = segmented ? default : textModel.GetLineContentSpan(lineNumber);
+                int lineLength = segmented ? source.Length : lineSpan.Length;
                 var curLine = lineNumber - 1;
+                // Bound the first incremental reparse even for very long gaps
+                // between brackets in an initially untokenized document.
+                if (curLine - lastTokenEndLine >= 16)
+                {
+                    tokens.Add(TextTokenCache.Get(curLine - lastTokenEndLine, 0));
+                    lastTokenEndLine = curLine;
+                    lastTokenEndOffset = 0;
+                }
                 var pos = 0;
-                while (pos < lineSpan.Length && brackets.TryFindNextBracket(lineSpan.Slice(pos), out var relativeIndex, out var foundToken))
+                while (pos < lineLength && (segmented
+                    ? brackets.TryFindNextBracket(source, pos, lineLength - pos, out var relativeIndex, out var foundToken)
+                    : brackets.TryFindNextBracket(lineSpan[pos..], out relativeIndex, out foundToken)))
                 {
                     var curOffset = pos + relativeIndex;
                     if (lastTokenEndLine != curLine || lastTokenEndOffset != curOffset)

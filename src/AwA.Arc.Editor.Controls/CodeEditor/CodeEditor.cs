@@ -33,26 +33,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         WrappingOptions.WordWrapBreakAfterCharacters);
     private static readonly IReadOnlyList<string> s_defaultMonoFonts =
         ["JetBrains Mono", "SF Mono", "Menlo", "Cascadia Code", "Consolas", "monospace"];
-    private static readonly Lazy<Dictionary<string, BuiltInLanguage>> s_builtInLangIndex = new(BuildBuiltInLanguageIndex);
-    private static readonly string[] s_markupEmbeddedLanguages = ["css", "javascript", "typescript", "json", "html"];
     private static int s_nextEditorId;
-
-    private static Dictionary<string, BuiltInLanguage> BuildBuiltInLanguageIndex()
-    {
-        var map = new Dictionary<string, BuiltInLanguage>(BuiltInLanguages.All.Count * 2, StringComparer.OrdinalIgnoreCase);
-        foreach (var lang in BuiltInLanguages.All)
-        {
-            map.TryAdd(lang.Id, lang);
-            if (lang.Registration.Aliases is { } aliases)
-            {
-                foreach (var alias in aliases)
-                {
-                    if (!string.IsNullOrEmpty(alias)) map.TryAdd(alias, lang);
-                }
-            }
-        }
-        return map;
-    }
 
     private readonly int _editorId = Interlocked.Increment(ref s_nextEditorId);
     private readonly State<int> _overlayVersion = new(0);
@@ -97,8 +78,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private readonly Emitter<KeyEvent> _onKeyDown = new();
     private readonly Emitter<object?> _onPointerDragEnded = new();
 
-    private readonly IDisposable _markerDecorationsRegistration;
-    private readonly CodeEditorModeContext _modeContext;
+    private readonly IDisposable? _markerDecorationsRegistration;
+    private CodeEditorModeContext? _modeContext;
     private readonly CodeEditorSurface _surface;
     private readonly IContextKey<bool> _editorTextFocusKey;
     private readonly IContextKey<bool> _textInputFocusKey;
@@ -109,6 +90,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private readonly HashSet<string> _registeredBuiltInLanguages = new(StringComparer.OrdinalIgnoreCase);
     private IAttachedView? _attachedView;
+    private ViewEventHandler? _revealHandler;
     private CommandService? _commandService;
     private bool _syncingText;
     private bool _textDirty;
@@ -131,9 +113,18 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private bool _lastPropSmoothScrolling;
     private ArcDesignTokens? _lastTokens;
 
-    public CodeEditor()
+    internal static UndoRedoService CreateDocumentHistory() => new(new NoDialogs(), new NoNotifications());
+
+    public EditorDocument? Document { get; }
+
+    public CodeEditor() : this(null) { }
+
+    /// <summary>Creates an independent view over a caller-owned document, or a standalone editor for null.</summary>
+    public CodeEditor(EditorDocument? document)
     {
-        LanguageServices = new LanguageServices();
+        document?.EnsureOpen();
+        Document = document;
+        LanguageServices = document?.Services ?? new LanguageServices();
 
         UpdateTokenTheme(ArcThemeManager.Peek().Appearance == ArcAppearance.Dark);
 
@@ -149,27 +140,30 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         _editorHasSelectionKey = EditorContextKeys.HasNonEmptySelection.BindTo(ContextKeyService);
         _editorHasMultipleSelectionsKey = EditorContextKeys.HasMultipleSelections.BindTo(ContextKeyService);
 
-        var undoRedo = new UndoRedoService(new NoDialogs(), new NoNotifications());
-        var resource = new Uri($"inmemory://model/{_editorId}");
-        var idleScheduler = new IdleScheduler(
-            runWhenIdle: callback => ScheduleIdleCallback(TimeSpan.FromMilliseconds(1), callback),
-            runAfter: ScheduleIdleCallback);
-        Model = new TextModel(
-            string.Empty,
-            LanguageIds.PlaintextLanguageId,
-            TextModelCreationOptions.Default,
-            undoRedo,
-            associatedResource: resource,
-            languageIdCodec: LanguageServices.LanguageService.Codec,
-            tokenizationRegistry: LanguageServices.TokenizationRegistry,
-            scheduler: idleScheduler);
-
-        Model.DidChangeContent += OnModelContentChanged;
-        Model.DidChangeLanguage += OnModelLanguageChanged;
-        MarkerService = new MarkerService();
-        MarkerDecorationsService = new MarkerDecorationsService(MarkerService, LanguageConfigurationService);
-        _markerDecorationsRegistration = MarkerDecorationsService.AddModel(Model);
-        _modeContext = new CodeEditorModeContext(Model, ContextKeyService, LanguageFeatures);
+        if (document is null)
+        {
+            var idleScheduler = new IdleScheduler(
+                runWhenIdle: callback => ScheduleIdleCallback(TimeSpan.FromMilliseconds(1), callback),
+                runAfter: ScheduleIdleCallback);
+            Model = new TextModel(string.Empty, LanguageIds.PlaintextLanguageId,
+                TextModelCreationOptions.Default, CreateDocumentHistory(),
+                associatedResource: new Uri($"inmemory://model/{_editorId}"),
+                languageIdCodec: LanguageServices.LanguageService.Codec,
+                tokenizationRegistry: LanguageServices.TokenizationRegistry, scheduler: idleScheduler);
+            MarkerService = new MarkerService();
+            MarkerDecorationsService = new MarkerDecorationsService(MarkerService, LanguageConfigurationService);
+            _markerDecorationsRegistration = MarkerDecorationsService.AddModel(Model);
+            SubscribeToModel();
+        }
+        else
+        {
+            Model = document.Model;
+            MarkerService = document.Markers;
+            MarkerDecorationsService = document.Decorations;
+            _registeredBuiltInLanguages = document.RegisteredLanguages;
+            LanguageId = document.LanguageId;
+            _textDirty = true;
+        }
         _onDidChangeCursorSelection.Add(RaiseCursorEvents);
 
         DecorationStyles.Changed += () => _surface?.InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Text | CodeEditorLayers.Decorations | CodeEditorLayers.Gutter);
@@ -177,8 +171,15 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         Gutter.Invalidated += () => _surface?.InvalidateLayers(CodeEditorLayers.Gutter);
 
         _surface = new CodeEditorSurface(this);
-        _surface.UpdateConfiguration();
+        if (document is null) _surface.UpdateConfiguration();
         RegisterEditorCommands(CodeEditorContributions.EditorCommands);
+    }
+
+    private void SubscribeToModel()
+    {
+        Model.DidChangeContent += OnModelContentChanged;
+        Model.DidChangeLanguage += OnModelLanguageChanged;
+        _modeContext = new CodeEditorModeContext(Model, ContextKeyService, LanguageFeatures);
     }
 
     // ---- Public Props (100% parity with TKCode.Arc.CodeEditor) ----
@@ -196,6 +197,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         }
         set
         {
+            if (Document is not null) throw new InvalidOperationException("A document-bound view cannot bind Text.");
             _text = value ?? string.Empty;
             _textDirty = false;
         }
@@ -254,6 +256,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     internal CodeEditorGutter Gutter { get; } = new();
     internal CommandService CommandService => _commandService ??= new CommandService(CommandsRegistry, this);
     internal bool IsTextFocused => _textFocused;
+    internal bool IsEffectiveReadOnly => IsReadOnly || Document?.IsReadOnly == true;
     internal bool IsPointerDragging => _surface.IsPointerDragging;
 
     // ---- Internal Events for Contributions ----
@@ -377,7 +380,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     public bool Undo()
     {
-        if (IsReadOnly || !Model.CanUndo()) return false;
+        if (IsEffectiveReadOnly || !Model.CanUndo()) return false;
         Model.Undo();
         UpdateUndoRedoState();
         return true;
@@ -385,7 +388,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     public bool Redo()
     {
-        if (IsReadOnly || !Model.CanRedo()) return false;
+        if (IsEffectiveReadOnly || !Model.CanRedo()) return false;
         Model.Redo();
         UpdateUndoRedoState();
         return true;
@@ -393,7 +396,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     public bool PushUndoStop()
     {
-        if (IsReadOnly) return false;
+        if (IsEffectiveReadOnly) return false;
         Model.PushStackElement();
         return true;
     }
@@ -403,7 +406,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     internal bool ExecuteEdits(string? source, IReadOnlyList<SingleEditOperation> edits, CursorStateComputer cursorStateComputer)
     {
-        if (ViewModel is not { } vm || IsReadOnly) return false;
+        if (ViewModel is not { } vm || IsEffectiveReadOnly) return false;
         vm.ExecuteEdits(source, edits, cursorStateComputer, EditSources.Unknown(source));
         return true;
     }
@@ -418,12 +421,12 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     }
 
     public bool ShowFind() => GetContribution<FindController>(FindController.Id)?.Open(replace: false) ?? false;
-    public bool ShowFindReplace() => !IsReadOnly && (GetContribution<FindController>(FindController.Id)?.Open(replace: true) ?? false);
+    public bool ShowFindReplace() => !IsEffectiveReadOnly && (GetContribution<FindController>(FindController.Id)?.Open(replace: true) ?? false);
     public void CloseFind() => GetContribution<FindController>(FindController.Id)?.Close();
 
     public void InsertSnippet(string template)
     {
-        if (IsReadOnly || string.IsNullOrEmpty(template)) return;
+        if (IsEffectiveReadOnly || string.IsNullOrEmpty(template)) return;
         GetContribution<CodeEditorSnippetController>(CodeEditorSnippetController.Id)?.Insert(template);
     }
 
@@ -474,7 +477,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     internal void TypeText(string? source, string text)
     {
-        if (ViewModel is not { } vm || text.Length == 0 || IsReadOnly) return;
+        if (ViewModel is not { } vm || text.Length == 0 || IsEffectiveReadOnly) return;
         var kb = source == "keyboard";
         if (kb) _onWillType.Fire(text);
         vm.Type(text, source);
@@ -483,7 +486,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     internal void PasteText(string? source, string text, bool pasteOnNewLine, IReadOnlyList<string>? multicursorText, bool isBlock = false)
     {
-        if (ViewModel is not { } vm || IsReadOnly) return;
+        if (ViewModel is not { } vm || IsEffectiveReadOnly) return;
         var start = vm.GetSelection().Range.Start;
         vm.Paste(text, pasteOnNewLine, multicursorText, source, isBlock);
         var end = vm.GetSelection().Range.Start;
@@ -508,6 +511,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 LanguageConfigurationService,
                 attachedView: _attachedView);
             ViewModel.OutgoingEvent += OnOutgoingViewModelEvent;
+            _revealHandler = new RevealHandler(this);
+            ViewModel.AddViewEventHandler(_revealHandler);
             ViewModel.SetHasFocus(_textFocused);
             _onDidChangeViewModel.Fire(ViewModel);
         }
@@ -597,7 +602,9 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 break;
             case ContentSizeChangedEvent size:
                 _onDidContentSizeChange.Fire(size);
-                _surface.InvalidateLayers(CodeEditorLayers.Minimap | CodeEditorLayers.ScrollBars);
+                _surface.InvalidateLayers(size.ContentHeightChanged
+                    ? CodeEditorLayers.Minimap | CodeEditorLayers.ScrollBars
+                    : CodeEditorLayers.ScrollBars);
                 break;
             case OutgoingModelContentChangedEvent content:
                 _onDidChangeModelContent.Fire(content.Event);
@@ -618,7 +625,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                         _surface.UpdateMaxLineWidth(reset: false);
                     }
                 }
-                _surface.InvalidateLayers(CodeEditorLayers.All);
+                var repaintMinimap = _surface.UpdateMinimapForEdit(content.Event);
+                _surface.InvalidateLayers(repaintMinimap ? CodeEditorLayers.All : CodeEditorLayers.All & ~CodeEditorLayers.Minimap);
                 break;
             case OutgoingModelDecorationsChangedEvent dec:
                 _onDidChangeModelDecorations.Fire(dec.Event);
@@ -630,18 +638,24 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 }
                 if (dec.Event.AffectsGlyphMargin || dec.Event.AffectsLineNumber) decoLayers |= CodeEditorLayers.Gutter;
                 if (dec.Event.AffectsOverviewRuler) decoLayers |= CodeEditorLayers.OverviewRuler;
-                if (dec.Event.AffectsMinimap) decoLayers |= CodeEditorLayers.Minimap;
+                if (dec.Event.AffectsInlineText && _surface.MinimapUsesProjection)
+                {
+                    _surface.ResetMinimap();
+                    decoLayers |= CodeEditorLayers.Minimap;
+                }
                 _surface.InvalidateLayers(decoLayers);
                 break;
             case OutgoingModelOptionsChangedEvent opts:
                 _onDidChangeModelOptions.Fire(opts.Event);
                 _surface.InvalidateLineCache();
-                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Background | CodeEditorLayers.Selection | CodeEditorLayers.Cursors);
+                _surface.ResetMinimap();
+                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Background | CodeEditorLayers.Selection | CodeEditorLayers.Cursors | CodeEditorLayers.Minimap);
                 break;
             case OutgoingModelTokensChangedEvent tokens:
                 _onDidChangeModelTokens.Fire(tokens.Event);
                 _surface.InvalidateLineCacheForTokenRanges(tokens.Event.Ranges);
-                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
+                // The minimap uses indentation and line length, not token colors.
+                _surface.InvalidateLayers(CodeEditorLayers.Text);
                 break;
             case OutgoingViewZonesChangedEvent:
                 _onDidChangeViewZones.Fire(null);
@@ -649,6 +663,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 break;
             case HiddenAreasChangedEvent:
                 _onDidChangeHiddenAreas.Fire(null);
+                _surface.ResetMinimap();
                 _surface.InvalidateLayers(CodeEditorLayers.All);
                 break;
         }
@@ -692,6 +707,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private void OnModelLanguageChanged(ModelLanguageChangedEvent e)
     {
+        _lastPropLang = e.NewLanguage;
         _onDidChangeModelLanguage.Fire(e);
         _surface.InvalidateLineCache();
         ViewModel?.VisibleLinesStabilized();
@@ -742,41 +758,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         LanguageServices.ThemeService.SetTheme(isDark ? "vs-dark" : "vs");
     }
 
-    private void EnsureBuiltInLanguageRegistered(string idOrAlias)
-    {
-        if (string.IsNullOrEmpty(idOrAlias) || idOrAlias.Equals(LanguageIds.PlaintextLanguageId, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-        if (s_builtInLangIndex.Value.TryGetValue(idOrAlias, out var lang))
-        {
-            if (_registeredBuiltInLanguages.Add(lang.Id))
-            {
-                lang.RegisterPermanent(LanguageServices);
-                // Markup languages can embed CSS/JS/TS/JSON/HTML sub-tokenizers
-                if (lang.Id is "html" or "markdown" or "php" or "handlebars" or "razor" or "pug" or "twig" or "liquid" or "xml" or "mdx")
-                {
-                    foreach (var embedded in s_markupEmbeddedLanguages)
-                    {
-                        if (_registeredBuiltInLanguages.Add(embedded) && s_builtInLangIndex.Value.TryGetValue(embedded, out var embLang))
-                        {
-                            embLang.RegisterPermanent(LanguageServices);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private string ResolveLanguageId(string? idOrName)
-    {
-        if (string.IsNullOrEmpty(idOrName)) return LanguageIds.PlaintextLanguageId;
-        EnsureBuiltInLanguageRegistered(idOrName);
-        var langs = LanguageServices.LanguageService;
-        return langs.IsRegisteredLanguageId(idOrName)
-            ? idOrName
-            : langs.GetLanguageIdByLanguageName(idOrName) ?? idOrName;
-    }
+    private string ResolveLanguageId(string? idOrName) =>
+        BuiltInLanguageSupport.EnsureRegistered(LanguageServices, _registeredBuiltInLanguages, idOrName);
 
     // ---- Contributions & Commands ----
 
@@ -875,9 +858,12 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     // ---- Component Lifecycle & Rendering ----
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is CodeEditor editor && ReferenceEquals(Document, editor.Document);
+
     protected override bool PropsEqual(Component other) =>
         other is CodeEditor o
-        && string.Equals(_lastPropText, o._text, StringComparison.Ordinal)
+        && (Document is not null || string.Equals(_lastPropText, o._text, StringComparison.Ordinal))
         && string.Equals(LanguageId, o.LanguageId, StringComparison.Ordinal)
         && IsReadOnly == o.IsReadOnly
         && TabSize == o.TabSize
@@ -902,7 +888,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     protected override void AdoptProps(Component other)
     {
         var o = (CodeEditor)other;
-        if (!string.Equals(_lastPropText, o._text, StringComparison.Ordinal))
+        if (Document is null && !string.Equals(_lastPropText, o._text, StringComparison.Ordinal))
         {
             _text = o._text;
             _textDirty = false;
@@ -937,15 +923,23 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private void SyncProps(bool initial)
     {
-        var lang = ResolveLanguageId(LanguageId);
+        var lang = ResolveLanguageId(Document?.LanguageId ?? LanguageId);
         if (initial || lang != _lastPropLang)
         {
             _lastPropLang = lang;
             LanguageIdCodec.Register(lang);
-            Model.SetLanguage(lang);
+            BuiltInLanguageSupport.EnsureTokenizerReady(LanguageServices, lang);
+            if (!string.Equals(Model.GetLanguageId(), lang, StringComparison.Ordinal))
+            {
+                Model.SetLanguage(lang);
+            }
+            else if (initial)
+            {
+                Model.Tokenization.ResetTokenization();
+            }
         }
 
-        if (initial || (!_textDirty && _text != _lastPropText && !_syncingText))
+        if (Document is null && (initial || (!_textDirty && _text != _lastPropText && !_syncingText)))
         {
             _syncingText = true;
             try
@@ -967,21 +961,22 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             Model.UpdateOptions(new TextModelUpdateOptions { TabSize = _lastPropTabSize, IndentSizeIsTabSize = true, InsertSpaces = _lastPropInsertSpaces });
         }
 
+        var effectiveReadOnly = IsEffectiveReadOnly;
         var configDirty = initial
-            || IsReadOnly != _lastPropReadOnly
+            || effectiveReadOnly != _lastPropReadOnly
             || WordWrap != _lastPropWordWrap
             || ShowLineNumbers != _lastPropShowLineNumbers
             || ShowMinimap != _lastPropShowMinimap
             || ShowIndentGuides != _lastPropShowIndentGuides
             || SmoothScrolling != _lastPropSmoothScrolling;
 
-        _lastPropReadOnly = IsReadOnly;
+        _lastPropReadOnly = effectiveReadOnly;
         _lastPropWordWrap = WordWrap;
         _lastPropShowLineNumbers = ShowLineNumbers;
         _lastPropShowMinimap = ShowMinimap;
         _lastPropShowIndentGuides = ShowIndentGuides;
         _lastPropSmoothScrolling = SmoothScrolling;
-        _editorReadOnlyKey.Set(IsReadOnly);
+        _editorReadOnlyKey.Set(effectiveReadOnly);
 
         _surface.UpdateFont();
         if (configDirty) _surface.UpdateConfiguration();
@@ -990,6 +985,14 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     protected override void OnMount()
     {
         _attached = true;
+        // Fresh component descriptions that are only used for reconciliation never subscribe.
+        if (Document is not null)
+        {
+            Document.EnsureOpen();
+            SubscribeToModel();
+            _surface.UpdateConfiguration();
+            UpdateUndoRedoState();
+        }
         _surface.BindLayerRefs(
             _bgRef.Current as DrawingSurfaceElement,
             _selRef.Current as DrawingSurfaceElement,
@@ -1012,11 +1015,17 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         _attached = false;
         DisposeContributions();
         _surface.Detach();
-        _modeContext.Dispose();
-        _markerDecorationsRegistration.Dispose();
+        _modeContext?.Dispose();
+        _markerDecorationsRegistration?.Dispose();
         if (ViewModel is not null)
         {
             ViewModel.OutgoingEvent -= OnOutgoingViewModelEvent;
+            if (_revealHandler is not null)
+            {
+                ViewModel.RemoveViewEventHandler(_revealHandler);
+                _revealHandler.Dispose();
+                _revealHandler = null;
+            }
             ViewModel.Dispose();
             ViewModel = null;
         }
@@ -1027,7 +1036,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         }
         Model.DidChangeContent -= OnModelContentChanged;
         Model.DidChangeLanguage -= OnModelLanguageChanged;
-        Model.Dispose();
+        if (Document is null) Model.Dispose();
+        else Document.ReleaseIfClosed();
         _surface.Dispose();
     }
 
@@ -1092,7 +1102,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     // ---- IEditorActionHost / ICoreCommandsCodeEditor / IContextKeyServiceProvider / ICodeEditorService / IServicesAccessor ----
 
     IContextKeyService IContextKeyServiceProvider.ContextKeyService => ContextKeyService;
-    bool ICoreCommandsCodeEditor.IsReadOnly => IsReadOnly;
+    bool ICoreCommandsCodeEditor.IsReadOnly => IsEffectiveReadOnly;
     IViewModel? ICoreCommandsCodeEditor.GetViewModel() => ViewModel;
     TextModel? ICoreCommandsCodeEditor.GetModel() => Model;
     bool ICoreCommandsCodeEditor.PushUndoStop() => PushUndoStop();

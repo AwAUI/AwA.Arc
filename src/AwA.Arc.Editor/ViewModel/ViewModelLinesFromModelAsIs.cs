@@ -80,7 +80,7 @@ internal sealed class ViewModelLinesFromModelAsIs : IViewModelLines
     public ViewLineData GetViewLineData(int viewLineNumber)
     {
         var lineTokens = Model.Tokenization.GetLineTokens(viewLineNumber);
-        var lineContent = lineTokens.GetLineContent();
+        var lineContent = lineTokens.Source;
         return new ViewLineData(
             lineContent,
             false,

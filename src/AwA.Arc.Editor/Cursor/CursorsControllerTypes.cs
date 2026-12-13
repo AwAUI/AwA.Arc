@@ -154,7 +154,7 @@ internal sealed class AutoClosedAction : IDisposable
 }
 
 /// <summary>The text of a cursor's line and the cursor's offsets in it.</summary>
-internal sealed record CompositionLineState(string Text, int LineNumber, int StartSelectionOffset, int EndSelectionOffset);
+internal sealed record CompositionLineState(LineTextSource Text, int LineNumber, int StartSelectionOffset, int EndSelectionOffset);
 
 /// <summary>The lines of the cursors when a composition started, to deduce what it did when it ends.</summary>
 internal sealed class CompositionState
@@ -177,7 +177,7 @@ internal sealed class CompositionState
             }
             var lineNumber = selection.StartLineNumber;
             result.Add(new CompositionLineState(
-                textModel.GetLineContent(lineNumber),
+                textModel.GetLineSource(lineNumber),
                 lineNumber,
                 selection.StartColumn - 1,
                 selection.EndColumn - 1));
@@ -214,12 +214,10 @@ internal sealed class CompositionState
 
     private static CompositionOutcome DeduceOutcome(CompositionLineState original, CompositionLineState current)
     {
-        var commonPrefix = Math.Min(
-            original.StartSelectionOffset,
-            Math.Min(current.StartSelectionOffset, CommonPrefixLength(original.Text, current.Text)));
-        var commonSuffix = Math.Min(
-            original.Text.Length - original.EndSelectionOffset,
-            Math.Min(current.Text.Length - current.EndSelectionOffset, CommonSuffixLength(original.Text, current.Text)));
+        var commonPrefix = CommonPrefixLength(original.Text, current.Text,
+            Math.Min(original.StartSelectionOffset, current.StartSelectionOffset));
+        var commonSuffix = CommonSuffixLength(original.Text, current.Text,
+            Math.Min(original.Text.Length - original.EndSelectionOffset, current.Text.Length - current.EndSelectionOffset));
         var deletedText = Substring(original.Text, commonPrefix, original.Text.Length - commonSuffix);
         var insertedTextStartOffset = commonPrefix;
         var insertedTextEndOffset = current.Text.Length - commonSuffix;
@@ -236,7 +234,7 @@ internal sealed class CompositionState
     }
 
     // String.prototype.substring(start, end): the two ends are swapped when start > end.
-    private static string Substring(string str, int start, int end)
+    private static string Substring(LineTextSource str, int start, int end)
     {
         start = Math.Clamp(start, 0, str.Length);
         end = Math.Clamp(end, 0, str.Length);
@@ -247,31 +245,39 @@ internal sealed class CompositionState
         return str.Substring(start, end - start);
     }
 
-    private static int CommonPrefixLength(string a, string b)
+    private static int CommonPrefixLength(LineTextSource a, LineTextSource b, int limit)
     {
-        var len = Math.Min(a.Length, b.Length);
-        for (var i = 0; i < len; i++)
+        int matched = 0;
+        while (matched < limit)
         {
-            if (a[i] != b[i])
-            {
-                return i;
-            }
+            var left = a.Read(matched);
+            var right = b.Read(matched);
+            int count = Math.Min(limit - matched, Math.Min(left.Length, right.Length));
+            int common = left[..count].CommonPrefixLength(right[..count]);
+            matched += common;
+            if (common < count) break;
         }
-        return len;
+        return matched;
     }
 
-    private static int CommonSuffixLength(string a, string b)
+    private static int CommonSuffixLength(LineTextSource a, LineTextSource b, int limit)
     {
-        var len = Math.Min(a.Length, b.Length);
-        var aLastIndex = a.Length - 1;
-        var bLastIndex = b.Length - 1;
-        for (var i = 0; i < len; i++)
+        // Align the tails at the ends of both selections. The snapshots can
+        // have different piece boundaries, even when their text is identical.
+        int matched = 0;
+        for (int remaining = limit; remaining > 0;)
         {
-            if (a[aLastIndex - i] != b[bLastIndex - i])
+            var left = a.Read(a.Length - remaining);
+            var right = b.Read(b.Length - remaining);
+            int count = Math.Min(left.Length, right.Length);
+            if (left[..count].SequenceEqual(right[..count])) matched += count;
+            else
             {
-                return i;
+                matched = 0;
+                while (left[count - 1 - matched] == right[count - 1 - matched]) matched++;
             }
+            remaining -= count;
         }
-        return len;
+        return matched;
     }
 }

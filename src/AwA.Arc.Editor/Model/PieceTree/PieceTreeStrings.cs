@@ -28,6 +28,25 @@ internal static class PieceTreeStrings
 
     internal static bool ContainsRtl(string value) => s_containsRtl.IsMatch(value);
 
+    internal static bool ContainsRtl(LineTextSource source)
+    {
+        // The RTL pattern matches either one UTF-16 unit or a surrogate pair.
+        Span<char> boundary = stackalloc char[2];
+        for (int pos = 0; pos < source.Length;)
+        {
+            var part = source.Read(pos);
+            if (pos > 0 && char.IsHighSurrogate(boundary[0]) && char.IsLowSurrogate(part[0]))
+            {
+                boundary[1] = part[0];
+                if (s_containsRtl.IsMatch(boundary)) return true;
+            }
+            if (s_containsRtl.IsMatch(part)) return true;
+            boundary[0] = part[^1];
+            pos += part.Length;
+        }
+        return false;
+    }
+
     internal static bool ContainsUnusualLineTerminators(string value) => s_unusualLineTerminators.IsMatch(value);
 
     internal static string[] SplitLines(string value) => s_splitLines.Split(value);

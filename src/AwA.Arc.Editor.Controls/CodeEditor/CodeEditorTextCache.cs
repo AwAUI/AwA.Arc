@@ -124,6 +124,9 @@ internal sealed class CodeEditorTextCache : IDisposable
     public const int LongLineLength = 2000;
     public const int ChunkLength = 512;
     private const int Capacity = 512;
+    internal const long ByteBudget = 4L * 1024 * 1024;
+    internal long EstimatedBytes { get; private set; }
+    internal int Count => _map.Count;
 
     private readonly Dictionary<CacheKey, LinkedListNode<CacheEntry>> _map = new();
     private readonly LinkedList<CacheEntry> _lru = new();
@@ -156,6 +159,11 @@ internal sealed class CodeEditorTextCache : IDisposable
 
     public CodeEditorShapedLine GetLine(string content, int tabSize, CodeEditorLineColors? colors)
     {
+        // The view already holds the current shaped line. Do not retain older
+        // versions of a chunked line in the content-keyed history as well.
+        if (content.Length > LongLineLength)
+            return new CodeEditorShapedLine(this, content, tabSize, colors);
+
         var key = new CacheKey(content, tabSize, colors);
         if (_map.TryGetValue(key, out var node))
         {
@@ -165,13 +173,19 @@ internal sealed class CodeEditorTextCache : IDisposable
         }
 
         var line = new CodeEditorShapedLine(this, content, tabSize, colors);
-        var entry = new CacheEntry(key, line);
+        // Include a reserve for lazily constructed glyph runs or fallback layouts.
+        long bytes = 512L + 6L * content.Length + (line.IsFastPath ? 16L : 64L) * line.Text.Length
+            + 96L * line.PieceCount + 160L * (colors?.Count ?? 0);
+        if (bytes > ByteBudget) return line;
+        var entry = new CacheEntry(key, line, bytes);
         var added = _lru.AddFirst(entry);
         _map[key] = added;
-        while (_map.Count > Capacity && _lru.Last is { } last)
+        EstimatedBytes += bytes;
+        while ((_map.Count > Capacity || EstimatedBytes > ByteBudget) && _lru.Last is { } last)
         {
             _lru.RemoveLast();
             _map.Remove(last.Value.Key);
+            EstimatedBytes -= last.Value.Bytes;
             last.Value.Line.Dispose();
         }
         return line;
@@ -182,10 +196,11 @@ internal sealed class CodeEditorTextCache : IDisposable
         foreach (var entry in _lru) entry.Line.Dispose();
         _lru.Clear();
         _map.Clear();
+        EstimatedBytes = 0;
     }
 
     public void Dispose() => Clear();
 
     private readonly record struct CacheKey(string Content, int TabSize, CodeEditorLineColors? Colors);
-    private sealed record CacheEntry(CacheKey Key, CodeEditorShapedLine Line);
+    private sealed record CacheEntry(CacheKey Key, CodeEditorShapedLine Line, long Bytes);
 }

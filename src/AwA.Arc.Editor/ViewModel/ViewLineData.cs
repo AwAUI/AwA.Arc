@@ -7,6 +7,7 @@
 //  - StartVisibleColumn is a double: with a font whose full-width characters are not two columns wide the visible
 //    column where a wrapped line starts is fractional (upstream's number).
 
+using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Tokens;
 
 namespace AwA.Arc.Editor.ViewModel;
@@ -15,7 +16,7 @@ namespace AwA.Arc.Editor.ViewModel;
 internal sealed class ViewLineData
 {
     public ViewLineData(
-        string content,
+        LineTextSource content,
         bool continuesWithWrappedLine,
         int minColumn,
         int maxColumn,
@@ -23,7 +24,7 @@ internal sealed class ViewLineData
         IViewLineTokens tokens,
         IReadOnlyList<InlineDecoration>? inlineDecorations)
     {
-        Content = content;
+        Source = content;
         ContinuesWithWrappedLine = continuesWithWrappedLine;
         MinColumn = minColumn;
         MaxColumn = maxColumn;
@@ -33,7 +34,8 @@ internal sealed class ViewLineData
     }
 
     /// <summary>The content at this view line.</summary>
-    public string Content { get; }
+    public string Content => Source.ToString();
+    internal LineTextSource Source { get; }
 
     /// <summary>Does this line continue with a wrapped line?</summary>
     public bool ContinuesWithWrappedLine { get; }

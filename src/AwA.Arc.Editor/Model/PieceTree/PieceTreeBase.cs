@@ -483,6 +483,7 @@ internal sealed partial class PieceTreeBase
     private BufferCursor _lastChangeBufferPos;
     private PieceTreeSearchCache _searchCache = null!;
     private LastVisitedLine _lastVisitedLine;
+    private (int Line, int EndOffset, string? Text) _joinedLine;
 
     internal PieceTreeBase(List<StringBuffer> chunks, string eol, bool eolNormalized)
     {
@@ -619,6 +620,8 @@ internal sealed partial class PieceTreeBase
 
         _searchCache = new PieceTreeSearchCache(1);
         _lastVisitedLine = new LastVisitedLine { LineNumber = 0, Value = string.Empty };
+        _readSnapshot = null;
+        _joinedLine = default;
         ComputeBufferMetadata();
     }
 

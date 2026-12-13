@@ -36,7 +36,7 @@ internal sealed class IndentRulesSupport
         return false;
     }
 
-    public bool ShouldDecrease(string text)
+    public bool ShouldDecrease(ReadOnlySpan<char> text)
     {
         if (_indentationRules.DecreaseIndentPattern is { } decreaseIndentPattern && decreaseIndentPattern.IsMatch(text))
         {

@@ -92,7 +92,7 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
     {
         // Only needed when the model language has no configured bracket pairs (e.g. plaintext)
         if (model.GetLanguageId() != AwA.Arc.Editor.Languages.LanguageIds.PlaintextLanguageId) return null;
-        var line = model.GetLineContent(pos.LineNumber);
+        var line = model.GetLineSource(pos.LineNumber);
         int col = pos.Column - 1;
         int checkCol = -1;
         if (col < line.Length && IsBracket(line[col])) checkCol = col;
@@ -120,7 +120,7 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
         {
             for (var ln = pos.LineNumber; ln <= Math.Min(lineCount, pos.LineNumber + 500); ln++)
             {
-                var text = model.GetLineContent(ln);
+                var text = model.GetLineSource(ln);
                 var startIdx = ln == pos.LineNumber ? checkCol : 0;
                 for (var i = startIdx; i < text.Length; i++)
                 {
@@ -134,7 +134,7 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
         {
             for (var ln = pos.LineNumber; ln >= Math.Max(1, pos.LineNumber - 500); ln--)
             {
-                var text = model.GetLineContent(ln);
+                var text = model.GetLineSource(ln);
                 var startIdx = ln == pos.LineNumber ? checkCol : text.Length - 1;
                 for (var i = startIdx; i >= 0; i--)
                 {
@@ -269,7 +269,7 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
 
     internal static string? WordAt(TextModel model, TextPosition pos)
     {
-        var line = model.GetLineContent(pos.LineNumber);
+        var line = model.GetLineSource(pos.LineNumber);
         if (line.Length == 0) return null;
         var idx = Math.Clamp(pos.Column - 1, 0, line.Length - 1);
         static bool IsId(char c) => char.IsLetterOrDigit(c) || c == '_';
@@ -282,7 +282,7 @@ internal sealed class WordHighlighterController : ICodeEditorContribution
         var e = idx + 1;
         while (s > 0 && IsId(line[s - 1])) s--;
         while (e < line.Length && IsId(line[e])) e++;
-        return e - s >= 2 ? line[s..e] : null;
+        return e - s >= 2 ? line.Substring(s, e - s) : null;
     }
 
     public void Dispose()

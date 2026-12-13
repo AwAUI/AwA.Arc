@@ -95,6 +95,7 @@ internal sealed class MonospaceLineBreaksComputerFactory : ILineBreaksComputerFa
                 var injectedText = _context.GetLineInjectedText(lineNumber);
                 var previousLineBreakData = _previousBreakingData[i];
                 var hasInjectedText = injectedText is { Count: > 0 };
+                if (_wrappingColumn < 0 && !_wrapOnEscapedLineFeeds && !hasInjectedText) continue;
                 ReadOnlySpan<char> lineText = hasInjectedText
                     ? LineInjectedText.ApplyInjectedText(_context.GetLineContent(lineNumber), injectedText).AsSpan()
                     : _context.GetLineContentSpan(lineNumber);

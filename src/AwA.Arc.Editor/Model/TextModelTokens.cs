@@ -15,6 +15,15 @@ using AwA.Arc.Editor.Tokens;
 
 namespace AwA.Arc.Editor.Model;
 
+/// <summary>
+/// Optional whole-line entry point. Read successive spans from the same version;
+/// offsets remain UTF-16 offsets from the line start, not from the span start.
+/// </summary>
+internal interface ISegmentedTokenizationSupport : ITokenizationSupport
+{
+    EncodedTokenizationResult TokenizeEncoded(LineTextSource line, bool hasEOL, IState state);
+}
+
 /// <summary>A tokenizer with the end state of each line.</summary>
 internal class TokenizerWithStateStore
 {
@@ -69,9 +78,7 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
                 break;
             }
 
-            var text = TextModel.GetLineContent(line.LineNumber);
-
-            var r = SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, text, true, line.StartState);
+            var r = TokenizeModelLine(line.LineNumber, languageId, line.StartState);
             builder.Add(line.LineNumber, r.Tokens);
             Store.SetEndState(line.LineNumber, r.EndState);
         }
@@ -99,8 +106,7 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
             var startState = line.StartState;
             while (curLine <= lineCount)
             {
-                var text = TextModel.GetLineContent(curLine);
-                var r = SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, text, true, startState);
+            var r = TokenizeModelLine(curLine, languageId, startState);
                 builder.Add(curLine, r.Tokens);
                 Store.SetEndState(curLine, r.EndState);
                 lastTokenizedLine = curLine;
@@ -135,12 +141,12 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
         }
 
         var languageId = TextModel.GetLanguageId();
-        var lineContent = TextModel.GetLineContent(position.LineNumber);
+        var lineContent = TextModel.GetLineSource(position.LineNumber);
 
         // Create the text as if `character` was inserted
-        var text = lineContent.Substring(0, position.Column - 1) + character + lineContent.Substring(position.Column - 1);
+        var text = lineContent.Insert(position.Column - 1, character);
 
-        var r = SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, text, true, lineStartState);
+        var r = TokenizeSource(languageId, text, true, lineStartState);
         var lineTokens = new LineTokens(r.Tokens, text, LanguageIdCodec);
         if (lineTokens.GetCount() == 0)
         {
@@ -217,8 +223,7 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
 
         for (var lineNumber = startLineNumber; lineNumber <= endLineNumber; lineNumber++)
         {
-            var text = TextModel.GetLineContent(lineNumber);
-            var r = SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, text, true, state);
+            var r = TokenizeModelLine(lineNumber, languageId, state);
             builder.Add(lineNumber, r.Tokens);
             state = r.EndState;
         }
@@ -236,7 +241,7 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
         var state = initialState;
         foreach (var line in likelyRelevantLines)
         {
-            var r = SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, line, false, state);
+            var r = TokenizeSource(languageId, line, false, state);
             state = r.EndState;
         }
 
@@ -244,13 +249,13 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
     }
 
     /// <summary>The lines above whose indentation is smaller (the likely enclosing blocks), and a state to start them in.</summary>
-    public static (List<string> LikelyRelevantLines, IState? InitialState) FindLikelyRelevantLines(
+    public static (List<LineTextSource> LikelyRelevantLines, IState? InitialState) FindLikelyRelevantLines(
         TextModel model,
         int lineNumber,
         TokenizerWithStateStore? store = null)
     {
         var nonWhitespaceColumn = model.GetLineFirstNonWhitespaceColumn(lineNumber);
-        var likelyRelevantLines = new List<string>();
+        var likelyRelevantLines = new List<LineTextSource>();
         IState? initialState = null;
         for (var i = lineNumber - 1; nonWhitespaceColumn > 1 && i >= 1; i--)
         {
@@ -263,7 +268,7 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
 
             if (newNonWhitespaceIndex < nonWhitespaceColumn)
             {
-                likelyRelevantLines.Add(model.GetLineContent(i));
+                likelyRelevantLines.Add(model.GetLineSource(i));
                 nonWhitespaceColumn = newNonWhitespaceIndex;
                 initialState = store?.GetStartState(i);
                 if (initialState is not null)
@@ -277,11 +282,32 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
         return (likelyRelevantLines, initialState);
     }
 
+    private EncodedTokenizationResult TokenizeModelLine(int lineNumber, string languageId, IState state)
+    {
+        if (TokenizationSupport is not ISegmentedTokenizationSupport && TokenizationSupport is not Standalone.Monarch.MonarchTokenizer)
+            return SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, TextModel.GetLineContent(lineNumber), true, state);
+        return TokenizeSource(languageId, TextModel.GetLineSource(lineNumber), true, state);
+    }
+
+    private EncodedTokenizationResult TokenizeSource(string languageId, LineTextSource source, bool hasEOL, IState state)
+    {
+        if (TokenizationSupport is Standalone.Monarch.MonarchTokenizer monarch)
+        {
+            int length = source.Length;
+            if (length >= TextModel.SegmentedLineThreshold && monarch.TokenizeOverLimit(length, state.Clone()) is { } result)
+            {
+                LineTokens.ConvertToEndOffset(result.Tokens, length);
+                return result;
+            }
+        }
+        return SafeTokenize(LanguageIdCodec, languageId, TokenizationSupport, source, hasEOL, state);
+    }
+
     internal static EncodedTokenizationResult SafeTokenize(
         ILanguageIdCodec languageIdCodec,
         string languageId,
         ITokenizationSupport? tokenizationSupport,
-        string text,
+        LineTextSource text,
         bool hasEOL,
         IState state)
     {
@@ -291,7 +317,9 @@ internal sealed class TokenizerWithStateStoreAndTextModel : TokenizerWithStateSt
         {
             try
             {
-                r = tokenizationSupport.TokenizeEncoded(text, hasEOL, state.Clone());
+                r = text.IsSegmented && tokenizationSupport is ISegmentedTokenizationSupport segmented
+                    ? segmented.TokenizeEncoded(text, hasEOL, state.Clone())
+                    : tokenizationSupport.TokenizeEncoded(text.ToString(), hasEOL, state.Clone());
             }
             catch (Exception e)
             {

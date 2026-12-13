@@ -1137,6 +1137,7 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
 {
     public const string Id = "editor.contrib.unicodeHighlighter";
     private const string HighlightClass = "arc-unicode-highlight";
+    internal const string SegmentedClass = "arc-unicode-highlight-line";
 
     public static EditorContributionDescription Description { get; } =
         new(Id, static e => new UnicodeHighlighterController(e), EditorContributionInstantiation.AfterFirstRender);
@@ -1161,7 +1162,20 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
         Scan();
     }
 
-    public int HighlightCount => _decorationIds.Length;
+    public int HighlightCount { get; private set; }
+
+    internal static int NextWarning(LineTextSource source, int start, int end)
+    {
+        while (start < end)
+        {
+            var part = source.Read(start);
+            part = part[..Math.Min(end - start, part.Length)];
+            int index = part.IndexOfAny(s_suspiciousChars);
+            if (index >= 0) return start + index;
+            start += part.Length;
+        }
+        return -1;
+    }
 
     private void OnChanged(ModelContentChangedEvent _)
     {
@@ -1184,19 +1198,35 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
         if (model.IsDisposed()) return;
         var decs = new List<ModelDeltaDecoration>();
         var opts = new ModelDecorationOptions("unicode") { InlineClassName = HighlightClass };
+        var grouped = new ModelDecorationOptions("unicode") { ClassName = SegmentedClass, InlineClassName = HighlightClass };
+        int count = 0;
         var lines = Math.Min(model.GetLineCount(), 4000);
         for (var ln = 1; ln <= lines; ln++)
         {
-            var text = model.GetLineContent(ln);
-            var span = text.AsSpan();
-            var idx = span.IndexOfAny(s_suspiciousChars);
-            while (idx >= 0)
+            var source = model.GetLineSource(ln);
+            int before = count;
+            for (int pos = 0; pos < source.Length;)
             {
-                decs.Add(new ModelDeltaDecoration(new TextRange(ln, idx + 1, ln, idx + 2), opts));
-                var next = span[(idx + 1)..].IndexOfAny(s_suspiciousChars);
-                idx = next >= 0 ? idx + 1 + next : -1;
+                var part = source.Read(pos);
+                int offset = 0;
+                while (offset < part.Length)
+                {
+                    int next = part[offset..].IndexOfAny(s_suspiciousChars);
+                    if (next < 0) break;
+                    int idx = pos + offset + next;
+                    if (!source.IsSegmented)
+                        decs.Add(new ModelDeltaDecoration(new TextRange(ln, idx + 1, ln, idx + 2), opts));
+                    count++;
+                    offset += next + 1;
+                }
+                pos += part.Length;
             }
+            // A line of emoji may contain tens of thousands of joiners. Track
+            // the line once; resolve individual boxes only in the paint window.
+            if (source.IsSegmented && count != before)
+                decs.Add(new ModelDeltaDecoration(new TextRange(ln, 1, ln, source.Length + 1), grouped));
         }
+        HighlightCount = count;
         if (decs.Count == 0 && _decorationIds.Length == 0) return;
         _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
     }

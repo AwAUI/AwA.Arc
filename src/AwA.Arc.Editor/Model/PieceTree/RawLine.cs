@@ -1,6 +1,6 @@
 // Not in vscode: how PieceTreeBase hands out one line without copying it (see PieceTreeBase.Lines.cs).
 
-using System.Text;
+using System.Collections.Generic;
 
 namespace AwA.Arc.Editor.Model;
 
@@ -30,6 +30,8 @@ internal readonly struct RawLine
 
     internal ReadOnlySpan<char> AsSpan() => _text is not null ? _text.AsSpan() : _buffer!.Slice(_start, _end);
 
+    internal string? Materialized => _text;
+
     public override string ToString() => _text ?? _buffer!.Substring(_start, _end);
 }
 
@@ -39,10 +41,11 @@ internal readonly struct RawLine
 /// </summary>
 internal struct RawLineBuilder
 {
-    private StringBuffer? _buffer;
-    private int _start;
-    private int _end;
-    private StringBuilder? _text;
+    private RawLine _first, _second, _third;
+    private List<RawLine>? _rest;
+    private int _count, _length;
+    private StringBuffer? _pending;
+    private int _start, _end;
 
     internal void Append(StringBuffer buffer, int start, int end)
     {
@@ -52,33 +55,60 @@ internal struct RawLineBuilder
             return;
         }
 
-        if (_text is not null)
+        // Slice orders and clamps its arguments; store that same normalized range.
+        start = Math.Max(0, Math.Min(start, end));
+        end = start + part.Length;
+        _length += part.Length;
+        if (ReferenceEquals(_pending, buffer) && _end == start)
         {
-            _text.Append(part);
-            return;
-        }
-
-        if (_buffer is null)
-        {
-            // Slice clamps and orders the two indices; so does RawLine, which gets them as they are.
-            _buffer = buffer;
-            _start = start;
             _end = end;
             return;
         }
-
-        _text = new StringBuilder();
-        _text.Append(_buffer.Slice(_start, _end));
-        _text.Append(part);
+        FlushPending();
+        _pending = buffer;
+        _start = start;
+        _end = end;
     }
 
-    internal readonly RawLine ToRawLine()
+    private void FlushPending()
     {
-        if (_text is not null)
+        if (_pending is null) return;
+        var slice = new RawLine(_pending, _start, _end);
+        _pending = null;
+        switch (_count++)
         {
-            return new RawLine(_text.ToString());
+            case 0: _first = slice; break;
+            case 1: _second = slice; break;
+            case 2: _third = slice; break;
+            default: (_rest ??= []).Add(slice); break;
         }
+    }
 
-        return _buffer is not null ? new RawLine(_buffer, _start, _end) : new RawLine(string.Empty);
+    internal RawLine ToRawLine()
+    {
+        FlushPending();
+        // An insertion usually leaves prefix, insertion and suffix. Copy the
+        // slices directly into the result, without a second line-sized array.
+        return _count switch
+        {
+            0 => new RawLine(string.Empty),
+            1 => _first,
+            2 => new RawLine(string.Concat(_first.AsSpan(), _second.AsSpan())),
+            3 => new RawLine(string.Concat(_first.AsSpan(), _second.AsSpan(), _third.AsSpan())),
+            _ => new RawLine(string.Create(_length, this, static (target, parts) =>
+            {
+                Copy(ref target, parts._first);
+                Copy(ref target, parts._second);
+                Copy(ref target, parts._third);
+                foreach (var part in parts._rest!) Copy(ref target, part);
+            })),
+        };
+
+        static void Copy(ref Span<char> target, RawLine part)
+        {
+            var source = part.AsSpan();
+            source.CopyTo(target);
+            target = target[source.Length..];
+        }
     }
 }

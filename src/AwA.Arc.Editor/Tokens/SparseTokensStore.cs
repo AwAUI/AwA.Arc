@@ -232,7 +232,7 @@ internal sealed class SparseTokensStore
             aIndex++;
         }
 
-        return new LineTokens(result.ToArray(), aTokens.GetLineContent(), _languageIdCodec);
+        return new LineTokens(result.ToArray(), aTokens.Source, _languageIdCodec);
     }
 
     private static int FindFirstPieceWithLine(List<SparseMultilineTokens> pieces, int lineNumber)

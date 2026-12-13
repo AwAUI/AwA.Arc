@@ -4,36 +4,43 @@ namespace AwA.Arc.Editor.Model;
 
 internal sealed partial class PieceTreeBase
 {
+    private TextSnapshot? _readSnapshot;
+
     /// <summary>A snapshot of the text that other threads may read by line; O(pieces), no text is copied.</summary>
     internal TextSnapshot CreateTextSnapshot(int versionId)
     {
+        if (_readSnapshot?.VersionId == versionId) return _readSnapshot;
         var pieces = new List<TextSnapshot.SnapshotPiece>();
-        var stack = new Stack<TreeNode>();
         var node = Root;
-        while (stack.Count > 0 || node != Sentinel)
+        while (node != Sentinel && node.Left != Sentinel) node = node.Left;
+        for (; node != Sentinel; node = node.Next())
         {
-            if (node != Sentinel)
-            {
-                stack.Push(node);
-                node = node.Left;
-                continue;
-            }
-
-            node = stack.Pop();
             var piece = node.Piece;
             if (piece.Length > 0)
             {
                 var buffer = _buffers[piece.BufferIndex];
+                int start = OffsetInBuffer(piece.BufferIndex, piece.Start);
+                // Adjacent slices from the same backing store can share one
+                // snapshot entry even if they are separate tree nodes.
+                if (pieces.Count > 0)
+                {
+                    var last = pieces[^1];
+                    if (ReferenceEquals(last.Buffer, buffer) && last.BufferStart + last.Length == start &&
+                        last.StartLine + last.LineFeedCount == piece.Start.Line && ReferenceEquals(last.LineStarts, buffer.LineStarts))
+                    {
+                        pieces[^1] = new TextSnapshot.SnapshotPiece(buffer, last.BufferStart, last.Length + piece.Length,
+                            last.StartLine, last.LineFeedCount + piece.LineFeedCnt, last.LineStarts);
+                        continue;
+                    }
+                }
                 pieces.Add(new TextSnapshot.SnapshotPiece(
                     buffer,
-                    OffsetInBuffer(piece.BufferIndex, piece.Start),
+                    start,
                     piece.Length,
                     piece.Start.Line,
                     piece.LineFeedCnt,
                     buffer.LineStarts));
             }
-
-            node = node.Right;
         }
 
         if (pieces.Count == 0)
@@ -42,6 +49,6 @@ internal sealed partial class PieceTreeBase
             pieces.Add(new TextSnapshot.SnapshotPiece(empty, 0, 0, 0, 0, [0]));
         }
 
-        return new TextSnapshot(pieces.ToArray(), _eol, versionId);
+        return _readSnapshot = new TextSnapshot(pieces.ToArray(), _eol, versionId);
     }
 }

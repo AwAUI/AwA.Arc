@@ -269,7 +269,7 @@ internal sealed class TokenizerSyntaxTokenBackend : AbstractSyntaxTokenBackend, 
 
     public override LineTokens GetLineTokens(int lineNumber)
     {
-        var lineText = TextModel.GetLineContent(lineNumber);
+        var lineText = TextModel.GetLineSource(lineNumber);
         return _tokens.GetTokens(TextModel.GetLanguageId(), lineNumber - 1, lineText);
     }
 

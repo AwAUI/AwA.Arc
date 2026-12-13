@@ -98,7 +98,7 @@ internal sealed class ViewLineRenderingData
     public ViewLineRenderingData(
         int minColumn,
         int maxColumn,
-        string content,
+        LineTextSource content,
         bool continuesWithWrappedLine,
         bool mightContainRTL,
         bool mightContainNonBasicASCII,
@@ -111,11 +111,11 @@ internal sealed class ViewLineRenderingData
     {
         MinColumn = minColumn;
         MaxColumn = maxColumn;
-        Content = content;
+        Source = content;
         ContinuesWithWrappedLine = continuesWithWrappedLine;
 
-        IsBasicASCII = ComputeIsBasicASCII(content, mightContainNonBasicASCII);
-        ContainsRTL = ComputeContainsRTL(content, IsBasicASCII, mightContainRTL);
+        IsBasicASCII = !mightContainNonBasicASCII || content.IsBasicAscii();
+        ContainsRTL = !IsBasicASCII && mightContainRTL && PieceTreeStrings.ContainsRtl(content);
 
         Tokens = tokens;
         InlineDecorations = inlineDecorations;
@@ -132,7 +132,8 @@ internal sealed class ViewLineRenderingData
     public int MaxColumn { get; }
 
     /// <summary>The content at this view line.</summary>
-    public string Content { get; }
+    public string Content => Source.ToString();
+    internal LineTextSource Source { get; }
 
     /// <summary>Does this line continue with a wrapped line?</summary>
     public bool ContinuesWithWrappedLine { get; }

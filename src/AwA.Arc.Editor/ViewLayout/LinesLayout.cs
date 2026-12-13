@@ -615,7 +615,10 @@ internal sealed class LinesLayout
             currentLineRelativeOffset -= bigNumbersDelta;
         }
 
-        var linesOffsets = new List<double>();
+        // Most viewports fit here. Return owned storage, including when a
+        // very tall viewport outgrows the stack buffer.
+        Span<double> offsets = stackalloc double[96];
+        int offsetCount = 0;
 
         var verticalCenter = verticalOffset1 + (verticalOffset2 - verticalOffset1) / 2;
         var centeredLineNumber = -1;
@@ -636,7 +639,13 @@ internal sealed class LinesLayout
 
             // Count current line height in the vertical offsets
             currentVerticalOffset += lineHeight;
-            linesOffsets.Add(currentLineRelativeOffset);
+            if (offsetCount == offsets.Length)
+            {
+                var grown = new double[offsetCount * 2];
+                offsets.CopyTo(grown);
+                offsets = grown;
+            }
+            offsets[offsetCount++] = currentLineRelativeOffset;
 
             // Next line starts immediately after this one
             currentLineRelativeOffset += lineHeight;
@@ -698,7 +707,7 @@ internal sealed class LinesLayout
             BigNumbersDelta: bigNumbersDelta,
             StartLineNumber: startLineNumber,
             EndLineNumber: endLineNumber,
-            RelativeVerticalOffset: linesOffsets.ToArray(),
+            RelativeVerticalOffset: offsets[..offsetCount].ToArray(),
             CenteredLineNumber: centeredLineNumber,
             CompletelyVisibleStartLineNumber: completelyVisibleStartLineNumber,
             CompletelyVisibleEndLineNumber: completelyVisibleEndLineNumber,

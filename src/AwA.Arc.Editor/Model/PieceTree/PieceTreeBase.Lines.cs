@@ -72,6 +72,17 @@ internal sealed partial class PieceTreeBase
     /// </summary>
     private RawLine GetRawLine(int lineNumber, int endOffset)
     {
+        // Adjacent reads should not evict the split line needed by IME,
+        // tokenization and painting within the same document version.
+        if (_joinedLine.Line == lineNumber && _joinedLine.EndOffset == endOffset && _joinedLine.Text is { } cached)
+            return new RawLine(cached);
+        var line = ReadRawLine(lineNumber, endOffset);
+        if (line.Materialized is { Length: > 0 } text) _joinedLine = (lineNumber, endOffset, text);
+        return line;
+    }
+
+    private RawLine ReadRawLine(int lineNumber, int endOffset)
+    {
         var x = Root;
 
         var ret = default(RawLineBuilder);

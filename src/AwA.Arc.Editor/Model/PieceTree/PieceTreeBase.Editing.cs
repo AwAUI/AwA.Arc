@@ -9,6 +9,8 @@ internal sealed partial class PieceTreeBase
     internal void Insert(int offset, string value, bool eolNormalized = false)
     {
         _eolNormalized = _eolNormalized && eolNormalized;
+        _readSnapshot = null;
+        _joinedLine = default;
         _lastVisitedLine.LineNumber = 0;
         _lastVisitedLine.Value = string.Empty;
 
@@ -18,6 +20,20 @@ internal sealed partial class PieceTreeBase
             var node = nodePosition.Node;
             var remainder = nodePosition.Remainder;
             var nodeStartOffset = nodePosition.NodeStartOffset;
+            // A cached lookup at a boundary can return the piece on the right.
+            // Continue a typing run on the left rather than creating a node per key.
+            if (remainder == 0 && offset > 0 && value.Length == 1 && value[0] is not ('\r' or '\n'))
+            {
+                var left = node.Prev();
+                if (left != Sentinel && left.Piece.BufferIndex == 0 &&
+                    left.Piece.End.Line == _lastChangeBufferPos.Line && left.Piece.End.Column == _lastChangeBufferPos.Column)
+                {
+                    AppendToNode(left, value);
+                    _searchCache.Validate(offset);
+                    ComputeBufferMetadata();
+                    return;
+                }
+            }
             var piece = node.Piece;
             var bufferIndex = piece.BufferIndex;
             var insertPosInBuffer = PositionInBuffer(node, remainder);
@@ -129,6 +145,8 @@ internal sealed partial class PieceTreeBase
 
     internal void Delete(int offset, int cnt)
     {
+        _readSnapshot = null;
+        _joinedLine = default;
         _lastVisitedLine.LineNumber = 0;
         _lastVisitedLine.Value = string.Empty;
 

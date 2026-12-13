@@ -10,6 +10,7 @@
 
 using System.Text;
 using AwA.Arc.Editor.Languages;
+using AwA.Arc.Editor.Model;
 
 namespace AwA.Arc.Editor.Tokens;
 
@@ -61,9 +62,10 @@ internal sealed class LineTokens : IViewLineTokens
 
     private readonly uint[] _tokens;
     private readonly int _tokensCount;
-    private readonly string _text;
+    private readonly LineTextSource _text;
+    internal LineTextSource Source => _text;
 
-    public LineTokens(uint[] tokens, string text, ILanguageIdCodec decoder)
+    public LineTokens(uint[] tokens, LineTextSource text, ILanguageIdCodec decoder)
     {
         var tokensLength = tokens.Length > 1 ? tokens[tokens.Length - 2] : 0;
         if (tokensLength != text.Length)
@@ -171,7 +173,7 @@ internal sealed class LineTokens : IViewLineTokens
 
     public bool SlicedEquals(LineTokens other, int sliceFromTokenIndex, int sliceTokenCount)
     {
-        if (!string.Equals(_text, other._text, StringComparison.Ordinal))
+        if (!_text.ContentEquals(other._text))
         {
             return false;
         }
@@ -193,7 +195,7 @@ internal sealed class LineTokens : IViewLineTokens
 
     public string GetLineContent()
     {
-        return _text;
+        return _text.ToString();
     }
 
     public int GetCount()
@@ -297,7 +299,7 @@ internal sealed class LineTokens : IViewLineTokens
             if (nextOriginalTokenEndOffset != -1 && (nextInsertToken is null || nextOriginalTokenEndOffset <= nextInsertToken.Value.Offset))
             {
                 // original token ends before next insert token
-                text.Append(_text, originalEndOffset, nextOriginalTokenEndOffset - originalEndOffset);
+                _text.AppendTo(text, originalEndOffset, nextOriginalTokenEndOffset - originalEndOffset);
                 var metadata = _tokens[(nextOriginalTokenIdx << 1) + 1];
                 newTokens.Add((uint)text.Length);
                 newTokens.Add(metadata);
@@ -309,7 +311,7 @@ internal sealed class LineTokens : IViewLineTokens
                 if (insertToken.Offset > originalEndOffset)
                 {
                     // insert token is in the middle of the next token.
-                    text.Append(_text, originalEndOffset, insertToken.Offset - originalEndOffset);
+                    _text.AppendTo(text, originalEndOffset, insertToken.Offset - originalEndOffset);
                     var metadata = TokenAt((nextOriginalTokenIdx << 1) + 1);
                     newTokens.Add((uint)text.Length);
                     newTokens.Add(metadata);
@@ -403,7 +405,7 @@ internal sealed class SliceLineTokens : IViewLineTokens
 
     public string GetLineContent()
     {
-        return _source.GetLineContent().Substring(_startOffset, _endOffset - _startOffset);
+        return _source.Source.Substring(_startOffset, _endOffset - _startOffset);
     }
 
     public bool Equals(IViewLineTokens other)

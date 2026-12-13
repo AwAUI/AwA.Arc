@@ -17,6 +17,7 @@ using AwA.Arc.Editor.Config;
 using AwA.Arc.Editor.Cursor;
 using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Tokens;
+using System.Buffers;
 
 namespace AwA.Arc.Editor.Languages;
 
@@ -467,6 +468,10 @@ internal static class AutoIndent
             return null;
         }
 
+        if (range.IsEmpty && model.GetLineLength(range.StartLineNumber) >= TextModel.SegmentedLineThreshold &&
+            CanSkipLongLineIndent(model.Tokenization.GetLineTokens(range.StartLineNumber), range.StartColumn - 1, ch, indentRulesSupport))
+            return null;
+
         var indentationContextProcessor = new IndentationContextProcessor(model, languageConfigurationService);
         var processedContextTokens = indentationContextProcessor.GetProcessedTokenContextAroundRange(range);
         var beforeRangeText = processedContextTokens.BeforeRangeProcessedTokens.GetLineContent();
@@ -527,6 +532,28 @@ internal static class AutoIndent
     }
 
     /// <summary>The indentation rule bits of a line, or null when the language has no indentation rules.</summary>
+    // A single ordinary token requires no scope slicing or comment stripping.
+    // Run the original regex on contiguous spans, including lookaround and anchors.
+    private static bool CanSkipLongLineIndent(LineTokens tokens, int offset, string ch, IndentRulesSupport rules)
+    {
+        if (tokens.GetCount() != 1 || tokens.GetStandardTokenType(0) != StandardTokenType.Other) return false;
+        var source = tokens.Source;
+        if (!source.IsSegmented || (uint)offset > (uint)source.Length) return false;
+        var buffer = ArrayPool<char>.Shared.Rent(checked(source.Length + ch.Length));
+        try
+        {
+            var original = buffer.AsSpan(0, source.Length);
+            source.CopyTo(0, original);
+            // The secondary auto-closing-pair rule only applies on whitespace.
+            if (s_whitespaceOrEmpty.IsMatch(original)) return false;
+            if (rules.ShouldDecrease(original)) return true;
+            original[offset..].CopyTo(buffer.AsSpan(offset + ch.Length));
+            ch.AsSpan().CopyTo(buffer.AsSpan(offset));
+            return !rules.ShouldDecrease(buffer.AsSpan(0, original.Length + ch.Length));
+        }
+        finally { ArrayPool<char>.Shared.Return(buffer); }
+    }
+
     public static IndentConsts? GetIndentMetadata(
         TextModel model,
         int lineNumber,

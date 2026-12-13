@@ -21,6 +21,7 @@ internal sealed class BracketTokens
     private readonly Dictionary<string, Token> _map;
     private readonly SearchValues<char>? _singleCharSearchValues;
     private readonly Token?[]? _singleCharTokens;
+    private readonly int _maximumLength;
     private bool _hasRegExp;
     private Regex? _regExpGlobal;
 
@@ -41,6 +42,7 @@ internal sealed class BracketTokens
 
         if (_map.Count > 0)
         {
+            _maximumLength = _map.Keys.Max(static key => key.Length);
             var allSingleNonWordAscii = true;
             foreach (var key in _map.Keys)
             {
@@ -189,6 +191,56 @@ internal sealed class BracketTokens
         relativeIndex = -1;
         token = null;
         return false;
+    }
+
+    internal bool TryFindNextBracket(LineTextSource line, int start, int count, out int relativeIndex, out Token? token)
+    {
+        relativeIndex = -1;
+        token = null;
+        if (count <= 0 || IsEmpty) return false;
+        var first = line.Read(start);
+        if (first.Length >= count) return TryFindNextBracket(first[..count], out relativeIndex, out token);
+        if (_singleCharSearchValues is not null)
+        {
+            for (int pos = 0; pos < count;)
+            {
+                var part = line.Read(start + pos);
+                int size = Math.Min(part.Length, count - pos);
+                if (TryFindNextBracket(part[..size], out int found, out token))
+                {
+                    relativeIndex = pos + found;
+                    return true;
+                }
+                pos += size;
+            }
+            return false;
+        }
+
+        // Preserve the same word boundaries as searching the complete token:
+        // one char of left context and enough lookahead for the longest match.
+        const int window = 2048;
+        var regex = RegExpGlobal!;
+        var buffer = ArrayPool<char>.Shared.Rent(window + _maximumLength + 1);
+        try
+        {
+            for (int pos = 0; pos < count; pos += window)
+            {
+                int left = pos == 0 ? 0 : 1;
+                int size = Math.Min(count - pos, window + _maximumLength);
+                var span = buffer.AsSpan(0, size + left);
+                line.CopyTo(start + pos - left, span);
+                foreach (var match in regex.EnumerateMatches(span, left))
+                {
+                    if (match.Index - left >= window) break;
+                    token = GetToken(span.Slice(match.Index, match.Length));
+                    if (token is null) continue;
+                    relativeIndex = pos + match.Index - left;
+                    return true;
+                }
+            }
+            return false;
+        }
+        finally { ArrayPool<char>.Shared.Return(buffer); }
     }
 
     public string? FindClosingTokenText(SmallImmutableSet<int> openingBracketIds)

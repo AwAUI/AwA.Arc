@@ -138,6 +138,18 @@ internal sealed class BracketPairsTree : IDisposable
 
     private void FlushQueue()
     {
+        // With neither a language grammar nor embedded tokens, only the extent
+        // can change. Do not walk the entire text twice to rebuild a text node.
+        if (_queuedTextEdits.Count > 0 && _initialAstWithoutTokens is not null &&
+            !_textModel.Tokenization.HasTokens &&
+            _brackets.GetSingleLanguageBracketTokens(_textModel.GetLanguageId()).IsEmpty)
+        {
+            int last = _textModel.GetLineCount();
+            _initialAstWithoutTokens = _astWithTokens = new TextAstNode(ToLength(last - 1, _textModel.GetLineLength(last)));
+            _queuedTextEditsForInitialAstWithoutTokens = _queuedTextEdits = [];
+            return;
+        }
+
         if (_queuedTextEdits.Count > 0)
         {
             _astWithTokens = ParseDocumentFromTextBuffer(_queuedTextEdits, _astWithTokens, false);
@@ -158,7 +170,12 @@ internal sealed class BracketPairsTree : IDisposable
     private AstNode ParseDocumentFromTextBuffer(IReadOnlyList<TextEditInfo> edits, AstNode? previousAst, bool immutable)
     {
         // Is much faster if `isPure = false`.
-        var tokenizer = new TextBufferTokenizer(_source, _brackets);
+        // The inside of a large paste has no reusable nodes. Keep the larger
+        // text chunks there and probe for reuse only once past the edit.
+        var resumeLine = previousAst is null ? int.MaxValue : edits.Count == 1
+            ? LengthToObj(LengthAdd(edits[0].StartOffset, edits[0].NewLength)).LineCount
+            : 0;
+        var tokenizer = new TextBufferTokenizer(_source, _brackets, resumeLine);
         return Parser.ParseDocument(tokenizer, edits, previousAst, immutable);
     }
 

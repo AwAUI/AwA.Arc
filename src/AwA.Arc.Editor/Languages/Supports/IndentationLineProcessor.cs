@@ -269,10 +269,7 @@ internal static class IndentationLineProcessors
     {
         model.Tokenization.ForceTokenization(position.LineNumber);
         var lineTokens = model.Tokenization.GetLineTokens(position.LineNumber);
-        var scopedLineTokens = Supports.CreateScopedLineTokens(lineTokens, position.Column - 1);
-        var doesScopeStartAtOffsetZero = scopedLineTokens.FirstCharOffset == 0;
-        var isScopedLanguageEqualToFirstLanguageOnLine = lineTokens.GetLanguageId(0) == scopedLineTokens.LanguageId;
-        var languageIsDifferentFromLineStart = !doesScopeStartAtOffsetZero && !isScopedLanguageEqualToFirstLanguageOnLine;
-        return languageIsDifferentFromLineStart;
+        int index = lineTokens.FindTokenIndexAtOffset(position.Column - 1);
+        return index > 0 && lineTokens.GetLanguageId(index) != lineTokens.GetLanguageId(0);
     }
 }

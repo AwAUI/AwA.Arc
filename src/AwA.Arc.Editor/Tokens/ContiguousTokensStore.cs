@@ -28,7 +28,7 @@ internal sealed class ContiguousTokensStore
 
     public void Flush() => _lineTokens = new List<uint[]?>();
 
-    public LineTokens GetTokens(string topLevelLanguageId, int lineIndex, string lineText)
+    public LineTokens GetTokens(string topLevelLanguageId, int lineIndex, LineTextSource lineText)
     {
         uint[]? rawLineTokens = null;
         if (lineIndex < Len)

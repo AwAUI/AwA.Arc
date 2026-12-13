@@ -648,6 +648,11 @@ internal sealed partial class TextModel : IDisposable, IDecorationsTreesHost, IC
         return _buffer.GetLineCount();
     }
 
+    internal const int SegmentedLineThreshold = 8192;
+
+    internal LineTextSource GetLineSource(int lineNumber) => GetLineLength(lineNumber) >= SegmentedLineThreshold
+        ? CreateTextSnapshot().GetLineSource(lineNumber) : GetLineContent(lineNumber);
+
     public string GetLineContent(int lineNumber)
     {
         AssertNotDisposed();

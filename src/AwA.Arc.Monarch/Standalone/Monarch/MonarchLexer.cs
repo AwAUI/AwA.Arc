@@ -562,12 +562,19 @@ internal sealed class MonarchTokenizer : ITokenizationSupport, IDisposable
     [ThreadStatic]
     private static MonarchModernTokensCollector? t_modernCollectorNested;
 
+    internal EncodedTokenizationResult? TokenizeOverLimit(int length, IState lineState)
+    {
+        if (length < _maxTokenizationLineLength) return null;
+        var result = NullTokenize.TokenizeEncoded(_languageService.LanguageIdCodec.EncodeLanguageId(_languageId), lineState);
+        // Keep the initial bracket tree's plain-text matches when the tokenized
+        // tree takes over. No grammar ran to rule out brackets on this line.
+        result.Tokens[1] |= MetadataConsts.BalancedBracketsMask;
+        return result;
+    }
+
     public EncodedTokenizationResult TokenizeEncoded(string line, bool hasEOL, IState lineState)
     {
-        if (line.Length >= _maxTokenizationLineLength)
-        {
-            return NullTokenize.TokenizeEncoded(_languageService.LanguageIdCodec.EncodeLanguageId(_languageId), lineState);
-        }
+        if (TokenizeOverLimit(line.Length, lineState) is { } limited) return limited;
 
         var theme = _standaloneThemeService.GetColorTheme().TokenTheme;
         var tokensCollector = t_modernCollector;
