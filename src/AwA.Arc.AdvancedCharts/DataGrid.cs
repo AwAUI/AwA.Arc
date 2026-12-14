@@ -1871,8 +1871,11 @@ public sealed partial class DataGrid : Component
     private void BeginRowGutterDrag(PointerEvent e, int rowIdx, int colCount)
     {
         if (e.Button != PointerButtons.Left || colCount <= 0) return;
-        // Let clicks directly on the Checkbox pass through cleanly
-        if (e.Target is Element t && (t.GetAttribute("data-slot") == "arc-checkbox" || t.Tag == "button")) return;
+        // Let clicks directly on the Checkbox (or any descendant inside it) pass through cleanly
+        for (Element? cur = e.Target as Element; cur is not null && !ReferenceEquals(cur, e.CurrentTarget); cur = cur.Parent)
+        {
+            if (cur.GetAttribute("data-slot") == "arc-checkbox" || cur.Tag == "button") return;
+        }
         e.PreventDefault();
         _openColMenu.Value = null;
         _editingCell.Value = null;

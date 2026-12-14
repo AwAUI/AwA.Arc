@@ -173,10 +173,19 @@ public sealed partial class DataGrid
             var gutterHeadKids = new NodeList();
             if (ShowCheckboxes)
             {
-                gutterHeadKids.Add(new Checkbox
+                gutterHeadKids.Add(new Div
                 {
-                    Checked = allChecked,
-                    CheckedChanged = check => ToggleSelectAllRows(view, check),
+                    Class = "inline-flex items-center justify-center",
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e => e.StopPropagation(),
+                    Children =
+                    [
+                        new Checkbox
+                        {
+                            Checked = allChecked,
+                            CheckedChanged = check => ToggleSelectAllRows(view, check),
+                        },
+                    ],
                 });
             }
             else
@@ -652,15 +661,24 @@ public sealed partial class DataGrid
             var gKids = new NodeList();
             if (ShowCheckboxes)
             {
-                gKids.Add(new Checkbox
+                gKids.Add(new Div
                 {
-                    Checked = isChecked,
-                    CheckedChanged = chk =>
-                    {
-                        _selection.SetRowChecked(row.Id, chk);
-                        OnSelectionChanged?.Invoke(_selection);
-                        BumpRevision();
-                    },
+                    Class = "inline-flex items-center justify-center",
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e => e.StopPropagation(),
+                    Children =
+                    [
+                        new Checkbox
+                        {
+                            Checked = isChecked,
+                            CheckedChanged = chk =>
+                            {
+                                _selection.SetRowChecked(row.Id, chk);
+                                OnSelectionChanged?.Invoke(_selection);
+                                BumpRevision();
+                            },
+                        },
+                    ],
                 });
             }
             if (ShowRowNumbers)
@@ -782,18 +800,27 @@ public sealed partial class DataGrid
         if (col.ColumnType == DataGridColumnType.Boolean)
         {
             bool flag = value is bool b && b;
-            return new Checkbox
+            return new Div
             {
-                Checked = flag,
-                Disabled = !col.Editable,
-                CheckedChanged = next =>
-                {
-                    if (col.Editable)
+                Class = "inline-flex items-center justify-center",
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e => e.StopPropagation(),
+                Children =
+                [
+                    new Checkbox
                     {
-                        store.SetCellValue(row.Id, col.Key, next, DataGridChangeReason.Edit);
-                        BumpRevision();
-                    }
-                },
+                        Checked = flag,
+                        Disabled = !col.Editable,
+                        CheckedChanged = next =>
+                        {
+                            if (col.Editable)
+                            {
+                                store.SetCellValue(row.Id, col.Key, next, DataGridChangeReason.Edit);
+                                BumpRevision();
+                            }
+                        },
+                    },
+                ],
             };
         }
 
