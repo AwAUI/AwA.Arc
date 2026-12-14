@@ -399,20 +399,23 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         var anchorStartCol = _hoveredWordRange is { } wr && wr.StartLineNumber == pos.LineNumber
             ? vm.CoordinatesConverter.ConvertModelPositionToViewPosition(wr.Start).Column
             : vPos.Column;
-        var maxCardW = Math.Min(460.0, Math.Max(220.0, surface.ViewportWidth - 16.0));
-        var x = Math.Clamp(surface.GetX(vPos.LineNumber, anchorStartCol), 8.0, Math.Max(8.0, surface.ViewportWidth - maxCardW - 8.0));
+        var effectiveContentW = Math.Max(220.0, surface.ViewportWidth - surface.MinimapWidth - surface.OverviewWidth);
+        var maxCardW = Math.Min(480.0, Math.Max(220.0, effectiveContentW - 16.0));
+        var x = Math.Clamp(surface.GetX(vPos.LineNumber, anchorStartCol), 8.0, Math.Max(8.0, effectiveContentW - maxCardW - 8.0));
 
+        var stickyHeight = _editor.GetContribution<StickyScrollController>(StickyScrollController.Id)?.VisibleHeight ?? 0.0;
         var lineY = surface.GetY(vPos.LineNumber);
         var lineBottom = lineY + surface.LineHeight;
         var vpH = Math.Max(120.0, surface.ViewportHeight);
-        var spaceAbove = Math.Max(0.0, lineY - 4.0);
-        var spaceBelow = Math.Max(0.0, vpH - lineBottom - 4.0);
-        var placeAbove = spaceAbove >= 88.0 || (spaceAbove >= spaceBelow && spaceAbove >= 48.0);
-        var maxCardH = Math.Clamp(placeAbove ? spaceAbove - 4.0 : spaceBelow - 4.0, 56.0, 260.0);
+        var topSafeY = stickyHeight + 6.0;
+        var spaceAbove = Math.Max(0.0, lineY - topSafeY);
+        var spaceBelow = Math.Max(0.0, vpH - Math.Max(topSafeY, lineBottom) - 4.0);
+        var placeAbove = spaceAbove >= 120.0 || (spaceAbove >= spaceBelow && spaceAbove >= 64.0);
+        var maxCardH = Math.Clamp(placeAbove ? spaceAbove - 4.0 : spaceBelow - 4.0, 64.0, 320.0);
 
         var verticalCss = placeAbove
             ? string.Create(CultureInfo.InvariantCulture, $"bottom:{Math.Max(4.0, vpH - lineY + 4.0):0.#}px;")
-            : string.Create(CultureInfo.InvariantCulture, $"top:{Math.Max(4.0, lineBottom + 4.0):0.#}px;");
+            : string.Create(CultureInfo.InvariantCulture, $"top:{Math.Max(topSafeY, lineBottom + 4.0):0.#}px;");
 
         var cardSurfaceCss = palette.IsDark
             ? "background-color:#252526;border:1px solid #454545;border-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,0.48);color:#CCCCCC;"
@@ -444,16 +447,16 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
             var rowChildren = new NodeList(2)
             {
-                new UIText(m.Message) { Style = $"color:{(palette.IsDark ? "#E6E6E6" : "#1F1F1F")};font-size:12px;line-height:17px;" },
+                new UIText(m.Message) { Style = $"color:{(palette.IsDark ? "#E6E6E6" : "#1F1F1F")};font-size:12px;line-height:17px;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;" },
             };
             if (suffix.Length > 0)
             {
-                rowChildren.Add(new UIText(suffix) { Style = $"color:{accentHex};font-size:11px;line-height:17px;opacity:0.9;" });
+                rowChildren.Add(new UIText(suffix) { Style = $"color:{accentHex};font-size:11px;line-height:17px;opacity:0.9;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;" });
             }
 
             var banner = new Div
             {
-                Style = $"{bannerBgCss}padding:4px 8px;border-radius:3px;margin-bottom:6px;display:flex;flex-direction:column;gap:2px;",
+                Style = $"{bannerBgCss}padding:4px 8px;border-radius:3px;margin-bottom:6px;display:flex;flex-direction:column;gap:2px;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;",
                 Children = rowChildren,
             };
             banner.Attributes["data-slot"] = "code-editor-hover-diagnostic";
@@ -465,16 +468,22 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             bodyChildren.Add(BuildHoverMarkdownNode(_markdownContent, palette.IsDark, _editor.EffectiveFontFamilies));
         }
 
+        var hasFooter = _markers.Count > 0 && !_editor.IsEffectiveReadOnly;
+        var bodyMaxH = hasFooter ? Math.Max(40.0, maxCardH - 34.0) : maxCardH;
+        var bodyStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"flex:0 1 auto;height:auto;min-height:0;max-height:{bodyMaxH:0.#}px;overflow-y:auto;overflow-x:hidden;padding:8px 10px;");
+
         var overlayChildren = new NodeList(2)
         {
             new Div
             {
-                Style = "flex:1;min-height:0;overflow-y:auto;padding:8px 10px;",
+                Style = bodyStyle,
                 Children = bodyChildren,
             },
         };
 
-        if (_markers.Count > 0 && !_editor.IsEffectiveReadOnly)
+        if (hasFooter)
         {
             var targetPos = pos;
             var quickFixDivider = palette.IsDark ? "#3C3C3C" : "#D4D4D4";
@@ -502,7 +511,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
         var overlayStyle = string.Create(
             CultureInfo.InvariantCulture,
-            $"position:absolute;left:{x:0.#}px;{verticalCss}z-index:48;max-width:{maxCardW:0.#}px;max-height:{maxCardH:0.#}px;overflow:hidden;display:flex;flex-direction:column;{cardSurfaceCss}");
+            $"position:absolute;left:{x:0.#}px;{verticalCss}z-index:60;width:auto;min-width:140px;max-width:{maxCardW:0.#}px;height:auto;max-height:{maxCardH:0.#}px;overflow:hidden;display:flex;flex-direction:column;{cardSurfaceCss}");
 
         var overlay = new Div
         {
@@ -569,12 +578,12 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
                 var codeBlock = new Div
                 {
-                    Style = $"background-color:{codeBlockBg};border:1px solid {codeBlockBorder};border-radius:3px;padding:5px 8px;margin:2px 0;overflow-x:auto;",
+                    Style = $"background-color:{codeBlockBg};border:1px solid {codeBlockBorder};border-radius:3px;padding:5px 8px;margin:2px 0;min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;word-break:break-word;",
                     Children =
                     [
                         new UIText(sb.ToString())
                         {
-                            Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{codeTextColor};white-space:pre-wrap;word-break:break-word;",
+                            Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{codeTextColor};min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;",
                         },
                     ],
                 };
@@ -606,13 +615,21 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             // Bullet items (`- ` / `* `)
             if ((trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal)) && trimmed.Length > 2)
             {
+                var bulletBody = new Div
+                {
+                    Style = "flex:0 1 auto;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;",
+                    Children =
+                    [
+                        BuildInlineLine(trimmed[2..], fontCss, textColor, strongColor, inlineCodeBg, inlineCodeColor, baseWeight: string.Empty),
+                    ],
+                };
                 var bulletRow = new Div
                 {
-                    Style = "display:flex;flex-direction:row;align-items:flex-start;gap:6px;padding-left:2px;",
+                    Style = "display:flex;flex-direction:row;align-items:flex-start;gap:6px;padding-left:2px;min-width:0;max-width:100%;",
                     Children =
                     [
                         new UIText("•") { Style = $"color:{textColor};font-size:12px;line-height:17px;flex-shrink:0;" },
-                        BuildInlineLine(trimmed[2..], fontCss, textColor, strongColor, inlineCodeBg, inlineCodeColor, baseWeight: string.Empty),
+                        bulletBody,
                     ],
                 };
                 blocks.Add(bulletRow);
@@ -627,7 +644,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
         var container = new Div
         {
-            Style = $"display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:{textColor};",
+            Style = $"display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;font-size:12px;line-height:17px;color:{textColor};",
             Children = blocks,
         };
         container.Attributes["data-slot"] = "code-editor-hover-markdown";
@@ -647,7 +664,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         {
             return new UIText(text)
             {
-                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}white-space:pre-wrap;word-break:break-word;",
+                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;",
             };
         }
 
@@ -660,7 +677,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             if (end <= plainStart) return;
             parts.Add(new UIText(text[plainStart..end])
             {
-                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}white-space:pre-wrap;",
+                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;",
             });
         }
 
@@ -674,7 +691,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
                     FlushPlain(i);
                     parts.Add(new UIText(text[(i + 1)..close])
                     {
-                        Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{inlineCodeColor};background-color:{inlineCodeBg};padding:0 3px;border-radius:2px;white-space:pre-wrap;",
+                        Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{inlineCodeColor};background-color:{inlineCodeBg};padding:0 3px;border-radius:2px;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;",
                     });
                     i = close + 1;
                     plainStart = i;
@@ -689,7 +706,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
                     FlushPlain(i);
                     parts.Add(new UIText(text[(i + 2)..close])
                     {
-                        Style = $"color:{strongColor};font-size:12px;line-height:17px;font-weight:600;white-space:pre-wrap;",
+                        Style = $"color:{strongColor};font-size:12px;line-height:17px;font-weight:600;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;",
                     });
                     i = close + 2;
                     plainStart = i;
@@ -702,7 +719,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         FlushPlain(text.Length);
         return new Div
         {
-            Style = "display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:0;",
+            Style = "display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:0;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;",
             Children = parts,
         };
     }

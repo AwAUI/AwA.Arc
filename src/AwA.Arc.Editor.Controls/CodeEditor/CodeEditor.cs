@@ -766,6 +766,14 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     /// </summary>
     public Func<string, IReadOnlyList<CodeEditorLocationLink>, Task<bool>>? OnShowReferences { get; set; }
 
+    /// <summary>
+    /// Optional host peek handler invoked when Peek Definition, Find References, or multi-target Go to Definition /
+    /// Declaration / Type Definition / Implementation needs to present candidate locations.
+    /// Return <see langword="true"/> when handled by the host (suppressing the built-in Peek overlay);
+    /// return <see langword="false"/> to fall back to the built-in Peek overlay.
+    /// </summary>
+    public Func<string, TextPosition, IReadOnlyList<CodeEditorLocationLink>, Task<bool>>? OnPeekLocations { get; set; }
+
     /// <summary>True while the code action quick-fix menu is currently open in this view.</summary>
     public bool IsCodeActionOpen => GetContribution<CodeActionController>(CodeActionController.Id)?.IsOpen == true;
 
@@ -1671,6 +1679,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         ExternalCommandHandler = o.ExternalCommandHandler;
         OnNavigateLocation = o.OnNavigateLocation;
         OnShowReferences = o.OnShowReferences;
+        OnPeekLocations = o.OnPeekLocations;
         SyncProps(initial: false);
     }
 

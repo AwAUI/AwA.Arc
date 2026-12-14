@@ -932,8 +932,11 @@ internal sealed class StickyScrollController : ICodeEditorContribution
     private readonly CodeEditor _editor;
     private readonly List<(int LineNumber, string Text)> _stickyLines = [];
     private readonly List<(int LineNumber, string Text)> _nextLines = [];
+    private readonly List<(int LineNumber, string Text)> _candidates = [];
+    private readonly List<(int LineNumber, string Text)> _bestCandidates = [];
     private bool _overlayActive;
-    private int _lastTopModelLine = -1;
+    private double _lastScrollTop = double.NaN;
+    private double _lastLineHeight = -1;
     private int _lastModelVersion = -1;
     private int _lastMaxLines = -1;
 
@@ -947,10 +950,13 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         _editor.DidChangeTheme += OnThemeChanged;
         _editor.DidLayoutChange += OnLayoutChanged;
         _editor.DidChangeModelLanguage += OnLanguageChanged;
+        _editor.DidChangeViewZones += OnViewZonesChanged;
+        _editor.DidChangeHiddenAreas += OnHiddenAreasChanged;
         Recompute();
     }
 
     public IReadOnlyList<(int LineNumber, string Text)> StickyLines => _stickyLines;
+    internal double VisibleHeight => _overlayActive && _stickyLines.Count > 0 ? _stickyLines.Count * _editor.Surface.LineHeight + 1.0 : 0.0;
 
     private void OnScrollChanged(AwA.Arc.Editor.ViewModel.ScrollChangedEvent e)
     {
@@ -986,16 +992,34 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     private void OnLayoutChanged(Size _)
     {
-        if (_overlayActive && _stickyLines.Count > 0) _editor.InvalidateOverlays();
+        _lastScrollTop = double.NaN;
+        Recompute(forceOverlayRefresh: _overlayActive && _stickyLines.Count > 0);
     }
 
-    private void OnLanguageChanged(ModelLanguageChangedEvent _) => Recompute(forceOverlayRefresh: true);
+    private void OnLanguageChanged(ModelLanguageChangedEvent _)
+    {
+        _lastScrollTop = double.NaN;
+        Recompute(forceOverlayRefresh: true);
+    }
+
+    private void OnViewZonesChanged(object? _)
+    {
+        _lastScrollTop = double.NaN;
+        Recompute();
+    }
+
+    private void OnHiddenAreasChanged(object? _)
+    {
+        _lastScrollTop = double.NaN;
+        Recompute();
+    }
 
     private void Recompute(bool forceOverlayRefresh = false)
     {
         if (!_editor.StickyScroll || _editor.ViewModel is not { } vm || _editor.Model.IsDisposed())
         {
-            _lastTopModelLine = -1;
+            _lastScrollTop = double.NaN;
+            _lastLineHeight = -1;
             _lastModelVersion = -1;
             _lastMaxLines = -1;
             _nextLines.Clear();
@@ -1003,47 +1027,126 @@ internal sealed class StickyScrollController : ICodeEditorContribution
             return;
         }
 
+        var surface = _editor.Surface;
+        var lineHeight = Math.Max(1.0, surface.LineHeight);
         var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        if (scrollTop < _editor.Surface.LineHeight)
+        var model = _editor.Model;
+        var ver = model.GetVersionId();
+        var maxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
+
+        if (scrollTop < lineHeight)
         {
-            _lastTopModelLine = 0;
-            _lastModelVersion = _editor.Model.GetVersionId();
-            _lastMaxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
+            _lastScrollTop = scrollTop;
+            _lastLineHeight = lineHeight;
+            _lastModelVersion = ver;
+            _lastMaxLines = maxLines;
             _nextLines.Clear();
             ApplyNextLines(forceOverlayRefresh: false);
             return;
         }
 
-        var viewLineCount = Math.Max(1, vm.GetLineCount());
-        var topViewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(scrollTop), 1, viewLineCount);
-        var topModelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(topViewLine, 1)).LineNumber;
-        var model = _editor.Model;
-        var ver = model.GetVersionId();
-        var maxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
-        if (!forceOverlayRefresh && topModelLine == _lastTopModelLine && ver == _lastModelVersion && maxLines == _lastMaxLines)
+        if (!forceOverlayRefresh
+            && !double.IsNaN(_lastScrollTop)
+            && Math.Abs(scrollTop - _lastScrollTop) < 0.5
+            && Math.Abs(lineHeight - _lastLineHeight) < 0.01
+            && ver == _lastModelVersion
+            && maxLines == _lastMaxLines)
         {
             return;
         }
-        _lastTopModelLine = topModelLine;
+
+        _lastScrollTop = scrollTop;
+        _lastLineHeight = lineHeight;
         _lastModelVersion = ver;
         _lastMaxLines = maxLines;
-        _nextLines.Clear();
 
-        var lineCount = model.GetLineCount();
+        var viewLineCount = Math.Max(1, vm.GetLineCount());
+        var topViewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(scrollTop), 1, viewLineCount);
+        var topModelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(topViewLine, 1)).LineNumber;
         var tabSize = Math.Max(1, model.GetOptions().TabSize);
         var languageId = model.GetLanguageId();
 
-        // Determine current scope indentation at topModelLine (if blank, look ahead to the next non-blank line)
+        // Monaco-style fixed-point convergence at the bottom edge of the sticky widget:
+        // recompute enclosing scopes at scrollTop + stickyCount * lineHeight until the sticky set stabilizes,
+        // dropping scopes that have already closed or scrolled past the sticky bottom edge.
+        var stickyCount = 0;
+        var seenCounts = 0u;
+        var hasBest = false;
+        var oscillated = false;
+        _nextLines.Clear();
+        _bestCandidates.Clear();
+
+        for (var iter = 0; iter < 6; iter++)
+        {
+            var effectiveScrollTop = scrollTop + stickyCount * lineHeight;
+            var effectiveViewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(effectiveScrollTop), 1, viewLineCount);
+            var effectiveModelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(effectiveViewLine, 1)).LineNumber;
+
+            ComputeEnclosingCandidates(model, topModelLine, effectiveModelLine, maxLines, tabSize, languageId, _candidates);
+
+            if (_candidates.Count == stickyCount)
+            {
+                _nextLines.Clear();
+                _nextLines.AddRange(_candidates);
+                oscillated = false;
+                break;
+            }
+
+            if (iter >= 1 && (!hasBest || _candidates.Count < _bestCandidates.Count))
+            {
+                _bestCandidates.Clear();
+                _bestCandidates.AddRange(_candidates);
+                hasBest = true;
+            }
+
+            var nextCount = _candidates.Count;
+            if (nextCount < 32 && (seenCounts & (1u << nextCount)) != 0)
+            {
+                oscillated = true;
+                break;
+            }
+
+            if (stickyCount < 32)
+            {
+                seenCounts |= 1u << stickyCount;
+            }
+            stickyCount = nextCount;
+            _nextLines.Clear();
+            _nextLines.AddRange(_candidates);
+        }
+
+        if (oscillated && hasBest)
+        {
+            _nextLines.Clear();
+            _nextLines.AddRange(_bestCandidates);
+        }
+
+        ApplyNextLines(forceOverlayRefresh);
+    }
+
+    private static void ComputeEnclosingCandidates(
+        TextModel model,
+        int topModelLine,
+        int effectiveModelLine,
+        int maxLines,
+        int tabSize,
+        string languageId,
+        List<(int LineNumber, string Text)> output)
+    {
+        output.Clear();
+        var lineCount = model.GetLineCount();
+
+        // Determine current scope indentation at effectiveModelLine (if blank, look ahead to the next non-blank line)
         var curIndent = int.MaxValue;
-        var topSpan = model.GetLineContentSpan(topModelLine);
+        var topSpan = model.GetLineContentSpan(effectiveModelLine);
         if (!IsBlank(topSpan))
         {
             curIndent = IndentOf(topSpan, tabSize);
         }
         else
         {
-            var lookAheadLimit = Math.Min(lineCount, topModelLine + 20);
-            for (var k = topModelLine + 1; k <= lookAheadLimit; k++)
+            var lookAheadLimit = Math.Min(lineCount, effectiveModelLine + 20);
+            for (var k = effectiveModelLine + 1; k <= lookAheadLimit; k++)
             {
                 var nextSpan = model.GetLineContentSpan(k);
                 if (IsBlank(nextSpan)) continue;
@@ -1054,8 +1157,8 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         }
 
         // Walk upward collecting strictly decreasing indent declaration headers
-        var minScanLine = Math.Max(1, topModelLine - MaxUpwardScanLines);
-        for (var ln = topModelLine - 1; ln >= minScanLine && _nextLines.Count < maxLines; ln--)
+        var minScanLine = Math.Max(1, effectiveModelLine - MaxUpwardScanLines);
+        for (var ln = effectiveModelLine - 1; ln >= minScanLine; ln--)
         {
             var span = model.GetLineContentSpan(ln);
             if (IsBlank(span)) continue;
@@ -1065,7 +1168,7 @@ internal sealed class StickyScrollController : ICodeEditorContribution
             var trimmed = span.Trim();
             if (IsPureCommentLine(trimmed, languageId)) continue;
 
-            if (IsBareClosingPunctuation(trimmed))
+            if (IsBareClosingPunctuation(trimmed) || StartsWithClosingBrace(trimmed))
             {
                 // Do not descend into a previously closed sibling block
                 curIndent = ind;
@@ -1081,7 +1184,7 @@ internal sealed class StickyScrollController : ICodeEditorContribution
                 {
                     var headerText = model.GetLineContent(headerLine);
                     var headerIndent = IndentOf(headerText.AsSpan(), tabSize);
-                    _nextLines.Add((headerLine, headerText));
+                    output.Add((headerLine, headerText));
                     curIndent = Math.Min(ind, headerIndent);
                     ln = headerLine;
                 }
@@ -1095,19 +1198,19 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
             if (IsBarePunctuationLine(trimmed) || IsAttributeOrDecoratorLine(trimmed)) continue;
 
-            _nextLines.Add((ln, model.GetLineContent(ln)));
+            output.Add((ln, model.GetLineContent(ln)));
             curIndent = ind;
             if (ind == 0) break;
         }
 
-        _nextLines.Reverse();
+        output.Reverse();
 
         // File-scoped namespace support: prepend top-level `namespace ...;` when outermost header is at indent 0
         var checkNamespace = false;
         var searchMaxLine = 0;
-        if (_nextLines.Count > 0)
+        if (output.Count > 0)
         {
-            var outermost = _nextLines[0];
+            var outermost = output[0];
             if (IndentOf(outermost.Text.AsSpan(), tabSize) == 0
                 && !IsFileScopedNamespace(outermost.Text.AsSpan().Trim())
                 && outermost.LineNumber > 1)
@@ -1116,10 +1219,10 @@ internal sealed class StickyScrollController : ICodeEditorContribution
                 searchMaxLine = Math.Min(MaxNamespaceScanLine, outermost.LineNumber - 1);
             }
         }
-        else if (topModelLine > 1)
+        else if (effectiveModelLine > 1)
         {
             checkNamespace = true;
-            searchMaxLine = Math.Min(MaxNamespaceScanLine, topModelLine - 1);
+            searchMaxLine = Math.Min(MaxNamespaceScanLine, effectiveModelLine - 1);
         }
 
         if (checkNamespace)
@@ -1130,17 +1233,106 @@ internal sealed class StickyScrollController : ICodeEditorContribution
                 if (IsBlank(nsSpan) || IndentOf(nsSpan, tabSize) != 0) continue;
                 if (IsFileScopedNamespace(nsSpan.Trim()))
                 {
-                    _nextLines.Insert(0, (nsLine, model.GetLineContent(nsLine)));
-                    while (_nextLines.Count > maxLines)
-                    {
-                        _nextLines.RemoveAt(_nextLines.Count - 1);
-                    }
+                    output.Insert(0, (nsLine, model.GetLineContent(nsLine)));
                     break;
                 }
             }
         }
 
-        ApplyNextLines(forceOverlayRefresh);
+        // Drop candidates already visible at/below topModelLine or effectiveModelLine,
+        // or whose block has already closed before effectiveModelLine.
+        for (var i = output.Count - 1; i >= 0; i--)
+        {
+            var (headerLine, headerText) = output[i];
+            if (headerLine >= topModelLine
+                || headerLine >= effectiveModelLine
+                || IsScopeClosedBefore(model, headerLine, headerText, effectiveModelLine, tabSize, languageId))
+            {
+                output.RemoveAt(i);
+            }
+        }
+
+        while (output.Count > maxLines)
+        {
+            output.RemoveAt(output.Count - 1);
+        }
+    }
+
+    private static bool StartsWithClosingBrace(ReadOnlySpan<char> trimmed) =>
+        !trimmed.IsEmpty && trimmed[0] == '}';
+
+    private static bool IsScopeClosedBefore(
+        TextModel model,
+        int headerLine,
+        string headerText,
+        int effectiveModelLine,
+        int tabSize,
+        string languageId)
+    {
+        var headerTrimmed = headerText.AsSpan().Trim();
+        if (IsFileScopedNamespace(headerTrimmed))
+        {
+            return false;
+        }
+
+        if (IsSelfClosedSingleLineBlock(headerTrimmed))
+        {
+            return true;
+        }
+
+        var headerIndent = IndentOf(headerText.AsSpan(), tabSize);
+        var scanEnd = Math.Min(effectiveModelLine - 1, headerLine + MaxUpwardScanLines);
+        for (var ln = headerLine + 1; ln <= scanEnd; ln++)
+        {
+            var span = model.GetLineContentSpan(ln);
+            if (IsBlank(span)) continue;
+            var trimmed = span.Trim();
+            if (IsPureCommentLine(trimmed, languageId)) continue;
+            if (StartsWithClosingBrace(trimmed) && IndentOf(span, tabSize) <= headerIndent)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSelfClosedSingleLineBlock(ReadOnlySpan<char> trimmed)
+    {
+        var openBraces = 0;
+        var closeBraces = 0;
+        var quote = '\0';
+        var escaped = false;
+        var lastSignificant = '\0';
+
+        for (var i = 0; i < trimmed.Length; i++)
+        {
+            var ch = trimmed[i];
+            if (quote != '\0')
+            {
+                if (escaped) { escaped = false; continue; }
+                if (ch == '\\') { escaped = true; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch == '/' && i + 1 < trimmed.Length && trimmed[i + 1] == '/')
+            {
+                break;
+            }
+            if (ch is '"' or '\'')
+            {
+                quote = ch;
+                lastSignificant = ch;
+                continue;
+            }
+            if (ch == '{') openBraces++;
+            else if (ch == '}') closeBraces++;
+            if (!char.IsWhiteSpace(ch)) lastSignificant = ch;
+        }
+
+        return openBraces > 0
+            && openBraces == closeBraces
+            && (lastSignificant == '}' || lastSignificant == ';' || lastSignificant == ',');
     }
 
     private static int FindDeclarationHeaderAbove(TextModel model, int braceLine, int braceIndent, int tabSize, string languageId)
@@ -1507,6 +1699,8 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         _editor.DidChangeTheme -= OnThemeChanged;
         _editor.DidLayoutChange -= OnLayoutChanged;
         _editor.DidChangeModelLanguage -= OnLanguageChanged;
+        _editor.DidChangeViewZones -= OnViewZonesChanged;
+        _editor.DidChangeHiddenAreas -= OnHiddenAreasChanged;
         _editor.SetOverlay(Id, null);
     }
 }

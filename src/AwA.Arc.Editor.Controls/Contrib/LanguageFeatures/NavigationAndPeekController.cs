@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.Threading;
@@ -90,10 +92,12 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         _editor.DidScrollChange += OnScrollChanged;
         _editor.DidChangeModelContent += OnContentChanged;
         _editor.DidChangeTextFocus += OnFocusChanged;
+        _editor.DidChangeTheme += OnThemeChanged;
     }
 
     public bool IsPeekOpen => _isOpen;
     public IReadOnlyList<LocationLink> PeekLocations => _peekLocations;
+    internal int SelectedIndex => _selectedIndex;
     internal TextRange? ActiveHoverLinkRange => _hoverLinkRange;
 
     public async Task GoToDefinitionAsync(bool peek)
@@ -112,7 +116,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             {
             }
         }
-        await HandleLocationsAsync("Definitions", results, forcePeek: peek).ConfigureAwait(false);
+        await HandleLocationsAsync("Definitions", pos, results, forcePeek: peek).ConfigureAwait(false);
     }
 
     public async Task GoToDeclarationAsync()
@@ -131,7 +135,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             {
             }
         }
-        await HandleLocationsAsync("Declarations", results, forcePeek: false).ConfigureAwait(false);
+        await HandleLocationsAsync("Declarations", pos, results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task GoToTypeDefinitionAsync()
@@ -150,7 +154,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             {
             }
         }
-        await HandleLocationsAsync("Type Definitions", results, forcePeek: false).ConfigureAwait(false);
+        await HandleLocationsAsync("Type Definitions", pos, results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task GoToImplementationAsync()
@@ -169,7 +173,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             {
             }
         }
-        await HandleLocationsAsync("Implementations", results, forcePeek: false).ConfigureAwait(false);
+        await HandleLocationsAsync("Implementations", pos, results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task FindReferencesAsync()
@@ -206,7 +210,22 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             }
         }
 
-        await HandleLocationsAsync("References", results, forcePeek: true).ConfigureAwait(false);
+        await HandleLocationsAsync("References", pos, results, forcePeek: true).ConfigureAwait(false);
+    }
+
+    public void SelectIndex(int index)
+    {
+        if (!_isOpen || index < 0 || index >= _peekLocations.Count || index == _selectedIndex) return;
+        _selectedIndex = index;
+        _editor.InvalidateOverlays();
+    }
+
+    private void MoveSelection(int delta)
+    {
+        if (!_isOpen || _peekLocations.Count <= 1) return;
+        var next = (_selectedIndex + delta) % _peekLocations.Count;
+        if (next < 0) next += _peekLocations.Count;
+        SelectIndex(next);
     }
 
     public void JumpTo(int index)
@@ -230,7 +249,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         _editor.SetOverlay(Id, null);
     }
 
-    private async Task HandleLocationsAsync(string title, List<LocationLink> locations, bool forcePeek)
+    private async Task HandleLocationsAsync(string title, TextPosition anchorPos, List<LocationLink> locations, bool forcePeek)
     {
         if (locations.Count == 0) return;
 
@@ -238,6 +257,31 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         {
             await NavigateToLocationAsync(locations[0]).ConfigureAwait(false);
             return;
+        }
+
+        if (_editor.OnPeekLocations is { } onPeek)
+        {
+            var publicResults = new CodeEditorLocationLink[locations.Count];
+            for (var i = 0; i < locations.Count; i++)
+            {
+                publicResults[i] = ToPublicLocationLink(locations[i]);
+            }
+
+            bool handled;
+            try
+            {
+                handled = await InvokeOnUiAsync(() => onPeek(title, anchorPos, publicResults)).ConfigureAwait(false);
+            }
+            catch
+            {
+                handled = false;
+            }
+
+            if (handled)
+            {
+                RunOnUi(ClosePeek);
+                return;
+            }
         }
 
         RunOnUi(() =>
@@ -370,6 +414,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
     private void OnScrollChanged(AwA.Arc.Editor.ViewModel.ScrollChangedEvent _) => ClearHoverLink();
     private void OnContentChanged(ModelContentChangedEvent _) => ClearHoverLink();
     private void OnFocusChanged(bool focused) { if (!focused) ClearHoverLink(); }
+    private void OnThemeChanged(object? _) { if (_isOpen) _editor.InvalidateOverlays(); }
 
     private void UpdateHoverLink(TextPosition pos)
     {
@@ -409,50 +454,336 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     private Node? BuildOverlay()
     {
-        if (!_isOpen || _peekLocations.Count == 0) return null;
-        var rows = new NodeList(_peekLocations.Count);
-        for (var i = 0; i < _peekLocations.Count; i++)
+        if (!_isOpen || _peekLocations.Count == 0 || _editor.Model.IsDisposed()) return null;
+
+        var selectedIdx = Math.Clamp(_selectedIndex, 0, _peekLocations.Count - 1);
+        var selectedLoc = _peekLocations[selectedIdx];
+        var surface = _editor.Surface;
+        var isDark = surface.Palette.IsDark;
+        var fontCss = FormatMonoFontFamily(_editor.EffectiveFontFamilies);
+
+        var accentHex = isDark ? "#3794FF" : "#007ACC";
+        var borderHex = isDark ? "#3C3C3C" : "#C8C8C8";
+        var headerBg = isDark ? "#252526" : "#F3F3F3";
+        var previewBg = isDark ? "#1E1E1E" : "#FFFFFF";
+        var listBg = isDark ? "#252526" : "#F3F3F3";
+        var fgHex = isDark ? "#E6E6E6" : "#1F1F1F";
+        var codeFgHex = isDark ? "#D4D4D4" : "#1E1E1E";
+        var mutedHex = isDark ? "#9D9D9D" : "#616161";
+        var lineNumHex = isDark ? "#6E7681" : "#6E7681";
+        var highlightBg = isDark ? "rgba(55,148,255,0.20)" : "rgba(0,122,204,0.14)";
+        var selectedRowBg = isDark ? "#04395E" : "#CCE8FF";
+        var selectedRowFg = isDark ? "#FFFFFF" : "#111111";
+        var badgeBg = isDark ? "#3C3C3C" : "#DFDFDF";
+        var badgeFg = isDark ? "#CCCCCC" : "#333333";
+        var hoverRowClass = isDark ? "hover:bg-[#2A2D2E]" : "hover:bg-[#E8E8E8]";
+
+        var rightInset = surface.MinimapWidth + surface.OverviewWidth + 12.0;
+        var availableW = Math.Max(320.0, surface.ViewportWidth - rightInset - 16.0);
+        var panelHeight = Math.Clamp(surface.ViewportHeight * 0.55, 168.0, 260.0);
+        var listPaneW = Math.Clamp(availableW * 0.34, 170.0, 280.0);
+
+        // Build left pane: code snippet preview around selected line
+        var previewChildren = new NodeList();
+        var selectedRange = selectedLoc.TargetSelectionRange ?? selectedLoc.Range;
+        var selectedFileName = ExtractFileName(selectedLoc.Uri);
+        var selectedDirPath = ExtractDirectoryPath(selectedLoc.Uri);
+
+        if (selectedLoc.Uri == _editor.Model.Uri)
         {
-            var idx = i;
-            var loc = _peekLocations[i];
-            var lineNo = Math.Clamp(loc.Range.StartLineNumber, 1, _editor.Model.GetLineCount());
-            var preview = loc.Uri == _editor.Model.Uri
-                ? _editor.Model.GetLineContent(lineNo).Trim()
-                : loc.Uri.AbsolutePath;
-            rows.Add(new UIButton
+            var totalLines = Math.Max(1, _editor.Model.GetLineCount());
+            var targetLine = Math.Clamp(selectedRange.StartLineNumber, 1, totalLines);
+            var startLine = Math.Max(1, targetLine - 3);
+            var endLine = Math.Min(totalLines, targetLine + 5);
+
+            for (var ln = startLine; ln <= endLine; ln++)
             {
-                Key = $"pk-{i}",
-                Class = ArcParts.Cn(
-                    "w-full flex items-center gap-2 px-2.5 py-1 text-left text-xs font-mono rounded cursor-pointer",
-                    i == _selectedIndex ? "bg-accent-subtle text-foreground" : "hover:bg-surface-muted text-secondary"),
-                OnClick = _ => JumpTo(idx),
+                var isTarget = ln == targetLine;
+                var lineText = _editor.Model.GetLineContent(ln);
+                var rowBg = isTarget ? $"background-color:{highlightBg};border-left:2px solid {accentHex};" : "border-left:2px solid transparent;";
+                var capturedIdx = selectedIdx;
+                var snippetRow = new Div
+                {
+                    Key = $"pk-prev-{ln}",
+                    Style = $"display:flex;flex-direction:row;align-items:baseline;padding:1px 8px 1px 4px;min-height:18px;cursor:pointer;{rowBg}",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        JumpTo(capturedIdx);
+                    },
+                    Children =
+                    [
+                        new UIText(ln.ToString(CultureInfo.InvariantCulture))
+                        {
+                            Style = $"width:38px;flex-shrink:0;text-align:right;padding-right:10px;color:{(isTarget ? fgHex : lineNumHex)};font-family:{fontCss};font-size:11.5px;line-height:17px;user-select:none;",
+                        },
+                        new UIText(lineText.Length == 0 ? " " : lineText)
+                        {
+                            Style = $"flex:1;min-width:0;color:{codeFgHex};font-family:{fontCss};font-size:12px;line-height:17px;white-space:pre;",
+                        },
+                    ],
+                };
+                if (isTarget)
+                {
+                    snippetRow.Attributes["data-slot"] = "code-editor-peek-preview-active-line";
+                }
+                previewChildren.Add(snippetRow);
+            }
+        }
+        else
+        {
+            var capturedIdx = selectedIdx;
+            var openTargetBtn = new UIButton
+            {
+                Style = $"align-self:flex-start;margin-top:6px;padding:4px 10px;border-radius:3px;border:1px solid {accentHex};background-color:{highlightBg};color:{fgHex};font-size:11.5px;cursor:pointer;",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    JumpTo(capturedIdx);
+                },
+                Children = [new UIText($"Open {selectedFileName}:{selectedRange.StartLineNumber}")],
+            };
+            openTargetBtn.Attributes["data-slot"] = "code-editor-peek-open-external";
+
+            previewChildren.Add(new Div
+            {
+                Style = "display:flex;flex-direction:column;gap:4px;padding:12px 14px;",
                 Children =
                 [
-                    new UIText($"L{loc.Range.StartLineNumber}:{loc.Range.StartColumn}") { Class = "text-[11px] text-accent-strong shrink-0 w-14 tabular-nums" },
-                    new UIText(preview) { Class = "truncate" },
+                    new UIText(selectedFileName)
+                    {
+                        Style = $"color:{fgHex};font-size:12.5px;font-weight:600;line-height:18px;",
+                    },
+                    new UIText(selectedLoc.Uri.AbsolutePath)
+                    {
+                        Style = $"color:{mutedHex};font-family:{fontCss};font-size:11px;line-height:16px;overflow-wrap:anywhere;word-break:break-word;",
+                    },
+                    new UIText(string.Create(CultureInfo.InvariantCulture, $"Line {selectedRange.StartLineNumber}, Column {selectedRange.StartColumn}"))
+                    {
+                        Style = $"color:{accentHex};font-family:{fontCss};font-size:11.5px;line-height:17px;",
+                    },
+                    openTargetBtn,
                 ],
             });
         }
 
-        return new Div
+        var previewPane = new Div
         {
-            Style = "position:absolute;left:24px;right:24px;bottom:14px;z-index:46;",
-            Class = "max-h-[200px] overflow-hidden rounded-panel border border-accent/60 bg-surface-raised shadow-floating flex flex-col",
-            OnPointerDown = e => e.StopPropagation(),
+            Style = $"flex:1;min-width:0;height:100%;background-color:{previewBg};overflow-y:auto;overflow-x:auto;padding:4px 0;",
+            Children = previewChildren,
+        };
+        previewPane.Attributes["data-slot"] = "code-editor-peek-preview";
+
+        // Group locations by file URI preserving first-seen order
+        var groupOrder = new List<Uri>();
+        var groups = new Dictionary<Uri, List<int>>();
+        for (var i = 0; i < _peekLocations.Count; i++)
+        {
+            var uri = _peekLocations[i].Uri;
+            if (!groups.TryGetValue(uri, out var indices))
+            {
+                indices = [];
+                groups[uri] = indices;
+                groupOrder.Add(uri);
+            }
+            indices.Add(i);
+        }
+
+        // Build right pane: file-grouped list with count badges
+        var listChildren = new NodeList(_peekLocations.Count + groupOrder.Count);
+        for (var g = 0; g < groupOrder.Count; g++)
+        {
+            var groupUri = groupOrder[g];
+            var indices = groups[groupUri];
+            var fileName = ExtractFileName(groupUri);
+
+            var countBadge = new UIText(indices.Count.ToString(CultureInfo.InvariantCulture))
+            {
+                Style = $"flex-shrink:0;padding:0 6px;border-radius:9px;background-color:{badgeBg};color:{badgeFg};font-size:10.5px;line-height:16px;font-weight:600;",
+            };
+            countBadge.Attributes["data-slot"] = "code-editor-peek-count-badge";
+
+            var fileGroupHeader = new Div
+            {
+                Key = $"pk-grp-{g}",
+                Style = $"display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin-top:{(g == 0 ? 0 : 4)}px;",
+                Children =
+                [
+                    new UIText(fileName)
+                    {
+                        Style = $"flex:1;min-width:0;color:{fgHex};font-size:11.5px;font-weight:600;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                    },
+                    countBadge,
+                ],
+            };
+            fileGroupHeader.Attributes["data-slot"] = "code-editor-peek-file-group";
+            listChildren.Add(fileGroupHeader);
+
+            for (var k = 0; k < indices.Count; k++)
+            {
+                var idx = indices[k];
+                var loc = _peekLocations[idx];
+                var locRange = loc.TargetSelectionRange ?? loc.Range;
+                var isSelected = idx == selectedIdx;
+                var lineNo = Math.Clamp(locRange.StartLineNumber, 1, Math.Max(1, _editor.Model.GetLineCount()));
+                var snippet = loc.Uri == _editor.Model.Uri
+                    ? _editor.Model.GetLineContent(lineNo).Trim()
+                    : ExtractDirectoryPath(loc.Uri);
+                if (string.IsNullOrEmpty(snippet))
+                {
+                    snippet = string.Create(CultureInfo.InvariantCulture, $"Line {locRange.StartLineNumber}");
+                }
+
+                var itemBtn = new UIButton
+                {
+                    Key = $"pk-{idx}",
+                    Class = isSelected ? null : hoverRowClass,
+                    Style = $"width:100%;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:6px;padding:3px 8px 3px 16px;margin:0;border:none;border-radius:0;text-align:left;cursor:pointer;background-color:{(isSelected ? selectedRowBg : "transparent")};color:{(isSelected ? selectedRowFg : codeFgHex)};",
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        if (idx == _selectedIndex) JumpTo(idx);
+                        else SelectIndex(idx);
+                    },
+                    Children =
+                    [
+                        new UIText(string.Create(CultureInfo.InvariantCulture, $"L{locRange.StartLineNumber}:{locRange.StartColumn}"))
+                        {
+                            Style = $"flex-shrink:0;width:46px;font-family:{fontCss};font-size:10.5px;line-height:16px;color:{(isSelected ? selectedRowFg : accentHex)};",
+                        },
+                        new UIText(snippet)
+                        {
+                            Style = $"flex:1;min-width:0;font-family:{fontCss};font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:{(isSelected ? selectedRowFg : mutedHex)};",
+                        },
+                    ],
+                };
+                itemBtn.Attributes["data-slot"] = "code-editor-peek-item";
+                listChildren.Add(itemBtn);
+            }
+        }
+
+        var listPane = new Div
+        {
+            Style = string.Create(
+                CultureInfo.InvariantCulture,
+                $"width:{listPaneW:0.#}px;flex-shrink:0;height:100%;background-color:{listBg};border-left:1px solid {borderHex};overflow-y:auto;overflow-x:hidden;padding:4px 0;display:flex;flex-direction:column;"),
+            Children = listChildren,
+        };
+        listPane.Attributes["data-slot"] = "code-editor-peek-list";
+
+        var headerBtnStyle = $"background:transparent;border:none;padding:2px 6px;margin:0;color:{mutedHex};font-size:12px;line-height:16px;cursor:pointer;border-radius:3px;";
+        var headerLeftChildren = new NodeList(3)
+        {
+            new UIText(selectedFileName)
+            {
+                Style = $"color:{fgHex};font-size:12px;font-weight:600;line-height:18px;flex-shrink:0;",
+            },
+        };
+        if (!string.IsNullOrEmpty(selectedDirPath))
+        {
+            headerLeftChildren.Add(new UIText(selectedDirPath)
+            {
+                Style = $"color:{mutedHex};font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
+            });
+        }
+        headerLeftChildren.Add(new UIText(_peekTitle)
+        {
+            Style = $"flex-shrink:0;padding:0 6px;border-radius:3px;background-color:{badgeBg};color:{badgeFg};font-size:11px;line-height:16px;",
+        });
+
+        var headerBar = new Div
+        {
+            Style = $"flex-shrink:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;background-color:{headerBg};border-bottom:1px solid {borderHex};",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center justify-between px-3 py-1.5 bg-surface-muted border-b border-border text-xs font-medium text-foreground",
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0;flex:1;overflow:hidden;",
+                    Children = headerLeftChildren,
+                },
+                new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0;",
                     Children =
                     [
-                        new UIText(_peekTitle),
-                        new UIButton { Class = "px-1.5 text-muted hover:text-foreground cursor-pointer", OnClick = _ => ClosePeek(), Children = [new UIText("×")] },
+                        new UIButton
+                        {
+                            Style = headerBtnStyle,
+                            OnClick = e => { e.StopPropagation(); MoveSelection(-1); },
+                            Children = [new UIText("↑")],
+                        },
+                        new UIButton
+                        {
+                            Style = headerBtnStyle,
+                            OnClick = e => { e.StopPropagation(); MoveSelection(1); },
+                            Children = [new UIText("↓")],
+                        },
+                        new UIButton
+                        {
+                            Style = headerBtnStyle,
+                            OnClick = e => { e.StopPropagation(); JumpTo(selectedIdx); },
+                            Children = [new UIText("↗")],
+                        },
+                        new UIButton
+                        {
+                            Style = headerBtnStyle,
+                            OnClick = e => { e.StopPropagation(); ClosePeek(); },
+                            Children = [new UIText("×")],
+                        },
                     ],
                 },
-                new Div { Class = "overflow-y-auto p-1 flex flex-col gap-0.5", Children = rows },
             ],
         };
+        headerBar.Attributes["data-slot"] = "code-editor-peek-header";
+
+        var splitBody = new Div
+        {
+            Style = "flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;",
+            Children = [previewPane, listPane],
+        };
+
+        var rootStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"position:absolute;left:16px;right:{rightInset:0.#}px;bottom:14px;height:{panelHeight:0.#}px;z-index:52;display:flex;flex-direction:column;overflow:hidden;border-radius:4px;border:1px solid {borderHex};border-top:2px solid {accentHex};background-color:{headerBg};box-shadow:0 6px 20px rgba(0,0,0,0.42);");
+
+        var root = new Div
+        {
+            Style = rootStyle,
+            OnPointerDown = e => e.StopPropagation(),
+            Children = [headerBar, splitBody],
+        };
+        root.Attributes["data-slot"] = "code-editor-peek";
+        return root;
+    }
+
+    private static string ExtractFileName(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        if (string.IsNullOrEmpty(path)) return uri.ToString();
+        var slash = path.LastIndexOf('/');
+        return slash >= 0 && slash + 1 < path.Length ? path[(slash + 1)..] : path;
+    }
+
+    private static string ExtractDirectoryPath(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        if (string.IsNullOrEmpty(path)) return string.Empty;
+        var slash = path.LastIndexOf('/');
+        return slash > 0 ? path[..slash] : string.Empty;
+    }
+
+    private static string FormatMonoFontFamily(IReadOnlyList<string> families)
+    {
+        if (families.Count == 0) return "monospace";
+        var sb = new StringBuilder();
+        for (var i = 0; i < families.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var f = families[i];
+            if (f.Contains(' ')) sb.Append('\'').Append(f).Append('\'');
+            else sb.Append(f);
+        }
+        return sb.ToString();
     }
 
     private void CaptureUiDispatcher()
@@ -528,6 +859,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         _editor.DidScrollChange -= OnScrollChanged;
         _editor.DidChangeModelContent -= OnContentChanged;
         _editor.DidChangeTextFocus -= OnFocusChanged;
+        _editor.DidChangeTheme -= OnThemeChanged;
         ClearHoverLink();
         _hoverLinkStyleReg.Dispose();
         ClosePeek();
