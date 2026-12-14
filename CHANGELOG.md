@@ -2,6 +2,25 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.7] - 2026-12-15
+
+### 修复
+
+- **DataGrid 行选择复选框事件冒泡修复（#7）**：
+  - 阻止 `AwA.Arc.DataGrid` 行内复选框点击冒泡到行号槽（gutter）的选择处理器，修复勾选/取消复选框时触发整行重选导致状态异常的问题，补充单测覆盖。
+- **Pixel 主题切换与 `SegmentedControl` 滑块闪烁修复（#5）**：
+  - 在 `ArcAppearance` 主题/外观切换期间批量提交状态更新，避免多属性逐次刷新导致页面抖动；同时确保 `SegmentedControl` 在首次布局完成前不触发错误位置动画，消除切至 Pixel 等主题时的滑块闪烁。
+- **Visual Studio 调试体验修复（#4）**：
+  - `AwA.Arc.Gallery.Desktop` 改用 `AwAUI.Desktop` 平台元包，修复在 Visual Studio 中直接打开并调试桌面画廊时的构建与运行时依赖问题。
+- **代码编辑器导航与交互完善**：
+  - 优化 `CodeEditor` 悬停提示（hover）、粘性滚动（sticky scroll）与 Peek 导航行为。
+- **NetWasm 画廊浏览器历史桥接补齐**：
+  - 在 `AwA.Arc.Gallery.NetWasm` 的 `BrowserInterop` 中补齐 `AwAUI.Browser` 所需的 5 个 `History*` JSImport 声明，恢复 NetWasm 分包正常发布。
+
+### 依赖
+
+- 发布包按 AwAUI `v0.2.16` 构建，nupkg 中的 `AwAUI.*` 依赖版本同步为 `0.2.16`。
+
 ## [0.1.6] - 2026-12-14
 
 ### 新增与完善
