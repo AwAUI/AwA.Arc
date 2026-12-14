@@ -167,8 +167,9 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         _onDidChangeCursorSelection.Add(RaiseCursorEvents);
 
         DecorationStyles.Changed += () => _surface?.InvalidateLayers(CodeEditorLayers.Background | CodeEditorLayers.Text | CodeEditorLayers.Decorations | CodeEditorLayers.Gutter);
-        Gutter.LayoutChanged += () => _surface?.UpdateConfiguration();
+        Gutter.LayoutChanged += () => { if (_attached || Document is null) _surface?.UpdateConfiguration(); };
         Gutter.Invalidated += () => _surface?.InvalidateLayers(CodeEditorLayers.Gutter);
+        InitializeDebugGutter();
 
         _surface = new CodeEditorSurface(this);
         if (document is null) _surface.UpdateConfiguration();
@@ -929,6 +930,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         && InsertSpaces == o.InsertSpaces
         && WordWrap == o.WordWrap
         && ShowLineNumbers == o.ShowLineNumbers
+        && ShowGlyphMargin == o.ShowGlyphMargin
         && ShowMinimap == o.ShowMinimap
         && ShowIndentGuides == o.ShowIndentGuides
         && SmoothScrolling == o.SmoothScrolling
@@ -958,6 +960,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         InsertSpaces = o.InsertSpaces;
         WordWrap = o.WordWrap;
         ShowLineNumbers = o.ShowLineNumbers;
+        ShowGlyphMargin = o.ShowGlyphMargin;
         ShowMinimap = o.ShowMinimap;
         ShowIndentGuides = o.ShowIndentGuides;
         SmoothScrolling = o.SmoothScrolling;
@@ -1075,6 +1078,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     protected override void OnUnmount()
     {
         _attached = false;
+        ResetDebugGutterTransientState();
         DisposeContributions();
         _surface.Detach();
         _modeContext?.Dispose();

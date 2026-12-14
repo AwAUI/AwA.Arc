@@ -385,6 +385,7 @@ internal sealed class CodeEditorSurface : IDisposable
     public void Detach()
     {
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
+        ClearGutterColumnHover();
         ReleasePointerCapture();
         if (_viewportEl is not null) _viewportEl.CustomTextInputClient = null;
         _blinkTimer?.Dispose();
@@ -814,6 +815,9 @@ internal sealed class CodeEditorSurface : IDisposable
                 dc.FillRect(new Rect((float)_gutterWidth, (float)y, (float)_contentWidth, (float)h), _palette.CurrentLineBackground);
             }
 
+            // 1b. Per-view debug execution frame highlight (top & secondary stack frames)
+            _editor.RenderDebugFrameHighlight(dc, vm, vp, scrollTop, _gutterWidth, _contentWidth);
+
             // 2. Whole-line & range background decorations (find, word highlight, bracket match, diff lines, fold bg)
             var decorations = vm.GetDecorationsInViewport(visibleRange);
             for (var i = 0; i < decorations.Count; i++)
@@ -1225,7 +1229,9 @@ internal sealed class CodeEditorSurface : IDisposable
             else afterWidth += col.EffectiveWidth;
         }
         var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
-        var lastModelLine = -1;
+        var lastModelLine = vp.StartLineNumber > 1
+            ? vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(vp.StartLineNumber - 1, 1)).LineNumber
+            : -1;
 
         for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
         {
@@ -1594,7 +1600,8 @@ internal sealed class CodeEditorSurface : IDisposable
 
         if (local.X < _gutterWidth)
         {
-            var type = local.X < GutterLeadingPadding + _editor.Gutter.GlyphMargin.EffectiveWidth
+            var glyphW = _editor.Gutter.GlyphMargin.EffectiveWidth;
+            var type = glyphW > 0 && local.X < GutterLeadingPadding + glyphW
                 ? CodeEditorMouseTargetType.GutterGlyphMargin
                 : CodeEditorMouseTargetType.GutterLineNumbers;
             var pos = new TextPosition(modelLine, 1);
@@ -1669,9 +1676,18 @@ internal sealed class CodeEditorSurface : IDisposable
         _textInputClient.ClearPreedit();
         _viewportEl?.ResetTextInputComposition();
 
-        if (e.PointerType == PointerType.Mouse && e.Button != PointerButtons.None && e.Button != PointerButtons.Left) return;
+        var isNonLeftMouse = e.PointerType == PointerType.Mouse && e.Button != PointerButtons.None && e.Button != PointerButtons.Left;
         if (_editor.ViewModel is not { } vm) return;
         var local = ToLocal(e.Position);
+
+        if (isNonLeftMouse)
+        {
+            if (local.X < _gutterWidth && TryDispatchGutterColumnPointerPressed(vm, e, local, glyphMarginOnly: true))
+            {
+                e.StopPropagation();
+            }
+            return;
+        }
 
         // Vertical scrollbar click / drag
         var scrollH = vm.ViewLayout.GetScrollHeight();
@@ -1732,36 +1748,13 @@ internal sealed class CodeEditorSurface : IDisposable
         _editor.RaiseMouseDown(mouseEvt);
         if (mouseEvt.Handled) return;
 
-        // Gutter custom columns (e.g., folding chevrons)
+        // Gutter custom columns (glyph margin breakpoints, folding chevrons, diff revert arrows)
         if (local.X < _gutterWidth && target.Position is { } gPos)
         {
-            var viewLine = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(gPos).LineNumber;
-            var y = GetY(viewLine);
-            var h = vm.ViewLayout.GetLineHeightForLineNumber(viewLine);
-            double afterWidth = 0;
-            var cols = _editor.Gutter.Columns;
-            for (var i = 0; i < cols.Count; i++)
+            if (TryDispatchGutterColumnPointerPressed(vm, e, local, glyphMarginOnly: false))
             {
-                if (!cols[i].IsBeforeLineNumbers) afterWidth += cols[i].EffectiveWidth;
-            }
-            var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
-            double beforeX = GutterLeadingPadding, afterX = lineNumRight + 4;
-            for (var i = 0; i < cols.Count; i++)
-            {
-                var col = cols[i];
-                var w = col.EffectiveWidth;
-                if (w <= 0) continue;
-                var x = col.IsBeforeLineNumbers ? beforeX : afterX;
-                if (col.IsBeforeLineNumbers) beforeX += w;
-                else afterX += w;
-                if (local.X >= x && local.X <= x + w && col.PointerPressed is { } handler)
-                {
-                    if (handler(new CodeEditorGutterPointerEvent(e, viewLine, gPos.LineNumber, new Rect((float)x, (float)y, (float)w, (float)h))))
-                    {
-                        e.StopPropagation();
-                        return;
-                    }
-                }
+                e.StopPropagation();
+                return;
             }
 
             // Line number click selects whole line
@@ -1945,6 +1938,185 @@ internal sealed class CodeEditorSurface : IDisposable
 
         var target = HitTest(local);
         _editor.RaiseMouseMove(new CodeEditorMouseEvent(e, target));
+        UpdateGutterColumnHover(vm, e, local);
+    }
+
+    private bool TryResolveGutterLine(
+        EditorViewModel vm,
+        double localY,
+        out int viewLine,
+        out int modelLine,
+        out double y,
+        out double height)
+    {
+        var lineCount = vm.GetLineCount();
+        if (lineCount <= 0)
+        {
+            viewLine = 0;
+            modelLine = 0;
+            y = 0;
+            height = 0;
+            return false;
+        }
+
+        var absY = localY + vm.ViewLayout.GetCurrentScrollTop();
+        if (absY < 0)
+        {
+            viewLine = 0;
+            modelLine = 0;
+            y = 0;
+            height = 0;
+            return false;
+        }
+
+        viewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(absY), 1, lineCount);
+        y = GetY(viewLine);
+        height = vm.ViewLayout.GetLineHeightForLineNumber(viewLine);
+
+        if (localY < y && viewLine > 1)
+        {
+            var prevLine = viewLine - 1;
+            var prevY = GetY(prevLine);
+            var prevH = vm.ViewLayout.GetLineHeightForLineNumber(prevLine);
+            if (localY >= prevY && localY < prevY + prevH)
+            {
+                viewLine = prevLine;
+                y = prevY;
+                height = prevH;
+            }
+        }
+        else if (localY >= y + height && viewLine < lineCount)
+        {
+            var nextLine = viewLine + 1;
+            var nextY = GetY(nextLine);
+            var nextH = vm.ViewLayout.GetLineHeightForLineNumber(nextLine);
+            if (localY >= nextY && localY < nextY + nextH)
+            {
+                viewLine = nextLine;
+                y = nextY;
+                height = nextH;
+            }
+        }
+
+        if (localY < y || localY >= y + height)
+        {
+            modelLine = 0;
+            return false;
+        }
+
+        modelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, 1)).LineNumber;
+        return true;
+    }
+
+    private bool TryDispatchGutterColumnPointerPressed(EditorViewModel vm, PointerEvent e, Point local, bool glyphMarginOnly)
+    {
+        if (!TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h))
+        {
+            return false;
+        }
+
+        var cols = _editor.Gutter.Columns;
+        double afterWidth = 0;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            if (!cols[i].IsBeforeLineNumbers) afterWidth += cols[i].EffectiveWidth;
+        }
+
+        var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
+        double beforeX = GutterLeadingPadding, afterX = lineNumRight + 4;
+        var glyphMargin = _editor.Gutter.GlyphMargin;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            var col = cols[i];
+            var w = col.EffectiveWidth;
+            if (w <= 0) continue;
+            var x = col.IsBeforeLineNumbers ? beforeX : afterX;
+            if (col.IsBeforeLineNumbers) beforeX += w;
+            else afterX += w;
+
+            var isGlyphMargin = ReferenceEquals(col, glyphMargin);
+            if (glyphMarginOnly && !isGlyphMargin) continue;
+
+            var hitLeft = isGlyphMargin ? 0 : x;
+            var hitRight = x + w;
+            if (local.X >= hitLeft && local.X < hitRight && col.PointerPressed is { } handler)
+            {
+                if (handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h))))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private void UpdateGutterColumnHover(EditorViewModel vm, PointerEvent e, Point local)
+    {
+        var cols = _editor.Gutter.Columns;
+        var hasHoverConsumer = false;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            if (cols[i].PointerMoved is not null)
+            {
+                hasHoverConsumer = true;
+                break;
+            }
+        }
+        if (!hasHoverConsumer) return;
+
+        if (local.X < 0 || local.X >= _gutterWidth
+            || !TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h))
+        {
+            ClearGutterColumnHover();
+            return;
+        }
+
+        double afterWidth = 0;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            if (!cols[i].IsBeforeLineNumbers) afterWidth += cols[i].EffectiveWidth;
+        }
+
+        var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
+        double beforeX = GutterLeadingPadding, afterX = lineNumRight + 4;
+        var glyphMargin = _editor.Gutter.GlyphMargin;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            var col = cols[i];
+            var w = col.EffectiveWidth;
+            if (w <= 0)
+            {
+                col.PointerMoved?.Invoke(null);
+                continue;
+            }
+
+            var x = col.IsBeforeLineNumbers ? beforeX : afterX;
+            if (col.IsBeforeLineNumbers) beforeX += w;
+            else afterX += w;
+
+            if (col.PointerMoved is not { } handler) continue;
+
+            var hitLeft = ReferenceEquals(col, glyphMargin) ? 0 : x;
+            var hitRight = x + w;
+            if (local.X >= hitLeft && local.X < hitRight)
+            {
+                handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h)));
+            }
+            else
+            {
+                handler(null);
+            }
+        }
+    }
+
+    private void ClearGutterColumnHover()
+    {
+        var cols = _editor.Gutter.Columns;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            cols[i].PointerMoved?.Invoke(null);
+        }
     }
 
     public void HandlePointerUp(PointerEvent e)
@@ -1954,7 +2126,12 @@ internal sealed class CodeEditorSurface : IDisposable
         _editor.RaiseMouseUp(new CodeEditorMouseEvent(e, target));
     }
 
-    public void HandlePointerLeave(PointerEvent e) => _editor.RaiseMouseLeave(e);
+    public void HandlePointerLeave(PointerEvent e)
+    {
+        _lastHoverLocal = new Point(float.NaN, float.NaN);
+        ClearGutterColumnHover();
+        _editor.RaiseMouseLeave(e);
+    }
 
     public void HandleWheel(WheelEvent e)
     {
