@@ -85,35 +85,42 @@ public sealed partial class GalleryAppearancePanel : Component
         EnsureFontsRegistered(root);
         bool pixel = s_isPixel.Peek();
         string font = s_fontFamily.Peek();
-        ArcTheme.Apply(t =>
+        Reactive.Batch(() =>
         {
-            t.Dark(isDark);
-            ApplyStyleAndFontOverrides(t, root, pixel, font);
+            ArcTheme.Apply(t =>
+            {
+                t.Dark(isDark);
+                ApplyStyleAndFontOverrides(t, root, pixel, font);
+            });
+            ApplyRootRendering(root, pixel, font);
         });
-        ApplyRootRendering(root, pixel, font);
     }
 
     /// <summary>Enables or disables <c>AwA.Arc.Themes.Pixel</c> and synchronizes <see cref="ArcPixelRendering"/>.</summary>
     public static void SetPixel(UIRoot? root, bool enabled)
     {
         EnsureFontsRegistered(root);
-        s_isPixel.Value = enabled;
         string font = enabled ? "pixel" : (s_fontFamily.Peek() == "pixel" ? "geist" : s_fontFamily.Peek());
-        s_fontFamily.Value = font;
-
-        ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, enabled, font));
-        ApplyRootRendering(root, enabled, font);
+        Reactive.Batch(() =>
+        {
+            s_isPixel.Value = enabled;
+            s_fontFamily.Value = font;
+            ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, enabled, font));
+            ApplyRootRendering(root, enabled, font);
+        });
     }
 
     /// <summary>Switches the active gallery font family (<c>geist</c>, <c>system</c>, or <c>pixel</c>) via <c>AwA.Arc.Fonts</c>.</summary>
     public static void SetFontFamily(UIRoot? root, string fontKey)
     {
         EnsureFontsRegistered(root);
-        s_fontFamily.Value = fontKey;
         bool pixel = s_isPixel.Peek();
-
-        ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, pixel, fontKey));
-        ApplyRootRendering(root, pixel, fontKey);
+        Reactive.Batch(() =>
+        {
+            s_fontFamily.Value = fontKey;
+            ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, pixel, fontKey));
+            ApplyRootRendering(root, pixel, fontKey);
+        });
     }
 
     /// <summary>Updates corner radius scale; exits Pixel mode automatically when non-square corners are picked.</summary>
@@ -121,18 +128,21 @@ public sealed partial class GalleryAppearancePanel : Component
     {
         s_savedCorners = corners;
         bool pixel = s_isPixel.Peek();
-        if (pixel && corners != ArcCornerStyle.Square)
+        Reactive.Batch(() =>
         {
-            s_isPixel.Value = false;
-            pixel = false;
-            if (s_fontFamily.Peek() == "pixel")
+            if (pixel && corners != ArcCornerStyle.Square)
             {
-                s_fontFamily.Value = "geist";
+                s_isPixel.Value = false;
+                pixel = false;
+                if (s_fontFamily.Peek() == "pixel")
+                {
+                    s_fontFamily.Value = "geist";
+                }
             }
-        }
-        string font = s_fontFamily.Peek();
-        ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, pixel, font));
-        ApplyRootRendering(root, pixel, font);
+            string font = s_fontFamily.Peek();
+            ArcTheme.Apply(t => ApplyStyleAndFontOverrides(t, root, pixel, font));
+            ApplyRootRendering(root, pixel, font);
+        });
     }
 
     private static void ApplyStyleAndFontOverrides(ArcThemeBuilder t, UIRoot? root, bool isPixel, string fontKey)

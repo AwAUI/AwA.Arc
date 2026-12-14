@@ -191,10 +191,11 @@ public sealed partial class SegmentedControl : Component
 
                 var trackRect = trackEl.BoundingRect;
                 var itemRect = itemEl.BoundingRect;
-                if (!trackRect.IsFinite || !itemRect.IsFinite || itemRect.Width <= 0f) return;
+                if (!trackRect.IsFinite || !itemRect.IsFinite || trackRect.Width <= 0f || itemRect.Width <= 0f) return;
 
                 // Pure scroll translates both track and item identically; skip ComputedStyle reads when relative geometry is unchanged.
                 float relLeft = itemRect.Left - trackRect.Left;
+                if (relLeft < -1f) return;
                 if (string.Equals(_lastMeasuredKey, activeKey, StringComparison.Ordinal)
                     && _thumb.Peek().Ready
                     && Math.Abs(_lastTrackWidth - trackRect.Width) <= 0.25f
@@ -212,7 +213,7 @@ public sealed partial class SegmentedControl : Component
                     && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
                     ? cs.BorderLeftWidth
                     : 0f;
-                float left = relLeft - borderLeft;
+                float left = Math.Max(0f, relLeft - borderLeft);
                 float width = itemRect.Width;
                 _appliedLeft = left;
                 _appliedWidth = width;
@@ -236,7 +237,7 @@ public sealed partial class SegmentedControl : Component
                 Action<UIRoot> onLayout = _ => Measure();
                 root.LayoutCompleted += onLayout;
                 root.RequestAfterLayout(Measure);
-                Measure();
+                if (_thumb.Peek().Ready) Measure();
                 return () => root.LayoutCompleted -= onLayout;
             }
 
