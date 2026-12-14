@@ -13,7 +13,23 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop/AwAUI.Desktop.csproj" AdditionalProperties="AwAUIDesktopTargetOS=$(AwAUIDesktopTargetOS)" />
+    <!--
+      桌面组合根与外部 NuGet 应用一致：引用平台元包，由它的 buildTransitive 把启动注册钩子
+      注入本程序集。不再使用会被 Visual Studio 忽略的 ProjectReference AdditionalProperties
+      （dotnet/msbuild#5599），避免 VS F5 调试抛 PlatformNotSupportedException。
+    -->
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Windows/AwAUI.Desktop.Windows.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.macOS/AwAUI.Desktop.macOS.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Linux/AwAUI.Desktop.Linux.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.DevTools/AwAUI.DevTools.csproj" />
   </ItemGroup>
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Windows/buildTransitive/AwAUI.Desktop.Windows.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.macOS/buildTransitive/AwAUI.Desktop.macOS.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Linux/buildTransitive/AwAUI.Desktop.Linux.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
 </Project>
