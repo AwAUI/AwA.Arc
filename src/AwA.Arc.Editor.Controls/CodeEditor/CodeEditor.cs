@@ -1037,10 +1037,15 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     public bool ShowFindReplace() => !IsEffectiveReadOnly && (GetContribution<FindController>(FindController.Id)?.Open(replace: true) ?? false);
     public void CloseFind() => GetContribution<FindController>(FindController.Id)?.Close();
 
-    public void InsertSnippet(string template)
+    /// <summary>
+    /// Inserts and activates a TextMate/VS Code snippet (<c>$1</c>, <c>${1:placeholder}</c>, <c>$2</c>, <c>$0</c>, <c>${1|a,b|}</c>),
+    /// selecting the first tab-stop so Tab advances through placeholders and finishes at <c>$0</c>.
+    /// </summary>
+    public bool InsertSnippet(string snippetBody)
     {
-        if (IsEffectiveReadOnly || string.IsNullOrEmpty(template)) return;
-        GetContribution<CodeEditorSnippetController>(CodeEditorSnippetController.Id)?.Insert(template);
+        if (!_attached || IsEffectiveReadOnly || string.IsNullOrEmpty(snippetBody)) return false;
+        OnBeforeInteractionEvent();
+        return GetContribution<CodeEditorSnippetController>(CodeEditorSnippetController.Id)?.Insert(snippetBody) ?? false;
     }
 
     public Task<object?> ExecuteCommand(string commandId, object? args = null) => CommandService.ExecuteCommand(commandId, args);

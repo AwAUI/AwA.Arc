@@ -74,19 +74,45 @@ internal sealed class CodeEditorSnippetController : ICodeEditorContribution
 
     public bool IsInSnippetMode => _groups.Count > 0;
 
-    public void Insert(string template)
+    public bool Insert(string template)
     {
-        if (_editor.IsReadOnly || _editor.ViewModel is null) return;
+        if (_editor.IsEffectiveReadOnly || _editor.ViewModel is null || string.IsNullOrEmpty(template)) return false;
         Cancel();
 
         var parsed = new SnippetParser().Parse(template, insertFinalTabstop: true, enforceFinalTabstop: true);
         var sel = _editor.GetSelection() ?? new TextSelection(1, 1, 1, 1);
         var startPos = sel.Range.Start;
         var baseOffset = _editor.Model.GetOffsetAt(startPos);
+        var eol = _editor.Model.GetEOL();
+        var lineIndent = ExtractLeadingWhitespace(_editor.Model.GetLineContent(startPos.LineNumber), startPos.Column - 1);
 
-        // Flatten text and track placeholder spans
+        // Flatten text (normalizing newlines to model EOL + start line indentation) and track placeholder spans
         var sb = new StringBuilder();
         var rawSpans = new List<(int Index, int Start, int Length, IReadOnlyList<string>? Choices)>();
+
+        void AppendNormalized(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return;
+            for (var i = 0; i < raw.Length; i++)
+            {
+                var c = raw[i];
+                if (c == '\r')
+                {
+                    if (i + 1 < raw.Length && raw[i + 1] == '\n') i++;
+                    sb.Append(eol);
+                    sb.Append(lineIndent);
+                }
+                else if (c == '\n')
+                {
+                    sb.Append(eol);
+                    sb.Append(lineIndent);
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+        }
 
         void Walk(IEnumerable<Marker> markers)
         {
@@ -99,7 +125,7 @@ internal sealed class CodeEditorSnippetController : ICodeEditorContribution
                     if (ph.Children.Count == 1 && ph.Children[0] is Choice ch)
                     {
                         choices = ch.Options.Select(o => o.Value).ToArray();
-                        if (choices.Count > 0) sb.Append(choices[0]);
+                        if (choices.Count > 0) AppendNormalized(choices[0]);
                     }
                     else
                     {
@@ -109,7 +135,7 @@ internal sealed class CodeEditorSnippetController : ICodeEditorContribution
                 }
                 else
                 {
-                    sb.Append(m.ToString());
+                    AppendNormalized(m.ToString());
                 }
             }
         }
@@ -135,8 +161,11 @@ internal sealed class CodeEditorSnippetController : ICodeEditorContribution
                 var p1 = _editor.Model.GetPositionAt(baseOffset + sp.Start);
                 var p2 = _editor.Model.GetPositionAt(baseOffset + sp.Start + sp.Length);
                 var cls = grp.Key == 0 ? FinalTabstopClass : TabstopClass;
+                var stickiness = grp.Key == 0 && sp.Length == 0
+                    ? TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+                    : TrackedRangeStickiness.AlwaysGrowsWhenTypingAtEdges;
                 decs.Add(new ModelDeltaDecoration(new TextRange(p1.LineNumber, p1.Column, p2.LineNumber, p2.Column),
-                    new ModelDecorationOptions("snippet") { ClassName = cls, Stickiness = TrackedRangeStickiness.AlwaysGrowsWhenTypingAtEdges }));
+                    new ModelDecorationOptions("snippet") { ClassName = cls, Stickiness = stickiness }));
             }
             var ids = _editor.Model.DeltaDecorations([], decs).ToList();
             _groups.Add(new TabstopGroup(grp.Key, ids, choices));
@@ -151,6 +180,16 @@ internal sealed class CodeEditorSnippetController : ICodeEditorContribution
                 Cancel();
             }
         }
+
+        return true;
+    }
+
+    private static string ExtractLeadingWhitespace(string line, int maxChars)
+    {
+        var limit = Math.Min(line.Length, Math.Max(0, maxChars));
+        var len = 0;
+        while (len < limit && (line[len] == ' ' || line[len] == '\t')) len++;
+        return len > 0 ? line[..len] : string.Empty;
     }
 
     public void Next()

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Threading;
 using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Languages;
@@ -372,39 +373,71 @@ internal sealed class InlayHintsController : ICodeEditorContribution
 
     private readonly CodeEditor _editor;
     private readonly List<IDisposable> _styleRegs = [];
+    private readonly List<IInlayHintsProvider> _subscribedProviders = [];
+    private IDispatcher? _uiDispatcher;
     private string[] _decorationIds = [];
     private CancellationTokenSource? _cts;
+    private long _requestGeneration;
+    private bool _disposed;
     private IDisposable? _inlayDebounce;
     private int _hintCount;
 
     private InlayHintsController(CodeEditor editor)
     {
         _editor = editor;
+        CaptureUiDispatcher();
         _editor.DidChangeModelContent += OnChanged;
+        _editor.LanguageFeatures.InlayHintsProvider.DidChange += OnProvidersChanged;
         _ = RefreshAsync();
     }
 
     public int HintCount => _hintCount;
 
+    private void CaptureUiDispatcher()
+    {
+        var resolved = _editor.Root?.Host?.Dispatcher ?? Reactive.CurrentThreadDispatcher;
+        if (resolved is not null) _uiDispatcher = resolved;
+        else _uiDispatcher ??= Reactive.DefaultDispatcher;
+    }
+
     public async Task RefreshAsync()
     {
-        var providers = _editor.LanguageFeatures.InlayHintsProvider.Ordered(_editor.Model);
+        if (_disposed || _editor.Model.IsDisposed()) return;
+        CaptureUiDispatcher();
+
+        var model = _editor.Model;
+        var providers = _editor.LanguageFeatures.InlayHintsProvider.Ordered(model);
+        UpdateProviderSubscriptions(providers);
         if (providers.Count == 0)
         {
-            Clear();
+            Interlocked.Increment(ref _requestGeneration);
+            CancelAndDisposeCurrentRequest();
+            RunOnUi(() =>
+            {
+                if (_disposed) return;
+                using (_editor.DecorationStyles.Batch()) Clear();
+            });
             return;
         }
 
-        _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
-        var model = _editor.Model;
+        var requestGen = Interlocked.Increment(ref _requestGeneration);
+        var requestCts = new CancellationTokenSource();
+        var previousCts = Interlocked.Exchange(ref _cts, requestCts);
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            finally { previousCts.Dispose(); }
+        }
+        var ct = requestCts.Token;
+        var version = model.GetVersionId();
         var fullRange = new TextRange(1, 1, model.GetLineCount(), model.GetLineMaxColumn(model.GetLineCount()));
 
         var hints = new List<InlayHint>();
         foreach (var p in providers)
         {
+            if (_disposed || ct.IsCancellationRequested || Volatile.Read(ref _requestGeneration) != requestGen)
+                return;
             try
             {
                 var list = await p.ProvideInlayHints(model, fullRange, ct).ConfigureAwait(false);
@@ -415,14 +448,31 @@ internal sealed class InlayHintsController : ICodeEditorContribution
             catch { }
         }
 
-        if (ct.IsCancellationRequested || model.IsDisposed()) return;
+        if (_disposed
+            || ct.IsCancellationRequested
+            || Volatile.Read(ref _requestGeneration) != requestGen
+            || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+            || model.IsDisposed()
+            || model.GetVersionId() != version)
+        {
+            return;
+        }
+
         RunOnUi(() =>
         {
-            if (ct.IsCancellationRequested || model.IsDisposed()) return;
+            if (_disposed
+                || ct.IsCancellationRequested
+                || Volatile.Read(ref _requestGeneration) != requestGen
+                || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+                || model.IsDisposed()
+                || model.GetVersionId() != version)
+            {
+                return;
+            }
+
             using (_editor.DecorationStyles.Batch())
             {
                 Clear();
-                _hintCount = hints.Count;
                 if (hints.Count == 0) return;
 
                 var decs = new List<ModelDeltaDecoration>(hints.Count);
@@ -431,33 +481,94 @@ internal sealed class InlayHintsController : ICodeEditorContribution
                     var h = hints[i];
                     var text = h.Label ?? string.Concat(h.LabelParts?.Select(static p => p.Label) ?? []);
                     if (string.IsNullOrEmpty(text)) continue;
+                    var renderedText = h.PaddingRight ? text + " " : text;
                     var cls = $"arc-inlay-{i}";
                     _styleRegs.Add(_editor.DecorationStyles.Register(cls, new CodeEditorDecorationStyle
                     {
-                        ContentText = text,
+                        ContentText = renderedText,
                         ContentMarginEm = h.PaddingLeft ? 0.35 : 0.15,
                         Background = CodeEditorThemeColor.InlayHintBackground,
                         Foreground = CodeEditorThemeColor.InlayHintForeground,
                     }));
+                    var clampedLine = Math.Clamp(h.Position.LineNumber, 1, model.GetLineCount());
+                    var clampedCol = Math.Clamp(h.Position.Column, 1, model.GetLineMaxColumn(clampedLine));
                     decs.Add(new ModelDeltaDecoration(
-                        new TextRange(h.Position.LineNumber, h.Position.Column, h.Position.LineNumber, h.Position.Column),
+                        new TextRange(clampedLine, clampedCol, clampedLine, clampedCol),
                         new ModelDecorationOptions("inlay-hint") { AfterContentClassName = cls }));
                 }
-                _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
+                _hintCount = decs.Count;
+                if (decs.Count > 0)
+                {
+                    _decorationIds = [.. model.DeltaDecorations(_decorationIds, decs)];
+                }
             }
+        });
+    }
+
+    private void CancelAndDisposeCurrentRequest()
+    {
+        var previous = Interlocked.Exchange(ref _cts, null);
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        finally { previous.Dispose(); }
+    }
+
+    private void UpdateProviderSubscriptions(IReadOnlyList<IInlayHintsProvider> providers)
+    {
+        ClearProviderSubscriptions();
+        for (var i = 0; i < providers.Count; i++)
+        {
+            var p = providers[i];
+            p.DidChangeInlayHints += OnProviderHintsChanged;
+            _subscribedProviders.Add(p);
+        }
+    }
+
+    private void ClearProviderSubscriptions()
+    {
+        for (var i = 0; i < _subscribedProviders.Count; i++)
+        {
+            _subscribedProviders[i].DidChangeInlayHints -= OnProviderHintsChanged;
+        }
+        _subscribedProviders.Clear();
+    }
+
+    private void OnProvidersChanged(int _)
+    {
+        if (_disposed) return;
+        RunOnUi(() =>
+        {
+            if (!_disposed) ScheduleRefresh(50);
+        });
+    }
+
+    private void OnProviderHintsChanged()
+    {
+        if (_disposed) return;
+        RunOnUi(() =>
+        {
+            if (!_disposed) ScheduleRefresh(50);
         });
     }
 
     private void OnChanged(ModelContentChangedEvent e)
     {
+        CaptureUiDispatcher();
+        ScheduleRefresh(250);
+    }
+
+    private void ScheduleRefresh(int delayMs)
+    {
         _inlayDebounce?.Dispose();
         _inlayDebounce = null;
+        if (_disposed) return;
         if (_editor.Root?.Clock is { } clock)
         {
-            _inlayDebounce = clock.Schedule(TimeSpan.FromMilliseconds(250), () =>
+            _inlayDebounce = clock.Schedule(TimeSpan.FromMilliseconds(delayMs), () =>
             {
                 _inlayDebounce = null;
-                _ = RefreshAsync();
+                if (!_disposed) _ = RefreshAsync();
             });
         }
         else
@@ -478,20 +589,31 @@ internal sealed class InlayHintsController : ICodeEditorContribution
         _styleRegs.Clear();
     }
 
-    private static void RunOnUi(Action action)
+    private void RunOnUi(Action action)
     {
-        var disp = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (disp is not null) disp.Post(action);
-        else action();
+        var disp = _editor.Root?.Host?.Dispatcher ?? _uiDispatcher ?? Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is not null)
+        {
+            if (disp.CheckAccess()) action();
+            else disp.Post(action);
+        }
+        else
+        {
+            action();
+        }
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _inlayDebounce?.Dispose();
         _inlayDebounce = null;
         _editor.DidChangeModelContent -= OnChanged;
-        _cts?.Cancel();
-        _cts?.Dispose();
+        _editor.LanguageFeatures.InlayHintsProvider.DidChange -= OnProvidersChanged;
+        ClearProviderSubscriptions();
+        Interlocked.Increment(ref _requestGeneration);
+        CancelAndDisposeCurrentRequest();
         using (_editor.DecorationStyles.Batch()) Clear();
     }
 }

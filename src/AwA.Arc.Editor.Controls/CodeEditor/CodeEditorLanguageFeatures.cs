@@ -186,6 +186,67 @@ public interface ICodeEditorReferenceProvider
         CancellationToken cancellationToken);
 }
 
+/// <summary>Public inlay hint kind mirroring LSP / Monaco <c>InlayHintKind</c>.</summary>
+public enum CodeEditorInlayHintKind
+{
+    Other = 0,
+    Type = 1,
+    Parameter = 2,
+}
+
+/// <summary>Public reflection-free inlay hint model rendered inline inside a line.</summary>
+public sealed record CodeEditorInlayHint(
+    TextPosition Position,
+    string Label,
+    CodeEditorInlayHintKind Kind = CodeEditorInlayHintKind.Other,
+    bool PaddingLeft = false,
+    bool PaddingRight = false,
+    string? Tooltip = null);
+
+/// <summary>Public inlay hints provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorInlayHintsProvider
+{
+    /// <summary>Raised when inlay hints for the document should be refreshed.</summary>
+    event Action? Changed { add { } remove { } }
+
+    ValueTask<IReadOnlyList<CodeEditorInlayHint>?> ProvideInlayHintsAsync(
+        EditorDocument document,
+        TextRange range,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public reflection-free parameter descriptor within a callable signature.</summary>
+public sealed record CodeEditorParameterInformation(
+    string Label,
+    string? Documentation = null);
+
+/// <summary>Public reflection-free callable signature displayed in parameter hints.</summary>
+public sealed record CodeEditorSignatureInformation(
+    string Label,
+    string? Documentation = null,
+    IReadOnlyList<CodeEditorParameterInformation>? Parameters = null,
+    int? ActiveParameter = null);
+
+/// <summary>Public reflection-free signature help payload returned by <see cref="ICodeEditorSignatureHelpProvider"/>.</summary>
+public sealed record CodeEditorSignatureHelp(
+    IReadOnlyList<CodeEditorSignatureInformation> Signatures,
+    int ActiveSignature = 0,
+    int ActiveParameter = 0);
+
+/// <summary>Public signature help (parameter hints) provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorSignatureHelpProvider
+{
+    IReadOnlyList<string>? TriggerCharacters => null;
+    IReadOnlyList<string>? RetriggerCharacters => null;
+
+    ValueTask<CodeEditorSignatureHelp?> ProvideSignatureHelpAsync(
+        EditorDocument document,
+        TextPosition position,
+        string? triggerCharacter,
+        bool isRetrigger,
+        CancellationToken cancellationToken);
+}
+
 internal static class CodeEditorCompletionMapping
 {
     public static CompletionItemKind ToInternalKind(CodeEditorCompletionKind kind) => kind switch
@@ -451,6 +512,42 @@ public sealed partial class EditorDocument
         });
     }
 
+    /// <summary>
+    /// Registers a document-scoped inlay hints provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterInlayHintsProvider(ICodeEditorInlayHintsProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicInlayHintsProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.InlayHintsProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped signature help (parameter hints) provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterSignatureHelpProvider(ICodeEditorSignatureHelpProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicSignatureHelpProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.SignatureHelpProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
     private LanguageSelector CreateDocumentScopedSelector()
     {
         var scheme = LanguageSelector.GetScheme(Resource);
@@ -573,6 +670,125 @@ public sealed partial class EditorDocument
                 result.Add(new Location(item.Uri, item.Range));
             }
             return result.Count > 0 ? result : null;
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicInlayHintsProviderAdapter : IInlayHintsProvider, IDisposable
+    {
+        private readonly EditorDocument _document;
+        private readonly ICodeEditorInlayHintsProvider _inner;
+        private readonly Action _onInnerChanged;
+        private bool _disposed;
+
+        public PublicInlayHintsProviderAdapter(EditorDocument document, ICodeEditorInlayHintsProvider inner)
+        {
+            _document = document;
+            _inner = inner;
+            _onInnerChanged = () =>
+            {
+                if (!_disposed) DidChangeInlayHints?.Invoke();
+            };
+            _inner.Changed += _onInnerChanged;
+        }
+
+        public event Action? DidChangeInlayHints;
+
+        public async Task<InlayHintList?> ProvideInlayHints(TextModel model, TextRange range, CancellationToken token)
+        {
+            if (_disposed || _document.IsDisposed || model.IsDisposed() || model.Uri != _document.Resource) return null;
+            var provided = await _inner.ProvideInlayHintsAsync(_document, range, token).ConfigureAwait(false);
+            if (_disposed || provided is null || provided.Count == 0) return null;
+
+            var hints = new List<InlayHint>(provided.Count);
+            for (var i = 0; i < provided.Count; i++)
+            {
+                var item = provided[i];
+                if (string.IsNullOrEmpty(item.Label)) continue;
+                InlayHintKind? kind = item.Kind switch
+                {
+                    CodeEditorInlayHintKind.Type => InlayHintKind.Type,
+                    CodeEditorInlayHintKind.Parameter => InlayHintKind.Parameter,
+                    _ => null,
+                };
+                hints.Add(new InlayHint(item.Position)
+                {
+                    Label = item.Label,
+                    Kind = kind,
+                    PaddingLeft = item.PaddingLeft,
+                    PaddingRight = item.PaddingRight,
+                    Tooltip = string.IsNullOrEmpty(item.Tooltip) ? (StringOrMarkdown?)null : new StringOrMarkdown(item.Tooltip),
+                });
+            }
+
+            return hints.Count > 0 ? new InlayHintList(hints) : null;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _inner.Changed -= _onInnerChanged;
+            DidChangeInlayHints = null;
+        }
+    }
+
+    private sealed class PublicSignatureHelpProviderAdapter(EditorDocument document, ICodeEditorSignatureHelpProvider inner)
+        : ISignatureHelpProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public IReadOnlyList<string>? SignatureHelpTriggerCharacters => inner.TriggerCharacters;
+        public IReadOnlyList<string>? SignatureHelpRetriggerCharacters => inner.RetriggerCharacters;
+
+        public async Task<SignatureHelpResult?> ProvideSignatureHelp(
+            TextModel model,
+            TextPosition position,
+            CancellationToken token,
+            SignatureHelpContext context)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideSignatureHelpAsync(
+                document,
+                position,
+                context.TriggerCharacter,
+                context.IsRetrigger,
+                token).ConfigureAwait(false);
+            if (_disposed || provided is null || provided.Signatures is null || provided.Signatures.Count == 0) return null;
+
+            var sigs = new List<SignatureInformation>(provided.Signatures.Count);
+            for (var i = 0; i < provided.Signatures.Count; i++)
+            {
+                var s = provided.Signatures[i];
+                if (string.IsNullOrEmpty(s.Label)) continue;
+                var paramList = s.Parameters is { Count: > 0 } ps
+                    ? ConvertParameters(ps)
+                    : Array.Empty<ParameterInformation>();
+                sigs.Add(new SignatureInformation(s.Label, paramList)
+                {
+                    Documentation = string.IsNullOrEmpty(s.Documentation) ? (StringOrMarkdown?)null : new StringOrMarkdown(s.Documentation),
+                    ActiveParameter = s.ActiveParameter,
+                });
+            }
+
+            if (sigs.Count == 0) return null;
+            return new SignatureHelpResult(new SignatureHelp(sigs, provided.ActiveSignature, provided.ActiveParameter));
+        }
+
+        private static ParameterInformation[] ConvertParameters(IReadOnlyList<CodeEditorParameterInformation> parameters)
+        {
+            var result = new ParameterInformation[parameters.Count];
+            for (var i = 0; i < parameters.Count; i++)
+            {
+                var p = parameters[i];
+                result[i] = new ParameterInformation
+                {
+                    Label = p.Label,
+                    Documentation = string.IsNullOrEmpty(p.Documentation) ? (StringOrMarkdown?)null : new StringOrMarkdown(p.Documentation),
+                };
+            }
+            return result;
         }
 
         public void Dispose() => _disposed = true;
@@ -776,6 +992,35 @@ public sealed partial class CodeEditor
     /// <summary>Explicitly refreshes CodeLens annotations from all registered providers for this view.</summary>
     public Task RefreshCodeLensesAsync() =>
         _attached ? (GetContribution<CodeLensController>(CodeLensController.Id)?.RefreshAsync() ?? Task.CompletedTask) : Task.CompletedTask;
+
+    /// <summary>True while the parameter hints (signature help) popup widget is currently visible in this view.</summary>
+    public bool IsParameterHintsOpen =>
+        _attached && TryGetExistingContribution<ParameterHintsController>(ParameterHintsController.Id)?.IsOpen == true;
+
+    /// <summary>Explicitly triggers parameter hints (signature help) at the primary cursor position.</summary>
+    public Task TriggerParameterHintsAsync()
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<ParameterHintsController>(ParameterHintsController.Id)?.TriggerAsync(SignatureHelpTriggerKind.Invoke, null)
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Closes the parameter hints (signature help) popup widget if currently open.</summary>
+    public void HideParameterHints() =>
+        TryGetExistingContribution<ParameterHintsController>(ParameterHintsController.Id)?.Hide();
+
+    /// <summary>Number of active inlay hints currently rendered in this editor view.</summary>
+    public int InlayHintCount =>
+        _attached ? (GetContribution<InlayHintsController>(InlayHintsController.Id)?.HintCount ?? 0) : 0;
+
+    /// <summary>Explicitly refreshes inlay hints from all registered providers for this view.</summary>
+    public Task RefreshInlayHintsAsync() =>
+        _attached ? (GetContribution<InlayHintsController>(InlayHintsController.Id)?.RefreshAsync() ?? Task.CompletedTask) : Task.CompletedTask;
+
+    /// <summary>True while an interactive snippet tab-stop session is active in this editor view.</summary>
+    public bool IsInSnippetMode =>
+        _attached && TryGetExistingContribution<CodeEditorSnippetController>(CodeEditorSnippetController.Id)?.IsInSnippetMode == true;
 
     /// <summary>Navigates to (or peeks) the definition of the symbol at the primary cursor.</summary>
     public Task GoToDefinitionAsync(bool peek = false)

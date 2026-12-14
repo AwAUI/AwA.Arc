@@ -70,6 +70,8 @@ internal static class CodeEditorContributions
         ContentHoverController.HideHoverCommand,
         ParameterHintsController.TriggerAction,
         ParameterHintsController.CloseCommand,
+        ParameterHintsController.PrevOverloadCommand,
+        ParameterHintsController.NextOverloadCommand,
         CodeActionController.QuickFixAction,
         CodeActionController.CloseCommand,
         RenameController.RenameAction,
