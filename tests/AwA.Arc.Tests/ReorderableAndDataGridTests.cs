@@ -259,4 +259,60 @@ public sealed class ReorderableAndDataGridTests(ITestOutputHelper output)
 
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public void DataGrid_Virtualized10000Rows_ScrollsWithZeroRebuilds_ReusesRowSlots_AndUpdatesVisibleContent()
+    {
+        using var host = new ArcTestHost(width: 1100f, height: 880f);
+        var entry = GalleryCatalog.AllComponents.Single(e => e.Slug == "data-grid");
+        var toasts = new ToastStore();
+        host.Mount(new GalleryPageView { Entry = entry, Toasts = toasts });
+
+        var viewport = host.FindAll(e => e.GetAttribute("role") == "grid" && e.Owner is DataGrid).Single();
+        var grid = Assert.IsType<DataGrid>(viewport.Owner);
+        var initialRows = host.FindAllBySlot("arc-datagrid-row");
+        Assert.InRange(initialRows.Count, 12, 32);
+        Assert.Contains("Northwind Freight", initialRows[0].TextContent, StringComparison.Ordinal);
+
+        int buildsBeforeScroll = grid.BuildCount;
+        var sc = viewport.ScrollController;
+        float maxY = sc.MaxOffset.Y;
+        Assert.True(maxY > 300_000f);
+
+        // Scroll down to middle (~row 5000) and verify visible rows recycled in-place with zero DataGrid.Build() calls
+        for (float y = 0f; y <= 200_000f; y += 8_000f)
+        {
+            sc.JumpTo(0, y);
+            host.Frame();
+        }
+
+        var midRows = host.FindAllBySlot("arc-datagrid-row");
+        Assert.Equal(initialRows.Count, midRows.Count);
+        for (int i = 0; i < initialRows.Count; i++)
+        {
+            Assert.Same(initialRows[i], midRows[i]);
+        }
+        Assert.Equal(buildsBeforeScroll, grid.BuildCount);
+        Assert.Contains(midRows, r => r.TextContent.Contains("500", StringComparison.Ordinal));
+        Assert.DoesNotContain(midRows, r => r.TextContent.Contains("Northwind Freight", StringComparison.Ordinal));
+
+        // Scroll to bottom and back to top
+        for (float y = 200_000f; y <= maxY; y += 16_000f)
+        {
+            sc.JumpTo(0, y);
+            host.Frame();
+        }
+        for (float y = maxY; y >= 0f; y -= 16_000f)
+        {
+            sc.JumpTo(0, y);
+            host.Frame();
+        }
+        sc.JumpTo(0, 0f);
+        host.Frame();
+
+        Assert.Equal(buildsBeforeScroll, grid.BuildCount);
+        var backAtTopRows = host.FindAllBySlot("arc-datagrid-row");
+        Assert.Contains(backAtTopRows, r => r.TextContent.Contains("Northwind Freight", StringComparison.Ordinal));
+        Assert.Empty(host.Diagnostics);
+    }
 }

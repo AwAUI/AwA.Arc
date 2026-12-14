@@ -264,6 +264,7 @@ public sealed partial class DataGrid : Component
         _cachedColFilters = null;
         _cachedDeleted = null;
         _cachedSorts = null;
+        ClearVirtualSlotCaches();
     }
 
     private string ReadCell(DataGridRow row, string colKey, Dictionary<string, Dictionary<string, string>> edits)
@@ -324,7 +325,7 @@ public sealed partial class DataGrid : Component
         bool filterRowOpen = _filterRowOpen.Value;
         var colFilters = _colFilters.Value;
         var density = _initialized ? _density.Value : DefaultDensity;
-        float scrollTop = _scrollTop.Value;
+        float stateScrollTop = _scrollTop.Value;
         var edits = _edits.Value;
         var anchor = _anchor.Value;
         var extent = _extent.Value;
@@ -456,62 +457,8 @@ public sealed partial class DataGrid : Component
             activeRows = filtered.GetRange(startIdx, Math.Max(0, endIdx - startIdx));
         }
 
-        // Build display list (flat or grouped by groupByCol)
-        var displayItems = new List<DisplayItem>(activeRows.Count);
-        Dictionary<string, Dictionary<string, (double Sum, int Count)>>? groupSubtotals = null;
-        if (!string.IsNullOrEmpty(groupByCol))
-        {
-            var groups = new Dictionary<string, List<DataGridRow>>(StringComparer.Ordinal);
-            var groupOrder = new List<string>();
-            for (int i = 0; i < activeRows.Count; i++)
-            {
-                string gk = ReadCell(activeRows[i], groupByCol, edits);
-                if (string.IsNullOrEmpty(gk)) gk = "(Empty)";
-                if (!groups.TryGetValue(gk, out var list))
-                {
-                    list = new List<DataGridRow>();
-                    groups[gk] = list;
-                    groupOrder.Add(gk);
-                }
-                list.Add(activeRows[i]);
-            }
-
-            groupSubtotals = new Dictionary<string, Dictionary<string, (double, int)>>(groupOrder.Count, StringComparer.Ordinal);
-            int rowNum = startIdx + 1;
-            for (int g = 0; g < groupOrder.Count; g++)
-            {
-                string gk = groupOrder[g];
-                var gRows = groups[gk];
-                var subs = new Dictionary<string, (double, int)>(StringComparer.Ordinal);
-                for (int c = 0; c < visibleCols.Count; c++)
-                {
-                    var col = visibleCols[c];
-                    if (!IsNumericCol(col)) continue;
-                    double s = 0; int cnt = 0;
-                    for (int r = 0; r < gRows.Count; r++)
-                    {
-                        if (TryParseNumeric(ReadCell(gRows[r], col.Key, edits), out double nv)) { s += nv; cnt++; }
-                    }
-                    subs[col.Key] = (s, cnt);
-                }
-                groupSubtotals[gk] = subs;
-                displayItems.Add(new DisplayItem(true, gk, gk, gRows.Count, null, 0));
-                if (!collapsedGroups.Contains(gk))
-                {
-                    for (int r = 0; r < gRows.Count; r++)
-                    {
-                        displayItems.Add(new DisplayItem(false, gk, null, 0, gRows[r], rowNum++));
-                    }
-                }
-            }
-        }
-        else
-        {
-            for (int i = 0; i < activeRows.Count; i++)
-            {
-                displayItems.Add(new DisplayItem(false, null, null, 0, activeRows[i], startIdx + i + 1));
-            }
-        }
+        // Memoized display list (flat or grouped by groupByCol) — avoids ~400KB LOH List<DisplayItem>(10_000) allocation per scroll/interaction!
+        GetOrBuildDisplayItems(activeRows, startIdx, groupByCol, collapsedGroups, edits, hiddenCols, visibleCols, out var displayItems, out var groupSubtotals);
 
         float rowH = density switch
         {
@@ -527,6 +474,8 @@ public sealed partial class DataGrid : Component
         float viewH = MathF.Max(160f, MaxHeight);
         int totalDisplay = displayItems.Count;
         bool virtualize = PageSize <= 0 && totalDisplay > 30;
+        bool useRecycledSlots = virtualize && string.IsNullOrEmpty(groupByCol);
+        float scrollTop = useRecycledSlots ? _lastScrollTop : stateScrollTop;
         int visStart = virtualize ? Math.Max(0, (int)MathF.Floor(scrollTop / rowH) - 6) : 0;
         int visEnd = virtualize ? Math.Min(totalDisplay, (int)MathF.Ceiling((scrollTop + viewH) / rowH) + 6) : totalDisplay;
 
@@ -648,6 +597,8 @@ public sealed partial class DataGrid : Component
             {
                 _query.Value = e.Value;
                 _page.Value = 1;
+                _lastScrollTop = 0f;
+                _forceResetSlots = true;
                 _scrollTop.Value = 0f;
             },
         };
@@ -1138,6 +1089,93 @@ public sealed partial class DataGrid : Component
                 ],
             });
         }
+        else if (useRecycledSlots)
+        {
+            _flipAnimator.Cancel();
+            SyncRecycledSlotsForBuild(
+                displayItems, visibleCols, edits, selected, selMinR, selMaxR,
+                scrollTop, viewH, rowH, editingCell);
+            var bodyNodes = BuildRecycledBodyNodes(
+                displayItems, visibleCols, colWidths, stickyLefts, lastPinnedIdx,
+                edits, selected, editingCell, editDraft, editInvalid, flashedKeys,
+                selMinR, selMaxR, rowH);
+
+            // Floating spring-animated selection & fill-handle overlay layers (imperative 60Hz updates -> zero per-frame VDOM rebuilds)
+            ClearOverlayStyleOverrides();
+            if (_fillRect.Active && hasFillPreview)
+            {
+                var fillOverlay = new Div
+                {
+                    Key = "__arc-fill-rect",
+                    Ref = _fillOverlayRef,
+                    Class = "pointer-events-none absolute top-0 left-0 z-[24] rounded-[2px] border-[1.5px] border-dashed border-accent bg-accent-subtle/35",
+                    Style = FormattableString.Invariant($"transform: translate3d({_fillRect.X:0.##}px, {_fillRect.Y:0.##}px, 0); width: {_fillRect.W:0.##}px; height: {_fillRect.H:0.##}px;"),
+                };
+                fillOverlay.Attributes["data-slot"] = "arc-datagrid-fill-rect";
+                bodyNodes.Add(fillOverlay);
+            }
+
+            if (_selRect.Active && selMinR >= 0 && selMinC >= 0 && selMaxC < visibleCols.Count)
+            {
+                var selOverlay = new Div
+                {
+                    Key = "__arc-sel-rect",
+                    Ref = _selOverlayRef,
+                    Class = "pointer-events-none absolute top-0 left-0 z-[25] rounded-[2px] border border-accent bg-accent-subtle/20",
+                    Style = FormattableString.Invariant($"transform: translate3d({_selRect.X:0.##}px, {_selRect.Y:0.##}px, 0); width: {_selRect.W:0.##}px; height: {_selRect.H:0.##}px;"),
+                };
+                selOverlay.Attributes["data-slot"] = "arc-datagrid-selection-rect";
+                bodyNodes.Add(selOverlay);
+            }
+
+            if (_actRect.Active && anchor.HasValue && !editingCell.HasValue)
+            {
+                var actOverlay = new Div
+                {
+                    Key = "__arc-act-rect",
+                    Ref = _actOverlayRef,
+                    Class = "pointer-events-none absolute top-0 left-0 z-[26] rounded-[2px] border-2 border-accent",
+                    Style = FormattableString.Invariant($"transform: translate3d({_actRect.X:0.##}px, {_actRect.Y:0.##}px, 0); width: {_actRect.W:0.##}px; height: {_actRect.H:0.##}px;"),
+                };
+                actOverlay.Attributes["data-slot"] = "arc-datagrid-active-rect";
+                bodyNodes.Add(actOverlay);
+            }
+
+            // Fill handle mounted as a direct interactive sibling (never inside pointer-events-none!)
+            if (_selRect.Active && selMinR >= 0 && selMinC >= 0 && selMaxC < visibleCols.Count && !editingCell.HasValue && visibleCols[selMaxC].Editable)
+            {
+                double hx = _selRect.X + _selRect.W - 8.0;
+                double hy = _selRect.Y + _selRect.H - 8.0;
+                var fillHandle = new Div
+                {
+                    Key = "__arc-fill-handle",
+                    Ref = _fillHandleRef,
+                    Class = "absolute z-[28] flex size-[16px] items-center justify-center cursor-crosshair",
+                    Style = FormattableString.Invariant($"left: {hx:0.##}px; top: {hy:0.##}px;"),
+                    OnPointerDown = e => BeginFillDrag(e, selMaxR, selMaxC),
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "pointer-events-none size-[8px] rounded-[2px] border-[1.5px] border-surface bg-accent shadow-sm",
+                        },
+                    ],
+                };
+                fillHandle.Attributes["data-slot"] = "arc-datagrid-fill-handle";
+                bodyNodes.Add(fillHandle);
+            }
+
+            scrollContentChildren.Add(new Div
+            {
+                Ref = _bodyRef,
+                Class = editingCell.HasValue ? "relative z-40 w-full" : "relative z-0 w-full",
+                Style = FormattableString.Invariant($"height: {totalDisplay * rowH:0}px; min-width: {totalColW:0}px;"),
+                OnPointerMove = e => HandleBodyPointerMove(e),
+                OnPointerUp = e => FinishPointerInteractions(e, displayItems, visibleCols, edits),
+                OnPointerCancel = e => FinishPointerInteractions(e, displayItems, visibleCols, edits),
+                Children = bodyNodes,
+            });
+        }
         else
         {
             _flipAnimator.BeginBuild(isAbsolutePositioned: virtualize);
@@ -1597,7 +1635,11 @@ public sealed partial class DataGrid : Component
                     _scrollLeft = e.Offset.X;
                     SnapPinnedOverlaysOnHorizontalScroll();
                 }
-                if (virtualize)
+                if (useRecycledSlots)
+                {
+                    UpdateRecycledSlotsForScroll(e.Offset.Y, viewH, rowH, displayItems.Count);
+                }
+                else if (virtualize)
                 {
                     float bufferPx = rowH * 2f;
                     float renderedTop = visStart * rowH;
@@ -1688,6 +1730,12 @@ public sealed partial class DataGrid : Component
                 new Div { Class = "flex items-center gap-2", Children = statusRight },
             ],
         });
+
+        UseEffect(() =>
+        {
+            FlushPendingRecycledSlotStates();
+            return null;
+        }, _lastSyncedDataKey, _slotVisStart, _slotVisEnd);
 
         var gridCard = new Div
         {
@@ -2682,6 +2730,8 @@ public sealed partial class DataGrid : Component
         else next[colKey] = val.Trim();
         _colFilters.Value = next;
         _page.Value = 1;
+        _lastScrollTop = 0f;
+        _forceResetSlots = true;
         _scrollTop.Value = 0f;
     }
 

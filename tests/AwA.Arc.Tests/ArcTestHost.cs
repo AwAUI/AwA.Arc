@@ -122,7 +122,7 @@ public sealed class ArcTestHost : IDisposable
         float effectiveScale = scaleOverride is > 0f ? scaleOverride.Value : Pipeline.Scale;
         var px = PixelSize.FromSize(Pipeline.Viewport, effectiveScale);
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
-        target.Render(Pipeline.Frame, new RenderOptions(clear ?? Color.White));
+        target.Render(Pipeline.Frame, new RenderOptions(clear ?? Color.White, visualSlots: Pipeline.VisualSlots));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;
@@ -152,7 +152,7 @@ public sealed class ArcTestHost : IDisposable
         dc.DrawDisplayList(Pipeline.Frame);
         var translated = dc.Finish();
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
-        target.Render(translated, new RenderOptions(clear ?? Color.White));
+        target.Render(translated, new RenderOptions(clear ?? Color.White, visualSlots: Pipeline.VisualSlots));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;
@@ -176,7 +176,7 @@ public sealed class ArcTestHost : IDisposable
             return null;
         }
         using var target = (BitmapRenderTarget)Backend.CreateOffscreenTarget(px, effectiveScale);
-        target.Render(list, new RenderOptions(clear ?? Color.Transparent));
+        target.Render(list, new RenderOptions(clear ?? Color.Transparent, visualSlots: Pipeline.VisualSlots));
         var copy = new Bitmap(px);
         target.Bitmap.CopyTo(copy);
         return copy;
