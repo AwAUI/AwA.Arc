@@ -232,4 +232,19 @@ internal static partial class BrowserInterop
 
     [JSImport("switchBundle", ModuleName)]
     public static partial void SwitchBundle(string bundle, string slug, bool dark);
+
+    [JSImport("historyInit", ModuleName)]
+    public static partial void HistoryInit();
+
+    [JSImport("historyGetLocation", ModuleName)]
+    public static partial string? HistoryGetLocation();
+
+    [JSImport("historyPush", ModuleName)]
+    public static partial void HistoryPush(string location);
+
+    [JSImport("historyReplace", ModuleName)]
+    public static partial void HistoryReplace(string location);
+
+    [JSImport("historyGo", ModuleName)]
+    public static partial void HistoryGo(int delta);
 }
