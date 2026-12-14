@@ -2,6 +2,12 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [未发布]
+
+### 修复
+
+- 修复 Visual Studio 中启动/调试 `samples/AwA.Arc.Gallery.Desktop` 时抛 `PlatformNotSupportedException`（“AwAUI.Desktop 没有为目标平台引用窗口后端”）、而 `dotnet run` 正常的问题：改用与外部 NuGet 应用一致的平台元包（`AwAUI.Desktop.Windows / macOS / Linux`）+ `buildTransitive` 注册钩子，不再依赖 Visual Studio 会忽略的 `ProjectReference AdditionalProperties`（dotnet/msbuild#5599）。
+
 ## [0.1.3] - 2026-12-13
 
 ### 新增与完善

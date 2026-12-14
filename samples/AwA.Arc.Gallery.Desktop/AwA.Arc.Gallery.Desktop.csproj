@@ -13,7 +13,25 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop/AwAUI.Desktop.csproj" AdditionalProperties="AwAUIDesktopTargetOS=$(AwAUIDesktopTargetOS)" />
+    <!--
+      桌面组合根与外部 NuGet 应用一致：引用平台元包，由它的 buildTransitive 把启动注册钩子
+      注入本程序集。不要再用 AdditionalProperties="AwAUIDesktopTargetOS=..." 让 AwAUI.Desktop
+      在仓库内产生平台变体——Visual Studio 构建时会忽略 ProjectReference 上的 AdditionalProperties
+      （dotnet/msbuild#5599），按中立属性单独构建 AwAUI.Desktop 并复制进本机关输出，
+      调试启动时就会抛 PlatformNotSupportedException（dotnet run 只构建引用图，所以正常）。
+    -->
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Windows/AwAUI.Desktop.Windows.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.macOS/AwAUI.Desktop.macOS.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Linux/AwAUI.Desktop.Linux.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
     <ProjectReference Include="$(AwAUIRoot)src/AwAUI.DevTools/AwAUI.DevTools.csproj" />
   </ItemGroup>
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Windows/buildTransitive/AwAUI.Desktop.Windows.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.macOS/buildTransitive/AwAUI.Desktop.macOS.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Linux/buildTransitive/AwAUI.Desktop.Linux.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
 </Project>
