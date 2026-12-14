@@ -1,5 +1,6 @@
 using AwAUI;
 using AwAUI.Platform;
+using AwAUI.Threading;
 using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Cursor;
@@ -61,6 +62,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
     private readonly CodeEditor _editor;
     private readonly IContextKey<bool> _peekVisibleKey;
     private readonly IDisposable _hoverLinkStyleReg;
+    private IDispatcher? _uiDispatcher;
     private string _peekTitle = string.Empty;
     private List<LocationLink> _peekLocations = [];
     private int _selectedIndex;
@@ -73,6 +75,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
     private NavigationAndPeekController(CodeEditor editor)
     {
         _editor = editor;
+        CaptureUiDispatcher();
         _peekVisibleKey = PeekVisibleKey.BindTo(editor.ContextKeyService);
         _hoverLinkStyleReg = editor.DecorationStyles.Register(GoToHoverLinkClass, new CodeEditorDecorationStyle
         {
@@ -95,6 +98,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public async Task GoToDefinitionAsync(bool peek)
     {
+        CaptureUiDispatcher();
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.DefinitionProvider.Ordered(_editor.Model))
@@ -113,6 +117,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public async Task GoToDeclarationAsync()
     {
+        CaptureUiDispatcher();
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.DeclarationProvider.Ordered(_editor.Model))
@@ -131,6 +136,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public async Task GoToTypeDefinitionAsync()
     {
+        CaptureUiDispatcher();
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.TypeDefinitionProvider.Ordered(_editor.Model))
@@ -149,6 +155,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public async Task GoToImplementationAsync()
     {
+        CaptureUiDispatcher();
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.ImplementationProvider.Ordered(_editor.Model))
@@ -167,6 +174,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public async Task FindReferencesAsync()
     {
+        CaptureUiDispatcher();
         if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         var ctx = new ReferenceContext(IncludeDeclaration: true);
@@ -191,7 +199,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             }
             try
             {
-                await onShowRefs("References", publicResults).ConfigureAwait(false);
+                await InvokeOnUiAsync(() => onShowRefs("References", publicResults)).ConfigureAwait(false);
             }
             catch
             {
@@ -251,7 +259,8 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             bool handled;
             try
             {
-                handled = await handler(ToPublicLocationLink(loc)).ConfigureAwait(false);
+                var publicLink = ToPublicLocationLink(loc);
+                handled = await InvokeOnUiAsync(() => handler(publicLink)).ConfigureAwait(false);
             }
             catch
             {
@@ -301,6 +310,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     private void OnMouseMove(CodeEditorMouseEvent e)
     {
+        CaptureUiDispatcher();
         _lastHoverTargetType = e.Target.Type;
         _lastHoverPos = e.Target.Position;
         if (IsGoToModifierHeld(e.Event.Modifiers)
@@ -317,6 +327,7 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
+        CaptureUiDispatcher();
         ClearHoverLink();
         if (e.Handled) return;
         if (!IsGoToModifierHeld(e.Event.Modifiers) || (e.Event.Modifiers & KeyModifiers.Shift) != 0) return;
@@ -444,11 +455,67 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         };
     }
 
+    private void CaptureUiDispatcher()
+    {
+        var resolved = _editor.Root?.Host?.Dispatcher ?? Reactive.CurrentThreadDispatcher;
+        if (resolved is not null) _uiDispatcher = resolved;
+        else _uiDispatcher ??= Reactive.DefaultDispatcher;
+    }
+
     private void RunOnUi(Action action)
     {
-        var disp = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (disp is not null) disp.Post(action);
-        else action();
+        var disp = _editor.Root?.Host?.Dispatcher ?? _uiDispatcher ?? Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is not null)
+        {
+            if (disp.CheckAccess()) action();
+            else disp.Post(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private Task<TResult> InvokeOnUiAsync<TResult>(Func<Task<TResult>> callback)
+    {
+        var disp = _editor.Root?.Host?.Dispatcher ?? _uiDispatcher ?? Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is null || disp.CheckAccess())
+        {
+            return callback();
+        }
+
+        var tcs = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        disp.Post(() =>
+        {
+            try
+            {
+                var task = callback();
+                if (task.IsCompleted)
+                {
+                    if (task.IsFaulted) tcs.TrySetException(task.Exception!.InnerExceptions);
+                    else if (task.IsCanceled) tcs.TrySetCanceled();
+                    else tcs.TrySetResult(task.Result);
+                    return;
+                }
+                task.ContinueWith(
+                    static (t, state) =>
+                    {
+                        var completion = (TaskCompletionSource<TResult>)state!;
+                        if (t.IsFaulted) completion.TrySetException(t.Exception!.InnerExceptions);
+                        else if (t.IsCanceled) completion.TrySetCanceled();
+                        else completion.TrySetResult(t.Result);
+                    },
+                    tcs,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+        return tcs.Task;
     }
 
     public void Dispose()

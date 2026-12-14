@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.Platform;
 using AwAUI.Tailwind;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
 
@@ -27,27 +29,52 @@ public enum TerminalUnfocusedCursorStyle
 /// <summary>
 /// Interactive VT100/ANSI/xterm terminal view component for AwAUI backed by <see cref="ITerminalBackend"/>
 /// (defaulting to a built-in pure-managed <see cref="ManagedVtBackend"/>). Supports SGR 16/256/TrueColor,
+/// native GPU/AwAUI.Text monospace rendering with ASCII <see cref="GlyphRun"/> batching and full Unicode/CJK shaping,
 /// row caching, box-drawing custom glyphs, cursor shapes, decorations, selection, search highlights,
 /// keyboard encoding, and IME composition preview.
 /// </summary>
 public sealed partial class TerminalView : Component
 {
+    [ThreadStatic]
+    private static List<ushort>? t_glyphScratch;
+    [ThreadStatic]
+    private static List<Point>? t_posScratch;
+
+    internal struct TerminalRenderStats
+    {
+        public int GlyphRunBatches;
+        public int ShapedLayoutDraws;
+        public int FallbackGlyphDraws;
+    }
+
     private readonly State<int> _revision = new(0);
     private readonly State<string?> _localImeText = new((string?)null);
     private readonly Ref<Element> _surfaceRef = new();
     private readonly TerminalRowCache _rowCache = new();
+    private readonly TerminalGlyphLayoutCache _glyphLayoutCache = new();
     private ManagedVtBackend? _ownedBackend;
     private ITerminalBackend? _subscribedBackend;
+    private TerminalTextMetrics? _resolvedTextMetrics;
+    private string? _cachedFontFamily;
     private bool _selecting;
     private ViewportPoint _dragAnchor;
     private ViewportPoint _lastDragPt;
     private int _lastCols = -1;
     private int _lastRows = -1;
+    private int _lastReportedCols = -1;
+    private int _lastReportedRows = -1;
+    private Rect _lastMeasuredContentBox;
+    private bool? _nativeFocused;
     private int _buildCount;
     private int _paintVersion;
     private readonly Action<DrawingSurfacePaintContext> _drawTerminal;
 
     internal int BuildCount => _buildCount;
+    internal int LastGlyphRunBatchCount { get; private set; }
+    internal int LastShapedLayoutDrawCount { get; private set; }
+    internal int LastFallbackGlyphDrawCount { get; private set; }
+    internal bool UsedRealTextMetrics => _resolvedTextMetrics is not null;
+    internal int CachedGlyphLayoutCount => _glyphLayoutCache.Count;
 
     public TerminalView()
     {
@@ -74,6 +101,25 @@ public sealed partial class TerminalView : Component
     public float Height { get; set; } = 400f;
     public float Padding { get; set; } = 8f;
     public bool ShowHeader { get; set; }
+
+    /// <summary>
+    /// When <see langword="true"/> (default), wraps the terminal in a rounded panel border.
+    /// Set to <see langword="false"/> to embed flat and borderless inside IDE panels.
+    /// </summary>
+    public bool ShowBorder { get; set; } = true;
+
+    /// <summary>
+    /// When <see langword="true"/> (or when <see cref="Width"/>/<see cref="Height"/> is <see cref="float.NaN"/> or &lt;= 0),
+    /// expands the terminal surface to fill its parent container dynamically.
+    /// </summary>
+    public bool FillContainer { get; set; }
+
+    /// <summary>
+    /// Raised whenever the measured terminal grid dimensions <c>(cols, rows)</c> derived from the surface content box
+    /// and real font <see cref="CellMetrics"/> change.
+    /// </summary>
+    public Action<int, int>? OnViewportSizeChanged { get; set; }
+
     public Action<byte[]>? OnData { get; set; }
     public Action<string>? OnTitleChanged { get; set; }
     public Action? OnBell { get; set; }
@@ -85,13 +131,23 @@ public sealed partial class TerminalView : Component
 
     public ITerminalBackend ActiveBackend => Backend ?? (_ownedBackend ??= new ManagedVtBackend());
 
-    public CellMetrics Metrics => CellMetrics.FromFont(FontSize, LineHeight);
+    public CellMetrics Metrics => ResolveTextMetrics()?.CellMetrics ?? CellMetrics.FromFont(FontSize, LineHeight);
 
     protected override void OnUnmount()
     {
         Unsubscribe();
+        _glyphLayoutCache.Clear();
+        _resolvedTextMetrics = null;
+        _cachedFontFamily = null;
+        _nativeFocused = null;
         _ownedBackend?.Dispose();
         _ownedBackend = null;
+    }
+
+    /// <summary>Focuses the terminal surface so keyboard input routes into <see cref="OnData"/>.</summary>
+    public void FocusTerminal()
+    {
+        _surfaceRef.Current?.Focus();
     }
 
     /// <summary>Sends a keyboard event through the backend encoder and emits encoded bytes to <see cref="OnData"/>.</summary>
@@ -120,6 +176,30 @@ public sealed partial class TerminalView : Component
         OnData?.Invoke(bytes);
         _revision.Value = _revision.Peek() + 1;
         return bytes;
+    }
+
+    private TerminalTextMetrics? ResolveTextMetrics(TextEngine? engineOverride = null)
+    {
+        var engine = engineOverride ?? (_surfaceRef.Current as DrawingSurfaceElement)?.TextEngine ?? Root?.TextEngine;
+        if (engine is null)
+        {
+            return null;
+        }
+
+        float fs = Math.Clamp(FontSize, 8f, 48f);
+        double lh = Math.Clamp(LineHeight, 0.9, 2.5);
+        if (_resolvedTextMetrics is { } cached
+            && ReferenceEquals(cached.Engine, engine)
+            && string.Equals(_cachedFontFamily, FontFamily, StringComparison.Ordinal)
+            && MathF.Abs(cached.FontSize - fs) < 0.001f
+            && Math.Abs(cached.LineHeightRatio - lh) < 0.0001)
+        {
+            return cached;
+        }
+
+        _cachedFontFamily = FontFamily;
+        _resolvedTextMetrics = TerminalTextMetrics.GetOrCreate(engine, FontFamily, fs, lh);
+        return _resolvedTextMetrics;
     }
 
     private void SyncSubscription(ITerminalBackend backend)
@@ -156,17 +236,61 @@ public sealed partial class TerminalView : Component
         _revision.Value = _revision.Peek() + 1;
     }
 
+    private void InvalidateSurface()
+    {
+        if (_surfaceRef.Current is DrawingSurfaceElement surf)
+        {
+            surf.InvalidatePaint();
+        }
+    }
+
+    private void OnSurfaceFocusChanged(bool focused)
+    {
+        if (_nativeFocused == focused) return;
+        _nativeFocused = focused;
+        InvalidateSurface();
+    }
+
+    private void OnSurfaceContentBoxChanged(Rect contentBox, float _)
+    {
+        _lastMeasuredContentBox = contentBox;
+        var metrics = ResolveTextMetrics()?.CellMetrics ?? CellMetrics.FromFont(FontSize, LineHeight);
+        ReportViewportSizeIfChanged(contentBox, metrics);
+    }
+
+    private void ReportViewportSizeIfChanged(Rect contentBox, CellMetrics metrics)
+    {
+        if (contentBox.Width <= 0f || contentBox.Height <= 0f) return;
+        float pad = Math.Clamp(Padding, 0f, 32f);
+        float innerW = MathF.Max(0f, contentBox.Width - pad * 2f);
+        float innerH = MathF.Max(0f, contentBox.Height - pad * 2f);
+        int cols = Math.Max(1, (int)MathF.Floor(innerW / MathF.Max(1f, metrics.CellWidth)));
+        int rows = Math.Max(1, (int)MathF.Floor(innerH / MathF.Max(1f, metrics.CellHeight)));
+        if (cols == _lastReportedCols && rows == _lastReportedRows) return;
+        _lastReportedCols = cols;
+        _lastReportedRows = rows;
+        OnViewportSizeChanged?.Invoke(cols, rows);
+    }
+
     private void PaintTerminalSurface(DrawingSurfacePaintContext ctx)
     {
         var backend = ActiveBackend;
-        var metrics = Metrics;
+        var textMetrics = ResolveTextMetrics(ctx.TextEngine);
+        var metrics = textMetrics?.CellMetrics ?? CellMetrics.FromFont(FontSize, LineHeight);
         float pad = Math.Clamp(Padding, 0f, 32f);
         var frame = backend.CaptureFrame();
         string? imeText = _localImeText.Peek() ?? ImeCompositionText;
+        bool effectiveFocused = IsFocused && (_nativeFocused ?? true);
+        var stats = default(TerminalRenderStats);
+
         DrawTerminal(
             ctx.DrawingContext, ctx.ContentBox, frame, metrics, pad, _rowCache, BoldIsBright, MinimumContrastRatio,
-            CustomGlyphs, IsFocused, UnfocusedCursorStyle, MathF.Max(1f, CursorBarWidth), CursorTextColor,
-            HoveredLink, LinkForeground, imeText);
+            CustomGlyphs, effectiveFocused, UnfocusedCursorStyle, MathF.Max(1f, CursorBarWidth), CursorTextColor,
+            HoveredLink, LinkForeground, imeText, textMetrics, _glyphLayoutCache, ref stats);
+
+        LastGlyphRunBatchCount = stats.GlyphRunBatches;
+        LastShapedLayoutDrawCount = stats.ShapedLayoutDraws;
+        LastFallbackGlyphDrawCount = stats.FallbackGlyphDraws;
     }
 
     private void OnBackendTitleChanged(object? sender, string title)
@@ -192,22 +316,42 @@ public sealed partial class TerminalView : Component
 
         var metrics = Metrics;
         float pad = Math.Clamp(Padding, 0f, 32f);
-        float width = Math.Clamp(Width, 160f, 2400f);
-        float height = Math.Clamp(Height, 80f, 1600f);
+        if (_lastMeasuredContentBox.Width > 0f && _lastMeasuredContentBox.Height > 0f)
+        {
+            ReportViewportSizeIfChanged(_lastMeasuredContentBox, metrics);
+        }
+
+        bool fill = FillContainer || float.IsNaN(Width) || Width <= 0f || float.IsNaN(Height) || Height <= 0f;
+        float? fixedWidth = (!FillContainer && !float.IsNaN(Width) && Width > 0f) ? Math.Clamp(Width, 160f, 2400f) : null;
+        float? fixedHeight = (!FillContainer && !float.IsNaN(Height) && Height > 0f) ? Math.Clamp(Height, 80f, 1600f) : null;
+
+        string surfaceStyle = (fixedWidth, fixedHeight) switch
+        {
+            ({ } w, { } h) => string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", w, h),
+            ({ } w, null) => string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: 100%;", w),
+            (null, { } h) => string.Format(CultureInfo.InvariantCulture, "width: 100%; height: {0:0.##}px;", h),
+            _ => "width: 100%; height: 100%;",
+        };
 
         var surface = new DrawingSurface(_drawTerminal)
         {
             Ref = _surfaceRef,
-            Width = width,
-            Height = height,
+            TabIndex = 0,
+            Width = fixedWidth,
+            Height = fixedHeight,
             PaintVersion = _paintVersion,
-            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", width, height),
-            Class = "block cursor-text select-none",
-            OnPointerDown = e => OnSurfacePointerDown(e, backend, metrics, pad),
-            OnPointerMove = e => OnSurfacePointerMove(e, backend, metrics, pad),
+            Style = surfaceStyle,
+            Class = fill
+                ? "block flex-1 w-full h-full min-w-0 min-h-0 cursor-text select-none outline-none"
+                : "block cursor-text select-none outline-none",
+            OnContentBoxChanged = OnSurfaceContentBoxChanged,
+            OnPointerDown = e => OnSurfacePointerDown(e, backend, pad),
+            OnPointerMove = e => OnSurfacePointerMove(e, backend, pad),
             OnPointerUp = _ => _selecting = false,
             OnPointerCancel = _ => _selecting = false,
             OnKeyDown = e => OnSurfaceKeyDown(e),
+            OnFocus = _ => OnSurfaceFocusChanged(true),
+            OnBlur = _ => OnSurfaceFocusChanged(false),
         };
         surface.Attributes["data-slot"] = "arc-terminal-surface";
 
@@ -240,7 +384,14 @@ public sealed partial class TerminalView : Component
         root.Attributes["data-cols"] = backend.Columns.ToString(CultureInfo.InvariantCulture);
         root.Attributes["data-rows"] = backend.Rows.ToString(CultureInfo.InvariantCulture);
         if (Rest is { Count: > 0 }) root.MergeAttributes(Rest);
-        root.Class = TailwindMerge.Cn("inline-flex flex-col overflow-hidden rounded-panel border border-border shadow-resting", root.Class.Text, Class);
+        string baseRootClass = fill
+            ? "flex flex-col w-full h-full min-w-0 min-h-0 overflow-hidden"
+            : "inline-flex flex-col overflow-hidden";
+        if (ShowBorder)
+        {
+            baseRootClass += " rounded-panel border border-border shadow-resting";
+        }
+        root.Class = TailwindMerge.Cn(baseRootClass, root.Class.Text, Class);
         return root;
     }
 
@@ -255,14 +406,15 @@ public sealed partial class TerminalView : Component
             lx -= rect.Left;
             ly -= rect.Top;
         }
-        int col = Math.Clamp((int)((lx - pad) / metrics.CellWidth), 0, Math.Max(0, backend.Columns - 1));
-        int row = Math.Clamp((int)((ly - pad) / metrics.CellHeight), 0, Math.Max(0, backend.Rows - 1));
+        int col = Math.Clamp((int)((lx - pad) / MathF.Max(1f, metrics.CellWidth)), 0, Math.Max(0, backend.Columns - 1));
+        int row = Math.Clamp((int)((ly - pad) / MathF.Max(1f, metrics.CellHeight)), 0, Math.Max(0, backend.Rows - 1));
         return new ViewportPoint(col, row);
     }
 
-    private void OnSurfacePointerDown(PointerEvent e, ITerminalBackend backend, CellMetrics metrics, float pad)
+    private void OnSurfacePointerDown(PointerEvent e, ITerminalBackend backend, float pad)
     {
-        var pt = HitTestCell(e, metrics, pad, backend);
+        _surfaceRef.Current?.Focus();
+        var pt = HitTestCell(e, Metrics, pad, backend);
         var frame = backend.CaptureFrame();
         if ((uint)pt.Row < (uint)frame.Rows.Length && (uint)pt.Column < (uint)frame.Rows[pt.Row].Cells.Length)
         {
@@ -284,10 +436,10 @@ public sealed partial class TerminalView : Component
         backend.ClearSelection();
     }
 
-    private void OnSurfacePointerMove(PointerEvent e, ITerminalBackend backend, CellMetrics metrics, float pad)
+    private void OnSurfacePointerMove(PointerEvent e, ITerminalBackend backend, float pad)
     {
         if (!_selecting) return;
-        var pt = HitTestCell(e, metrics, pad, backend);
+        var pt = HitTestCell(e, Metrics, pad, backend);
         if (pt == _lastDragPt) return;
         _lastDragPt = pt;
         backend.Select(SelectionRequest.Range(_dragAnchor, pt));
@@ -295,18 +447,27 @@ public sealed partial class TerminalView : Component
 
     private void OnSurfaceKeyDown(KeyEvent e)
     {
+        // Let OS/workbench Meta (Cmd) shortcuts bubble without injecting raw characters into the shell.
+        if ((e.Modifiers & KeyModifiers.Meta) != 0) return;
+
         var mods = TerminalKeyModifiers.None;
         if ((e.Modifiers & KeyModifiers.Shift) != 0) mods |= TerminalKeyModifiers.Shift;
         if ((e.Modifiers & KeyModifiers.Alt) != 0) mods |= TerminalKeyModifiers.Alt;
         if ((e.Modifiers & KeyModifiers.Control) != 0) mods |= TerminalKeyModifiers.Control;
         if ((e.Modifiers & KeyModifiers.Meta) != 0) mods |= TerminalKeyModifiers.Meta;
-        HandleKeyInput(new TerminalKeyEvent(e.Key, mods, e.Text));
+
+        var bytes = HandleKeyInput(new TerminalKeyEvent(e.Key, mods, e.Text));
+        if (bytes.Length > 0)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+        }
     }
 
     private static Color ToColor(TerminalRgb rgb, float alpha = 1f)
         => new(rgb.R / 255f, rgb.G / 255f, rgb.B / 255f, alpha);
 
-    private static void DrawTerminal(
+    internal static void DrawTerminal(
         DrawingContext dc,
         Rect bounds,
         FrameSnapshot frame,
@@ -322,7 +483,10 @@ public sealed partial class TerminalView : Component
         Color? cursorTextColor,
         IReadOnlyList<CellSpan>? hoveredLink,
         Color? linkForeground,
-        string? imeCompositionText)
+        string? imeCompositionText,
+        TerminalTextMetrics? textMetrics,
+        TerminalGlyphLayoutCache? layoutCache,
+        ref TerminalRenderStats stats)
     {
         var palette = frame.Palette;
         dc.FillRect(bounds, ToColor(palette.Background));
@@ -331,6 +495,9 @@ public sealed partial class TerminalView : Component
         float oy = bounds.Top + pad;
         float cw = metrics.CellWidth;
         float ch = metrics.CellHeight;
+
+        var glyphs = t_glyphScratch ??= new List<ushort>(128);
+        var positions = t_posScratch ??= new List<Point>(128);
 
         // 1. Background runs + glyph pass
         for (int r = 0; r < frame.Rows.Length; r++)
@@ -381,6 +548,15 @@ public sealed partial class TerminalView : Component
                 bool bold = (run.Flags & StyleFlags.Bold) != 0;
                 bool italic = (run.Flags & StyleFlags.Italic) != 0;
 
+                FontFace? runFace = null;
+                ushort[]? runAsciiTable = null;
+                bool canAsciiFastPath = textMetrics is not null
+                    && textMetrics.TryGetFaceAndAsciiTable(bold, italic, out runFace, out runAsciiTable);
+
+                glyphs.Clear();
+                positions.Clear();
+                int batchStartCol = -1;
+
                 int endCol = Math.Min(row.Cells.Length, run.StartCol + run.SpanCols);
                 for (int c = run.StartCol; c < endCol; c++)
                 {
@@ -396,11 +572,42 @@ public sealed partial class TerminalView : Component
                     if (customGlyphs && TerminalUnicode.IsBoxOrBlockGlyph(cp) &&
                         TerminalBuiltInGlyphs.TryDrawCustomGlyph(dc, cp, cellRect, fg, metrics.StrokeThickness))
                     {
+                        FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
+                        continue;
+                    }
+
+                    if (textMetrics is not null)
+                    {
+                        if (canAsciiFastPath
+                            && cp >= 0x21 && cp <= 0x7E
+                            && widthKind == CellWidth.Narrow
+                            && !TCell.HasGrapheme(cell))
+                        {
+                            ushort gid = runAsciiTable![(int)cp];
+                            if (gid != 0)
+                            {
+                                if (batchStartCol < 0) batchStartCol = c;
+                                glyphs.Add(gid);
+                                positions.Add(new Point((c - batchStartCol) * cw, 0f));
+                                continue;
+                            }
+                        }
+
+                        FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
+                        string? cellText = row.TextAt(c);
+                        if (!string.IsNullOrEmpty(cellText))
+                        {
+                            DrawShapedCell(dc, textMetrics, layoutCache, cellText, ox + c * cw, rowY, ch, bold, italic, fg);
+                            stats.ShapedLayoutDraws++;
+                        }
                         continue;
                     }
 
                     TerminalBuiltInGlyphs.DrawFallbackGlyph(dc, cp, cellRect, fg, bold, italic);
+                    stats.FallbackGlyphDraws++;
                 }
+
+                FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
             }
         }
 
@@ -449,7 +656,13 @@ public sealed partial class TerminalView : Component
         if (frame.Cursor.Visible)
         {
             var cursorColor = ToColor(palette.Cursor);
-            var cellRect = new Rect(ox + frame.Cursor.Column * cw, oy + frame.Cursor.Row * ch, cw, ch);
+            bool hasUnderCell = (uint)frame.Cursor.Row < (uint)frame.Rows.Length
+                && (uint)frame.Cursor.Column < (uint)frame.Rows[frame.Cursor.Row].Cells.Length;
+            ulong underCell = hasUnderCell ? frame.Rows[frame.Cursor.Row].Cells[frame.Cursor.Column] : 0UL;
+            var underWidth = hasUnderCell ? TCell.Width(underCell) : CellWidth.Narrow;
+            float cursorCellW = underWidth == CellWidth.Wide ? cw * 2f : cw;
+            var cellRect = new Rect(ox + frame.Cursor.Column * cw, oy + frame.Cursor.Row * ch, cursorCellW, ch);
+
             if (!isFocused)
             {
                 if (unfocusedStyle == TerminalUnfocusedCursorStyle.Hollow)
@@ -469,17 +682,24 @@ public sealed partial class TerminalView : Component
                         dc.FillRect(new Rect(cellRect.Left, cellRect.Top, cursorBarWidth, ch), cursorColor);
                         break;
                     case CursorStyle.Underline:
-                        dc.FillRect(new Rect(cellRect.Left, cellRect.Bottom - MathF.Max(2f, metrics.StrokeThickness * 1.5f), cw, MathF.Max(2f, metrics.StrokeThickness * 1.5f)), cursorColor);
+                        dc.FillRect(new Rect(cellRect.Left, cellRect.Bottom - MathF.Max(2f, metrics.StrokeThickness * 1.5f), cursorCellW, MathF.Max(2f, metrics.StrokeThickness * 1.5f)), cursorColor);
                         break;
                     default:
                         dc.FillRect(cellRect, cursorColor);
-                        if ((uint)frame.Cursor.Row < (uint)frame.Rows.Length && (uint)frame.Cursor.Column < (uint)frame.Rows[frame.Cursor.Row].Cells.Length)
+                        if (hasUnderCell && underWidth != CellWidth.SpacerTail)
                         {
-                            uint underCp = TCell.Codepoint(frame.Rows[frame.Cursor.Row].Cells[frame.Cursor.Column]);
+                            uint underCp = TCell.Codepoint(underCell);
                             if (underCp > 0x20)
                             {
+                                var curRow = frame.Rows[frame.Cursor.Row];
+                                int styleIdx = TCell.StyleIndex(underCell);
+                                var style = (uint)styleIdx < (uint)curRow.Styles.Length ? curRow.Styles[styleIdx] : ResolvedStyle.Default;
+                                bool underBold = (style.Flags & StyleFlags.Bold) != 0;
+                                bool underItalic = (style.Flags & StyleFlags.Italic) != 0;
                                 var textCol = cursorTextColor ?? ToColor(palette.Background);
-                                TerminalBuiltInGlyphs.DrawFallbackGlyph(dc, underCp, cellRect, textCol, false, false);
+                                DrawSingleCell(
+                                    dc, curRow, frame.Cursor.Column, underCell, underCp, cellRect, metrics,
+                                    textMetrics, layoutCache, customGlyphs, textCol, underBold, underItalic, ref stats);
                             }
                         }
                         break;
@@ -492,10 +712,21 @@ public sealed partial class TerminalView : Component
         {
             float ix = ox + frame.Cursor.Column * cw;
             float iy = oy + frame.Cursor.Row * ch;
-            float iw = MathF.Max(cw * 2f, imeCompositionText.Length * cw + 6f);
+            var imeFg = ToColor(palette.Foreground);
+            TextLayout? imeLayout = textMetrics is not null
+                ? BuildOrGetShapedLayout(textMetrics, layoutCache, imeCompositionText, bold: false, italic: false, imeFg)
+                : null;
+            float iw = imeLayout is not null
+                ? MathF.Max(cw * 2f, imeLayout.Width + 6f)
+                : MathF.Max(cw * 2f, imeCompositionText.Length * cw + 6f);
             var imeRect = new Rect(ix, iy, iw, ch);
             dc.FillRect(imeRect, ToColor(palette.Colors[4], 0.92f));
-            dc.DrawLine(new Point(imeRect.Left, imeRect.Bottom - 1f), new Point(imeRect.Right, imeRect.Bottom - 1f), ToColor(palette.Foreground), new Stroke(1.5f));
+            if (imeLayout is not null)
+            {
+                imeLayout.Paint(dc, new Point(ix + 3f, iy + MathF.Max(0f, (ch - imeLayout.Height) * 0.5f)));
+                stats.ShapedLayoutDraws++;
+            }
+            dc.DrawLine(new Point(imeRect.Left, imeRect.Bottom - 1f), new Point(imeRect.Right, imeRect.Bottom - 1f), imeFg, new Stroke(1.5f));
         }
 
         // 7. Scrollbar indicator when scrollback exists
@@ -507,6 +738,144 @@ public sealed partial class TerminalView : Component
             float thumbY = bounds.Top + 4f + (trackH - thumbH) * (frame.Scrollbar.Offset / maxOff);
             dc.FillRect(new Rect(bounds.Right - 6f, thumbY, 4f, thumbH), new Color(1f, 1f, 1f, 0.28f));
         }
+    }
+
+    private static void FlushAsciiBatch(
+        DrawingContext dc,
+        FontFace? face,
+        TerminalTextMetrics? textMetrics,
+        List<ushort> glyphs,
+        List<Point> positions,
+        ref int batchStartCol,
+        float ox,
+        float cw,
+        float baselineY,
+        Color fg,
+        ref TerminalRenderStats stats)
+    {
+        if (glyphs.Count == 0 || face is null || textMetrics is null || batchStartCol < 0)
+        {
+            glyphs.Clear();
+            positions.Clear();
+            batchStartCol = -1;
+            return;
+        }
+
+        var run = new GlyphRun(face, textMetrics.FontSize, glyphs.ToArray(), positions.ToArray());
+        dc.DrawGlyphRun(run, new Point(ox + batchStartCol * cw, baselineY), fg);
+        stats.GlyphRunBatches++;
+        glyphs.Clear();
+        positions.Clear();
+        batchStartCol = -1;
+    }
+
+    private static void DrawSingleCell(
+        DrawingContext dc,
+        RowSnapshot row,
+        int col,
+        ulong cell,
+        uint cp,
+        Rect cellRect,
+        CellMetrics metrics,
+        TerminalTextMetrics? textMetrics,
+        TerminalGlyphLayoutCache? layoutCache,
+        bool customGlyphs,
+        Color fg,
+        bool bold,
+        bool italic,
+        ref TerminalRenderStats stats)
+    {
+        if (customGlyphs && TerminalUnicode.IsBoxOrBlockGlyph(cp) &&
+            TerminalBuiltInGlyphs.TryDrawCustomGlyph(dc, cp, cellRect, fg, metrics.StrokeThickness))
+        {
+            return;
+        }
+
+        if (textMetrics is not null)
+        {
+            if (cp >= 0x21 && cp <= 0x7E
+                && TCell.Width(cell) == CellWidth.Narrow
+                && !TCell.HasGrapheme(cell)
+                && textMetrics.TryGetFaceAndAsciiTable(bold, italic, out var face, out var table)
+                && face is not null
+                && table is not null)
+            {
+                ushort gid = table[(int)cp];
+                if (gid != 0)
+                {
+                    var run = new GlyphRun(face, textMetrics.FontSize, [gid], [Point.Zero]);
+                    dc.DrawGlyphRun(run, new Point(cellRect.Left, cellRect.Top + metrics.Baseline), fg);
+                    stats.GlyphRunBatches++;
+                    return;
+                }
+            }
+
+            string? text = row.TextAt(col);
+            if (!string.IsNullOrEmpty(text))
+            {
+                DrawShapedCell(dc, textMetrics, layoutCache, text, cellRect.Left, cellRect.Top, metrics.CellHeight, bold, italic, fg);
+                stats.ShapedLayoutDraws++;
+            }
+            return;
+        }
+
+        TerminalBuiltInGlyphs.DrawFallbackGlyph(dc, cp, cellRect, fg, bold, italic);
+        stats.FallbackGlyphDraws++;
+    }
+
+    private static void DrawShapedCell(
+        DrawingContext dc,
+        TerminalTextMetrics textMetrics,
+        TerminalGlyphLayoutCache? layoutCache,
+        string text,
+        float x,
+        float rowY,
+        float cellHeight,
+        bool bold,
+        bool italic,
+        Color fg)
+    {
+        var layout = BuildOrGetShapedLayout(textMetrics, layoutCache, text, bold, italic, fg);
+        float y = rowY + MathF.Max(0f, (cellHeight - layout.Height) * 0.5f);
+        layout.Paint(dc, new Point(x, y));
+    }
+
+    private static TextLayout BuildOrGetShapedLayout(
+        TerminalTextMetrics textMetrics,
+        TerminalGlyphLayoutCache? layoutCache,
+        string text,
+        bool bold,
+        bool italic,
+        Color fg)
+    {
+        if (layoutCache is not null)
+        {
+            return layoutCache.GetOrBuild(textMetrics, text, bold, italic, fg);
+        }
+
+        var lineHeight = AwAUI.Text.LineHeight.Pixels(textMetrics.CellMetrics.CellHeight);
+        var style = new TextStyle
+        {
+            FontFamilies = textMetrics.FontFamilies,
+            FontSize = textMetrics.FontSize,
+            FontWeight = bold ? FontWeight.Bold : FontWeight.Normal,
+            FontStyle = italic ? FontStyle.Italic : FontStyle.Normal,
+            LineHeight = lineHeight,
+            Color = fg,
+        };
+        var pb = new ParagraphBuilder(new ParagraphStyle
+        {
+            TextStyle = style,
+            TextAlign = TextAlign.Left,
+            LineHeight = lineHeight,
+            WhiteSpace = WhiteSpace.Pre,
+        }, textMetrics.Engine);
+        pb.PushStyle(style);
+        pb.AddText(text);
+        pb.Pop();
+        var layout = pb.Build();
+        layout.Layout(float.PositiveInfinity);
+        return layout;
     }
 
     private static void DrawUnderline(DrawingContext dc, float x, float y, float width, UnderlineStyle style, Color color, float thickness)

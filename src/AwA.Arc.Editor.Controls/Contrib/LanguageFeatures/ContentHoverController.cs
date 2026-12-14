@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using AwAUI;
+using AwAUI.Threading;
 using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Languages;
@@ -43,6 +44,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
     private readonly CodeEditor _editor;
     private readonly IContextKey<bool> _visibleKey;
+    private IDispatcher? _uiDispatcher;
     private CancellationTokenSource? _cts;
     private long _requestGeneration;
     private bool _disposed;
@@ -60,6 +62,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     private ContentHoverController(CodeEditor editor)
     {
         _editor = editor;
+        CaptureUiDispatcher();
         _visibleKey = HoverVisibleKey.BindTo(editor.ContextKeyService);
         _editor.MouseDown += OnMouseDown;
         _editor.MouseMove += OnMouseMove;
@@ -68,6 +71,13 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         _editor.DidChangeModelContent += OnContentChanged;
         _editor.DidChangeConfiguration += OnConfigurationChanged;
         _editor.DidChangeTheme += OnThemeChanged;
+    }
+
+    private void CaptureUiDispatcher()
+    {
+        var resolved = _editor.Root?.Host?.Dispatcher ?? Reactive.CurrentThreadDispatcher;
+        if (resolved is not null) _uiDispatcher = resolved;
+        else _uiDispatcher ??= Reactive.DefaultDispatcher;
     }
 
     public bool IsOpen => _isOpen;
@@ -104,6 +114,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     {
         if (_disposed || _editor.Model.IsDisposed()) return;
         if (fromMouse && !_editor.HoverEnabled) return;
+        CaptureUiDispatcher();
 
         var requestGen = Interlocked.Increment(ref _requestGeneration);
         var requestCts = new CancellationTokenSource();
@@ -125,6 +136,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             .ToList();
 
         var mdParts = new List<string>();
+        var seenParts = new HashSet<string>(StringComparer.Ordinal);
         TextRange? providerRange = null;
         foreach (var provider in _editor.LanguageFeatures.HoverProvider.Ordered(model))
         {
@@ -137,7 +149,11 @@ internal sealed class ContentHoverController : ICodeEditorContribution
                 providerRange ??= hover.Range;
                 foreach (var c in hover.Contents)
                 {
-                    if (!string.IsNullOrWhiteSpace(c.Value)) mdParts.Add(c.Value);
+                    var trimmed = c.Value?.Trim();
+                    if (!string.IsNullOrEmpty(trimmed) && seenParts.Add(trimmed))
+                    {
+                        mdParts.Add(trimmed);
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -246,6 +262,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
     private void OnMouseMove(CodeEditorMouseEvent e)
     {
+        CaptureUiDispatcher();
         if (!_editor.HoverEnabled)
         {
             CancelHoverTimer();
@@ -445,12 +462,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
         if (!string.IsNullOrEmpty(_markdownContent))
         {
-            var mdWrap = new Div
-            {
-                Style = "font-size:12px;line-height:18px;",
-                Children = [ArcMarkdownRenderer.Render(_markdownContent, "text-xs")],
-            };
-            bodyChildren.Add(mdWrap);
+            bodyChildren.Add(BuildHoverMarkdownNode(_markdownContent, palette.IsDark, _editor.EffectiveFontFamilies));
         }
 
         var overlayChildren = new NodeList(2)
@@ -505,11 +517,222 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         return overlay;
     }
 
+    private static Node BuildHoverMarkdownNode(string markdown, bool isDark, IReadOnlyList<string> monoFamilies)
+    {
+        var fontCss = FormatMonoFontFamily(monoFamilies);
+        var textColor = isDark ? "#CCCCCC" : "#1F1F1F";
+        var strongColor = isDark ? "#E6E6E6" : "#111111";
+        var codeBlockBg = isDark ? "#1E1E1E" : "#EAEAEA";
+        var codeBlockBorder = isDark ? "#3C3C3C" : "#D4D4D4";
+        var codeTextColor = isDark ? "#D4D4D4" : "#1E1E1E";
+        var inlineCodeBg = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
+        var inlineCodeColor = isDark ? "#CE9178" : "#A31515";
+        var dividerColor = isDark ? "#3C3C3C" : "#D4D4D4";
+
+        var blocks = new NodeList();
+        var lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var i = 0;
+        while (i < lines.Length)
+        {
+            var raw = lines[i];
+            var trimmed = raw.Trim();
+
+            if (trimmed.Length == 0)
+            {
+                i++;
+                continue;
+            }
+
+            // Horizontal section divider (`---`, `***`, `___`)
+            if (trimmed is "---" or "***" or "___")
+            {
+                blocks.Add(new Div
+                {
+                    Style = $"height:1px;width:100%;background-color:{dividerColor};margin:4px 0;",
+                });
+                i++;
+                continue;
+            }
+
+            // Fenced code block (```lang ... ```)
+            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            {
+                var sb = new StringBuilder();
+                i++;
+                while (i < lines.Length && !lines[i].Trim().StartsWith("```", StringComparison.Ordinal))
+                {
+                    if (sb.Length > 0) sb.Append('\n');
+                    sb.Append(lines[i]);
+                    i++;
+                }
+                if (i < lines.Length) i++; // skip closing fence
+
+                var codeBlock = new Div
+                {
+                    Style = $"background-color:{codeBlockBg};border:1px solid {codeBlockBorder};border-radius:3px;padding:5px 8px;margin:2px 0;overflow-x:auto;",
+                    Children =
+                    [
+                        new UIText(sb.ToString())
+                        {
+                            Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{codeTextColor};white-space:pre-wrap;word-break:break-word;",
+                        },
+                    ],
+                };
+                codeBlock.Attributes["data-slot"] = "code-editor-hover-codeblock";
+                blocks.Add(codeBlock);
+                continue;
+            }
+
+            // Markdown headings (# / ## / ###)
+            if (trimmed.StartsWith("### ", StringComparison.Ordinal)
+                || trimmed.StartsWith("## ", StringComparison.Ordinal)
+                || trimmed.StartsWith("# ", StringComparison.Ordinal))
+            {
+                var hashEnd = 0;
+                while (hashEnd < trimmed.Length && trimmed[hashEnd] == '#') hashEnd++;
+                var headingText = trimmed[hashEnd..].Trim();
+                blocks.Add(BuildInlineLine(
+                    headingText,
+                    fontCss,
+                    strongColor,
+                    strongColor,
+                    inlineCodeBg,
+                    inlineCodeColor,
+                    baseWeight: "font-weight:600;"));
+                i++;
+                continue;
+            }
+
+            // Bullet items (`- ` / `* `)
+            if ((trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal)) && trimmed.Length > 2)
+            {
+                var bulletRow = new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:flex-start;gap:6px;padding-left:2px;",
+                    Children =
+                    [
+                        new UIText("•") { Style = $"color:{textColor};font-size:12px;line-height:17px;flex-shrink:0;" },
+                        BuildInlineLine(trimmed[2..], fontCss, textColor, strongColor, inlineCodeBg, inlineCodeColor, baseWeight: string.Empty),
+                    ],
+                };
+                blocks.Add(bulletRow);
+                i++;
+                continue;
+            }
+
+            // Regular prose or indented preview line
+            blocks.Add(BuildInlineLine(raw, fontCss, textColor, strongColor, inlineCodeBg, inlineCodeColor, baseWeight: string.Empty));
+            i++;
+        }
+
+        var container = new Div
+        {
+            Style = $"display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:{textColor};",
+            Children = blocks,
+        };
+        container.Attributes["data-slot"] = "code-editor-hover-markdown";
+        return container;
+    }
+
+    private static Node BuildInlineLine(
+        string text,
+        string fontCss,
+        string textColor,
+        string strongColor,
+        string inlineCodeBg,
+        string inlineCodeColor,
+        string baseWeight)
+    {
+        if (!text.Contains("**", StringComparison.Ordinal) && !text.Contains('`'))
+        {
+            return new UIText(text)
+            {
+                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}white-space:pre-wrap;word-break:break-word;",
+            };
+        }
+
+        var parts = new NodeList();
+        var i = 0;
+        var plainStart = 0;
+
+        void FlushPlain(int end)
+        {
+            if (end <= plainStart) return;
+            parts.Add(new UIText(text[plainStart..end])
+            {
+                Style = $"color:{textColor};font-size:12px;line-height:17px;{baseWeight}white-space:pre-wrap;",
+            });
+        }
+
+        while (i < text.Length)
+        {
+            if (text[i] == '`')
+            {
+                var close = text.IndexOf('`', i + 1);
+                if (close > i + 1)
+                {
+                    FlushPlain(i);
+                    parts.Add(new UIText(text[(i + 1)..close])
+                    {
+                        Style = $"font-family:{fontCss};font-size:11.5px;line-height:16px;color:{inlineCodeColor};background-color:{inlineCodeBg};padding:0 3px;border-radius:2px;white-space:pre-wrap;",
+                    });
+                    i = close + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            else if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
+            {
+                var close = text.IndexOf("**", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    FlushPlain(i);
+                    parts.Add(new UIText(text[(i + 2)..close])
+                    {
+                        Style = $"color:{strongColor};font-size:12px;line-height:17px;font-weight:600;white-space:pre-wrap;",
+                    });
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+
+        FlushPlain(text.Length);
+        return new Div
+        {
+            Style = "display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:0;",
+            Children = parts,
+        };
+    }
+
+    private static string FormatMonoFontFamily(IReadOnlyList<string> families)
+    {
+        if (families.Count == 0) return "monospace";
+        var sb = new StringBuilder();
+        for (var i = 0; i < families.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var f = families[i];
+            if (f.Contains(' ')) sb.Append('\'').Append(f).Append('\'');
+            else sb.Append(f);
+        }
+        return sb.ToString();
+    }
+
     private void RunOnUi(Action action)
     {
-        var disp = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (disp is not null) disp.Post(action);
-        else action();
+        var disp = _editor.Root?.Host?.Dispatcher ?? _uiDispatcher ?? Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (disp is not null)
+        {
+            if (disp.CheckAccess()) action();
+            else disp.Post(action);
+        }
+        else
+        {
+            action();
+        }
     }
 
     public void Dispose()

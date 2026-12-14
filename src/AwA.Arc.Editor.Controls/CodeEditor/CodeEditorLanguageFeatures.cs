@@ -126,6 +126,66 @@ public interface ICodeEditorCodeLensProvider
         CancellationToken cancellationToken);
 }
 
+/// <summary>Public reflection-free hover payload returned by <see cref="ICodeEditorHoverProvider"/>.</summary>
+public sealed record CodeEditorHover(
+    string Markdown,
+    TextRange? Range = null);
+
+/// <summary>Public hover provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorHoverProvider
+{
+    ValueTask<CodeEditorHover?> ProvideHoverAsync(
+        EditorDocument document,
+        TextPosition position,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public Go-to-Definition provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorDefinitionProvider
+{
+    ValueTask<IReadOnlyList<CodeEditorLocationLink>?> ProvideDefinitionAsync(
+        EditorDocument document,
+        TextPosition position,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public Go-to-Type-Definition provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorTypeDefinitionProvider
+{
+    ValueTask<IReadOnlyList<CodeEditorLocationLink>?> ProvideTypeDefinitionAsync(
+        EditorDocument document,
+        TextPosition position,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public Go-to-Implementation provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorImplementationProvider
+{
+    ValueTask<IReadOnlyList<CodeEditorLocationLink>?> ProvideImplementationAsync(
+        EditorDocument document,
+        TextPosition position,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public Go-to-Declaration provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorDeclarationProvider
+{
+    ValueTask<IReadOnlyList<CodeEditorLocationLink>?> ProvideDeclarationAsync(
+        EditorDocument document,
+        TextPosition position,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public Find-References provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorReferenceProvider
+{
+    ValueTask<IReadOnlyList<CodeEditorLocationLink>?> ProvideReferencesAsync(
+        EditorDocument document,
+        TextPosition position,
+        bool includeDeclaration,
+        CancellationToken cancellationToken);
+}
+
 internal static class CodeEditorCompletionMapping
 {
     public static CompletionItemKind ToInternalKind(CodeEditorCompletionKind kind) => kind switch
@@ -281,6 +341,241 @@ public sealed partial class EditorDocument
             registration.Dispose();
             adapter.Dispose();
         });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped hover provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterHoverProvider(ICodeEditorHoverProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicHoverProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.HoverProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped definition provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterDefinitionProvider(ICodeEditorDefinitionProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicDefinitionProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.DefinitionProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped type definition provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterTypeDefinitionProvider(ICodeEditorTypeDefinitionProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicTypeDefinitionProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.TypeDefinitionProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped implementation provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterImplementationProvider(ICodeEditorImplementationProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicImplementationProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.ImplementationProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped declaration provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterDeclarationProvider(ICodeEditorDeclarationProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicDeclarationProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.DeclarationProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    /// <summary>
+    /// Registers a document-scoped reference provider strictly scoped to this document's URI.
+    /// Dispose the returned handle to unregister cleanly.
+    /// </summary>
+    public IDisposable RegisterReferenceProvider(ICodeEditorReferenceProvider provider)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var adapter = new PublicReferenceProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.ReferenceProvider.Register(CreateDocumentScopedSelector(), adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            adapter.Dispose();
+            registration.Dispose();
+        });
+    }
+
+    private LanguageSelector CreateDocumentScopedSelector()
+    {
+        var scheme = LanguageSelector.GetScheme(Resource);
+        var fsPath = LanguageSelector.FsPath(Resource);
+        if (!string.IsNullOrEmpty(scheme) && !string.IsNullOrEmpty(fsPath))
+        {
+            return new LanguageFilter
+            {
+                Language = "*",
+                Scheme = scheme,
+                Pattern = fsPath,
+                HasAccessToAllModels = true,
+            };
+        }
+        return new LanguageFilter { Language = "*", HasAccessToAllModels = true };
+    }
+
+    private static IReadOnlyList<LocationLink>? ConvertLocationLinks(IReadOnlyList<CodeEditorLocationLink>? provided)
+    {
+        if (provided is null || provided.Count == 0) return null;
+        var result = new List<LocationLink>(provided.Count);
+        for (var i = 0; i < provided.Count; i++)
+        {
+            var item = provided[i];
+            if (item.Uri is null) continue;
+            result.Add(new LocationLink(item.Uri, item.Range)
+            {
+                OriginSelectionRange = item.OriginSelectionRange,
+                TargetSelectionRange = item.TargetSelectionRange,
+            });
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    private sealed class PublicHoverProviderAdapter(EditorDocument document, ICodeEditorHoverProvider inner) : IHoverProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<Hover?> ProvideHover(TextModel model, TextPosition position, CancellationToken token, HoverContext? context = null)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideHoverAsync(document, position, token).ConfigureAwait(false);
+            if (_disposed || provided is null || string.IsNullOrWhiteSpace(provided.Markdown)) return null;
+            return new Hover([new MarkdownString(provided.Markdown) { IsTrusted = false }]) { Range = provided.Range };
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicDefinitionProviderAdapter(EditorDocument document, ICodeEditorDefinitionProvider inner) : IDefinitionProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<IReadOnlyList<LocationLink>?> ProvideDefinition(TextModel model, TextPosition position, CancellationToken token)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideDefinitionAsync(document, position, token).ConfigureAwait(false);
+            return _disposed ? null : ConvertLocationLinks(provided);
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicTypeDefinitionProviderAdapter(EditorDocument document, ICodeEditorTypeDefinitionProvider inner) : ITypeDefinitionProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<IReadOnlyList<LocationLink>?> ProvideTypeDefinition(TextModel model, TextPosition position, CancellationToken token)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideTypeDefinitionAsync(document, position, token).ConfigureAwait(false);
+            return _disposed ? null : ConvertLocationLinks(provided);
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicImplementationProviderAdapter(EditorDocument document, ICodeEditorImplementationProvider inner) : IImplementationProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<IReadOnlyList<LocationLink>?> ProvideImplementation(TextModel model, TextPosition position, CancellationToken token)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideImplementationAsync(document, position, token).ConfigureAwait(false);
+            return _disposed ? null : ConvertLocationLinks(provided);
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicDeclarationProviderAdapter(EditorDocument document, ICodeEditorDeclarationProvider inner) : IDeclarationProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<IReadOnlyList<LocationLink>?> ProvideDeclaration(TextModel model, TextPosition position, CancellationToken token)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideDeclarationAsync(document, position, token).ConfigureAwait(false);
+            return _disposed ? null : ConvertLocationLinks(provided);
+        }
+
+        public void Dispose() => _disposed = true;
+    }
+
+    private sealed class PublicReferenceProviderAdapter(EditorDocument document, ICodeEditorReferenceProvider inner) : IReferenceProvider, IDisposable
+    {
+        private bool _disposed;
+
+        public async Task<IReadOnlyList<Location>?> ProvideReferences(TextModel model, TextPosition position, ReferenceContext context, CancellationToken token)
+        {
+            if (_disposed || document.IsDisposed || model.IsDisposed() || model.Uri != document.Resource) return null;
+            var provided = await inner.ProvideReferencesAsync(document, position, context.IncludeDeclaration, token).ConfigureAwait(false);
+            if (_disposed || provided is null || provided.Count == 0) return null;
+            var result = new List<Location>(provided.Count);
+            for (var i = 0; i < provided.Count; i++)
+            {
+                var item = provided[i];
+                if (item.Uri is null) continue;
+                result.Add(new Location(item.Uri, item.Range));
+            }
+            return result.Count > 0 ? result : null;
+        }
+
+        public void Dispose() => _disposed = true;
     }
 
     private sealed class PublicCodeLensProviderAdapter : ICodeLensProvider, IDisposable

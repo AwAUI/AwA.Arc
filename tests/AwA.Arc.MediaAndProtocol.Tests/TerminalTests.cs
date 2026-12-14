@@ -1,6 +1,12 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Terminal;
 using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Platform;
+using AwAUI.Text;
+using AwAUI.Text.Testing;
+using AwAUI.UI;
 
 namespace AwA.Arc.MediaAndProtocol.Tests;
 
@@ -180,5 +186,232 @@ public sealed class TerminalTests
         }
         host.PointerUp(new Point(startPt.X + 150f, startPt.Y + 60f));
         Assert.Equal(buildsInitial, view.BuildCount);
+    }
+
+    [Fact]
+    public void TerminalTextMetrics_ParsesCssFontFamilies_WithPlatformFallbacksAndWeakCache()
+    {
+        var parsedQuoted = TerminalTextMetrics.ParseFontFamilies(
+            " 'SF Mono', \"Menlo\", Monaco, 'Cascadia Code', Consolas, JetBrains Mono, monospace ",
+            isMacOs: true,
+            isWindows: false);
+        Assert.Equal("SF Mono", parsedQuoted[0]);
+        Assert.Equal("Menlo", parsedQuoted[1]);
+        Assert.Equal("Monaco", parsedQuoted[2]);
+        Assert.Equal("Cascadia Code", parsedQuoted[3]);
+        Assert.Equal("Consolas", parsedQuoted[4]);
+        Assert.Equal("JetBrains Mono", parsedQuoted[5]);
+        Assert.Equal("monospace", parsedQuoted[^1]);
+        Assert.Equal(parsedQuoted.Length, parsedQuoted.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        var macExpanded = TerminalTextMetrics.ParseFontFamilies("ui-monospace, SFMono-Regular, monospace", isMacOs: true, isWindows: false);
+        Assert.Equal(["SF Mono", "Menlo", "Monaco", "JetBrains Mono", "monospace"], macExpanded);
+
+        var winExpanded = TerminalTextMetrics.ParseFontFamilies("ui-monospace, monospace", isMacOs: false, isWindows: true);
+        Assert.Equal(["Cascadia Code", "Consolas", "Courier New", "monospace"], winExpanded);
+
+        var linuxExpanded = TerminalTextMetrics.ParseFontFamilies("ui-monospace, monospace", isMacOs: false, isWindows: false);
+        Assert.Equal(["JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", "monospace"], linuxExpanded);
+
+        var emptyFallback = TerminalTextMetrics.ParseFontFamilies("   ", isMacOs: true, isWindows: false);
+        Assert.Equal(["SF Mono", "Menlo", "Monaco", "JetBrains Mono", "monospace"], emptyFallback);
+
+        // Verify per-engine cache is strictly bounded at 64 entries
+        var engine = new TestTextEngine();
+        for (int i = 0; i < 90; i++)
+        {
+            _ = TerminalTextMetrics.GetOrCreate(engine, "SF Mono, Menlo, monospace", 10f + i * 0.25f, 1.25);
+        }
+        Assert.InRange(TerminalTextMetrics.GetCachedCountForEngine(engine), 1, TerminalTextMetrics.MaxEntriesPerEngine);
+
+        // Verify weak engine cache does not pin temporary TextEngine instances
+        var weakEngine = CreateTerminalMetricsOnTempEngine();
+        for (int attempt = 0; attempt < 6 && IsAlive(weakEngine); attempt++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+        Assert.False(IsAlive(weakEngine), "TerminalTextMetrics static cache pinned a temporary TextEngine.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<TextEngine> CreateTerminalMetricsOnTempEngine()
+    {
+        var temp = new TestTextEngine();
+        var metrics = TerminalTextMetrics.GetOrCreate(temp, "SF Mono, Menlo, monospace", 13f, 1.25);
+        Assert.Same(temp, metrics.Engine);
+        return new WeakReference<TextEngine>(temp);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool IsAlive<T>(WeakReference<T> wr) where T : class => wr.TryGetTarget(out _);
+
+    [Fact]
+    public void TerminalView_RealTextRenderer_HandlesPromptCjkStylesCursor_AndNullEngineFallback()
+    {
+        using var vt = new ManagedVtBackend(columns: 72, rows: 10);
+        vt.Feed("token@tokendeMacBook-Air AwA.Code % \r\n");
+        vt.Feed("\x1b[1mBoldText\x1b[0m \x1b[3mItalicText\x1b[0m \x1b[7mInverseVideo\x1b[0m \x1b[2mDimText\x1b[0m\r\n");
+        vt.Feed("中文宽字符测试 Hello@100% 🚀\r\n");
+        vt.Feed("┌────┐\r\n│ ok │\r\n└────┘");
+        // Place focused block cursor directly over lowercase 't' on row 0 col 0
+        vt.Feed("\x1b[1;1H");
+
+        var view = new TerminalView
+        {
+            Backend = vt,
+            FontFamily = "SF Mono, Menlo, Monaco, Cascadia Code, Consolas, JetBrains Mono, monospace",
+            FontSize = 13f,
+            LineHeight = 1.25,
+            Width = 640f,
+            Height = 260f,
+            IsFocused = true,
+        };
+
+        using var host = new MediaProtocolHost(720f, 340f);
+        host.Mount(view);
+
+        using var bmp = host.RenderBitmap(Color.White);
+        Assert.True(MediaProtocolHost.CountNonColorPixels(bmp, Color.White) > 50000);
+        Assert.True(view.UsedRealTextMetrics);
+        Assert.True(view.LastGlyphRunBatchCount > 0, "Expected ASCII GlyphRun fast-path draws when TextEngine is active.");
+        Assert.True(view.LastShapedLayoutDrawCount > 0, "Expected shaped TextLayout draws for CJK/emoji cells.");
+        Assert.True(view.LastFallbackGlyphDrawCount == 0);
+        Assert.True(view.CachedGlyphLayoutCount > 0);
+
+        // Also verify real system font engine resolution & rendering (SF Mono / Menlo on macOS, etc.)
+        var systemEngine = new DefaultTextEngine(SystemFonts.CreateCollection());
+        var sysMetrics = TerminalTextMetrics.GetOrCreate(
+            systemEngine,
+            "SF Mono, Menlo, Monaco, Cascadia Code, Consolas, JetBrains Mono, monospace",
+            13f,
+            1.25);
+        if (sysMetrics.RegularFace is not null)
+        {
+            Assert.True(sysMetrics.SupportsAsciiFastPath);
+            Assert.InRange(sysMetrics.CellMetrics.CellWidth, 5f, 16f);
+            Assert.InRange(sysMetrics.CellMetrics.CellHeight, 12f, 28f);
+            using var sysDc = new DrawingContext();
+            var sysStats = default(TerminalView.TerminalRenderStats);
+            TerminalView.DrawTerminal(
+                sysDc,
+                new Rect(0, 0, 640, 260),
+                vt.CaptureFrame(),
+                sysMetrics.CellMetrics,
+                8f,
+                new TerminalRowCache(),
+                boldIsBright: false,
+                minContrast: 1.0,
+                customGlyphs: true,
+                isFocused: true,
+                unfocusedStyle: TerminalUnfocusedCursorStyle.Hollow,
+                cursorBarWidth: 2f,
+                cursorTextColor: null,
+                hoveredLink: null,
+                linkForeground: null,
+                imeCompositionText: "你好",
+                textMetrics: sysMetrics,
+                layoutCache: new TerminalGlyphLayoutCache(),
+                ref sysStats);
+            Assert.True(sysStats.GlyphRunBatches > 0);
+            Assert.True(sysStats.ShapedLayoutDraws > 0);
+            Assert.Equal(0, sysStats.FallbackGlyphDraws);
+        }
+
+        // Verify headless null-TextEngine fallback path safely draws fallback glyphs without throwing
+        var frame = vt.CaptureFrame();
+        var fallbackMetrics = CellMetrics.FromFont(13f, 1.25);
+        using var dc = new DrawingContext();
+        var stats = default(TerminalView.TerminalRenderStats);
+        TerminalView.DrawTerminal(
+            dc,
+            new Rect(0, 0, 640, 260),
+            frame,
+            fallbackMetrics,
+            8f,
+            new TerminalRowCache(),
+            boldIsBright: false,
+            minContrast: 1.0,
+            customGlyphs: true,
+            isFocused: true,
+            unfocusedStyle: TerminalUnfocusedCursorStyle.Hollow,
+            cursorBarWidth: 2f,
+            cursorTextColor: null,
+            hoveredLink: null,
+            linkForeground: null,
+            imeCompositionText: "测试",
+            textMetrics: null,
+            layoutCache: null,
+            ref stats);
+        Assert.Equal(0, stats.GlyphRunBatches);
+        Assert.Equal(0, stats.ShapedLayoutDraws);
+        Assert.True(stats.FallbackGlyphDraws > 0);
+    }
+
+    [Fact]
+    public void TerminalView_ShowBorderFalse_FillContainer_ViewportSizeCallback_AndFocusRouting()
+    {
+        using var vt = new ManagedVtBackend(columns: 40, rows: 10);
+        vt.Feed("token@mac AwA.Code % ");
+
+        var reportedSizes = new List<(int Cols, int Rows)>();
+        byte[]? lastKeyBytes = null;
+
+        var view = new TerminalView
+        {
+            Backend = vt,
+            ShowBorder = false,
+            FillContainer = true,
+            Padding = 8f,
+            FontSize = 13f,
+            LineHeight = 1.25,
+            OnViewportSizeChanged = (cols, rows) => reportedSizes.Add((cols, rows)),
+            OnData = bytes => lastKeyBytes = bytes,
+        };
+
+        using var host = new MediaProtocolHost(640f, 320f);
+        host.Mount(new Div
+        {
+            Style = "width: 640px; height: 320px; display: flex; flex-direction: column;",
+            Children = [view],
+        });
+
+        var rootEl = host.FindBySlot("arc-terminal");
+        var surfaceEl = host.FindBySlot("arc-terminal-surface");
+        Assert.NotNull(rootEl);
+        Assert.NotNull(surfaceEl);
+
+        // ShowBorder = false omits rounded-panel and border-border card chrome
+        var rootClass = rootEl!.GetAttribute("class") ?? string.Empty;
+        Assert.DoesNotContain("rounded-panel", rootClass, StringComparison.Ordinal);
+        Assert.DoesNotContain("border-border", rootClass, StringComparison.Ordinal);
+
+        // OnViewportSizeChanged reports accurate (cols, rows) derived from real CellMetrics & measured ContentBox
+        Assert.NotEmpty(reportedSizes);
+        var (cols, rows) = reportedSizes[^1];
+        var surfRect = surfaceEl!.GetBoundingClientRect();
+        var expectedCols = Math.Max(1, (int)MathF.Floor(MathF.Max(0f, surfRect.Width - 16f) / view.Metrics.CellWidth));
+        var expectedRows = Math.Max(1, (int)MathF.Floor(MathF.Max(0f, surfRect.Height - 16f) / view.Metrics.CellHeight));
+        Assert.Equal(expectedCols, cols);
+        Assert.Equal(expectedRows, rows);
+        Assert.True(cols >= 20 && rows >= 8);
+
+        // Clicking the terminal surface focuses it and routes keystrokes to OnData
+        host.Click(surfaceEl);
+        Assert.Same(surfaceEl, host.Root.FocusManager.FocusedElement);
+
+        host.Root.Input.DispatchKey(new RawKeyEvent(
+            RawKeyEventType.Down, PhysicalKey.KeyL, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(100), "l"));
+        host.Frame();
+        Assert.Equal("l"u8.ToArray(), lastKeyBytes);
+
+        // Default ShowBorder = true keeps card border chrome
+        var borderedView = new TerminalView { Backend = vt };
+        using var borderedHost = new MediaProtocolHost(800f, 500f);
+        borderedHost.Mount(borderedView);
+        var borderedClass = borderedHost.FindBySlot("arc-terminal")!.GetAttribute("class") ?? string.Empty;
+        Assert.Contains("rounded-panel", borderedClass, StringComparison.Ordinal);
+        Assert.Contains("border-border", borderedClass, StringComparison.Ordinal);
     }
 }

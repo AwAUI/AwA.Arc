@@ -2210,7 +2210,7 @@ internal sealed class CodeEditorSurface : IDisposable
         var viewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(absY), 1, vm.GetLineCount());
         var modelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, 1)).LineNumber;
 
-        if (local.X >= _viewportWidth - _overviewWidth)
+        if (local.X >= _viewportWidth - _overviewWidth - _minimapWidth)
         {
             return new CodeEditorMouseTarget(CodeEditorMouseTargetType.Scrollbar, null, null) { Point = local };
         }
@@ -2247,8 +2247,12 @@ internal sealed class CodeEditorSurface : IDisposable
             };
         }
 
+        var lineTop = vm.ViewLayout.GetVerticalOffsetForLineNumber(viewLine);
+        var lineHeight = vm.ViewLayout.GetLineHeightForLineNumber(viewLine);
+        var isOutsideLineY = absY < lineTop || absY >= lineTop + lineHeight;
+
         return new CodeEditorMouseTarget(
-            isPastEnd ? CodeEditorMouseTargetType.ContentEmpty : CodeEditorMouseTargetType.ContentText,
+            (isPastEnd || isOutsideLineY) ? CodeEditorMouseTargetType.ContentEmpty : CodeEditorMouseTargetType.ContentText,
             modelPos,
             new EditorTextRange(modelPos.LineNumber, modelPos.Column, modelPos.LineNumber, modelPos.Column))
         {
