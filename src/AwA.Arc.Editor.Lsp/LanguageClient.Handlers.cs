@@ -1,5 +1,5 @@
 // The messages a language server sends the client: diagnostics, window messages, workspace edits, configuration,
-// registrations and refresh requests (specification 3.17).
+// dynamic capability registrations, and refresh requests (specification 3.17).
 
 using System.Text.Json;
 using AwA.Arc.Editor.Languages;
@@ -23,17 +23,20 @@ public sealed partial class LanguageClient
         connection.OnNotification("textDocument/publishDiagnostics", OnPublishDiagnostics);
         connection.OnNotification("window/showMessage", parameters => OnMessage(parameters, show: true));
         connection.OnNotification("window/logMessage", parameters => OnMessage(parameters, show: false));
+        connection.OnNotification("$/progress", OnProgress);
+        connection.OnNotification("workspace/projectInitializationComplete", OnProjectInitializationComplete);
         connection.OnRequest("window/showMessageRequest", OnShowMessageRequest);
         connection.OnRequest("workspace/applyEdit", OnApplyEdit);
         connection.OnRequest("workspace/configuration", OnConfiguration);
         connection.OnRequest("workspace/workspaceFolders", OnWorkspaceFolders);
-        connection.OnRequest("client/registerCapability", static (_, _) => Task.FromResult<JsonValueWriter?>(null));
-        connection.OnRequest("client/unregisterCapability", static (_, _) => Task.FromResult<JsonValueWriter?>(null));
+        connection.OnRequest("client/registerCapability", OnRegisterCapability);
+        connection.OnRequest("client/unregisterCapability", OnUnregisterCapability);
         connection.OnRequest("window/workDoneProgress/create", static (_, _) => Task.FromResult<JsonValueWriter?>(null));
         connection.OnRequest("workspace/semanticTokens/refresh", (_, _) => Refresh(static registration => registration.Providers.RefreshSemanticTokens()));
         connection.OnRequest("workspace/inlayHint/refresh", (_, _) => Refresh(static registration => registration.Providers.RefreshInlayHints()));
         connection.OnRequest("workspace/codeLens/refresh", (_, _) => Refresh(static registration => registration.Providers.RefreshCodeLenses()));
         connection.OnRequest("workspace/foldingRange/refresh", (_, _) => Refresh(static registration => registration.Providers.RefreshFoldingRanges()));
+        connection.OnRequest("workspace/diagnostic/refresh", OnDiagnosticRefresh);
     }
 
     private void OnPublishDiagnostics(JsonElement parameters)
@@ -43,23 +46,56 @@ public sealed partial class LanguageClient
         {
             return;
         }
-        var items = new List<LspPublishedDiagnostic>(published.Diagnostics.Length);
-        if (parameters.TryGetProperty("diagnostics", out var raw) && raw.ValueKind == JsonValueKind.Array)
+        var items = ParsePublishedDiagnostics(published.Diagnostics, parameters, "diagnostics");
+        ApplyPublishedDiagnostics(published.Uri, published.Version, items);
+    }
+
+    private static List<LspPublishedDiagnostic> ParsePublishedDiagnostics(
+        LspDiagnostic[]? diagnostics,
+        JsonElement container,
+        string arrayPropertyName)
+    {
+        if (diagnostics is null || diagnostics.Length == 0)
+        {
+            return [];
+        }
+        var items = new List<LspPublishedDiagnostic>(diagnostics.Length);
+        if (container.ValueKind == JsonValueKind.Object
+            && container.TryGetProperty(arrayPropertyName, out var raw)
+            && raw.ValueKind == JsonValueKind.Array)
         {
             var index = 0;
             foreach (var element in raw.EnumerateArray())
             {
-                if (index < published.Diagnostics.Length)
+                if (index < diagnostics.Length)
                 {
-                    items.Add(new LspPublishedDiagnostic(LspConvert.ToMarkerData(published.Diagnostics[index]), element.Clone()));
+                    items.Add(new LspPublishedDiagnostic(LspConvert.ToMarkerData(diagnostics[index]), element.Clone()));
                 }
                 index++;
             }
         }
-        var diagnostics = new LspPublishedDiagnostics(published.Uri, published.Version, items);
-        var key = LspConvert.UriKey(published.Uri);
+        else
+        {
+            foreach (var diagnostic in diagnostics)
+            {
+                var rawElement = JsonSerializer.SerializeToElement(diagnostic, s_json.LspDiagnostic);
+                items.Add(new LspPublishedDiagnostic(LspConvert.ToMarkerData(diagnostic), rawElement));
+            }
+        }
+        return items;
+    }
+
+    internal IReadOnlyList<LanguageClientDiagnostic> ApplyPublishedDiagnostics(
+        string uri,
+        int? version,
+        IReadOnlyList<LspPublishedDiagnostic> items,
+        LspDocument? targetDocument = null)
+    {
+        var diagnostics = new LspPublishedDiagnostics(uri, version, items);
+        var key = targetDocument?.UriKey ?? LspConvert.UriKey(uri);
         var applied = true;
-        if (FindDocument(published.Uri) is { IsOpen: true } document)
+        var document = targetDocument ?? FindDocument(uri);
+        if (document is { IsOpen: true })
         {
             applied = document.ApplyDiagnostics(diagnostics);
         }
@@ -74,32 +110,151 @@ public sealed partial class LanguageClient
                 _diagnostics[key] = diagnostics;
             }
         }
-        var publishedUri = LspConvert.ToUri(published.Uri);
-        NotifyProtocolEvent(LanguageClientProtocolEventKind.PublishDiagnostics, publishedUri, published.Version);
-        if (DiagnosticsPublished is { } handler)
+        var publishedUri = document?.DocumentUri ?? LspConvert.ToUri(uri);
+        NotifyProtocolEvent(LanguageClientProtocolEventKind.PublishDiagnostics, publishedUri, version);
+        var publicItems = LspConvert.ToPublicDiagnostics(items);
+        DiagnosticsPublished?.Invoke(this, new LanguageClientDiagnosticsEventArgs(publishedUri, version, publicItems, applied));
+        return publicItems;
+    }
+
+    private Task<JsonValueWriter?> OnRegisterCapability(JsonElement parameters, CancellationToken cancellationToken)
+    {
+        if (_capabilities is not { } capabilities || LspConvert.IsNull(parameters))
         {
-            var publicItems = new List<LanguageClientDiagnostic>(items.Count);
-            foreach (var item in items)
+            return Task.FromResult<JsonValueWriter?>(null);
+        }
+        RegistrationParams? parsed;
+        try
+        {
+            parsed = parameters.Deserialize(s_json.RegistrationParams);
+        }
+        catch (JsonException e)
+        {
+            Log(LanguageClientMessageType.Warning, $"Failed to parse client/registerCapability: {e.Message}");
+            return Task.FromResult<JsonValueWriter?>(null);
+        }
+        if (parsed?.Registrations is { Length: > 0 } registrations)
+        {
+            var delta = capabilities.ApplyRegistrations(registrations);
+            if (delta.Changed)
             {
-                var m = item.Marker;
-                var severity = m.Severity switch
+                RefreshActiveFeatureRegistrations();
+                if (delta.OpenCloseEnabled)
                 {
-                    MarkerSeverity.Error => LanguageClientDiagnosticSeverity.Error,
-                    MarkerSeverity.Warning => LanguageClientDiagnosticSeverity.Warning,
-                    MarkerSeverity.Info => LanguageClientDiagnosticSeverity.Information,
-                    _ => LanguageClientDiagnosticSeverity.Hint,
-                };
-                publicItems.Add(new LanguageClientDiagnostic(
-                    m.StartLineNumber,
-                    m.StartColumn,
-                    m.EndLineNumber,
-                    m.EndColumn,
-                    severity,
-                    m.Message ?? string.Empty,
-                    m.Source,
-                    m.Code));
+                    foreach (var document in _documents.ToList())
+                    {
+                        if (document.IsOpen && !document.IsDetached)
+                        {
+                            document.EnsureDidOpenSent();
+                        }
+                    }
+                }
+                if (delta.DiagnosticRegistered)
+                {
+                    TriggerPullDiagnosticsForOpenDocuments();
+                }
+                if (delta.WorkspaceDiagnosticsRegistered)
+                {
+                    ScheduleWorkspaceDiagnosticsPull();
+                }
+                CapabilitiesChanged?.Invoke(this, EventArgs.Empty);
             }
-            handler(this, new LanguageClientDiagnosticsEventArgs(publishedUri, published.Version, publicItems, applied));
+        }
+        return Task.FromResult<JsonValueWriter?>(null);
+    }
+
+    private Task<JsonValueWriter?> OnUnregisterCapability(JsonElement parameters, CancellationToken cancellationToken)
+    {
+        if (_capabilities is not { } capabilities || LspConvert.IsNull(parameters))
+        {
+            return Task.FromResult<JsonValueWriter?>(null);
+        }
+        UnregistrationParams? parsed;
+        try
+        {
+            parsed = parameters.Deserialize(s_json.UnregistrationParams);
+        }
+        catch (JsonException e)
+        {
+            Log(LanguageClientMessageType.Warning, $"Failed to parse client/unregisterCapability: {e.Message}");
+            return Task.FromResult<JsonValueWriter?>(null);
+        }
+        if (parsed?.Unregisterations is { Length: > 0 } unregistrations && capabilities.RemoveRegistrations(unregistrations))
+        {
+            RefreshActiveFeatureRegistrations();
+            foreach (var document in _documents.ToList())
+            {
+                if (document.IsOpen && !document.IsDetached)
+                {
+                    document.PrunePullDiagnosticBuckets(capabilities.GetDiagnosticIdentifiersForDocument(document.LanguageId, document.DocumentUri));
+                }
+            }
+            CapabilitiesChanged?.Invoke(this, EventArgs.Empty);
+        }
+        return Task.FromResult<JsonValueWriter?>(null);
+    }
+
+    private Task<JsonValueWriter?> OnDiagnosticRefresh(JsonElement parameters, CancellationToken cancellationToken)
+    {
+        if (_capabilities is { DiagnosticProvider: true } capabilities)
+        {
+            TriggerPullDiagnosticsForOpenDocuments();
+            if (capabilities.DiagnosticWorkspaceDiagnostics)
+            {
+                ScheduleWorkspaceDiagnosticsPull();
+            }
+        }
+        return Task.FromResult<JsonValueWriter?>(null);
+    }
+
+    private void OnProjectInitializationComplete(JsonElement parameters)
+    {
+        if (_capabilities is { DiagnosticProvider: true } capabilities)
+        {
+            TriggerPullDiagnosticsForOpenDocuments();
+            if (capabilities.DiagnosticWorkspaceDiagnostics)
+            {
+                ScheduleWorkspaceDiagnosticsPull();
+            }
+        }
+        ProjectInitializationCompleted?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnProgress(JsonElement parameters)
+    {
+        if (parameters.ValueKind != JsonValueKind.Object || !parameters.TryGetProperty("token", out var tokenElement))
+        {
+            return;
+        }
+        var tokenKey = tokenElement.ValueKind == JsonValueKind.String
+            ? tokenElement.GetString()
+            : tokenElement.GetRawText();
+        if (string.IsNullOrEmpty(tokenKey) || !_progressHandlers.TryGetValue(tokenKey, out var handler))
+        {
+            return;
+        }
+        if (parameters.TryGetProperty("value", out var valueElement))
+        {
+            handler(valueElement.Clone());
+        }
+    }
+
+    private void RefreshActiveFeatureRegistrations()
+    {
+        foreach (var registration in _registrations.ToList())
+        {
+            registration.Refresh();
+        }
+    }
+
+    private void TriggerPullDiagnosticsForOpenDocuments()
+    {
+        foreach (var document in _documents.ToList())
+        {
+            if (document.IsOpen && !document.IsDetached)
+            {
+                document.SchedulePullDiagnostics(debounced: false);
+            }
         }
     }
 
@@ -131,13 +286,46 @@ public sealed partial class LanguageClient
         return writer => JsonSerializer.Serialize(writer, item, s_json.MessageActionItem);
     }
 
-    private Task<JsonValueWriter?> OnApplyEdit(JsonElement parameters, CancellationToken cancellationToken)
+    private async Task<JsonValueWriter?> OnApplyEdit(JsonElement parameters, CancellationToken cancellationToken)
     {
         var request = parameters.Deserialize(s_json.ApplyWorkspaceEditParams);
-        var result = request is null
-            ? new ApplyWorkspaceEditResult(false) { FailureReason = "The edit could not be read." }
-            : ApplyWorkspaceEdit(LspConvert.ToWorkspaceEdit(request.Edit));
-        return Task.FromResult<JsonValueWriter?>(writer => JsonSerializer.Serialize(writer, result, s_json.ApplyWorkspaceEditResult));
+        if (request is null)
+        {
+            var invalid = new ApplyWorkspaceEditResult(false) { FailureReason = "The edit could not be read." };
+            return writer => JsonSerializer.Serialize(writer, invalid, s_json.ApplyWorkspaceEditResult);
+        }
+
+        ApplyWorkspaceEditResult result;
+        if (_options.ApplyWorkspaceEditAsync is { } hostApply)
+        {
+            var publicEdit = LspConvert.ToPublicWorkspaceEdit(request.Edit);
+            try
+            {
+                var hostResult = await hostApply(publicEdit, cancellationToken).ConfigureAwait(false);
+                result = hostResult is null
+                    ? new ApplyWorkspaceEditResult(false) { FailureReason = "The host workspace edit handler returned no result." }
+                    : new ApplyWorkspaceEditResult(hostResult.Applied)
+                    {
+                        FailureReason = hostResult.FailureReason,
+                        FailedChange = hostResult.FailedChange,
+                    };
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                Log(LanguageClientMessageType.Error, $"Host workspace/applyEdit handler failed: {e.Message}");
+                result = new ApplyWorkspaceEditResult(false) { FailureReason = e.Message };
+            }
+        }
+        else
+        {
+            result = ApplyWorkspaceEdit(LspConvert.ToWorkspaceEdit(request.Edit));
+        }
+
+        return writer => JsonSerializer.Serialize(writer, result, s_json.ApplyWorkspaceEditResult);
     }
 
     /// <summary>

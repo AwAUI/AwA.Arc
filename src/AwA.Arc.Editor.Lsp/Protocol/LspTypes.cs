@@ -346,3 +346,109 @@ internal sealed class ExecuteCommandParams(string command)
 
     public JsonElement[]? Arguments { get; init; }
 }
+
+internal sealed class DidChangeConfigurationParams(JsonElement settings)
+{
+    public JsonElement Settings { get; } = settings;
+}
+
+internal sealed class LspFileEvent(string uri, int type)
+{
+    public string Uri { get; } = uri;
+
+    public int Type { get; } = type;
+}
+
+internal sealed class DidChangeWatchedFilesParams(LspFileEvent[] changes)
+{
+    public LspFileEvent[] Changes { get; } = changes;
+}
+
+// ---- dynamic capability registration ----
+
+internal sealed class LspRegistration
+{
+    public string Id { get; init; } = string.Empty;
+
+    public string Method { get; init; } = string.Empty;
+
+    public JsonElement? RegisterOptions { get; init; }
+}
+
+internal sealed class RegistrationParams
+{
+    public LspRegistration[]? Registrations { get; init; }
+}
+
+internal sealed class LspUnregistration
+{
+    public string Id { get; init; } = string.Empty;
+
+    public string Method { get; init; } = string.Empty;
+}
+
+internal sealed class UnregistrationParams
+{
+    public LspUnregistration[]? Unregisterations { get; init; }
+}
+
+// ---- pull diagnostics (LSP 3.17) ----
+
+internal sealed class DocumentDiagnosticParams(TextDocumentIdentifier textDocument)
+{
+    public TextDocumentIdentifier TextDocument { get; } = textDocument;
+
+    public string? Identifier { get; init; }
+
+    public string? PreviousResultId { get; init; }
+}
+
+internal sealed class LspDocumentDiagnosticReport
+{
+    public string Kind { get; init; } = string.Empty;
+
+    public string? ResultId { get; init; }
+
+    public LspDiagnostic[]? Items { get; init; }
+}
+
+internal sealed class LspPreviousResultId(string uri, string value)
+{
+    public string Uri { get; } = uri;
+
+    public string Value { get; } = value;
+}
+
+internal sealed class WorkspaceDiagnosticParams(LspPreviousResultId[] previousResultIds)
+{
+    public string? Identifier { get; init; }
+
+    public LspPreviousResultId[] PreviousResultIds { get; } = previousResultIds;
+
+    public string? PartialResultToken { get; init; }
+}
+
+internal sealed class LspWorkspaceDocumentDiagnosticReport
+{
+    public string Uri { get; init; } = string.Empty;
+
+    public int? Version { get; init; }
+
+    public string Kind { get; init; } = string.Empty;
+
+    public string? ResultId { get; init; }
+
+    public LspDiagnostic[]? Items { get; init; }
+}
+
+internal sealed class LspWorkspaceDiagnosticReport
+{
+    public LspWorkspaceDocumentDiagnosticReport[]? Items { get; init; }
+}
+
+internal sealed class LspProgressParams
+{
+    public JsonElement Token { get; init; }
+
+    public JsonElement Value { get; init; }
+}

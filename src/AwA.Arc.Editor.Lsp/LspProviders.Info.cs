@@ -28,6 +28,9 @@ internal sealed partial class LspProviders :
     /// <summary>The server asked for inlay hints again (workspace/inlayHint/refresh).</summary>
     public void RefreshInlayHints() => InlayHintsChanged?.Invoke();
 
+    /// <summary>Clears cached capability-derived state (e.g. semantic token legend) after dynamic capability updates.</summary>
+    public void RefreshCapabilities() => _legend = null;
+
     // ---- code lens ----
 
     event Action<ICodeLensProvider>? ICodeLensProvider.DidChange

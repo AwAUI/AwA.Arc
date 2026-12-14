@@ -45,19 +45,121 @@ internal static partial class LspConvert
 
     /// <summary>
     /// The key two spellings of one document share: servers differ in what they percent-encode (a drive colon, a
-    /// space), so the key is the unescaped text, with a file URI's drive letter in lower case.
+    /// space) or whether they resolve symlinks (e.g. macOS <c>/var</c> vs <c>/private/var</c>, <c>/tmp</c> vs
+    /// <c>/private/tmp</c>), so the key unescapes the URI, lowercases Windows drive letters, and normalizes Unix file
+    /// symlink prefixes without throwing for nonexistent paths.
     /// </summary>
     public static string UriKey(string uri)
     {
         var text = Uri.UnescapeDataString(uri);
-        if (text.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && text.Length > 9 && text[9] == ':' && char.IsAsciiLetter(text[8]))
+        if (text.StartsWith("file://localhost/", StringComparison.OrdinalIgnoreCase))
         {
-            text = "file:///" + char.ToLowerInvariant(text[8]) + text[9..];
+            text = "file:///" + text["file://localhost/".Length..];
+        }
+        if (text.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+        {
+            if (text.Length > 9 && text[9] == ':' && char.IsAsciiLetter(text[8]))
+            {
+                return "file:///" + char.ToLowerInvariant(text[8]) + text[9..];
+            }
+            var localPath = text["file://".Length..];
+            return "file://" + NormalizeUnixFilePath(localPath);
         }
         return text;
     }
 
     public static string UriKey(Uri uri) => UriKey(FromUri(uri));
+
+    private static string NormalizeUnixFilePath(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path[0] != '/')
+        {
+            return path;
+        }
+        var normalized = NormalizeMacOsAliasPrefix(path);
+        if (OperatingSystem.IsWindows())
+        {
+            return normalized;
+        }
+        var resolved = ResolveUnixSymlinkSegments(normalized);
+        return NormalizeMacOsAliasPrefix(resolved);
+    }
+
+    private static string NormalizeMacOsAliasPrefix(string path)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return path;
+        }
+        if (string.Equals(path, "/var", StringComparison.Ordinal) || path.StartsWith("/var/", StringComparison.Ordinal))
+        {
+            return "/private" + path;
+        }
+        if (string.Equals(path, "/tmp", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal))
+        {
+            return "/private" + path;
+        }
+        if (string.Equals(path, "/etc", StringComparison.Ordinal) || path.StartsWith("/etc/", StringComparison.Ordinal))
+        {
+            return "/private" + path;
+        }
+        return path;
+    }
+
+    private static string ResolveUnixSymlinkSegments(string path)
+    {
+        try
+        {
+            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+            {
+                return "/";
+            }
+            var current = string.Empty;
+            for (var i = 0; i < segments.Length; i++)
+            {
+                var segment = segments[i];
+                if (segment == ".")
+                {
+                    continue;
+                }
+                current = current.Length == 0 ? "/" + segment : current + "/" + segment;
+                var isLast = i == segments.Length - 1;
+                if (Directory.Exists(current))
+                {
+                    var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is not null && !string.IsNullOrEmpty(target.FullName))
+                    {
+                        current = target.FullName.TrimEnd('/');
+                    }
+                    continue;
+                }
+                if (isLast && File.Exists(current))
+                {
+                    var target = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is not null && !string.IsNullOrEmpty(target.FullName))
+                    {
+                        current = target.FullName;
+                    }
+                    continue;
+                }
+                // Once a segment does not exist on disk, append the remaining segments verbatim without further syscalls.
+                for (var j = i + 1; j < segments.Length; j++)
+                {
+                    if (segments[j] != ".")
+                    {
+                        current += "/" + segments[j];
+                    }
+                }
+                break;
+            }
+            return current.Length == 0 ? "/" : current;
+        }
+        catch
+        {
+            return path;
+        }
+    }
 
     // ---- markup ----
 
@@ -160,18 +262,42 @@ internal static partial class LspConvert
     public static LspCommand FromCommand(LanguageCommand command) =>
         new(command.Title, command.Id)
         {
-            Arguments = command.Arguments?.Select(static argument => argument is JsonElement element ? element : ToElement(argument)).ToArray(),
+            Arguments = command.Arguments?.Select(static argument => argument is JsonElement element ? element : ToJsonElement(argument)).ToArray(),
         };
 
-    private static JsonElement ToElement(object? value) => value switch
+    public static LanguageClientCommand? ToPublicCommand(LspCommand? command) =>
+        command is null
+            ? null
+            : new LanguageClientCommand(command.Command, command.Title, command.Arguments is { Length: > 0 } args ? args.Select(static a => a.Clone()).ToArray() : null);
+
+    public static LanguageClientCommand? ToPublicCommand(LanguageCommand? command) =>
+        command is null
+            ? null
+            : new LanguageClientCommand(
+                command.Id,
+                command.Title,
+                command.Arguments is { Count: > 0 } args
+                    ? args.Select(static argument => argument is JsonElement element ? element.Clone() : ToJsonElement(argument)).ToArray()
+                    : null);
+
+    public static JsonElement ToJsonElement(object? value) => value switch
     {
         null => NullElement,
+        JsonElement element => element.ValueKind == JsonValueKind.Undefined ? NullElement : element.Clone(),
         string s => JsonSerializer.SerializeToElement(s, s_json.String),
         bool b => JsonSerializer.SerializeToElement(b, s_json.Boolean),
         int i => JsonSerializer.SerializeToElement(i, s_json.Int32),
+        long l => JsonSerializer.SerializeToElement((double)l, s_json.Double),
         double d => JsonSerializer.SerializeToElement(d, s_json.Double),
+        float f => JsonSerializer.SerializeToElement((double)f, s_json.Double),
         _ => JsonSerializer.SerializeToElement(value.ToString() ?? string.Empty, s_json.String),
     };
+
+    public static LanguageClientTextEdit ToPublicTextEdit(LspTextEdit edit)
+    {
+        var range = ToRange(edit.Range);
+        return new LanguageClientTextEdit(range.StartLineNumber, range.StartColumn, range.EndLineNumber, range.EndColumn, edit.NewText);
+    }
 
     public static Languages.TextEdit ToTextEdit(LspTextEdit edit) => new(ToRange(edit.Range), edit.NewText);
 
@@ -233,7 +359,170 @@ internal static partial class LspConvert
         };
     }
 
+    public static LanguageClientDiagnostic ToPublicDiagnostic(MarkerData m)
+    {
+        var severity = m.Severity switch
+        {
+            MarkerSeverity.Error => LanguageClientDiagnosticSeverity.Error,
+            MarkerSeverity.Warning => LanguageClientDiagnosticSeverity.Warning,
+            MarkerSeverity.Info => LanguageClientDiagnosticSeverity.Information,
+            _ => LanguageClientDiagnosticSeverity.Hint,
+        };
+        return new LanguageClientDiagnostic(
+            m.StartLineNumber,
+            m.StartColumn,
+            m.EndLineNumber,
+            m.EndColumn,
+            severity,
+            m.Message ?? string.Empty,
+            m.Source,
+            m.Code);
+    }
+
+    public static IReadOnlyList<LanguageClientDiagnostic> ToPublicDiagnostics(IReadOnlyList<LspPublishedDiagnostic> items)
+    {
+        if (items.Count == 0)
+        {
+            return [];
+        }
+        var result = new List<LanguageClientDiagnostic>(items.Count);
+        foreach (var item in items)
+        {
+            result.Add(ToPublicDiagnostic(item.Marker));
+        }
+        return result;
+    }
+
     // ---- workspace edits ----
+
+    /// <summary>
+    /// Converts a protocol <see cref="LspWorkspaceEdit"/> into the public reflection-free
+    /// <see cref="LanguageClientWorkspaceEdit"/>, preserving document versions, multi-file edits, and resource operations.
+    /// </summary>
+    public static LanguageClientWorkspaceEdit ToPublicWorkspaceEdit(LspWorkspaceEdit? edit)
+    {
+        if (edit is null)
+        {
+            return new LanguageClientWorkspaceEdit([], []);
+        }
+        var docEdits = new List<LanguageClientDocumentTextEdits>();
+        var resourceOps = new List<LanguageClientResourceOperation>();
+        if (edit.DocumentChanges is { Length: > 0 } documentChanges)
+        {
+            foreach (var change in documentChanges)
+            {
+                switch (change)
+                {
+                    case LspTextDocumentEdit documentEdit:
+                        var resource = ToUri(documentEdit.TextDocument.Uri);
+                        var textEdits = new LanguageClientTextEdit[documentEdit.Edits.Length];
+                        for (var i = 0; i < documentEdit.Edits.Length; i++)
+                        {
+                            textEdits[i] = ToPublicTextEdit(documentEdit.Edits[i]);
+                        }
+                        docEdits.Add(new LanguageClientDocumentTextEdits(resource, documentEdit.TextDocument.Version, textEdits));
+                        break;
+                    case LspResourceOperation operation:
+                        switch (operation.Kind)
+                        {
+                            case "create":
+                                resourceOps.Add(new LanguageClientResourceOperation(
+                                    LanguageClientResourceOperationKind.Create,
+                                    operation.Uri is { } createUri ? ToUri(createUri) : null,
+                                    null,
+                                    null));
+                                break;
+                            case "rename":
+                                resourceOps.Add(new LanguageClientResourceOperation(
+                                    LanguageClientResourceOperationKind.Rename,
+                                    null,
+                                    operation.OldUri is { } oldUri ? ToUri(oldUri) : null,
+                                    operation.NewUri is { } newUri ? ToUri(newUri) : null));
+                                break;
+                            case "delete":
+                                resourceOps.Add(new LanguageClientResourceOperation(
+                                    LanguageClientResourceOperationKind.Delete,
+                                    operation.Uri is { } deleteUri ? ToUri(deleteUri) : null,
+                                    null,
+                                    null));
+                                break;
+                        }
+                        break;
+                }
+            }
+            return new LanguageClientWorkspaceEdit(docEdits, resourceOps);
+        }
+        if (edit.Changes is not null)
+        {
+            foreach (var (uri, edits) in edit.Changes)
+            {
+                var resource = ToUri(uri);
+                var textEdits = new LanguageClientTextEdit[edits.Length];
+                for (var i = 0; i < edits.Length; i++)
+                {
+                    textEdits[i] = ToPublicTextEdit(edits[i]);
+                }
+                docEdits.Add(new LanguageClientDocumentTextEdits(resource, null, textEdits));
+            }
+        }
+        return new LanguageClientWorkspaceEdit(docEdits, resourceOps);
+    }
+
+    /// <summary>Converts an internal engine <see cref="WorkspaceEdit"/> into <see cref="LanguageClientWorkspaceEdit"/>.</summary>
+    public static LanguageClientWorkspaceEdit ToPublicWorkspaceEdit(WorkspaceEdit? edit)
+    {
+        if (edit is null || edit.Edits.Count == 0)
+        {
+            return new LanguageClientWorkspaceEdit([], []);
+        }
+        var docGroups = new List<(Uri Uri, int? Version, List<LanguageClientTextEdit> Edits)>();
+        var resourceOps = new List<LanguageClientResourceOperation>();
+        foreach (var entry in edit.Edits)
+        {
+            switch (entry)
+            {
+                case WorkspaceTextEdit te:
+                    var key = UriKey(te.Resource);
+                    List<LanguageClientTextEdit>? targetList = null;
+                    foreach (var group in docGroups)
+                    {
+                        if (UriKey(group.Uri) == key && group.Version == te.VersionId)
+                        {
+                            targetList = group.Edits;
+                            break;
+                        }
+                    }
+                    if (targetList is null)
+                    {
+                        targetList = new List<LanguageClientTextEdit>();
+                        docGroups.Add((te.Resource, te.VersionId, targetList));
+                    }
+                    var r = te.TextEdit.Range;
+                    targetList.Add(new LanguageClientTextEdit(r.StartLineNumber, r.StartColumn, r.EndLineNumber, r.EndColumn, te.TextEdit.Text));
+                    break;
+                case WorkspaceFileEdit fe:
+                    if (fe.OldResource is null && fe.NewResource is not null)
+                    {
+                        resourceOps.Add(new LanguageClientResourceOperation(LanguageClientResourceOperationKind.Create, fe.NewResource, null, null));
+                    }
+                    else if (fe.OldResource is not null && fe.NewResource is not null)
+                    {
+                        resourceOps.Add(new LanguageClientResourceOperation(LanguageClientResourceOperationKind.Rename, null, fe.OldResource, fe.NewResource));
+                    }
+                    else if (fe.OldResource is not null && fe.NewResource is null)
+                    {
+                        resourceOps.Add(new LanguageClientResourceOperation(LanguageClientResourceOperationKind.Delete, fe.OldResource, null, null));
+                    }
+                    break;
+            }
+        }
+        var docEdits = new LanguageClientDocumentTextEdits[docGroups.Count];
+        for (var i = 0; i < docGroups.Count; i++)
+        {
+            docEdits[i] = new LanguageClientDocumentTextEdits(docGroups[i].Uri, docGroups[i].Version, docGroups[i].Edits);
+        }
+        return new LanguageClientWorkspaceEdit(docEdits, resourceOps);
+    }
 
     /// <summary>
     /// A protocol workspace edit as the engine's. The document changes (TextDocumentEdit | CreateFile | RenameFile |
@@ -246,7 +535,7 @@ internal static partial class LspConvert
         {
             return new WorkspaceEdit(entries);
         }
-        if (edit.DocumentChanges is { } documentChanges)
+        if (edit.DocumentChanges is { Length: > 0 } documentChanges)
         {
             foreach (var change in documentChanges)
             {

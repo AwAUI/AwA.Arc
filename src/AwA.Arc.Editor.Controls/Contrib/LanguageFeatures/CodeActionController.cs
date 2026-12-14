@@ -9,6 +9,56 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
 
+/// <summary>A single 1-based UTF-16 text edit forwarded to a <see cref="CodeEditor.ExternalWorkspaceEditHandler"/>.</summary>
+public sealed record CodeEditorTextEdit(
+    int StartLineNumber,
+    int StartColumn,
+    int EndLineNumber,
+    int EndColumn,
+    string NewText);
+
+/// <summary>Text edits targeting one document URI in a <see cref="CodeEditorWorkspaceEdit"/>.</summary>
+public sealed record CodeEditorDocumentTextEdits(
+    Uri DocumentUri,
+    int? Version,
+    IReadOnlyList<CodeEditorTextEdit> Edits);
+
+/// <summary>Kind of file/resource operation in a <see cref="CodeEditorWorkspaceEdit"/>.</summary>
+public enum CodeEditorResourceOperationKind
+{
+    Create,
+    Rename,
+    Delete,
+}
+
+/// <summary>A file create, rename, or delete operation in a <see cref="CodeEditorWorkspaceEdit"/>.</summary>
+public sealed record CodeEditorResourceOperation(
+    CodeEditorResourceOperationKind Kind,
+    Uri? Uri,
+    Uri? OldUri,
+    Uri? NewUri);
+
+/// <summary>
+/// Public reflection-free workspace edit passed to <see cref="CodeEditor.ExternalWorkspaceEditHandler"/> for
+/// multi-file code actions and symbol renames.
+/// </summary>
+public sealed record CodeEditorWorkspaceEdit(
+    IReadOnlyList<CodeEditorDocumentTextEdits> DocumentEdits,
+    IReadOnlyList<CodeEditorResourceOperation> ResourceOperations)
+{
+    /// <summary>Whether the edit contains any file create, rename, or delete operations.</summary>
+    public bool HasResourceOperations => ResourceOperations.Count > 0;
+
+    /// <summary>Whether the edit has neither document text edits nor resource operations.</summary>
+    public bool IsEmpty => DocumentEdits.Count == 0 && ResourceOperations.Count == 0;
+}
+
+/// <summary>Public reflection-free command passed to <see cref="CodeEditor.ExternalCommandHandler"/>.</summary>
+public sealed record CodeEditorCommand(
+    string Id,
+    string Title,
+    IReadOnlyList<object?>? Arguments = null);
+
 /// <summary>Shared helpers for workspace edits and word range lookups on <see cref="TextModel"/>.</summary>
 internal static class WorkspaceEditApplier
 {
@@ -38,13 +88,70 @@ internal static class WorkspaceEditApplier
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+    public static CodeEditorWorkspaceEdit ToPublicWorkspaceEdit(WorkspaceEdit? edit)
+    {
+        if (edit is null || edit.Edits.Count == 0)
+        {
+            return new CodeEditorWorkspaceEdit([], []);
+        }
+        var docGroups = new List<(Uri Uri, int? Version, List<CodeEditorTextEdit> Edits)>();
+        var resourceOps = new List<CodeEditorResourceOperation>();
+        foreach (var entry in edit.Edits)
+        {
+            switch (entry)
+            {
+                case WorkspaceTextEdit te:
+                    List<CodeEditorTextEdit>? targetList = null;
+                    foreach (var group in docGroups)
+                    {
+                        if (UrisMatch(group.Uri, te.Resource) && group.Version == te.VersionId)
+                        {
+                            targetList = group.Edits;
+                            break;
+                        }
+                    }
+                    if (targetList is null)
+                    {
+                        targetList = [];
+                        docGroups.Add((te.Resource, te.VersionId, targetList));
+                    }
+                    var r = te.TextEdit.Range;
+                    targetList.Add(new CodeEditorTextEdit(r.StartLineNumber, r.StartColumn, r.EndLineNumber, r.EndColumn, te.TextEdit.Text));
+                    break;
+                case WorkspaceFileEdit fe:
+                    if (fe.OldResource is null && fe.NewResource is not null)
+                    {
+                        resourceOps.Add(new CodeEditorResourceOperation(CodeEditorResourceOperationKind.Create, fe.NewResource, null, null));
+                    }
+                    else if (fe.OldResource is not null && fe.NewResource is not null)
+                    {
+                        resourceOps.Add(new CodeEditorResourceOperation(CodeEditorResourceOperationKind.Rename, null, fe.OldResource, fe.NewResource));
+                    }
+                    else if (fe.OldResource is not null && fe.NewResource is null)
+                    {
+                        resourceOps.Add(new CodeEditorResourceOperation(CodeEditorResourceOperationKind.Delete, fe.OldResource, null, null));
+                    }
+                    break;
+            }
+        }
+        var docEdits = new CodeEditorDocumentTextEdits[docGroups.Count];
+        for (var i = 0; i < docGroups.Count; i++)
+        {
+            docEdits[i] = new CodeEditorDocumentTextEdits(docGroups[i].Uri, docGroups[i].Version, docGroups[i].Edits);
+        }
+        return new CodeEditorWorkspaceEdit(docEdits, resourceOps);
+    }
+
+    public static CodeEditorCommand ToPublicCommand(LanguageCommand command) =>
+        new(command.Id, command.Title, command.Arguments);
+
     public static bool Apply(CodeEditor editor, WorkspaceEdit? edit, string source)
     {
-        if (edit is null || editor.IsReadOnly) return false;
+        if (edit is null || editor.IsEffectiveReadOnly) return false;
         var ops = new List<SingleEditOperation>();
         foreach (var entry in edit.Edits)
         {
-            if (entry is WorkspaceTextEdit te && (te.Resource == editor.Model.Uri || te.Resource.ToString() == editor.Model.Uri.ToString()))
+            if (entry is WorkspaceTextEdit te && UrisMatch(te.Resource, editor.Model.Uri))
             {
                 ops.Add(TextEdit.AsEditOperation(te.TextEdit));
             }
@@ -54,6 +161,32 @@ internal static class WorkspaceEditApplier
         var applied = editor.ExecuteEdits(source, ops);
         editor.PushUndoStop();
         return applied;
+    }
+
+    private static bool UrisMatch(Uri a, Uri b)
+    {
+        if (a == b || string.Equals(a.ToString(), b.ToString(), StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (a.IsAbsoluteUri && b.IsAbsoluteUri && a.IsFile && b.IsFile)
+        {
+            return string.Equals(NormalizeFilePathForMatch(a.LocalPath), NormalizeFilePathForMatch(b.LocalPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    private static string NormalizeFilePathForMatch(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return path;
+        if (string.Equals(path, "/var", StringComparison.Ordinal) || path.StartsWith("/var/", StringComparison.Ordinal))
+            return "/private" + path;
+        if (string.Equals(path, "/tmp", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal))
+            return "/private" + path;
+        if (string.Equals(path, "/etc", StringComparison.Ordinal) || path.StartsWith("/etc/", StringComparison.Ordinal))
+            return "/private" + path;
+        return path;
     }
 }
 
@@ -98,7 +231,7 @@ internal sealed class CodeActionController : ICodeEditorContribution
 
     public async Task ShowAsync(CodeActionTriggerType trigger)
     {
-        if (_editor.IsReadOnly) return;
+        if (_editor.IsEffectiveReadOnly) return;
         var sel = _editor.GetSelection() ?? new TextSelection(1, 1, 1, 1);
         var providers = _editor.LanguageFeatures.CodeActionProvider.Ordered(_editor.Model);
         if (providers.Count == 0) { Hide(); return; }
@@ -140,7 +273,7 @@ internal sealed class CodeActionController : ICodeEditorContribution
 
     public async Task<bool> ApplyIndexAsync(int index)
     {
-        if (index < 0 || index >= _items.Count) return false;
+        if (index < 0 || index >= _items.Count || _editor.IsEffectiveReadOnly) return false;
         var entry = _items[index];
         Hide();
 
@@ -155,11 +288,34 @@ internal sealed class CodeActionController : ICodeEditorContribution
             catch { }
         }
 
-        var applied = WorkspaceEditApplier.Apply(_editor, action.Edit, "codeAction");
-        if (action.Command is { } cmd)
+        var applied = false;
+        var hasEdit = action.Edit is { Edits.Count: > 0 };
+        if (hasEdit)
         {
-            await _editor.ExecuteCommand(cmd.Id, cmd.Arguments is { Count: > 0 } ? cmd.Arguments[0] : null);
-            applied = true;
+            if (_editor.ExternalWorkspaceEditHandler is { } externalEditHandler)
+            {
+                var publicEdit = WorkspaceEditApplier.ToPublicWorkspaceEdit(action.Edit);
+                applied = await externalEditHandler(publicEdit, "codeAction", CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                applied = WorkspaceEditApplier.Apply(_editor, action.Edit, "codeAction");
+            }
+        }
+
+        if (action.Command is { } cmd && (!hasEdit || applied))
+        {
+            if (_editor.ExternalCommandHandler is { } externalCommandHandler)
+            {
+                var publicCommand = WorkspaceEditApplier.ToPublicCommand(cmd);
+                var cmdApplied = await externalCommandHandler(publicCommand, CancellationToken.None).ConfigureAwait(false);
+                applied = applied || cmdApplied;
+            }
+            else
+            {
+                await _editor.ExecuteCommand(cmd.Id, cmd.Arguments is { Count: > 0 } ? cmd.Arguments[0] : null);
+                applied = true;
+            }
         }
         return applied;
     }

@@ -49,7 +49,7 @@ internal sealed class RenameController : ICodeEditorContribution
 
     public async Task StartAsync()
     {
-        if (_editor.IsReadOnly || _editor.GetPosition() is not { } pos) return;
+        if (_editor.IsEffectiveReadOnly || _editor.GetPosition() is not { } pos) return;
         var providers = _editor.LanguageFeatures.RenameProvider.Ordered(_editor.Model);
         if (providers.Count == 0) return;
 
@@ -81,9 +81,9 @@ internal sealed class RenameController : ICodeEditorContribution
 
     public async Task<bool> CommitAsync(string? overrideName = null)
     {
-        if (!_isOpen || _editor.IsReadOnly) return false;
+        if (!_isOpen || _editor.IsEffectiveReadOnly) return false;
         var name = overrideName ?? _newName;
-        if (string.IsNullOrWhiteSpace(name)) { Cancel(); return false; }
+        if (string.IsNullOrWhiteSpace(name)) { RunOnUi(Cancel); return false; }
 
         var providers = _editor.LanguageFeatures.RenameProvider.Ordered(_editor.Model);
         foreach (var provider in providers)
@@ -95,6 +95,13 @@ internal sealed class RenameController : ICodeEditorContribution
                 RunOnUi(() => { _error = res.RejectReason; _editor.InvalidateOverlays(); });
                 return false;
             }
+            if (_editor.ExternalWorkspaceEditHandler is { } externalHandler)
+            {
+                var publicEdit = WorkspaceEditApplier.ToPublicWorkspaceEdit(res.Edit);
+                var hostApplied = await externalHandler(publicEdit, "rename", CancellationToken.None).ConfigureAwait(false);
+                RunOnUi(Cancel);
+                return hostApplied;
+            }
             var applied = false;
             RunOnUi(() =>
             {
@@ -104,7 +111,7 @@ internal sealed class RenameController : ICodeEditorContribution
             return applied;
         }
 
-        Cancel();
+        RunOnUi(Cancel);
         return false;
     }
 

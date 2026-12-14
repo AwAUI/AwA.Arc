@@ -229,6 +229,58 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     public Action<CodeEditorCursorSelectionChangedEventArgs>? OnCursorSelectionChanged { get; set; }
     public Action? OnUndoRedoStateChanged { get; set; }
 
+    /// <summary>
+    /// Optional host handler for multi-file workspace edits produced by code actions or symbol rename.
+    /// When set, replaces the editor's local single-document fallback applier.
+    /// </summary>
+    public Func<CodeEditorWorkspaceEdit, string, CancellationToken, Task<bool>>? ExternalWorkspaceEditHandler { get; set; }
+
+    /// <summary>
+    /// Optional host handler for commands attached to code actions.
+    /// When set, replaces the editor's local command dispatch for code action commands.
+    /// </summary>
+    public Func<CodeEditorCommand, CancellationToken, Task<bool>>? ExternalCommandHandler { get; set; }
+
+    /// <summary>True while the code action quick-fix menu is currently open in this view.</summary>
+    public bool IsCodeActionOpen => GetContribution<CodeActionController>(CodeActionController.Id)?.IsOpen == true;
+
+    /// <summary>True while the inline symbol rename input is currently open in this view.</summary>
+    public bool IsRenameOpen => GetContribution<RenameController>(RenameController.Id)?.IsOpen == true;
+
+    /// <summary>Triggers the code action menu (equivalent to Ctrl+. / Quick Fix).</summary>
+    public Task TriggerCodeActionAsync()
+    {
+        if (!_attached || IsEffectiveReadOnly) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<CodeActionController>(CodeActionController.Id)?.ShowAsync(CodeActionTriggerType.Invoke)
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Closes the code action menu if currently open.</summary>
+    public void HideCodeAction() => GetContribution<CodeActionController>(CodeActionController.Id)?.Hide();
+
+    /// <summary>Applies the open code action at <paramref name="index"/>.</summary>
+    public Task<bool> ApplyCodeActionAsync(int index) =>
+        GetContribution<CodeActionController>(CodeActionController.Id)?.ApplyIndexAsync(index)
+        ?? Task.FromResult(false);
+
+    /// <summary>Triggers inline symbol rename at the primary cursor (equivalent to F2).</summary>
+    public Task TriggerRenameAsync()
+    {
+        if (!_attached || IsEffectiveReadOnly) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<RenameController>(RenameController.Id)?.StartAsync()
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Commits the active inline symbol rename with <paramref name="newName"/> (or the current input text).</summary>
+    public Task<bool> CommitRenameAsync(string? newName = null) =>
+        GetContribution<RenameController>(RenameController.Id)?.CommitAsync(newName)
+        ?? Task.FromResult(false);
+
+    /// <summary>Cancels the active inline symbol rename if open.</summary>
+    public void CancelRename() => GetContribution<RenameController>(RenameController.Id)?.Cancel();
+
     public event EventHandler? TextChanged;
     public event EventHandler<CodeEditorCursorPositionChangedEventArgs>? CursorPositionChanged;
     public event EventHandler<CodeEditorCursorSelectionChangedEventArgs>? CursorSelectionChanged;
@@ -482,7 +534,11 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     {
         if (ViewModel is not { } vm || text.Length == 0 || IsEffectiveReadOnly) return;
         var kb = source == "keyboard";
-        if (kb) _onWillType.Fire(text);
+        if (kb)
+        {
+            OnBeforeInteractionEvent();
+            _onWillType.Fire(text);
+        }
         vm.Type(text, source);
         if (kb) _onDidType.Fire(text);
     }
@@ -922,6 +978,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         OnCursorSelectionChanged = o.OnCursorSelectionChanged;
         OnUndoRedoStateChanged = o.OnUndoRedoStateChanged;
         SuppressSuggestPredicate = o.SuppressSuggestPredicate;
+        ExternalWorkspaceEditHandler = o.ExternalWorkspaceEditHandler;
+        ExternalCommandHandler = o.ExternalCommandHandler;
         SyncProps(initial: false);
     }
 

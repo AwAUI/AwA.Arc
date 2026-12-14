@@ -46,6 +46,18 @@ public sealed class LanguageClientOptions
     public TimeSpan ShutdownTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Debounce delay before automatically pulling <c>textDocument/diagnostic</c> after a document edit.
+    /// Defaults to 150 milliseconds.
+    /// </summary>
+    public TimeSpan PullDiagnosticsDebounce { get; init; } = TimeSpan.FromMilliseconds(150);
+
+    /// <summary>
+    /// Optional host handler for server-initiated <c>workspace/applyEdit</c> requests. When set, Arc delegates the
+    /// edit exclusively to this callback instead of running its local single-session applier.
+    /// </summary>
+    public Func<LanguageClientWorkspaceEdit, CancellationToken, Task<LanguageClientApplyEditResult>>? ApplyWorkspaceEditAsync { get; init; }
+
+    /// <summary>
     /// Answers the server's <c>window/showMessageRequest</c>: gets the message and the titles of its actions and returns
     /// the title the user chose, or null when the user dismissed it. Without a handler the request is answered with null.
     /// </summary>

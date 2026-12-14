@@ -57,6 +57,12 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
     /// <summary>Raised when this client sends or receives a document-sync/diagnostics notification.</summary>
     public event Action<LanguageClientProtocolEvent>? ProtocolEvent;
 
+    /// <summary>Raised after <c>client/registerCapability</c> or <c>client/unregisterCapability</c> updates negotiated capabilities.</summary>
+    public event EventHandler? CapabilitiesChanged;
+
+    /// <summary>Raised when a server (such as Roslyn) emits <c>workspace/projectInitializationComplete</c>.</summary>
+    public event EventHandler? ProjectInitializationCompleted;
+
     /// <summary>Whether the session is initialized and the connection open.</summary>
     public bool IsRunning => _state == State.Running;
 
@@ -71,6 +77,36 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
 
     /// <summary>Whether the server negotiated go-to-definition support.</summary>
     public bool SupportsDefinition => _capabilities is { Definition: true };
+
+    /// <summary>Whether the server supports find-references (<c>textDocument/references</c>).</summary>
+    public bool SupportsReferences => _capabilities is { References: true };
+
+    /// <summary>Whether the server supports document symbols (<c>textDocument/documentSymbol</c>).</summary>
+    public bool SupportsDocumentSymbol => _capabilities is { DocumentSymbol: true };
+
+    /// <summary>Whether the server supports code actions (<c>textDocument/codeAction</c>).</summary>
+    public bool SupportsCodeAction => _capabilities is { CodeAction: true };
+
+    /// <summary>Whether the server supports resolving lazy code actions (<c>codeAction/resolve</c>).</summary>
+    public bool SupportsCodeActionResolve => _capabilities is { CodeActionResolve: true };
+
+    /// <summary>Whether the server supports symbol rename (<c>textDocument/rename</c>).</summary>
+    public bool SupportsRename => _capabilities is { Rename: true };
+
+    /// <summary>Whether the server supports prepare-rename (<c>textDocument/prepareRename</c>).</summary>
+    public bool SupportsRenamePrepare => _capabilities is { RenamePrepare: true };
+
+    /// <summary>Whether the server supports full-document formatting (<c>textDocument/formatting</c>).</summary>
+    public bool SupportsFormatting => _capabilities is { DocumentFormatting: true };
+
+    /// <summary>Whether the server supports LSP 3.17 pull diagnostics (<c>textDocument/diagnostic</c>).</summary>
+    public bool SupportsPullDiagnostics => _capabilities is { DiagnosticProvider: true };
+
+    /// <summary>Whether the server supports LSP 3.17 workspace-level pull diagnostics (<c>workspace/diagnostic</c>).</summary>
+    public bool SupportsWorkspaceDiagnostics => _capabilities is { DiagnosticProvider: true, DiagnosticWorkspaceDiagnostics: true };
+
+    /// <summary>Whether the server dynamically registered <c>workspace/didChangeWatchedFiles</c>.</summary>
+    public bool SupportsDidChangeWatchedFiles => _capabilities is { DidChangeWatchedFiles: true };
 
     /// <summary>Whether the server negotiated <c>textDocument/didSave</c> notifications.</summary>
     public bool SupportsDidSave => _capabilities is { Save: true };
@@ -194,6 +230,8 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         }
         _documents.Clear();
         _diagnostics.Clear();
+        ClearPendingCodeActionResolves();
+        ClearWorkspaceDiagnosticsState();
         if (wasRunning && !connection.IsClosed)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -227,6 +265,8 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
             document.Detach(sendClose: false);
         }
         _documents.Clear();
+        ClearPendingCodeActionResolves();
+        ClearWorkspaceDiagnosticsState();
         if (_state == State.Running && _connection is { IsClosed: false } connection)
         {
             connection.SendNotification("exit", null);
@@ -629,6 +669,8 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
         }
         _documents.Clear();
         _diagnostics.Clear();
+        ClearPendingCodeActionResolves();
+        ClearWorkspaceDiagnosticsState();
         if (error is not null)
         {
             Log(LanguageClientMessageType.Error, "The connection to the language server failed: " + error.Message);

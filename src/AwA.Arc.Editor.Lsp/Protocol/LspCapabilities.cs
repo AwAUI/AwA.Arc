@@ -1,5 +1,5 @@
 // What this client tells a server it can do (ClientCapabilities), and what it reads from the server's answer
-// (ServerCapabilities), specification 3.17. Written for this package.
+// (ServerCapabilities) plus dynamic client/registerCapability updates, specification 3.17. Written for this package.
 
 using System.Buffers;
 using System.Text.Json;
@@ -40,14 +40,22 @@ internal static class LspClientCapabilities
             w.WriteString("failureHandling", "abort");
             w.WriteBoolean("normalizesLineEndings", true);
             w.WriteEndObject();
+            w.WriteStartObject("didChangeConfiguration");
+            w.WriteBoolean("dynamicRegistration", true);
+            w.WriteEndObject();
+            w.WriteStartObject("didChangeWatchedFiles");
+            w.WriteBoolean("dynamicRegistration", true);
+            w.WriteBoolean("relativePatternSupport", true);
+            w.WriteEndObject();
             w.WriteBoolean("workspaceFolders", true);
             w.WriteBoolean("configuration", true);
             WriteRefresh(w, "semanticTokens");
             WriteRefresh(w, "inlayHint");
             WriteRefresh(w, "codeLens");
             WriteRefresh(w, "foldingRange");
+            WriteRefresh(w, "diagnostics");
             w.WriteStartObject("executeCommand");
-            w.WriteBoolean("dynamicRegistration", false);
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteEndObject();
             w.WriteEndObject();
 
@@ -67,7 +75,13 @@ internal static class LspClientCapabilities
             w.WriteBoolean("dataSupport", true);
             w.WriteEndObject();
 
+            w.WriteStartObject("diagnostic");
+            w.WriteBoolean("dynamicRegistration", true);
+            w.WriteBoolean("relatedDocumentSupport", false);
+            w.WriteEndObject();
+
             w.WriteStartObject("completion");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteStartObject("completionItem");
             w.WriteBoolean("snippetSupport", true);
             w.WriteBoolean("commitCharactersSupport", true);
@@ -89,10 +103,12 @@ internal static class LspClientCapabilities
             w.WriteEndObject();
 
             w.WriteStartObject("hover");
+            w.WriteBoolean("dynamicRegistration", true);
             WriteStrings(w, "contentFormat", "markdown", "plaintext");
             w.WriteEndObject();
 
             w.WriteStartObject("signatureHelp");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteStartObject("signatureInformation");
             WriteStrings(w, "documentationFormat", "markdown", "plaintext");
             w.WriteStartObject("parameterInformation");
@@ -106,19 +122,22 @@ internal static class LspClientCapabilities
             foreach (var name in new[] { "declaration", "definition", "typeDefinition", "implementation" })
             {
                 w.WriteStartObject(name);
+                w.WriteBoolean("dynamicRegistration", true);
                 w.WriteBoolean("linkSupport", true);
                 w.WriteEndObject();
             }
-            WriteEmpty(w, "references");
-            WriteEmpty(w, "documentHighlight");
+            WriteDynamicOnly(w, "references");
+            WriteDynamicOnly(w, "documentHighlight");
 
             w.WriteStartObject("documentSymbol");
+            w.WriteBoolean("dynamicRegistration", true);
             WriteValueSet(w, "symbolKind", Range(1, 26));
             w.WriteBoolean("hierarchicalDocumentSymbolSupport", true);
             WriteValueSet(w, "tagSupport", 1);
             w.WriteEndObject();
 
             w.WriteStartObject("codeAction");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteStartObject("codeActionLiteralSupport");
             w.WriteStartObject("codeActionKind");
             WriteStrings(w, "valueSet", "", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll");
@@ -132,30 +151,34 @@ internal static class LspClientCapabilities
             w.WriteEndObject();
             w.WriteEndObject();
 
-            WriteEmpty(w, "codeLens");
-            WriteEmpty(w, "formatting");
+            WriteDynamicOnly(w, "codeLens");
+            WriteDynamicOnly(w, "formatting");
             w.WriteStartObject("rangeFormatting");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteBoolean("rangesSupport", true);
             w.WriteEndObject();
-            WriteEmpty(w, "onTypeFormatting");
+            WriteDynamicOnly(w, "onTypeFormatting");
 
             w.WriteStartObject("rename");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteBoolean("prepareSupport", true);
             w.WriteNumber("prepareSupportDefaultBehavior", 1);
             w.WriteEndObject();
 
             w.WriteStartObject("foldingRange");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteBoolean("lineFoldingOnly", true);
             w.WriteStartObject("foldingRangeKind");
             WriteStrings(w, "valueSet", "comment", "imports", "region");
             w.WriteEndObject();
             w.WriteEndObject();
 
-            WriteEmpty(w, "selectionRange");
-            WriteEmpty(w, "linkedEditingRange");
-            WriteEmpty(w, "colorProvider");
+            WriteDynamicOnly(w, "selectionRange");
+            WriteDynamicOnly(w, "linkedEditingRange");
+            WriteDynamicOnly(w, "colorProvider");
 
             w.WriteStartObject("semanticTokens");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteStartObject("requests");
             w.WriteBoolean("range", true);
             w.WriteStartObject("full");
@@ -170,6 +193,7 @@ internal static class LspClientCapabilities
             w.WriteEndObject();
 
             w.WriteStartObject("inlayHint");
+            w.WriteBoolean("dynamicRegistration", true);
             w.WriteStartObject("resolveSupport");
             WriteStrings(w, "properties", "tooltip", "textEdits", "label.tooltip", "label.location", "label.command");
             w.WriteEndObject();
@@ -213,10 +237,10 @@ internal static class LspClientCapabilities
         w.WriteEndObject();
     }
 
-    private static void WriteEmpty(Utf8JsonWriter w, string name)
+    private static void WriteDynamicOnly(Utf8JsonWriter w, string name)
     {
         w.WriteStartObject(name);
-        w.WriteBoolean("dynamicRegistration", false);
+        w.WriteBoolean("dynamicRegistration", true);
         w.WriteEndObject();
     }
 }
@@ -246,14 +270,386 @@ internal enum LspTextDocumentSyncKind
     Incremental = 2,
 }
 
-/// <summary>The server capabilities this client acts on, read from the <c>initialize</c> result.</summary>
+/// <summary>A single document filter from an LSP <c>DocumentSelector</c>.</summary>
+internal sealed record LspDocumentFilter(string? Language, string? Scheme, string? Pattern);
+
+/// <summary>One static or dynamic <c>textDocument/diagnostic</c> provider registration.</summary>
+internal sealed record LspDiagnosticRegistration(
+    string? Identifier,
+    bool InterFileDependencies,
+    bool WorkspaceDiagnostics,
+    IReadOnlyList<LspDocumentFilter>? DocumentSelector);
+
+/// <summary>Side effects observed while applying a <c>client/registerCapability</c> batch.</summary>
+internal readonly record struct DynamicRegistrationDelta(
+    bool Changed,
+    bool DiagnosticRegistered,
+    bool WorkspaceDiagnosticsRegistered,
+    bool OpenCloseEnabled);
+
+/// <summary>
+/// The effective server capabilities this client acts on, combining the static <c>initialize</c> answer with active
+/// dynamic registrations from <c>client/registerCapability</c> and <c>client/unregisterCapability</c>.
+/// </summary>
 internal sealed class LspServerCapabilities
 {
+    private readonly Lock _lock = new();
+    private readonly List<DynamicRegistrationEntry> _dynamicRegistrations = new();
+
     public LspServerCapabilities(JsonElement capabilities)
     {
-        Raw = capabilities.ValueKind == JsonValueKind.Object ? capabilities : default;
-        var raw = Raw;
+        Raw = capabilities.ValueKind == JsonValueKind.Object ? capabilities.Clone() : default;
+        RecomputeCore();
+    }
 
+    public JsonElement Raw { get; }
+
+    public string PositionEncoding { get; private set; } = "utf-16";
+
+    public bool OpenClose { get; private set; }
+
+    public LspTextDocumentSyncKind SyncKind { get; private set; }
+
+    public bool Save { get; private set; }
+
+    public bool SaveIncludeText { get; private set; }
+
+    public bool WorkspaceFoldersSupported { get; private set; }
+
+    public bool DidChangeWatchedFiles { get; private set; }
+
+    public bool DiagnosticProvider { get; private set; }
+
+    /// <summary>Backward-compatible primary diagnostic identifier (first non-empty identifier, or null).</summary>
+    public string? DiagnosticIdentifier { get; private set; }
+
+    /// <summary>All distinct registered diagnostic identifiers across static and dynamic registrations (preserving null when untagged).</summary>
+    public IReadOnlyList<string?> DiagnosticIdentifiers { get; private set; } = [];
+
+    /// <summary>All active static and dynamic diagnostic registrations including optional document selectors.</summary>
+    public IReadOnlyList<LspDiagnosticRegistration> DiagnosticRegistrations { get; private set; } = [];
+
+    public bool DiagnosticInterFileDependencies { get; private set; }
+
+    public bool DiagnosticWorkspaceDiagnostics { get; private set; }
+
+    public bool Completion { get; private set; }
+
+    public IReadOnlyList<string>? CompletionTriggerCharacters { get; private set; }
+
+    public bool CompletionResolve { get; private set; }
+
+    public bool Hover { get; private set; }
+
+    public bool SignatureHelp { get; private set; }
+
+    public IReadOnlyList<string>? SignatureHelpTriggerCharacters { get; private set; }
+
+    public IReadOnlyList<string>? SignatureHelpRetriggerCharacters { get; private set; }
+
+    public bool Declaration { get; private set; }
+
+    public bool Definition { get; private set; }
+
+    public bool TypeDefinition { get; private set; }
+
+    public bool Implementation { get; private set; }
+
+    public bool References { get; private set; }
+
+    public bool DocumentHighlight { get; private set; }
+
+    public bool DocumentSymbol { get; private set; }
+
+    public bool CodeAction { get; private set; }
+
+    public IReadOnlyList<string>? CodeActionKinds { get; private set; }
+
+    public bool CodeActionResolve { get; private set; }
+
+    public bool CodeLens { get; private set; }
+
+    public bool CodeLensResolve { get; private set; }
+
+    public bool DocumentFormatting { get; private set; }
+
+    public bool DocumentRangeFormatting { get; private set; }
+
+    public bool DocumentRangesFormatting { get; private set; }
+
+    public IReadOnlyList<string>? OnTypeFormattingTriggerCharacters { get; private set; }
+
+    public bool Rename { get; private set; }
+
+    public bool RenamePrepare { get; private set; }
+
+    public bool FoldingRange { get; private set; }
+
+    public bool SelectionRange { get; private set; }
+
+    public bool LinkedEditingRange { get; private set; }
+
+    public bool Color { get; private set; }
+
+    public bool InlayHint { get; private set; }
+
+    public bool InlayHintResolve { get; private set; }
+
+    public (IReadOnlyList<string> TokenTypes, IReadOnlyList<string> TokenModifiers)? SemanticTokensLegend { get; private set; }
+
+    public bool SemanticTokensFull { get; private set; }
+
+    public bool SemanticTokensDelta { get; private set; }
+
+    public bool SemanticTokensRange { get; private set; }
+
+    public IReadOnlyList<string> ExecuteCommands { get; private set; } = [];
+
+    /// <summary>
+    /// Returns the distinct diagnostic identifiers applicable to a document with <paramref name="languageId"/> and
+    /// <paramref name="documentUri"/>, filtering out registrations whose <c>documentSelector</c> targets other languages.
+    /// </summary>
+    public IReadOnlyList<string?> GetDiagnosticIdentifiersForDocument(string languageId, Uri documentUri)
+    {
+        var registrations = DiagnosticRegistrations;
+        if (registrations.Count == 0)
+        {
+            return DiagnosticProvider ? [DiagnosticIdentifier] : [];
+        }
+        var result = new List<string?>(registrations.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sawNull = false;
+        foreach (var reg in registrations)
+        {
+            if (reg.DocumentSelector is { Count: > 0 } selector && !MatchesDocumentSelector(selector, languageId, documentUri))
+            {
+                continue;
+            }
+            AddDistinctIdentifier(reg.Identifier, result, seen, ref sawNull);
+        }
+        return result;
+    }
+
+    /// <summary>Returns the distinct diagnostic identifiers registered with <c>workspaceDiagnostics: true</c>.</summary>
+    public IReadOnlyList<string?> GetWorkspaceDiagnosticIdentifiers()
+    {
+        var registrations = DiagnosticRegistrations;
+        if (registrations.Count == 0)
+        {
+            return DiagnosticProvider && DiagnosticWorkspaceDiagnostics ? [DiagnosticIdentifier] : [];
+        }
+        var result = new List<string?>(registrations.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sawNull = false;
+        foreach (var reg in registrations)
+        {
+            if (!reg.WorkspaceDiagnostics)
+            {
+                continue;
+            }
+            AddDistinctIdentifier(reg.Identifier, result, seen, ref sawNull);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Applies dynamic registrations from <c>client/registerCapability</c>, reporting whether pull diagnostics,
+    /// workspace diagnostics, or document open/close synchronization became active/updated.
+    /// </summary>
+    public DynamicRegistrationDelta ApplyRegistrations(IReadOnlyList<LspRegistration> registrations)
+    {
+        if (registrations.Count == 0)
+        {
+            return default;
+        }
+        lock (_lock)
+        {
+            var hadDiagnostic = DiagnosticProvider;
+            var hadWorkspaceDiagnostics = DiagnosticWorkspaceDiagnostics;
+            var hadOpenClose = OpenClose;
+            var changed = false;
+            var diagnosticRegistered = false;
+            var workspaceDiagRegistered = false;
+            var openCloseRegistered = false;
+            foreach (var registration in registrations)
+            {
+                if (string.IsNullOrWhiteSpace(registration.Method))
+                {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(registration.Id))
+                {
+                    _dynamicRegistrations.RemoveAll(existing => string.Equals(existing.Id, registration.Id, StringComparison.Ordinal));
+                }
+                var options = registration.RegisterOptions is { ValueKind: JsonValueKind.Object } obj
+                    ? obj.Clone()
+                    : default;
+                _dynamicRegistrations.Add(new DynamicRegistrationEntry(registration.Id, registration.Method, options));
+                changed = true;
+                if (string.Equals(registration.Method, "textDocument/diagnostic", StringComparison.Ordinal))
+                {
+                    diagnosticRegistered = true;
+                    if (Bool(options, "workspaceDiagnostics"))
+                    {
+                        workspaceDiagRegistered = true;
+                    }
+                }
+                else if (string.Equals(registration.Method, "textDocument/didOpen", StringComparison.Ordinal))
+                {
+                    openCloseRegistered = true;
+                }
+            }
+            if (changed)
+            {
+                RecomputeCore();
+            }
+            return new DynamicRegistrationDelta(
+                Changed: changed,
+                DiagnosticRegistered: diagnosticRegistered || (!hadDiagnostic && DiagnosticProvider),
+                WorkspaceDiagnosticsRegistered: workspaceDiagRegistered || (!hadWorkspaceDiagnostics && DiagnosticWorkspaceDiagnostics),
+                OpenCloseEnabled: (!hadOpenClose && OpenClose) || (openCloseRegistered && OpenClose));
+        }
+    }
+
+    /// <summary>Removes dynamic registrations from <c>client/unregisterCapability</c> and recomputes capabilities.</summary>
+    public bool RemoveRegistrations(IReadOnlyList<LspUnregistration> unregistrations)
+    {
+        if (unregistrations.Count == 0)
+        {
+            return false;
+        }
+        lock (_lock)
+        {
+            var removed = false;
+            foreach (var unregistration in unregistrations)
+            {
+                if (!string.IsNullOrEmpty(unregistration.Id))
+                {
+                    removed |= _dynamicRegistrations.RemoveAll(entry => string.Equals(entry.Id, unregistration.Id, StringComparison.Ordinal)) > 0;
+                }
+                else if (!string.IsNullOrEmpty(unregistration.Method))
+                {
+                    removed |= _dynamicRegistrations.RemoveAll(entry => string.Equals(entry.Method, unregistration.Method, StringComparison.Ordinal)) > 0;
+                }
+            }
+            if (removed)
+            {
+                RecomputeCore();
+            }
+            return removed;
+        }
+    }
+
+    private void RecomputeCore()
+    {
+        ResetDefaults();
+        var diagnosticRegistrations = new List<LspDiagnosticRegistration>();
+        ApplyStaticCapabilities(Raw, diagnosticRegistrations);
+        foreach (var entry in _dynamicRegistrations)
+        {
+            ApplyDynamicRegistration(entry.Method, entry.RegisterOptions, diagnosticRegistrations);
+        }
+        FinalizeDiagnosticRegistrations(diagnosticRegistrations);
+    }
+
+    private void FinalizeDiagnosticRegistrations(List<LspDiagnosticRegistration> registrations)
+    {
+        if (registrations.Count == 0)
+        {
+            DiagnosticRegistrations = [];
+            DiagnosticIdentifiers = [];
+            DiagnosticIdentifier = null;
+            return;
+        }
+        DiagnosticRegistrations = registrations.ToArray();
+        var distinct = new List<string?>(registrations.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sawNull = false;
+        string? primary = null;
+        foreach (var reg in registrations)
+        {
+            AddDistinctIdentifier(reg.Identifier, distinct, seen, ref sawNull);
+            if (primary is null && !string.IsNullOrEmpty(reg.Identifier))
+            {
+                primary = reg.Identifier;
+            }
+        }
+        DiagnosticIdentifiers = distinct;
+        DiagnosticIdentifier = primary;
+    }
+
+    private static void AddDistinctIdentifier(string? identifier, List<string?> destination, HashSet<string> seen, ref bool sawNull)
+    {
+        var normalized = string.IsNullOrEmpty(identifier) ? null : identifier;
+        if (normalized is null)
+        {
+            if (!sawNull)
+            {
+                sawNull = true;
+                destination.Add(null);
+            }
+        }
+        else if (seen.Add(normalized))
+        {
+            destination.Add(normalized);
+        }
+    }
+
+    private void ResetDefaults()
+    {
+        PositionEncoding = "utf-16";
+        OpenClose = false;
+        SyncKind = LspTextDocumentSyncKind.None;
+        Save = false;
+        SaveIncludeText = false;
+        WorkspaceFoldersSupported = false;
+        DidChangeWatchedFiles = false;
+        DiagnosticProvider = false;
+        DiagnosticIdentifier = null;
+        DiagnosticIdentifiers = [];
+        DiagnosticRegistrations = [];
+        DiagnosticInterFileDependencies = false;
+        DiagnosticWorkspaceDiagnostics = false;
+        Completion = false;
+        CompletionTriggerCharacters = null;
+        CompletionResolve = false;
+        Hover = false;
+        SignatureHelp = false;
+        SignatureHelpTriggerCharacters = null;
+        SignatureHelpRetriggerCharacters = null;
+        Declaration = false;
+        Definition = false;
+        TypeDefinition = false;
+        Implementation = false;
+        References = false;
+        DocumentHighlight = false;
+        DocumentSymbol = false;
+        CodeAction = false;
+        CodeActionKinds = null;
+        CodeActionResolve = false;
+        CodeLens = false;
+        CodeLensResolve = false;
+        DocumentFormatting = false;
+        DocumentRangeFormatting = false;
+        DocumentRangesFormatting = false;
+        OnTypeFormattingTriggerCharacters = null;
+        Rename = false;
+        RenamePrepare = false;
+        FoldingRange = false;
+        SelectionRange = false;
+        LinkedEditingRange = false;
+        Color = false;
+        InlayHint = false;
+        InlayHintResolve = false;
+        SemanticTokensLegend = null;
+        SemanticTokensFull = false;
+        SemanticTokensDelta = false;
+        SemanticTokensRange = false;
+        ExecuteCommands = [];
+    }
+
+    private void ApplyStaticCapabilities(JsonElement raw, List<LspDiagnosticRegistration> diagnosticRegistrations)
+    {
         // textDocumentSync: TextDocumentSyncKind | TextDocumentSyncOptions
         if (TryGet(raw, "textDocumentSync", out var sync))
         {
@@ -287,6 +683,25 @@ internal sealed class LspServerCapabilities
             && TryGet(workspace, "workspaceFolders", out var wsFolders) && wsFolders.ValueKind == JsonValueKind.Object)
         {
             WorkspaceFoldersSupported = Bool(wsFolders, "supported");
+        }
+
+        if (Provider(raw, "diagnosticProvider", out var diagnostic))
+        {
+            DiagnosticProvider = true;
+            var identifier = String(diagnostic, "identifier");
+            if (string.IsNullOrEmpty(identifier))
+            {
+                identifier = null;
+            }
+            var interFile = Bool(diagnostic, "interFileDependencies");
+            var workspaceDiag = Bool(diagnostic, "workspaceDiagnostics");
+            DiagnosticInterFileDependencies |= interFile;
+            DiagnosticWorkspaceDiagnostics |= workspaceDiag;
+            diagnosticRegistrations.Add(new LspDiagnosticRegistration(
+                identifier,
+                interFile,
+                workspaceDiag,
+                ParseDocumentSelector(diagnostic)));
         }
 
         if (Provider(raw, "completionProvider", out var completion))
@@ -368,91 +783,174 @@ internal sealed class LspServerCapabilities
         }
     }
 
-    public JsonElement Raw { get; }
+    private void ApplyDynamicRegistration(string method, JsonElement options, List<LspDiagnosticRegistration> diagnosticRegistrations)
+    {
+        switch (method)
+        {
+            case "textDocument/completion":
+                Completion = true;
+                CompletionTriggerCharacters = MergeStrings(CompletionTriggerCharacters, Strings(options, "triggerCharacters"));
+                CompletionResolve |= Bool(options, "resolveProvider");
+                break;
+            case "textDocument/hover":
+                Hover = true;
+                break;
+            case "textDocument/signatureHelp":
+                SignatureHelp = true;
+                SignatureHelpTriggerCharacters = MergeStrings(SignatureHelpTriggerCharacters, Strings(options, "triggerCharacters"));
+                SignatureHelpRetriggerCharacters = MergeStrings(SignatureHelpRetriggerCharacters, Strings(options, "retriggerCharacters"));
+                break;
+            case "textDocument/declaration":
+                Declaration = true;
+                break;
+            case "textDocument/definition":
+                Definition = true;
+                break;
+            case "textDocument/typeDefinition":
+                TypeDefinition = true;
+                break;
+            case "textDocument/implementation":
+                Implementation = true;
+                break;
+            case "textDocument/references":
+                References = true;
+                break;
+            case "textDocument/documentHighlight":
+                DocumentHighlight = true;
+                break;
+            case "textDocument/documentSymbol":
+                DocumentSymbol = true;
+                break;
+            case "textDocument/codeAction":
+                CodeAction = true;
+                CodeActionKinds = MergeStrings(CodeActionKinds, Strings(options, "codeActionKinds"));
+                CodeActionResolve |= Bool(options, "resolveProvider");
+                break;
+            case "textDocument/codeLens":
+                CodeLens = true;
+                CodeLensResolve |= Bool(options, "resolveProvider");
+                break;
+            case "textDocument/formatting":
+                DocumentFormatting = true;
+                break;
+            case "textDocument/rangeFormatting":
+                DocumentRangeFormatting = true;
+                DocumentRangesFormatting |= Bool(options, "rangesSupport");
+                break;
+            case "textDocument/onTypeFormatting":
+                if (TryGet(options, "firstTriggerCharacter", out var first) && first.ValueKind == JsonValueKind.String)
+                {
+                    var characters = new List<string> { first.GetString()! };
+                    characters.AddRange(Strings(options, "moreTriggerCharacter") ?? []);
+                    OnTypeFormattingTriggerCharacters = MergeStrings(OnTypeFormattingTriggerCharacters, characters);
+                }
+                break;
+            case "textDocument/rename":
+                Rename = true;
+                RenamePrepare |= Bool(options, "prepareProvider");
+                break;
+            case "textDocument/foldingRange":
+                FoldingRange = true;
+                break;
+            case "textDocument/selectionRange":
+                SelectionRange = true;
+                break;
+            case "textDocument/linkedEditingRange":
+                LinkedEditingRange = true;
+                break;
+            case "textDocument/documentColor":
+                Color = true;
+                break;
+            case "textDocument/inlayHint":
+                InlayHint = true;
+                InlayHintResolve |= Bool(options, "resolveProvider");
+                break;
+            case "textDocument/semanticTokens":
+            case "textDocument/semanticTokens/full":
+            case "textDocument/semanticTokens/range":
+                if (TryGet(options, "legend", out var legend) && legend.ValueKind == JsonValueKind.Object)
+                {
+                    SemanticTokensLegend = (Strings(legend, "tokenTypes") ?? [], Strings(legend, "tokenModifiers") ?? []);
+                }
+                SemanticTokensRange |= Provider(options, "range", out _) || string.Equals(method, "textDocument/semanticTokens/range", StringComparison.Ordinal);
+                if (Provider(options, "full", out var full))
+                {
+                    SemanticTokensFull = true;
+                    SemanticTokensDelta |= Bool(full, "delta");
+                }
+                else if (string.Equals(method, "textDocument/semanticTokens/full", StringComparison.Ordinal))
+                {
+                    SemanticTokensFull = true;
+                }
+                break;
+            case "textDocument/diagnostic":
+                DiagnosticProvider = true;
+                var diagIdentifier = String(options, "identifier");
+                if (string.IsNullOrEmpty(diagIdentifier))
+                {
+                    diagIdentifier = null;
+                }
+                var interFile = Bool(options, "interFileDependencies");
+                var workspaceDiag = Bool(options, "workspaceDiagnostics");
+                DiagnosticInterFileDependencies |= interFile;
+                DiagnosticWorkspaceDiagnostics |= workspaceDiag;
+                diagnosticRegistrations.Add(new LspDiagnosticRegistration(
+                    diagIdentifier,
+                    interFile,
+                    workspaceDiag,
+                    ParseDocumentSelector(options)));
+                break;
+            case "workspace/executeCommand":
+                ExecuteCommands = MergeStrings(ExecuteCommands, Strings(options, "commands")) ?? [];
+                break;
+            case "workspace/didChangeWatchedFiles":
+                DidChangeWatchedFiles = true;
+                break;
+            case "textDocument/didSave":
+                Save = true;
+                SaveIncludeText |= Bool(options, "includeText");
+                break;
+            case "textDocument/didOpen":
+            case "textDocument/didClose":
+                OpenClose = true;
+                break;
+            case "textDocument/didChange":
+                if (TryGet(options, "syncKind", out var syncKind) && syncKind.TryGetInt32(out var kind))
+                {
+                    SyncKind = (LspTextDocumentSyncKind)kind;
+                }
+                break;
+        }
+    }
 
-    public string PositionEncoding { get; } = "utf-16";
-
-    public bool OpenClose { get; }
-
-    public LspTextDocumentSyncKind SyncKind { get; }
-
-    public bool Save { get; }
-
-    public bool SaveIncludeText { get; }
-
-    public bool WorkspaceFoldersSupported { get; }
-
-    public bool Completion { get; }
-
-    public IReadOnlyList<string>? CompletionTriggerCharacters { get; }
-
-    public bool CompletionResolve { get; }
-
-    public bool Hover { get; }
-
-    public bool SignatureHelp { get; }
-
-    public IReadOnlyList<string>? SignatureHelpTriggerCharacters { get; }
-
-    public IReadOnlyList<string>? SignatureHelpRetriggerCharacters { get; }
-
-    public bool Declaration { get; }
-
-    public bool Definition { get; }
-
-    public bool TypeDefinition { get; }
-
-    public bool Implementation { get; }
-
-    public bool References { get; }
-
-    public bool DocumentHighlight { get; }
-
-    public bool DocumentSymbol { get; }
-
-    public bool CodeAction { get; }
-
-    public IReadOnlyList<string>? CodeActionKinds { get; }
-
-    public bool CodeActionResolve { get; }
-
-    public bool CodeLens { get; }
-
-    public bool CodeLensResolve { get; }
-
-    public bool DocumentFormatting { get; }
-
-    public bool DocumentRangeFormatting { get; }
-
-    public bool DocumentRangesFormatting { get; }
-
-    public IReadOnlyList<string>? OnTypeFormattingTriggerCharacters { get; }
-
-    public bool Rename { get; }
-
-    public bool RenamePrepare { get; }
-
-    public bool FoldingRange { get; }
-
-    public bool SelectionRange { get; }
-
-    public bool LinkedEditingRange { get; }
-
-    public bool Color { get; }
-
-    public bool InlayHint { get; }
-
-    public bool InlayHintResolve { get; }
-
-    public (IReadOnlyList<string> TokenTypes, IReadOnlyList<string> TokenModifiers)? SemanticTokensLegend { get; }
-
-    public bool SemanticTokensFull { get; }
-
-    public bool SemanticTokensDelta { get; }
-
-    public bool SemanticTokensRange { get; }
-
-    public IReadOnlyList<string> ExecuteCommands { get; } = [];
+    private static IReadOnlyList<string>? MergeStrings(IReadOnlyList<string>? existing, IReadOnlyList<string>? added)
+    {
+        if (added is null || added.Count == 0)
+        {
+            return existing;
+        }
+        if (existing is null || existing.Count == 0)
+        {
+            return added;
+        }
+        var merged = new List<string>(existing.Count + added.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in existing)
+        {
+            if (seen.Add(item))
+            {
+                merged.Add(item);
+            }
+        }
+        foreach (var item in added)
+        {
+            if (seen.Add(item))
+            {
+                merged.Add(item);
+            }
+        }
+        return merged;
+    }
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
     {
@@ -486,6 +984,9 @@ internal sealed class LspServerCapabilities
 
     private static bool Bool(JsonElement element, string name) => TryGet(element, name, out var value) && value.ValueKind == JsonValueKind.True;
 
+    private static string? String(JsonElement element, string name) =>
+        TryGet(element, name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
     private static IReadOnlyList<string>? Strings(JsonElement element, string name)
     {
         if (!TryGet(element, name, out var value) || value.ValueKind != JsonValueKind.Array)
@@ -502,4 +1003,103 @@ internal sealed class LspServerCapabilities
         }
         return list;
     }
+
+    private static IReadOnlyList<LspDocumentFilter>? ParseDocumentSelector(JsonElement options)
+    {
+        if (!TryGet(options, "documentSelector", out var selector) || selector.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+        var filters = new List<LspDocumentFilter>();
+        foreach (var item in selector.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var lang = item.GetString();
+                if (!string.IsNullOrEmpty(lang))
+                {
+                    filters.Add(new LspDocumentFilter(lang, null, null));
+                }
+            }
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                var lang = String(item, "language");
+                var scheme = String(item, "scheme");
+                var pattern = String(item, "pattern");
+                if (!string.IsNullOrEmpty(lang) || !string.IsNullOrEmpty(scheme) || !string.IsNullOrEmpty(pattern))
+                {
+                    filters.Add(new LspDocumentFilter(lang, scheme, pattern));
+                }
+            }
+        }
+        return filters.Count == 0 ? null : filters;
+    }
+
+    private static bool MatchesDocumentSelector(IReadOnlyList<LspDocumentFilter> selector, string languageId, Uri documentUri)
+    {
+        foreach (var filter in selector)
+        {
+            if (MatchesDocumentFilter(filter, languageId, documentUri))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool MatchesDocumentFilter(LspDocumentFilter filter, string languageId, Uri documentUri)
+    {
+        if (!string.IsNullOrEmpty(filter.Language) && filter.Language != "*"
+            && !string.Equals(filter.Language, languageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(filter.Scheme) && filter.Scheme != "*"
+            && (!documentUri.IsAbsoluteUri || !string.Equals(filter.Scheme, documentUri.Scheme, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(filter.Pattern))
+        {
+            return MatchesSimpleGlob(filter.Pattern, documentUri.IsAbsoluteUri ? documentUri.AbsolutePath : documentUri.OriginalString);
+        }
+        return true;
+    }
+
+    private static bool MatchesSimpleGlob(string pattern, string path)
+    {
+        if (pattern is "*" or "**" or "**/*")
+        {
+            return true;
+        }
+        // Match common LSP extension globs such as "**/*.cs", "*.py", "**/*.{razor,cshtml}".
+        var effective = pattern;
+        if (effective.StartsWith("**/", StringComparison.Ordinal))
+        {
+            effective = effective[3..];
+        }
+        if (effective.StartsWith("*.", StringComparison.Ordinal))
+        {
+            var extPart = effective[2..];
+            if (extPart.StartsWith('{') && extPart.EndsWith('}') && extPart.Length > 2)
+            {
+                var options = extPart[1..^1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                foreach (var ext in options)
+                {
+                    if (path.EndsWith("." + ext, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (!extPart.Contains('*') && !extPart.Contains('?') && !extPart.Contains('/'))
+            {
+                return path.EndsWith("." + extPart, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        return true;
+    }
+
+    private sealed record DynamicRegistrationEntry(string Id, string Method, JsonElement RegisterOptions);
 }

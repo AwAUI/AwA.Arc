@@ -59,6 +59,8 @@ internal sealed class SuggestController : ICodeEditorContribution
     private readonly List<SuggestEntry> _allEntries = [];
     private readonly List<SuggestEntry> _filtered = [];
     private CancellationTokenSource? _cts;
+    private long _requestGeneration;
+    private bool _disposed;
     private TextPosition _triggerPosition = new(1, 1);
     private bool _triggeredByCharacter;
     private int _selectedIndex;
@@ -95,8 +97,27 @@ internal sealed class SuggestController : ICodeEditorContribution
         || _editor.Surface.TextInputClient.IsComposing
         || _editor.SuppressSuggestPredicate?.Invoke() == true;
 
+    private void CancelAndDisposeCurrentRequest()
+    {
+        var previous = Interlocked.Exchange(ref _cts, null);
+        if (previous is null) return;
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            previous.Dispose();
+        }
+    }
+
     public async Task TriggerAsync(CompletionTriggerKind triggerKind, string? triggerCharacter)
     {
+        if (_disposed) return;
+
         if (IsSuppressed() || _editor.GetPosition() is not { } pos)
         {
             Hide();
@@ -110,10 +131,17 @@ internal sealed class SuggestController : ICodeEditorContribution
             return;
         }
 
-        _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
+        var requestGen = Interlocked.Increment(ref _requestGeneration);
+        var requestCts = new CancellationTokenSource();
+        var previousCts = Interlocked.Exchange(ref _cts, requestCts);
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            finally { previousCts.Dispose(); }
+        }
+
+        var ct = requestCts.Token;
         var model = _editor.Model;
         var version = model.GetVersionId();
         var ctx = new CompletionContext(triggerKind) { TriggerCharacter = triggerCharacter };
@@ -121,6 +149,9 @@ internal sealed class SuggestController : ICodeEditorContribution
         var gathered = new List<SuggestEntry>();
         foreach (var provider in providers)
         {
+            if (ct.IsCancellationRequested || _disposed || Volatile.Read(ref _requestGeneration) != requestGen)
+                return;
+
             if (triggerKind == CompletionTriggerKind.TriggerCharacter && triggerCharacter is not null)
             {
                 if (provider.TriggerCharacters is not { } chars || !chars.Contains(triggerCharacter, StringComparer.Ordinal))
@@ -145,11 +176,34 @@ internal sealed class SuggestController : ICodeEditorContribution
             }
         }
 
-        if (ct.IsCancellationRequested || model.IsDisposed() || model.GetVersionId() != version) return;
+        if (_disposed
+            || ct.IsCancellationRequested
+            || Volatile.Read(ref _requestGeneration) != requestGen
+            || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+            || model.IsDisposed()
+            || model.GetVersionId() != version)
+        {
+            return;
+        }
 
         RunOnUi(() =>
         {
-            if (ct.IsCancellationRequested || model.IsDisposed() || model.GetVersionId() != version || IsSuppressed())
+            // First validate disposal, request identity/generation, and cancellation.
+            // A stale/superseded/cancelled callback must return immediately without calling Hide()
+            // or cancelling a newer active request.
+            if (_disposed
+                || Volatile.Read(ref _requestGeneration) != requestGen
+                || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+                || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // Only the current active request generation may close the popup when state became invalid.
+            if (model.IsDisposed()
+                || model.GetVersionId() != version
+                || _editor.GetPosition() != pos
+                || IsSuppressed())
             {
                 Hide();
                 return;
@@ -169,21 +223,21 @@ internal sealed class SuggestController : ICodeEditorContribution
             _visibleKey.Set(true);
             _editor.SetOverlay(Id, BuildOverlay);
             if (!wasOpen) _editor.NotifySuggestVisibilityChanged(true);
-            _ = ResolveSelectedAsync();
+            _ = ResolveSelectedAsync(requestGen, requestCts);
         });
     }
 
     public void MoveSelection(int delta)
     {
-        if (!_isOpen || _filtered.Count == 0) return;
+        if (_disposed || !_isOpen || _filtered.Count == 0) return;
         _selectedIndex = (_selectedIndex + delta + _filtered.Count) % _filtered.Count;
         _editor.InvalidateOverlays();
-        _ = ResolveSelectedAsync();
+        _ = ResolveSelectedAsync(Volatile.Read(ref _requestGeneration), Volatile.Read(ref _cts));
     }
 
     public bool AcceptSelected()
     {
-        if (!_isOpen || _selectedIndex < 0 || _selectedIndex >= _filtered.Count) return false;
+        if (_disposed || !_isOpen || _selectedIndex < 0 || _selectedIndex >= _filtered.Count) return false;
         var item = _filtered[_selectedIndex].Item;
         Hide();
         ApplyItem(item);
@@ -192,7 +246,8 @@ internal sealed class SuggestController : ICodeEditorContribution
 
     public void Hide()
     {
-        _cts?.Cancel();
+        Interlocked.Increment(ref _requestGeneration);
+        CancelAndDisposeCurrentRequest();
         if (!_isOpen) return;
         _isOpen = false;
         _triggeredByCharacter = false;
@@ -248,18 +303,29 @@ internal sealed class SuggestController : ICodeEditorContribution
         }
     }
 
-    private async Task ResolveSelectedAsync()
+    private async Task ResolveSelectedAsync(long requestGen, CancellationTokenSource? requestCts)
     {
-        if (_selectedIndex < 0 || _selectedIndex >= _filtered.Count) return;
+        if (_disposed || _selectedIndex < 0 || _selectedIndex >= _filtered.Count) return;
         var entry = _filtered[_selectedIndex];
         if (!entry.Provider.SupportsResolveCompletionItem) return;
+        CancellationToken ct;
         try
         {
-            var resolved = await entry.Provider.ResolveCompletionItem(entry.Item, _cts?.Token ?? CancellationToken.None).ConfigureAwait(false);
-            if (resolved is null) return;
+            ct = requestCts?.Token ?? CancellationToken.None;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        try
+        {
+            var resolved = await entry.Provider.ResolveCompletionItem(entry.Item, ct).ConfigureAwait(false);
+            if (resolved is null || _disposed || ct.IsCancellationRequested || Volatile.Read(ref _requestGeneration) != requestGen) return;
             RunOnUi(() =>
             {
-                if (_isOpen && _selectedIndex < _filtered.Count && ReferenceEquals(_filtered[_selectedIndex].Item, entry.Item))
+                if (_disposed || !_isOpen || Volatile.Read(ref _requestGeneration) != requestGen || ct.IsCancellationRequested)
+                    return;
+                if (_selectedIndex < _filtered.Count && ReferenceEquals(_filtered[_selectedIndex].Item, entry.Item))
                 {
                     _filtered[_selectedIndex] = entry with { Item = resolved };
                     _editor.InvalidateOverlays();
@@ -273,7 +339,7 @@ internal sealed class SuggestController : ICodeEditorContribution
 
     private void OnDidType(string text)
     {
-        if (string.IsNullOrEmpty(text)) return;
+        if (_disposed || string.IsNullOrEmpty(text)) return;
         if (IsSuppressed())
         {
             Hide();
@@ -302,7 +368,7 @@ internal sealed class SuggestController : ICodeEditorContribution
                 else
                 {
                     _editor.InvalidateOverlays();
-                    _ = ResolveSelectedAsync();
+                    _ = ResolveSelectedAsync(Volatile.Read(ref _requestGeneration), Volatile.Read(ref _cts));
                 }
             }
             else
@@ -572,12 +638,13 @@ internal sealed class SuggestController : ICodeEditorContribution
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _editor.DidType -= OnDidType;
         _editor.DidChangeModelContent -= OnModelContentChanged;
         _editor.DidChangeCursorSelection -= OnCursorChanged;
         _editor.DidChangeTextFocus -= OnFocusChanged;
         Hide();
-        _cts?.Dispose();
         _visibleKey.Reset();
     }
 }

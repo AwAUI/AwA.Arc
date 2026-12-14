@@ -242,6 +242,64 @@ internal static partial class LspConvert
             Children = symbol.Children?.Select(ToDocumentSymbol).ToList(),
         };
 
+    /// <summary>Converts <c>DocumentSymbol[] | SymbolInformation[]</c> into public 1-based <see cref="LanguageClientDocumentSymbol"/> items.</summary>
+    public static IReadOnlyList<LanguageClientDocumentSymbol> ToPublicDocumentSymbols(LspDocumentSymbolItem[]? result)
+    {
+        if (result is null || result.Length == 0)
+        {
+            return [];
+        }
+        var symbols = new List<LanguageClientDocumentSymbol>(result.Length);
+        foreach (var item in result)
+        {
+            switch (item)
+            {
+                case LspSymbolInformation information:
+                    var range = ToRange(information.Location.Range);
+                    symbols.Add(new LanguageClientDocumentSymbol(
+                        information.Name,
+                        information.ContainerName ?? string.Empty,
+                        information.Kind,
+                        range.StartLineNumber,
+                        range.StartColumn,
+                        range.EndLineNumber,
+                        range.EndColumn,
+                        range.StartLineNumber,
+                        range.StartColumn,
+                        range.EndLineNumber,
+                        range.EndColumn,
+                        []));
+                    break;
+                case LspDocumentSymbol symbol:
+                    symbols.Add(ToPublicDocumentSymbol(symbol));
+                    break;
+            }
+        }
+        return symbols;
+    }
+
+    private static LanguageClientDocumentSymbol ToPublicDocumentSymbol(LspDocumentSymbol symbol)
+    {
+        var range = ToRange(symbol.Range);
+        var selection = ToRange(symbol.SelectionRange);
+        var children = symbol.Children is { Length: > 0 } rawChildren
+            ? rawChildren.Select(ToPublicDocumentSymbol).ToArray()
+            : [];
+        return new LanguageClientDocumentSymbol(
+            symbol.Name,
+            symbol.Detail ?? string.Empty,
+            symbol.Kind,
+            range.StartLineNumber,
+            range.StartColumn,
+            range.EndLineNumber,
+            range.EndColumn,
+            selection.StartLineNumber,
+            selection.StartColumn,
+            selection.EndLineNumber,
+            selection.EndColumn,
+            children);
+    }
+
     // LSP SymbolKind is 1-based (File = 1); the engine's is 0-based in the same order.
     public static SymbolKind ToSymbolKind(int kind) => kind is >= 1 and <= 26 ? (SymbolKind)(kind - 1) : SymbolKind.Property;
 

@@ -40,6 +40,8 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     private readonly CodeEditor _editor;
     private readonly IContextKey<bool> _visibleKey;
     private CancellationTokenSource? _cts;
+    private long _requestGeneration;
+    private bool _disposed;
     private IDisposable? _hoverTimer;
     private TextPosition? _anchorPos;
     private string _markdownContent = string.Empty;
@@ -60,12 +62,29 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     public bool IsOpen => _isOpen;
     public string ContentMarkdown => _markdownContent;
 
+    private void CancelAndDisposeCurrentRequest()
+    {
+        var previous = Interlocked.Exchange(ref _cts, null);
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        finally { previous.Dispose(); }
+    }
+
     public async Task ShowAtAsync(TextPosition pos)
     {
-        _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
+        if (_disposed) return;
+
+        var requestGen = Interlocked.Increment(ref _requestGeneration);
+        var requestCts = new CancellationTokenSource();
+        var previousCts = Interlocked.Exchange(ref _cts, requestCts);
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            finally { previousCts.Dispose(); }
+        }
+        var ct = requestCts.Token;
         var model = _editor.Model;
         var version = model.GetVersionId();
 
@@ -78,6 +97,8 @@ internal sealed class ContentHoverController : ICodeEditorContribution
         var mdParts = new List<string>();
         foreach (var provider in _editor.LanguageFeatures.HoverProvider.Ordered(model))
         {
+            if (_disposed || ct.IsCancellationRequested || Volatile.Read(ref _requestGeneration) != requestGen)
+                return;
             try
             {
                 var hover = await provider.ProvideHover(model, pos, ct).ConfigureAwait(false);
@@ -96,12 +117,31 @@ internal sealed class ContentHoverController : ICodeEditorContribution
             }
         }
 
-        if (ct.IsCancellationRequested || model.IsDisposed() || model.GetVersionId() != version) return;
+        if (_disposed
+            || ct.IsCancellationRequested
+            || Volatile.Read(ref _requestGeneration) != requestGen
+            || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+            || model.IsDisposed()
+            || model.GetVersionId() != version)
+        {
+            return;
+        }
 
         var combined = string.Join("\n\n---\n\n", mdParts);
         RunOnUi(() =>
         {
-            if (ct.IsCancellationRequested || model.IsDisposed()) return;
+            if (_disposed
+                || Volatile.Read(ref _requestGeneration) != requestGen
+                || !ReferenceEquals(Volatile.Read(ref _cts), requestCts)
+                || ct.IsCancellationRequested)
+            {
+                return;
+            }
+            if (model.IsDisposed() || model.GetVersionId() != version)
+            {
+                Hide();
+                return;
+            }
             if (string.IsNullOrEmpty(combined) && markers.Count == 0)
             {
                 Hide();
@@ -120,7 +160,8 @@ internal sealed class ContentHoverController : ICodeEditorContribution
     {
         _hoverTimer?.Dispose();
         _hoverTimer = null;
-        _cts?.Cancel();
+        Interlocked.Increment(ref _requestGeneration);
+        CancelAndDisposeCurrentRequest();
         if (!_isOpen) return;
         _isOpen = false;
         _visibleKey.Set(false);
@@ -199,13 +240,14 @@ internal sealed class ContentHoverController : ICodeEditorContribution
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _editor.MouseDown -= OnMouseDown;
         _editor.MouseMove -= OnMouseMove;
         _editor.MouseLeave -= OnMouseLeave;
         _editor.DidScrollChange -= OnScroll;
         _editor.DidChangeModelContent -= OnContentChanged;
         Hide();
-        _cts?.Dispose();
         _visibleKey.Reset();
     }
 }
