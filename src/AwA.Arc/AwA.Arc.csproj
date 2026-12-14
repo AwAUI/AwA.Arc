@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Umbrella package referencing AwA.Arc.Primitives, AwA.Arc.Charts, AwA.Arc.Tables, and AwA.Arc.Extras for AwAUI.</Description>
+    <Description>Umbrella package referencing AwAUI.Arc.Primitives, AwAUI.Arc.Charts, AwAUI.Arc.Tables, and AwAUI.Arc.Extras for AwAUI.</Description>
     <RootNamespace>AwA.Arc</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

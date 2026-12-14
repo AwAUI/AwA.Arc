@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.StreamMark.Mermaid</AssemblyName>
     <RootNamespace>StreamMark.Mermaid</RootNamespace>
-    <PackageId>AwA.Arc.StreamMark.Mermaid</PackageId>
+    <PackageId>AwAUI.Arc.StreamMark.Mermaid</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>Mermaid diagrams for AwA.Arc.StreamMark rendered natively through Mermaider and AwAUI.Svg without a browser or Skia.</Description>
   </PropertyGroup>

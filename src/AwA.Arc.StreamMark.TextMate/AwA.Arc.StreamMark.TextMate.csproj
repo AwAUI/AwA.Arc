@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.StreamMark.TextMate</AssemblyName>
     <RootNamespace>StreamMark.Highlighting.TextMate</RootNamespace>
-    <PackageId>AwA.Arc.StreamMark.TextMate</PackageId>
+    <PackageId>AwAUI.Arc.StreamMark.TextMate</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>TextMate-based incremental syntax highlighting for AwA.Arc.StreamMark code blocks (TextMateSharp and its grammars).</Description>
   </PropertyGroup>

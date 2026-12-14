@@ -151,7 +151,7 @@ jobs:
     needs: [pack]
     if: ${{ github.event_name == 'release' || inputs.dry_run == false }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: read
       id-token: write   # GitHub OIDC token，供 NuGet/login 换取短期 API key
@@ -203,3 +203,63 @@ jobs:
               --symbol-source https://api.nuget.org/v3/index.json \
               --skip-duplicate
           done
+
+      # --skip-duplicate 允许安全重试，但也可能掩盖包 ID 所有权冲突；
+      # 因此发布后必须轮询 flatcontainer，确认每个包版本真正进入 NuGet 索引。
+      - name: Verify packages are indexed
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          package_pattern = re.compile(
+              r"^(.+)\.(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\.nupkg$"
+          )
+          packages = []
+          for path in sorted(Path("artifacts/packages").glob("*.nupkg")):
+              match = package_pattern.match(path.name)
+              if not match:
+                  raise SystemExit(f"Cannot parse package file name: {path.name}")
+              packages.append((match.group(1), match.group(2)))
+
+          if not packages:
+              raise SystemExit("No .nupkg files found")
+
+          deadline = time.time() + 25 * 60
+          missing = set(packages)
+          while missing and time.time() < deadline:
+              indexed = set()
+              for package_id, version in sorted(missing):
+                  url = f"https://api.nuget.org/v3-flatcontainer/{package_id.lower()}/index.json"
+                  try:
+                      with urllib.request.urlopen(url, timeout=15) as response:
+                          payload = json.load(response)
+                  except urllib.error.HTTPError as error:
+                      if error.code != 404:
+                          print(f"warning: {package_id}: NuGet index returned HTTP {error.code}")
+                      continue
+                  except Exception as error:
+                      print(f"warning: {package_id}: failed to query NuGet index: {error}")
+                      continue
+
+                  versions = {value.lower() for value in payload.get("versions", [])}
+                  if version.lower() in versions:
+                      print(f"indexed: {package_id} {version}")
+                      indexed.add((package_id, version))
+
+              missing -= indexed
+              if missing:
+                  print(f"waiting for {len(missing)} package(s) to be indexed...")
+                  time.sleep(45)
+
+          if missing:
+              missing_text = ", ".join(f"{package_id} {version}" for package_id, version in sorted(missing))
+              raise SystemExit(f"Packages were pushed but did not appear in the NuGet index within 25 minutes: {missing_text}")
+
+          print(f"Verified {len(packages)} package(s) in the NuGet index.")
+          PY

@@ -20,6 +20,12 @@ AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc)
 
 ## 快速开始
 
+先从 NuGet 安装聚合包：
+
+```sh
+dotnet add package AwAUI.Arc
+```
+
 在 AwAUI 的 `Application.Initialize()` 中注册 Arc 控件与主题样式表：
 
 ```csharp
@@ -90,109 +96,109 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## 全部 62 个包一览
 
-`src/` 下的全部 62 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。
+`src/` 下的全部 62 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。NuGet 包 ID 使用 `AwAUI.Arc*` 前缀；程序集名与 C# 命名空间仍保持 `AwA.Arc*`，以保证源码兼容。
 
 ### 核心、主题与字体（5）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Core` | OKLCH / OKLab 色彩空间与 10 级调色板生成、8 套强调色预设、`ArcDesignTokens`、响应式 `ArcThemeManager` / `ArcTheme`、物理弹簧引擎（`Springs`、`MotionValue`）、手势物理（`RubberBand`、`MomentumProjector`）、文本/数字基元（`ArcFormatting`、`WordDiff`、`WordPacer`）、`ArcMarkdownRenderer` 桥接，以及 222 枚内置 Lucide SVG 图标（`ArcIcons`）。 |
-| `AwA.Arc.Fonts` | 内嵌 SIL OFL 1.1 开源字体包（`Geist`、`Geist Mono`）及 AwAUI 字体集合注册扩展（`ArcFontCollections`）。 |
-| `AwA.Arc.Fonts.Pixel` | 可选像素字体包（`Silkscreen`、`VT323`，SIL OFL 1.1），专供像素风主题使用（`ArcPixelFonts`、`UseArcPixelFonts()`）。 |
-| `AwA.Arc.Themes.Corners` | 全局圆角风格主题包（`ArcCornerStyle.Default` / `Half` / `Square` / `Scale(factor)`）及流式扩展（`HalfCorners()`、`SquareCorners()`、`Corners(...)`）。 |
-| `AwA.Arc.Themes.Pixel` | 复古像素风主题包（纯令牌覆盖）：Sweetie-16 灵感明/暗 16 色调色板、直角圆角、零模糊硬投影、像素字体栈与 `ArcPixelRendering`（`image-rendering: pixelated`）。 |
+| `AwAUI.Arc.Core` | OKLCH / OKLab 色彩空间与 10 级调色板生成、8 套强调色预设、`ArcDesignTokens`、响应式 `ArcThemeManager` / `ArcTheme`、物理弹簧引擎（`Springs`、`MotionValue`）、手势物理（`RubberBand`、`MomentumProjector`）、文本/数字基元（`ArcFormatting`、`WordDiff`、`WordPacer`）、`ArcMarkdownRenderer` 桥接，以及 222 枚内置 Lucide SVG 图标（`ArcIcons`）。 |
+| `AwAUI.Arc.Fonts` | 内嵌 SIL OFL 1.1 开源字体包（`Geist`、`Geist Mono`）及 AwAUI 字体集合注册扩展（`ArcFontCollections`）。 |
+| `AwAUI.Arc.Fonts.Pixel` | 可选像素字体包（`Silkscreen`、`VT323`，SIL OFL 1.1），专供像素风主题使用（`ArcPixelFonts`、`UseArcPixelFonts()`）。 |
+| `AwAUI.Arc.Themes.Corners` | 全局圆角风格主题包（`ArcCornerStyle.Default` / `Half` / `Square` / `Scale(factor)`）及流式扩展（`HalfCorners()`、`SquareCorners()`、`Corners(...)`）。 |
+| `AwAUI.Arc.Themes.Pixel` | 复古像素风主题包（纯令牌覆盖）：Sweetie-16 灵感明/暗 16 色调色板、直角圆角、零模糊硬投影、像素字体栈与 `ArcPixelRendering`（`image-rendering: pixelated`）。 |
 
 ### 主组件库、Pro、图表与视觉（9）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc` | 聚合元包，引用 `AwA.Arc.Primitives`、`AwA.Arc.Charts`、`AwA.Arc.Tables` 与 `AwA.Arc.Extras`（统一 `namespace AwA.Arc`）。 |
-| `AwA.Arc.Primitives` | 轻量基础原语组件底座（供各扩展包直接依赖）：Buttons、Gestures、Menus、TextFields、SpecialInputs、Selects、Toggles、Sliders、Pickers、Navigation、Expand、Overlays、Messages、Progress、Avatars、Cards、TextEffects、Forms、Window/Content、Layout、`AnimatedCounter` 与 `CodeBlock`。 |
-| `AwA.Arc.Charts` | 核心数据可视化图表：`ActivityHeatmap`、`BarChart`、`BrushChart`、`DonutChart`、`Gauge`、`LineChart`、`Ridgeline`、`SlopeChart`、`Sparkline`、`Streamgraph`、`Treemap`、`WaffleChart`。 |
-| `AwA.Arc.Tables` | 结构化数据视图：`Table`、`TreeTable`、`TreeView`、`ReorderableList`、`JsonViewer`、`FilterToolbar`、`TextFilterBox`、`NumberFilterBox`。 |
-| `AwA.Arc.Extras` | 复合组件套件：Activity（`Timeline`、`CommentThread`）、Media（`Carousel`、`CardStack`、`ImageCompare`、`PageViewer`）、Editors（`FileDropzone`、`PropertyGrid`、`SignaturePad`）与 Illustrations（`DataFlow`、`MultiRegionFailover`、`PaymentFlow`、`VectorSearch`）。 |
-| `AwA.Arc.Pro` | 高级交互组件：`PresenceStack`、`SplitBar`、`AvatarUpload`（含裁剪）、`MegaMenuMorph`、`ShareAccess` 与 `EmojiPicker`。 |
-| `AwA.Arc.AdvancedCharts` | **10 个高级图表与数据网格**：`Beeswarm`、`ChordDiagram`、`DataGrid`、`FunnelChart`、`RaceBarChart`、`RadarChart`、`RealtimeStream`、`SankeyFlow`、`SunburstChart`、`WindRoseChart`。 |
-| `AwA.Arc.QrCode` | 零依赖 ISO/IEC 18004 二维码编码器（`QrEncoder`，Version 1–40、常用 Payload 构造与 SVG 导出）及 `QrCode` 控件（自定义模块样式、中心图标安全挖空与状态遮罩）。 |
-| `AwA.Arc.GradientMesh` | 交互式多控制点 `GradientMesh` 网格渐变画布、插值算法、色板预设与 CSS/SVG 导出器。 |
+| `AwAUI.Arc` | 聚合元包，引用 `AwAUI.Arc.Primitives`、`AwAUI.Arc.Charts`、`AwAUI.Arc.Tables` 与 `AwAUI.Arc.Extras`（统一 `namespace AwA.Arc`）。 |
+| `AwAUI.Arc.Primitives` | 轻量基础原语组件底座（供各扩展包直接依赖）：Buttons、Gestures、Menus、TextFields、SpecialInputs、Selects、Toggles、Sliders、Pickers、Navigation、Expand、Overlays、Messages、Progress、Avatars、Cards、TextEffects、Forms、Window/Content、Layout、`AnimatedCounter` 与 `CodeBlock`。 |
+| `AwAUI.Arc.Charts` | 核心数据可视化图表：`ActivityHeatmap`、`BarChart`、`BrushChart`、`DonutChart`、`Gauge`、`LineChart`、`Ridgeline`、`SlopeChart`、`Sparkline`、`Streamgraph`、`Treemap`、`WaffleChart`。 |
+| `AwAUI.Arc.Tables` | 结构化数据视图：`Table`、`TreeTable`、`TreeView`、`ReorderableList`、`JsonViewer`、`FilterToolbar`、`TextFilterBox`、`NumberFilterBox`。 |
+| `AwAUI.Arc.Extras` | 复合组件套件：Activity（`Timeline`、`CommentThread`）、Media（`Carousel`、`CardStack`、`ImageCompare`、`PageViewer`）、Editors（`FileDropzone`、`PropertyGrid`、`SignaturePad`）与 Illustrations（`DataFlow`、`MultiRegionFailover`、`PaymentFlow`、`VectorSearch`）。 |
+| `AwAUI.Arc.Pro` | 高级交互组件：`PresenceStack`、`SplitBar`、`AvatarUpload`（含裁剪）、`MegaMenuMorph`、`ShareAccess` 与 `EmojiPicker`。 |
+| `AwAUI.Arc.AdvancedCharts` | **10 个高级图表与数据网格**：`Beeswarm`、`ChordDiagram`、`DataGrid`、`FunnelChart`、`RaceBarChart`、`RadarChart`、`RealtimeStream`、`SankeyFlow`、`SunburstChart`、`WindRoseChart`。 |
+| `AwAUI.Arc.QrCode` | 零依赖 ISO/IEC 18004 二维码编码器（`QrEncoder`，Version 1–40、常用 Payload 构造与 SVG 导出）及 `QrCode` 控件（自定义模块样式、中心图标安全挖空与状态遮罩）。 |
+| `AwAUI.Arc.GradientMesh` | 交互式多控制点 `GradientMesh` 网格渐变画布、插值算法、色板预设与 CSS/SVG 导出器。 |
 
 ### Markdown、对话与 StreamMark 流式引擎（7）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Markdown` | 基于 StreamMark 的流式 `Markdown` 组件，集成 Arc 排版令牌与可插拔代码高亮。 |
-| `AwA.Arc.Chat` | 对话式界面套件：`ChatThread`、`ChatComposer`、文件附件、草稿、参与者与消息表态。 |
-| `AwA.Arc.StreamMark` | 独立增量流式 Markdown 引擎（`MarkdownView`、`MarkdownStream`、虚拟化 `TranscriptView`），内置 `remend` 残缺语法自动补全 C# 移植版，无 Markdig 依赖。 |
-| `AwA.Arc.StreamMark.Mermaid` | 纯托管 Mermaid 图表插件：通过 `Mermaider` 生成布局 SVG → 解析 CSS 颜色变量 → 原生 AwAUI `SvgDocument` 矢量绘制（零 Skia、零浏览器）。 |
-| `AwA.Arc.StreamMark.RaTeX` | 托管层 LaTeX 公式渲染插件：基于 `libratex_ffi`（RaTeX）与内嵌 KaTeX OpenType 数学字体，需配合平台原生包使用。 |
-| `AwA.Arc.StreamMark.RaTeX.Native.osx-arm64` | macOS arm64 平台 RaTeX 原生动态库（`libratex_ffi.dylib`）。 |
-| `AwA.Arc.StreamMark.TextMate` | 基于 `TextMateSharp` 与 `TextMateSharp.Grammars` 的 StreamMark 按行增量 TextMate 代码高亮插件。 |
+| `AwAUI.Arc.Markdown` | 基于 StreamMark 的流式 `Markdown` 组件，集成 Arc 排版令牌与可插拔代码高亮。 |
+| `AwAUI.Arc.Chat` | 对话式界面套件：`ChatThread`、`ChatComposer`、文件附件、草稿、参与者与消息表态。 |
+| `AwAUI.Arc.StreamMark` | 独立增量流式 Markdown 引擎（`MarkdownView`、`MarkdownStream`、虚拟化 `TranscriptView`），内置 `remend` 残缺语法自动补全 C# 移植版，无 Markdig 依赖。 |
+| `AwAUI.Arc.StreamMark.Mermaid` | 纯托管 Mermaid 图表插件：通过 `Mermaider` 生成布局 SVG → 解析 CSS 颜色变量 → 原生 AwAUI `SvgDocument` 矢量绘制（零 Skia、零浏览器）。 |
+| `AwAUI.Arc.StreamMark.RaTeX` | 托管层 LaTeX 公式渲染插件：基于 `libratex_ffi`（RaTeX）与内嵌 KaTeX OpenType 数学字体，需配合平台原生包使用。 |
+| `AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64` | macOS arm64 平台 RaTeX 原生动态库（`libratex_ffi.dylib`）。 |
+| `AwAUI.Arc.StreamMark.TextMate` | 基于 `TextMateSharp` 与 `TextMateSharp.Grammars` 的 StreamMark 按行增量 TextMate 代码高亮插件。 |
 
 ### 代码编辑器、LSP 与语法高亮（7）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Editor` | 借鉴 Monaco / VS Code 架构的纯 .NET 代码编辑器核心引擎：Piece Tree 文本缓冲区、撤销/重做栈、多光标、代码折叠、括号对着色、装饰器区间树、Diff 算法、模糊过滤、查找替换与语言服务注册表。 |
-| `AwA.Arc.Editor.Controls` | 原生 AwAUI 代码编辑器界面控件（已解耦 LSP 与 Markdown 硬依赖）：视口绘制、缩略图、行号槽、悬停/补全浮层、Peek 视图与 Diff 视图。 |
-| `AwA.Arc.Editor.Controls.Lsp` | 可选桥接包，提供 `CodeEditor.AttachLanguageClient(...)` 连接 `LanguageClient`。 |
-| `AwA.Arc.Editor.Lsp` | 语言服务器协议（LSP）客户端桥接层，为 `AwA.Arc.Editor` 提供诊断、补全、悬停提示、签名帮助、跳转定义/引用、代码操作、重命名、格式化与语义着色。 |
-| `AwA.Arc.Monarch` | 纯 .NET Monarch 词法分词器及 21 种核心主流语言语法定义（C#、JS/TS、HTML/CSS/SCSS、XML/YAML、Markdown、Python、SQL、Shell、Rust、Go、C/C++、Java、Dockerfile、GraphQL、Razor、INI）。 |
-| `AwA.Arc.Monarch.Languages.Extra` | 可选扩展语言包，补充 68 种额外 Monaco Monarch 语法（`MonarchExtraLanguages.Register()`）。 |
-| `AwA.Arc.Highlighting` | 纯 .NET 语法高亮集成层（`ArcHighlighting.Enable()`），使用 `AwA.Arc.Monarch` 为 `CodeBlock`、`RichTextEditor` 和 `Markdown` 提供零原生依赖高亮。 |
+| `AwAUI.Arc.Editor` | 借鉴 Monaco / VS Code 架构的纯 .NET 代码编辑器核心引擎：Piece Tree 文本缓冲区、撤销/重做栈、多光标、代码折叠、括号对着色、装饰器区间树、Diff 算法、模糊过滤、查找替换与语言服务注册表。 |
+| `AwAUI.Arc.Editor.Controls` | 原生 AwAUI 代码编辑器界面控件（已解耦 LSP 与 Markdown 硬依赖）：视口绘制、缩略图、行号槽、悬停/补全浮层、Peek 视图与 Diff 视图。 |
+| `AwAUI.Arc.Editor.Controls.Lsp` | 可选桥接包，提供 `CodeEditor.AttachLanguageClient(...)` 连接 `LanguageClient`。 |
+| `AwAUI.Arc.Editor.Lsp` | 语言服务器协议（LSP）客户端桥接层，为 `AwAUI.Arc.Editor` 提供诊断、补全、悬停提示、签名帮助、跳转定义/引用、代码操作、重命名、格式化与语义着色。 |
+| `AwAUI.Arc.Monarch` | 纯 .NET Monarch 词法分词器及 21 种核心主流语言语法定义（C#、JS/TS、HTML/CSS/SCSS、XML/YAML、Markdown、Python、SQL、Shell、Rust、Go、C/C++、Java、Dockerfile、GraphQL、Razor、INI）。 |
+| `AwAUI.Arc.Monarch.Languages.Extra` | 可选扩展语言包，补充 68 种额外 Monaco Monarch 语法（`MonarchExtraLanguages.Register()`）。 |
+| `AwAUI.Arc.Highlighting` | 纯 .NET 语法高亮集成层（`ArcHighlighting.Enable()`），使用 `AwAUI.Arc.Monarch` 为 `CodeBlock`、`RichTextEditor` 和 `Markdown` 提供零原生依赖高亮。 |
 
 ### 特效与 AI 专属组件（12）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Special.Core` | `AwA.Arc.Special.*` 与 `AwA.Arc.Special.Ai.*` 共享样式、色彩、弹簧与绘制辅助底座。 |
-| `AwA.Arc.Special` | 聚合元包，引用 `Motion`、`Surfaces`、`Visuals`（共 **70 个高表现力动效与交互组件**）。 |
-| `AwA.Arc.Special.Motion` | 加载器、指针特效（`DotGrid`、`GravityWell`、`InkFluid`）、动态排版与趣味物理控件。 |
-| `AwA.Arc.Special.Surfaces` | Dock 与标签栏（`ToolDock`、`LiquidTabBar`、`MorphNav`、`OrbitMenu`、`ShareSheet`）、表面（`ControlCenter`、`SheetStack`、`WalletStack`）、玻璃卡片、导航、浮层与消息。 |
-| `AwA.Arc.Special.Visuals` | 交互插画、画廊（`CoverFlow`、`LightboxGallery`）、音视频微件（`NowPlaying`、`VoiceOrb`、`VoiceRecorder`）、数据微件与特色滑块。 |
-| `AwA.Arc.Special.Growth` | 7 个 SaaS 增长与转化微件（`LiveVisitors`、`ReferralCard`、`TeamSwitcher`、`UpgradePrompt`、`TrialBanner`、`SocialProofToast`、`InstallSnippet`）。 |
-| `AwA.Arc.Special.Ai` | 聚合元包，引用全部 `AwA.Arc.Special.Ai.*` 与 `AwA.Arc.Special.Growth`。 |
-| `AwA.Arc.Special.Ai.Agents` | Agent 编排与执行演示（`ToolCall`、`AgentPlan`、`AgentTimeline`、`AiWorkflow`、`AgentStatus`、`AgentHandoff`、`AgentCursor`、`ReasoningBlock`）。 |
-| `AwA.Arc.Special.Ai.Writing` | 提示词、写作与行内辅助微件（`GhostText`、`CodeSuggestion`、`AiCommandPalette`、`StarterPrompts`、`ToneTuner`、`AiTranslate`、`TldrToggle`、`ReplyDraft`、`MeetingSummary`、`SmartFormFill`、`ResponseFeedback`、`SourceCards`）。 |
-| `AwA.Arc.Special.Ai.Ops` | 模型运维、遥测与数据工作流（`ProviderStatus`、`ProviderKeys`、`TrainingRun`、`ContextWindow`、`GenerationStats`、`ModelCard`、`LlmCostCalculator`、`ConnectorSetup`、`AskYourData`、`EnrichColumn`、`PiiRedaction`、`TicketRouter`）。 |
-| `AwA.Arc.Special.Ai.Multimodal` | 语音、图像与多模态微件（`DictationButton`、`SpeechPlayer`、`ImageGeneration`、`ImageReveal`、`SketchToImage`、`DesignToCode`）。 |
-| `AwA.Arc.Special.Ai.Mascots` | AI 动画吉祥物与氛围微件（`AiMascot`、`CubeMascot`、`GhostMascot`、`PixelMascot`、`AiSpark`、`BuildingBlocks`）。 |
+| `AwAUI.Arc.Special.Core` | `AwAUI.Arc.Special.*` 与 `AwAUI.Arc.Special.Ai.*` 共享样式、色彩、弹簧与绘制辅助底座。 |
+| `AwAUI.Arc.Special` | 聚合元包，引用 `Motion`、`Surfaces`、`Visuals`（共 **70 个高表现力动效与交互组件**）。 |
+| `AwAUI.Arc.Special.Motion` | 加载器、指针特效（`DotGrid`、`GravityWell`、`InkFluid`）、动态排版与趣味物理控件。 |
+| `AwAUI.Arc.Special.Surfaces` | Dock 与标签栏（`ToolDock`、`LiquidTabBar`、`MorphNav`、`OrbitMenu`、`ShareSheet`）、表面（`ControlCenter`、`SheetStack`、`WalletStack`）、玻璃卡片、导航、浮层与消息。 |
+| `AwAUI.Arc.Special.Visuals` | 交互插画、画廊（`CoverFlow`、`LightboxGallery`）、音视频微件（`NowPlaying`、`VoiceOrb`、`VoiceRecorder`）、数据微件与特色滑块。 |
+| `AwAUI.Arc.Special.Growth` | 7 个 SaaS 增长与转化微件（`LiveVisitors`、`ReferralCard`、`TeamSwitcher`、`UpgradePrompt`、`TrialBanner`、`SocialProofToast`、`InstallSnippet`）。 |
+| `AwAUI.Arc.Special.Ai` | 聚合元包，引用全部 `AwAUI.Arc.Special.Ai.*` 与 `AwAUI.Arc.Special.Growth`。 |
+| `AwAUI.Arc.Special.Ai.Agents` | Agent 编排与执行演示（`ToolCall`、`AgentPlan`、`AgentTimeline`、`AiWorkflow`、`AgentStatus`、`AgentHandoff`、`AgentCursor`、`ReasoningBlock`）。 |
+| `AwAUI.Arc.Special.Ai.Writing` | 提示词、写作与行内辅助微件（`GhostText`、`CodeSuggestion`、`AiCommandPalette`、`StarterPrompts`、`ToneTuner`、`AiTranslate`、`TldrToggle`、`ReplyDraft`、`MeetingSummary`、`SmartFormFill`、`ResponseFeedback`、`SourceCards`）。 |
+| `AwAUI.Arc.Special.Ai.Ops` | 模型运维、遥测与数据工作流（`ProviderStatus`、`ProviderKeys`、`TrainingRun`、`ContextWindow`、`GenerationStats`、`ModelCard`、`LlmCostCalculator`、`ConnectorSetup`、`AskYourData`、`EnrichColumn`、`PiiRedaction`、`TicketRouter`）。 |
+| `AwAUI.Arc.Special.Ai.Multimodal` | 语音、图像与多模态微件（`DictationButton`、`SpeechPlayer`、`ImageGeneration`、`ImageReveal`、`SketchToImage`、`DesignToCode`）。 |
+| `AwAUI.Arc.Special.Ai.Mascots` | AI 动画吉祥物与氛围微件（`AiMascot`、`CubeMascot`、`GhostMascot`、`PixelMascot`、`AiSpark`、`BuildingBlocks`）。 |
 
 ### 页面级区块、整页界面与移动端（11）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Blocks` | 聚合包，统一注册全部 `AwA.Arc.Blocks.*` 样式表，并提供覆盖全部 **153 个区块与整页界面**（145 主组件 + 8 配套组件）的 AOT 安全 `BlockRegistry` 工厂。 |
-| `AwA.Arc.Blocks.Core` | 区块目录元数据（`BlockCatalog`、`BlockGroup`、`BlockInfo`）、无障碍播报器与共享模型/样式。 |
-| `AwA.Arc.Blocks.Ai` | 31 个 AI 与 Agent 区块：`AiChat`、`AiComposer`、`AiAnswer`、`ModelPicker`（及配套组件）、`ModelArena`、`PromptStudio`、`DocumentExtraction`、`AgentRun`、`AgentOrchestrator`、`McpServers`、`KnowledgeBase`、`EvalSuite`、`AgentBuilder`、`AgentGallery` 等。 |
-| `AwA.Arc.Blocks.Analytics` | 22 个数据分析、财务、折线图与展品区块：`KpiDrilldown`、`MetricExplorer`、`RevenueExplorer`、`MrrWaterfall`、`CohortRetention`、`PivotBuilder`、`ChoroplethExplorer`、`HorizonChart`、`BudgetVariance`、`ActivityTerrain`、`RevenueGlobe`、`CustomerGalaxy`、`ExplodedView` 等。 |
-| `AwA.Arc.Blocks.App` | 应用壳、登录认证、设置中心、计费/定价、引导页、通知中心、命令面板、搜索结果与工作区区块（`Sidebar`、`CommandPalette`、`InboxSidebar`、`DocsSidebar`、`EmptyStates` 等）。 |
-| `AwA.Arc.Blocks.Marketing` | 营销落地页、电商与内容区块：首屏（`HeroSignup`、`AuroraHero`）、特性 Bento/对比表/滚动叙事、客户背书（`LogoMarquee`、`StatsBand`）、定价、结账/钱包/选座图/物流追踪、FAQ、更新日志、博客网格、页头与页脚。 |
-| `AwA.Arc.Blocks.Screens` | 聚合元包，引用 `Commerce`、`Support`、`Workspace` 全部 14 套整页应用界面。 |
-| `AwA.Arc.Blocks.Screens.Commerce` | 电商与客户整页界面：`ProductListing`、`ProductDetail`、`InvoiceStudio`、`TeamDirectory`。 |
-| `AwA.Arc.Blocks.Screens.Support` | 客服收件箱与日历整页界面：`InboxTriage`、`SupportConversation`、`HelpCenter`、`MonthCalendar`、`WeekCalendar`。 |
-| `AwA.Arc.Blocks.Screens.Workspace` | 项目管理与看板整页界面：`MetricsDashboard`、`MarketTerminal`、`KanbanBoard`、`ProjectBoard`、`GanttTimeline`。 |
-| `AwA.Arc.Mobile` | **36 个触控优先的移动端组件**（44px 触控目标）：移动端按钮、底部抽屉、标签栏、导航栏、`PullToRefresh`、`InfiniteScroll`、`CarouselPager`、`ListGroup` / `ListCell` / `ListItem`、左滑操作与移动端选择器。 |
+| `AwAUI.Arc.Blocks` | 聚合包，统一注册全部 `AwAUI.Arc.Blocks.*` 样式表，并提供覆盖全部 **153 个区块与整页界面**（145 主组件 + 8 配套组件）的 AOT 安全 `BlockRegistry` 工厂。 |
+| `AwAUI.Arc.Blocks.Core` | 区块目录元数据（`BlockCatalog`、`BlockGroup`、`BlockInfo`）、无障碍播报器与共享模型/样式。 |
+| `AwAUI.Arc.Blocks.Ai` | 31 个 AI 与 Agent 区块：`AiChat`、`AiComposer`、`AiAnswer`、`ModelPicker`（及配套组件）、`ModelArena`、`PromptStudio`、`DocumentExtraction`、`AgentRun`、`AgentOrchestrator`、`McpServers`、`KnowledgeBase`、`EvalSuite`、`AgentBuilder`、`AgentGallery` 等。 |
+| `AwAUI.Arc.Blocks.Analytics` | 22 个数据分析、财务、折线图与展品区块：`KpiDrilldown`、`MetricExplorer`、`RevenueExplorer`、`MrrWaterfall`、`CohortRetention`、`PivotBuilder`、`ChoroplethExplorer`、`HorizonChart`、`BudgetVariance`、`ActivityTerrain`、`RevenueGlobe`、`CustomerGalaxy`、`ExplodedView` 等。 |
+| `AwAUI.Arc.Blocks.App` | 应用壳、登录认证、设置中心、计费/定价、引导页、通知中心、命令面板、搜索结果与工作区区块（`Sidebar`、`CommandPalette`、`InboxSidebar`、`DocsSidebar`、`EmptyStates` 等）。 |
+| `AwAUI.Arc.Blocks.Marketing` | 营销落地页、电商与内容区块：首屏（`HeroSignup`、`AuroraHero`）、特性 Bento/对比表/滚动叙事、客户背书（`LogoMarquee`、`StatsBand`）、定价、结账/钱包/选座图/物流追踪、FAQ、更新日志、博客网格、页头与页脚。 |
+| `AwAUI.Arc.Blocks.Screens` | 聚合元包，引用 `Commerce`、`Support`、`Workspace` 全部 14 套整页应用界面。 |
+| `AwAUI.Arc.Blocks.Screens.Commerce` | 电商与客户整页界面：`ProductListing`、`ProductDetail`、`InvoiceStudio`、`TeamDirectory`。 |
+| `AwAUI.Arc.Blocks.Screens.Support` | 客服收件箱与日历整页界面：`InboxTriage`、`SupportConversation`、`HelpCenter`、`MonthCalendar`、`WeekCalendar`。 |
+| `AwAUI.Arc.Blocks.Screens.Workspace` | 项目管理与看板整页界面：`MetricsDashboard`、`MarketTerminal`、`KanbanBoard`、`ProjectBoard`、`GanttTimeline`。 |
+| `AwAUI.Arc.Mobile` | **36 个触控优先的移动端组件**（44px 触控目标）：移动端按钮、底部抽屉、标签栏、导航栏、`PullToRefresh`、`InfiniteScroll`、`CarouselPager`、`ListGroup` / `ListCell` / `ListItem`、左滑操作与移动端选择器。 |
 
 ### 生产力与工作台控件（5）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.Dock` | IDE 式停靠布局系统：标签页分组、可拖拽分栏、自动隐藏边栏/浮窗、浮动窗口/卡片、键盘面板切换器与 JSON 布局持久化。 |
-| `AwA.Arc.Ribbon` | Office 式响应式功能区：多选项卡、随窗口宽度自适应折叠的命令分组，以及快速访问工具栏。 |
-| `AwA.Arc.Workflow` | 可视化节点图与工作流画布：端口、连线、平移/缩放、自动布局（`WorkflowAutoLayout`）、撤销/重做与 JSON 序列化。 |
-| `AwA.Arc.RichTextEditor` | 块级富文本编辑器：文档引擎、格式化工具栏、剪贴板片段处理与语法高亮代码块。 |
-| `AwA.Arc.DataGrid` | 电子表格式 `DataGrid`：区域选区、行内编辑会话、序列填充柄、查找控制器、撤销/重做命令栈与 TSV/CSV 剪贴板交互。 |
+| `AwAUI.Arc.Dock` | IDE 式停靠布局系统：标签页分组、可拖拽分栏、自动隐藏边栏/浮窗、浮动窗口/卡片、键盘面板切换器与 JSON 布局持久化。 |
+| `AwAUI.Arc.Ribbon` | Office 式响应式功能区：多选项卡、随窗口宽度自适应折叠的命令分组，以及快速访问工具栏。 |
+| `AwAUI.Arc.Workflow` | 可视化节点图与工作流画布：端口、连线、平移/缩放、自动布局（`WorkflowAutoLayout`）、撤销/重做与 JSON 序列化。 |
+| `AwAUI.Arc.RichTextEditor` | 块级富文本编辑器：文档引擎、格式化工具栏、剪贴板片段处理与语法高亮代码块。 |
+| `AwAUI.Arc.DataGrid` | 电子表格式 `DataGrid`：区域选区、行内编辑会话、序列填充柄、查找控制器、撤销/重做命令栈与 TSV/CSV 剪贴板交互。 |
 
 ### 协议、媒体与 3D 引擎（6）
 
 | 包名 | 说明 |
 |---|---|
-| `AwA.Arc.A2UI` | 完整的 **A2UI 1.0** Agent 驱动 UI 协议渲染器：JSON Pointer（RFC 6901）数据模型、消息校验器、Basic 与 Arc 组件目录、响应式数据绑定与无障碍映射。 |
-| `AwA.Arc.Terminal` | `TerminalView` 终端控件与可插拔 `ITerminalBackend` 契约（支持接入 `libghostty-vt` 或 PTY 宿主），内置纯托管 VT100/ANSI 仿真器（`ManagedVtBackend`）、搜索高亮与输入编码器。 |
-| `AwA.Arc.Pdf` | `PdfViewer` 文档查看器，支持缩略图、大纲、搜索、链接与可插拔 `IPdfBackend` 抽象（支持 PDFium / pdf.js / 无头测试模拟后端）。 |
-| `AwA.Arc.Audio` | `IAudioPlayer` / `AudioPlayer` 音频播放控件与可插拔音频后端契约（miniaudio / 平台后端 / 确定性 `SimulatedAudioBackend`）。 |
-| `AwA.Arc.Video` | `VideoPlayer`、`VideoSurface`、章节标记（`VideoChapters`）以及 WebVTT/SRT 字幕解析与渲染层（`VideoCaptionLayer`），支持可插拔视频后端。 |
-| `AwA.Arc.Graphics3D` | 独立 .NET 3D 引擎与 AwAUI 视口控件：场景图、PBR 材质、光照阴影、动画系统、射线拾取、`OrbitControls`、glTF 加载器，内置纯托管 `DracoDecoder`、`MeshoptDecoder`、`Ktx2Decoder`（Basis Universal ETC1S/UASTC + Zstandard）与 earcut 多边形三角剖分。 |
+| `AwAUI.Arc.A2UI` | 完整的 **A2UI 1.0** Agent 驱动 UI 协议渲染器：JSON Pointer（RFC 6901）数据模型、消息校验器、Basic 与 Arc 组件目录、响应式数据绑定与无障碍映射。 |
+| `AwAUI.Arc.Terminal` | `TerminalView` 终端控件与可插拔 `ITerminalBackend` 契约（支持接入 `libghostty-vt` 或 PTY 宿主），内置纯托管 VT100/ANSI 仿真器（`ManagedVtBackend`）、搜索高亮与输入编码器。 |
+| `AwAUI.Arc.Pdf` | `PdfViewer` 文档查看器，支持缩略图、大纲、搜索、链接与可插拔 `IPdfBackend` 抽象（支持 PDFium / pdf.js / 无头测试模拟后端）。 |
+| `AwAUI.Arc.Audio` | `IAudioPlayer` / `AudioPlayer` 音频播放控件与可插拔音频后端契约（miniaudio / 平台后端 / 确定性 `SimulatedAudioBackend`）。 |
+| `AwAUI.Arc.Video` | `VideoPlayer`、`VideoSurface`、章节标记（`VideoChapters`）以及 WebVTT/SRT 字幕解析与渲染层（`VideoCaptionLayer`），支持可插拔视频后端。 |
+| `AwAUI.Arc.Graphics3D` | 独立 .NET 3D 引擎与 AwAUI 视口控件：场景图、PBR 材质、光照阴影、动画系统、射线拾取、`OrbitControls`、glTF 加载器，内置纯托管 `DracoDecoder`、`MeshoptDecoder`、`Ktx2Decoder`（Basis Universal ETC1S/UASTC + Zstandard）与 earcut 多边形三角剖分。 |
 
 ## 测试套件（7 个项目，557+ 项测试）
 
@@ -246,7 +252,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 全部 62 个 `AwA.Arc.*` 模块化库项目（`net10.0;net11.0`，支持 NativeAOT 与裁剪）。 |
+| `src/` | 全部 62 个 `AwA.Arc.*` 模块化库项目（`net10.0;net11.0`，支持 NativeAOT 与裁剪；以 `AwAUI.Arc.*` 包 ID 发布）。 |
 | `samples/AwA.Arc.Gallery` | 跨平台交互式组件画廊核心应用。 |
 | `samples/AwA.Arc.Gallery.Desktop` | macOS / Windows / Linux 桌面宿主（支持 `--dark`、`--devtools`、`--software`、`--page`）。 |
 | `tests/` | 7 个 xUnit 测试项目，覆盖核心算法、无头 UI 渲染、生产力、特效/AI、区块/移动端及媒体/协议包。 |

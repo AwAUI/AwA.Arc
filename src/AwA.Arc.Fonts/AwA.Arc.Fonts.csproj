@@ -2,8 +2,8 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.Fonts</AssemblyName>
     <RootNamespace>AwA.Arc.Fonts</RootNamespace>
-    <PackageId>AwA.Arc.Fonts</PackageId>
-    <Description>Geist and Geist Mono (SIL OFL 1.1, Vercel) for AwA.Arc, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions. Install AwA.Arc.Fonts.Pixel for optional Silkscreen and VT323 pixel fonts.</Description>
+    <PackageId>AwAUI.Arc.Fonts</PackageId>
+    <Description>Geist and Geist Mono (SIL OFL 1.1, Vercel) for AwA.Arc, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions. Install AwAUI.Arc.Fonts.Pixel for optional Silkscreen and VT323 pixel fonts.</Description>
   </PropertyGroup>
 
   <ItemGroup>

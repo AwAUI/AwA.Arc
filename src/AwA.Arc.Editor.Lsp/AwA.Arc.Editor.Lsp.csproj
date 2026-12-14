@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.Editor.Lsp</AssemblyName>
     <RootNamespace>AwA.Arc.Editor.Lsp</RootNamespace>
-    <PackageId>AwA.Arc.Editor.Lsp</PackageId>
+    <PackageId>AwAUI.Arc.Editor.Lsp</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>AOT-safe Language Server Protocol client for AwA.Arc.Editor: JSON-RPC framing, document sync, diagnostics, completion, hover, navigation, rename, code actions, formatting, semantic tokens, and inlay hints.</Description>
   </PropertyGroup>

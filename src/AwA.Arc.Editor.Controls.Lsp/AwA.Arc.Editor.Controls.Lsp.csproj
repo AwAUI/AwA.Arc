@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>AwA.Arc.Editor.Controls.Lsp</AssemblyName>
     <RootNamespace>AwA.Arc</RootNamespace>
-    <PackageId>AwA.Arc.Editor.Controls.Lsp</PackageId>
+    <PackageId>AwAUI.Arc.Editor.Controls.Lsp</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>LSP client attachment extensions bridging AwA.Arc.Editor.Controls and AwA.Arc.Editor.Lsp.</Description>
   </PropertyGroup>

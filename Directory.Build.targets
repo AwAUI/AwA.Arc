@@ -3,6 +3,11 @@
     <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(IsSrcProject)' == 'true'">
+    <!-- NuGet package IDs use the AwAUI organization prefix while assembly names and namespaces stay stable. -->
+    <PackageId>$(AssemblyName.Replace('AwA.Arc', 'AwAUI.Arc'))</PackageId>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(IsSrcProject)' == 'true'">
     <InternalsVisibleTo Include="$(AssemblyName).Tests" />
   </ItemGroup>

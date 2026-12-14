@@ -2,6 +2,19 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.5] - 2026-12-14
+
+### 变更
+
+- **NuGet 包 ID 迁移**：全部发布包从 `AwA.Arc*` 前缀迁移到 `AwAUI.Arc*` 前缀（例如 `AwAUI.Arc`、`AwAUI.Arc.Core`、`AwAUI.Arc.Editor.Controls`），以归入已验证的 `AwAUI` NuGet 包命名空间。
+- **源码兼容性保持不变**：程序集名、项目名与 C# 命名空间仍为 `AwA.Arc*`；迁移只需要更新 NuGet 包引用 ID，不需要修改 `using AwA.Arc` 或组件代码。
+- **安装入口**：聚合包安装命令为 `dotnet add package AwAUI.Arc`。
+
+### 发布
+
+- 打包流程统一通过 `Directory.Build.targets` 将 `AwA.Arc*` 程序集映射到 `AwAUI.Arc*` 包 ID；内部 `ProjectReference` 生成的 nupkg 依赖也会同步使用新包 ID。
+- NuGet 发布流水线新增推送后索引验证，轮询 nuget.org flatcontainer 确认全部包版本真实可查询，避免 `--skip-duplicate` 掩盖包 ID 所有权或前缀冲突。
+
 ## [0.1.4] - 2026-12-14
 
 ### 新增与完善
