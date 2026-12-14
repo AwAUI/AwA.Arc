@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using AwAUI;
 using AwAUI.Platform;
@@ -9,6 +11,8 @@ using AwA.Arc.Editor.Contrib.WordOperations;
 using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Platform;
 using AwA.Arc.Editor.Platform.Markers;
+using AwA.Arc.Editor.Tokens;
+using TokenFontStyle = AwA.Arc.Editor.Tokens.FontStyle;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
@@ -49,8 +53,14 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
 
     public void JumpToBracket()
     {
-        if (_lastPair is not { } pair || _editor.GetPosition() is not { } pos) return;
-        var target = pair.Open.ContainsPosition(pos) ? pair.Close.Start : pair.Open.Start;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
+        Update();
+        var pair = _lastPair ?? FindEnclosingBracketPair(_editor.Model, pos);
+        if (pair is not { } p) return;
+
+        var target = p.Open.ContainsPosition(pos) && pos != p.Close.Start
+            ? p.Close.Start
+            : p.Open.Start;
         _editor.SetPosition(target, "bracketMatching");
         _editor.RevealPosition(target);
     }
@@ -90,8 +100,6 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
 
     private static (TextRange Open, TextRange Close)? FindBracketPairFallback(TextModel model, TextPosition pos)
     {
-        // Only needed when the model language has no configured bracket pairs (e.g. plaintext)
-        if (model.GetLanguageId() != AwA.Arc.Editor.Languages.LanguageIds.PlaintextLanguageId) return null;
         var line = model.GetLineSource(pos.LineNumber);
         int col = pos.Column - 1;
         int checkCol = -1;
@@ -144,6 +152,65 @@ internal sealed class BracketMatchingController : ICodeEditorContribution
                 }
             }
         }
+        return null;
+    }
+
+    private static (TextRange Open, TextRange Close)? FindEnclosingBracketPair(TextModel model, TextPosition pos)
+    {
+        var openParens = 0;
+        var openBrackets = 0;
+        var openBraces = 0;
+        TextPosition? foundOpen = null;
+        char openChar = '\0';
+        char closeChar = '\0';
+
+        for (var ln = pos.LineNumber; ln >= Math.Max(1, pos.LineNumber - 500) && foundOpen is null; ln--)
+        {
+            var text = model.GetLineSource(ln);
+            var startIdx = ln == pos.LineNumber ? Math.Min(text.Length - 1, pos.Column - 2) : text.Length - 1;
+            for (var i = startIdx; i >= 0; i--)
+            {
+                switch (text[i])
+                {
+                    case ')': openParens++; break;
+                    case ']': openBrackets++; break;
+                    case '}': openBraces++; break;
+                    case '(':
+                        if (openParens == 0) { foundOpen = new TextPosition(ln, i + 1); openChar = '('; closeChar = ')'; }
+                        else openParens--;
+                        break;
+                    case '[':
+                        if (openBrackets == 0) { foundOpen = new TextPosition(ln, i + 1); openChar = '['; closeChar = ']'; }
+                        else openBrackets--;
+                        break;
+                    case '{':
+                        if (openBraces == 0) { foundOpen = new TextPosition(ln, i + 1); openChar = '{'; closeChar = '}'; }
+                        else openBraces--;
+                        break;
+                }
+                if (foundOpen is not null) break;
+            }
+        }
+
+        if (foundOpen is not { } openPos) return null;
+
+        var openRange = new TextRange(openPos.LineNumber, openPos.Column, openPos.LineNumber, openPos.Column + 1);
+        var depth = 0;
+        var lineCount = model.GetLineCount();
+        for (var ln = openPos.LineNumber; ln <= Math.Min(lineCount, openPos.LineNumber + 500); ln++)
+        {
+            var text = model.GetLineSource(ln);
+            var startIdx = ln == openPos.LineNumber ? openPos.Column - 1 : 0;
+            for (var i = startIdx; i < text.Length; i++)
+            {
+                if (text[i] == openChar) depth++;
+                else if (text[i] == closeChar && --depth == 0)
+                {
+                    return (openRange, new TextRange(ln, i + 1, ln, i + 2));
+                }
+            }
+        }
+
         return null;
     }
 
@@ -334,11 +401,16 @@ internal sealed class MultiCursorController : ICodeEditorContribution
         var primary = sels[0];
         if (primary.IsEmpty)
         {
-            var word = WordHighlighterController.WordAt(_editor.Model, primary.Position);
-            if (string.IsNullOrEmpty(word)) return;
             var line = _editor.Model.GetLineContent(primary.Position.LineNumber);
-            var idx = Math.Max(0, line.IndexOf(word, Math.Max(0, primary.Position.Column - word.Length - 1), StringComparison.Ordinal));
-            _editor.SetSelection(new TextSelection(primary.Position.LineNumber, idx + 1, primary.Position.LineNumber, idx + word.Length + 1), "multiCursor");
+            if (line.Length == 0) return;
+            var idx = Math.Clamp(primary.Position.Column - 1, 0, line.Length - 1);
+            if (!IsIdentifierChar(line[idx]) && idx > 0 && IsIdentifierChar(line[idx - 1])) idx--;
+            if (!IsIdentifierChar(line[idx])) return;
+            var start = idx;
+            var end = idx + 1;
+            while (start > 0 && IsIdentifierChar(line[start - 1])) start--;
+            while (end < line.Length && IsIdentifierChar(line[end])) end++;
+            _editor.SetSelection(new TextSelection(primary.Position.LineNumber, start + 1, primary.Position.LineNumber, end + 1), "multiCursor");
             return;
         }
 
@@ -378,6 +450,8 @@ internal sealed class MultiCursorController : ICodeEditorContribution
         sels.Add(new TextSelection(nextLine, col, nextLine, col));
         _editor.SetSelections(sels, "multiCursor");
     }
+
+    private static bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     public void Dispose() { }
 }
@@ -551,91 +625,211 @@ internal static class CoreEditingActions
 
     public static EditorAction ToggleLineCommentAction { get; } = EditorAction.Create(
         "editor.action.commentLine", "Toggle Line Comment", EditorContextKeys.Writable,
-        static (e, _) =>
-        {
-            if (e.ViewModel is not { } vm) return;
-            var lang = e.LanguageConfigurationService.GetLanguageConfiguration(e.Model.GetLanguageId());
-            var token = lang.Comments?.LineCommentToken ?? "//";
-            var sels = e.GetSelections();
-            var edits = new List<SingleEditOperation>();
-            var visited = new HashSet<int>();
-            var lines = new List<int>();
-            foreach (var s in sels)
-            {
-                for (var ln = s.StartLineNumber; ln <= s.EndLineNumber; ln++)
-                {
-                    if (visited.Add(ln)) lines.Add(ln);
-                }
-            }
-            var allCommented = lines.All(ln => e.Model.GetLineContent(ln).TrimStart().StartsWith(token, StringComparison.Ordinal));
-            foreach (var ln in lines)
-            {
-                var content = e.Model.GetLineContent(ln);
-                var firstNonWs = 0;
-                while (firstNonWs < content.Length && char.IsWhiteSpace(content[firstNonWs])) firstNonWs++;
-                if (allCommented)
-                {
-                    var len = token.Length + (firstNonWs + token.Length < content.Length && content[firstNonWs + token.Length] == ' ' ? 1 : 0);
-                    edits.Add(new SingleEditOperation(new TextRange(ln, firstNonWs + 1, ln, firstNonWs + 1 + len), ""));
-                }
-                else
-                {
-                    edits.Add(new SingleEditOperation(new TextRange(ln, firstNonWs + 1, ln, firstNonWs + 1), token + " "));
-                }
-            }
-            e.PushUndoStop();
-            e.ExecuteEdits("commentLine", edits);
-            e.PushUndoStop();
-        },
+        static (e, _) => ToggleLineComment(e),
         new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Slash));
+
+    public static EditorAction ToggleBlockCommentAction { get; } = EditorAction.Create(
+        "editor.action.blockComment", "Toggle Block Comment", EditorContextKeys.Writable,
+        static (e, _) => ToggleBlockComment(e),
+        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.KeyA));
 
     public static EditorAction DeleteLinesAction { get; } = EditorAction.Create(
         "editor.action.deleteLines", "Delete Line", EditorContextKeys.Writable,
-        static (e, _) =>
-        {
-            if (e.GetSelection() is not { } sel) return;
-            var lineCount = e.Model.GetLineCount();
-            TextRange delRange;
-            if (sel.EndLineNumber < lineCount)
-                delRange = new TextRange(sel.StartLineNumber, 1, sel.EndLineNumber + 1, 1);
-            else if (sel.StartLineNumber > 1)
-                delRange = new TextRange(sel.StartLineNumber - 1, e.Model.GetLineMaxColumn(sel.StartLineNumber - 1), sel.EndLineNumber, e.Model.GetLineMaxColumn(sel.EndLineNumber));
-            else
-                delRange = new TextRange(1, 1, 1, e.Model.GetLineMaxColumn(1));
-            e.PushUndoStop();
-            e.ExecuteEdits("deleteLines", [new SingleEditOperation(delRange, "")]);
-            e.PushUndoStop();
-        },
+        static (e, _) => DeleteLines(e),
         new EditorKeybinding(KeyMod.CtrlCmd | KeyMod.Shift | (int)KeyCode.KeyK));
 
     public static EditorAction MoveLinesUpAction { get; } = EditorAction.Create(
         "editor.action.moveLinesUpAction", "Move Line Up", EditorContextKeys.Writable,
-        static (e, _) => MoveLines(e, -1),
+        static (e, _) => MoveLines(e, down: false),
         new EditorKeybinding(KeyMod.Alt | (int)KeyCode.UpArrow));
 
     public static EditorAction MoveLinesDownAction { get; } = EditorAction.Create(
         "editor.action.moveLinesDownAction", "Move Line Down", EditorContextKeys.Writable,
-        static (e, _) => MoveLines(e, 1),
+        static (e, _) => MoveLines(e, down: true),
         new EditorKeybinding(KeyMod.Alt | (int)KeyCode.DownArrow));
+
+    public static EditorAction CopyLinesUpAction { get; } = EditorAction.Create(
+        "editor.action.copyLinesUpAction", "Copy Line Up", EditorContextKeys.Writable,
+        static (e, _) => CopyLines(e, down: false),
+        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.UpArrow));
+
+    public static EditorAction CopyLinesDownAction { get; } = EditorAction.Create(
+        "editor.action.copyLinesDownAction", "Copy Line Down", EditorContextKeys.Writable,
+        static (e, _) => CopyLines(e, down: true),
+        new EditorKeybinding(KeyMod.Shift | KeyMod.Alt | (int)KeyCode.DownArrow));
 
     public static EditorAction InsertLineAfterAction { get; } = EditorAction.Create(
         "editor.action.insertLineAfter", "Insert Line Below", EditorContextKeys.Writable,
-        static (e, _) =>
-        {
-            if (e.GetPosition() is not { } pos) return;
-            var endCol = e.Model.GetLineMaxColumn(pos.LineNumber);
-            e.SetPosition(new TextPosition(pos.LineNumber, endCol), "insertLineAfter");
-            e.TypeText("keyboard", "\n");
-        },
+        static (e, _) => InsertLineBelow(e),
         new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.Enter));
 
-    private static void MoveLines(CodeEditor editor, int dir)
+    public static EditorAction InsertLineBeforeAction { get; } = EditorAction.Create(
+        "editor.action.insertLineBefore", "Insert Line Above", EditorContextKeys.Writable,
+        static (e, _) => InsertLineAbove(e),
+        new EditorKeybinding(KeyMod.CtrlCmd | KeyMod.Shift | (int)KeyCode.Enter));
+
+    public static EditorAction IndentLinesAction { get; } = EditorAction.Create(
+        "editor.action.indentLines", "Indent Line", EditorContextKeys.Writable,
+        static (e, _) => IndentLines(e),
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.BracketRight));
+
+    public static EditorAction OutdentLinesAction { get; } = EditorAction.Create(
+        "editor.action.outdentLines", "Outdent Line", EditorContextKeys.Writable,
+        static (e, _) => OutdentLines(e),
+        new EditorKeybinding(KeyMod.CtrlCmd | (int)KeyCode.BracketLeft));
+
+    public static EditorAction SortLinesAscendingAction { get; } = EditorAction.Create(
+        "editor.action.sortLinesAscending", "Sort Lines Ascending", EditorContextKeys.Writable,
+        static (e, _) => SortLinesAscending(e));
+
+    public static EditorAction TrimTrailingWhitespaceAction { get; } = EditorAction.Create(
+        "editor.action.trimTrailingWhitespace", "Trim Trailing Whitespace", EditorContextKeys.Writable,
+        static (e, _) => TrimTrailingWhitespace(e),
+        new EditorKeybinding(KeyCodes.KeyChord(KeyMod.CtrlCmd | (int)KeyCode.KeyK, KeyMod.CtrlCmd | (int)KeyCode.KeyX)));
+
+    private static bool CanEdit(CodeEditor editor) =>
+        !editor.IsEffectiveReadOnly && !editor.Model.IsDisposed() && editor.ViewModel is not null && editor.GetSelections().Count > 0;
+
+    internal static void ToggleLineComment(CodeEditor editor)
     {
-        if (editor.GetSelection() is not { } sel) return;
-        var cmd = new MoveLinesCommand(sel, isMovingDown: dir > 0, AwA.Arc.Editor.Config.EditorAutoIndentStrategy.None, editor.LanguageConfigurationService);
+        if (!CanEdit(editor)) return;
+        var comments = editor.LanguageConfigurationService.GetLanguageConfiguration(editor.Model.GetLanguageId()).Comments;
+        if (!string.IsNullOrEmpty(comments?.LineCommentToken))
+        {
+            CommentOperations.CommentLine(editor, LineCommentType.Toggle, "editor.action.commentLine");
+            return;
+        }
+        if (!string.IsNullOrEmpty(comments?.BlockCommentStartToken) && !string.IsNullOrEmpty(comments.BlockCommentEndToken))
+        {
+            CommentOperations.BlockComment(editor, "editor.action.commentLine");
+            return;
+        }
+
+        // Plaintext / unconfigured language fallback using "//".
+        const string token = "//";
+        var sels = editor.GetSelections();
+        var visited = new HashSet<int>();
+        var lines = new List<int>();
+        foreach (var s in sels)
+        {
+            for (var ln = s.StartLineNumber; ln <= s.EndLineNumber; ln++)
+            {
+                if (visited.Add(ln)) lines.Add(ln);
+            }
+        }
+        if (lines.Count == 0) return;
+
+        var nonEmptyLines = lines.Where(ln => !string.IsNullOrWhiteSpace(editor.Model.GetLineContent(ln))).ToList();
+        var targetLines = nonEmptyLines.Count > 0 ? nonEmptyLines : lines;
+        var allCommented = targetLines.All(ln => editor.Model.GetLineContent(ln).TrimStart().StartsWith(token, StringComparison.Ordinal));
+        var edits = new List<SingleEditOperation>(targetLines.Count);
+        foreach (var ln in targetLines)
+        {
+            var content = editor.Model.GetLineContent(ln);
+            var firstNonWs = 0;
+            while (firstNonWs < content.Length && char.IsWhiteSpace(content[firstNonWs])) firstNonWs++;
+            if (allCommented)
+            {
+                var len = token.Length + (firstNonWs + token.Length < content.Length && content[firstNonWs + token.Length] == ' ' ? 1 : 0);
+                edits.Add(new SingleEditOperation(new TextRange(ln, firstNonWs + 1, ln, firstNonWs + 1 + len), ""));
+            }
+            else
+            {
+                edits.Add(new SingleEditOperation(new TextRange(ln, firstNonWs + 1, ln, firstNonWs + 1), token + " "));
+            }
+        }
         editor.PushUndoStop();
-        editor.ViewModel?.ExecuteCommands([cmd], "moveLines");
+        editor.ExecuteEdits("editor.action.commentLine", edits);
         editor.PushUndoStop();
+    }
+
+    internal static void ToggleBlockComment(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        var comments = editor.LanguageConfigurationService.GetLanguageConfiguration(editor.Model.GetLanguageId()).Comments;
+        if (!string.IsNullOrEmpty(comments?.BlockCommentStartToken) && !string.IsNullOrEmpty(comments.BlockCommentEndToken))
+        {
+            CommentOperations.BlockComment(editor, "editor.action.blockComment");
+            return;
+        }
+
+        // Plaintext / unconfigured language fallback using "/* */".
+        var sels = editor.GetSelections();
+        var edits = new List<SingleEditOperation>(sels.Count);
+        foreach (var s in sels)
+        {
+            var text = editor.Model.GetValueInRange(s.Range);
+            if (text.StartsWith("/*", StringComparison.Ordinal) && text.EndsWith("*/", StringComparison.Ordinal) && text.Length >= 4)
+            {
+                var inner = text[2..^2];
+                if (inner.StartsWith(' ') && inner.EndsWith(' ') && inner.Length >= 2) inner = inner[1..^1];
+                edits.Add(new SingleEditOperation(s.Range, inner));
+            }
+            else
+            {
+                var replacement = text.Length == 0 ? "/*  */" : $"/* {text} */";
+                edits.Add(new SingleEditOperation(s.Range, replacement));
+            }
+        }
+        editor.PushUndoStop();
+        editor.ExecuteEdits("editor.action.blockComment", edits);
+        editor.PushUndoStop();
+    }
+
+    internal static void MoveLines(CodeEditor editor, bool down)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.MoveLines(editor, down, down ? "editor.action.moveLinesDownAction" : "editor.action.moveLinesUpAction");
+    }
+
+    internal static void CopyLines(CodeEditor editor, bool down)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.CopyLines(editor, down, down ? "editor.action.copyLinesDownAction" : "editor.action.copyLinesUpAction");
+    }
+
+    internal static void DeleteLines(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.DeleteLines(editor, "editor.action.deleteLines");
+    }
+
+    internal static void InsertLineBelow(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.InsertLineAfter(editor, "editor.action.insertLineAfter");
+        editor.PushUndoStop();
+    }
+
+    internal static void InsertLineAbove(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.InsertLineBefore(editor, "editor.action.insertLineBefore");
+        editor.PushUndoStop();
+    }
+
+    internal static void IndentLines(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.IndentLines(editor, "editor.action.indentLines");
+    }
+
+    internal static void OutdentLines(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.OutdentLines(editor);
+    }
+
+    internal static void SortLinesAscending(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.SortLines(editor, descending: false, "editor.action.sortLinesAscending");
+    }
+
+    internal static void TrimTrailingWhitespace(CodeEditor editor)
+    {
+        if (!CanEdit(editor)) return;
+        LinesOperations.TrimTrailingWhitespace(editor, null, "editor.action.trimTrailingWhitespace");
     }
 
     public static EditorCommand CursorWordLeftCommand { get; } = CreateWordCommand(
@@ -702,10 +896,18 @@ internal static class CoreEditingActions
         RedoCommand,
         SelectAllAction,
         ToggleLineCommentAction,
+        ToggleBlockCommentAction,
         DeleteLinesAction,
         MoveLinesUpAction,
         MoveLinesDownAction,
+        CopyLinesUpAction,
+        CopyLinesDownAction,
         InsertLineAfterAction,
+        InsertLineBeforeAction,
+        IndentLinesAction,
+        OutdentLinesAction,
+        SortLinesAscendingAction,
+        TrimTrailingWhitespaceAction,
         CursorWordLeftCommand,
         CursorWordLeftSelectCommand,
         CursorWordRightCommand,
@@ -719,6 +921,11 @@ internal static class CoreEditingActions
 internal sealed class StickyScrollController : ICodeEditorContribution
 {
     public const string Id = "editor.contrib.stickyScrollController";
+    private const int MaxUpwardScanLines = 2000;
+    private const int MaxBraceHeaderLookback = 20;
+    private const int MaxNamespaceScanLine = 50;
+    private const int MaxDisplayedLineChars = 512;
+
     public static EditorContributionDescription Description { get; } =
         new(Id, static e => new StickyScrollController(e), EditorContributionInstantiation.AfterFirstRender);
 
@@ -728,12 +935,19 @@ internal sealed class StickyScrollController : ICodeEditorContribution
     private bool _overlayActive;
     private int _lastTopModelLine = -1;
     private int _lastModelVersion = -1;
+    private int _lastMaxLines = -1;
 
     private StickyScrollController(CodeEditor editor)
     {
         _editor = editor;
         _editor.DidScrollChange += OnScrollChanged;
         _editor.DidChangeModelContent += OnContentChanged;
+        _editor.DidChangeModelTokens += OnTokensChanged;
+        _editor.DidChangeConfiguration += OnConfigurationChanged;
+        _editor.DidChangeTheme += OnThemeChanged;
+        _editor.DidLayoutChange += OnLayoutChanged;
+        _editor.DidChangeModelLanguage += OnLanguageChanged;
+        Recompute();
     }
 
     public IReadOnlyList<(int LineNumber, string Text)> StickyLines => _stickyLines;
@@ -745,14 +959,47 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     private void OnContentChanged(ModelContentChangedEvent _) => Recompute();
 
-    private void Recompute()
+    private void OnTokensChanged(ModelTokensChangedEvent e)
     {
-        if (!_editor.StickyScroll || _editor.ViewModel is not { } vm)
+        if (!_overlayActive || _stickyLines.Count == 0 || e.Ranges.Count == 0) return;
+        for (var i = 0; i < _stickyLines.Count; i++)
+        {
+            var ln = _stickyLines[i].LineNumber;
+            for (var r = 0; r < e.Ranges.Count; r++)
+            {
+                var range = e.Ranges[r];
+                if (ln >= range.FromLineNumber && ln <= range.ToLineNumber)
+                {
+                    _editor.InvalidateOverlays();
+                    return;
+                }
+            }
+        }
+    }
+
+    private void OnConfigurationChanged(object? _) => Recompute(forceOverlayRefresh: true);
+
+    private void OnThemeChanged(object? _)
+    {
+        if (_overlayActive && _stickyLines.Count > 0) _editor.InvalidateOverlays();
+    }
+
+    private void OnLayoutChanged(Size _)
+    {
+        if (_overlayActive && _stickyLines.Count > 0) _editor.InvalidateOverlays();
+    }
+
+    private void OnLanguageChanged(ModelLanguageChangedEvent _) => Recompute(forceOverlayRefresh: true);
+
+    private void Recompute(bool forceOverlayRefresh = false)
+    {
+        if (!_editor.StickyScroll || _editor.ViewModel is not { } vm || _editor.Model.IsDisposed())
         {
             _lastTopModelLine = -1;
             _lastModelVersion = -1;
+            _lastMaxLines = -1;
             _nextLines.Clear();
-            ApplyNextLines();
+            ApplyNextLines(forceOverlayRefresh: false);
             return;
         }
 
@@ -761,50 +1008,166 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         {
             _lastTopModelLine = 0;
             _lastModelVersion = _editor.Model.GetVersionId();
+            _lastMaxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
             _nextLines.Clear();
-            ApplyNextLines();
+            ApplyNextLines(forceOverlayRefresh: false);
             return;
         }
 
-        var topViewLine = vm.ViewLayout.GetLineNumberAtVerticalOffset(scrollTop);
+        var viewLineCount = Math.Max(1, vm.GetLineCount());
+        var topViewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(scrollTop), 1, viewLineCount);
         var topModelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(topViewLine, 1)).LineNumber;
         var model = _editor.Model;
         var ver = model.GetVersionId();
-        if (topModelLine == _lastTopModelLine && ver == _lastModelVersion)
+        var maxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
+        if (!forceOverlayRefresh && topModelLine == _lastTopModelLine && ver == _lastModelVersion && maxLines == _lastMaxLines)
         {
             return;
         }
         _lastTopModelLine = topModelLine;
         _lastModelVersion = ver;
+        _lastMaxLines = maxLines;
         _nextLines.Clear();
-        var tabSize = model.GetOptions().TabSize;
-        var maxLines = Math.Clamp(_editor.StickyScrollMaxLineCount, 1, 10);
 
-        // Walk upward collecting strictly decreasing indent scope headers
+        var lineCount = model.GetLineCount();
+        var tabSize = Math.Max(1, model.GetOptions().TabSize);
+        var languageId = model.GetLanguageId();
+
+        // Determine current scope indentation at topModelLine (if blank, look ahead to the next non-blank line)
         var curIndent = int.MaxValue;
-        var topText = model.GetLineContent(topModelLine);
-        if (!string.IsNullOrWhiteSpace(topText)) curIndent = IndentOf(topText, tabSize);
-
-        for (var ln = topModelLine - 1; ln >= Math.Max(1, topModelLine - 200) && _nextLines.Count < maxLines; ln--)
+        var topSpan = model.GetLineContentSpan(topModelLine);
+        if (!IsBlank(topSpan))
         {
-            var text = model.GetLineContent(ln);
-            if (string.IsNullOrWhiteSpace(text)) continue;
-            var ind = IndentOf(text, tabSize);
-            if (ind < curIndent)
+            curIndent = IndentOf(topSpan, tabSize);
+        }
+        else
+        {
+            var lookAheadLimit = Math.Min(lineCount, topModelLine + 20);
+            for (var k = topModelLine + 1; k <= lookAheadLimit; k++)
             {
-                _nextLines.Add((ln, text));
-                curIndent = ind;
-                if (ind == 0) break;
+                var nextSpan = model.GetLineContentSpan(k);
+                if (IsBlank(nextSpan)) continue;
+                var nextIndent = IndentOf(nextSpan, tabSize);
+                curIndent = IsBareClosingPunctuation(nextSpan.Trim()) ? nextIndent + 1 : nextIndent;
+                break;
             }
         }
+
+        // Walk upward collecting strictly decreasing indent declaration headers
+        var minScanLine = Math.Max(1, topModelLine - MaxUpwardScanLines);
+        for (var ln = topModelLine - 1; ln >= minScanLine && _nextLines.Count < maxLines; ln--)
+        {
+            var span = model.GetLineContentSpan(ln);
+            if (IsBlank(span)) continue;
+            var ind = IndentOf(span, tabSize);
+            if (ind >= curIndent) continue;
+
+            var trimmed = span.Trim();
+            if (IsPureCommentLine(trimmed, languageId)) continue;
+
+            if (IsBareClosingPunctuation(trimmed))
+            {
+                // Do not descend into a previously closed sibling block
+                curIndent = ind;
+                if (curIndent == 0) break;
+                continue;
+            }
+
+            if (IsBareOpeningBrace(trimmed))
+            {
+                // Allman-style opening brace: pin the declaration header immediately above it
+                var headerLine = FindDeclarationHeaderAbove(model, ln, ind, tabSize, languageId);
+                if (headerLine > 0)
+                {
+                    var headerText = model.GetLineContent(headerLine);
+                    var headerIndent = IndentOf(headerText.AsSpan(), tabSize);
+                    _nextLines.Add((headerLine, headerText));
+                    curIndent = Math.Min(ind, headerIndent);
+                    ln = headerLine;
+                }
+                else
+                {
+                    curIndent = ind;
+                }
+                if (curIndent == 0) break;
+                continue;
+            }
+
+            if (IsBarePunctuationLine(trimmed) || IsAttributeOrDecoratorLine(trimmed)) continue;
+
+            _nextLines.Add((ln, model.GetLineContent(ln)));
+            curIndent = ind;
+            if (ind == 0) break;
+        }
+
         _nextLines.Reverse();
-        ApplyNextLines();
+
+        // File-scoped namespace support: prepend top-level `namespace ...;` when outermost header is at indent 0
+        var checkNamespace = false;
+        var searchMaxLine = 0;
+        if (_nextLines.Count > 0)
+        {
+            var outermost = _nextLines[0];
+            if (IndentOf(outermost.Text.AsSpan(), tabSize) == 0
+                && !IsFileScopedNamespace(outermost.Text.AsSpan().Trim())
+                && outermost.LineNumber > 1)
+            {
+                checkNamespace = true;
+                searchMaxLine = Math.Min(MaxNamespaceScanLine, outermost.LineNumber - 1);
+            }
+        }
+        else if (topModelLine > 1)
+        {
+            checkNamespace = true;
+            searchMaxLine = Math.Min(MaxNamespaceScanLine, topModelLine - 1);
+        }
+
+        if (checkNamespace)
+        {
+            for (var nsLine = searchMaxLine; nsLine >= 1; nsLine--)
+            {
+                var nsSpan = model.GetLineContentSpan(nsLine);
+                if (IsBlank(nsSpan) || IndentOf(nsSpan, tabSize) != 0) continue;
+                if (IsFileScopedNamespace(nsSpan.Trim()))
+                {
+                    _nextLines.Insert(0, (nsLine, model.GetLineContent(nsLine)));
+                    while (_nextLines.Count > maxLines)
+                    {
+                        _nextLines.RemoveAt(_nextLines.Count - 1);
+                    }
+                    break;
+                }
+            }
+        }
+
+        ApplyNextLines(forceOverlayRefresh);
     }
 
-    private void ApplyNextLines()
+    private static int FindDeclarationHeaderAbove(TextModel model, int braceLine, int braceIndent, int tabSize, string languageId)
     {
-        // Only invalidate overlay & trigger CodeEditor.Build() when sticky scope headers actually changed
-        if (_nextLines.Count == _stickyLines.Count)
+        var minLine = Math.Max(1, braceLine - MaxBraceHeaderLookback);
+        for (var cand = braceLine - 1; cand >= minLine; cand--)
+        {
+            var span = model.GetLineContentSpan(cand);
+            if (IsBlank(span)) continue;
+            var trimmed = span.Trim();
+            if (IsPureCommentLine(trimmed, languageId)) continue;
+            if (IsBarePunctuationLine(trimmed)) continue;
+            if (IsAttributeOrDecoratorLine(trimmed)) continue;
+
+            var candIndent = IndentOf(span, tabSize);
+            if (candIndent <= braceIndent)
+            {
+                return cand;
+            }
+        }
+        return -1;
+    }
+
+    private void ApplyNextLines(bool forceOverlayRefresh)
+    {
+        // Only invalidate overlay & trigger CodeEditor.Build() when sticky scope headers actually changed (or refresh forced)
+        if (!forceOverlayRefresh && _nextLines.Count == _stickyLines.Count)
         {
             var same = true;
             for (var i = 0; i < _nextLines.Count; i++)
@@ -844,32 +1207,194 @@ internal sealed class StickyScrollController : ICodeEditorContribution
 
     private Node? BuildOverlay()
     {
-        if (_stickyLines.Count == 0) return null;
+        if (_stickyLines.Count == 0 || _editor.Model.IsDisposed()) return null;
+
+        var surface = _editor.Surface;
+        var palette = surface.Palette;
+        var rightInset = surface.MinimapWidth + surface.OverviewWidth;
+        var bgHex = FormatHexRgb(palette.Background);
+        var dividerColor = palette.ChromeDivider.A > 0
+            ? palette.ChromeDivider
+            : (palette.GutterBorder.A > 0 ? palette.GutterBorder : Color.FromRgba(0x2B, 0x2B, 0x2B, 0xFF));
+        var dividerCss = FormatCssColor(dividerColor);
+        var lineNumHex = FormatHexRgb(palette.LineNumber);
+        var fgHex = FormatHexRgb(palette.Foreground);
+        var lineHeight = surface.LineHeight;
+        var fontSize = surface.Metrics.FontSize;
+        var fontFamily = FormatCssFontFamily(_editor.EffectiveFontFamilies);
+        var gutterWidth = surface.GutterWidth;
+        var lineNumRightPad = surface.GutterLineNumberRightPadding;
+        var tabSize = Math.Max(1, _editor.Model.GetOptions().TabSize);
+        var showLineNumbers = _editor.ShowLineNumbers;
+        var rowHoverClass = palette.IsDark ? "hover:bg-[#2a2d2e]" : "hover:bg-surface-muted";
+
+        var rowStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"display:flex;flex-direction:row;align-items:center;justify-content:flex-start;width:100%;height:{lineHeight:0.##}px;padding:0;margin:0;border:none;border-radius:0;background:transparent;text-align:left;cursor:pointer;overflow:hidden;");
+        var lineNumStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"width:{gutterWidth:0.##}px;padding-right:{lineNumRightPad:0.##}px;box-sizing:border-box;text-align:right;flex-shrink:0;color:{lineNumHex};font-family:{fontFamily};font-size:{fontSize:0.##}px;line-height:{lineHeight:0.##}px;user-select:none;");
+        var codeCellStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"display:flex;flex-direction:row;align-items:center;justify-content:flex-start;white-space:pre;overflow:hidden;flex:1;min-width:0;height:{lineHeight:0.##}px;font-family:{fontFamily};font-size:{fontSize:0.##}px;line-height:{lineHeight:0.##}px;");
+
         var rows = new NodeList(_stickyLines.Count);
         foreach (var (ln, text) in _stickyLines)
         {
             var targetLine = ln;
-            rows.Add(new UIButton
+            var lineNumText = showLineNumbers ? ln.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            var lineNumNode = new UIText(lineNumText)
             {
-                Class = "flex items-center gap-3 w-full px-3 py-0.5 text-left font-mono text-xs text-foreground hover:bg-surface-muted cursor-pointer",
-                OnClick = _ => { _editor.SetPosition(new TextPosition(targetLine, 1), "stickyScroll"); _editor.RevealLine(targetLine); },
-                Children =
-                [
-                    new UIText(ln.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Class = "min-w-[28px] shrink-0 text-right text-muted tabular-nums select-none" },
-                    new UIText(text) { Class = "truncate whitespace-pre" },
-                ],
-            });
+                Style = lineNumStyle,
+            };
+            lineNumNode.Attributes["data-slot"] = "arc-sticky-scroll-line-number";
+
+            var codeCell = new Div
+            {
+                Style = codeCellStyle,
+                Children = BuildSyntaxSpans(ln, text, tabSize, fgHex),
+            };
+            codeCell.Attributes["data-slot"] = "arc-sticky-scroll-code";
+
+            var row = new Div
+            {
+                Class = rowHoverClass,
+                Style = rowStyle,
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    _editor.SetPosition(new TextPosition(targetLine, 1), "stickyScroll");
+                    _editor.RevealLine(targetLine);
+                },
+                Children = [lineNumNode, codeCell],
+            };
+            row.Attributes["data-slot"] = "arc-sticky-scroll-row";
+            row.Attributes["data-line"] = ln.ToString(CultureInfo.InvariantCulture);
+            rows.Add(row);
         }
-        return new Div
+
+        var containerStyle = string.Create(
+            CultureInfo.InvariantCulture,
+            $"position:absolute;top:0;left:0;right:{rightInset:0.##}px;z-index:20;background-color:{bgHex};border-bottom:1px solid {dividerCss};box-shadow:0 3px 6px rgba(0,0,0,0.35);display:flex;flex-direction:column;align-items:stretch;overflow:hidden;");
+        var container = new Div
         {
-            Style = "position:absolute;top:0;left:0;right:12px;z-index:20;",
-            Class = "border-b border-border bg-surface/95 shadow-resting flex flex-col",
+            Style = containerStyle,
             OnPointerDown = e => e.StopPropagation(),
             Children = rows,
         };
+        container.Attributes["data-slot"] = "arc-sticky-scroll";
+        return container;
     }
 
-    private static int IndentOf(string s, int tabSize)
+    private NodeList BuildSyntaxSpans(int lineNumber, string text, int tabSize, string fallbackFgHex)
+    {
+        var maxLen = Math.Min(text.Length, MaxDisplayedLineChars);
+        if (maxLen == 0) return [];
+
+        var model = _editor.Model;
+        if (!model.IsDisposed() && lineNumber >= 1 && lineNumber <= model.GetLineCount())
+        {
+            if (!model.Tokenization.HasAccurateTokensForLine(lineNumber) && lineNumber <= 500)
+            {
+                model.Tokenization.ForceTokenization(lineNumber);
+            }
+
+            var tokens = model.Tokenization.GetLineTokens(lineNumber);
+            var tokenCount = tokens.GetCount();
+            if (tokenCount > 0)
+            {
+                var spans = new NodeList(Math.Min(tokenCount, 32));
+                var sb = new StringBuilder(32);
+                string? activeHex = null;
+                var activeFontStyle = TokenFontStyle.None;
+                var visualCol = 0;
+
+                for (var i = 0; i < tokenCount; i++)
+                {
+                    var start = Math.Clamp(tokens.GetStartOffset(i), 0, maxLen);
+                    var end = Math.Clamp(tokens.GetEndOffset(i), start, maxLen);
+                    if (end <= start) continue;
+
+                    var color = _editor.Surface.ResolveTokenColor((int)tokens.GetForeground(i));
+                    var hex = FormatHexRgb(color);
+                    var fontStyle = TokenMetadata.GetFontStyle(tokens.GetMetadata(i)) & (TokenFontStyle.Bold | TokenFontStyle.Italic);
+
+                    if (activeHex is not null && (!string.Equals(activeHex, hex, StringComparison.Ordinal) || activeFontStyle != fontStyle))
+                    {
+                        EmitTokenSpan(spans, sb.ToString(), activeHex, activeFontStyle);
+                        sb.Clear();
+                    }
+
+                    activeHex = hex;
+                    activeFontStyle = fontStyle;
+                    AppendExpandedTabs(sb, text.AsSpan(start, end - start), tabSize, ref visualCol);
+                    if (end >= maxLen) break;
+                }
+
+                if (activeHex is not null && sb.Length > 0)
+                {
+                    EmitTokenSpan(spans, sb.ToString(), activeHex, activeFontStyle);
+                }
+
+                if (spans.Count > 0) return spans;
+            }
+        }
+
+        var fallbackSb = new StringBuilder(maxLen);
+        var fallbackCol = 0;
+        AppendExpandedTabs(fallbackSb, text.AsSpan(0, maxLen), tabSize, ref fallbackCol);
+        var fallbackList = new NodeList(1);
+        EmitTokenSpan(fallbackList, fallbackSb.ToString(), fallbackFgHex, TokenFontStyle.None);
+        return fallbackList;
+    }
+
+    private static void EmitTokenSpan(NodeList spans, string content, string colorHex, TokenFontStyle fontStyle)
+    {
+        if (content.Length == 0) return;
+        var extra = fontStyle switch
+        {
+            TokenFontStyle.Bold => "font-weight:bold;",
+            TokenFontStyle.Italic => "font-style:italic;",
+            TokenFontStyle.Bold | TokenFontStyle.Italic => "font-weight:bold;font-style:italic;",
+            _ => string.Empty,
+        };
+        var node = new UIText(content)
+        {
+            Style = $"color:{colorHex};white-space:pre;flex-shrink:0;{extra}",
+        };
+        node.Attributes["data-slot"] = "arc-sticky-scroll-token";
+        spans.Add(node);
+    }
+
+    private static void AppendExpandedTabs(StringBuilder sb, ReadOnlySpan<char> slice, int tabSize, ref int visualCol)
+    {
+        for (var i = 0; i < slice.Length; i++)
+        {
+            var ch = slice[i];
+            if (ch == '\t')
+            {
+                var spaces = tabSize - (visualCol % tabSize);
+                sb.Append(' ', spaces);
+                visualCol += spaces;
+            }
+            else
+            {
+                sb.Append(ch);
+                visualCol++;
+            }
+        }
+    }
+
+    private static bool IsBlank(ReadOnlySpan<char> s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (!char.IsWhiteSpace(s[i])) return false;
+        }
+        return true;
+    }
+
+    private static int IndentOf(ReadOnlySpan<char> s, int tabSize)
     {
         var n = 0;
         for (var i = 0; i < s.Length; i++)
@@ -881,10 +1406,107 @@ internal sealed class StickyScrollController : ICodeEditorContribution
         return n;
     }
 
+    private static bool IsBareOpeningBrace(ReadOnlySpan<char> trimmed) =>
+        trimmed.Length == 1 && trimmed[0] == '{';
+
+    private static bool IsBareClosingPunctuation(ReadOnlySpan<char> trimmed) =>
+        trimmed.SequenceEqual("}")
+        || trimmed.SequenceEqual("};")
+        || trimmed.SequenceEqual("},")
+        || trimmed.SequenceEqual(")")
+        || trimmed.SequenceEqual(");")
+        || trimmed.SequenceEqual("),")
+        || trimmed.SequenceEqual("]")
+        || trimmed.SequenceEqual("];")
+        || trimmed.SequenceEqual("],");
+
+    private static bool IsBarePunctuationLine(ReadOnlySpan<char> trimmed) =>
+        IsBareOpeningBrace(trimmed)
+        || IsBareClosingPunctuation(trimmed)
+        || (trimmed.Length == 1 && trimmed[0] is '(' or '[');
+
+    private static bool IsPureCommentLine(ReadOnlySpan<char> trimmed, string languageId)
+    {
+        if (trimmed.IsEmpty) return false;
+        if (trimmed.StartsWith("//", StringComparison.Ordinal)
+            || trimmed.StartsWith("/*", StringComparison.Ordinal)
+            || trimmed.StartsWith("*/", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (!string.Equals(languageId, "markdown", StringComparison.OrdinalIgnoreCase))
+        {
+            if (trimmed.Length == 1 && trimmed[0] == '*') return true;
+            if (trimmed.StartsWith("* ", StringComparison.Ordinal) || trimmed.StartsWith("*\t", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsAttributeOrDecoratorLine(ReadOnlySpan<char> trimmed) =>
+        (trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']')
+        || (trimmed.Length >= 2 && trimmed[0] == '@');
+
+    private static bool IsFileScopedNamespace(ReadOnlySpan<char> trimmed)
+    {
+        if (!trimmed.StartsWith("namespace ", StringComparison.Ordinal)
+            && !trimmed.StartsWith("namespace\t", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var commentIdx = trimmed.IndexOf("//", StringComparison.Ordinal);
+        if (commentIdx >= 0) trimmed = trimmed[..commentIdx].TrimEnd();
+        return trimmed.EndsWith(";", StringComparison.Ordinal);
+    }
+
+    private static byte ToByte(float channel) =>
+        (byte)Math.Clamp((int)Math.Round(channel * 255f), 0, 255);
+
+    private static string FormatHexRgb(Color c) =>
+        string.Create(CultureInfo.InvariantCulture, $"#{ToByte(c.R):X2}{ToByte(c.G):X2}{ToByte(c.B):X2}");
+
+    private static string FormatCssColor(Color c)
+    {
+        var r = ToByte(c.R);
+        var g = ToByte(c.G);
+        var b = ToByte(c.B);
+        var a = ToByte(c.A);
+        return a >= 255
+            ? string.Create(CultureInfo.InvariantCulture, $"#{r:X2}{g:X2}{b:X2}")
+            : string.Create(CultureInfo.InvariantCulture, $"rgba({r},{g},{b},{Math.Clamp(c.A, 0f, 1f):0.###})");
+    }
+
+    private static string FormatCssFontFamily(IReadOnlyList<string> families)
+    {
+        if (families.Count == 0) return "monospace";
+        var sb = new StringBuilder(64);
+        for (var i = 0; i < families.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            var f = families[i];
+            if (f.IndexOf(' ') >= 0 && !f.StartsWith('\'') && !f.StartsWith('"'))
+            {
+                sb.Append('\'').Append(f).Append('\'');
+            }
+            else
+            {
+                sb.Append(f);
+            }
+        }
+        return sb.ToString();
+    }
+
     public void Dispose()
     {
         _editor.DidScrollChange -= OnScrollChanged;
         _editor.DidChangeModelContent -= OnContentChanged;
+        _editor.DidChangeModelTokens -= OnTokensChanged;
+        _editor.DidChangeConfiguration -= OnConfigurationChanged;
+        _editor.DidChangeTheme -= OnThemeChanged;
+        _editor.DidLayoutChange -= OnLayoutChanged;
+        _editor.DidChangeModelLanguage -= OnLanguageChanged;
         _editor.SetOverlay(Id, null);
     }
 }

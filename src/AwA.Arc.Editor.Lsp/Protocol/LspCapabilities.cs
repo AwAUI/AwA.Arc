@@ -57,6 +57,14 @@ internal static class LspClientCapabilities
             w.WriteStartObject("executeCommand");
             w.WriteBoolean("dynamicRegistration", true);
             w.WriteEndObject();
+            w.WriteStartObject("symbol");
+            w.WriteBoolean("dynamicRegistration", true);
+            WriteValueSet(w, "symbolKind", Range(1, 26));
+            WriteValueSet(w, "tagSupport", 1);
+            w.WriteStartObject("resolveSupport");
+            WriteStrings(w, "properties", "location.range");
+            w.WriteEndObject();
+            w.WriteEndObject();
             w.WriteEndObject();
 
             w.WriteStartObject("textDocument");
@@ -395,6 +403,10 @@ internal sealed class LspServerCapabilities
 
     public bool InlayHintResolve { get; private set; }
 
+    public bool WorkspaceSymbol { get; private set; }
+
+    public bool WorkspaceSymbolResolve { get; private set; }
+
     public (IReadOnlyList<string> TokenTypes, IReadOnlyList<string> TokenModifiers)? SemanticTokensLegend { get; private set; }
 
     public bool SemanticTokensFull { get; private set; }
@@ -641,6 +653,8 @@ internal sealed class LspServerCapabilities
         Color = false;
         InlayHint = false;
         InlayHintResolve = false;
+        WorkspaceSymbol = false;
+        WorkspaceSymbolResolve = false;
         SemanticTokensLegend = null;
         SemanticTokensFull = false;
         SemanticTokensDelta = false;
@@ -761,6 +775,11 @@ internal sealed class LspServerCapabilities
         {
             InlayHint = true;
             InlayHintResolve = Bool(inlayHint, "resolveProvider");
+        }
+        if (Provider(raw, "workspaceSymbolProvider", out var workspaceSymbol))
+        {
+            WorkspaceSymbol = true;
+            WorkspaceSymbolResolve = Bool(workspaceSymbol, "resolveProvider");
         }
         if (TryGet(raw, "semanticTokensProvider", out var semantic) && semantic.ValueKind == JsonValueKind.Object
             && TryGet(semantic, "legend", out var legend) && legend.ValueKind == JsonValueKind.Object)
@@ -902,6 +921,10 @@ internal sealed class LspServerCapabilities
                 break;
             case "workspace/executeCommand":
                 ExecuteCommands = MergeStrings(ExecuteCommands, Strings(options, "commands")) ?? [];
+                break;
+            case "workspace/symbol":
+                WorkspaceSymbol = true;
+                WorkspaceSymbolResolve |= Bool(options, "resolveProvider");
                 break;
             case "workspace/didChangeWatchedFiles":
                 DidChangeWatchedFiles = true;

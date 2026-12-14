@@ -24,24 +24,23 @@ internal static partial class LspConvert
     // ---- positions and ranges ----
 
     /// <summary>An LSP position (0-based) as an engine position (1-based); negative values clamp to the start.</summary>
-    public static TextPosition ToPosition(LspPosition position) =>
+    public static TextPosition ToPosition(Protocol.LspPosition position) =>
         new(Math.Max(0, position.Line) + 1, Math.Max(0, position.Character) + 1);
 
-    public static TextRange ToRange(LspRange range) => new(ToPosition(range.Start), ToPosition(range.End));
+    public static TextRange ToRange(Protocol.LspRange range) => new(ToPosition(range.Start), ToPosition(range.End));
 
-    public static LspPosition FromPosition(TextPosition position) => new(position.LineNumber - 1, position.Column - 1);
+    public static Protocol.LspPosition FromPosition(TextPosition position) => new(position.LineNumber - 1, position.Column - 1);
 
-    public static LspRange FromRange(TextRange range) =>
-        new(new LspPosition(range.StartLineNumber - 1, range.StartColumn - 1), new LspPosition(range.EndLineNumber - 1, range.EndColumn - 1));
+    public static Protocol.LspRange FromRange(TextRange range) =>
+        new(new Protocol.LspPosition(range.StartLineNumber - 1, range.StartColumn - 1), new Protocol.LspPosition(range.EndLineNumber - 1, range.EndColumn - 1));
 
     // ---- URIs ----
 
     /// <summary>The text a URI has in the protocol (percent-encoded, as <see cref="Uri.AbsoluteUri"/>).</summary>
     public static string FromUri(Uri uri) => uri.IsAbsoluteUri ? uri.AbsoluteUri : uri.OriginalString;
 
-    /// <summary>A protocol URI; a text that is no absolute URI stays relative instead of failing.</summary>
-    public static Uri ToUri(string uri) =>
-        Uri.TryCreate(uri, UriKind.Absolute, out var absolute) ? absolute : new Uri(uri, UriKind.RelativeOrAbsolute);
+    /// <summary>A protocol URI; supports Roslyn / <c>csharp-ls</c> metadata schemes cleanly and falls back to relative without throwing.</summary>
+    public static Uri ToUri(string uri) => LspMetadataUriHelper.CreateSafeUri(uri);
 
     /// <summary>
     /// The key two spellings of one document share: servers differ in what they percent-encode (a drive colon, a
@@ -247,7 +246,7 @@ internal static partial class LspConvert
 
     // ---- commands, edits ----
 
-    public static LanguageCommand? ToCommand(LspCommand? command)
+    public static LanguageCommand? ToCommand(Protocol.LspCommand? command)
     {
         if (command is null)
         {
@@ -259,13 +258,13 @@ internal static partial class LspConvert
         };
     }
 
-    public static LspCommand FromCommand(LanguageCommand command) =>
+    public static Protocol.LspCommand FromCommand(LanguageCommand command) =>
         new(command.Title, command.Id)
         {
             Arguments = command.Arguments?.Select(static argument => argument is JsonElement element ? element : ToJsonElement(argument)).ToArray(),
         };
 
-    public static LanguageClientCommand? ToPublicCommand(LspCommand? command) =>
+    public static LanguageClientCommand? ToPublicCommand(Protocol.LspCommand? command) =>
         command is null
             ? null
             : new LanguageClientCommand(command.Command, command.Title, command.Arguments is { Length: > 0 } args ? args.Select(static a => a.Clone()).ToArray() : null);

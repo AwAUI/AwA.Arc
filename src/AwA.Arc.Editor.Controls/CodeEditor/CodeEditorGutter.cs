@@ -66,9 +66,11 @@ internal sealed class CodeEditorGutter
 {
     public const double GlyphMarginOrder = -100;
     public const double LinesDecorationsOrder = 100;
+    public const double GitDiffOrder = 150;
     public const double FoldingOrder = 200;
     public const string GlyphMarginId = "glyphMargin";
     public const string LinesDecorationsId = "linesDecorations";
+    public const string GitDiffId = "gitDiff";
 
     private readonly List<CodeEditorGutterColumn> _columns = [];
 
@@ -76,12 +78,15 @@ internal sealed class CodeEditorGutter
     {
         GlyphMargin = new CodeEditorGutterColumn(GlyphMarginId, GlyphMarginOrder, 18, isVisible: false);
         LinesDecorations = new CodeEditorGutterColumn(LinesDecorationsId, LinesDecorationsOrder, 10, isVisible: false);
+        GitDiff = new CodeEditorGutterColumn(GitDiffId, GitDiffOrder, 6, isVisible: false);
         Add(GlyphMargin);
         Add(LinesDecorations);
+        Add(GitDiff);
     }
 
     public CodeEditorGutterColumn GlyphMargin { get; }
     public CodeEditorGutterColumn LinesDecorations { get; }
+    public CodeEditorGutterColumn GitDiff { get; }
     public IReadOnlyList<CodeEditorGutterColumn> Columns => _columns;
 
     public event Action? LayoutChanged;

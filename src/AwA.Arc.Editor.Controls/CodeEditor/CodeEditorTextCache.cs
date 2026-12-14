@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -13,47 +14,88 @@ namespace AwA.Arc;
 /// </summary>
 internal sealed class CodeEditorTextMetrics
 {
+    internal const int MaxMetricsEntriesPerEngine = 64;
     private static readonly Lazy<FontCollection> s_fonts = new(SystemFonts.CreateCollection);
     private static readonly Lazy<TextEngine> s_engine = new(() => new DefaultTextEngine(s_fonts.Value));
-    private static readonly ConcurrentDictionary<MetricsKey, CodeEditorTextMetrics> s_shared = new();
+    private static readonly ConditionalWeakTable<TextEngine, EngineMetricsCache> s_sharedByEngine = new();
 
-    private readonly record struct MetricsKey(string FamiliesJoined, double FontSize, double LineHeightRatio, TextEngine? Engine);
+    private readonly record struct MetricsKey(
+        string FamiliesJoined,
+        double FontSize,
+        double LineHeightRatio,
+        double ExplicitLineHeight);
+
+    private sealed class EngineMetricsCache
+    {
+        public ConcurrentDictionary<MetricsKey, CodeEditorTextMetrics> Entries { get; } = new();
+    }
 
     internal static TextEngine DefaultEngine => s_engine.Value;
 
-    public static CodeEditorTextMetrics GetOrCreate(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35, TextEngine? engine = null)
+    internal static int GetCachedMetricsCountForEngine(TextEngine engine) =>
+        s_sharedByEngine.TryGetValue(engine, out var bucket) ? bucket.Entries.Count : 0;
+
+    public static CodeEditorTextMetrics GetOrCreate(
+        IReadOnlyList<string> fontFamilies,
+        double fontSize,
+        double lineHeightRatio = 1.35,
+        TextEngine? engine = null,
+        double explicitLineHeight = 0)
     {
-        var key = new MetricsKey(string.Join('|', fontFamilies), Math.Max(8, fontSize), lineHeightRatio, engine);
-        if (s_shared.TryGetValue(key, out var cached)) return cached;
-        var created = new CodeEditorTextMetrics(fontFamilies, fontSize, lineHeightRatio, engine);
-        if (s_shared.Count < 32) s_shared.TryAdd(key, created);
+        var resolvedEngine = engine ?? DefaultEngine;
+        var normalizedLineHeight = explicitLineHeight > 0 ? Math.Clamp(explicitLineHeight, 10, 120) : 0;
+        var key = new MetricsKey(string.Join('|', fontFamilies), Math.Max(8, fontSize), lineHeightRatio, normalizedLineHeight);
+        var bucket = s_sharedByEngine.GetOrCreateValue(resolvedEngine);
+        if (bucket.Entries.TryGetValue(key, out var cached)) return cached;
+
+        var created = new CodeEditorTextMetrics(fontFamilies, fontSize, lineHeightRatio, resolvedEngine, normalizedLineHeight);
+        lock (bucket)
+        {
+            if (bucket.Entries.TryGetValue(key, out var existing)) return existing;
+            if (bucket.Entries.Count >= MaxMetricsEntriesPerEngine)
+            {
+                bucket.Entries.Clear();
+            }
+            bucket.Entries[key] = created;
+        }
         return created;
     }
 
-    public static CodeEditorTextMetrics CreatePlaceholder(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35) =>
-        new(fontFamilies, fontSize, lineHeightRatio);
+    public static CodeEditorTextMetrics CreatePlaceholder(
+        IReadOnlyList<string> fontFamilies,
+        double fontSize,
+        double lineHeightRatio = 1.35,
+        double explicitLineHeight = 0) =>
+        new(fontFamilies, fontSize, lineHeightRatio, explicitLineHeight > 0 ? Math.Clamp(explicitLineHeight, 10, 120) : 0);
 
     private readonly TextEngine? _engine;
 
-    private CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio)
+    private CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio, double explicitLineHeight)
     {
         _engine = null;
         IsPlaceholder = true;
         FontFamilies = fontFamilies;
         FontSize = Math.Max(8, fontSize);
-        LineHeight = Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
+        ExplicitLineHeight = explicitLineHeight;
+        LineHeight = explicitLineHeight > 0 ? explicitLineHeight : Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
         CharWidth = FontSize * 0.6;
         FullwidthCharWidth = CharWidth * 2;
         Baseline = LineHeight * 0.78;
     }
 
-    public CodeEditorTextMetrics(IReadOnlyList<string> fontFamilies, double fontSize, double lineHeightRatio = 1.35, TextEngine? engine = null)
+    public CodeEditorTextMetrics(
+        IReadOnlyList<string> fontFamilies,
+        double fontSize,
+        double lineHeightRatio = 1.35,
+        TextEngine? engine = null,
+        double explicitLineHeight = 0)
     {
         _engine = engine ?? DefaultEngine;
         IsPlaceholder = false;
         FontFamilies = fontFamilies;
         FontSize = Math.Max(8, fontSize);
-        LineHeight = Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
+        ExplicitLineHeight = explicitLineHeight > 0 ? Math.Clamp(explicitLineHeight, 10, 120) : 0;
+        LineHeight = ExplicitLineHeight > 0 ? ExplicitLineHeight : Math.Max(10, Math.Ceiling(FontSize * lineHeightRatio));
 
         var query = new FontQuery(fontFamilies, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal);
         Face = _engine.Fonts.Match(query);
@@ -106,6 +148,7 @@ internal sealed class CodeEditorTextMetrics
     public bool IsPlaceholder { get; }
     public IReadOnlyList<string> FontFamilies { get; }
     public double FontSize { get; }
+    public double ExplicitLineHeight { get; }
     public double LineHeight { get; }
     public double CharWidth { get; }
     public double FullwidthCharWidth { get; }
@@ -123,7 +166,7 @@ internal sealed class CodeEditorTextCache : IDisposable
 {
     public const int LongLineLength = 2000;
     public const int ChunkLength = 512;
-    private const int Capacity = 512;
+    internal const int MaxCapacity = 512;
     internal const long ByteBudget = 4L * 1024 * 1024;
     internal long EstimatedBytes { get; private set; }
     internal int Count => _map.Count;
@@ -177,15 +220,17 @@ internal sealed class CodeEditorTextCache : IDisposable
         long bytes = 512L + 6L * content.Length + (line.IsFastPath ? 16L : 64L) * line.Text.Length
             + 96L * line.PieceCount + 160L * (colors?.Count ?? 0);
         if (bytes > ByteBudget) return line;
+        line.IsOwnedByCache = true;
         var entry = new CacheEntry(key, line, bytes);
         var added = _lru.AddFirst(entry);
         _map[key] = added;
         EstimatedBytes += bytes;
-        while ((_map.Count > Capacity || EstimatedBytes > ByteBudget) && _lru.Last is { } last)
+        while ((_map.Count > MaxCapacity || EstimatedBytes > ByteBudget) && _lru.Last is { } last)
         {
             _lru.RemoveLast();
             _map.Remove(last.Value.Key);
             EstimatedBytes -= last.Value.Bytes;
+            last.Value.Line.IsOwnedByCache = false;
             last.Value.Line.Dispose();
         }
         return line;
@@ -193,7 +238,11 @@ internal sealed class CodeEditorTextCache : IDisposable
 
     public void Clear()
     {
-        foreach (var entry in _lru) entry.Line.Dispose();
+        foreach (var entry in _lru)
+        {
+            entry.Line.IsOwnedByCache = false;
+            entry.Line.Dispose();
+        }
         _lru.Clear();
         _map.Clear();
         EstimatedBytes = 0;

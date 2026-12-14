@@ -65,7 +65,7 @@ internal static partial class LspConvert
             insertText = item.TextEditText ?? item.InsertText ?? item.Label;
             range = editRange switch
             {
-                LspRange single => ToRange(single),
+                Protocol.LspRange single => ToRange(single),
                 LspInsertReplaceRange pair => new CompletionItemRanges(ToRange(pair.Insert), ToRange(pair.Replace)),
                 _ => defaultRange,
             };
@@ -161,7 +161,7 @@ internal static partial class LspConvert
         }
         switch (value)
         {
-            case LspLocation single:
+            case Protocol.LspLocation single:
                 return [ToLocation(single)];
             case LspLocationLink singleLink:
                 return [ToLocationLink(singleLink)];
@@ -182,7 +182,7 @@ internal static partial class LspConvert
 
     private static LocationLink? ToLocationLink(LspLocationOrLink item) => item switch
     {
-        LspLocation location => ToLocation(location),
+        Protocol.LspLocation location => ToLocation(location),
         LspLocationLink link => ToLocationLink(link),
         _ => null,
     };
@@ -194,7 +194,7 @@ internal static partial class LspConvert
             OriginSelectionRange = link.OriginSelectionRange is { } origin ? ToRange(origin) : null,
         };
 
-    public static Location ToLocation(LspLocation location) => new(ToUri(location.Uri), ToRange(location.Range));
+    public static Location ToLocation(Protocol.LspLocation location) => new(ToUri(location.Uri), ToRange(location.Range));
 
     public static IReadOnlyList<DocumentHighlight> ToDocumentHighlights(LspDocumentHighlight[] highlights) =>
         highlights.Select(static highlight => new DocumentHighlight(ToRange(highlight.Range))
@@ -353,7 +353,7 @@ internal static partial class LspConvert
     /// <summary>A code action, or a bare command (which the engine shows as an action that runs it).</summary>
     public static CodeAction? ToCodeAction(LspCodeActionOrCommand entry) => entry switch
     {
-        LspCommand bare => new CodeAction(bare.Title) { Command = ToCommand(bare) },
+        Protocol.LspCommand bare => new CodeAction(bare.Title) { Command = ToCommand(bare) },
         LspCodeAction action => new CodeAction(action.Title)
         {
             Kind = action.Kind,
@@ -366,7 +366,7 @@ internal static partial class LspConvert
         _ => null,
     };
 
-    public static CodeLens ToCodeLens(LspCodeLens lens) => new(ToRange(lens.Range)) { Command = ToCommand(lens.Command) };
+    public static CodeLens ToCodeLens(Protocol.LspCodeLens lens) => new(ToRange(lens.Range)) { Command = ToCommand(lens.Command) };
 
     public static LanguageColor ToColor(LspColor color) => new(color.Red, color.Green, color.Blue, color.Alpha);
 
@@ -389,7 +389,7 @@ internal static partial class LspConvert
             ResultId = delta.ResultId,
         };
 
-    public static InlayHint ToInlayHint(LspInlayHint hint)
+    public static InlayHint ToInlayHint(Protocol.LspInlayHint hint)
     {
         string? label = null;
         IReadOnlyList<InlayHintLabelPart>? parts = null;

@@ -160,7 +160,7 @@ internal sealed partial class LspProviders :
             case LspPrepareRenamePlaceholder withPlaceholder:
                 var placeholderRange = model.ValidateRange(LspConvert.ToRange(withPlaceholder.Range));
                 return new RenameLocationResult(placeholderRange, withPlaceholder.Placeholder ?? model.GetValueInRange(placeholderRange));
-            case LspRange plain:
+            case Protocol.LspRange plain:
                 var plainRange = model.ValidateRange(LspConvert.ToRange(plain));
                 return new RenameLocationResult(plainRange, model.GetValueInRange(plainRange));
             default:

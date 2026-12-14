@@ -1,7 +1,10 @@
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using AwA.Arc.Editor;
+using AwA.Arc.Editor.Cursor;
 using AwA.Arc.Editor.Languages;
+using AwA.Arc.Editor.Model;
 using AwA.Arc.Editor.Platform;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -9,16 +12,18 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc;
 
 /// <summary>
-/// Full Monaco GoTo Symbol + Peek View controller: Go to Definition (F12), Declaration, Type Definition,
-/// Implementation, and Find/Peek References (Shift+F12 / Alt+F12) with an inline interactive Peek panel.
+/// Full Monaco GoTo Symbol + Peek View controller: Go to Definition (F12 / Cmd+Click / Ctrl+Click), Declaration,
+/// Type Definition, Implementation, Cmd/Ctrl+Hover blue link underline, cross-file host navigation hooks,
+/// and Find/Peek References (Shift+F12 / Alt+F12) with an inline interactive Peek panel.
 /// </summary>
 internal sealed class NavigationAndPeekController : ICodeEditorContribution
 {
     public const string Id = "editor.contrib.gotoController";
+    private const string GoToHoverLinkClass = "arc-goto-hover-link";
     internal static readonly RawContextKey<bool> PeekVisibleKey = new("referenceSearchVisible", false);
 
     public static EditorContributionDescription Description { get; } =
-        new(Id, static e => new NavigationAndPeekController(e), EditorContributionInstantiation.Lazy);
+        new(Id, static e => new NavigationAndPeekController(e), EditorContributionInstantiation.AfterFirstRender);
 
     public static EditorAction RevealDefinitionAction { get; } = EditorAction.Create(
         "editor.action.revealDefinition", "Go to Definition", null,
@@ -55,89 +60,157 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     private readonly CodeEditor _editor;
     private readonly IContextKey<bool> _peekVisibleKey;
+    private readonly IDisposable _hoverLinkStyleReg;
     private string _peekTitle = string.Empty;
     private List<LocationLink> _peekLocations = [];
     private int _selectedIndex;
     private bool _isOpen;
+    private string[] _hoverLinkDecorationIds = [];
+    private TextRange? _hoverLinkRange;
+    private TextPosition? _lastHoverPos;
+    private CodeEditorMouseTargetType _lastHoverTargetType = CodeEditorMouseTargetType.Unknown;
 
     private NavigationAndPeekController(CodeEditor editor)
     {
         _editor = editor;
         _peekVisibleKey = PeekVisibleKey.BindTo(editor.ContextKeyService);
+        _hoverLinkStyleReg = editor.DecorationStyles.Register(GoToHoverLinkClass, new CodeEditorDecorationStyle
+        {
+            Underline = DecorationUnderlineKind.Solid,
+            UnderlineBrush = CodeEditorThemeColor.Link,
+        });
+        _editor.MouseMove += OnMouseMove;
+        _editor.MouseDown += OnMouseDown;
+        _editor.MouseLeave += OnMouseLeave;
+        _editor.EditorKeyDown += OnKeyDown;
+        _editor.EditorKeyUp += OnKeyUp;
+        _editor.DidScrollChange += OnScrollChanged;
+        _editor.DidChangeModelContent += OnContentChanged;
+        _editor.DidChangeTextFocus += OnFocusChanged;
     }
 
     public bool IsPeekOpen => _isOpen;
     public IReadOnlyList<LocationLink> PeekLocations => _peekLocations;
+    internal TextRange? ActiveHoverLinkRange => _hoverLinkRange;
 
     public async Task GoToDefinitionAsync(bool peek)
     {
-        if (_editor.GetPosition() is not { } pos) return;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.DefinitionProvider.Ordered(_editor.Model))
         {
-            var r = await p.ProvideDefinition(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
-            if (r is not null) results.AddRange(r);
+            try
+            {
+                var r = await p.ProvideDefinition(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
+                if (r is not null) results.AddRange(r);
+            }
+            catch
+            {
+            }
         }
-        HandleLocations("Definitions", results, forcePeek: peek);
+        await HandleLocationsAsync("Definitions", results, forcePeek: peek).ConfigureAwait(false);
     }
 
     public async Task GoToDeclarationAsync()
     {
-        if (_editor.GetPosition() is not { } pos) return;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.DeclarationProvider.Ordered(_editor.Model))
         {
-            var r = await p.ProvideDeclaration(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
-            if (r is not null) results.AddRange(r);
+            try
+            {
+                var r = await p.ProvideDeclaration(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
+                if (r is not null) results.AddRange(r);
+            }
+            catch
+            {
+            }
         }
-        HandleLocations("Declarations", results, forcePeek: false);
+        await HandleLocationsAsync("Declarations", results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task GoToTypeDefinitionAsync()
     {
-        if (_editor.GetPosition() is not { } pos) return;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.TypeDefinitionProvider.Ordered(_editor.Model))
         {
-            var r = await p.ProvideTypeDefinition(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
-            if (r is not null) results.AddRange(r);
+            try
+            {
+                var r = await p.ProvideTypeDefinition(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
+                if (r is not null) results.AddRange(r);
+            }
+            catch
+            {
+            }
         }
-        HandleLocations("Type Definitions", results, forcePeek: false);
+        await HandleLocationsAsync("Type Definitions", results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task GoToImplementationAsync()
     {
-        if (_editor.GetPosition() is not { } pos) return;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         foreach (var p in _editor.LanguageFeatures.ImplementationProvider.Ordered(_editor.Model))
         {
-            var r = await p.ProvideImplementation(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
-            if (r is not null) results.AddRange(r);
+            try
+            {
+                var r = await p.ProvideImplementation(_editor.Model, pos, CancellationToken.None).ConfigureAwait(false);
+                if (r is not null) results.AddRange(r);
+            }
+            catch
+            {
+            }
         }
-        HandleLocations("Implementations", results, forcePeek: false);
+        await HandleLocationsAsync("Implementations", results, forcePeek: false).ConfigureAwait(false);
     }
 
     public async Task FindReferencesAsync()
     {
-        if (_editor.GetPosition() is not { } pos) return;
+        if (_editor.Model.IsDisposed() || _editor.GetPosition() is not { } pos) return;
         var results = new List<LocationLink>();
         var ctx = new ReferenceContext(IncludeDeclaration: true);
         foreach (var p in _editor.LanguageFeatures.ReferenceProvider.Ordered(_editor.Model))
         {
-            var r = await p.ProvideReferences(_editor.Model, pos, ctx, CancellationToken.None).ConfigureAwait(false);
-            if (r is not null) results.AddRange(r.Select(static l => (LocationLink)l));
+            try
+            {
+                var r = await p.ProvideReferences(_editor.Model, pos, ctx, CancellationToken.None).ConfigureAwait(false);
+                if (r is not null) results.AddRange(r.Select(static l => (LocationLink)l));
+            }
+            catch
+            {
+            }
         }
-        HandleLocations("References", results, forcePeek: true);
+
+        if (results.Count > 0 && _editor.OnShowReferences is { } onShowRefs)
+        {
+            var publicResults = new CodeEditorLocationLink[results.Count];
+            for (var i = 0; i < results.Count; i++)
+            {
+                publicResults[i] = ToPublicLocationLink(results[i]);
+            }
+            try
+            {
+                await onShowRefs("References", publicResults).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+
+        await HandleLocationsAsync("References", results, forcePeek: true).ConfigureAwait(false);
     }
 
     public void JumpTo(int index)
     {
         if (index < 0 || index >= _peekLocations.Count) return;
         var loc = _peekLocations[index];
-        var target = loc.TargetSelectionRange ?? loc.Range;
-        _editor.SetSelection(new TextSelection(target.StartLineNumber, target.StartColumn, target.EndLineNumber, target.EndColumn), "goto");
-        _editor.RevealRangeInCenter(target);
-        ClosePeek();
+        if (_editor.OnNavigateLocation is not null)
+        {
+            _ = NavigateToLocationAsync(loc);
+            return;
+        }
+        ApplyLocalNavigation(loc);
     }
 
     public void ClosePeek()
@@ -149,20 +222,19 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
         _editor.SetOverlay(Id, null);
     }
 
-    private void HandleLocations(string title, List<LocationLink> locations, bool forcePeek)
+    private async Task HandleLocationsAsync(string title, List<LocationLink> locations, bool forcePeek)
     {
         if (locations.Count == 0) return;
+
+        if (!forcePeek && locations.Count == 1)
+        {
+            await NavigateToLocationAsync(locations[0]).ConfigureAwait(false);
+            return;
+        }
+
         RunOnUi(() =>
         {
-            if (!forcePeek && locations.Count == 1)
-            {
-                var target = locations[0].TargetSelectionRange ?? locations[0].Range;
-                _editor.SetSelection(new TextSelection(target.StartLineNumber, target.StartColumn, target.EndLineNumber, target.EndColumn), "goto");
-                _editor.RevealRangeInCenter(target);
-                ClosePeek();
-                return;
-            }
-
+            if (_editor.Model.IsDisposed()) return;
             _peekTitle = $"{title} ({locations.Count})";
             _peekLocations = locations;
             _selectedIndex = 0;
@@ -170,6 +242,158 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
             _peekVisibleKey.Set(true);
             _editor.SetOverlay(Id, BuildOverlay);
         });
+    }
+
+    private async Task NavigateToLocationAsync(LocationLink loc)
+    {
+        if (_editor.OnNavigateLocation is { } handler)
+        {
+            bool handled;
+            try
+            {
+                handled = await handler(ToPublicLocationLink(loc)).ConfigureAwait(false);
+            }
+            catch
+            {
+                handled = false;
+            }
+
+            if (handled)
+            {
+                RunOnUi(ClosePeek);
+                return;
+            }
+        }
+
+        RunOnUi(() => ApplyLocalNavigation(loc));
+    }
+
+    private void ApplyLocalNavigation(LocationLink loc)
+    {
+        if (!_editor.Model.IsDisposed() && loc.Uri == _editor.Model.Uri)
+        {
+            var target = loc.TargetSelectionRange ?? loc.Range;
+            _editor.SetSelections(
+                [new TextSelection(target.StartLineNumber, target.StartColumn, target.EndLineNumber, target.EndColumn)],
+                "goto",
+                CursorChangeReason.Explicit);
+            _editor.RevealRangeInCenter(target);
+        }
+        ClosePeek();
+    }
+
+    private static CodeEditorLocationLink ToPublicLocationLink(LocationLink loc) =>
+        new(loc.Uri, loc.Range, loc.OriginSelectionRange, loc.TargetSelectionRange);
+
+    private static bool IsGoToModifierHeld(KeyModifiers mods)
+    {
+        if ((mods & KeyModifiers.Alt) != 0) return false;
+        return OperatingSystem.IsMacOS()
+            ? (mods & KeyModifiers.Meta) != 0
+            : (mods & KeyModifiers.Control) != 0;
+    }
+
+    private static bool IsGoToModifierKey(KeyEvent e)
+    {
+        var code = CodeEditorKeys.ToKeyCode(e);
+        return OperatingSystem.IsMacOS() ? code == KeyCode.Meta : code == KeyCode.Ctrl;
+    }
+
+    private void OnMouseMove(CodeEditorMouseEvent e)
+    {
+        _lastHoverTargetType = e.Target.Type;
+        _lastHoverPos = e.Target.Position;
+        if (IsGoToModifierHeld(e.Event.Modifiers)
+            && e.Target.Type == CodeEditorMouseTargetType.ContentText
+            && e.Target.Position is { } pos)
+        {
+            UpdateHoverLink(pos);
+        }
+        else
+        {
+            ClearHoverLink();
+        }
+    }
+
+    private void OnMouseDown(CodeEditorMouseEvent e)
+    {
+        ClearHoverLink();
+        if (e.Handled) return;
+        if (!IsGoToModifierHeld(e.Event.Modifiers) || (e.Event.Modifiers & KeyModifiers.Shift) != 0) return;
+        if (e.Event.PointerType == PointerType.Mouse && e.Event.Button != PointerButtons.None && e.Event.Button != PointerButtons.Left) return;
+        if (e.Target.Type != CodeEditorMouseTargetType.ContentText || e.Target.Position is not { } pos) return;
+        if (_editor.Model.IsDisposed() || !_editor.LanguageFeatures.DefinitionProvider.Has(_editor.Model)) return;
+
+        e.Handled = true;
+        e.Event.StopPropagation();
+        _editor.SetSelections([new TextSelection(pos.LineNumber, pos.Column, pos.LineNumber, pos.Column)], "mouse", CursorChangeReason.Explicit);
+        _ = GoToDefinitionAsync(peek: false);
+    }
+
+    private void OnMouseLeave(PointerEvent _)
+    {
+        _lastHoverPos = null;
+        _lastHoverTargetType = CodeEditorMouseTargetType.Unknown;
+        ClearHoverLink();
+    }
+
+    private void OnKeyDown(KeyEvent e)
+    {
+        if (_lastHoverTargetType == CodeEditorMouseTargetType.ContentText
+            && _lastHoverPos is { } pos
+            && (IsGoToModifierHeld(e.Modifiers) || IsGoToModifierKey(e))
+            && (e.Modifiers & KeyModifiers.Alt) == 0)
+        {
+            UpdateHoverLink(pos);
+        }
+    }
+
+    private void OnKeyUp(KeyEvent e)
+    {
+        if (!IsGoToModifierHeld(e.Modifiers) || IsGoToModifierKey(e))
+        {
+            ClearHoverLink();
+        }
+    }
+
+    private void OnScrollChanged(AwA.Arc.Editor.ViewModel.ScrollChangedEvent _) => ClearHoverLink();
+    private void OnContentChanged(ModelContentChangedEvent _) => ClearHoverLink();
+    private void OnFocusChanged(bool focused) { if (!focused) ClearHoverLink(); }
+
+    private void UpdateHoverLink(TextPosition pos)
+    {
+        if (_editor.Model.IsDisposed() || !_editor.LanguageFeatures.DefinitionProvider.Has(_editor.Model))
+        {
+            ClearHoverLink();
+            return;
+        }
+
+        if (WorkspaceEditApplier.GetWordAt(_editor.Model, pos) is not { Word.Length: > 0 } word)
+        {
+            ClearHoverLink();
+            return;
+        }
+
+        var range = new TextRange(pos.LineNumber, word.StartColumn, pos.LineNumber, word.EndColumn);
+        if (_hoverLinkRange == range && _hoverLinkDecorationIds.Length > 0) return;
+
+        _hoverLinkRange = range;
+        _hoverLinkDecorationIds = [.. _editor.Model.DeltaDecorations(
+            _hoverLinkDecorationIds,
+            [new ModelDeltaDecoration(range, new ModelDecorationOptions("goto-hover-link") { ClassName = GoToHoverLinkClass })])];
+        _editor.SetHoverPointerCursor(true);
+    }
+
+    private void ClearHoverLink()
+    {
+        if (_hoverLinkRange is null && _hoverLinkDecorationIds.Length == 0) return;
+        _hoverLinkRange = null;
+        if (_hoverLinkDecorationIds.Length > 0 && !_editor.Model.IsDisposed())
+        {
+            _editor.Model.DeltaDecorations(_hoverLinkDecorationIds, []);
+            _hoverLinkDecorationIds = [];
+        }
+        _editor.SetHoverPointerCursor(false);
     }
 
     private Node? BuildOverlay()
@@ -229,6 +453,16 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
 
     public void Dispose()
     {
+        _editor.MouseMove -= OnMouseMove;
+        _editor.MouseDown -= OnMouseDown;
+        _editor.MouseLeave -= OnMouseLeave;
+        _editor.EditorKeyDown -= OnKeyDown;
+        _editor.EditorKeyUp -= OnKeyUp;
+        _editor.DidScrollChange -= OnScrollChanged;
+        _editor.DidChangeModelContent -= OnContentChanged;
+        _editor.DidChangeTextFocus -= OnFocusChanged;
+        ClearHoverLink();
+        _hoverLinkStyleReg.Dispose();
         ClosePeek();
         _peekVisibleKey.Reset();
     }

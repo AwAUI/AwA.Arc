@@ -31,18 +31,45 @@ internal sealed class FoldingController : ICodeEditorContribution
         static (e, _) => e.GetContribution<FoldingController>(Id)?.UnfoldAtCursor(),
         new EditorKeybinding(KeyMod.CtrlCmd | KeyMod.Shift | (int)KeyCode.BracketRight));
 
+    public static EditorAction ToggleFoldAction { get; } = EditorAction.Create(
+        "editor.toggleFold", "Toggle Fold", null,
+        static (e, _) => e.GetContribution<FoldingController>(Id)?.ToggleFoldAtCursor(),
+        new EditorKeybinding(KeyCodes.KeyChord(KeyMod.CtrlCmd | (int)KeyCode.KeyK, KeyMod.CtrlCmd | (int)KeyCode.KeyL)));
+
     public static EditorAction FoldAllAction { get; } = EditorAction.Create(
         "editor.foldAll", "Fold All", null,
-        static (e, _) => e.GetContribution<FoldingController>(Id)?.SetAllCollapsed(true));
+        static (e, _) => e.GetContribution<FoldingController>(Id)?.SetAllCollapsed(true),
+        new EditorKeybinding(KeyCodes.KeyChord(KeyMod.CtrlCmd | (int)KeyCode.KeyK, KeyMod.CtrlCmd | (int)KeyCode.Digit0)));
 
     public static EditorAction UnfoldAllAction { get; } = EditorAction.Create(
         "editor.unfoldAll", "Unfold All", null,
-        static (e, _) => e.GetContribution<FoldingController>(Id)?.SetAllCollapsed(false));
+        static (e, _) => e.GetContribution<FoldingController>(Id)?.SetAllCollapsed(false),
+        new EditorKeybinding(KeyCodes.KeyChord(KeyMod.CtrlCmd | (int)KeyCode.KeyK, KeyMod.CtrlCmd | (int)KeyCode.KeyJ)));
+
+    public static IReadOnlyList<EditorAction> FoldLevelActions { get; } =
+    [
+        CreateFoldLevelAction(1, KeyCode.Digit1),
+        CreateFoldLevelAction(2, KeyCode.Digit2),
+        CreateFoldLevelAction(3, KeyCode.Digit3),
+        CreateFoldLevelAction(4, KeyCode.Digit4),
+        CreateFoldLevelAction(5, KeyCode.Digit5),
+        CreateFoldLevelAction(6, KeyCode.Digit6),
+        CreateFoldLevelAction(7, KeyCode.Digit7),
+    ];
+
+    private static EditorAction CreateFoldLevelAction(int level, KeyCode digitKey) =>
+        EditorAction.Create(
+            $"editor.foldLevel{level}",
+            $"Fold Level {level}",
+            null,
+            (e, _) => e.GetContribution<FoldingController>(Id)?.FoldLevel(level),
+            new EditorKeybinding(KeyCodes.KeyChord(KeyMod.CtrlCmd | (int)KeyCode.KeyK, KeyMod.CtrlCmd | (int)digitKey)));
 
     private sealed class FoldRange(int startLine, int endLine)
     {
         public int StartLine { get; } = startLine;
         public int EndLine { get; } = endLine;
+        public int Level { get; set; } = 1;
         public bool IsCollapsed { get; set; }
     }
 
@@ -128,11 +155,57 @@ internal sealed class FoldingController : ICodeEditorContribution
         ApplyCollapsedAreas();
     }
 
+    public void ToggleFoldAtCursor()
+    {
+        EnsureUpToDate();
+        if (_editor.GetPosition() is not { } pos) return;
+        if (_byStartLine.TryGetValue(pos.LineNumber, out var exact))
+        {
+            exact.IsCollapsed = !exact.IsCollapsed;
+            ApplyCollapsedAreas();
+            return;
+        }
+        var match = _byStartLine.Values
+            .Where(r => pos.LineNumber >= r.StartLine && pos.LineNumber <= r.EndLine)
+            .OrderByDescending(r => r.StartLine)
+            .FirstOrDefault();
+        if (match is null) return;
+        match.IsCollapsed = !match.IsCollapsed;
+        ApplyCollapsedAreas();
+    }
+
     public void SetAllCollapsed(bool collapsed)
     {
         EnsureUpToDate();
         foreach (var r in _byStartLine.Values) r.IsCollapsed = collapsed;
         ApplyCollapsedAreas();
+    }
+
+    public void FoldLevel(int level)
+    {
+        EnsureUpToDate();
+        var target = Math.Clamp(level, 1, 7);
+        foreach (var r in _byStartLine.Values)
+        {
+            r.IsCollapsed = r.Level == target;
+        }
+        ApplyCollapsedAreas();
+    }
+
+    public IReadOnlyList<CodeEditorFoldRange> GetCollapsedFoldRanges()
+    {
+        EnsureUpToDate();
+        if (_byStartLine.Count == 0) return [];
+        var list = new List<CodeEditorFoldRange>();
+        foreach (var r in _byStartLine.Values)
+        {
+            if (r.IsCollapsed)
+            {
+                list.Add(new CodeEditorFoldRange(r.StartLine, r.EndLine));
+            }
+        }
+        list.Sort(static (a, b) => a.StartLineNumber.CompareTo(b.StartLineNumber));
+        return list;
     }
 
     private void OnContentChanged(ModelContentChangedEvent _)
@@ -163,7 +236,7 @@ internal sealed class FoldingController : ICodeEditorContribution
         var model = _editor.Model;
         var lineCount = Math.Min(model.GetLineCount(), MaxFoldScanLines);
         var tabSize = model.GetOptions().TabSize;
-        var stack = new Stack<(int Line, int Indent)>();
+        var stack = new Stack<(int Line, int Indent, bool CanOwnAllmanBrace)>();
         var lastNonEmptyLine = 0;
 
         for (var line = 1; line <= lineCount; line++)
@@ -171,7 +244,19 @@ internal sealed class FoldingController : ICodeEditorContribution
             var text = model.GetLineContent(line);
             if (string.IsNullOrWhiteSpace(text)) continue;
 
+            var trimmed = text.AsSpan().Trim();
             var indent = ComputeIndent(text, tabSize);
+
+            // Allman-style opening brace on its own line attaches to the declaration header immediately above it.
+            if (trimmed.Length == 1 && trimmed[0] == '{'
+                && stack.Count > 0
+                && stack.Peek().Indent == indent
+                && stack.Peek().CanOwnAllmanBrace)
+            {
+                lastNonEmptyLine = line;
+                continue;
+            }
+
             while (stack.Count > 0 && stack.Peek().Indent >= indent)
             {
                 var top = stack.Pop();
@@ -181,7 +266,10 @@ internal sealed class FoldingController : ICodeEditorContribution
                     _byStartLine[top.Line] = new FoldRange(top.Line, end) { IsCollapsed = prevCollapsed.Contains(top.Line) };
                 }
             }
-            stack.Push((line, indent));
+
+            var lastChar = trimmed[^1];
+            var canOwnAllmanBrace = lastChar is not (';' or '}' or '{');
+            stack.Push((line, indent, canOwnAllmanBrace));
             lastNonEmptyLine = line;
         }
 
@@ -195,8 +283,32 @@ internal sealed class FoldingController : ICodeEditorContribution
             }
         }
 
+        ComputeNestingLevels();
         ApplyCollapsedAreas();
         _column.Invalidate();
+    }
+
+    private void ComputeNestingLevels()
+    {
+        if (_byStartLine.Count == 0) return;
+        var sorted = new List<FoldRange>(_byStartLine.Values);
+        sorted.Sort(static (a, b) =>
+        {
+            var cmp = a.StartLine.CompareTo(b.StartLine);
+            return cmp != 0 ? cmp : b.EndLine.CompareTo(a.EndLine);
+        });
+
+        var parents = new Stack<FoldRange>();
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var r = sorted[i];
+            while (parents.Count > 0 && parents.Peek().EndLine < r.StartLine)
+            {
+                parents.Pop();
+            }
+            r.Level = parents.Count + 1;
+            parents.Push(r);
+        }
     }
 
     private void ApplyCollapsedAreas()

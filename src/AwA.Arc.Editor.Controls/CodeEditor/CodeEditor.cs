@@ -1,9 +1,11 @@
+using System.Runtime.CompilerServices;
 using AwAUI;
 using AwAUI.UI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Commands;
 using AwA.Arc.Editor.Config;
 using AwA.Arc.Editor.Contrib;
+using AwA.Arc.Editor.Contrib.SemanticTokens;
 using AwA.Arc.Editor.Cursor;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Languages.BuiltIn;
@@ -34,6 +36,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private static readonly IReadOnlyList<string> s_defaultMonoFonts =
         ["JetBrains Mono", "SF Mono", "Menlo", "Cascadia Code", "Consolas", "monospace"];
     private static int s_nextEditorId;
+    private static readonly ConditionalWeakTable<TextModel, SharedSemanticTokensHost> s_semanticTokensHosts = new();
 
     private readonly int _editorId = Interlocked.Increment(ref s_nextEditorId);
     private readonly State<int> _overlayVersion = new(0);
@@ -76,7 +79,10 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private readonly Emitter<CodeEditorMouseEvent> _onMouseMove = new();
     private readonly Emitter<PointerEvent> _onMouseLeave = new();
     private readonly Emitter<KeyEvent> _onKeyDown = new();
+    private readonly Emitter<KeyEvent> _onKeyUp = new();
     private readonly Emitter<object?> _onPointerDragEnded = new();
+    private readonly Emitter<object?> _onDidChangeConfiguration = new();
+    private readonly Emitter<object?> _onDidChangeTheme = new();
 
     private readonly IDisposable? _markerDecorationsRegistration;
     private CodeEditorModeContext? _modeContext;
@@ -107,11 +113,60 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private int _lastPropTabSize = 4;
     private bool _lastPropInsertSpaces = true;
     private bool _lastPropWordWrap;
+    private bool _showLineNumbers = true;
     private bool _lastPropShowLineNumbers = true;
+    private string _lineNumbersMode = "on";
+    private string _lastPropLineNumbersMode = "on";
+    private double _lineHeightPx;
+    private double _lastPropLineHeightPx;
     private bool _lastPropShowMinimap = true;
     private bool _lastPropShowIndentGuides = true;
     private bool _lastPropSmoothScrolling;
+    private bool _stickyScroll = true;
+    private bool _lastPropStickyScroll = true;
+    private int _stickyScrollMaxLineCount = 5;
+    private int _lastPropStickyScrollMaxLineCount = 5;
+    private int _minimapScale = 1;
+    private int _lastPropMinimapScale = 1;
+    private string _minimapShowSlider = "always";
+    private string _lastPropMinimapShowSlider = "always";
+    private int _minimapMaxColumn = 120;
+    private int _lastPropMinimapMaxColumn = 120;
+    private bool _minimapRenderCharacters = true;
+    private bool _lastPropMinimapRenderCharacters = true;
+    private bool _showCodeLens = true;
+    private bool _lastPropShowCodeLens = true;
+    private string _cursorStyle = "line";
+    private string _lastPropCursorStyle = "line";
+    private string _cursorBlinking = "blink";
+    private string _lastPropCursorBlinking = "blink";
+    private string _cursorSmoothCaretAnimation = "off";
+    private string _lastPropCursorSmoothCaretAnimation = "off";
+    private string _renderWhitespace = "selection";
+    private string _lastPropRenderWhitespace = "selection";
+    private bool _bracketPairColorizationEnabled = true;
+    private bool _lastPropBracketPairColorizationEnabled = true;
+    private bool _hoverEnabled = true;
+    private bool _lastPropHoverEnabled = true;
+    private int _hoverDelayMs = 300;
+    private int _lastPropHoverDelayMs = 300;
+    private bool _quickSuggestions = true;
+    private bool _lastPropQuickSuggestions = true;
+    private bool _suggestOnTriggerCharacters = true;
+    private bool _lastPropSuggestOnTriggerCharacters = true;
+    private string _acceptSuggestionOnEnter = "on";
+    private string _lastPropAcceptSuggestionOnEnter = "on";
+    private string _findSeedSearchStringFromSelection = "always";
+    private string _lastPropFindSeedSearchStringFromSelection = "always";
+    private string _findAutoFindInSelection = "never";
+    private string _lastPropFindAutoFindInSelection = "never";
+    private int _accessibilityPageSize = 500;
+    private int _lastPropAccessibilityPageSize = 500;
+    private bool _hoverPointerCursor;
+    private bool _useVsCodeDarkModernPalette;
+    private bool _lastUseVsCodeDarkModernPalette;
     private ArcDesignTokens? _lastTokens;
+    private SharedSemanticTokensHost? _semanticTokensHost;
 
     internal static UndoRedoService CreateDocumentHistory() => new(new NoDialogs(), new NoNotifications());
 
@@ -170,6 +225,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         Gutter.LayoutChanged += () => { if (_attached || Document is null) _surface?.UpdateConfiguration(); };
         Gutter.Invalidated += () => _surface?.InvalidateLayers(CodeEditorLayers.Gutter);
         InitializeDebugGutter();
+        InitializeGitGutter();
 
         _surface = new CodeEditorSurface(this);
         if (document is null) _surface.UpdateConfiguration();
@@ -208,17 +264,472 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     public int TabSize { get; set; } = 4;
     public bool InsertSpaces { get; set; } = true;
     public bool WordWrap { get; set; }
-    public bool ShowLineNumbers { get; set; } = true;
+
+    /// <summary>Controls whether line numbers are displayed in the gutter; synchronized with <see cref="LineNumbersMode"/>.</summary>
+    public bool ShowLineNumbers
+    {
+        get => _showLineNumbers;
+        set
+        {
+            if (_showLineNumbers == value) return;
+            _showLineNumbers = value;
+            if (!value)
+            {
+                _lineNumbersMode = "off";
+            }
+            else if (string.Equals(_lineNumbersMode, "off", StringComparison.Ordinal))
+            {
+                _lineNumbersMode = "on";
+            }
+            if (_attached)
+            {
+                _lastPropShowLineNumbers = _showLineNumbers;
+                _lastPropLineNumbersMode = _lineNumbersMode;
+                _surface.UpdateConfiguration();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gutter line numbers display mode: <c>"on"</c>, <c>"off"</c>, or <c>"relative"</c> (active line shows its
+    /// absolute line number while all other lines show distance from the active line).
+    /// </summary>
+    public string LineNumbersMode
+    {
+        get => _lineNumbersMode;
+        set
+        {
+            var normalized = NormalizeLineNumbersMode(value);
+            var show = !string.Equals(normalized, "off", StringComparison.Ordinal);
+            if (string.Equals(_lineNumbersMode, normalized, StringComparison.Ordinal) && _showLineNumbers == show) return;
+            _lineNumbersMode = normalized;
+            _showLineNumbers = show;
+            if (_attached)
+            {
+                _lastPropLineNumbersMode = normalized;
+                _lastPropShowLineNumbers = show;
+                _surface.UpdateConfiguration();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Explicit line height in pixels (<c>0</c> computes line height automatically from <see cref="FontSize"/>;
+    /// positive values are clamped to <c>10..120</c>).
+    /// </summary>
+    public double LineHeightPx
+    {
+        get => _lineHeightPx;
+        set
+        {
+            var normalized = value > 0 ? Math.Clamp(value, 10, 120) : 0;
+            if (Math.Abs(_lineHeightPx - normalized) < 0.001) return;
+            _lineHeightPx = normalized;
+            if (_attached)
+            {
+                _lastPropLineHeightPx = normalized;
+                _surface.UpdateFont();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
     public bool ShowMinimap { get; set; } = true;
+
+    /// <summary>Minimap character and line scale factor, clamped to <c>1..3</c>.</summary>
+    public int MinimapScale
+    {
+        get => _minimapScale;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 3);
+            if (_minimapScale == clamped) return;
+            _minimapScale = clamped;
+            if (_attached)
+            {
+                _lastPropMinimapScale = clamped;
+                _surface.ResetMinimap();
+                _surface.UpdateConfiguration();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls when the minimap viewport slider is displayed: <c>"always"</c> or <c>"mouseover"</c>.</summary>
+    public string MinimapShowSlider
+    {
+        get => _minimapShowSlider;
+        set
+        {
+            var normalized = NormalizeMinimapShowSlider(value);
+            if (string.Equals(_minimapShowSlider, normalized, StringComparison.Ordinal)) return;
+            _minimapShowSlider = normalized;
+            if (_attached)
+            {
+                _lastPropMinimapShowSlider = normalized;
+                _surface.InvalidateLayers(CodeEditorLayers.Minimap);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Maximum number of columns rendered on the minimap, clamped to <c>40..240</c>.</summary>
+    public int MinimapMaxColumn
+    {
+        get => _minimapMaxColumn;
+        set
+        {
+            var clamped = Math.Clamp(value, 40, 240);
+            if (_minimapMaxColumn == clamped) return;
+            _minimapMaxColumn = clamped;
+            if (_attached)
+            {
+                _lastPropMinimapMaxColumn = clamped;
+                _surface.ResetMinimap();
+                _surface.InvalidateLayers(CodeEditorLayers.Minimap);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>When <see langword="true"/>, renders token-separated character runs in the minimap; otherwise renders solid color blocks.</summary>
+    public bool MinimapRenderCharacters
+    {
+        get => _minimapRenderCharacters;
+        set
+        {
+            if (_minimapRenderCharacters == value) return;
+            _minimapRenderCharacters = value;
+            if (_attached)
+            {
+                _lastPropMinimapRenderCharacters = value;
+                _surface.ResetMinimap();
+                _surface.InvalidateLayers(CodeEditorLayers.Minimap);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether inline CodeLens annotations above declarations are displayed.</summary>
+    public bool ShowCodeLens
+    {
+        get => _showCodeLens;
+        set
+        {
+            if (_showCodeLens == value) return;
+            _showCodeLens = value;
+            if (_attached)
+            {
+                _lastPropShowCodeLens = value;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Caret rendering style: <c>"line"</c>, <c>"block"</c>, <c>"underline"</c>,
+    /// <c>"line-thin"</c>, <c>"block-outline"</c>, or <c>"underline-thin"</c>.
+    /// </summary>
+    public string CursorStyle
+    {
+        get => _cursorStyle;
+        set
+        {
+            var normalized = NormalizeCursorStyle(value);
+            if (string.Equals(_cursorStyle, normalized, StringComparison.Ordinal)) return;
+            _cursorStyle = normalized;
+            if (_attached)
+            {
+                _lastPropCursorStyle = normalized;
+                _surface.InvalidateLayers(CodeEditorLayers.Cursors);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Caret blink mode: <c>"blink"</c>, <c>"smooth"</c>, <c>"phase"</c>, <c>"expand"</c>, or <c>"solid"</c>.
+    /// <c>"solid"</c> disables cursor blinking.
+    /// </summary>
+    public string CursorBlinking
+    {
+        get => _cursorBlinking;
+        set
+        {
+            var normalized = NormalizeCursorBlinking(value);
+            if (string.Equals(_cursorBlinking, normalized, StringComparison.Ordinal)) return;
+            _cursorBlinking = normalized;
+            if (_attached)
+            {
+                _lastPropCursorBlinking = normalized;
+                _surface.ResetBlinkTimer();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Controls whitespace indicator rendering: <c>"none"</c>, <c>"boundary"</c>, <c>"selection"</c>,
+    /// <c>"trailing"</c>, or <c>"all"</c>.
+    /// </summary>
+    public string RenderWhitespace
+    {
+        get => _renderWhitespace;
+        set
+        {
+            var normalized = NormalizeRenderWhitespace(value);
+            if (string.Equals(_renderWhitespace, normalized, StringComparison.Ordinal)) return;
+            _renderWhitespace = normalized;
+            if (_attached)
+            {
+                _lastPropRenderWhitespace = normalized;
+                _surface.InvalidateLayers(CodeEditorLayers.Decorations);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
     public bool ShowIndentGuides { get; set; } = true;
     public bool SmoothScrolling { get; set; }
-    public bool StickyScroll { get; set; } = true;
-    public int StickyScrollMaxLineCount { get; set; } = 5;
+
+    public bool StickyScroll
+    {
+        get => _stickyScroll;
+        set
+        {
+            if (_stickyScroll == value) return;
+            _stickyScroll = value;
+            if (_attached)
+            {
+                _lastPropStickyScroll = value;
+                _surface.UpdateConfiguration();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    public int StickyScrollMaxLineCount
+    {
+        get => _stickyScrollMaxLineCount;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 20);
+            if (_stickyScrollMaxLineCount == clamped) return;
+            _stickyScrollMaxLineCount = clamped;
+            if (_attached)
+            {
+                _lastPropStickyScrollMaxLineCount = clamped;
+                _surface.UpdateConfiguration();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+    /// <summary>
+    /// Controls smooth caret position animation: <c>"off"</c>, <c>"explicit"</c> (navigation/clicks),
+    /// or <c>"on"</c> (all cursor moves).
+    /// </summary>
+    public string CursorSmoothCaretAnimation
+    {
+        get => _cursorSmoothCaretAnimation;
+        set
+        {
+            var normalized = NormalizeCursorSmoothCaretAnimation(value);
+            if (string.Equals(_cursorSmoothCaretAnimation, normalized, StringComparison.Ordinal)) return;
+            _cursorSmoothCaretAnimation = normalized;
+            if (_attached)
+            {
+                _lastPropCursorSmoothCaretAnimation = normalized;
+                _surface.OnSmoothCaretOptionChanged();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether rainbow bracket pair colorization is applied to matching brackets.</summary>
+    public bool BracketPairColorizationEnabled
+    {
+        get => _bracketPairColorizationEnabled;
+        set
+        {
+            if (_bracketPairColorizationEnabled == value) return;
+            _bracketPairColorizationEnabled = value;
+            if (_attached)
+            {
+                _lastPropBracketPairColorizationEnabled = value;
+                _surface.InvalidateLineCache();
+                _surface.InvalidateLayers(CodeEditorLayers.Text);
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether mouse hover tooltips open automatically on hover.</summary>
+    public bool HoverEnabled
+    {
+        get => _hoverEnabled;
+        set
+        {
+            if (_hoverEnabled == value) return;
+            _hoverEnabled = value;
+            if (_attached)
+            {
+                _lastPropHoverEnabled = value;
+                _surface.ResetHoverTracking();
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Delay in milliseconds before opening a mouse hover tooltip, clamped to <c>0..2000</c>.</summary>
+    public int HoverDelayMs
+    {
+        get => _hoverDelayMs;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 2000);
+            if (_hoverDelayMs == clamped) return;
+            _hoverDelayMs = clamped;
+            if (_attached)
+            {
+                _lastPropHoverDelayMs = clamped;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether auto-completions trigger while typing identifiers.</summary>
+    public bool QuickSuggestions
+    {
+        get => _quickSuggestions;
+        set
+        {
+            if (_quickSuggestions == value) return;
+            _quickSuggestions = value;
+            if (_attached)
+            {
+                _lastPropQuickSuggestions = value;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether completion providers trigger automatically on trigger characters.</summary>
+    public bool SuggestOnTriggerCharacters
+    {
+        get => _suggestOnTriggerCharacters;
+        set
+        {
+            if (_suggestOnTriggerCharacters == value) return;
+            _suggestOnTriggerCharacters = value;
+            if (_attached)
+            {
+                _lastPropSuggestOnTriggerCharacters = value;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls whether pressing Enter accepts the active suggestion: <c>"on"</c>, <c>"smart"</c>, or <c>"off"</c>.</summary>
+    public string AcceptSuggestionOnEnter
+    {
+        get => _acceptSuggestionOnEnter;
+        set
+        {
+            var normalized = NormalizeAcceptSuggestionOnEnter(value);
+            if (string.Equals(_acceptSuggestionOnEnter, normalized, StringComparison.Ordinal)) return;
+            _acceptSuggestionOnEnter = normalized;
+            if (_attached)
+            {
+                _lastPropAcceptSuggestionOnEnter = normalized;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls how Find seeds its search query on open: <c>"never"</c>, <c>"always"</c>, or <c>"selection"</c>.</summary>
+    public string FindSeedSearchStringFromSelection
+    {
+        get => _findSeedSearchStringFromSelection;
+        set
+        {
+            var normalized = NormalizeFindSeedSearchStringFromSelection(value);
+            if (string.Equals(_findSeedSearchStringFromSelection, normalized, StringComparison.Ordinal)) return;
+            _findSeedSearchStringFromSelection = normalized;
+            if (_attached)
+            {
+                _lastPropFindSeedSearchStringFromSelection = normalized;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Controls automatic Find-in-Selection scoping on open: <c>"never"</c>, <c>"always"</c>, or <c>"multiline"</c>.</summary>
+    public string FindAutoFindInSelection
+    {
+        get => _findAutoFindInSelection;
+        set
+        {
+            var normalized = NormalizeFindAutoFindInSelection(value);
+            if (string.Equals(_findAutoFindInSelection, normalized, StringComparison.Ordinal)) return;
+            _findAutoFindInSelection = normalized;
+            if (_attached)
+            {
+                _lastPropFindAutoFindInSelection = normalized;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
+    /// <summary>Number of lines exposed per screen-reader accessibility page, clamped to <c>1..10000</c>.</summary>
+    public int AccessibilityPageSize
+    {
+        get => _accessibilityPageSize;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 10000);
+            if (_accessibilityPageSize == clamped) return;
+            _accessibilityPageSize = clamped;
+            if (_attached)
+            {
+                _lastPropAccessibilityPageSize = clamped;
+                _onDidChangeConfiguration.Fire(null);
+            }
+        }
+    }
+
     public bool ColorDecorators { get; set; } = true;
     public bool FormatOnType { get; set; }
     public bool FormatOnPaste { get; set; }
     public bool LinkedEditing { get; set; }
     public bool SemanticHighlighting { get; set; } = true;
+
+    /// <summary>
+    /// Applies the VS Code Dark Modern editor surface palette (<c>#1F1F1F</c> background/gutter,
+    /// transparent gutter divider, <c>#6E7681</c>/<c>#CCCCCC</c> line numbers, <c>#264F78</c> selection,
+    /// <c>#404040</c>/<c>#707070</c> indent guides) and activates the dark token theme.
+    /// </summary>
+    public bool UseVsCodeDarkModernPalette
+    {
+        get => _useVsCodeDarkModernPalette;
+        set
+        {
+            if (_useVsCodeDarkModernPalette == value) return;
+            _useVsCodeDarkModernPalette = value;
+            if (_attached)
+            {
+                ApplyEffectiveTheme(ArcThemeManager.PeekTokens());
+            }
+        }
+    }
+
+    /// <summary>
+    /// When <see langword="true"/>, omits the outer rounded panel border and surface frame classes from the
+    /// root container so the editor sits flush inside IDE tab wells and split panes.
+    /// </summary>
+    public bool Borderless { get; set; }
+
     public double FontSize { get; set; } = 13.5;
     public IReadOnlyList<string>? FontFamily { get; set; }
     public string? Class { get; set; }
@@ -241,6 +752,19 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     /// When set, replaces the editor's local command dispatch for code action commands.
     /// </summary>
     public Func<CodeEditorCommand, CancellationToken, Task<bool>>? ExternalCommandHandler { get; set; }
+
+    /// <summary>
+    /// Optional host navigation handler invoked when Go to Definition / Declaration / Type Definition / Implementation
+    /// or Peek jumps to a target location (enabling cross-file navigation, metadata decompilation, and Back/Forward history).
+    /// Return <see langword="true"/> when handled; return <see langword="false"/> to fall back to local same-file navigation.
+    /// </summary>
+    public Func<CodeEditorLocationLink, Task<bool>>? OnNavigateLocation { get; set; }
+
+    /// <summary>
+    /// Optional host callback notified when Find References gathers symbol locations so the host workbench can
+    /// populate its References panel alongside the inline Peek widget.
+    /// </summary>
+    public Func<string, IReadOnlyList<CodeEditorLocationLink>, Task<bool>>? OnShowReferences { get; set; }
 
     /// <summary>True while the code action quick-fix menu is currently open in this view.</summary>
     public bool IsCodeActionOpen => GetContribution<CodeActionController>(CodeActionController.Id)?.IsOpen == true;
@@ -335,15 +859,50 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     internal event Action<CodeEditorMouseEvent>? MouseMove { add => _onMouseMove.Add(value!); remove => _onMouseMove.Remove(value); }
     internal event Action<PointerEvent>? MouseLeave { add => _onMouseLeave.Add(value!); remove => _onMouseLeave.Remove(value); }
     internal event Action<KeyEvent>? EditorKeyDown { add => _onKeyDown.Add(value!); remove => _onKeyDown.Remove(value); }
+    internal event Action<KeyEvent>? EditorKeyUp { add => _onKeyUp.Add(value!); remove => _onKeyUp.Remove(value); }
     internal event Action<object?>? PointerDragEnded { add => _onPointerDragEnded.Add(value!); remove => _onPointerDragEnded.Remove(value); }
+    internal event Action<object?>? DidChangeConfiguration { add => _onDidChangeConfiguration.Add(value!); remove => _onDidChangeConfiguration.Remove(value); }
+    internal event Action<object?>? DidChangeTheme { add => _onDidChangeTheme.Add(value!); remove => _onDidChangeTheme.Remove(value); }
+
+    internal IReadOnlyList<MinimapLineSegment> GetMinimapLineSegmentsForTesting(int viewLine) =>
+        _surface.GetMinimapLineSegmentsForTesting(viewLine);
+
+    internal CodeEditorMemoryStats GetMemoryStatsForTesting() =>
+        _surface.GetMemoryStatsForTesting();
+
+    /// <summary>
+    /// Releases transient render caches (shaped lines, minimap segments, line-number glyphs), hides transient
+    /// overlays (hover, suggest, peek, parameter hints, code actions, inline rename, color picker), and stops
+    /// idle blink/animation timers without mutating the underlying <see cref="TextModel"/>, selections, or scroll
+    /// view state. Intended for background / inactive editor tabs so they repaint seamlessly when reactivated.
+    /// </summary>
+    public void TrimMemoryCaches()
+    {
+        TryGetExistingContribution<ContentHoverController>(ContentHoverController.Id)?.Hide();
+        TryGetExistingContribution<SuggestController>(SuggestController.Id)?.Hide();
+        TryGetExistingContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.ClosePeek();
+        TryGetExistingContribution<ParameterHintsController>(ParameterHintsController.Id)?.Hide();
+        TryGetExistingContribution<CodeActionController>(CodeActionController.Id)?.Hide();
+        TryGetExistingContribution<RenameController>(RenameController.Id)?.Cancel();
+        TryGetExistingContribution<ColorPickerController>(ColorPickerController.Id)?.ClosePicker();
+        _surface.TrimMemoryCaches();
+    }
 
     internal void RaiseMouseDown(CodeEditorMouseEvent e) => _onMouseDown.Fire(e);
     internal void RaiseMouseUp(CodeEditorMouseEvent e) => _onMouseUp.Fire(e);
     internal void RaiseMouseMove(CodeEditorMouseEvent e) => _onMouseMove.Fire(e);
     internal void RaiseMouseLeave(PointerEvent e) => _onMouseLeave.Fire(e);
     internal void RaiseKeyDown(KeyEvent e) => _onKeyDown.Fire(e);
+    internal void RaiseKeyUp(KeyEvent e) => _onKeyUp.Fire(e);
     internal void RaiseLayoutChange(Size size) => _onDidLayoutChange.Fire(size);
     internal void RaisePointerDragEnded() => _onPointerDragEnded.Fire(null);
+
+    internal void SetHoverPointerCursor(bool pointer)
+    {
+        if (_hoverPointerCursor == pointer) return;
+        _hoverPointerCursor = pointer;
+        InvalidateOverlays();
+    }
 
     internal void SetTextFocused(bool focused)
     {
@@ -390,6 +949,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             _syncingText = false;
         }
         UpdateUndoRedoState();
+        _surface.ResetMinimap();
         _surface.UpdateConfiguration();
     }
 
@@ -490,9 +1050,14 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     internal T? GetContribution<T>(string id) where T : class, ICodeEditorContribution
     {
         InstantiateById(id);
-        foreach (var (instanceId, instance) in _contributionInstances)
+        return TryGetExistingContribution<T>(id);
+    }
+
+    private T? TryGetExistingContribution<T>(string id) where T : class, ICodeEditorContribution
+    {
+        for (var i = 0; i < _contributionInstances.Count; i++)
         {
-            if (instanceId == id) return instance as T;
+            if (_contributionInstances[i].Id == id) return _contributionInstances[i].Instance as T;
         }
         return null;
     }
@@ -630,6 +1195,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         {
             case CursorStateChangedEvent cursor:
                 UpdateSelectionContextKeys(cursor.Selections);
+                _surface.OnCursorStateChanged(cursor);
                 _onDidChangeCursorSelection.Fire(cursor);
                 if (!_surface.IsPointerDragging) _surface.NotifyImeStateChanged();
                 var primaryLine = cursor.Selections.Count > 0 ? cursor.Selections[0].PositionLineNumber : -1;
@@ -642,6 +1208,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 _surface.InvalidateLayers(cursorLayers);
                 break;
             case ScrollChangedEvent scroll:
+                if (scroll.ScrollTopChanged || scroll.ScrollLeftChanged) _surface.OnScrollChanged();
                 _onDidScrollChange.Fire(scroll);
                 if (scroll.ScrollTopChanged)
                 {
@@ -714,8 +1281,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             case OutgoingModelTokensChangedEvent tokens:
                 _onDidChangeModelTokens.Fire(tokens.Event);
                 _surface.InvalidateLineCacheForTokenRanges(tokens.Event.Ranges);
-                // The minimap uses indentation and line length, not token colors.
-                _surface.InvalidateLayers(CodeEditorLayers.Text);
+                _surface.InvalidateMinimapForTokenRanges(tokens.Event.Ranges);
+                _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
                 break;
             case OutgoingViewZonesChangedEvent:
                 _onDidChangeViewZones.Fire(null);
@@ -770,6 +1337,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         _lastPropLang = e.NewLanguage;
         _onDidChangeModelLanguage.Fire(e);
         _surface.InvalidateLineCache();
+        _surface.ResetMinimap();
         ViewModel?.VisibleLinesStabilized();
         _surface.InvalidateLayers(CodeEditorLayers.Text | CodeEditorLayers.Minimap);
     }
@@ -815,7 +1383,74 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private void UpdateTokenTheme(bool isDark)
     {
-        LanguageServices.ThemeService.SetTheme(isDark ? "vs-dark" : "vs");
+        var target = isDark ? StandaloneTheme.VsDarkThemeName : StandaloneTheme.VsLightThemeName;
+        if (string.Equals(LanguageServices.ThemeService.GetColorTheme().ThemeName, target, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        LanguageServices.ThemeService.SetTheme(target);
+        if (Model is not null && !Model.IsDisposed())
+        {
+            Model.Tokenization.ResetTokenization();
+        }
+    }
+
+    private void ApplyEffectiveTheme(ArcDesignTokens tokens)
+    {
+        var useDarkModern = _useVsCodeDarkModernPalette;
+        if (ReferenceEquals(tokens, _lastTokens) && useDarkModern == _lastUseVsCodeDarkModernPalette)
+        {
+            return;
+        }
+
+        var effectiveDark = useDarkModern || tokens.IsDark;
+        var prevEffectiveDark = _lastTokens is not null && (_lastUseVsCodeDarkModernPalette || _lastTokens.IsDark);
+        var appearanceChanged = _lastTokens is null || prevEffectiveDark != effectiveDark;
+        _lastTokens = tokens;
+        _lastUseVsCodeDarkModernPalette = useDarkModern;
+        if (appearanceChanged) UpdateTokenTheme(effectiveDark);
+        _surface.UpdateTheme(tokens, useDarkModern);
+        _onDidChangeTheme.Fire(null);
+    }
+
+    private void AttachSemanticTokensHost()
+    {
+        if (Model.IsDisposed()) return;
+        if (_semanticTokensHost is not null)
+        {
+            _semanticTokensHost.SyncSetting();
+            return;
+        }
+
+        lock (s_semanticTokensHosts)
+        {
+            if (!s_semanticTokensHosts.TryGetValue(Model, out var host))
+            {
+                host = new SharedSemanticTokensHost(this);
+                s_semanticTokensHosts.Add(Model, host);
+            }
+            else
+            {
+                host.Attach(this);
+            }
+            _semanticTokensHost = host;
+        }
+    }
+
+    private void DetachSemanticTokensHost()
+    {
+        var host = _semanticTokensHost;
+        _semanticTokensHost = null;
+        if (host is null) return;
+
+        lock (s_semanticTokensHosts)
+        {
+            if (host.Detach(this))
+            {
+                s_semanticTokensHosts.Remove(Model);
+            }
+        }
     }
 
     private string ResolveLanguageId(string? idOrName) =>
@@ -930,8 +1565,28 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         && InsertSpaces == o.InsertSpaces
         && WordWrap == o.WordWrap
         && ShowLineNumbers == o.ShowLineNumbers
+        && string.Equals(LineNumbersMode, o.LineNumbersMode, StringComparison.Ordinal)
+        && LineHeightPx.Equals(o.LineHeightPx)
         && ShowGlyphMargin == o.ShowGlyphMargin
         && ShowMinimap == o.ShowMinimap
+        && MinimapScale == o.MinimapScale
+        && string.Equals(MinimapShowSlider, o.MinimapShowSlider, StringComparison.Ordinal)
+        && MinimapMaxColumn == o.MinimapMaxColumn
+        && MinimapRenderCharacters == o.MinimapRenderCharacters
+        && ShowCodeLens == o.ShowCodeLens
+        && string.Equals(CursorStyle, o.CursorStyle, StringComparison.Ordinal)
+        && string.Equals(CursorBlinking, o.CursorBlinking, StringComparison.Ordinal)
+        && string.Equals(CursorSmoothCaretAnimation, o.CursorSmoothCaretAnimation, StringComparison.Ordinal)
+        && string.Equals(RenderWhitespace, o.RenderWhitespace, StringComparison.Ordinal)
+        && BracketPairColorizationEnabled == o.BracketPairColorizationEnabled
+        && HoverEnabled == o.HoverEnabled
+        && HoverDelayMs == o.HoverDelayMs
+        && QuickSuggestions == o.QuickSuggestions
+        && SuggestOnTriggerCharacters == o.SuggestOnTriggerCharacters
+        && string.Equals(AcceptSuggestionOnEnter, o.AcceptSuggestionOnEnter, StringComparison.Ordinal)
+        && string.Equals(FindSeedSearchStringFromSelection, o.FindSeedSearchStringFromSelection, StringComparison.Ordinal)
+        && string.Equals(FindAutoFindInSelection, o.FindAutoFindInSelection, StringComparison.Ordinal)
+        && AccessibilityPageSize == o.AccessibilityPageSize
         && ShowIndentGuides == o.ShowIndentGuides
         && SmoothScrolling == o.SmoothScrolling
         && StickyScroll == o.StickyScroll
@@ -941,6 +1596,8 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         && FormatOnPaste == o.FormatOnPaste
         && LinkedEditing == o.LinkedEditing
         && SemanticHighlighting == o.SemanticHighlighting
+        && UseVsCodeDarkModernPalette == o.UseVsCodeDarkModernPalette
+        && Borderless == o.Borderless
         && FontSize.Equals(o.FontSize)
         && ReferenceEquals(FontFamily, o.FontFamily)
         && string.Equals(Class, o.Class, StringComparison.Ordinal)
@@ -959,18 +1616,42 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         TabSize = Math.Max(1, o.TabSize);
         InsertSpaces = o.InsertSpaces;
         WordWrap = o.WordWrap;
-        ShowLineNumbers = o.ShowLineNumbers;
+        _showLineNumbers = o.ShowLineNumbers;
+        _lineNumbersMode = NormalizeLineNumbersMode(o.LineNumbersMode);
+        if (!_showLineNumbers) _lineNumbersMode = "off";
+        else if (string.Equals(_lineNumbersMode, "off", StringComparison.Ordinal)) _showLineNumbers = false;
+        _lineHeightPx = o.LineHeightPx > 0 ? Math.Clamp(o.LineHeightPx, 10, 120) : 0;
         ShowGlyphMargin = o.ShowGlyphMargin;
         ShowMinimap = o.ShowMinimap;
+        _minimapScale = Math.Clamp(o.MinimapScale, 1, 3);
+        _minimapShowSlider = NormalizeMinimapShowSlider(o.MinimapShowSlider);
+        _minimapMaxColumn = Math.Clamp(o.MinimapMaxColumn, 40, 240);
+        _minimapRenderCharacters = o.MinimapRenderCharacters;
+        _showCodeLens = o.ShowCodeLens;
+        _cursorStyle = NormalizeCursorStyle(o.CursorStyle);
+        _cursorBlinking = NormalizeCursorBlinking(o.CursorBlinking);
+        _cursorSmoothCaretAnimation = NormalizeCursorSmoothCaretAnimation(o.CursorSmoothCaretAnimation);
+        _renderWhitespace = NormalizeRenderWhitespace(o.RenderWhitespace);
+        _bracketPairColorizationEnabled = o.BracketPairColorizationEnabled;
+        _hoverEnabled = o.HoverEnabled;
+        _hoverDelayMs = Math.Clamp(o.HoverDelayMs, 0, 2000);
+        _quickSuggestions = o.QuickSuggestions;
+        _suggestOnTriggerCharacters = o.SuggestOnTriggerCharacters;
+        _acceptSuggestionOnEnter = NormalizeAcceptSuggestionOnEnter(o.AcceptSuggestionOnEnter);
+        _findSeedSearchStringFromSelection = NormalizeFindSeedSearchStringFromSelection(o.FindSeedSearchStringFromSelection);
+        _findAutoFindInSelection = NormalizeFindAutoFindInSelection(o.FindAutoFindInSelection);
+        _accessibilityPageSize = Math.Clamp(o.AccessibilityPageSize, 1, 10000);
         ShowIndentGuides = o.ShowIndentGuides;
         SmoothScrolling = o.SmoothScrolling;
-        StickyScroll = o.StickyScroll;
-        StickyScrollMaxLineCount = Math.Clamp(o.StickyScrollMaxLineCount, 1, 20);
+        _stickyScroll = o.StickyScroll;
+        _stickyScrollMaxLineCount = Math.Clamp(o.StickyScrollMaxLineCount, 1, 20);
         ColorDecorators = o.ColorDecorators;
         FormatOnType = o.FormatOnType;
         FormatOnPaste = o.FormatOnPaste;
         LinkedEditing = o.LinkedEditing;
         SemanticHighlighting = o.SemanticHighlighting;
+        UseVsCodeDarkModernPalette = o.UseVsCodeDarkModernPalette;
+        Borderless = o.Borderless;
         FontSize = o.FontSize;
         FontFamily = o.FontFamily;
         Class = o.Class;
@@ -983,11 +1664,16 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         SuppressSuggestPredicate = o.SuppressSuggestPredicate;
         ExternalWorkspaceEditHandler = o.ExternalWorkspaceEditHandler;
         ExternalCommandHandler = o.ExternalCommandHandler;
+        OnNavigateLocation = o.OnNavigateLocation;
+        OnShowReferences = o.OnShowReferences;
         SyncProps(initial: false);
     }
 
     private void SyncProps(bool initial)
     {
+        ApplyEffectiveTheme(ArcThemeManager.PeekTokens());
+        _semanticTokensHost?.SyncSetting();
+
         var lang = ResolveLanguageId(Document?.LanguageId ?? LanguageId);
         if (initial || lang != _lastPropLang)
         {
@@ -1027,25 +1713,176 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         }
 
         var effectiveReadOnly = IsEffectiveReadOnly;
+        var minimapOptionChanged = !initial && (
+            _minimapScale != _lastPropMinimapScale
+            || !string.Equals(_minimapShowSlider, _lastPropMinimapShowSlider, StringComparison.Ordinal)
+            || _minimapMaxColumn != _lastPropMinimapMaxColumn
+            || _minimapRenderCharacters != _lastPropMinimapRenderCharacters);
+        var codeLensChanged = !initial && _showCodeLens != _lastPropShowCodeLens;
+        var stickyChanged = !initial && (StickyScroll != _lastPropStickyScroll || StickyScrollMaxLineCount != _lastPropStickyScrollMaxLineCount);
+        var cursorStyleChanged = !initial && !string.Equals(_cursorStyle, _lastPropCursorStyle, StringComparison.Ordinal);
+        var cursorBlinkingChanged = !initial && !string.Equals(_cursorBlinking, _lastPropCursorBlinking, StringComparison.Ordinal);
+        var smoothCaretChanged = !initial && !string.Equals(_cursorSmoothCaretAnimation, _lastPropCursorSmoothCaretAnimation, StringComparison.Ordinal);
+        var renderWhitespaceChanged = !initial && !string.Equals(_renderWhitespace, _lastPropRenderWhitespace, StringComparison.Ordinal);
+        var bracketColorizationChanged = !initial && _bracketPairColorizationEnabled != _lastPropBracketPairColorizationEnabled;
+        var lineNumbersModeChanged = !initial && !string.Equals(_lineNumbersMode, _lastPropLineNumbersMode, StringComparison.Ordinal);
+        var lineHeightChanged = !initial && Math.Abs(_lineHeightPx - _lastPropLineHeightPx) >= 0.001;
+        var behaviorOptionChanged = !initial && (
+            _hoverEnabled != _lastPropHoverEnabled
+            || _hoverDelayMs != _lastPropHoverDelayMs
+            || _quickSuggestions != _lastPropQuickSuggestions
+            || _suggestOnTriggerCharacters != _lastPropSuggestOnTriggerCharacters
+            || !string.Equals(_acceptSuggestionOnEnter, _lastPropAcceptSuggestionOnEnter, StringComparison.Ordinal)
+            || !string.Equals(_findSeedSearchStringFromSelection, _lastPropFindSeedSearchStringFromSelection, StringComparison.Ordinal)
+            || !string.Equals(_findAutoFindInSelection, _lastPropFindAutoFindInSelection, StringComparison.Ordinal)
+            || _accessibilityPageSize != _lastPropAccessibilityPageSize);
+
         var configDirty = initial
             || effectiveReadOnly != _lastPropReadOnly
             || WordWrap != _lastPropWordWrap
-            || ShowLineNumbers != _lastPropShowLineNumbers
+            || _showLineNumbers != _lastPropShowLineNumbers
+            || lineNumbersModeChanged
             || ShowMinimap != _lastPropShowMinimap
+            || _minimapScale != _lastPropMinimapScale
             || ShowIndentGuides != _lastPropShowIndentGuides
-            || SmoothScrolling != _lastPropSmoothScrolling;
+            || SmoothScrolling != _lastPropSmoothScrolling
+            || stickyChanged;
 
         _lastPropReadOnly = effectiveReadOnly;
         _lastPropWordWrap = WordWrap;
-        _lastPropShowLineNumbers = ShowLineNumbers;
+        _lastPropShowLineNumbers = _showLineNumbers;
+        _lastPropLineNumbersMode = _lineNumbersMode;
+        _lastPropLineHeightPx = _lineHeightPx;
         _lastPropShowMinimap = ShowMinimap;
         _lastPropShowIndentGuides = ShowIndentGuides;
         _lastPropSmoothScrolling = SmoothScrolling;
+        _lastPropStickyScroll = StickyScroll;
+        _lastPropStickyScrollMaxLineCount = StickyScrollMaxLineCount;
+        _lastPropMinimapScale = _minimapScale;
+        _lastPropMinimapShowSlider = _minimapShowSlider;
+        _lastPropMinimapMaxColumn = _minimapMaxColumn;
+        _lastPropMinimapRenderCharacters = _minimapRenderCharacters;
+        _lastPropShowCodeLens = _showCodeLens;
+        _lastPropCursorStyle = _cursorStyle;
+        _lastPropCursorBlinking = _cursorBlinking;
+        _lastPropCursorSmoothCaretAnimation = _cursorSmoothCaretAnimation;
+        _lastPropRenderWhitespace = _renderWhitespace;
+        _lastPropBracketPairColorizationEnabled = _bracketPairColorizationEnabled;
+        _lastPropHoverEnabled = _hoverEnabled;
+        _lastPropHoverDelayMs = _hoverDelayMs;
+        _lastPropQuickSuggestions = _quickSuggestions;
+        _lastPropSuggestOnTriggerCharacters = _suggestOnTriggerCharacters;
+        _lastPropAcceptSuggestionOnEnter = _acceptSuggestionOnEnter;
+        _lastPropFindSeedSearchStringFromSelection = _findSeedSearchStringFromSelection;
+        _lastPropFindAutoFindInSelection = _findAutoFindInSelection;
+        _lastPropAccessibilityPageSize = _accessibilityPageSize;
         _editorReadOnlyKey.Set(effectiveReadOnly);
+
+        if (minimapOptionChanged)
+        {
+            _surface.ResetMinimap();
+            _surface.InvalidateLayers(CodeEditorLayers.Minimap);
+        }
+        if (cursorBlinkingChanged)
+        {
+            _surface.ResetBlinkTimer();
+        }
+        else if (cursorStyleChanged)
+        {
+            _surface.InvalidateLayers(CodeEditorLayers.Cursors);
+        }
+        if (smoothCaretChanged)
+        {
+            _surface.OnSmoothCaretOptionChanged();
+        }
+        if (renderWhitespaceChanged)
+        {
+            _surface.InvalidateLayers(CodeEditorLayers.Decorations);
+        }
+        if (bracketColorizationChanged)
+        {
+            _surface.InvalidateLineCache();
+            _surface.InvalidateLayers(CodeEditorLayers.Text);
+        }
+        if (behaviorOptionChanged)
+        {
+            _surface.ResetHoverTracking();
+        }
 
         _surface.UpdateFont();
         if (configDirty) _surface.UpdateConfiguration();
+        if (configDirty || minimapOptionChanged || codeLensChanged || stickyChanged || cursorStyleChanged || cursorBlinkingChanged
+            || smoothCaretChanged || renderWhitespaceChanged || bracketColorizationChanged || lineHeightChanged || behaviorOptionChanged)
+        {
+            _onDidChangeConfiguration.Fire(null);
+        }
     }
+
+    private static string NormalizeMinimapShowSlider(string? value) =>
+        string.Equals(value, "mouseover", StringComparison.OrdinalIgnoreCase) ? "mouseover" : "always";
+
+    private static string NormalizeCursorStyle(string? value) => value?.ToLowerInvariant() switch
+    {
+        "block" => "block",
+        "underline" => "underline",
+        "line-thin" => "line-thin",
+        "block-outline" => "block-outline",
+        "underline-thin" => "underline-thin",
+        _ => "line",
+    };
+
+    private static string NormalizeCursorBlinking(string? value) => value?.ToLowerInvariant() switch
+    {
+        "smooth" => "smooth",
+        "phase" => "phase",
+        "expand" => "expand",
+        "solid" => "solid",
+        _ => "blink",
+    };
+
+    private static string NormalizeRenderWhitespace(string? value) => value?.ToLowerInvariant() switch
+    {
+        "none" => "none",
+        "boundary" => "boundary",
+        "trailing" => "trailing",
+        "all" => "all",
+        _ => "selection",
+    };
+
+    private static string NormalizeCursorSmoothCaretAnimation(string? value) => value?.ToLowerInvariant() switch
+    {
+        "on" => "on",
+        "explicit" => "explicit",
+        _ => "off",
+    };
+
+    private static string NormalizeLineNumbersMode(string? value) => value?.ToLowerInvariant() switch
+    {
+        "off" => "off",
+        "relative" => "relative",
+        _ => "on",
+    };
+
+    private static string NormalizeAcceptSuggestionOnEnter(string? value) => value?.ToLowerInvariant() switch
+    {
+        "smart" => "smart",
+        "off" => "off",
+        _ => "on",
+    };
+
+    private static string NormalizeFindSeedSearchStringFromSelection(string? value) => value?.ToLowerInvariant() switch
+    {
+        "never" => "never",
+        "selection" => "selection",
+        _ => "always",
+    };
+
+    private static string NormalizeFindAutoFindInSelection(string? value) => value?.ToLowerInvariant() switch
+    {
+        "always" => "always",
+        "multiline" => "multiline",
+        _ => "never",
+    };
 
     protected override void OnMount()
     {
@@ -1070,6 +1907,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             _scrollRef.Current as DrawingSurfaceElement);
         _surface.Attach(Root, _viewportRef.Current);
         SyncProps(initial: true);
+        AttachSemanticTokensHost();
         ViewModel?.VisibleLinesStabilized();
         InitializeContributions();
         OnReady?.Invoke(this);
@@ -1079,7 +1917,9 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     {
         _attached = false;
         ResetDebugGutterTransientState();
+        DetachSemanticTokensHost();
         DisposeContributions();
+        _overlaySlots.Clear();
         _surface.Detach();
         _modeContext?.Dispose();
         _markerDecorationsRegistration?.Dispose();
@@ -1110,14 +1950,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     protected override Node Build()
     {
         _ = _overlayVersion.Value;
-        var tokens = ArcThemeManager.Tokens;
-        if (!ReferenceEquals(tokens, _lastTokens))
-        {
-            var appearanceChanged = _lastTokens is null || _lastTokens.IsDark != tokens.IsDark;
-            _lastTokens = tokens;
-            if (appearanceChanged) UpdateTokenTheme(tokens.IsDark);
-            _surface.UpdateTheme(tokens);
-        }
+        ApplyEffectiveTheme(ArcThemeManager.Tokens);
 
         const string layerStyle = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
 
@@ -1143,11 +1976,16 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             }
         }
 
+        var cursorCls = _hoverPointerCursor ? "cursor-pointer" : "cursor-text";
+        var rootBaseClass = Borderless
+            ? $"relative w-full h-full min-h-[160px] overflow-hidden outline-none select-none {cursorCls}"
+            : $"relative w-full h-full min-h-[160px] overflow-hidden rounded-panel border border-border bg-surface outline-none select-none {cursorCls}";
+
         var root = new Div
         {
             Ref = _viewportRef,
             TabIndex = 0,
-            Class = ArcParts.Cn("relative w-full h-full min-h-[160px] overflow-hidden rounded-panel border border-border bg-surface outline-none select-none cursor-text", Class),
+            Class = ArcParts.Cn(rootBaseClass, Class),
             Style = InlineStyle,
             OnPointerDown = _surface.HandlePointerDown,
             OnPointerMove = _surface.HandlePointerMove,
@@ -1155,6 +1993,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             OnPointerLeave = _surface.HandlePointerLeave,
             OnWheel = _surface.HandleWheel,
             OnKeyDown = _surface.HandleKeyDown,
+            OnKeyUp = _surface.HandleKeyUp,
             OnFocus = _ => _surface.HandleFocus(),
             OnBlur = _ => _surface.HandleBlur(),
             Children = children,
@@ -1191,5 +2030,85 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     {
         public void Warn(string message) { }
         public void Error(Exception error) { }
+    }
+
+    private sealed class SharedSemanticTokensHost : IDisposable
+    {
+        private readonly List<CodeEditor> _editors = [];
+        private readonly StandaloneSemanticTokensThemeService _themeService;
+        private readonly SemanticTokensStylingService _stylingService;
+        private readonly DocumentSemanticTokensFeature _feature;
+        private readonly IDisposable _modelReg;
+        private bool _disposed;
+
+        public SharedSemanticTokensHost(CodeEditor owner)
+        {
+            _editors.Add(owner);
+            _themeService = new StandaloneSemanticTokensThemeService(owner.LanguageServices.ThemeService)
+            {
+                ThemeSemanticHighlighting = true,
+            };
+            _stylingService = new SemanticTokensStylingService(_themeService);
+            var scheduler = new IdleScheduler(
+                runWhenIdle: callback => ScheduleOnActiveEditor(TimeSpan.FromMilliseconds(1), callback),
+                runAfter: ScheduleOnActiveEditor);
+            _feature = new DocumentSemanticTokensFeature(
+                _stylingService,
+                owner.LanguageFeatures.DocumentSemanticTokensProvider,
+                ComputeSetting(),
+                scheduler);
+            _modelReg = _feature.AddModel(owner.Model);
+        }
+
+        public void Attach(CodeEditor editor)
+        {
+            if (!_editors.Contains(editor)) _editors.Add(editor);
+            SyncSetting();
+        }
+
+        public bool Detach(CodeEditor editor)
+        {
+            _editors.Remove(editor);
+            if (_editors.Count == 0)
+            {
+                Dispose();
+                return true;
+            }
+            SyncSetting();
+            return false;
+        }
+
+        public void SyncSetting()
+        {
+            if (!_disposed) _feature.Setting = ComputeSetting();
+        }
+
+        private EditorSemanticHighlighting ComputeSetting() =>
+            _editors.Any(static e => e.SemanticHighlighting)
+                ? EditorSemanticHighlighting.Enabled
+                : EditorSemanticHighlighting.Disabled;
+
+        private IDisposable ScheduleOnActiveEditor(TimeSpan delay, Action callback)
+        {
+            for (var i = 0; i < _editors.Count; i++)
+            {
+                var ed = _editors[i];
+                if (ed._attached && !ed.Model.IsDisposed())
+                {
+                    return ed.ScheduleIdleCallback(delay, callback);
+                }
+            }
+            return RegistrationDisposable.ToDisposable(static () => { });
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _modelReg.Dispose();
+            _feature.Dispose();
+            _stylingService.Dispose();
+            _themeService.Dispose();
+        }
     }
 }

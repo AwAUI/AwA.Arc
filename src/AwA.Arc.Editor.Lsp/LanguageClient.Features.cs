@@ -179,7 +179,7 @@ public sealed partial class LanguageClient
                 }
                 switch (entry)
                 {
-                    case LspCommand bare:
+                    case Protocol.LspCommand bare:
                         result.Add(new LanguageClientCodeAction(
                             bare.Title,
                             Kind: null,
@@ -254,7 +254,7 @@ public sealed partial class LanguageClient
             var entry = raw.Deserialize(s_json.LspCodeActionOrCommand);
             return entry switch
             {
-                LspCommand bare => new LanguageClientCodeAction(
+                Protocol.LspCommand bare => new LanguageClientCodeAction(
                     string.IsNullOrEmpty(bare.Title) ? action.Title : bare.Title,
                     action.Kind,
                     action.IsPreferred,
@@ -441,7 +441,7 @@ public sealed partial class LanguageClient
                     placeholderRange.EndLineNumber,
                     placeholderRange.EndColumn,
                     withPlaceholder.Placeholder ?? model.GetValueInRange(placeholderRange));
-            case LspRange plain:
+            case Protocol.LspRange plain:
                 var plainRange = model.ValidateRange(LspConvert.ToRange(plain));
                 return new LanguageClientPrepareRenameResult(
                     CanRename: true,
@@ -747,6 +747,593 @@ public sealed partial class LanguageClient
             if (e is JsonRpcException rpc && !rpc.IsCancellation)
             {
                 Log(LanguageClientMessageType.Error, $"Request textDocument/formatting failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    // ---- navigation & hover (reflection-free URI + 0-based position overloads) ----
+
+    /// <summary>Whether the server supports go-to-type-definition (<c>textDocument/typeDefinition</c>).</summary>
+    public bool SupportsTypeDefinition => _capabilities is { TypeDefinition: true };
+
+    /// <summary>Whether the server supports go-to-implementation (<c>textDocument/implementation</c>).</summary>
+    public bool SupportsImplementation => _capabilities is { Implementation: true };
+
+    /// <summary>Whether the server supports go-to-declaration (<c>textDocument/declaration</c>).</summary>
+    public bool SupportsDeclaration => _capabilities is { Declaration: true };
+
+    /// <summary>
+    /// Queries <c>textDocument/definition</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>,
+    /// handling <c>Location</c>, <c>Location[]</c>, and <c>LocationLink[]</c> responses without reflection.
+    /// </summary>
+    public Task<IReadOnlyList<LspLocation>> RequestDefinitionAsync(
+        string uri,
+        LspPosition position,
+        CancellationToken ct = default) =>
+        RequestNavigationLocationsAsync("textDocument/definition", uri, position, _capabilities is { Definition: true }, ct);
+
+    /// <summary>
+    /// Queries <c>textDocument/typeDefinition</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>,
+    /// handling <c>Location</c>, <c>Location[]</c>, and <c>LocationLink[]</c> responses without reflection.
+    /// </summary>
+    public Task<IReadOnlyList<LspLocation>> RequestTypeDefinitionAsync(
+        string uri,
+        LspPosition position,
+        CancellationToken ct = default) =>
+        RequestNavigationLocationsAsync("textDocument/typeDefinition", uri, position, _capabilities is { TypeDefinition: true }, ct);
+
+    /// <summary>
+    /// Queries <c>textDocument/implementation</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>,
+    /// handling <c>Location</c>, <c>Location[]</c>, and <c>LocationLink[]</c> responses without reflection.
+    /// </summary>
+    public Task<IReadOnlyList<LspLocation>> RequestImplementationAsync(
+        string uri,
+        LspPosition position,
+        CancellationToken ct = default) =>
+        RequestNavigationLocationsAsync("textDocument/implementation", uri, position, _capabilities is { Implementation: true }, ct);
+
+    /// <summary>
+    /// Queries <c>textDocument/declaration</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>,
+    /// handling <c>Location</c>, <c>Location[]</c>, and <c>LocationLink[]</c> responses without reflection.
+    /// </summary>
+    public Task<IReadOnlyList<LspLocation>> RequestDeclarationAsync(
+        string uri,
+        LspPosition position,
+        CancellationToken ct = default) =>
+        RequestNavigationLocationsAsync("textDocument/declaration", uri, position, _capabilities is { Declaration: true }, ct);
+
+    /// <summary>
+    /// Queries <c>textDocument/references</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>
+    /// without reflection.
+    /// </summary>
+    public async Task<IReadOnlyList<LspLocation>> RequestReferencesAsync(
+        string uri,
+        LspPosition position,
+        bool includeDeclaration = true,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (string.IsNullOrWhiteSpace(uri) || !IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { References: true })
+        {
+            return [];
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                "textDocument/references",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", uri);
+                    writer.WriteEndObject();
+                    writer.WritePropertyName("position");
+                    LspModelJson.WritePosition(writer, position);
+                    writer.WriteStartObject("context");
+                    writer.WriteBoolean("includeDeclaration", includeDeclaration);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || LspConvert.IsNull(raw))
+            {
+                return [];
+            }
+
+            return LspLocation.ParseLocations(raw);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/references failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Queries <c>textDocument/hover</c> for <paramref name="uri"/> and 0-based <paramref name="position"/>
+    /// without reflection.
+    /// </summary>
+    public async Task<LanguageClientHover?> RequestHoverAsync(
+        string uri,
+        LspPosition position,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (string.IsNullOrWhiteSpace(uri) || !IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { Hover: true })
+        {
+            return null;
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                "textDocument/hover",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", uri);
+                    writer.WriteEndObject();
+                    writer.WritePropertyName("position");
+                    LspModelJson.WritePosition(writer, position);
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || LspConvert.IsNull(raw) || raw.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (!raw.TryGetProperty("contents", out var contentsEl))
+            {
+                return null;
+            }
+
+            var texts = new List<string>();
+            ExtractHoverContentStrings(contentsEl, texts);
+            if (texts.Count == 0)
+            {
+                return null;
+            }
+
+            int? startLine = null;
+            int? startCol = null;
+            int? endLine = null;
+            int? endCol = null;
+            if (raw.TryGetProperty("range", out var rangeEl) && LspModelJson.TryReadRange(rangeEl, out var range))
+            {
+                startLine = Math.Max(0, range.Start.Line) + 1;
+                startCol = Math.Max(0, range.Start.Character) + 1;
+                endLine = Math.Max(0, range.End.Line) + 1;
+                endCol = Math.Max(0, range.End.Character) + 1;
+            }
+
+            return new LanguageClientHover(texts, startLine, startCol, endLine, endCol);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/hover failed: {rpc.Message}");
+            }
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<LspLocation>> RequestNavigationLocationsAsync(
+        string method,
+        string uri,
+        LspPosition position,
+        bool capabilitySupported,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (string.IsNullOrWhiteSpace(uri) || !IsRunning || _connection is not { IsClosed: false } connection
+            || !capabilitySupported)
+        {
+            return [];
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                method,
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", uri);
+                    writer.WriteEndObject();
+                    writer.WritePropertyName("position");
+                    LspModelJson.WritePosition(writer, position);
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || LspConvert.IsNull(raw))
+            {
+                return [];
+            }
+
+            return LspLocation.ParseLocations(raw);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request {method} failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    private static void ExtractHoverContentStrings(JsonElement element, List<string> target)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                var text = element.GetString();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    target.Add(text);
+                }
+                break;
+
+            case JsonValueKind.Object:
+                if (element.TryGetProperty("language", out var langEl) && langEl.ValueKind == JsonValueKind.String &&
+                    element.TryGetProperty("value", out var markedValEl) && markedValEl.ValueKind == JsonValueKind.String)
+                {
+                    var code = markedValEl.GetString();
+                    if (!string.IsNullOrEmpty(code))
+                    {
+                        var lang = langEl.GetString() ?? string.Empty;
+                        target.Add($"```{lang}\n{code}\n```");
+                    }
+                }
+                else if (element.TryGetProperty("value", out var valueEl) && valueEl.ValueKind == JsonValueKind.String)
+                {
+                    var val = valueEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        target.Add(val);
+                    }
+                }
+                break;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    ExtractHoverContentStrings(item, target);
+                }
+                break;
+        }
+    }
+
+    // ---- Roslyn metadata-as-source (csharp/metadata) ----
+
+    /// <summary>
+    /// Requests decompiled C# metadata-as-source content via custom LSP request <c>csharp/metadata</c>.
+    /// Reflection-free and AOT-safe.
+    /// </summary>
+    public Task<RoslynMetadataResponse?> RequestRoslynMetadataAsync(
+        RoslynMetadataRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return RequestRoslynMetadataAsync(request.TextDocumentUri, ct);
+    }
+
+    /// <summary>
+    /// Requests decompiled C# metadata-as-source content via custom LSP request <c>csharp/metadata</c>
+    /// using <c>{ "textDocument": { "uri": metadataUri } }</c>. Supports <c>csharp:/metadata/...</c>,
+    /// <c>csharp-metadata:/...</c>, and <c>roslyn-source-generated:/...</c> URIs without reflection.
+    /// </summary>
+    public async Task<RoslynMetadataResponse?> RequestRoslynMetadataAsync(
+        string metadataUri,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(metadataUri) || !IsRunning || _connection is not { IsClosed: false } connection)
+        {
+            return null;
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                "csharp/metadata",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", metadataUri);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || LspConvert.IsNull(raw))
+            {
+                return null;
+            }
+
+            return LspModelJson.ReadRoslynMetadataResponse(raw);
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(
+                    rpc.Code == JsonRpcErrorCodes.MethodNotFound ? LanguageClientMessageType.Warning : LanguageClientMessageType.Error,
+                    $"Request csharp/metadata failed: {rpc.Message}");
+            }
+            return null;
+        }
+    }
+
+    // ---- inlay hints (textDocument/inlayHint) ----
+
+    /// <summary>
+    /// Queries <c>textDocument/inlayHint</c> for <paramref name="documentUri"/> and 0-based <paramref name="range"/>,
+    /// supporting both string and <c>InlayHintLabelPart[]</c> labels without reflection.
+    /// </summary>
+    public async Task<IReadOnlyList<LspInlayHint>> RequestInlayHintsAsync(
+        string documentUri,
+        LspRange range,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        if (string.IsNullOrWhiteSpace(documentUri) || !IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { InlayHint: true })
+        {
+            return [];
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                "textDocument/inlayHint",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", documentUri);
+                    writer.WriteEndObject();
+                    writer.WritePropertyName("range");
+                    LspModelJson.WriteRange(writer, range);
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || raw.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var hints = new List<LspInlayHint>(raw.GetArrayLength());
+            foreach (var element in raw.EnumerateArray())
+            {
+                if (LspModelJson.TryReadInlayHint(element, out var hint) && hint is not null)
+                {
+                    hints.Add(hint);
+                }
+            }
+
+            return hints;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/inlayHint failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    // ---- code lens (textDocument/codeLens + codeLens/resolve) ----
+
+    /// <summary>Queries <c>textDocument/codeLens</c> for <paramref name="documentUri"/> without reflection.</summary>
+    public async Task<IReadOnlyList<LspCodeLens>> RequestCodeLensesAsync(
+        string documentUri,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(documentUri) || !IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { CodeLens: true })
+        {
+            return [];
+        }
+
+        try
+        {
+            var raw = await connection.SendRequest(
+                "textDocument/codeLens",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartObject("textDocument");
+                    writer.WriteString("uri", documentUri);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || raw.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var lenses = new List<LspCodeLens>(raw.GetArrayLength());
+            foreach (var element in raw.EnumerateArray())
+            {
+                if (LspModelJson.TryReadCodeLens(element, out var lens) && lens is not null)
+                {
+                    lenses.Add(lens);
+                }
+            }
+
+            return lenses;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request textDocument/codeLens failed: {rpc.Message}");
+            }
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Resolves a lazy <see cref="LspCodeLens"/> via <c>codeLens/resolve</c>, preserving its raw <c>data</c> JSON
+    /// payload without reflection.
+    /// </summary>
+    public async Task<LspCodeLens?> ResolveCodeLensAsync(
+        LspCodeLens lens,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lens);
+        if (lens.Command is not null && string.IsNullOrWhiteSpace(lens.RawDataJson))
+        {
+            return lens;
+        }
+
+        if (!IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { CodeLensResolve: true })
+        {
+            return null;
+        }
+
+        JsonDocument? dataDoc = null;
+        if (!string.IsNullOrWhiteSpace(lens.RawDataJson))
+        {
+            try
+            {
+                dataDoc = JsonDocument.Parse(lens.RawDataJson);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        Task<JsonElement> pending;
+        using (dataDoc)
+        {
+            try
+            {
+                pending = connection.SendRequest(
+                    "codeLens/resolve",
+                    writer =>
+                    {
+                        writer.WriteStartObject();
+                        writer.WritePropertyName("range");
+                        LspModelJson.WriteRange(writer, lens.Range);
+                        if (lens.Command is { } command)
+                        {
+                            writer.WritePropertyName("command");
+                            LspModelJson.WriteCommand(writer, command);
+                        }
+                        if (dataDoc is not null)
+                        {
+                            writer.WritePropertyName("data");
+                            dataDoc.RootElement.WriteTo(writer);
+                        }
+                        writer.WriteEndObject();
+                    },
+                    ct);
+            }
+            catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+            {
+                return null;
+            }
+        }
+
+        try
+        {
+            var raw = await pending.ConfigureAwait(false);
+            if (!IsRunning || LspConvert.IsNull(raw))
+            {
+                return null;
+            }
+
+            if (!LspModelJson.TryReadCodeLens(raw, out var resolved) || resolved is null)
+            {
+                return null;
+            }
+
+            return resolved.RawDataJson is null && lens.RawDataJson is not null
+                ? resolved with { RawDataJson = lens.RawDataJson }
+                : resolved;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request codeLens/resolve failed: {rpc.Message}");
+            }
+            return null;
+        }
+    }
+
+    // ---- workspace symbols (workspace/symbol) ----
+
+    /// <summary>
+    /// Queries <c>workspace/symbol</c> for symbols matching <paramref name="query"/>, supporting both
+    /// <c>SymbolInformation[]</c> and LSP 3.17 <c>WorkspaceSymbol[]</c> responses without reflection.
+    /// </summary>
+    public async Task<IReadOnlyList<LspWorkspaceSymbol>> RequestWorkspaceSymbolsAsync(
+        string query,
+        CancellationToken ct = default)
+    {
+        if (!IsRunning || _connection is not { IsClosed: false } connection
+            || _capabilities is not { WorkspaceSymbol: true })
+        {
+            return [];
+        }
+
+        var effectiveQuery = query ?? string.Empty;
+        try
+        {
+            var raw = await connection.SendRequest(
+                "workspace/symbol",
+                writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("query", effectiveQuery);
+                    writer.WriteEndObject();
+                },
+                ct).ConfigureAwait(false);
+
+            if (!IsRunning || raw.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var symbols = new List<LspWorkspaceSymbol>(raw.GetArrayLength());
+            foreach (var element in raw.EnumerateArray())
+            {
+                if (LspModelJson.TryReadWorkspaceSymbol(element, out var symbol) && symbol is not null)
+                {
+                    symbols.Add(symbol);
+                }
+            }
+
+            return symbols;
+        }
+        catch (Exception e) when (e is JsonRpcException or IOException or JsonException)
+        {
+            if (e is JsonRpcException rpc && !rpc.IsCancellation)
+            {
+                Log(LanguageClientMessageType.Error, $"Request workspace/symbol failed: {rpc.Message}");
             }
             return [];
         }

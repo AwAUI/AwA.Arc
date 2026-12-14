@@ -62,6 +62,8 @@ internal sealed class FindController : ICodeEditorContribution
     private bool _matchCase;
     private bool _wholeWord;
     private bool _isRegex;
+    private bool _findInSelection;
+    private TextRange? _searchScope;
     private List<FindMatch> _matches = [];
     private int _currentIndex = -1;
     private string[] _decorationIds = [];
@@ -86,6 +88,8 @@ internal sealed class FindController : ICodeEditorContribution
     public int MatchCount => _matches.Count;
     public int CurrentMatchIndex => _currentIndex;
     public string Query => _query;
+    public bool FindInSelection => _findInSelection;
+    public TextRange? SearchScope => _searchScope;
 
     public bool Open(bool replace)
     {
@@ -93,11 +97,40 @@ internal sealed class FindController : ICodeEditorContribution
         _showReplace = replace && !_editor.IsReadOnly;
         _findVisibleKey.Set(true);
 
-        // Seed query from single-line non-empty selection
-        if (_editor.GetSelection() is { IsEmpty: false } sel && sel.StartLineNumber == sel.EndLineNumber)
+        var selection = _editor.GetSelection();
+
+        // Honor FindAutoFindInSelection ("never" | "always" | "multiline")
+        var autoInSel = _editor.FindAutoFindInSelection;
+        if (selection is { IsEmpty: false } selForScope
+            && (string.Equals(autoInSel, "always", StringComparison.Ordinal)
+                || (string.Equals(autoInSel, "multiline", StringComparison.Ordinal)
+                    && selForScope.StartLineNumber != selForScope.EndLineNumber)))
         {
-            var selected = _editor.Model.GetValueInRange(sel.Range);
-            if (!string.IsNullOrEmpty(selected)) _query = selected;
+            _findInSelection = true;
+            _searchScope = selForScope.Range;
+        }
+        else
+        {
+            _findInSelection = false;
+            _searchScope = null;
+        }
+
+        // Honor FindSeedSearchStringFromSelection ("never" | "always" | "selection")
+        var seedMode = _editor.FindSeedSearchStringFromSelection;
+        if (!string.Equals(seedMode, "never", StringComparison.Ordinal) && selection is { } sel)
+        {
+            if (!sel.IsEmpty && sel.StartLineNumber == sel.EndLineNumber)
+            {
+                var selected = _editor.Model.GetValueInRange(sel.Range);
+                if (!string.IsNullOrEmpty(selected)) _query = selected;
+            }
+            else if (sel.IsEmpty && string.Equals(seedMode, "always", StringComparison.Ordinal))
+            {
+                if (WorkspaceEditApplier.GetWordAt(_editor.Model, sel.Position) is { Word.Length: > 0 } word)
+                {
+                    _query = word.Word;
+                }
+            }
         }
 
         RefreshMatches(jumpToNearest: true);
@@ -110,6 +143,8 @@ internal sealed class FindController : ICodeEditorContribution
     {
         if (!_isOpen) return;
         _isOpen = false;
+        _findInSelection = false;
+        _searchScope = null;
         _findVisibleKey.Set(false);
         ClearDecorations();
         _editor.SetOverlay(Id, null);
@@ -189,7 +224,15 @@ internal sealed class FindController : ICodeEditorContribution
         try
         {
             var sep = _wholeWord ? "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?" : null;
-            _matches = [.. _editor.Model.FindMatches(_query, searchOnlyEditableRange: false, isRegex: _isRegex, matchCase: _matchCase, wordSeparators: sep, captureMatches: false, limitResultCount: 9999)];
+            if (_findInSelection && _searchScope is { } rawScope)
+            {
+                var scope = _editor.Model.ValidateRange(rawScope);
+                _matches = [.. _editor.Model.FindMatches(_query, scope, isRegex: _isRegex, matchCase: _matchCase, wordSeparators: sep, captureMatches: false, limitResultCount: 9999)];
+            }
+            else
+            {
+                _matches = [.. _editor.Model.FindMatches(_query, searchOnlyEditableRange: false, isRegex: _isRegex, matchCase: _matchCase, wordSeparators: sep, captureMatches: false, limitResultCount: 9999)];
+            }
         }
         catch
         {
@@ -293,6 +336,26 @@ internal sealed class FindController : ICodeEditorContribution
                 new UIButton { Class = toggleClass(_matchCase), OnClick = _ => { _matchCase = !_matchCase; RefreshMatches(true); _editor.InvalidateOverlays(); }, Children = [new UIText("Aa")] },
                 new UIButton { Class = toggleClass(_wholeWord), OnClick = _ => { _wholeWord = !_wholeWord; RefreshMatches(true); _editor.InvalidateOverlays(); }, Children = [new UIText("Ab")] },
                 new UIButton { Class = toggleClass(_isRegex), OnClick = _ => { _isRegex = !_isRegex; RefreshMatches(true); _editor.InvalidateOverlays(); }, Children = [new UIText(".*")] },
+                new UIButton
+                {
+                    Class = toggleClass(_findInSelection),
+                    OnClick = _ =>
+                    {
+                        if (_findInSelection)
+                        {
+                            _findInSelection = false;
+                            _searchScope = null;
+                        }
+                        else if (_editor.GetSelection() is { IsEmpty: false } s)
+                        {
+                            _findInSelection = true;
+                            _searchScope = s.Range;
+                        }
+                        RefreshMatches(true);
+                        _editor.InvalidateOverlays();
+                    },
+                    Children = [new UIText("Sel")],
+                },
                 new UIText(status) { Class = "min-w-[54px] text-center text-[11px] text-muted tabular-nums" },
                 new UIButton { Class = "px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MovePrevious(), Children = [new UIText("↑")] },
                 new UIButton { Class = "px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MoveNext(), Children = [new UIText("↓")] },

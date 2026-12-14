@@ -99,6 +99,18 @@ public sealed partial class LanguageClient : IDisposable, IAsyncDisposable
     /// <summary>Whether the server supports full-document formatting (<c>textDocument/formatting</c>).</summary>
     public bool SupportsFormatting => _capabilities is { DocumentFormatting: true };
 
+    /// <summary>Whether the server supports inlay hints (<c>textDocument/inlayHint</c>).</summary>
+    public bool SupportsInlayHints => _capabilities is { InlayHint: true };
+
+    /// <summary>Whether the server supports CodeLens (<c>textDocument/codeLens</c>).</summary>
+    public bool SupportsCodeLens => _capabilities is { CodeLens: true };
+
+    /// <summary>Whether the server supports resolving CodeLens items (<c>codeLens/resolve</c>).</summary>
+    public bool SupportsCodeLensResolve => _capabilities is { CodeLensResolve: true };
+
+    /// <summary>Whether the server supports workspace symbol queries (<c>workspace/symbol</c>).</summary>
+    public bool SupportsWorkspaceSymbol => _capabilities is { WorkspaceSymbol: true };
+
     /// <summary>Whether the server supports LSP 3.17 pull diagnostics (<c>textDocument/diagnostic</c>).</summary>
     public bool SupportsPullDiagnostics => _capabilities is { DiagnosticProvider: true };
 

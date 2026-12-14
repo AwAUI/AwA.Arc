@@ -34,8 +34,12 @@ internal sealed class SuggestController : ICodeEditorContribution
     public static EditorCommand AcceptSelectedCommand { get; } = EditorCommand.Create(
         "acceptSelectedSuggestion", SuggestWidgetVisibleKey,
         static (e, _) => e.GetContribution<SuggestController>(Id)?.AcceptSelected(),
-        new EditorKeybinding((int)KeyCode.Enter) { Weight = KeybindingWeight.EditorContrib + 20 },
         new EditorKeybinding((int)KeyCode.Tab) { Weight = KeybindingWeight.EditorContrib + 20 });
+
+    public static EditorCommand AcceptSelectedOnEnterCommand { get; } = EditorCommand.Create(
+        "acceptSelectedSuggestionOnEnter", SuggestWidgetVisibleKey,
+        static (e, _) => e.GetContribution<SuggestController>(Id)?.AcceptSelectedOnEnter(),
+        new EditorKeybinding((int)KeyCode.Enter) { Weight = KeybindingWeight.EditorContrib + 20 });
 
     public static EditorCommand SelectNextCommand { get; } = EditorCommand.Create(
         "selectNextSuggestion", SuggestWidgetVisibleKey,
@@ -244,6 +248,35 @@ internal sealed class SuggestController : ICodeEditorContribution
         return true;
     }
 
+    public bool AcceptSelectedOnEnter()
+    {
+        if (_disposed || !_isOpen || _selectedIndex < 0 || _selectedIndex >= _filtered.Count) return false;
+        var mode = _editor.AcceptSuggestionOnEnter;
+        if (string.Equals(mode, "off", StringComparison.Ordinal))
+        {
+            Hide();
+            _editor.TypeText("keyboard", "\n");
+            return false;
+        }
+
+        if (string.Equals(mode, "smart", StringComparison.Ordinal))
+        {
+            var item = _filtered[_selectedIndex].Item;
+            var isSnippet = (item.InsertTextRules & CompletionItemInsertTextRule.InsertAsSnippet) != 0;
+            var replaceRange = item.Range.Replace;
+            var existing = _editor.Model.GetValueInRange(_editor.Model.ValidateRange(replaceRange));
+            var makesNoChange = string.Equals(existing, item.InsertText, StringComparison.Ordinal);
+            if (isSnippet || makesNoChange)
+            {
+                Hide();
+                _editor.TypeText("keyboard", "\n");
+                return false;
+            }
+        }
+
+        return AcceptSelected();
+    }
+
     public void Hide()
     {
         Interlocked.Increment(ref _requestGeneration);
@@ -353,7 +386,14 @@ internal sealed class SuggestController : ICodeEditorContribution
         var isTrigger = providers.Any(p => p.TriggerCharacters is { } tc && tc.Contains(lastChar, StringComparer.Ordinal));
         if (isTrigger)
         {
-            _ = TriggerAsync(CompletionTriggerKind.TriggerCharacter, lastChar);
+            if (_editor.SuggestOnTriggerCharacters)
+            {
+                _ = TriggerAsync(CompletionTriggerKind.TriggerCharacter, lastChar);
+            }
+            else if (_isOpen)
+            {
+                Hide();
+            }
             return;
         }
 
@@ -379,7 +419,7 @@ internal sealed class SuggestController : ICodeEditorContribution
         }
 
         // Auto-suggest while typing identifier characters (outside comments/strings/regex, and not pure digits).
-        if (isWordChar && providers.Count > 0 && _editor.HasTextFocus && _editor.GetPosition() is { } pos)
+        if (_editor.QuickSuggestions && isWordChar && providers.Count > 0 && _editor.HasTextFocus && _editor.GetPosition() is { } pos)
         {
             var word = WorkspaceEditApplier.GetWordUntil(_editor.Model, pos);
             if (word.Length >= 1 && (char.IsLetter(word[0]) || word[0] == '_') && !IsInCommentOrString(pos, word.Length))

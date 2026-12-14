@@ -2,6 +2,7 @@ using AwAUI;
 using AwA.Arc.Editor;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Model;
+using AwA.Arc.Editor.Platform;
 using AwA.Arc.Editor.Tokens;
 
 namespace AwA.Arc;
@@ -98,6 +99,30 @@ public interface ICodeEditorCompletionProvider
     ValueTask<IReadOnlyList<CodeEditorCompletionItem>?> ProvideCompletionsAsync(
         EditorDocument document,
         CodeEditorCompletionContext context,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>Public reflection-free CodeLens model shown above a declaration line.</summary>
+public sealed record CodeEditorCodeLens(
+    TextRange Range,
+    CodeEditorCommand? Command = null,
+    string? Id = null);
+
+/// <summary>Public reflection-free target location passed to <see cref="CodeEditor.OnNavigateLocation"/> and <see cref="CodeEditor.OnShowReferences"/>.</summary>
+public sealed record CodeEditorLocationLink(
+    Uri Uri,
+    TextRange Range,
+    TextRange? OriginSelectionRange = null,
+    TextRange? TargetSelectionRange = null);
+
+/// <summary>Public CodeLens provider contract registered on an <see cref="EditorDocument"/>.</summary>
+public interface ICodeEditorCodeLensProvider
+{
+    /// <summary>Raised when CodeLenses for the document should be refreshed.</summary>
+    event Action? Changed { add { } remove { } }
+
+    ValueTask<IReadOnlyList<CodeEditorCodeLens>?> ProvideCodeLensesAsync(
+        EditorDocument document,
         CancellationToken cancellationToken);
 }
 
@@ -236,6 +261,83 @@ public sealed partial class EditorDocument
         return Services.LanguageFeatures.CompletionProvider.Register(selector, new PublicCompletionProviderAdapter(this, provider));
     }
 
+    /// <summary>
+    /// Registers a document-scoped CodeLens provider that coexists with LSP and other providers attached to this document.
+    /// Dispose the returned handle to unregister without affecting other providers.
+    /// </summary>
+    public IDisposable RegisterCodeLensProvider(ICodeEditorCodeLensProvider provider, string? languageId = null)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(provider);
+
+        LanguageSelector selector = string.IsNullOrWhiteSpace(languageId)
+            ? new LanguageFilter { Language = "*" }
+            : languageId;
+
+        var adapter = new PublicCodeLensProviderAdapter(this, provider);
+        var registration = Services.LanguageFeatures.CodeLensProvider.Register(selector, adapter);
+        return RegistrationDisposable.ToDisposable(() =>
+        {
+            registration.Dispose();
+            adapter.Dispose();
+        });
+    }
+
+    private sealed class PublicCodeLensProviderAdapter : ICodeLensProvider, IDisposable
+    {
+        private readonly EditorDocument _document;
+        private readonly ICodeEditorCodeLensProvider _inner;
+        private readonly Action _onInnerChanged;
+        private bool _disposed;
+
+        public PublicCodeLensProviderAdapter(EditorDocument document, ICodeEditorCodeLensProvider inner)
+        {
+            _document = document;
+            _inner = inner;
+            _onInnerChanged = () =>
+            {
+                if (!_disposed) DidChange?.Invoke(this);
+            };
+            _inner.Changed += _onInnerChanged;
+        }
+
+        public event Action<ICodeLensProvider>? DidChange;
+
+        public async Task<CodeLensList?> ProvideCodeLenses(TextModel model, CancellationToken token)
+        {
+            if (_disposed || _document.IsDisposed || model.IsDisposed()) return null;
+
+            var provided = await _inner.ProvideCodeLensesAsync(_document, token).ConfigureAwait(false);
+            if (_disposed || provided is null || provided.Count == 0) return null;
+
+            var lenses = new List<CodeLens>(provided.Count);
+            for (var i = 0; i < provided.Count; i++)
+            {
+                var item = provided[i];
+                if (item.Command is not { Title.Length: > 0 } cmd) continue;
+                var internalCommand = new LanguageCommand(cmd.Id, cmd.Title)
+                {
+                    Arguments = cmd.Arguments,
+                };
+                lenses.Add(new CodeLens(item.Range)
+                {
+                    Id = item.Id,
+                    Command = internalCommand,
+                });
+            }
+
+            return lenses.Count > 0 ? new CodeLensList(lenses) : null;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _inner.Changed -= _onInnerChanged;
+            DidChange = null;
+        }
+    }
+
     private sealed class PublicCompletionProviderAdapter(
         EditorDocument document,
         ICodeEditorCompletionProvider inner) : ICompletionItemProvider
@@ -367,6 +469,71 @@ public sealed partial class CodeEditor
     /// <summary>Returns a snapshot of the currently visible filtered completion items in display order.</summary>
     public IReadOnlyList<CodeEditorCompletionItem> GetVisibleSuggestions() =>
         GetContribution<SuggestController>(SuggestController.Id)?.GetVisibleItemsSnapshot() ?? [];
+
+    /// <summary>Number of active CodeLens entries currently attached to this editor view.</summary>
+    public int CodeLensCount =>
+        _attached ? (GetContribution<CodeLensController>(CodeLensController.Id)?.LensCount ?? 0) : 0;
+
+    /// <summary>Returns a snapshot of the currently visible CodeLens entries in line order.</summary>
+    public IReadOnlyList<CodeEditorCodeLens> GetVisibleCodeLenses() =>
+        _attached ? (GetContribution<CodeLensController>(CodeLensController.Id)?.GetVisibleLensesSnapshot() ?? []) : [];
+
+    /// <summary>Explicitly refreshes CodeLens annotations from all registered providers for this view.</summary>
+    public Task RefreshCodeLensesAsync() =>
+        _attached ? (GetContribution<CodeLensController>(CodeLensController.Id)?.RefreshAsync() ?? Task.CompletedTask) : Task.CompletedTask;
+
+    /// <summary>Navigates to (or peeks) the definition of the symbol at the primary cursor.</summary>
+    public Task GoToDefinitionAsync(bool peek = false)
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.GoToDefinitionAsync(peek)
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Navigates to the declaration of the symbol at the primary cursor.</summary>
+    public Task GoToDeclarationAsync()
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.GoToDeclarationAsync()
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Navigates to the type definition of the symbol at the primary cursor.</summary>
+    public Task GoToTypeDefinitionAsync()
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.GoToTypeDefinitionAsync()
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Navigates to the implementation(s) of the symbol at the primary cursor.</summary>
+    public Task GoToImplementationAsync()
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.GoToImplementationAsync()
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Finds references for the symbol at the primary cursor, notifying <see cref="OnShowReferences"/> and opening Peek.</summary>
+    public Task FindReferencesAsync()
+    {
+        if (!_attached) return Task.CompletedTask;
+        OnBeforeInteractionEvent();
+        return GetContribution<NavigationAndPeekController>(NavigationAndPeekController.Id)?.FindReferencesAsync()
+            ?? Task.CompletedTask;
+    }
+
+    /// <summary>Jumps the caret to the bracket matching the bracket at or enclosing the primary cursor.</summary>
+    public void JumpToMatchingBracket()
+    {
+        if (!_attached) return;
+        OnBeforeInteractionEvent();
+        GetContribution<BracketMatchingController>(BracketMatchingController.Id)?.JumpToBracket();
+    }
 
     /// <summary>Returns whether accurate syntax tokens have been computed for the 1-based model line.</summary>
     public bool HasAccurateTokensForLine(int lineNumber)

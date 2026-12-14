@@ -19,30 +19,74 @@ namespace AwA.Arc;
 internal sealed class CodeLensController : ICodeEditorContribution
 {
     public const string Id = "css.editor.codeLens";
+    private const double CodeLensHeightPx = 18;
+    private const string LensSeparator = "  |  ";
+
     public static EditorContributionDescription Description { get; } =
         new(Id, static e => new CodeLensController(e), EditorContributionInstantiation.AfterFirstRender);
 
     private readonly CodeEditor _editor;
     private readonly List<string> _zoneIds = [];
+    private readonly Dictionary<string, (int LineNumber, List<CodeLens> Lenses)> _zonesById = new(StringComparer.Ordinal);
     private readonly List<(int LineNumber, List<CodeLens> Lenses)> _lines = [];
+    private readonly List<ICodeLensProvider> _subscribedProviders = [];
     private CancellationTokenSource? _cts;
     private IDisposable? _debounceTimer;
+    private bool _lastShowCodeLens;
 
     private CodeLensController(CodeEditor editor)
     {
         _editor = editor;
+        _lastShowCodeLens = editor.ShowCodeLens;
         _editor.DidChangeModelContent += OnContentChanged;
+        _editor.DidChangeModelLanguage += OnLanguageChanged;
+        _editor.DidChangeConfiguration += OnConfigurationChanged;
+        _editor.LanguageFeatures.CodeLensProvider.DidChange += OnProvidersChanged;
         _editor.MouseDown += OnMouseDown;
-        _ = RefreshAsync();
+        if (_editor.ShowCodeLens)
+        {
+            _ = RefreshAsync();
+        }
     }
 
     public int LensCount => _lines.Sum(static l => l.Lenses.Count);
+    internal int ZoneCount => _zoneIds.Count;
+    internal double GetIndentOffsetPx(int modelLine) => ComputeIndentOffsetPx(modelLine);
+
+    internal IReadOnlyList<CodeEditorCodeLens> GetVisibleLensesSnapshot()
+    {
+        if (!_editor.ShowCodeLens || _lines.Count == 0) return [];
+        var result = new List<CodeEditorCodeLens>(LensCount);
+        for (var i = 0; i < _lines.Count; i++)
+        {
+            var lenses = _lines[i].Lenses;
+            for (var j = 0; j < lenses.Count; j++)
+            {
+                var l = lenses[j];
+                var cmd = l.Command is { } c ? WorkspaceEditApplier.ToPublicCommand(c) : null;
+                result.Add(new CodeEditorCodeLens(l.Range, cmd, l.Id));
+            }
+        }
+        return result;
+    }
 
     public async Task RefreshAsync()
     {
+        if (!_editor.ShowCodeLens || _editor.Model.IsDisposed())
+        {
+            _cts?.Cancel();
+            ClearProviderSubscriptions();
+            _lines.Clear();
+            ClearZones();
+            return;
+        }
+
         var providers = _editor.LanguageFeatures.CodeLensProvider.Ordered(_editor.Model);
+        UpdateProviderSubscriptions(providers);
         if (providers.Count == 0)
         {
+            _cts?.Cancel();
+            _lines.Clear();
             ClearZones();
             return;
         }
@@ -65,7 +109,7 @@ internal sealed class CodeLensController : ICodeEditorContribution
                     {
                         resolved = await p.ResolveCodeLens(_editor.Model, lens, ct).ConfigureAwait(false) ?? lens;
                     }
-                    if (resolved.Command is not null) gathered.Add(resolved);
+                    if (resolved.Command is { Title.Length: > 0 }) gathered.Add(resolved);
                 }
             }
             catch (OperationCanceledException) { return; }
@@ -83,38 +127,100 @@ internal sealed class CodeLensController : ICodeEditorContribution
         RunOnUi(() =>
         {
             if (ct.IsCancellationRequested || _editor.Model.IsDisposed()) return;
+            if (!_editor.ShowCodeLens)
+            {
+                _lines.Clear();
+                ClearZones();
+                return;
+            }
+
             _lines.Clear();
             _lines.AddRange(grouped);
 
+            var modelLineCount = Math.Max(1, _editor.Model.GetLineCount());
+            var vm = _editor.ViewModel;
             var newZones = new List<CodeEditorViewZone>(_lines.Count);
             foreach (var (lineNum, lenses) in _lines)
             {
-                var label = string.Join("  |  ", lenses.Select(static l => l.Command?.Title ?? string.Empty).Where(static s => s.Length > 0));
-                var afterLine = Math.Max(0, lineNum - 1);
+                var capturedLine = Math.Clamp(lineNum, 1, modelLineCount);
+                var label = string.Join(LensSeparator, lenses.Select(static l => l.Command?.Title ?? string.Empty).Where(static s => s.Length > 0));
+                var viewLine = vm is not null
+                    ? vm.CoordinatesConverter.ConvertModelPositionToViewPosition(new TextPosition(capturedLine, 1)).LineNumber
+                    : capturedLine;
+                var afterLine = Math.Max(0, viewLine - 1);
                 newZones.Add(new CodeEditorViewZone
                 {
                     AfterLineNumber = afterLine,
-                    HeightInPx = 20,
+                    HeightInPx = CodeLensHeightPx,
                     Draw = (dc, rect, palette) =>
                     {
                         dc.FillRect(rect, palette.Background);
-                        _editor.Surface.DrawMonoLabel(dc, label, rect.X + 4, rect.Y + 2, palette.Muted);
+                        var scrollLeft = _editor.ViewModel?.ViewLayout.GetCurrentScrollLeft() ?? 0;
+                        var drawX = rect.X + ComputeIndentOffsetPx(capturedLine) - scrollLeft;
+                        _editor.Surface.DrawCodeLensLabel(dc, label, drawX, rect.Y, rect.Height, palette.CodeLensForeground);
                     },
                 });
             }
+
             var added = _editor.Surface.ReplaceViewZones(_zoneIds, newZones);
             _zoneIds.Clear();
             _zoneIds.AddRange(added);
+            _zonesById.Clear();
+            var count = Math.Min(added.Count, _lines.Count);
+            for (var i = 0; i < count; i++)
+            {
+                _zonesById[added[i]] = _lines[i];
+            }
         });
     }
 
-    private void OnContentChanged(ModelContentChangedEvent e)
+    private void OnContentChanged(ModelContentChangedEvent e) => ScheduleRefresh(250);
+
+    private void OnLanguageChanged(ModelLanguageChangedEvent e) => ScheduleRefresh(50);
+
+    private void OnProvidersChanged(int _)
+    {
+        if (!_editor.ShowCodeLens) return;
+        ScheduleRefresh(50);
+    }
+
+    private void OnProviderDidChange(ICodeLensProvider _)
+    {
+        if (!_editor.ShowCodeLens) return;
+        ScheduleRefresh(50);
+    }
+
+    private void OnConfigurationChanged(object? _)
+    {
+        var enabled = _editor.ShowCodeLens;
+        if (enabled == _lastShowCodeLens) return;
+        _lastShowCodeLens = enabled;
+
+        _debounceTimer?.Dispose();
+        _debounceTimer = null;
+        if (!enabled)
+        {
+            _cts?.Cancel();
+            ClearProviderSubscriptions();
+            _lines.Clear();
+            ClearZones();
+            return;
+        }
+        _ = RefreshAsync();
+    }
+
+    private void ScheduleRefresh(int delayMs)
     {
         _debounceTimer?.Dispose();
         _debounceTimer = null;
+        if (!_editor.ShowCodeLens) return;
         if (_editor.Root?.Clock is { } clock)
         {
-            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+            _debounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(delayMs), () =>
+            {
+                _debounceTimer = null;
+                _ = RefreshAsync();
+            });
         }
         else
         {
@@ -124,23 +230,107 @@ internal sealed class CodeLensController : ICodeEditorContribution
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
-        if (_lines.Count == 0 || e.Target.Position is not { } pos) return;
-        // Clicking near a lens line invokes its first command
-        foreach (var (ln, lenses) in _lines)
+        if (!_editor.ShowCodeLens || _zonesById.Count == 0 || _editor.ViewModel is not { } vm) return;
+
+        var surface = _editor.Surface;
+        var point = e.Target.Point;
+        if (point.X < surface.GutterWidth || point.X >= surface.GutterWidth + surface.ContentWidth) return;
+
+        var absY = point.Y + vm.ViewLayout.GetCurrentScrollTop();
+        var ws = vm.ViewLayout.GetWhitespaceAtVerticalOffset(absY);
+        if (ws is null || absY < ws.VerticalOffset || absY >= ws.VerticalOffset + ws.Height) return;
+        if (!_zonesById.TryGetValue(ws.Id, out var entry) || entry.Lenses.Count == 0) return;
+
+        var chosen = ResolveClickedLens(entry.LineNumber, entry.Lenses, point.X, vm.ViewLayout.GetCurrentScrollLeft());
+        if (chosen?.Command is not { } cmd) return;
+
+        e.Handled = true;
+        e.Event.StopPropagation();
+        if (_editor.ExternalCommandHandler is { } external && _editor.CommandsRegistry.GetCommand(cmd.Id) is null)
         {
-            if (ln == pos.LineNumber && lenses.Count > 0 && lenses[0].Command is { } cmd)
-            {
-                // Only trigger if clicked in the CodeLens zone area above line
-                if (e.Target.Point.Y < _editor.Surface.GetY(ln))
-                {
-                    _ = _editor.ExecuteCommand(cmd.Id, cmd.Arguments is { Count: > 0 } ? cmd.Arguments[0] : null);
-                }
-            }
+            var publicCommand = WorkspaceEditApplier.ToPublicCommand(cmd);
+            _ = external(publicCommand, CancellationToken.None);
+            return;
         }
+        _ = _editor.ExecuteCommand(cmd.Id, cmd.Arguments is { Count: > 0 } ? cmd.Arguments[0] : null);
+    }
+
+    private CodeLens? ResolveClickedLens(int modelLine, List<CodeLens> lenses, double localX, double scrollLeft)
+    {
+        if (lenses.Count == 0) return null;
+        if (lenses.Count == 1) return lenses[0];
+
+        var metrics = _editor.Surface.Metrics;
+        var lensFontSize = Math.Clamp(metrics.FontSize - 1.5, 10.5, 13.0);
+        var lensCharW = metrics.CharWidth * (lensFontSize / Math.Max(8.0, metrics.FontSize));
+        var sepWidth = EstimateLabelWidth(LensSeparator, lensCharW);
+        var cursorX = _editor.Surface.GutterWidth + ComputeIndentOffsetPx(modelLine) - scrollLeft;
+
+        for (var i = 0; i < lenses.Count; i++)
+        {
+            var title = lenses[i].Command?.Title ?? string.Empty;
+            var width = EstimateLabelWidth(title, lensCharW);
+            var endX = cursorX + width;
+            if (localX <= endX + sepWidth * 0.5)
+            {
+                return lenses[i];
+            }
+            cursorX = endX + sepWidth;
+        }
+
+        return lenses[^1];
+    }
+
+    private double ComputeIndentOffsetPx(int modelLine)
+    {
+        var model = _editor.Model;
+        if (model.IsDisposed() || modelLine < 1 || modelLine > model.GetLineCount()) return 0;
+        var span = model.GetLineContentSpan(modelLine);
+        var tabSize = Math.Max(1, model.GetOptions().TabSize);
+        var visualCol = 0;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var ch = span[i];
+            if (ch == ' ') visualCol++;
+            else if (ch == '\t') visualCol += tabSize - (visualCol % tabSize);
+            else break;
+        }
+        return visualCol * _editor.Surface.CharWidth;
+    }
+
+    private static double EstimateLabelWidth(string text, double asciiCharWidth)
+    {
+        double width = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            width += text[i] > 0x7F ? asciiCharWidth * 2.0 : asciiCharWidth;
+        }
+        return width;
+    }
+
+    private void UpdateProviderSubscriptions(IReadOnlyList<ICodeLensProvider> providers)
+    {
+        ClearProviderSubscriptions();
+        for (var i = 0; i < providers.Count; i++)
+        {
+            var p = providers[i];
+            p.DidChange += OnProviderDidChange;
+            _subscribedProviders.Add(p);
+        }
+    }
+
+    private void ClearProviderSubscriptions()
+    {
+        for (var i = 0; i < _subscribedProviders.Count; i++)
+        {
+            _subscribedProviders[i].DidChange -= OnProviderDidChange;
+        }
+        _subscribedProviders.Clear();
     }
 
     private void ClearZones()
     {
+        _zonesById.Clear();
         if (_zoneIds.Count == 0) return;
         _editor.Surface.ReplaceViewZones(_zoneIds, []);
         _zoneIds.Clear();
@@ -158,9 +348,14 @@ internal sealed class CodeLensController : ICodeEditorContribution
         _debounceTimer?.Dispose();
         _debounceTimer = null;
         _editor.DidChangeModelContent -= OnContentChanged;
+        _editor.DidChangeModelLanguage -= OnLanguageChanged;
+        _editor.DidChangeConfiguration -= OnConfigurationChanged;
+        _editor.LanguageFeatures.CodeLensProvider.DidChange -= OnProvidersChanged;
         _editor.MouseDown -= OnMouseDown;
+        ClearProviderSubscriptions();
         _cts?.Cancel();
         _cts?.Dispose();
+        _lines.Clear();
         ClearZones();
     }
 }
@@ -259,7 +454,11 @@ internal sealed class InlayHintsController : ICodeEditorContribution
         _inlayDebounce = null;
         if (_editor.Root?.Clock is { } clock)
         {
-            _inlayDebounce = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+            _inlayDebounce = clock.Schedule(TimeSpan.FromMilliseconds(250), () =>
+            {
+                _inlayDebounce = null;
+                _ = RefreshAsync();
+            });
         }
         else
         {
@@ -593,7 +792,11 @@ internal sealed class SemanticTokensController : ICodeEditorContribution
         _semDebounceTimer = null;
         if (_editor.Root?.Clock is { } clock)
         {
-            _semDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+            _semDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () =>
+            {
+                _semDebounceTimer = null;
+                _ = RefreshAsync();
+            });
         }
         else
         {
@@ -775,7 +978,11 @@ internal sealed class ColorPickerController : ICodeEditorContribution
         _colorDebounceTimer = null;
         if (_editor.Root?.Clock is { } clock)
         {
-            _colorDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () => { _ = RefreshAsync(); });
+            _colorDebounceTimer = clock.Schedule(TimeSpan.FromMilliseconds(250), () =>
+            {
+                _colorDebounceTimer = null;
+                _ = RefreshAsync();
+            });
         }
         else
         {

@@ -81,6 +81,7 @@ internal sealed class CodeEditorShapedLine : IDisposable
     internal string Text => _expanded ?? (_tabs is null ? _gridSource.ToString() :
         string.Create(DisplayLength, this, static (dest, line) => line.CopyExpanded(0, dest)));
     internal bool IsFastPath { get; }
+    internal bool IsOwnedByCache { get; set; }
     internal int PieceCount => IsFastPath && DisplayLength > CodeEditorTextCache.LongLineLength
         ? (DisplayLength - 1) / CodeEditorTextCache.ChunkLength + 1 : _pieces.Length;
     internal int MaterializedPieceCount => _pieces.Length;
