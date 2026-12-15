@@ -8,14 +8,14 @@ English | [简体中文](README.zh-CN.md)
 
 **The visual language and spring motion of [Arc](https://uiarc.dev), built as native [AwAUI](https://github.com/AwAUI/AwAUI) components on Tailwind v4 and CVA.**
 
-Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **41 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, bundled OFL font families, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, TextMate), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
+Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **62 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, bundled OFL font families, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, TextMate), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
 
 ## Why AwA.Arc
 
 - **Native AwAUI + Tailwind v4 + CVA.** Every control is a native AwAUI component styled with compiled Tailwind v4 utilities (`bg-surface`, `text-foreground`, `border-border`, `rounded-control`, `shadow-floating`) backed by `--arc-*` CSS custom properties and CVA variants.
 - **Perceptual OKLCH color system.** Full OKLCH / OKLab gamut mapping (`Oklch`, `ArcColor`, `ArcPaletteGenerator`, `ArcPalette`) with 8 built-in accent presets (`Neutral`, `Violet`, `Blue`, `Green`, `Amber`, `Orange`, `Coral`, `Rose`) and dynamic 10-step derivation from any custom seed color.
 - **Physics spring motion.** Built-in spring solver (`Springs`, `SpringSpec`, `MotionValue`) with CSS Easing 2 `linear(...)` baking, velocity-preserving `UIClock` animation, gesture physics (`RubberBand`, `MomentumProjector`), and app-wide `Full` / `Reduced` / `Off` motion levels.
-- **Modular & NativeAOT ready.** All 41 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
+- **Modular & NativeAOT ready.** All 62 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
 - **Full-product breadth.** Go from individual buttons and inputs to entire AI chat surfaces, analytics dashboards, IDE docking workspaces, workflow canvases, spreadsheets, code editors, terminals, PDF/media viewers, and 3D viewports under one token system.
 
 ## Quick Start
@@ -113,7 +113,7 @@ All 62 library packages under `src/` share one version and target `net10.0;net11
 | Package | Contents |
 |---|---|
 | `AwAUI.Arc` | Umbrella package referencing `AwAUI.Arc.Primitives`, `AwAUI.Arc.Charts`, `AwAUI.Arc.Tables`, and `AwAUI.Arc.Extras` (all sharing `namespace AwA.Arc`). |
-| `AwAUI.Arc.Primitives` | Core UI primitives used as the lightweight base across Arc packages: Buttons, Gestures, Menus, TextFields, SpecialInputs, Selects, Toggles, Sliders, Pickers, Navigation, Expand, Overlays, Messages, Progress, Avatars, Cards, TextEffects, Forms, Window/Content, Layout, `AnimatedCounter`, and `CodeBlock`. |
+| `AwAUI.Arc.Primitives` | Core UI primitives used as the lightweight base across Arc packages: Buttons, Gestures, Menus, TextFields (`Input`, `PasswordField`, `InlineEdit`, `LazyValueField`), SpecialInputs (`NumberField`, `OnScreenKeyboard`, `OnScreenKeyboardHost`, `MoneyInput`, `PhoneInput`, `MentionInput`, `TagInput`), Selects (`Select`, `Combobox`, `TreeSelect`, `Cascader`), Toggles, Sliders, Pickers, Navigation, Expand, Overlays, Messages (`Toast`, `ToastStack`, `Alert`), Progress, Avatars, Cards, TextEffects, Forms, Window/Content (`ArcWindow`, `TitleBar`), Layout (`TilePanel`, `WaterfallPanel`, `CyclicPanel`, `VirtualizingUniformWrapPanel`), `AnimatedCounter`, and `CodeBlock`. |
 | `AwAUI.Arc.Charts` | Core data visualization charts: `ActivityHeatmap`, `BarChart`, `BrushChart`, `DonutChart`, `Gauge`, `LineChart`, `Ridgeline`, `SlopeChart`, `Sparkline`, `Streamgraph`, `Treemap`, and `WaffleChart`. |
 | `AwAUI.Arc.Tables` | Structured data views: `Table`, `TreeTable`, `TreeView`, `ReorderableList`, `JsonViewer`, `FilterToolbar`, `TextFilterBox`, and `NumberFilterBox`. |
 | `AwAUI.Arc.Extras` | Composite UI kits: Activity (`Timeline`, `CommentThread`), Media (`Carousel`, `CardStack`, `ImageCompare`, `PageViewer`), Editors (`FileDropzone`, `PropertyGrid`, `SignaturePad`), and Illustrations (`DataFlow`, `MultiRegionFailover`, `PaymentFlow`, `VectorSearch`). |
@@ -199,6 +199,14 @@ All 62 library packages under `src/` share one version and target `net10.0;net11
 | `AwAUI.Arc.Audio` | `IAudioPlayer` / `AudioPlayer` playback controls and pluggable audio backend contract (miniaudio / platform / deterministic `SimulatedAudioBackend`). |
 | `AwAUI.Arc.Video` | `VideoPlayer`, `VideoSurface`, chapter markers (`VideoChapters`), and WebVTT/SRT caption parser & overlay layer (`VideoCaptionLayer`) with pluggable playback backends. |
 | `AwAUI.Arc.Graphics3D` | Standalone .NET 3D engine & AwAUI viewport controls: scene graph, PBR materials, lights, shadows, animations, raycasting, `OrbitControls`, glTF loader with pure-managed `DracoDecoder`, `MeshoptDecoder`, `Ktx2Decoder` (Basis Universal ETC1S/UASTC + Zstandard), and earcut polygon triangulation. |
+
+## Migrating from TKCode.Arc (Avalonia)
+
+Teams migrating from **TKCode.Arc** can reference the dedicated [**TKCode.Arc → AwA.Arc Migration & Control Mapping Guide**](docs/migration-from-tkcode-arc.md), which covers:
+
+- **Control mapping**: `ArcWindow`, `Table`/`TreeTable` vs `AwA.Arc.DataGrid`, `Select`, `TreeSelect`, `ToastStack`, `InlineEdit`, `LazyValueField`, `OnScreenKeyboard` & `OnScreenKeyboardHost`, `VirtualizingUniformWrapPanel`, `SignaturePad`, and more.
+- **Package ID vs namespace**: NuGet packages use `AwAUI.Arc*`, while assemblies and C# namespaces stay `AwA.Arc*`.
+- **Design tokens**: Mapping `ArcDesignTokenKind` / `DynamicResource` keys to `--arc-*` CSS custom properties and Tailwind v4 utilities (`bg-surface`, `text-foreground`, `border-border-strong`, `rounded-control`, `shadow-floating`).
 
 ## Test Suites (7 Projects, 557+ Tests)
 

@@ -216,8 +216,14 @@ public sealed partial class OnScreenKeyboard : Component
     /// <summary>Optional explicit target element ref receiving synthesized text and key events.</summary>
     public Ref<Element>? Target { get; set; }
 
+    /// <summary>Optional explicit target element instance receiving synthesized text and key events.</summary>
+    public Element? TargetElement { get; set; }
+
     /// <summary>Callback invoked on every key press with the pressed key and resolved text (if any).</summary>
     public Action<OnScreenKeyboardKey, string?>? OnKeyInvoked { get; set; }
+
+    /// <summary>Callback invoked immediately after a key event has been dispatched to the target element.</summary>
+    public Action<OnScreenKeyboardKey, string?>? OnKeyDispatched { get; set; }
 
     /// <summary>Callback invoked when the Hide key is pressed.</summary>
     public Action? OnHideRequested { get; set; }
@@ -379,6 +385,8 @@ public sealed partial class OnScreenKeyboard : Component
         {
             _shift.Set(OnScreenKeyboardShiftState.Off);
         }
+
+        OnKeyDispatched?.Invoke(key, resolvedText);
     }
 
     private void HandleShiftTap(OnScreenKeyboardShiftState current)
@@ -411,9 +419,10 @@ public sealed partial class OnScreenKeyboard : Component
 
     private void EnsureTargetFocused()
     {
-        if (Target?.Current is { } explicitTarget && Root is { } root && !ReferenceEquals(root.FocusManager.FocusedElement, explicitTarget))
+        var explicitTarget = TargetElement ?? Target?.Current;
+        if (explicitTarget is { IsAttached: true } && Root is { } root && !ReferenceEquals(root.FocusManager.FocusedElement, explicitTarget))
         {
-            explicitTarget.Focus();
+            explicitTarget.Focus(new FocusOptions { PreventScroll = true });
         }
     }
 

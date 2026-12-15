@@ -8,14 +8,14 @@
 
 **将 [Arc](https://uiarc.dev) 的视觉语言与物理弹簧动效，基于 Tailwind v4 与 CVA 实现为原生 [AwAUI](https://github.com/AwAUI/AwAUI) 组件库。**
 
-AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **41 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件、内置 OFL 开源字体包，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / TextMate）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
+AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **62 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件、内置 OFL 开源字体包，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / TextMate）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
 
 ## 核心亮点
 
 - **原生 AwAUI + Tailwind v4 + CVA。** 每个组件均为原生 AwAUI 控件，通过预编译 Tailwind v4 语义工具类（`bg-surface`、`text-foreground`、`border-border`、`rounded-control`、`shadow-floating` 等）、`--arc-*` CSS 变量与 CVA 变体驱动，无运行时反射开销。
 - **OKLCH 感知色域体系。** 完整实现 OKLCH / OKLab 色域映射（`Oklch`、`ArcColor`、`ArcPaletteGenerator`、`ArcPalette`），内置 8 套强调色预设（`Neutral`、`Violet`、`Blue`、`Green`、`Amber`、`Orange`、`Coral`、`Rose`），并支持从任意十六进制种子色实时推导 10 级明暗色板。
 - **物理弹簧动效引擎。** 内置物理弹簧求解器（`Springs`、`SpringSpec`、`MotionValue`），支持 CSS Easing 2 `linear(...)` 曲线烘焙、`UIClock` 保速弹簧驱动与手势物理（`RubberBand`、`MomentumProjector`），提供全局 `Full` / `Reduced` / `Off` 三级动效控制。
-- **模块化且支持 NativeAOT。** 全部 41 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
+- **模块化且支持 NativeAOT。** 全部 62 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
 - **覆盖完整产品形态。** 在同一套设计令牌下，既可按需引入基础按钮与表单，也可直接装配 AI 对话界面、数据分析看板、IDE 停靠工作区、工作流画布、电子表格、代码编辑器、终端、PDF/音视频播放器与 3D 视口。
 
 ## 快速开始
@@ -113,7 +113,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 | 包名 | 说明 |
 |---|---|
 | `AwAUI.Arc` | 聚合元包，引用 `AwAUI.Arc.Primitives`、`AwAUI.Arc.Charts`、`AwAUI.Arc.Tables` 与 `AwAUI.Arc.Extras`（统一 `namespace AwA.Arc`）。 |
-| `AwAUI.Arc.Primitives` | 轻量基础原语组件底座（供各扩展包直接依赖）：Buttons、Gestures、Menus、TextFields、SpecialInputs、Selects、Toggles、Sliders、Pickers、Navigation、Expand、Overlays、Messages、Progress、Avatars、Cards、TextEffects、Forms、Window/Content、Layout、`AnimatedCounter` 与 `CodeBlock`。 |
+| `AwAUI.Arc.Primitives` | 轻量基础原语组件底座（供各扩展包直接依赖）：Buttons、Gestures、Menus、TextFields（`Input`、`PasswordField`、`InlineEdit`、`LazyValueField`）、SpecialInputs（`NumberField`、`OnScreenKeyboard`、`OnScreenKeyboardHost`、`MoneyInput`、`PhoneInput`、`MentionInput`、`TagInput`）、Selects（`Select`、`Combobox`、`TreeSelect`、`Cascader`）、Toggles、Sliders、Pickers、Navigation、Expand、Overlays、Messages（`Toast`、`ToastStack`、`Alert`）、Progress、Avatars、Cards、TextEffects、Forms、Window/Content（`ArcWindow`、`TitleBar`）、Layout（`TilePanel`、`WaterfallPanel`、`CyclicPanel`、`VirtualizingUniformWrapPanel`）、`AnimatedCounter` 与 `CodeBlock`。 |
 | `AwAUI.Arc.Charts` | 核心数据可视化图表：`ActivityHeatmap`、`BarChart`、`BrushChart`、`DonutChart`、`Gauge`、`LineChart`、`Ridgeline`、`SlopeChart`、`Sparkline`、`Streamgraph`、`Treemap`、`WaffleChart`。 |
 | `AwAUI.Arc.Tables` | 结构化数据视图：`Table`、`TreeTable`、`TreeView`、`ReorderableList`、`JsonViewer`、`FilterToolbar`、`TextFilterBox`、`NumberFilterBox`。 |
 | `AwAUI.Arc.Extras` | 复合组件套件：Activity（`Timeline`、`CommentThread`）、Media（`Carousel`、`CardStack`、`ImageCompare`、`PageViewer`）、Editors（`FileDropzone`、`PropertyGrid`、`SignaturePad`）与 Illustrations（`DataFlow`、`MultiRegionFailover`、`PaymentFlow`、`VectorSearch`）。 |
@@ -199,6 +199,14 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 | `AwAUI.Arc.Audio` | `IAudioPlayer` / `AudioPlayer` 音频播放控件与可插拔音频后端契约（miniaudio / 平台后端 / 确定性 `SimulatedAudioBackend`）。 |
 | `AwAUI.Arc.Video` | `VideoPlayer`、`VideoSurface`、章节标记（`VideoChapters`）以及 WebVTT/SRT 字幕解析与渲染层（`VideoCaptionLayer`），支持可插拔视频后端。 |
 | `AwAUI.Arc.Graphics3D` | 独立 .NET 3D 引擎与 AwAUI 视口控件：场景图、PBR 材质、光照阴影、动画系统、射线拾取、`OrbitControls`、glTF 加载器，内置纯托管 `DracoDecoder`、`MeshoptDecoder`、`Ktx2Decoder`（Basis Universal ETC1S/UASTC + Zstandard）与 earcut 多边形三角剖分。 |
+
+## 从 TKCode.Arc（Avalonia）迁移
+
+从 **TKCode.Arc** 迁移的团队可参考 [**TKCode.Arc → AwA.Arc 控件与设计令牌迁移对照指南**](docs/migration-from-tkcode-arc.md)，内容涵盖：
+
+- **控件对照表**：`ArcWindow`、`Table`/`TreeTable` vs `AwA.Arc.DataGrid`、`Select`、`TreeSelect`、`ToastStack`、`InlineEdit`、`LazyValueField`、`OnScreenKeyboard` / `OnScreenKeyboardHost`、`VirtualizingUniformWrapPanel`、`SignaturePad` 等。
+- **包名与命名空间说明**：NuGet 包 ID 使用 `AwAUI.Arc*`，程序集与 C# 命名空间保持 `AwA.Arc*`。
+- **设计令牌映射**：`ArcDesignTokenKind` / `DynamicResource` 与 `--arc-*` CSS 自定义属性及 Tailwind v4 工具类（`bg-surface`、`text-foreground`、`border-border-strong`、`rounded-control`、`shadow-floating`）的完整对照。
 
 ## 测试套件（7 个项目，557+ 项测试）
 
