@@ -50,10 +50,11 @@ public sealed class TextSegmentView : ISelectableSegment
     private readonly List<LineFragment> _fragScratch = [];
     private readonly List<Rect> _rectScratch = [];
     private readonly List<int> _boundaryScratch = [];
-    private readonly List<(long FromEnd, int Length, TimeSpan Time)> _fadeBatches = [];
-    private readonly List<int> _fadeBreakScratch = new(8);
-    private readonly List<float> _fadeOpacityScratch = new(8);
-    private int[]? _lastFadeBreaks;
+    private readonly List<LocalRevealBatch> _localBatches = [];
+    private readonly StreamRevealPainter _revealPainter = new();
+    private int _lastRecordedTextLen;
+    private bool _initialRevealChecked;
+    private StreamingState? _lastRecordedStreaming;
     private IDisposable? _fadeTimer;
     private StreamingState? _subscribedStreaming;
 
@@ -70,6 +71,10 @@ public sealed class TextSegmentView : ISelectableSegment
         {
             if (_isDocumentTail == value) return;
             _isDocumentTail = value;
+            if (value && !_initialRevealChecked && _context?.Streaming is { } streaming)
+            {
+                TryRecordInitialTailReveal(streaming);
+            }
             SyncStreamingSubscription();
             InvalidateVisual();
             ScheduleFadeIfNeeded();
@@ -95,6 +100,7 @@ public sealed class TextSegmentView : ISelectableSegment
         if (_subscribedStreaming is not null)
         {
             _subscribedStreaming.CaretVisibilityChanged -= OnCaretVisibilityChanged;
+            _subscribedStreaming.RevealOptionsChanged -= OnRevealOptionsChanged;
             _subscribedStreaming = null;
         }
         _fadeTimer?.Dispose();
@@ -173,10 +179,93 @@ public sealed class TextSegmentView : ISelectableSegment
         _alignment = alignment;
         _wrap = wrap;
         _layoutDirty = true;
+        RecordRevealDelta(context.Streaming, content.Text.Length);
         SyncStreamingSubscription();
         InvalidateMeasure();
         ScheduleFadeIfNeeded();
         return true;
+    }
+
+    private void RecordRevealDelta(StreamingState? streaming, int newLen)
+    {
+        if (!ReferenceEquals(streaming, _lastRecordedStreaming))
+        {
+            _localBatches.Clear();
+            _lastRecordedTextLen = 0;
+            _initialRevealChecked = false;
+            _lastRecordedStreaming = streaming;
+        }
+
+        if (streaming is null || !streaming.FadeEnabled || streaming.RevealOptions.Kind == StreamRevealKind.None)
+        {
+            _localBatches.Clear();
+            _lastRecordedTextLen = newLen;
+            return;
+        }
+
+        var now = StreamClock.Now;
+        if (_lastRecordedTextLen > 0 && newLen > _lastRecordedTextLen)
+        {
+            _localBatches.Add(new LocalRevealBatch(_lastRecordedTextLen, newLen, now));
+            _initialRevealChecked = true;
+        }
+        else if (_lastRecordedTextLen == 0 && newLen > 0 && _isDocumentTail && !_initialRevealChecked)
+        {
+            TryRecordInitialTailReveal(streaming);
+        }
+        else if (newLen < _lastRecordedTextLen)
+        {
+            // 文档被重写/截断时裁剪过界的本地批次
+            for (var i = _localBatches.Count - 1; i >= 0; i--)
+            {
+                var b = _localBatches[i];
+                if (b.Start >= newLen) _localBatches.RemoveAt(i);
+                else if (b.End > newLen) _localBatches[i] = b with { End = newLen };
+            }
+        }
+
+        _lastRecordedTextLen = newLen;
+        PruneExpiredBatches(streaming, now);
+    }
+
+    private void TryRecordInitialTailReveal(StreamingState streaming)
+    {
+        _initialRevealChecked = true;
+        if (!streaming.FadeEnabled || streaming.RevealOptions.Kind == StreamRevealKind.None) return;
+        var newLen = _content.Text.Length;
+        if (newLen <= 0 || _localBatches.Count > 0) return;
+        var snap = streaming.GetRevealSnapshot();
+        var now = StreamClock.Now;
+        if (snap.LatestCount > 0 && (now - snap.LatestTime) <= TimeSpan.FromMilliseconds(300))
+        {
+            var start = Math.Max(0, newLen - snap.LatestCount);
+            _localBatches.Add(new LocalRevealBatch(start, newLen, snap.LatestTime));
+        }
+    }
+
+    private void PruneExpiredBatches(StreamingState streaming, TimeSpan now)
+    {
+        if (_localBatches.Count == 0) return;
+        var opts = streaming.RevealOptions;
+        var cps = streaming.EffectiveCharsPerSecond;
+        var removeCount = 0;
+        while (removeCount < _localBatches.Count)
+        {
+            var b = _localBatches[removeCount];
+            var keepSec = StreamRevealPainter.GetMaxKeepSeconds(opts, cps, b.End - b.Start);
+            if (keepSec <= 0 || (now - b.Time).TotalSeconds >= keepSec)
+            {
+                removeCount++;
+            }
+            else
+            {
+                break;
+            }
+        }
+        if (removeCount > 0)
+        {
+            _localBatches.RemoveRange(0, removeCount);
+        }
     }
 
     public void InvalidateVisual() => _surface?.InvalidatePaint();
@@ -193,26 +282,43 @@ public sealed class TextSegmentView : ISelectableSegment
     }
     private void OnCaretVisibilityChanged() => InvalidateVisual();
 
+    private void OnRevealOptionsChanged()
+    {
+        InvalidateVisual();
+        ScheduleFadeIfNeeded();
+    }
+
     private void SyncStreamingSubscription()
     {
-        var target = _surface is not null && _isDocumentTail ? _context?.Streaming : null;
+        var target = _surface is not null && (_isDocumentTail || _localBatches.Count > 0) ? _context?.Streaming : null;
         if (ReferenceEquals(target, _subscribedStreaming)) return;
-        if (_subscribedStreaming is not null) _subscribedStreaming.CaretVisibilityChanged -= OnCaretVisibilityChanged;
+        if (_subscribedStreaming is not null)
+        {
+            _subscribedStreaming.CaretVisibilityChanged -= OnCaretVisibilityChanged;
+            _subscribedStreaming.RevealOptionsChanged -= OnRevealOptionsChanged;
+        }
         _subscribedStreaming = target;
-        if (target is not null) target.CaretVisibilityChanged += OnCaretVisibilityChanged;
+        if (target is not null)
+        {
+            target.CaretVisibilityChanged += OnCaretVisibilityChanged;
+            target.RevealOptionsChanged += OnRevealOptionsChanged;
+        }
     }
 
     private void ScheduleFadeIfNeeded()
     {
-        if (!_isDocumentTail || _context?.Streaming is not { } streaming)
+        if (_context?.Streaming is not { } streaming)
         {
             _fadeTimer?.Dispose();
             _fadeTimer = null;
             return;
         }
         var now = StreamClock.Now;
-        streaming.GetFadingBatches(now, _fadeBatches);
-        var needsAnim = _fadeBatches.Count > 0 || (streaming.IsActive && streaming.ShowCaret);
+        PruneExpiredBatches(streaming, now);
+        var hasRevealAnim = streaming.FadeEnabled
+            && streaming.RevealOptions.Kind != StreamRevealKind.None
+            && _localBatches.Count > 0;
+        var needsAnim = hasRevealAnim || (_isDocumentTail && streaming.IsActive && streaming.ShowCaret);
         if (!needsAnim)
         {
             _fadeTimer?.Dispose();
@@ -220,7 +326,7 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
         if (_fadeTimer is not null || _root?.Clock is not { } clock) return;
-        var interval = _fadeBatches.Count > 0 ? TimeSpan.FromMilliseconds(16) : TimeSpan.FromMilliseconds(500);
+        var interval = hasRevealAnim ? TimeSpan.FromMilliseconds(16) : TimeSpan.FromMilliseconds(500);
         _fadeTimer = clock.Schedule(interval, OnAnimationTick);
     }
 
@@ -304,8 +410,8 @@ public sealed class TextSegmentView : ISelectableSegment
             }
         }
 
-        // 4. 绘制文字（若为流式尾部且有渐显批次，使用 TextLayout.Paint 断点分段按批次透明度绘制）
-        PaintTextWithTailFade(dc, origin);
+        // 4. 绘制文字（若处于流式入场动效期，委托 StreamRevealPainter 绘制对应效果）
+        PaintTextWithTailFade(dc, ctx.TextEngine, origin);
 
         // 4b. 绘制悬停链接下划线（零重排、零重新整形）
         if (_hoverLink >= 0 && _hoverLinkEnd > _hoverLinkStart)
@@ -342,93 +448,43 @@ public sealed class TextSegmentView : ISelectableSegment
         }
     }
 
-    private void PaintTextWithTailFade(DrawingContext dc, Point origin)
+    private void PaintTextWithTailFade(DrawingContext dc, TextEngine textEngine, Point origin)
     {
         if (_layout is null) return;
-        if (!_isDocumentTail || _context?.Streaming is not { FadeEnabled: true } streaming || _content.Text.Length == 0)
+        if (_context?.Streaming is not { FadeEnabled: true } streaming || _content.Text.Length == 0)
         {
             _layout.Paint(dc, origin);
             return;
         }
+        var options = streaming.RevealOptions;
+        if (options.Kind == StreamRevealKind.None || _localBatches.Count == 0)
+        {
+            _layout.Paint(dc, origin);
+            return;
+        }
+
         var now = StreamClock.Now;
-        streaming.GetFadingBatches(now, _fadeBatches);
-        if (_fadeBatches.Count == 0)
-        {
-            _layout.Paint(dc, origin);
-            return;
-        }
-        var len = _content.Text.Length;
-        var duration = streaming.FadeDuration.TotalMilliseconds;
-        if (duration <= 0)
+        PruneExpiredBatches(streaming, now);
+        if (_localBatches.Count == 0)
         {
             _layout.Paint(dc, origin);
             return;
         }
 
-        // 合并为最多 6 个严格递增断点（复用 scratch 缓冲区并缓存 breaks 数组引用，避免每帧击穿 TextLayout.SegmentPaintData）
-        var breakList = _fadeBreakScratch;
-        var opacityList = _fadeOpacityScratch;
-        breakList.Clear();
-        opacityList.Clear();
-        opacityList.Add(1f); // 第 0 段是已完全显示的前缀
-        var maxBuckets = Math.Min(6, _fadeBatches.Count);
-        var step = Math.Max(1, (_fadeBatches.Count + maxBuckets - 1) / maxBuckets);
-        var lastBreak = -1;
-        for (var i = 0; i < _fadeBatches.Count; i += step)
-        {
-            var batch = _fadeBatches[i];
-            var start = (int)Math.Clamp(len - batch.FromEnd, 0, len);
-            if (start <= 0 || start >= len || start <= lastBreak) continue;
-            var op = (float)Math.Clamp((now - batch.Time).TotalMilliseconds / duration, 0.05, 1.0);
-            breakList.Add(start);
-            opacityList.Add(op);
-            lastBreak = start;
-        }
-        if (breakList.Count == 0)
-        {
-            _layout.Paint(dc, origin);
-            return;
-        }
-
-        var breaks = _lastFadeBreaks;
-        var sameBreaks = breaks is not null && breaks.Length == breakList.Count;
-        if (sameBreaks)
-        {
-            for (var i = 0; i < breaks!.Length; i++)
-            {
-                if (breaks[i] != breakList[i])
-                {
-                    sameBreaks = false;
-                    break;
-                }
-            }
-        }
-        if (!sameBreaks)
-        {
-            breaks = breakList.ToArray();
-            _lastFadeBreaks = breaks;
-        }
-        var segCount = breaks!.Length + 1;
-        Span<int> labels = segCount <= 16 ? stackalloc int[segCount] : new int[segCount];
-        for (var i = 0; i < segCount; i++) labels[i] = i;
-
-        // 第 0 段直接不透明绘制
-        _layout.Paint(dc, origin, breaks, labels, 0);
-        // 后续渐显段按透明度叠加图层绘制
-        for (var i = 1; i < segCount; i++)
-        {
-            var op = opacityList[i];
-            if (op >= 0.995f)
-            {
-                _layout.Paint(dc, origin, breaks, labels, i);
-            }
-            else if (op > 0.01f)
-            {
-                dc.PushLayer(new LayerOptions(op));
-                _layout.Paint(dc, origin, breaks, labels, i);
-                dc.PopLayer();
-            }
-        }
+        var baseFg = _foreground ?? _context.Style.ForegroundColor;
+        _revealPainter.Paint(
+            dc,
+            textEngine,
+            _layout,
+            origin,
+            _content.Text,
+            (float)_fontSize,
+            baseFg,
+            _context.Style.FontFamilies,
+            options,
+            streaming.EffectiveCharsPerSecond,
+            _localBatches,
+            now);
     }
 
     private void EnsureLayout(TextEngine engine, float maxWidth)

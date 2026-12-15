@@ -31,6 +31,7 @@ public class ChatThread : UIComponent
     private readonly ScrollController _scrollController = new();
     private readonly ObservableCollection<ChatMessage> _internalMessages = [];
     private readonly Dictionary<string, MarkdownStream> _activeStreams = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _completingStreams = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ChatParticipant> _participantMap = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ChatParticipant>> _readByMap = new(StringComparer.Ordinal);
     private readonly HashSet<ChatMessage> _watchedMessages = [];
@@ -76,6 +77,8 @@ public class ChatThread : UIComponent
     public ChatThreadLabels Labels { get; set; } = new();
     public ChatMessageFormat MessageFormat { get; set; } = ChatMessageFormat.Markdown;
     public MarkdownServices? MarkdownServices { get; set; }
+    public StreamRevealOptions? StreamReveal { get; set; }
+    public bool ShowStreamCaret { get; set; } = true;
     public string? Class { get; set; }
     public string? InlineStyle { get; set; }
 
@@ -108,10 +111,22 @@ public class ChatThread : UIComponent
         var msg = FindMessage(messageId);
         if (msg is null) return false;
 
-        if (!_activeStreams.TryGetValue(messageId, out var stream))
+        if (!_activeStreams.TryGetValue(messageId, out var stream) || _completingStreams.Contains(messageId))
         {
+            if (_completingStreams.Remove(messageId) && _activeStreams.Remove(messageId, out var oldStream))
+            {
+                oldStream.Dispose();
+            }
             var services = EffectiveMarkdownServices;
-            stream = new MarkdownStream(pacing: null, smooth: true, fadeDuration: TimeSpan.FromMilliseconds(220), profile: services.Profile);
+            stream = new MarkdownStream(
+                pacing: null,
+                smooth: true,
+                fadeDuration: TimeSpan.FromMilliseconds(220),
+                profile: services.Profile,
+                reveal: ResolveStreamReveal())
+            {
+                ShowCaret = ShowStreamCaret,
+            };
             if (!string.IsNullOrEmpty(msg.Text))
             {
                 stream.Push(msg.Text);
@@ -131,11 +146,26 @@ public class ChatThread : UIComponent
     {
         var msg = FindMessage(messageId);
         msg?.SealStreamed();
-        if (_activeStreams.TryGetValue(messageId, out var stream))
+        if (_activeStreams.TryGetValue(messageId, out var stream) && _completingStreams.Add(messageId))
         {
+            void OnCompleted()
+            {
+                stream.Completed -= OnCompleted;
+                if (_activeStreams.TryGetValue(messageId, out var current) && ReferenceEquals(current, stream))
+                {
+                    _activeStreams.Remove(messageId);
+                    _completingStreams.Remove(messageId);
+                    stream.Dispose();
+                    if (_attached) Bump();
+                }
+            }
+
+            stream.Completed += OnCompleted;
             stream.Complete();
-            _activeStreams.Remove(messageId);
-            Bump();
+            if (stream.Document.IsComplete)
+            {
+                OnCompleted();
+            }
             return true;
         }
         return false;
@@ -163,6 +193,26 @@ public class ChatThread : UIComponent
         return null;
     }
 
+    private StreamRevealOptions ResolveStreamReveal()
+    {
+        var configured = StreamReveal;
+        return ArcThemeManager.Peek().MotionLevel switch
+        {
+            ArcMotionLevel.Off => configured is null
+                ? StreamRevealOptions.None
+                : StreamRevealOptions.None with { Unit = configured.Unit, CharsPerSecond = configured.CharsPerSecond },
+            ArcMotionLevel.Reduced => configured?.Kind == StreamRevealKind.None
+                ? configured
+                : StreamRevealOptions.DefaultFade with
+                {
+                    Duration = TimeSpan.FromMilliseconds(140),
+                    Unit = configured?.Unit ?? StreamMark.Core.Pacing.StreamRevealUnit.Letter,
+                    CharsPerSecond = configured?.CharsPerSecond,
+                },
+            _ => configured ?? StreamRevealOptions.DefaultFade,
+        };
+    }
+
     protected override bool PropsEqual(UIComponent other) => false;
 
     protected override void AdoptProps(UIComponent other)
@@ -185,6 +235,8 @@ public class ChatThread : UIComponent
         Labels = o.Labels ?? new ChatThreadLabels();
         MessageFormat = o.MessageFormat;
         MarkdownServices = o.MarkdownServices;
+        StreamReveal = o.StreamReveal;
+        ShowStreamCaret = o.ShowStreamCaret;
         Class = o.Class;
         InlineStyle = o.InlineStyle;
         OnReady = o.OnReady;
@@ -209,6 +261,7 @@ public class ChatThread : UIComponent
         UnsubscribeAll();
         foreach (var stream in _activeStreams.Values) stream.Dispose();
         _activeStreams.Clear();
+        _completingStreams.Clear();
     }
 
     private void SyncSubscriptions()

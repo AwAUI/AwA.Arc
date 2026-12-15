@@ -11,6 +11,7 @@ using StreamMark.AwAUI.Rendering;
 using StreamMark.AwAUI.Selection;
 using StreamMark.AwAUI.Transcript;
 using StreamMark.Core.Model;
+using StreamMark.Core.Pacing;
 using StreamMark.Core.Streaming;
 
 namespace AwA.Arc.Tests;
@@ -210,5 +211,177 @@ public sealed class StreamMarkTests
         Assert.True(((MarkdownEntry)entries[2]).IsParsed);
         Assert.Equal(2, live.GetOutline().Count);
         Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void StreamPacer_WordAndPhraseUnits_ReleaseCleanBoundariesForEnAndZh()
+    {
+        const string en = "The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. Tonight, far out, a light answered.";
+        const string zh = "这座灯塔已经四十年没有亮过了，但每晚九点，守塔人依然会登上旋转楼梯。今晚，一束光回应了他。";
+
+        // Phrase unit (EN): first released chunk should end cleanly at the first comma + space
+        var phrasePacer = new StreamPacer(new StreamPacerOptions
+        {
+            Unit = StreamRevealUnit.Phrase,
+            CharsPerSecond = 110,
+        });
+        phrasePacer.Push(en, TimeSpan.Zero);
+        phrasePacer.Finish(TimeSpan.Zero);
+
+        var phrases = new List<string>();
+        var t = TimeSpan.Zero;
+        for (var step = 0; step < 400 && !phrasePacer.IsDrained; step++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            var chunk = phrasePacer.Tick(t);
+            if (chunk.Length > 0) phrases.Add(chunk);
+        }
+
+        Assert.True(phrasePacer.IsDrained);
+        Assert.Equal(en, string.Concat(phrases));
+        Assert.True(phrases.Count >= 4);
+        Assert.Equal("The lighthouse had not been lit in forty years, ", phrases[0]);
+        Assert.Equal("yet every night at nine the keeper climbed the stairs. ", phrases[1]);
+
+        // Phrase unit (ZH)
+        var zhPhrasePacer = new StreamPacer(new StreamPacerOptions
+        {
+            Unit = StreamRevealUnit.Phrase,
+            CharsPerSecond = 110,
+        });
+        zhPhrasePacer.Push(zh, TimeSpan.Zero);
+        zhPhrasePacer.Finish(TimeSpan.Zero);
+        var zhPhrases = new List<string>();
+        t = TimeSpan.Zero;
+        for (var step = 0; step < 300 && !zhPhrasePacer.IsDrained; step++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            var chunk = zhPhrasePacer.Tick(t);
+            if (chunk.Length > 0) zhPhrases.Add(chunk);
+        }
+        Assert.True(zhPhrasePacer.IsDrained);
+        Assert.Equal(zh, string.Concat(zhPhrases));
+        Assert.Equal("这座灯塔已经四十年没有亮过了，", zhPhrases[0]);
+        Assert.Equal("但每晚九点，", zhPhrases[1]);
+
+        // Word unit (EN + ZH)
+        var wordPacer = new StreamPacer(new StreamPacerOptions
+        {
+            Unit = StreamRevealUnit.Word,
+            CharsPerSecond = 110,
+        });
+        wordPacer.Push("Hello world, 3.14!", TimeSpan.Zero);
+        wordPacer.Finish(TimeSpan.Zero);
+        var words = new List<string>();
+        t = TimeSpan.Zero;
+        for (var step = 0; step < 200 && !wordPacer.IsDrained; step++)
+        {
+            t += TimeSpan.FromMilliseconds(16);
+            var chunk = wordPacer.Tick(t);
+            if (chunk.Length > 0) words.Add(chunk);
+        }
+        Assert.True(wordPacer.IsDrained);
+        Assert.Equal("Hello world, 3.14!", string.Concat(words));
+        Assert.Equal("Hello ", words[0]);
+        Assert.Equal("world, ", words[1]);
+    }
+
+    [Theory]
+    [InlineData(StreamRevealKind.Fade)]
+    [InlineData(StreamRevealKind.SoftEdge)]
+    [InlineData(StreamRevealKind.Decode)]
+    [InlineData(StreamRevealKind.PixelTrail)]
+    [InlineData(StreamRevealKind.BlurIn)]
+    [InlineData(StreamRevealKind.Rise)]
+    public async Task MarkdownView_AllStreamRevealEffects_RenderCleanlyMidStream(StreamRevealKind kind)
+    {
+        var options = kind switch
+        {
+            StreamRevealKind.SoftEdge => StreamRevealOptions.SoftEdge(edgeChars: 18, tint: 0.85, hueDegrees: 140, charsPerSecond: 110),
+            StreamRevealKind.Decode => StreamRevealOptions.Decode(tailChars: 7, strength: 0.55, charsPerSecond: 110),
+            StreamRevealKind.PixelTrail => StreamRevealOptions.PixelTrail(widthChars: 8, pixelSize: 3f, tone: 0.45, particlesPerChar: 2, charsPerSecond: 110),
+            StreamRevealKind.BlurIn => StreamRevealOptions.BlurIn(duration: TimeSpan.FromMilliseconds(400), blurRadius: 1.5f, charsPerSecond: 110),
+            StreamRevealKind.Rise => StreamRevealOptions.Rise(duration: TimeSpan.FromMilliseconds(500), distance: 2f, unit: StreamRevealUnit.Phrase, charsPerSecond: 110),
+            _ => StreamRevealOptions.DefaultFade with { CharsPerSecond = 110 },
+        };
+
+        using var stream = new MarkdownStream(smooth: false, reveal: options) { ShowCaret = false };
+        MarkdownView? live = null;
+
+        using var host = new ArcTestHost(width: 640f, height: 240f);
+        host.Mount(new Div
+        {
+            Style = "width:600px;height:200px;padding:16px;",
+            Children =
+            [
+                new MarkdownView
+                {
+                    Stream = stream,
+                    Style = MarkdownStyle.DefaultLight,
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        Assert.NotNull(live);
+        stream.Document.Append("The lighthouse had not been lit in forty years, ");
+        await stream.Document.WhenIdle();
+        stream.State.IsActive = true;
+        stream.State.RecordReveal(48, StreamClock.Now, 110);
+        live!.ApplyLatest();
+
+        var dumpDir = Environment.GetEnvironmentVariable("AWA_DUMP_REVEAL_DIR");
+        if (!string.IsNullOrEmpty(dumpDir))
+        {
+            // Let prefix settle so the visual capture shows settled text transitioning into the active reveal frontier
+            await Task.Delay(520);
+        }
+
+        // Append second batch so local reveal batches capture an active animating delta
+        stream.Document.Append("yet every night at nine the keeper climbed the stairs.");
+        await stream.Document.WhenIdle();
+        stream.State.RecordReveal(54, StreamClock.Now, 110);
+        live.ApplyLatest();
+
+        if (!string.IsNullOrEmpty(dumpDir))
+        {
+            await Task.Delay(kind is StreamRevealKind.BlurIn or StreamRevealKind.Rise ? 140 : 65);
+        }
+
+        using var bmp = host.RenderBitmap(Color.White);
+        Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 80);
+        Assert.Empty(host.Diagnostics);
+
+        if (!string.IsNullOrEmpty(dumpDir))
+        {
+            Directory.CreateDirectory(dumpDir);
+            File.WriteAllBytes(Path.Combine(dumpDir, $"reveal_{kind}.png"), AwAUI.Imaging.PngCodec.Encode(bmp));
+        }
+    }
+
+    [Fact]
+    public void StreamRevealPlayground_RendersPreviewAndControlDockCleanly()
+    {
+        var entry = AwA.Arc.Gallery.Catalog.GalleryCatalog.FindBySlug("markdown");
+        Assert.NotNull(entry);
+        var spec = AwA.Arc.Gallery.Catalog.ComponentDemoRegistry.Get(entry!);
+        Assert.NotEmpty(spec.Examples);
+
+        using var host = new ArcTestHost(width: 820f, height: 680f);
+        host.Mount(new Div
+        {
+            Class = "w-full h-full bg-background p-6",
+            Children = [spec.Examples[0].CreatePreview(new ToastStore())],
+        });
+
+        using var bmp = host.RenderBitmap(Color.White);
+        Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 5000);
+        Assert.Empty(host.Diagnostics);
+
+        if (Environment.GetEnvironmentVariable("AWA_DUMP_REVEAL_DIR") is { Length: > 0 } dumpDir)
+        {
+            Directory.CreateDirectory(dumpDir);
+            File.WriteAllBytes(Path.Combine(dumpDir, "playground.png"), AwAUI.Imaging.PngCodec.Encode(bmp));
+        }
     }
 }

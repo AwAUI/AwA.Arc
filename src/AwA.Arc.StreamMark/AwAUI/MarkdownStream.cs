@@ -28,16 +28,31 @@ public sealed class MarkdownStream : IDisposable
     private CancellationTokenSource? _fallbackCts;
     private bool _tickScheduled;
 
-    public MarkdownStream(StreamPacerOptions? pacing = null, bool smooth = true, TimeSpan? fadeDuration = null, MarkdownProfile? profile = null)
+    public MarkdownStream(
+        StreamPacerOptions? pacing = null,
+        bool smooth = true,
+        TimeSpan? fadeDuration = null,
+        MarkdownProfile? profile = null,
+        StreamRevealOptions? reveal = null)
     {
-        _pacer = new StreamPacer(pacing);
+        var effectiveReveal = reveal ?? (fadeDuration is { } fd
+            ? (fd > TimeSpan.Zero ? StreamRevealOptions.DefaultFade with { Duration = fd } : StreamRevealOptions.None)
+            : StreamRevealOptions.DefaultFade);
+        var effectivePacing = effectiveReveal.ApplyToPacer(pacing);
+        _pacer = new StreamPacer(effectivePacing);
         _smooth = smooth;
         Document = new StreamingDocument(profile);
-        State = new StreamingState(fadeDuration ?? TimeSpan.FromMilliseconds(220));
+        State = new StreamingState(effectiveReveal);
     }
 
     public StreamingDocument Document { get; }
     public StreamingState State { get; }
+
+    public StreamRevealOptions RevealOptions
+    {
+        get => State.RevealOptions;
+        set => State.SetRevealOptions(value);
+    }
 
     public bool ShowCaret
     {
@@ -127,7 +142,7 @@ public sealed class MarkdownStream : IDisposable
             if (!_smooth)
             {
                 Document.Append(text);
-                State.RecordReveal(text.Length, now);
+                State.RecordReveal(text.Length, now, _pacer.EffectiveRate);
             }
             else
             {
@@ -156,7 +171,7 @@ public sealed class MarkdownStream : IDisposable
         if (text.Length > 0)
         {
             Document.Append(text);
-            State.RecordReveal(text.Length, now);
+            State.RecordReveal(text.Length, now, _pacer.EffectiveRate);
         }
         if (_pacer.Backlog > 0) ScheduleTick();
         else if (_completeRequested) Finish();

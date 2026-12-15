@@ -2,6 +2,19 @@ using System.Globalization;
 
 namespace StreamMark.Core.Pacing;
 
+/// <summary>流式文本的入场释放粒度。</summary>
+public enum StreamRevealUnit
+{
+    /// <summary>逐字素簇（逐字母 / 逐汉字）释放（默认）。</summary>
+    Letter,
+
+    /// <summary>逐词释放：英文按单词 + 尾随空白，中日韩按词块/标点释放。</summary>
+    Word,
+
+    /// <summary>逐短语/逐句释放：按逗号、句号、分号、换行等句读边界整句释放。</summary>
+    Phrase,
+}
+
 /// <summary>节奏预设：目标落后时间越短，显示越贴近网络到达，越长越平滑。</summary>
 public enum PacingPreset
 {
@@ -19,10 +32,19 @@ public sealed record StreamPacerOptions
 
     public PacingPreset Preset { get; init; } = PacingPreset.Balanced;
 
-    /// <summary>任何字符从到达到显示的最长等待时间。</summary>
+    /// <summary>流式释放粒度：逐字母（Letter）、逐词（Word）或逐短语/逐句（Phrase）。</summary>
+    public StreamRevealUnit Unit { get; init; } = StreamRevealUnit.Letter;
+
+    /// <summary>
+    /// 可选固定释放速率（字符/秒，例如 110）。设为正数时按稳定速率放出文本；
+    /// 为 null 时使用自适应网络到达速率平滑算法。
+    /// </summary>
+    public double? CharsPerSecond { get; init; }
+
+    /// <summary>任何字符从到达到显示的最长等待时间（仅自适应模式生效）。</summary>
     public TimeSpan MaxLag { get; init; } = TimeSpan.FromMilliseconds(400);
 
-    /// <summary>流结束后放完剩余积压的时间范围。</summary>
+    /// <summary>流结束后放完剩余积压的时间范围（仅自适应模式生效）。</summary>
     public TimeSpan MinDrain { get; init; } = TimeSpan.FromMilliseconds(180);
 
     public TimeSpan MaxDrain { get; init; } = TimeSpan.FromMilliseconds(520);
@@ -101,6 +123,14 @@ public sealed class StreamPacer
     /// <summary>当前平滑后的到达速率（字符/秒）。</summary>
     public double ArrivalRate => _rate;
 
+    /// <summary>当前生效的节奏速率（字符/秒）：固定速率优先，否则返回平滑后的到达速率。</summary>
+    public double EffectiveRate => _options.CharsPerSecond is > 0 and var fixedRate
+        ? fixedRate
+        : (_rate > 0 ? _rate : 110.0);
+
+    /// <summary>当前配置的释放粒度。</summary>
+    public StreamRevealUnit Unit => _options.Unit;
+
     public void Push(ReadOnlySpan<char> text, TimeSpan now)
     {
         if (text.IsEmpty)
@@ -158,7 +188,7 @@ public sealed class StreamPacer
         _tail += text.Length;
     }
 
-    /// <summary>流结束：剩余积压在 MinDrain–MaxDrain 内放完。</summary>
+    /// <summary>流结束：固定速率模式继续按设定速率放完；自适应模式在 MinDrain–MaxDrain 内放完。</summary>
     public void Finish(TimeSpan now)
     {
         if (_finished)
@@ -166,6 +196,11 @@ public sealed class StreamPacer
             return;
         }
         _finished = true;
+        if (_options.CharsPerSecond is > 0 and var fixedRate)
+        {
+            _drainRate = fixedRate;
+            return;
+        }
         var backlog = Backlog;
         var natural = _rate > 0 ? TimeSpan.FromSeconds(backlog / _rate) : _options.MinDrain;
         var drain = natural < _options.MinDrain ? _options.MinDrain : natural > _options.MaxDrain ? _options.MaxDrain : natural;
@@ -188,37 +223,56 @@ public sealed class StreamPacer
         }
         if (backlog > _options.BypassThreshold)
         {
+            _carry = 0;
             return Release((int)backlog, now);
         }
 
-        var rate = Math.Max(_rate, backlog / _options.TargetLag.TotalSeconds);
-        if (_finished)
+        var hasFixedRate = _options.CharsPerSecond is > 0;
+        double rate;
+        if (hasFixedRate)
         {
-            rate = Math.Max(rate, _drainRate);
+            rate = _options.CharsPerSecond!.Value;
         }
-        _carry += rate * dt;
-        var count = (int)Math.Min(_carry, backlog);
-
-        // 最大等待：到达时间早于 now - MaxLag 的字符必须显示
-        var deadline = now - _options.MaxLag;
-        foreach (var (end, time) in _arrivals)
+        else
         {
-            if (time > deadline)
+            rate = Math.Max(_rate, backlog / _options.TargetLag.TotalSeconds);
+            if (_finished)
             {
-                break;
+                rate = Math.Max(rate, _drainRate);
             }
-            count = (int)Math.Max(count, end - _revealed);
         }
 
-        if (_options.SkipCompletedBlocks && backlog > count)
+        var forcedCount = 0;
+        if (!hasFixedRate)
+        {
+            // 最大等待：到达时间早于 now - MaxLag 的字符必须显示
+            var deadline = now - _options.MaxLag;
+            foreach (var (end, time) in _arrivals)
+            {
+                if (time > deadline)
+                {
+                    break;
+                }
+                forcedCount = (int)Math.Max(forcedCount, end - _revealed);
+            }
+        }
+
+        if (_options.SkipCompletedBlocks && backlog > forcedCount)
         {
             var boundary = _buffer.AsSpan(_head, PendingLength).LastIndexOf("\n\n");
             if (boundary >= 0)
             {
-                count = Math.Max(count, boundary + 2);
+                forcedCount = Math.Max(forcedCount, boundary + 2);
             }
         }
 
+        if (_options.Unit != StreamRevealUnit.Letter)
+        {
+            return TickGroupedUnit(now, dt, rate, forcedCount);
+        }
+
+        _carry += rate * dt;
+        var count = Math.Max((int)Math.Min(_carry, backlog), forcedCount);
         if (count <= 0)
         {
             return "";
@@ -227,6 +281,205 @@ public sealed class StreamPacer
         _carry = Math.Max(_carry - text.Length, 0);
         return text;
     }
+
+    private string TickGroupedUnit(TimeSpan now, double dt, double rate, int forcedCount)
+    {
+        _carry += rate * dt;
+        var pending = _buffer.AsSpan(_head, PendingLength);
+        if (pending.IsEmpty)
+        {
+            return "";
+        }
+
+        var totalCut = 0;
+        if (forcedCount > 0)
+        {
+            // MaxLag 强制推进时至少放出 forcedCount，并尽量对齐到完整词/短语边界
+            totalCut = Math.Min(forcedCount, pending.Length);
+        }
+
+        while (_carry >= 0 && totalCut < pending.Length)
+        {
+            var unitLen = MeasureNextUnit(pending[totalCut..], _options.Unit, _finished, out var isComplete);
+            if (unitLen <= 0 || !isComplete)
+            {
+                break;
+            }
+            totalCut += unitLen;
+            _carry -= unitLen;
+            // 短语模式下单帧只放出一个短语，避免相邻两句共享同一时间戳失去逐句节奏
+            if (_options.Unit == StreamRevealUnit.Phrase)
+            {
+                break;
+            }
+        }
+
+        if (totalCut <= 0)
+        {
+            return "";
+        }
+
+        var text = Release(totalCut, now);
+        if (forcedCount > 0 && _carry > 0)
+        {
+            _carry = Math.Max(_carry - text.Length, 0);
+        }
+        return text;
+    }
+
+    private static int MeasureNextUnit(ReadOnlySpan<char> span, StreamRevealUnit unit, bool finished, out bool isComplete)
+    {
+        if (span.IsEmpty)
+        {
+            isComplete = false;
+            return 0;
+        }
+        return unit == StreamRevealUnit.Word
+            ? MeasureNextWord(span, finished, out isComplete)
+            : MeasureNextPhrase(span, finished, out isComplete);
+    }
+
+    private static int MeasureNextWord(ReadOnlySpan<char> span, bool finished, out bool isComplete)
+    {
+        const int MaxWordChars = 24;
+        var i = 0;
+
+        // 换行单独作为一个单元，保持 Markdown 块边界清晰
+        if (span[0] == '\r' || span[0] == '\n')
+        {
+            while (i < span.Length && (span[i] == '\r' || span[i] == '\n')) i++;
+            isComplete = true;
+            return i;
+        }
+
+        // 先消费前导水平空白（若有）
+        while (i < span.Length && (span[i] == ' ' || span[i] == '\t')) i++;
+        if (i >= span.Length)
+        {
+            isComplete = finished || i > 0;
+            return i;
+        }
+
+        if (IsCjk(span[i]))
+        {
+            // 中日韩按 2 字词块推进，遇到标点或非 CJK 提前结束
+            var cjkCount = 0;
+            while (i < span.Length && cjkCount < 2 && IsCjk(span[i]))
+            {
+                i += StringInfo.GetNextTextElementLength(span[i..]);
+                cjkCount++;
+            }
+            // 若紧跟句读标点，附着到该词末尾，避免标点孤立成词
+            while (i < span.Length && IsAttachablePunctuation(span[i]))
+            {
+                i += StringInfo.GetNextTextElementLength(span[i..]);
+            }
+            while (i < span.Length && (span[i] == ' ' || span[i] == '\t')) i++;
+            isComplete = true;
+            return i;
+        }
+
+        if (IsWordChar(span[i]))
+        {
+            while (i < span.Length && i < MaxWordChars && IsWordChar(span[i]))
+            {
+                i += StringInfo.GetNextTextElementLength(span[i..]);
+            }
+            if (!finished && i == span.Length && i < MaxWordChars)
+            {
+                isComplete = false;
+                return 0;
+            }
+            while (i < span.Length && IsAttachablePunctuation(span[i]))
+            {
+                i += StringInfo.GetNextTextElementLength(span[i..]);
+            }
+            while (i < span.Length && (span[i] == ' ' || span[i] == '\t')) i++;
+            isComplete = true;
+            return i;
+        }
+
+        // 其它符号/表情：取一个字素簇及尾随水平空白
+        i += StringInfo.GetNextTextElementLength(span[i..]);
+        while (i < span.Length && (span[i] == ' ' || span[i] == '\t')) i++;
+        isComplete = true;
+        return i;
+    }
+
+    private static int MeasureNextPhrase(ReadOnlySpan<char> span, bool finished, out bool isComplete)
+    {
+        const int MaxPhraseChars = 64;
+        var i = 0;
+        var lastSoftBreak = -1;
+
+        while (i < span.Length && i < MaxPhraseChars)
+        {
+            var ch = span[i];
+            if (ch == '\r' || ch == '\n')
+            {
+                while (i < span.Length && (span[i] == '\r' || span[i] == '\n')) i++;
+                isComplete = true;
+                return i;
+            }
+
+            var step = StringInfo.GetNextTextElementLength(span[i..]);
+            i += step;
+
+            if (IsPhraseDelimiter(ch) && !(ch == '.' && i < span.Length && char.IsAsciiDigit(span[i])))
+            {
+                // 吞并连续标点（如 "..."、"——"）及右引号/右括号
+                while (i < span.Length && (IsPhraseDelimiter(span[i]) || IsClosingBracketOrQuote(span[i])))
+                {
+                    if (span[i] == '\r' || span[i] == '\n') break;
+                    i += StringInfo.GetNextTextElementLength(span[i..]);
+                }
+                while (i < span.Length && (span[i] == ' ' || span[i] == '\t')) i++;
+                isComplete = true;
+                return i;
+            }
+
+            if (ch == ' ' || ch == '\t' || IsCjk(ch))
+            {
+                lastSoftBreak = i;
+            }
+        }
+
+        if (i >= MaxPhraseChars)
+        {
+            isComplete = true;
+            return lastSoftBreak > 0 ? lastSoftBreak : i;
+        }
+
+        if (finished)
+        {
+            isComplete = true;
+            return span.Length;
+        }
+
+        isComplete = false;
+        return 0;
+    }
+
+    private static bool IsWordChar(char ch) =>
+        (ch <= 0x7F && (char.IsAsciiLetterOrDigit(ch) || ch is '\'' or '-' or '_'))
+        || ch == '’'
+        || (!IsCjk(ch) && char.IsLetterOrDigit(ch));
+
+    private static bool IsCjk(char ch) =>
+        (ch >= '\u4E00' && ch <= '\u9FFF')
+        || (ch >= '\u3400' && ch <= '\u4DBF')
+        || (ch >= '\u3040' && ch <= '\u30FF')
+        || (ch >= '\uAC00' && ch <= '\uD7AF');
+
+    private static bool IsPhraseDelimiter(char ch) =>
+        ch is ',' or '.' or '!' or '?' or ';' or ':' or '—' or '…'
+            or '，' or '。' or '！' or '？' or '；' or '：' or '、';
+
+    private static bool IsClosingBracketOrQuote(char ch) =>
+        ch is '"' or '\'' or ')' or ']' or '”' or '’' or '）' or '】' or '》' or '」' or '』';
+
+    private static bool IsAttachablePunctuation(char ch) =>
+        IsPhraseDelimiter(ch) || IsClosingBracketOrQuote(ch);
 
     /// <summary>
     /// 已显示文本中第 <paramref name="offset"/> 个字符的显示时间；早于记录窗口的字符返回 null（视为早已完全显示）。

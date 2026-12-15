@@ -67,6 +67,8 @@ public class Markdown : Component
     public bool OpensLinks { get; set; } = true;
     public bool UseMonarchHighlighting { get; set; } = true;
     public bool IsTaskInteractionEnabled { get; set; }
+    public StreamRevealOptions? StreamReveal { get; set; }
+    public bool ShowStreamCaret { get; set; } = true;
     public TimeSpan? RevealFadeDuration { get; set; }
     public bool RevealFadeInReducedMotion { get; set; } = true;
     public bool IsPaced { get; set; } = true;
@@ -109,7 +111,11 @@ public class Markdown : Component
                 pacing: null,
                 smooth: IsPaced,
                 fadeDuration: ResolveFadeDuration(),
-                profile: services.Profile);
+                profile: services.Profile,
+                reveal: ResolveRevealOptions())
+            {
+                ShowCaret = ShowStreamCaret,
+            };
             Stream = _ownStream;
             SubscribeStream(_ownStream);
             UpdateSource();
@@ -213,6 +219,8 @@ public class Markdown : Component
         && OpensLinks == o.OpensLinks
         && UseMonarchHighlighting == o.UseMonarchHighlighting
         && IsTaskInteractionEnabled == o.IsTaskInteractionEnabled
+        && Equals(StreamReveal, o.StreamReveal)
+        && ShowStreamCaret == o.ShowStreamCaret
         && RevealFadeDuration == o.RevealFadeDuration
         && RevealFadeInReducedMotion == o.RevealFadeInReducedMotion
         && IsPaced == o.IsPaced
@@ -237,6 +245,8 @@ public class Markdown : Component
         OpensLinks = o.OpensLinks;
         UseMonarchHighlighting = o.UseMonarchHighlighting;
         IsTaskInteractionEnabled = o.IsTaskInteractionEnabled;
+        StreamReveal = o.StreamReveal;
+        ShowStreamCaret = o.ShowStreamCaret;
         RevealFadeDuration = o.RevealFadeDuration;
         RevealFadeInReducedMotion = o.RevealFadeInReducedMotion;
         IsPaced = o.IsPaced;
@@ -316,6 +326,41 @@ public class Markdown : Component
         ArcMotionLevel.Reduced => RevealFadeInReducedMotion ? s_fastFade : TimeSpan.Zero,
         _ => TimeSpan.Zero,
     };
+
+    private StreamRevealOptions ResolveRevealOptions()
+    {
+        var configured = StreamReveal;
+        var motion = ArcThemeManager.Peek().MotionLevel;
+        if (motion == ArcMotionLevel.Off)
+        {
+            return configured is null
+                ? StreamRevealOptions.None
+                : StreamRevealOptions.None with { Unit = configured.Unit, CharsPerSecond = configured.CharsPerSecond };
+        }
+        if (motion == ArcMotionLevel.Reduced)
+        {
+            if (!RevealFadeInReducedMotion || configured?.Kind == StreamRevealKind.None)
+            {
+                return configured is null
+                    ? StreamRevealOptions.None
+                    : StreamRevealOptions.None with { Unit = configured.Unit, CharsPerSecond = configured.CharsPerSecond };
+            }
+            return StreamRevealOptions.DefaultFade with
+            {
+                Duration = s_fastFade,
+                Unit = configured?.Unit ?? StreamRevealUnit.Letter,
+                CharsPerSecond = configured?.CharsPerSecond,
+            };
+        }
+        if (configured is not null)
+        {
+            return configured;
+        }
+        var fade = RevealFadeDuration ?? s_standardFade;
+        return fade > TimeSpan.Zero
+            ? StreamRevealOptions.DefaultFade with { Duration = fade }
+            : StreamRevealOptions.None;
+    }
 
     private void SyncSourceIfChanged(bool initial)
     {
