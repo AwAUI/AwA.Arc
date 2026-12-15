@@ -2,6 +2,33 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.8] - 2026-12-15
+
+### 新增与完善
+
+- **响应式虚拟化网格 `VirtualizingUniformWrapPanel`（#10）**：
+  - 在 `AwA.Arc.Primitives` 新增 `VirtualizingUniformWrapPanel` 与 `VirtualizingUniformWrapPanelController`，基于 AwAUI `Virtualizer`（`Lanes` 网格）与 `VirtualizerRecyclingPool`（O(1) 槽位复用），按视口宽度与 `MinItemWidth` / `MinColumns` / `MaxColumns` / 行列间距自动重算列数与等宽卡片尺寸，支持 `ScrollToIndex` 与活跃项槽位钉住（`PinIndex` / `PinnedIndex`）。
+- **高频只读快路径参数字段 `LazyValueField`（#11）**：
+  - 在 `AwA.Arc.Primitives` 新增 `LazyValueField` 与 `LazyValueFieldController`：空闲与 `IsReadOnly` 态采用零输入树轻量文本路径，适合数百点位高频轮询；点击/激活时懒挂载内置编辑器（`Text` / `Numeric` / `SignedNumeric` / `Digits`）或自定义 `EditorBuilder`，支持受控 `IsEditing`、`CommitOnBlur`、脏值指示、`Min`/`Max` 范围与自定义校验及 `EditStarted` / `Committed` / `Canceled` 生命周期回调。
+- **屏幕键盘触摸浮层宿主 `OnScreenKeyboardHost`（#12）**：
+  - 在 `AwA.Arc.Primitives` 新增 `OnScreenKeyboardHost`、`OnScreenKeyboardHostController` 与 `OnScreenKeyboardInput` 附着辅助，并在 `OnScreenKeyboard` 补充 `TargetElement` 与 `OnKeyDispatched`。
+  - 支持 `TouchOnly` / `Always` / `Manual` 触摸条件唤起（忽略鼠标点击，自动兼容 `LazyValueField`）、底部 `Portal` 不抢焦点派发（避免误触发 `Blur` 提交）、数字范围提示与实时越界校验栏，以及键盘遮挡时的自动滚动与视口避让。
+- **StreamMark 流式文本显现与定速节流**：
+  - 新增按词/短语显现单位、固定速率节流（`StreamPacer`）与流式渐显特效（`StreamRevealEffect` / `StreamRevealPainter`），集成至 `Markdown` 与 `ChatThread`，并在画廊新增 `StreamRevealPlaygroundDemo`。
+
+### 文档
+
+- **TKCode.Arc → AwA.Arc 迁移对照指南（#13）**：
+  - 新增 `docs/migration-from-tkcode-arc.md`，提供 NuGet 包 ID（`AwAUI.Arc*`）与命名空间（`AwA.Arc*`）对照、完整控件映射表、`ArcDesignTokens` / `--arc-*` / Tailwind v4 设计令牌映射与工业 HMI 联合示例；同步更新 `README.md` / `README.zh-CN.md` 并修正包数描述为 62。
+
+### 依赖
+
+- 发布包按 AwAUI `v0.2.17` 构建，nupkg 中的 `AwAUI.*` 依赖版本同步为 `0.2.17`。
+
+### 测试
+
+- 新增 `IndustrialControlsTests`（9 项测试），覆盖响应式虚拟化与槽位复用、`LazyValueField` 空闲快路径与校验生命周期、`OnScreenKeyboardHost` 仅触摸唤起/防抢焦点/范围校验/视口避让及三组件端到端联动；新增 `StreamMarkTests` 流式显现回归测试。
+
 ## [0.1.7] - 2026-12-15
 
 ### 修复
