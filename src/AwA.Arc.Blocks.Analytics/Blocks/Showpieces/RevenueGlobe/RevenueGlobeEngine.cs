@@ -17,7 +17,7 @@ internal sealed class RevenueGlobeEngine
 {
     internal sealed class CityCache
     {
-        public required GlobeCityFlow Flow;
+        public required RevenueCityFlow Flow;
         public GlobeVec3 Unit;
         public GlobeVec3 TangentU;
         public GlobeVec3 TangentV;
@@ -53,6 +53,7 @@ internal sealed class RevenueGlobeEngine
 
     private readonly PathBuilder _arcPath = new();
     private readonly PathBuilder _ringPath = new();
+    private readonly ShowpieceCanvasText _text = new();
     private readonly List<CityCache> _cities = new();
     private readonly List<FlightArc> _flights = new(24);
     private readonly List<SurfaceRing> _rings = new(24);
@@ -101,7 +102,7 @@ internal sealed class RevenueGlobeEngine
         (_hqU, _hqV) = RevenueGlobeMath.Tangents(_hqUnit);
     }
 
-    public void SyncCities(ReadOnlySpan<(GlobeCityFlow City, double DayUsd, double HourUsd)> totals)
+    public void SyncCities(ReadOnlySpan<(RevenueCityFlow City, double DayUsd, double HourUsd)> totals)
     {
         bool geometryDirty = _cities.Count != totals.Length;
         if (!geometryDirty)
@@ -291,6 +292,79 @@ internal sealed class RevenueGlobeEngine
         });
     }
 
+    // ---- Component-facing adapters (data sync, pointer routing, per-city focus) ----
+
+    private Point _pointerDownAt;
+    private bool _pointerMoved;
+
+    /// <summary>Syncs the visible cities with their revenue accumulated up to <paramref name="dayProgress"/> (0..1).</summary>
+    public void SetData(IReadOnlyList<RevenueCityFlow> visible, double dayProgress)
+    {
+        double progress = Math.Clamp(dayProgress, 0.0, 1.0);
+        var totals = new (RevenueCityFlow City, double DayUsd, double HourUsd)[visible.Count];
+        for (int i = 0; i < totals.Length; i++)
+        {
+            var c = visible[i];
+            totals[i] = (c, c.DayUsd * progress, c.DayUsd / 24.0);
+        }
+        SyncCities(totals);
+    }
+
+    public void PointerDown(Point p)
+    {
+        _pointerDownAt = p;
+        _pointerMoved = false;
+        BeginDrag(p);
+    }
+
+    /// <summary>Routes a move to drag rotation or hover hit-testing; returns true when a repaint is needed.</summary>
+    public bool PointerMove(Point p)
+    {
+        if (_dragging)
+        {
+            float dx = p.X - _pointerDownAt.X, dy = p.Y - _pointerDownAt.Y;
+            if (dx * dx + dy * dy > 16f) _pointerMoved = true;
+            MoveDrag(p);
+            return true;
+        }
+        return UpdateHover(p);
+    }
+
+    /// <summary>Ends a drag; returns the clicked city when the pointer did not travel (a tap), otherwise null.</summary>
+    public string? PointerUp(Point p)
+    {
+        bool wasDragging = _dragging;
+        EndDrag();
+        return wasDragging && !_pointerMoved ? HitTestCity(p) : null;
+    }
+
+    public bool NeedsAnimation(bool playing) => playing || HasActiveMotion;
+
+    public void FlyToCity(string cityName, bool instant)
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            var f = _cities[i].Flow;
+            if (string.Equals(f.City, cityName, StringComparison.Ordinal))
+            {
+                FlyToLatLon(f.LatDeg, f.LonDeg, animate: !instant);
+                return;
+            }
+        }
+    }
+
+    public void LaunchPulseForCity(string cityName)
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            if (string.Equals(_cities[i].Flow.City, cityName, StringComparison.Ordinal))
+            {
+                LaunchSamplePayment(i);
+                return;
+            }
+        }
+    }
+
     public bool Step(double dt, bool playing, ArcMotionLevel motion)
     {
         dt = Math.Clamp(dt, 0.001, 0.05);
@@ -406,6 +480,7 @@ internal sealed class RevenueGlobeEngine
         if (box.Width <= 4f || box.Height <= 4f) return;
 
         var dc = ctx.DrawingContext;
+        var te = ctx.TextEngine;
         var tokens = ArcThemeManager.PeekTokens();
 
         float cx = box.Left + box.Width * 0.5f;
@@ -427,11 +502,13 @@ internal sealed class RevenueGlobeEngine
         // up = forward x right (points north-projected)
         float ux = -sinLat * cosLon, uy = -sinLat * sinLon, uz = cosLat;
 
-        // 1. Subtle globe sphere disc + rim
-        dc.FillCircle(new Point(cx, cy), radius, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.52));
+        // 1. Subtle atmospheric halo + globe sphere disc + rim (independent VectorPath via ToPath!)
+        dc.FillCircle(new Point(cx, cy), radius + 10f * scale, ArcColor.WithOpacity(tokens.Accent, 0.045));
+        dc.FillCircle(new Point(cx, cy), radius, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.62));
+        dc.FillCircle(new Point(cx - radius * 0.16f, cy - radius * 0.16f), radius * 0.72f, ArcColor.WithOpacity(tokens.Surface, 0.34));
         _ringPath.Clear();
         _ringPath.AddCircle(new Point(cx, cy), radius);
-        dc.StrokePath(_ringPath.ToPathShared(), ArcColor.WithOpacity(tokens.BorderStrong, 0.55), new Stroke(1.25f));
+        dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(tokens.BorderStrong, 0.65), new Stroke(1.25f));
 
         // 2. Ocean Fibonacci lattice dots (8 depth buckets, front-side only)
         var ocean = land.OceanRaw;
@@ -498,7 +575,7 @@ internal sealed class RevenueGlobeEngine
             }
             if (started)
             {
-                dc.StrokePath(_ringPath.ToPathShared(), ArcColor.WithOpacity(baseCol, fade * 0.85), new Stroke(1.35f * scale, StrokeCap.Round));
+                dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(baseCol, fade * 0.85), new Stroke(1.35f * scale, StrokeCap.Round));
             }
         }
 
@@ -590,19 +667,48 @@ internal sealed class RevenueGlobeEngine
                 double ringA = RevenueGlobeMath.CityRingAlpha(depth);
                 _ringPath.Clear();
                 _ringPath.AddCircle(pt, ringR);
-                dc.StrokePath(_ringPath.ToPathShared(), ArcColor.WithOpacity(pulseCol, ringA), new Stroke(1.5f * scale));
+                dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(pulseCol, ringA), new Stroke(1.6f * scale));
             }
         }
 
-        // 7. HQ beacon (San Francisco)
+        // 7. HQ beacon (San Francisco) + crisp pill label
         float hqx = (float)_hqUnit.X, hqy = (float)_hqUnit.Y, hqz = (float)_hqUnit.Z;
         float hqDepth = hqx * fx + hqy * fy + hqz * fz;
         if (hqDepth > -0.15f)
         {
             var hqPt = new Point(cx + (hqx * rx + hqy * ry) * radius, cy - (hqx * ux + hqy * uy + hqz * uz) * radius);
             double hqA = RevenueGlobeMath.HqAlpha(Math.Max(0, hqDepth));
-            dc.FillCircle(hqPt, 8.5f * scale, ArcColor.WithOpacity(tokens.Success, hqA * 0.25));
-            dc.FillCircle(hqPt, 4.2f * scale, ArcColor.WithOpacity(tokens.Success, hqA));
+            dc.FillCircle(hqPt, 9.5f * scale, ArcColor.WithOpacity(tokens.Success, hqA * 0.24));
+            _ringPath.Clear();
+            _ringPath.AddCircle(hqPt, 6.8f * scale);
+            dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(tokens.Success, hqA * 0.65), new Stroke(1.1f * scale));
+            dc.FillCircle(hqPt, 3.8f * scale, ArcColor.WithOpacity(tokens.Success, hqA));
+            if (hqDepth > 0.15f)
+            {
+                _text.Draw(dc, te, "SF HQ", new Point(hqPt.X + 8f * scale, hqPt.Y - 1f), ArcColor.WithOpacity(tokens.Success, hqA), 9.5f, AwAUI.Graphics.Text.FontWeight.SemiBold, alignY: 0.5f);
+            }
+        }
+
+        // 8. Floating tooltip for hovered or selected city
+        string? tipCityName = HoveredCity ?? SelectedCity;
+        if (!string.IsNullOrEmpty(tipCityName))
+        {
+            for (int i = 0; i < _cities.Count; i++)
+            {
+                var c = _cities[i];
+                if (!c.Visible || !string.Equals(c.Flow.City, tipCityName, StringComparison.Ordinal)) continue;
+                _text.DrawTooltipCard(
+                    dc,
+                    te,
+                    box,
+                    c.LastScreenPt,
+                    c.Flow.City,
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} · {1} today", c.Flow.Region, BlockParts.FormatCurrency(c.DayUsd)),
+                    pulseCol,
+                    tokens,
+                    HoveredCity is not null ? "Live" : "Focus");
+                break;
+            }
         }
     }
 
@@ -631,7 +737,7 @@ internal sealed class RevenueGlobeEngine
             else _arcPath.LineTo(pt);
         }
 
-        dc.StrokePath(_arcPath.ToPathShared(), ArcColor.WithOpacity(color, baseAlpha * tierMul), new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
+        dc.StrokePath(_arcPath.ToPath(), ArcColor.WithOpacity(color, baseAlpha * tierMul), new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
     }
 
     private static double NormalizeAngle(double rad)

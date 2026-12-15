@@ -1,54 +1,58 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Single architectural stratum rendered in <see cref="ExplodedView"/>.</summary>
-public sealed record ExplodedLayer(string Id, string Name, string Tagline, string Caption, IReadOnlyList<string> Highlights, int ColorIndex);
+/// <summary>One stratum in the 3D layered UI stack rendered by <see cref="ExplodedView"/>.</summary>
+public sealed record ExplodedLayer(string Id, string Name, string Role, string Description, int ColorIndex);
 
 /// <summary>
-/// Layered 3D product architecture explorer (1:1 port of official <c>TKCode.Arc/Blocks/Showpieces/ExplodedView</c>):
+/// Layered 3D exploded UI product view (1:1 port of official <c>uiarc.dev/components/blocks/exploded-view</c>):
 /// <para>
-/// Projects parallel architecture strata through a true 3D perspective camera (<c>perspective = 2400</c>,
-/// <c>rotateX(60°) rotateZ(-40°)</c>) on a retained <see cref="DrawingSurface"/> with 60Hz spring-interpolated
-/// explosion &amp; per-layer lift, direct canvas quad hit-testing (hover &amp; click any layer), drag-to-orbit tilt/turn,
-/// callout anchor connectors, and zero per-frame DOM rebuilds or idle timers.
+/// Renders a live 5-layer Tally budgeting phone screen (<c>Surface</c>, <c>Layout Grid</c>, <c>Content</c>,
+/// <c>Controls</c>, <c>Floating Overlay</c>) in true 3D perspective projection on a retained <see cref="DrawingSurface"/>.
+/// As the stack explodes, the phone screen tilts back, all five strata separate cleanly with realistic 3D UI
+/// artwork and drop shadows, flat-space callout labels with leader lines follow each layer, and 7 story stops
+/// (Assembled → 5 layers → Reassembled) take each layer into focus with zero per-frame DOM rebuilds and zero idle timers.
 /// </para>
 /// </summary>
 public sealed partial class ExplodedView : Component
 {
-    private const double DefaultPerspective = 2400.0;
-    private const double DefaultTiltDeg = 58.0;
-    private const double DefaultTurnDeg = -36.0;
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<double> _explodePct = new(72.0);
-    private readonly State<string> _selectedLayerId = new("motion");
+    private readonly State<double> _explodePct = new(68.0);
+    private readonly State<string> _activeLayerId = new("content");
+    private readonly State<int> _stopIndex = new(3); // 0=Assembled, 1..5=Layers bottom..top, 6=Reassembled
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly PathBuilder _planePath = new();
-    private readonly PathBuilder _shadowPath = new();
+    private readonly ShowpieceCanvasText _text = new();
 
-    // Imperative 60Hz spring state (0 DOM rebuilds during explode/hover/orbit!)
-    private float _currentExplode = 0.72f;
-    private float _targetExplode = 0.72f;
+    // Imperative 60Hz spring state (0 DOM rebuilds during explode/orbit/focus!)
+    private float _currentExplode = 0.68f;
+    private float _targetExplode = 0.68f;
     private float _explodeVel;
-    private float _turnOffsetDeg;
-    private float _tiltOffsetDeg;
+    private float _yawDeg = -32f;
+    private float _targetYaw = -32f;
+    private float _pitchDeg = 38f;
+    private float _targetPitch = 38f;
+
     private bool _dragging;
+    private bool _dragMoved;
+    private Point _downPos;
     private Point _lastPointer;
-    private int _hoveredLayerIdx = -1;
-    private Point[,] _projectedQuads = new Point[0, 4];
+    private string? _hoveredLayerId;
+    private readonly Point[][] _projectedQuads = new Point[8][];
     private IReadOnlyList<ExplodedLayer> _lastLayers = Array.Empty<ExplodedLayer>();
-    private int _lastSelIdx;
 
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private IDisposable? _frameSchedule;
@@ -61,31 +65,47 @@ public sealed partial class ExplodedView : Component
     internal int PaintCount { get; private set; }
     internal int FrameTickCount { get; private set; }
     internal bool IsAnimationLoopActive => _frameSchedule is not null;
-    internal int HoveredLayerIndex => _hoveredLayerIdx;
+    internal string? HoveredLayerId => _hoveredLayerId;
 
-    public string Title { get; set; } = "Exploded architecture stack";
-    public string Subtitle { get; set; } = "Drag the explode slider to separate system layers and inspect each stratum's responsibilities.";
+    public string Title { get; set; } = "Built in layers";
+    public string Subtitle { get; set; } = "Take the Tally home screen apart. Five 3D layers separate with callout labels, take turns in focus, and close into one calm surface.";
     public IReadOnlyList<ExplodedLayer> Layers { get; set; } = DefaultLayers;
     public ArcMotionLevel? MotionLevel { get; set; }
     public Action<ExplodedView>? OnReady { get; set; }
+    public Action<int>? OnStopChange { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public double ActiveExplodePercent => _explodePct.Peek();
-    public string ActiveLayerId => _selectedLayerId.Peek();
+    public string ActiveLayerId => _activeLayerId.Peek();
+    public int ActiveStopIndex => _stopIndex.Peek();
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
-    /// <summary>Animates the stack to a target explosion percentage (0–100).</summary>
-    public void SetExplodePercent(double pct)
+    /// <summary>Smoothly springs the 3D stack separation to <paramref name="percent"/> (0 = flat assembled screen, 100 = fully exploded).</summary>
+    public void SetExplodePercent(double percent)
     {
-        double clamped = Math.Clamp(pct, 0, 100);
+        double clamped = Math.Clamp(percent, 0.0, 100.0);
         _explodePct.Value = clamped;
         _targetExplode = (float)(clamped / 100.0);
+        if (clamped <= 2.0)
+        {
+            _targetYaw = 0f;
+            _targetPitch = 0f;
+            if (_stopIndex.Peek() is > 0 and < 6) _stopIndex.Value = 0;
+        }
+        else
+        {
+            if (MathF.Abs(_targetYaw) < 8f) _targetYaw = -32f;
+            if (_targetPitch < 14f) _targetPitch = 38f;
+        }
+
         if (EffectiveMotionLevel != ArcMotionLevel.Full)
         {
             _currentExplode = _targetExplode;
             _explodeVel = 0f;
+            _yawDeg = _targetYaw;
+            _pitchDeg = _targetPitch;
             InvalidateSurface();
         }
         else
@@ -94,22 +114,57 @@ public sealed partial class ExplodedView : Component
         }
     }
 
-    /// <summary>Selects a layer by ID and smoothly expands the stack if collapsed.</summary>
+    /// <summary>Jumps to one of the 7 story stops (0 = Assembled, 1..5 = Layers bottom-to-top, 6 = Reassembled).</summary>
+    public void SetStop(int stop)
+    {
+        var layers = Layers ?? Array.Empty<ExplodedLayer>();
+        int clamped = Math.Clamp(stop, 0, Math.Max(1, layers.Count + 1));
+        _stopIndex.Value = clamped;
+        OnStopChange?.Invoke(clamped);
+
+        if (clamped == 0 || clamped > layers.Count)
+        {
+            SetExplodePercent(0);
+            _announcement.Value = clamped == 0 ? "Assembled phone screen." : "Reassembled into one calm surface.";
+            return;
+        }
+
+        var layer = layers[clamped - 1];
+        _activeLayerId.Value = layer.Id;
+        _targetYaw = -32f + (clamped - 3) * 3.5f;
+        _targetPitch = 38f;
+        SetExplodePercent(82);
+        _announcement.Value = "Focused layer " + layer.Name + ": " + layer.Role;
+    }
+
+    /// <summary>Selects a layer by ID (auto-explodes to 75% if currently collapsed).</summary>
     public void SelectLayer(string id)
     {
-        _selectedLayerId.Value = id;
+        _activeLayerId.Value = id;
         var layers = Layers ?? Array.Empty<ExplodedLayer>();
+        int matchedIdx = -1;
         for (int i = 0; i < layers.Count; i++)
         {
             if (string.Equals(layers[i].Id, id, StringComparison.Ordinal))
             {
-                _announcement.Value = "Focused layer " + layers[i].Name;
+                matchedIdx = i;
                 break;
             }
         }
-        if (_explodePct.Peek() < 35)
+        if (matchedIdx >= 0)
         {
-            SetExplodePercent(75);
+            _stopIndex.Value = matchedIdx + 1;
+            OnStopChange?.Invoke(matchedIdx + 1);
+            _announcement.Value = "Inspecting layer " + layers[matchedIdx].Name + ": " + layers[matchedIdx].Role;
+        }
+        else
+        {
+            _announcement.Value = "Inspecting layer " + id + ".";
+        }
+
+        if (_explodePct.Peek() < 30.0)
+        {
+            SetExplodePercent(75.0);
         }
         else
         {
@@ -126,33 +181,25 @@ public sealed partial class ExplodedView : Component
     {
         BuildCount++;
         var layers = Layers ?? Array.Empty<ExplodedLayer>();
-        _lastLayers = layers;
         if (layers.Count == 0)
         {
             return BlockParts.Shell("arc-block-exploded-view", Class, Rest, [BlockParts.HeaderBar(Title, Subtitle)]);
         }
 
-        double pct = Math.Clamp(_explodePct.Value, 0, 100);
-        _targetExplode = (float)(pct / 100.0);
+        _lastLayers = layers;
+        double explodePct = Math.Clamp(_explodePct.Value, 0, 100);
+        _targetExplode = (float)(explodePct / 100.0);
         if (EffectiveMotionLevel != ArcMotionLevel.Full)
         {
             _currentExplode = _targetExplode;
             _explodeVel = 0f;
+            _yawDeg = _targetYaw;
+            _pitchDeg = _targetPitch;
         }
 
-        string selId = _selectedLayerId.Value;
-        int selIdx = 0;
-        for (int i = 0; i < layers.Count; i++)
-        {
-            if (string.Equals(layers[i].Id, selId, StringComparison.Ordinal)) { selIdx = i; break; }
-        }
-        _lastSelIdx = selIdx;
-        var active = layers[selIdx];
-
-        if (_projectedQuads.GetLength(0) != layers.Count)
-        {
-            _projectedQuads = new Point[layers.Count, 4];
-        }
+        string activeId = _activeLayerId.Value;
+        int stop = Math.Clamp(_stopIndex.Value, 0, layers.Count + 1);
+        var active = layers.FirstOrDefault(l => string.Equals(l.Id, activeId, StringComparison.Ordinal)) ?? layers[^1];
 
         UseEffect(() =>
         {
@@ -161,113 +208,106 @@ public sealed partial class ExplodedView : Component
                 _readyFired = true;
                 OnReady?.Invoke(this);
             }
-            if (MathF.Abs(_targetExplode - _currentExplode) > 0.002f)
-            {
-                EnsureAnimationLoop();
-            }
             return StopAnimationLoop;
         });
 
-        var presets = new Div
+        var trailing = new Div
         {
-            Class = "flex items-center gap-1.5",
+            Class = "flex items-center gap-1.5 flex-wrap",
             Children =
             [
-                BlockParts.PillButton("Collapsed", pct <= 5, () =>
+                BlockParts.PillButton("Assembled", explodePct < 10, () => SetStop(0)),
+                BlockParts.PillButton("Exploded", explodePct >= 60, () =>
                 {
-                    SetExplodePercent(0);
-                    _announcement.Value = "Collapsed architecture stack.";
+                    if (stop == 0 || stop > layers.Count) SetStop(Math.Min(3, layers.Count));
+                    else SetExplodePercent(82);
                 }),
-                BlockParts.PillButton("Exploded", pct >= 85, () =>
-                {
-                    SetExplodePercent(100);
-                    _announcement.Value = "Fully exploded architecture stack.";
-                }),
+                BlockParts.PillButton("←", false, () => SetStop((stop - 1 + (layers.Count + 2)) % (layers.Count + 2))),
+                BlockParts.PillButton("→", false, () => SetStop((stop + 1) % (layers.Count + 2))),
             ],
         };
 
-        // True 3D perspective layer stack on retained DrawingSurface (0 DOM rebuilds!)
         _paintDelegate ??= PaintSurface;
         var surface = new DrawingSurface(_paintDelegate)
         {
             Ref = _surfaceRef,
             Width = 520f,
-            Height = 310f,
+            Height = 396f,
             PaintVersion = _paintVersion,
             ClipToBounds = true,
-            Style = "width: 100%; height: 310px;",
+            Style = "width: 100%; height: 396px;",
             Class = "block select-none",
         };
         surface.Attributes["data-slot"] = "arc-exploded-view-surface";
 
         var stage = new Div
         {
-            Class = "relative w-full overflow-hidden rounded-control cursor-grab active:cursor-grabbing select-none",
+            Class = "relative w-full overflow-hidden rounded-panel border border-border bg-surface-raised cursor-grab active:cursor-grabbing select-none",
             OnPointerDown = OnStagePointerDown,
             OnPointerMove = OnStagePointerMove,
             OnPointerUp = OnStagePointerUp,
-            Children = [surface],
+            Children =
+            [
+                surface,
+                new Div
+                {
+                    Class = "flex items-center gap-3 border-t border-border-subtle bg-surface px-4 py-2.5",
+                    Children =
+                    [
+                        new UIText("Separation") { Class = "text-xs font-medium text-secondary shrink-0" },
+                        new Div
+                        {
+                            Class = "flex-1 min-w-[100px]",
+                            Children =
+                            [
+                                new Slider
+                                {
+                                    Min = 0,
+                                    Max = 100,
+                                    Step = 2,
+                                    Value = explodePct,
+                                    ValueChanged = SetExplodePercent,
+                                },
+                            ],
+                        },
+                        new UIText(explodePct.ToString("0", CultureInfo.InvariantCulture) + "%") { Class = "text-xs font-semibold text-foreground tabular-nums w-9 text-right shrink-0" },
+                    ],
+                },
+            ],
         };
         stage.Attributes["data-slot"] = "arc-exploded-view-stage";
 
-        // Layer picker list (sidebar)
-        var layerButtons = new NodeList(layers.Count);
-        for (int i = 0; i < layers.Count; i++)
+        // 7-stop narrative stepper bar (0 Assembled, 1..5 Layers, 6 Reassembled)
+        var stopButtons = new NodeList(layers.Count + 2);
+        for (int s = 0; s <= layers.Count + 1; s++)
         {
-            var l = layers[i];
-            string lid = l.Id;
-            bool isSel = i == selIdx;
-            Color swatch = BlockParts.SeriesColor(l.ColorIndex);
-
-            var btn = new UIButton
+            int capturedStop = s;
+            bool isCurrent = s == stop;
+            string sLabel = s == 0 ? "0 · Flat" : (s > layers.Count ? "6 · Done" : "L" + s.ToString(CultureInfo.InvariantCulture));
+            var sb = new UIButton
             {
-                Key = lid,
+                Key = "stop-" + s.ToString(CultureInfo.InvariantCulture),
                 Class = BlockParts.Cn(
-                    "arc-analytics-layer flex items-center justify-between gap-2.5 rounded-control border px-3 py-2.5 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    isSel ? "border-accent bg-accent-subtle/40" : "border-border bg-surface hover:bg-surface-muted"),
-                OnClick = _ => SelectLayer(lid),
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-2.5 min-w-0",
-                        Children =
-                        [
-                            new Div { Class = "size-2.5 rounded-pill shrink-0", Style = "background-color: " + Oklch.ToCssHex(swatch) + ";" },
-                            new Div
-                            {
-                                Class = "flex flex-col min-w-0",
-                                Children =
-                                [
-                                    new UIText(l.Name) { Class = "text-xs font-semibold text-foreground truncate" },
-                                    new UIText(l.Tagline) { Class = "text-[11px] text-muted truncate" },
-                                ],
-                            },
-                        ],
-                    },
-                    new Span("L" + (layers.Count - i).ToString(CultureInfo.InvariantCulture)) { Class = "text-[10px] font-semibold text-muted tabular-nums" },
-                ],
+                    "inline-flex h-7 items-center justify-center rounded-pill border px-2.5 text-[11px] font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors",
+                    isCurrent ? "border-accent bg-accent text-accent-foreground" : "border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
+                OnClick = _ => SetStop(capturedStop),
+                Children = [new UIText(sLabel)],
             };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["aria-pressed"] = isSel ? "true" : "false";
-            layerButtons.Add(btn);
+            sb.Attributes["type"] = "button";
+            if (isCurrent) sb.Attributes["aria-current"] = "step";
+            stopButtons.Add(sb);
         }
 
-        // Focused layer caption card
-        var highlightChips = new NodeList(active.Highlights.Count);
-        for (int i = 0; i < active.Highlights.Count; i++)
-        {
-            highlightChips.Add(new Badge
-            {
-                Key = active.Id + "-hl-" + i.ToString(CultureInfo.InvariantCulture),
-                Variant = BadgeVariant.Outline,
-                Children = [new UIText(active.Highlights[i])],
-            });
-        }
+        // Focused stop narrative caption
+        (string capTitle, string capTag, string capBody) = stop == 0
+            ? ("Assembled screen", "Stop 0 / 6", "At rest, all five strata lock together into one calm budgeting screen with zero visible seams.")
+            : stop > layers.Count
+                ? ("Back into one surface", "Stop 6 / 6", "Every layer glides back to z = 0, restoring the unified Tally home screen.")
+                : (active.Name, "L" + stop.ToString(CultureInfo.InvariantCulture) + " · " + active.Role, active.Description);
 
         var captionCard = new Div
         {
-            Class = "flex flex-col gap-2 rounded-panel border border-accent/40 bg-accent-subtle/25 p-4",
+            Class = "flex flex-col gap-1.5 rounded-panel border border-accent/40 bg-accent-subtle/20 px-4 py-3",
             Children =
             [
                 new Div
@@ -275,46 +315,62 @@ public sealed partial class ExplodedView : Component
                     Class = "flex items-center justify-between gap-2",
                     Children =
                     [
-                        new UIText(active.Name) { Class = "text-sm font-semibold text-foreground" },
-                        new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText(active.Tagline)] },
+                        new UIText(capTitle) { Class = "text-sm font-semibold text-foreground" },
+                        new Badge { Variant = BadgeVariant.Accent, Children = [new UIText(capTag)] },
                     ],
                 },
-                new UIText(active.Caption) { Class = "text-xs text-secondary leading-relaxed" },
-                new Div { Class = "flex items-center gap-1.5 flex-wrap pt-1", Children = highlightChips },
+                new UIText(capBody) { Class = "text-xs text-secondary leading-relaxed" },
             ],
         };
 
-        var sliderBar = new Div
+        // Layer stack selector (top to bottom: L5 .. L1)
+        var layerButtons = new NodeList(layers.Count);
+        for (int i = layers.Count - 1; i >= 0; i--)
         {
-            Class = "flex items-center gap-3 rounded-panel border border-border bg-surface-raised px-4 py-3",
-            Children =
-            [
-                new UIText("Explosion") { Class = "text-xs font-semibold text-foreground shrink-0" },
-                new Div
-                {
-                    Class = "flex-1",
-                    Children =
-                    [
-                        new Slider
-                        {
-                            Min = 0,
-                            Max = 100,
-                            Step = 2,
-                            Value = pct,
-                            ValueChanged = SetExplodePercent,
-                        },
-                    ],
-                },
-                new Badge { Variant = BadgeVariant.Outline, Children = [new UIText(pct.ToString("0", CultureInfo.InvariantCulture) + "%")] },
-            ],
-        };
+            var layer = layers[i];
+            string lid = layer.Id;
+            bool isSel = stop > 0 && stop <= layers.Count && string.Equals(layer.Id, active.Id, StringComparison.Ordinal);
+            Color dot = BlockParts.SeriesColor(layer.ColorIndex);
+
+            var btn = new UIButton
+            {
+                Key = lid,
+                Class = BlockParts.Cn(
+                    "arc-analytics-layer w-full min-w-0 flex items-center justify-between gap-2.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors",
+                    isSel ? "border-accent bg-accent-subtle/35" : "border-border-subtle bg-surface hover:bg-surface-muted"),
+                OnClick = _ => SelectLayer(lid),
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center gap-2.5 min-w-0 flex-1",
+                        Children =
+                        [
+                            new Div { Class = "size-2.5 rounded-pill shrink-0", Style = "background-color: " + Oklch.ToCssHex(dot) + ";" },
+                            new Div
+                            {
+                                Class = "flex flex-col min-w-0",
+                                Children =
+                                [
+                                    new UIText(layer.Name) { Class = "text-xs font-semibold text-foreground truncate" },
+                                    new UIText(layer.Role) { Class = "text-[11px] text-secondary truncate" },
+                                ],
+                            },
+                        ],
+                    },
+                    new UIText("L" + (i + 1).ToString(CultureInfo.InvariantCulture)) { Class = "text-[11px] font-semibold text-muted tabular-nums shrink-0" },
+                ],
+            };
+            btn.Attributes["type"] = "button";
+            layerButtons.Add(btn);
+        }
 
         return BlockParts.Shell(
             "arc-block-exploded-view",
             Class,
             Rest,
             [
-                BlockParts.HeaderBar(Title, Subtitle, presets, ArcIcons.Layers),
+                BlockParts.HeaderBar(Title, Subtitle, trailing, ArcIcons.Layers),
                 new Div
                 {
                     Class = "flex flex-col gap-4 p-5",
@@ -322,49 +378,45 @@ public sealed partial class ExplodedView : Component
                     [
                         new Div
                         {
-                            Class = "flex flex-col lg:flex-row gap-4",
+                            Class = "grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4 items-start",
                             Children =
                             [
+                                stage,
                                 new Div
                                 {
-                                    Class = "flex flex-1 flex-col gap-3 rounded-panel border border-border bg-surface-raised p-4 min-w-0",
-                                    Children = [stage, sliderBar],
-                                },
-                                new Div
-                                {
-                                    Class = "flex flex-col gap-2 w-full lg:w-[290px] shrink-0 rounded-panel border border-border bg-surface-raised p-4",
+                                    Class = "flex flex-col gap-3 min-w-0",
                                     Children =
                                     [
-                                        new UIText("Architecture layers") { Class = "text-xs font-semibold text-foreground pb-1 border-b border-border-subtle" },
-                                        new Div { Class = "flex flex-col gap-1.5", Children = layerButtons },
+                                        new Div { Class = "flex items-center gap-1.5 flex-wrap", Children = stopButtons },
+                                        captionCard,
+                                        new Div
+                                        {
+                                            Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5",
+                                            Children =
+                                            [
+                                                new Div
+                                                {
+                                                    Class = "flex items-center justify-between gap-2",
+                                                    Children =
+                                                    [
+                                                        new UIText("Screen strata (top → bottom)") { Class = "text-xs font-semibold text-foreground" },
+                                                        new UIText("Click to focus") { Class = "text-[11px] text-muted" },
+                                                    ],
+                                                },
+                                                new Div { Class = "flex flex-col gap-1.5", Children = layerButtons },
+                                            ],
+                                        },
                                     ],
                                 },
                             ],
                         },
-                        captionCard,
                     ],
                 },
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
     }
 
-    // ---- 3D Perspective Projection, Hit-Testing & 60Hz Spring Loop ----
-
-    private static Point Project3D(double x, double y, double z, double tiltDeg, double turnDeg, double perspective, float cx, float cy)
-    {
-        double turn = turnDeg * (Math.PI / 180.0);
-        double tilt = tiltDeg * (Math.PI / 180.0);
-        double cosB = Math.Cos(turn), sinB = Math.Sin(turn);
-        double cosA = Math.Cos(tilt), sinA = Math.Sin(tilt);
-
-        double x1 = x * cosB - y * sinB;
-        double y1 = x * sinB + y * cosB;
-        double y2 = y1 * cosA - z * sinA;
-        double z2 = y1 * sinA + z * cosA;
-
-        double f = perspective / Math.Max(200.0, perspective - z2);
-        return new Point(cx + (float)(x1 * f), cy + (float)(y2 * f));
-    }
+    // ---- Retained 3D Perspective Stage, Hit-Testing & 60Hz Spring (0 DOM rebuilds!) ----
 
     private Point ToLocal(PointerEvent e)
     {
@@ -376,42 +428,39 @@ public sealed partial class ExplodedView : Component
         return e.Position;
     }
 
-    private int HitTestLayer(Point pt)
+    private string? HitTestLayer(Point pt)
     {
-        int n = _projectedQuads.GetLength(0);
-        // Test top-to-bottom (index 0 is topmost visually)
-        for (int i = 0; i < n; i++)
+        // Hit-test top-to-bottom (highest Z layer first)
+        for (int i = _lastLayers.Count - 1; i >= 0; i--)
         {
-            if (PointInQuad(pt, _projectedQuads[i, 0], _projectedQuads[i, 1], _projectedQuads[i, 2], _projectedQuads[i, 3]))
+            if (i < _projectedQuads.Length && _projectedQuads[i] is { Length: 4 } q && PointInQuad(pt, q))
             {
-                return i;
+                return _lastLayers[i].Id;
             }
         }
-        return -1;
+        return null;
     }
 
-    private static bool PointInQuad(Point p, Point a, Point b, Point c, Point d)
+    private static bool PointInQuad(Point p, Point[] q)
     {
-        static float Cross(Point o, Point u, Point v) => (u.X - o.X) * (v.Y - o.Y) - (u.Y - o.Y) * (v.X - o.X);
-        float c1 = Cross(a, b, p);
-        float c2 = Cross(b, c, p);
-        float c3 = Cross(c, d, p);
-        float c4 = Cross(d, a, p);
-        bool allPos = c1 >= 0 && c2 >= 0 && c3 >= 0 && c4 >= 0;
-        bool allNeg = c1 <= 0 && c2 <= 0 && c3 <= 0 && c4 <= 0;
-        return allPos || allNeg;
+        bool inside = false;
+        for (int i = 0, j = 3; i < 4; j = i++)
+        {
+            if (((q[i].Y > p.Y) != (q[j].Y > p.Y))
+                && (p.X < (q[j].X - q[i].X) * (p.Y - q[i].Y) / ((q[j].Y - q[i].Y) + 1e-6f) + q[i].X))
+            {
+                inside = !inside;
+            }
+        }
+        return inside;
     }
 
     private void OnStagePointerDown(PointerEvent e)
     {
         var pt = ToLocal(e);
-        int hit = HitTestLayer(pt);
-        if (hit >= 0 && hit < _lastLayers.Count)
-        {
-            SelectLayer(_lastLayers[hit].Id);
-            return;
-        }
         _dragging = true;
+        _dragMoved = false;
+        _downPos = pt;
         _lastPointer = pt;
     }
 
@@ -420,24 +469,38 @@ public sealed partial class ExplodedView : Component
         var pt = ToLocal(e);
         if (_dragging)
         {
-            _turnOffsetDeg = Math.Clamp(_turnOffsetDeg + (pt.X - _lastPointer.X) * 0.25f, -24f, 24f);
-            _tiltOffsetDeg = Math.Clamp(_tiltOffsetDeg + (pt.Y - _lastPointer.Y) * 0.18f, -14f, 14f);
+            if (!_dragMoved && (MathF.Abs(pt.X - _downPos.X) > 4f || MathF.Abs(pt.Y - _downPos.Y) > 4f))
+            {
+                _dragMoved = true;
+            }
+            if (_dragMoved)
+            {
+                _yawDeg = Math.Clamp(_yawDeg + (pt.X - _lastPointer.X) * 0.42f, -68f, 68f);
+                _pitchDeg = Math.Clamp(_pitchDeg + (pt.Y - _lastPointer.Y) * 0.34f, 0f, 68f);
+                _targetYaw = _yawDeg;
+                _targetPitch = _pitchDeg;
+                InvalidateSurface();
+            }
             _lastPointer = pt;
-            InvalidateSurface();
             return;
         }
 
-        int hit = HitTestLayer(pt);
-        if (hit != _hoveredLayerIdx)
+        string? hit = HitTestLayer(pt);
+        if (!string.Equals(hit, _hoveredLayerId, StringComparison.Ordinal))
         {
-            _hoveredLayerIdx = hit;
+            _hoveredLayerId = hit;
             InvalidateSurface();
         }
     }
 
     private void OnStagePointerUp(PointerEvent e)
     {
+        if (!_dragging) return;
         _dragging = false;
+        if (!_dragMoved && HitTestLayer(ToLocal(e)) is { } hit)
+        {
+            SelectLayer(hit);
+        }
     }
 
     private void EnsureAnimationLoop()
@@ -462,104 +525,272 @@ public sealed partial class ExplodedView : Component
 
         FrameTickCount++;
         const float dt = 1f / 60f;
-        const float omega = 14.0f;
-        const float zeta = 0.90f;
+        const float omega = 14f;
+        const float zeta = 0.92f;
+        bool moving = false;
 
-        float disp = _currentExplode - _targetExplode;
-        float acc = -(omega * omega) * disp - (2f * zeta * omega) * _explodeVel;
-        _explodeVel += acc * dt;
-        _currentExplode += _explodeVel * dt;
-
-        bool moving = MathF.Abs(_currentExplode - _targetExplode) > 0.0015f || MathF.Abs(_explodeVel) > 0.005f;
-        if (!moving)
+        float diff = _currentExplode - _targetExplode;
+        if (MathF.Abs(diff) > 0.002f || MathF.Abs(_explodeVel) > 0.01f)
         {
-            _currentExplode = _targetExplode;
-            _explodeVel = 0f;
+            float acc = -(omega * omega) * diff - (2f * zeta * omega) * _explodeVel;
+            _explodeVel += acc * dt;
+            _currentExplode = Math.Clamp(_currentExplode + _explodeVel * dt, 0f, 1.05f);
+            if (MathF.Abs(_currentExplode - _targetExplode) <= 0.002f && MathF.Abs(_explodeVel) <= 0.01f)
+            {
+                _currentExplode = _targetExplode;
+                _explodeVel = 0f;
+            }
+            else moving = true;
         }
+
+        if (MathF.Abs(_yawDeg - _targetYaw) > 0.15f)
+        {
+            _yawDeg += (_targetYaw - _yawDeg) * MathF.Min(1f, dt * 11f);
+            moving = true;
+        }
+        else _yawDeg = _targetYaw;
+
+        if (MathF.Abs(_pitchDeg - _targetPitch) > 0.15f)
+        {
+            _pitchDeg += (_targetPitch - _pitchDeg) * MathF.Min(1f, dt * 11f);
+            moving = true;
+        }
+        else _pitchDeg = _targetPitch;
 
         InvalidateSurface();
-        if (moving)
-        {
-            EnsureAnimationLoop();
-        }
+        if (moving) EnsureAnimationLoop();
     }
 
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
         var bounds = ctx.ContentBox;
-        if (bounds.Width <= 4f || bounds.Height <= 4f || _lastLayers.Count == 0) return;
+        if (bounds.Width <= 12f || bounds.Height <= 12f) return;
 
         var dc = ctx.DrawingContext;
+        var te = ctx.TextEngine;
         var tokens = ArcThemeManager.PeekTokens();
-        int n = _lastLayers.Count;
-        float t = Math.Clamp(_currentExplode, 0f, 1f);
+        var layers = _lastLayers;
+        if (layers.Count == 0) return;
 
-        dc.FillRoundRect(new RoundRect(bounds, 12f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.45));
+        // Subtle studio backdrop
+        dc.FillRect(bounds, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.45));
 
-        float cx = bounds.Left + bounds.Width * 0.46f;
-        float cy = bounds.Top + bounds.Height * 0.52f;
-        double hw = Math.Min(bounds.Width * 0.27, 132.0);
-        double hh = Math.Min(bounds.Height * 0.25, 72.0);
-        double tiltDeg = (DefaultTiltDeg + _tiltOffsetDeg) * t;
-        double turnDeg = (DefaultTurnDeg + _turnOffsetDeg) * t;
-        double gap = 46.0 * t;
+        float explode = Math.Clamp(_currentExplode, 0f, 1f);
+        // Smoothly tilt from flat upright phone (0%) back into dramatic 3D perspective when exploded
+        float effYaw = (_yawDeg * explode) * (MathF.PI / 180f);
+        float effPitch = (_pitchDeg * explode) * (MathF.PI / 180f);
+        float cosY = MathF.Cos(effYaw), sinY = MathF.Sin(effYaw);
+        float cosP = MathF.Cos(effPitch), sinP = MathF.Sin(effPitch);
 
-        // Paint bottom-to-top (index n-1 farthest, index 0 closest)
-        for (int i = n - 1; i >= 0; i--)
+        // Phone screen half-dimensions (classic 9:16 mobile screen aspect)
+        float phoneHalfW = MathF.Min(bounds.Width * 0.21f, 84f);
+        float phoneHalfH = MathF.Min(bounds.Height * 0.34f, phoneHalfW * 1.62f);
+        float cx = bounds.Left + bounds.Width * (explode > 0.12f ? 0.39f : 0.50f);
+        float cy = bounds.Top + bounds.Height * 0.53f;
+        float focal = 620f;
+        float layerSpacing = explode * MathF.Min(34f, bounds.Height * 0.088f);
+
+        // Project normalized phone coordinates u in [-1..1] (x), v in [-1..1] (y, -1=top, +1=bottom), z (height above stack center)
+        Point ProjectPhone(float u, float v, float zHeight)
         {
-            bool isSel = i == _lastSelIdx;
-            bool isHov = i == _hoveredLayerIdx;
-            double z = (((n - 1) * 0.5) - i) * gap + (isSel && t > 0.12f ? 10.0 : isHov && t > 0.12f ? 5.0 : 0.0);
+            float x = u * phoneHalfW;
+            float y = v * phoneHalfH;
+            float z = zHeight;
 
-            Point p0 = Project3D(-hw, -hh, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-            Point p1 = Project3D(hw, -hh, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-            Point p2 = Project3D(hw, hh, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-            Point p3 = Project3D(-hw, hh, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
+            // Rotate around X (tip back by pitch)
+            float y1 = y * cosP - z * sinP;
+            float z1 = y * sinP + z * cosP;
 
-            if (i < _projectedQuads.GetLength(0))
+            // Rotate around Y (turn by yaw)
+            float x2 = x * cosY + z1 * sinY;
+            float z2 = -x * sinY + z1 * cosY;
+
+            // Vertical separation bias so stacked planes spread cleanly vertically in viewport
+            float persp = focal / MathF.Max(220f, focal - z2);
+            float sx = cx + x2 * persp;
+            float sy = cy + (y1 - zHeight * 0.62f * explode) * persp;
+            return new Point(sx, sy);
+        }
+
+        string activeId = _activeLayerId.Peek();
+        int stop = _stopIndex.Peek();
+        bool hasSingleFocus = stop > 0 && stop <= layers.Count && explode > 0.15f;
+        float centerIdx = (layers.Count - 1) * 0.5f;
+
+        // Paint layers bottom-to-top (L1 Surface .. L5 Floating)
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            bool isSel = hasSingleFocus && string.Equals(layer.Id, activeId, StringComparison.Ordinal);
+            bool isHov = string.Equals(layer.Id, _hoveredLayerId, StringComparison.Ordinal);
+            Color col = BlockParts.SeriesColor(layer.ColorIndex);
+
+            float focusLift = isSel ? 9f * explode : (isHov ? 5f * explode : 0f);
+            float z = (i - centerIdx) * layerSpacing + focusLift;
+            double dimMul = (hasSingleFocus && !isSel && !isHov) ? 0.62 : 1.0;
+
+            var p0 = ProjectPhone(-1f, -1f, z);
+            var p1 = ProjectPhone(1f, -1f, z);
+            var p2 = ProjectPhone(1f, 1f, z);
+            var p3 = ProjectPhone(-1f, 1f, z);
+            if (i < _projectedQuads.Length) _projectedQuads[i] = [p0, p1, p2, p3];
+
+            // Soft drop shadow cast below each plane (independent VectorPath!)
+            if (explode > 0.04f || i == 0)
             {
-                _projectedQuads[i, 0] = p0;
-                _projectedQuads[i, 1] = p1;
-                _projectedQuads[i, 2] = p2;
-                _projectedQuads[i, 3] = p3;
+                float shZ = z - 8f - (i == 0 ? 6f : 0f);
+                var s0 = ProjectPhone(-0.98f, -0.98f, shZ);
+                var s1 = ProjectPhone(0.98f, -0.98f, shZ);
+                var s2 = ProjectPhone(0.98f, 0.98f, shZ);
+                var s3 = ProjectPhone(-0.98f, 0.98f, shZ);
+                byte shAlpha = (byte)(Math.Clamp((i == 0 ? 34 : 18) * dimMul, 4, 42));
+                ShowpieceCanvasText.FillQuad(dc, s0, s1, s2, s3, Color.FromRgba(0, 0, 0, shAlpha));
             }
 
-            Color accent = BlockParts.SeriesColor(_lastLayers[i].ColorIndex);
+            // Base plane surface (Layer 0 is opaque phone screen; upper layers are translucent glass strata when exploded)
+            double planeOpacity = i == 0
+                ? 0.98 * dimMul
+                : (explode < 0.05f ? 0.0 : (isSel ? 0.88 : 0.72) * dimMul);
 
-            // Grounded drop shadow
-            _shadowPath.Clear();
-            _shadowPath.MoveTo(p0.X, p0.Y + 6f);
-            _shadowPath.LineTo(p1.X, p1.Y + 6f);
-            _shadowPath.LineTo(p2.X, p2.Y + 6f);
-            _shadowPath.LineTo(p3.X, p3.Y + 6f);
-            _shadowPath.Close();
-            dc.FillPath(_shadowPath.ToPathShared(), ArcColor.WithOpacity(tokens.Foreground, isSel ? 0.16 : 0.08));
-
-            // Projected 3D layer plane
-            _planePath.Clear();
-            _planePath.MoveTo(p0);
-            _planePath.LineTo(p1);
-            _planePath.LineTo(p2);
-            _planePath.LineTo(p3);
-            _planePath.Close();
-            var path = _planePath.ToPathShared();
-            dc.FillPath(path, ArcColor.LerpOklab(tokens.Surface, accent, isSel ? 0.24 : isHov ? 0.16 : 0.09));
-            dc.StrokePath(path, isSel || isHov ? accent : tokens.BorderStrong, new Stroke(isSel ? 2.4f : 1.25f, StrokeCap.Round, StrokeJoin.Round));
-
-            // Projected schematic accent bar inside the stratum
-            Point b0 = Project3D(-hw * 0.72, 0, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-            Point b1 = Project3D(hw * 0.56, 0, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-            dc.DrawLine(b0, b1, ArcColor.WithOpacity(accent, isSel ? 0.88 : 0.48), new Stroke(3.2f, StrokeCap.Round));
-
-            // Callout connector line to right anchor when exploded
-            if (t > 0.18f)
+            if (planeOpacity > 0.01)
             {
-                Point edgePt = Project3D(hw, 0, z, tiltDeg, turnDeg, DefaultPerspective, cx, cy);
-                var targetPt = new Point(bounds.Right - 22f, edgePt.Y);
-                dc.DrawLine(edgePt, targetPt, ArcColor.WithOpacity(isSel ? accent : tokens.BorderStrong, isSel ? 0.85 : 0.55), new Stroke(1.2f));
-                dc.FillCircle(edgePt, isSel ? 4.0f : 3.2f, accent);
+                Color baseFill = i == 0
+                    ? tokens.Surface
+                    : Oklch.MixOklab(tokens.Surface, col, isSel ? 0.14 : 0.05);
+                Color strokeCol = isSel
+                    ? tokens.Accent
+                    : (isHov ? col : ArcColor.WithOpacity(tokens.BorderStrong, i == 0 ? 0.9 : 0.7));
+                ShowpieceCanvasText.FillQuad(
+                    dc, p0, p1, p2, p3,
+                    ArcColor.WithOpacity(baseFill, planeOpacity),
+                    ArcColor.WithOpacity(strokeCol, dimMul),
+                    isSel ? 2.0f : (i == 0 ? 1.5f : 1.0f));
             }
+
+            // Render authentic 3D-projected Tally budgeting phone screen art for each stratum!
+            PaintPhoneLayerArtwork(dc, i, z, explode, dimMul, col, tokens, ProjectPhone);
+
+            // Flat-space callout leader line + crisp readable label anchored to the right edge of each stratum!
+            if (explode > 0.12f)
+            {
+                double labelAlpha = Math.Clamp((explode - 0.12f) / 0.25f, 0f, 1f) * (isSel || isHov ? 1.0 : 0.78);
+                var anchor = ProjectPhone(1f, -0.15f + (i - 2) * 0.06f, z);
+                float elbowX = MathF.Min(bounds.Right - 134f, MathF.Max(anchor.X + 22f, bounds.Left + bounds.Width * 0.65f));
+                var elbow = new Point(elbowX, anchor.Y);
+
+                Color lineCol = isSel ? tokens.Accent : (isHov ? col : ArcColor.WithOpacity(tokens.BorderStrong, 0.85));
+                dc.DrawLine(anchor, elbow, ArcColor.WithOpacity(lineCol, labelAlpha), new Stroke(isSel ? 1.7f : 1.1f));
+                dc.FillCircle(anchor, isSel ? 3.4f : 2.5f, ArcColor.WithOpacity(isSel ? tokens.Accent : col, labelAlpha));
+
+                // Layer tag pill + name in crisp flat 2D space (never skewed!)
+                string tag = "L" + (i + 1).ToString(CultureInfo.InvariantCulture) + " · " + layer.Name;
+                _text.Draw(
+                    dc, te, tag,
+                    new Point(elbow.X + 7f, elbow.Y - 1f),
+                    ArcColor.WithOpacity(isSel ? tokens.Accent : tokens.Foreground, labelAlpha),
+                    isSel ? 11f : 10f,
+                    isSel ? FontWeight.SemiBold : FontWeight.Medium,
+                    maxWidth: MathF.Max(60f, bounds.Right - elbow.X - 12f),
+                    alignY: 0.5f);
+            }
+        }
+
+        // Subtle interactive hint in bottom-left
+        _text.Draw(
+            dc, te,
+            explode < 0.08f ? "Assembled Tally screen · Click Exploded or drag slider" : "Drag to orbit 3D stack · Click any stratum to focus",
+            new Point(bounds.Left + 12f, bounds.Bottom - 10f),
+            tokens.TextMuted, 9.5f, FontWeight.Normal, alignY: 1f);
+    }
+
+    private static void PaintPhoneLayerArtwork(
+        DrawingContext dc,
+        int layerIndex,
+        float z,
+        float explode,
+        double dimMul,
+        Color layerColor,
+        ArcDesignTokens tokens,
+        Func<float, float, float, Point> proj)
+    {
+        void Quad(float u0, float v0, float u1, float v1, Color fill, Color? stroke = null, float sw = 0.8f)
+        {
+            ShowpieceCanvasText.FillQuad(
+                dc,
+                proj(u0, v0, z), proj(u1, v0, z), proj(u1, v1, z), proj(u0, v1, z),
+                ArcColor.WithOpacity(fill, dimMul),
+                stroke.HasValue ? ArcColor.WithOpacity(stroke.Value, dimMul) : null,
+                sw);
+        }
+
+        switch (layerIndex)
+        {
+            case 0: // L1 · Surface (Phone frame bezel, Dynamic Island, subtle ambient gradient card)
+                Quad(-0.92f, -0.94f, 0.92f, 0.94f, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.52));
+                // Dynamic Island pill
+                Quad(-0.26f, -0.90f, 0.26f, -0.82f, tokens.Foreground);
+                // Bottom home indicator
+                Quad(-0.32f, 0.88f, 0.32f, 0.91f, ArcColor.WithOpacity(tokens.Foreground, 0.45));
+                break;
+
+            case 1: // L2 · Layout Grid (4-column grid guides & safe-area rhythm — visible when exploding)
+                double gridVis = Math.Clamp((explode - 0.05f) / 0.25f, 0f, 1f) * dimMul;
+                if (gridVis > 0.02)
+                {
+                    var gFill = ArcColor.WithOpacity(layerColor, 0.14 * gridVis);
+                    var gLine = ArcColor.WithOpacity(layerColor, 0.45 * gridVis);
+                    for (int col = 0; col < 4; col++)
+                    {
+                        float u0 = -0.84f + col * 0.44f;
+                        Quad(u0, -0.76f, u0 + 0.36f, 0.80f, gFill, gLine, 0.7f);
+                    }
+                }
+                break;
+
+            case 2: // L3 · Content (Tally balance hero card + progress bar + 3 expense rows)
+                // Balance summary card
+                Quad(-0.84f, -0.56f, 0.84f, -0.10f, tokens.Surface, tokens.Border, 0.9f);
+                Quad(-0.72f, -0.46f, -0.10f, -0.39f, ArcColor.WithOpacity(tokens.TextMuted, 0.55));
+                Quad(-0.72f, -0.33f, 0.24f, -0.22f, tokens.Foreground);
+                // Budget utilization bar
+                Quad(-0.72f, -0.17f, 0.72f, -0.13f, tokens.SurfaceMuted);
+                Quad(-0.72f, -0.17f, 0.28f, -0.13f, tokens.Accent);
+
+                // 3 Transaction rows
+                for (int r = 0; r < 3; r++)
+                {
+                    float vt = -0.02f + r * 0.22f;
+                    Quad(-0.84f, vt, 0.84f, vt + 0.17f, tokens.Surface, tokens.Border, 0.8f);
+                    Color rowDot = BlockParts.SeriesColor(r);
+                    Quad(-0.74f, vt + 0.045f, -0.60f, vt + 0.125f, rowDot);
+                    Quad(-0.50f, vt + 0.045f, 0.18f, vt + 0.09f, ArcColor.WithOpacity(tokens.Foreground, 0.75));
+                    Quad(-0.50f, vt + 0.11f, -0.05f, vt + 0.14f, ArcColor.WithOpacity(tokens.TextMuted, 0.45));
+                    Quad(0.42f, vt + 0.055f, 0.74f, vt + 0.115f, ArcColor.WithOpacity(tokens.Foreground, 0.65));
+                }
+                break;
+
+            case 3: // L4 · Controls (Segmented filter bar + primary CTA + bottom tab dock)
+                // Segmented tabs near top
+                Quad(-0.84f, -0.74f, 0.84f, -0.62f, tokens.SurfaceMuted, tokens.Border, 0.8f);
+                Quad(-0.80f, -0.72f, -0.24f, -0.64f, tokens.Surface, tokens.BorderStrong, 0.9f);
+
+                // Primary CTA pill button
+                Quad(-0.84f, 0.65f, 0.84f, 0.78f, tokens.Accent);
+                Quad(-0.28f, 0.70f, 0.28f, 0.735f, Color.White);
+
+                // Bottom navigation bar indicators
+                Quad(-0.84f, 0.81f, 0.84f, 0.87f, ArcColor.WithOpacity(tokens.Surface, 0.88), tokens.Border, 0.7f);
+                break;
+
+            default: // L5 · Floating Overlay (Elevated notification toast card)
+                // Cast subtle shadow just below toast
+                Quad(-0.74f, -0.79f, 0.78f, -0.59f, Color.FromRgba(0, 0, 0, 24));
+                Quad(-0.76f, -0.82f, 0.76f, -0.62f, tokens.Surface, tokens.Accent, 1.3f);
+                Quad(-0.66f, -0.76f, -0.52f, -0.68f, tokens.Success);
+                Quad(-0.42f, -0.765f, 0.34f, -0.72f, tokens.Foreground);
+                Quad(-0.42f, -0.695f, 0.56f, -0.665f, ArcColor.WithOpacity(tokens.TextSecondary, 0.6));
+                break;
         }
     }
 
@@ -571,10 +802,10 @@ public sealed partial class ExplodedView : Component
 
     private static readonly ExplodedLayer[] DefaultLayers =
     [
-        new("ui", "UI Chrome", "Design tokens & shells", "Declarative AwAUI component tree styled with semantic Arc tokens, accessible focus rings, and zero-flicker dark/light polarity.", ["OKLCH tokens", "Keyboard a11y", "Tailwind v4"], 0),
-        new("motion", "State & Motion", "Signals & springs", "Reactive State<T> signals coupled with critically damped spring choreography that degrades cleanly under reduced motion.", ["ArcSpring physics", "MotionValue", "Reduced-motion safe"], 1),
-        new("data", "Data Graph", "Typed projections", "Normalized client cache and AOT-friendly records feeding tables, charts, and drilldown facets without reflection.", ["AOT safe", "Incremental diff", "Zero reflection"], 2),
-        new("edge", "API Edge", "Low-latency gateway", "Global edge routing with streaming responses, rate limits, and real-time event fanout under 45 ms p95.", ["HTTP/3 edge", "SSE streams", "TLS termination"], 3),
-        new("storage", "Storage", "Durable ledger", "Multi-region replicated storage engine with point-in-time recovery, columnar analytics snapshots, and audit logs.", ["PITR snapshots", "Columnar parquet", "AES-256"], 4),
+        new("surface", "Surface", "Base canvas & hardware chrome", "The foundation canvas, OKLCH surface elevation, status bar and home indicator framing the viewport.", 0),
+        new("grid", "Layout Grid", "4-column spacing rhythm", "Responsive 4-column guides and safe-area insets that anchor every card and control cleanly.", 1),
+        new("content", "Content", "Budget readout & transactions", "Live monthly balance, utilization bar, and itemized recent spending rows with tabular numerals.", 2),
+        new("controls", "Controls", "Tabs, CTA & navigation dock", "Segmented view switcher, primary expense action button, and touch-sized bottom navigation bar.", 3),
+        new("floating", "Floating", "Toast & overlay notifications", "Elevated real-time pace alerts floating above the screen with soft depth shadows and accent rings.", 4),
     ];
 }

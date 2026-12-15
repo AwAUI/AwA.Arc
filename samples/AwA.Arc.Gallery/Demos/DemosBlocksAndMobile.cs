@@ -103,6 +103,9 @@ public static partial class ComponentDemoRegistry
                 ]);
         }
 
+        // 1c. Dedicated full-fidelity Showpieces pages with rich custom-data examples & complete API reference
+        RegisterShowpiecesPages(map);
+
         // 2. Mobile: 6 pages covering all 36 AwA.Arc.Mobile touch controls in an authentic 390px iOS phone frame
         map["mobile-shell"] = new ComponentPageSpec(
             [
