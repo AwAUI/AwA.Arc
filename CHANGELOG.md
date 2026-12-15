@@ -2,6 +2,24 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.9] - 2026-12-15
+
+### 新增与完善
+
+- **基础组件**：新增 `Kbd`、`FormField` 和 `QuantityMorph`，支持按平台显示快捷键与按压反馈、表单提示和校验信息切换、实时字数统计，以及数量增减、移除和上下限反馈。
+- **动效与可视化组件**：新增 `ShatterButton` 与 `Shatter`，支持二次确认、碎片散落与撤销复原；新增 `CardMirrorForm`，支持卡面实时预览、卡组织识别和安全码翻面；新增 `ObservabilityTrace`，联动展示请求瀑布图、服务拓扑、慢请求和错误信息。
+- **通知偏好**：新增 `NotificationPreferences` 设置区块，支持按事件与渠道配置通知、整列切换、单行静音、自动保存与撤销、项目级覆盖和通知预览。
+- **Showpieces**：更新 `ActivityTerrain`、`RevenueGlobe`、`CustomerGalaxy`、`SemanticZoom`、`LayoutMorph` 和 `ExplodedView` 六个分析区块，并提供独立的 Gallery 示例页。
+
+### 画廊与修复
+
+- 为新增组件和通知偏好区块提供交互示例，移除 Gallery 中的 Pro 徽章和 Free/Pro 筛选器。
+- 修复数量步进器与通知偏好在首次渲染时写入响应式状态引发的重复构建问题。
+
+### 测试
+
+- 新增 Gallery 路由、表单无障碍关联、数量边界、删除确认与撤销、卡号分组和追踪图无障碍描述的回归测试。
+
 ## [0.1.8] - 2026-12-15
 
 ### 新增与完善
