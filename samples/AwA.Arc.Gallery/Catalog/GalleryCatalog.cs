@@ -65,6 +65,7 @@ public static class GalleryCatalog
 
             Cat("TextFields", "Text fields", "Components", "Components", "Components",
                 E("field", "Field", "Field & frame", "Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts."),
+                E("form-field", "FormField", "Form field", "Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts."),
                 E("input", "Input", "Input", "Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots."),
                 E("textarea", "Textarea", "Textarea", "Multi-line text editor with optional max-length clamping and live character counter."),
                 E("password-field", "PasswordField", "Password field", "Masked credential input with an inline show/hide eye toggle."),
@@ -77,6 +78,7 @@ public static class GalleryCatalog
 
             Cat("SpecialInputs", "Special inputs", "Components", "Components", "Components",
                 E("number-field", "NumberField", "Number field", "Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping."),
+                E("quantity-morph", "QuantityMorph", "Quantity morph", "Add button that grows into a quantity stepper while its plus stays under your finger: rolling digits, minus turns into remove, folds back to Add at zero and shakes off presses past the limit."),
                 E("tag-input", "TagInput", "Tag input", "Multi-value pill token editor with Enter/comma creation and Backspace removal."),
                 E("shortcut-recorder", "ShortcutRecorder", "Shortcut recorder", "Captures keyboard modifier combinations and renders Arc Kbd keycap badges."),
                 E("money-input", "MoneyInput", "Money input", "Formatted ISO 4217 currency input with currency menu, quick-add chips and range validation."),
@@ -119,7 +121,7 @@ public static class GalleryCatalog
                 E("date-range-picker", "DateRangePicker", "Date range picker", "Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow."),
                 E("time-picker", "TimePicker", "Time picker", "12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts."),
                 E("color-picker", "ColorPicker", "Color picker", "Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout."),
-                Pro("emoji-picker", "EmojiPicker", "Emoji picker", "Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.", "AwA.Arc.Pro")),
+                Pkg("emoji-picker", "EmojiPicker", "Emoji picker", "Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.", "AwA.Arc.Pro")),
 
             Cat("Editors", "Editors", "Components", "Components", "Components",
                 Pkg("markdown", "Markdown", "Markdown", "Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.", "AwA.Arc.Markdown"),
@@ -130,14 +132,14 @@ public static class GalleryCatalog
                 E("property-grid", "PropertyGrid", "Property grid", "Categorized AOT-safe property inspector with typed inline editors and description bar."),
                 E("file-dropzone", "FileDropzone", "File dropzone", "Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes."),
                 E("signature-pad", "SignaturePad", "Signature pad", "Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear."),
-                Pro("avatar-upload", "AvatarUpload", "Avatar upload", "Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.", "AwA.Arc.Pro")),
+                Pkg("avatar-upload", "AvatarUpload", "Avatar upload", "Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.", "AwA.Arc.Pro")),
 
             Cat("Navigation", "Navigation", "Components", "Components", "Components",
                 E("tabs", "Tabs", "Tabs", "Pill and Line tab strips coordinating active triggers and tab panels."),
                 E("fluid-tab-control", "FluidTabControl", "Fluid tab control", "Fluid pill and underline tab strip with BlurSwap panels and keyboard navigation."),
                 E("breadcrumb", "Breadcrumb", "Breadcrumb", "Hierarchical path trail with chevron separators and current-page emphasis."),
                 E("pagination", "Pagination", "Pagination", "Smart page selector with ellipsis collapsing and prev/next navigation."),
-                Pro("mega-menu-morph", "MegaMenuMorph", "Mega menu morph", "Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.", "AwA.Arc.Pro")),
+                Pkg("mega-menu-morph", "MegaMenuMorph", "Mega menu morph", "Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.", "AwA.Arc.Pro")),
 
             Cat("Expand", "Expand", "Components", "Components", "Components",
                 E("accordion", "Accordion", "Accordion", "Single or multi-open disclosure sections with rotating chevrons and clean dividers."),
@@ -156,7 +158,7 @@ public static class GalleryCatalog
                 E("hover-card-profile", "HoverCardProfile", "Hover card profile", "Rich user profile card with avatar, role badge, bio, stats and follow toggle."),
                 E("tooltip", "Tooltip", "Tooltip", "High-contrast pill hint displayed on pointer hover or keyboard focus."),
                 E("splash-screen", "SplashScreen", "Splash screen", "Launch splash overlay with brand emblem, progress bar and optional auto-close."),
-                Pro("share-access", "ShareAccess", "Share access", "Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.", "AwA.Arc.Pro")),
+                Pkg("share-access", "ShareAccess", "Share access", "Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.", "AwA.Arc.Pro")),
 
             Cat("Messages", "Messages", "Components", "Components", "Components",
                 E("alert", "Alert", "Alert", "Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones."),
@@ -178,7 +180,8 @@ public static class GalleryCatalog
                 E("avatar", "Avatar", "Avatar", "Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot."),
                 E("avatar-group", "AvatarGroup", "Avatar group", "Overlapping bordered avatar stack with automatic +N overflow indicator."),
                 E("badge", "Badge", "Badge", "Compact pill label supporting 7 semantic variants and optional live status dots."),
-                Pro("presence-stack", "PresenceStack", "Presence stack", "Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.", "AwA.Arc.Pro")),
+                E("kbd", "Kbd", "Kbd", "Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used."),
+                Pkg("presence-stack", "PresenceStack", "Presence stack", "Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.", "AwA.Arc.Pro")),
 
             Cat("Cards", "Cards", "Components", "Components", "Components",
                 E("card", "Card", "Card", "Modular Arc surface container with Header, Title, Description, Content and Footer slots."),
@@ -200,19 +203,19 @@ public static class GalleryCatalog
                 E("streamgraph", "Streamgraph", "Streamgraph", "Flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend."),
                 E("treemap", "Treemap", "Treemap", "Squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles."),
                 E("waffle-chart", "WaffleChart", "Waffle chart", "Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation."),
-                Pro("split-bar", "SplitBar", "Split bar", "44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.", "AwA.Arc.Pro")),
+                Pkg("split-bar", "SplitBar", "Split bar", "44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.", "AwA.Arc.Pro")),
 
             Cat("AdvancedCharts", "Advanced charts", "Components", "Components", "Components",
-                Pro("sunburst-chart", "SunburstChart", "Sunburst", "Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.", "AwA.Arc.AdvancedCharts", arcSlug: "sunburst"),
-                Pro("sankey-flow", "SankeyFlow", "Sankey flow", "Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.", "AwA.Arc.AdvancedCharts"),
-                Pro("funnel-chart", "FunnelChart", "Funnel chart", "Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.", "AwA.Arc.AdvancedCharts"),
-                Pro("radar-chart", "RadarChart", "Radar chart", "Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.", "AwA.Arc.AdvancedCharts"),
-                Pro("realtime-stream", "RealtimeStream", "Realtime stream", "Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.", "AwA.Arc.AdvancedCharts"),
-                Pro("race-bar-chart", "RaceBarChart", "Race bar chart", "Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.", "AwA.Arc.AdvancedCharts"),
+                Pkg("sunburst-chart", "SunburstChart", "Sunburst", "Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.", "AwA.Arc.AdvancedCharts", arcSlug: "sunburst"),
+                Pkg("sankey-flow", "SankeyFlow", "Sankey flow", "Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.", "AwA.Arc.AdvancedCharts"),
+                Pkg("funnel-chart", "FunnelChart", "Funnel chart", "Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.", "AwA.Arc.AdvancedCharts"),
+                Pkg("radar-chart", "RadarChart", "Radar chart", "Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.", "AwA.Arc.AdvancedCharts"),
+                Pkg("realtime-stream", "RealtimeStream", "Realtime stream", "Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.", "AwA.Arc.AdvancedCharts"),
+                Pkg("race-bar-chart", "RaceBarChart", "Race bar chart", "Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.", "AwA.Arc.AdvancedCharts"),
                 Pkg("beeswarm", "Beeswarm", "Beeswarm", "Deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.", "AwA.Arc.AdvancedCharts"),
                 Pkg("chord-diagram", "ChordDiagram", "Chord diagram", "Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.", "AwA.Arc.AdvancedCharts"),
                 Pkg("wind-rose-chart", "WindRoseChart", "Wind rose chart", "Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.", "AwA.Arc.AdvancedCharts"),
-                Pro("data-grid", "DataGrid", "Data grid", "Interactive Pro data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
+                Pkg("data-grid", "DataGrid", "Data grid", "Interactive data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.", "AwA.Arc.AdvancedCharts")),
 
             Cat("Tables", "Tables", "Components", "Components", "Components",
                 E("table", "Table", "Table", "Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.", arcSlug: "sortable-data-table"),
@@ -533,16 +536,13 @@ public static class GalleryCatalog
     }
 
     private static GalleryEntry E(string slug, string className, string title, string summary, bool IsArc = true, string? arcSlug = null)
-        => new(slug, className, title, "", "", summary, "AwA.Arc", IsDoc: false, Implemented: true, IsArc: IsArc, ArcSlug: IsArc ? (arcSlug ?? slug) : null, IsPro: false);
+        => new(slug, className, title, "", "", summary, "AwA.Arc", IsDoc: false, Implemented: true, IsArc: IsArc, ArcSlug: IsArc ? (arcSlug ?? slug) : null);
 
-    private static GalleryEntry Pkg(string slug, string className, string title, string summary, string package)
-        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: slug, IsPro: false);
+    private static GalleryEntry Pkg(string slug, string className, string title, string summary, string package, string? arcSlug = null)
+        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: arcSlug ?? slug);
 
     private static GalleryEntry AppPkg(string slug, string className, string title, string summary, string package)
-        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: false, ArcSlug: null, IsPro: false);
-
-    private static GalleryEntry Pro(string slug, string className, string title, string summary, string package, string? arcSlug = null)
-        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: true, ArcSlug: arcSlug ?? slug, IsPro: true);
+        => new(slug, className, title, "", "", summary, package, IsDoc: false, Implemented: true, IsArc: false, ArcSlug: null);
 
     internal static string ToKebabCase(string pascal)
     {

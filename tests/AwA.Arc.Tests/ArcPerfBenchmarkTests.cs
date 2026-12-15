@@ -82,7 +82,7 @@ public sealed class ArcPerfBenchmarkTests(ITestOutputHelper output)
             Assert.Empty(host.Diagnostics);
         }
 
-        // 3. GalleryShell mount + 4 theme toggles + search typing + Pro filter
+        // 3. GalleryShell mount + 4 theme toggles + search typing
         (double Ms, long Bytes) galleryMountMetric;
         (double Ms, long Bytes) galleryThemeMetric;
         (double Ms, long Bytes) gallerySidebarMetric;
@@ -106,14 +106,8 @@ public sealed class ArcPerfBenchmarkTests(ITestOutputHelper output)
             });
 
             var searchInput = host.FindAll(e => e is InputElement).First();
-            var proBtn = host.FindAll(e => e.Tag == "button" && e.TextContent == "Pro").First();
-            var allBtn = host.FindAll(e => e.Tag == "button" && e.TextContent == "All").First();
             gallerySidebarMetric = Measure(() =>
             {
-                host.Click(proBtn);
-                host.AdvanceClock(50);
-                host.Click(allBtn);
-                host.AdvanceClock(50);
                 host.Click(searchInput);
                 host.TypeText("b");
                 host.TypeText("u");

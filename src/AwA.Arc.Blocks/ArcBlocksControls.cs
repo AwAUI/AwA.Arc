@@ -128,6 +128,7 @@ public static class BlockRegistry
             ["CancelFlow"] = static () => new CancelFlow(),
             ["OnboardingSurvey"] = static () => new OnboardingSurvey(),
             ["SpendAlert"] = static () => new SpendAlert(),
+            ["NotificationPreferences"] = static () => new NotificationPreferences(),
 
             // People (4)
             ["TeamMembers"] = static () => new TeamMembers(),

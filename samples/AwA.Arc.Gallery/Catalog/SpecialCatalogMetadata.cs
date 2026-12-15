@@ -64,6 +64,7 @@ internal static class SpecialCatalogMetadata
             new("AgentLoop", "Animated observe-think-act-reflect autonomous agent loop with comet glow trail."),
             new("BranchGraph", "Interactive branching execution/commit graph illustration."),
             new("DnsResolution", "Animated recursive DNS resolver packet flow diagram."),
+            new("ObservabilityTrace", "Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map."),
             new("MixtureOfExperts", "Sparse MoE token router with glowing probability ribbons and photon trails."),
             new("ModelTraining", "Live loss curve & gradient descent step training diagram."),
             new("PromptCache", "Prefix KV-cache hit/miss latency savings visualizer."),
@@ -73,6 +74,7 @@ internal static class SpecialCatalogMetadata
         ["special-loaders"] =
         [
             new("BlackHole", "Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion."),
+            new("ShatterButton", "Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo."),
             new("ArmingSwitch", "Guarded two-step safety arming switch for critical actions."),
             new("CelebrateButton", "Confetti-bursting milestone confirmation button."),
             new("ChargeSession", "EV/battery charging progress session readout with pulse."),
@@ -96,6 +98,7 @@ internal static class SpecialCatalogMetadata
         ["special-surfaces"] =
         [
             new("HoloCard", "Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter."),
+            new("CardMirrorForm", "Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection."),
             new("CardToArticle", "Summary card expanding smoothly into a full editorial article."),
             new("ControlCenter", "Compact quick-settings tile grid inspired by OS control centers."),
             new("LinkUnfurl", "Rich URL preview unfurl card with metadata and favicon."),

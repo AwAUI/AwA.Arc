@@ -107,13 +107,6 @@ public sealed partial class GalleryPageView : Component
         {
             new UIText(entry.Title) { Class = "text-[42px] font-semibold tracking-tight leading-[1.08] text-foreground" },
         };
-        if (entry.IsPro)
-        {
-            titleRowChildren.Add(new Span("Pro")
-            {
-                Class = "inline-flex items-center rounded-pill border border-accent/25 bg-accent-subtle px-2.5 py-1 text-xs font-semibold text-accent",
-            });
-        }
 
         // 2. Title (44px display) + Summary (max-w-640px)
         var headerBlock = new Div

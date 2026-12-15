@@ -91,7 +91,6 @@ public sealed record GalleryEntry(
     bool Implemented = true,
     bool IsArc = true,
     string? ArcSlug = null,
-    bool IsPro = false,
     string SectionCode = "Components",
     string SectionTitle = "Components");
 

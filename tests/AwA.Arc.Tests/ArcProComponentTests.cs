@@ -14,7 +14,7 @@ namespace AwA.Arc.Tests;
 /// Headless functional and visual render tests for all 13 official Arc Pro components across
 /// <c>AwA.Arc.Pro</c> (EmojiPicker, AvatarUpload, MegaMenuMorph, ShareAccess, PresenceStack, SplitBar)
 /// and <c>AwA.Arc.AdvancedCharts</c> (SunburstChart, SankeyFlow, FunnelChart, RadarChart,
-/// RealtimeStream, RaceBarChart, DataGrid), plus Gallery Pro badge &amp; Free/Pro filtering.
+/// RealtimeStream, RaceBarChart, DataGrid), plus Gallery sidebar coverage.
 /// </summary>
 [Collection("ArcTheme")]
 public sealed class ArcProComponentTests
@@ -775,18 +775,15 @@ public sealed class ArcProComponentTests
     }
 
     [Fact]
-    public void Gallery_VisualReview_ProFilterAndFixedComponentsRenderCleanly()
+    public void Gallery_VisualReview_SidebarHasNoProBadgesAndRendersCleanly()
     {
         using var host = new ArcTestHost(width: 1280f, height: 820f);
         host.Mount(new GalleryShell { InitialPage = "split-button" });
         SaveSnapshotIfRequested(host, "gallery-split-button");
 
-        // Switch Gallery sidebar filter to "Pro" and verify all 13 Pro entries are present
-        var proFilter = host.FindAll(e => e.Tag == "button" && e.TextContent == "Pro").First();
-        host.Click(proFilter);
-        host.AdvanceClock(500);
-        SaveSnapshotIfRequested(host, "gallery-pro-sidebar");
-        Assert.Equal(13, GalleryCatalog.AllComponents.Count(c => c.IsPro));
+        // Verify Pro filter tabs and Pro badges are completely removed from Gallery shell
+        Assert.Empty(host.FindAll(e => e.Tag == "button" && e.TextContent == "Pro"));
+        Assert.Empty(host.FindAll(e => e.Tag == "span" && e.TextContent == "Pro"));
         Assert.Empty(host.Diagnostics);
     }
 }

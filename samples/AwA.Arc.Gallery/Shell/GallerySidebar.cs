@@ -20,16 +20,8 @@ namespace AwA.Arc.Gallery.Shell;
 /// </summary>
 public sealed partial class GallerySidebar : Component
 {
-    private static readonly SegmentedOption[] s_filterOptions =
-    [
-        new("all", "All"),
-        new("free", "Free"),
-        new("pro", "Pro"),
-    ];
-
     private readonly ScrollController _scroll = new() { ScrollAnchoring = false };
     private readonly State<string> _query = new("");
-    private readonly State<string> _filter = new("all");
     private readonly State<bool> _docsOpen = new(true);
     private readonly State<bool> _componentsOpen = new(true);
     private readonly State<HashSet<string>> _expandedGroups = new(() => new HashSet<string>(StringComparer.Ordinal) { "Buttons" });
@@ -48,7 +40,6 @@ public sealed partial class GallerySidebar : Component
     protected override Node Build()
     {
         string query = _query.Value.Trim();
-        string filter = _filter.Value;
         bool filtering = query.Length > 0;
 
         var selectedEntry = GalleryCatalog.FindBySlug(SelectedSlug);
@@ -65,7 +56,7 @@ public sealed partial class GallerySidebar : Component
         }
         var expanded = _expandedGroups.Value;
 
-        // Top: Search box + All/Ready/Planned segmented control (ArcGallery exact spacing)
+        // Top: Search box (ArcGallery exact spacing)
         var topBlock = new Div
         {
             Class = "flex flex-col gap-3 px-4 pt-5 pb-2 shrink-0",
@@ -80,17 +71,9 @@ public sealed partial class GallerySidebar : Component
                     ValueChanged = v => _query.Value = v,
                     OnSubmit = _ =>
                     {
-                        var first = FirstMatch(query, filter);
+                        var first = FirstMatch(query);
                         if (first is not null) OnSelect?.Invoke(first);
                     },
-                },
-                new SegmentedControl
-                {
-                    Size = ControlSize.Small,
-                    FullWidth = true,
-                    Options = s_filterOptions,
-                    Value = filter,
-                    ValueChanged = v => _filter.Value = v,
                 },
             ],
         };
@@ -104,7 +87,7 @@ public sealed partial class GallerySidebar : Component
         for (int i = 0; i < GalleryCatalog.Docs.Count; i++)
         {
             var d = GalleryCatalog.Docs[i];
-            if (Matches(d, query, filter)) visibleDocs.Add(d);
+            if (Matches(d, query)) visibleDocs.Add(d);
         }
         if (visibleDocs.Count > 0)
         {
@@ -137,7 +120,7 @@ public sealed partial class GallerySidebar : Component
         // 2. Components section (23 sidebar groups + Forms; zero LINQ, lazy collapsed rows)
         var matchingCategories = new List<(GalleryCategory Category, IReadOnlyList<GalleryEntry> Entries)>(GalleryCatalog.Categories.Count);
         int visibleComponentsCount = 0;
-        bool unfilteredAll = !filtering && filter == "all";
+        bool unfilteredAll = !filtering;
         for (int c = 0; c < GalleryCatalog.Categories.Count; c++)
         {
             var cat = GalleryCatalog.Categories[c];
@@ -155,7 +138,7 @@ public sealed partial class GallerySidebar : Component
             for (int e = 0; e < cat.Entries.Count; e++)
             {
                 var entry = cat.Entries[e];
-                if (Matches(entry, query, filter))
+                if (Matches(entry, query))
                 {
                     matched ??= new List<GalleryEntry>(cat.Entries.Count);
                     matched.Add(entry);
@@ -179,7 +162,7 @@ public sealed partial class GallerySidebar : Component
             for (int c = 0; c < matchingCategories.Count; c++)
             {
                 var (cat, entries) = matchingCategories[c];
-                bool isOpen = filtering || filter == "pro"
+                bool isOpen = filtering
                     || expanded.Contains(cat.Code);
 
                 groupNodes.Add(BuildGroupHeader(cat, entries.Count, isOpen, () => ToggleGroup(cat.Code)));
@@ -204,7 +187,7 @@ public sealed partial class GallerySidebar : Component
                 if (isOpen) lastOpen.Add(cat.Code);
                 else lastOpen.Remove(cat.Code);
 
-                // During live search/Pro filter, skip spawning 24 simultaneous 60fps spring disclosures
+                // During live search, skip spawning 24 simultaneous 60fps spring disclosures
                 if (filtering)
                 {
                     groupNodes.Add(rail);
@@ -224,7 +207,7 @@ public sealed partial class GallerySidebar : Component
             listNodes.Add(new Div
             {
                 Class = "px-4 py-6 text-center text-[13px] text-muted",
-                Children = [new UIText(filter == "planned" ? "All components in this catalog are implemented." : "No matching components.")],
+                Children = [new UIText("No matching components.")],
             });
         }
 
@@ -241,7 +224,7 @@ public sealed partial class GallerySidebar : Component
         var footerCard = new UIButton
         {
             Class = "flex h-10 w-full items-center gap-2.5 rounded-[20px] border border-border bg-surface pl-4 pr-3 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer outline-none",
-            OnClick = _ => _filter.Value = "pro",
+            OnClick = _ => _query.Value = "",
             Children =
             [
                 new Span { Class = "size-2 shrink-0 rounded-full bg-success" },
@@ -251,7 +234,7 @@ public sealed partial class GallerySidebar : Component
             ],
         };
         footerCard.Attributes["type"] = "button";
-        footerCard.Attributes["aria-label"] = "Show Pro components";
+        footerCard.Attributes["aria-label"] = "Show all components";
 
         var footerWrap = new Div
         {
@@ -276,10 +259,8 @@ public sealed partial class GallerySidebar : Component
         _expandedGroups.Value = next;
     }
 
-    private static bool Matches(GalleryEntry entry, string query, string filter)
+    private static bool Matches(GalleryEntry entry, string query)
     {
-        if (filter == "free" && entry.IsPro) return false;
-        if (filter == "pro" && !entry.IsPro) return false;
         if (query.Length == 0) return true;
         return entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
             || entry.ClassName.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -287,12 +268,12 @@ public sealed partial class GallerySidebar : Component
             || entry.Slug.Contains(query, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static GalleryEntry? FirstMatch(string query, string filter)
+    private static GalleryEntry? FirstMatch(string query)
     {
         foreach (var d in GalleryCatalog.Docs)
-            if (Matches(d, query, filter)) return d;
+            if (Matches(d, query)) return d;
         foreach (var c in GalleryCatalog.AllComponents)
-            if (Matches(c, query, filter)) return c;
+            if (Matches(c, query)) return c;
         return null;
     }
 
@@ -354,13 +335,6 @@ public sealed partial class GallerySidebar : Component
         {
             new UIText(entry.Title) { Class = "flex-1 truncate text-left" },
         };
-        if (entry.IsPro)
-        {
-            rowChildren.Add(new Span("Pro")
-            {
-                Class = "ml-1.5 shrink-0 rounded-pill bg-accent-subtle px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent",
-            });
-        }
 
         var btn = new UIButton
         {

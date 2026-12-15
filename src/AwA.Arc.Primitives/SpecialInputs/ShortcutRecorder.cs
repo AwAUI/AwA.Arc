@@ -12,38 +12,6 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
 
-/// <summary>Arc styled keycap badge (&lt;kbd&gt;) for displaying keyboard shortcuts.</summary>
-public sealed partial class Kbd : Component
-{
-    private const string BaseClass =
-        "pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-[6px] " +
-        "border border-border bg-surface-muted px-1.5 font-mono text-[11px] font-medium text-secondary shadow-resting select-none";
-
-    public string? Text { get; set; }
-    public string? Class { get; set; }
-    public NodeList? Children { get; set; }
-    [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
-
-    protected override Node Build()
-    {
-        var node = new KbdElement();
-        if (!string.IsNullOrEmpty(Text))
-        {
-            node.Children.Add(Text);
-        }
-        if (Children is not null)
-        {
-            node.Children.AddRange(Children);
-        }
-        return ArcParts.Style(node, "arc-kbd", BaseClass, Class, Rest);
-    }
-
-    private sealed class KbdElement : ElementNode
-    {
-        protected override Element CreateElement() => new Element("kbd");
-    }
-}
-
 /// <summary>
 /// Arc shortcut recorder (1:1 port of official <c>TKCode.Arc/SpecialInputs/ShortcutRecorder</c>):
 /// interactive click-to-record pill with platform-aware keycaps (macOS <c>⌃ ⌥ ⇧ ⌘</c> vs Windows/Linux

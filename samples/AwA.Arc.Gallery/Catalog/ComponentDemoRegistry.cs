@@ -188,8 +188,8 @@ public static partial class ComponentDemoRegistry
                 }
             }
 
-            // Fast path: check Pro batch directly for Pro entries (only 13 specs)
-            if (entry.IsPro)
+            // Fast path: check extended interactive & charts batch directly for AwA.Arc.Pro / AwA.Arc.AdvancedCharts
+            if (entry.Package is "AwA.Arc.Pro" or "AwA.Arc.AdvancedCharts")
             {
                 if (GetOrBuildBatch(ref s_batchPro, static m => RegisterPro(m)).TryGetValue(entry.Slug, out var proSpec))
                 {
