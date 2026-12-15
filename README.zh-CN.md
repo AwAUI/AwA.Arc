@@ -226,7 +226,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ```bash
 # 如尚未检出 AwAUI，将其浅克隆至相邻目录
-git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
 
 # 构建完整解决方案（62 个库 + 2 个画廊项目 + 7 个测试套件）
 dotnet build AwA.Arc.slnx

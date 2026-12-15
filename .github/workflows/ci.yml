@@ -25,7 +25,7 @@ jobs:
       - name: Shallow clone AwAUI to ../AwAUI
         run: |
           rm -rf ../AwAUI
-          git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+          git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4

@@ -226,7 +226,7 @@ Building requires the **.NET 11 SDK** (pinned in [`global.json`](global.json)) a
 
 ```bash
 # Clone AwAUI alongside AwA.Arc (if not already present)
-git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
 
 # Build the entire 71-project solution (62 libraries + 2 gallery projects + 7 test suites)
 dotnet build AwA.Arc.slnx

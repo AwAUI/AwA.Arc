@@ -26,7 +26,7 @@ on:
         required: true
         type: string
       awaui_ref:
-        description: "AwAUI git ref to build against (tag/branch/sha; empty = main)"
+        description: "AwAUI git ref to build against (tag/branch/sha; empty = .github/awaui-ref)"
         required: false
         default: ""
         type: string
@@ -53,7 +53,7 @@ jobs:
 
       # AwA.Arc 的所有项目通过 $(AwAUIRoot) 引用 AwAUI 源码（与 ci.yml 相同）。
       # 依赖版本取 AwAUI 仓库 Directory.Build.props 里登记的 Version，
-      # 因此发布时应用 awaui_ref 固定到已发布到 nuget.org 的 AwAUI tag（如 v0.2.5）。
+      # 默认与 CI 共用 .github/awaui-ref 中已发布的标签，手动运行时可覆盖。
       - name: Clone AwAUI to ../AwAUI
         shell: bash
         env:
@@ -65,8 +65,7 @@ jobs:
             git clone https://github.com/AwAUI/AwAUI.git ../AwAUI
             git -C ../AwAUI checkout "$AWAUI_REF"
           else
-            echo "::warning::awaui_ref not set; building against AwAUI main. AwAUI dependency versions in the packages will use whatever Version AwAUI main declares."
-            git clone --depth 1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+            git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
           fi
 
       - uses: actions/setup-dotnet@v6
