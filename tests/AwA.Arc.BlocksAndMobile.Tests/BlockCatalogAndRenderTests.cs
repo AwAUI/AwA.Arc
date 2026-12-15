@@ -17,10 +17,10 @@ public sealed class BlockCatalogAndRenderTests
         Assert.Equal(21, BlockCatalog.Groups.Length);
         Assert.Equal(6, BlockCatalog.ScreenGroups.Length);
         Assert.Equal(27, BlockCatalog.AllGroups.Count);
-        Assert.Equal(145, BlockCatalog.Blocks.Length);
+        Assert.Equal(146, BlockCatalog.Blocks.Length);
         Assert.Equal(8, BlockCatalog.CompanionBlocks.Length);
-        Assert.Equal(153, BlockCatalog.AllBlocks.Count);
-        Assert.Equal(153, BlockRegistry.Count);
+        Assert.Equal(154, BlockCatalog.AllBlocks.Count);
+        Assert.Equal(154, BlockRegistry.Count);
 
         var groupCodes = BlockCatalog.AllGroups.Select(g => g.Code).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(27, groupCodes.Count);
@@ -49,7 +49,7 @@ public sealed class BlockCatalogAndRenderTests
         Assert.Equal(8, BlockCatalog.AllBlocks.Count(b => b.Group == "Developer"));
         Assert.Equal(4, BlockCatalog.AllBlocks.Count(b => b.Group == "People"));
         Assert.Equal(6, BlockCatalog.AllBlocks.Count(b => b.Group == "Projects"));
-        Assert.Equal(8, BlockCatalog.AllBlocks.Count(b => b.Group == "Settings"));
+        Assert.Equal(9, BlockCatalog.AllBlocks.Count(b => b.Group == "Settings"));
         Assert.Equal(3, BlockCatalog.AllBlocks.Count(b => b.Group == "Support"));
         Assert.Equal(3, BlockCatalog.AllBlocks.Count(b => b.Group == "Commerce"));
         Assert.Equal(7, BlockCatalog.AllBlocks.Count(b => b.Group == "Content"));
@@ -134,10 +134,11 @@ public sealed class BlockCatalogAndRenderTests
         Assert.True(BlocksAndMobileHost.CountNonColorPixels(bmp, Color.White) > 500);
 
         host.Mount(new LayoutMorph());
-        var ringBtn = host.FindButtonByText("Ring");
-        Assert.NotNull(ringBtn);
-        host.Click(ringBtn);
+        var carouselBtn = host.FindButtonByText("Carousel");
+        Assert.NotNull(carouselBtn);
+        host.Click(carouselBtn);
         Assert.NotNull(host.FindBySlot("arc-block-layout-morph"));
+        Assert.NotNull(host.FindBySlot("arc-layout-morph-surface"));
     }
 
     [Fact]
