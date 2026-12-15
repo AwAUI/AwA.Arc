@@ -1,0 +1,12 @@
+# AwA.Arc migration and interoperability notes for agents
+
+AwA.Arc is visually and behaviorally inspired by the React Arc design system, but its public API is C#/.NET for AwAUI. React Arc pages are useful for design intent only. Never copy React props, npm commands, JSX, browser-only DOM assumptions, or TypeScript types into AwA.Arc code.
+
+When migrating TkCode.Arc code, consult the repository guide `docs/migration-from-tkcode-arc.md`. The broad migration direction is:
+
+- `TKCode.Arc` namespaces become `AwA.Arc` namespaces.
+- NuGet package IDs use `AwAUI.Arc.*`.
+- Component composition remains AwAUI-native: Node, NodeList, State<T>, delegates, and .awaui where available.
+- ArcTheme registration/attachment is mandatory for semantic tokens, motion, density, and component styling.
+
+Canonical machine-readable inventory: https://awaui.com/arc/catalog.json

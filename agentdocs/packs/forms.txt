@@ -1,0 +1,208 @@
+# AwA.Arc pack: Forms and input selection
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## Field & frame
+- File: https://awaui.com/arc/components/field.md
+- Summary: Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
+- Use: Use when you need shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Form field
+- File: https://awaui.com/arc/components/form-field.md
+- Summary: Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
+- Use: Use when you need wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Input
+- File: https://awaui.com/arc/components/input.md
+- Summary: Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots.
+- Use: Use for single-line text, email, password, search-like, or numeric text entry.
+- Avoid: Use textarea for multiline prose, search-box for submit-oriented search, number-input for numeric stepping, and token-text-editor for structured mention/token input.
+
+## Textarea
+- File: https://awaui.com/arc/components/textarea.md
+- Summary: Multi-line text editor with optional max-length clamping and live character counter.
+- Use: Use for multiline free-form text such as descriptions, comments, and messages.
+- Avoid: Use input for one-line values, markdown for rendered Markdown, and rich-text-editor when formatting/editing rich document structure is required.
+
+## Password field
+- File: https://awaui.com/arc/components/password-field.md
+- Summary: Masked credential input with an inline show/hide eye toggle.
+- Use: Use when you need masked credential input with an inline show/hide eye toggle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Password strength
+- File: https://awaui.com/arc/components/password-strength.md
+- Summary: Four-segment strength meter that scores complexity live with semantic status colors.
+- Use: Use when you need four-segment strength meter that scores complexity live with semantic status colors.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Search field
+- File: https://awaui.com/arc/components/search-field.md
+- Summary: Search input with leading magnifying glass, shortcut badge and instant clear button.
+- Use: Use when you need search input with leading magnifying glass, shortcut badge and instant clear button.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Search box
+- File: https://awaui.com/arc/components/search-box.md
+- Summary: Search input paired with a non-focus-stealing anchored popup surface.
+- Use: Use when you need search input paired with a non-focus-stealing anchored popup surface.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Expanding search
+- File: https://awaui.com/arc/components/expanding-search.md
+- Summary: Icon button that expands into a ranked, grouped search field with match highlighting.
+- Use: Use when you need icon button that expands into a ranked, grouped search field with match highlighting.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Inline edit
+- File: https://awaui.com/arc/components/inline-edit.md
+- Summary: Click-to-edit text display that swaps into an inline input and commits on Enter or blur.
+- Use: Use when you need click-to-edit text display that swaps into an inline input and commits on Enter or blur.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mention input
+- File: https://awaui.com/arc/components/mention-input.md
+- Summary: Multi-line composer with @people and #channel suggestion popovers and structured MentionValue.
+- Use: Use when you need multi-line composer with @people and #channel suggestion popovers and structured MentionValue.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Number field
+- File: https://awaui.com/arc/components/number-field.md
+- Summary: Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping.
+- Use: Use when you need numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Quantity morph
+- File: https://awaui.com/arc/components/quantity-morph.md
+- Summary: Add button that grows into a quantity stepper while its plus stays under your finger: rolling digits, minus turns into remove, folds back to Add at zero and shakes off presses past the limit.
+- Use: Use when you need add button that grows into a quantity stepper while its plus stays under your finger: rolling digits, minus turns into remove, folds back to Add at zero and shakes off presses past the limit.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tag input
+- File: https://awaui.com/arc/components/tag-input.md
+- Summary: Multi-value pill token editor with Enter/comma creation and Backspace removal.
+- Use: Use when you need multi-value pill token editor with Enter/comma creation and Backspace removal.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Shortcut recorder
+- File: https://awaui.com/arc/components/shortcut-recorder.md
+- Summary: Captures keyboard modifier combinations and renders Arc Kbd keycap badges.
+- Use: Use when you need captures keyboard modifier combinations and renders Arc Kbd keycap badges.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Money input
+- File: https://awaui.com/arc/components/money-input.md
+- Summary: Formatted ISO 4217 currency input with currency menu, quick-add chips and range validation.
+- Use: Use when you need formatted ISO 4217 currency input with currency menu, quick-add chips and range validation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Phone input
+- File: https://awaui.com/arc/components/phone-input.md
+- Summary: International phone input with searchable country picker, national formatting and E.164 output.
+- Use: Use when you need international phone input with searchable country picker, national formatting and E.164 output.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Scrub input
+- File: https://awaui.com/arc/components/scrub-input.md
+- Summary: Figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling.
+- Use: Use when you need figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## On-screen keyboard
+- File: https://awaui.com/arc/components/on-screen-keyboard.md
+- Summary: Touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.
+- Use: Use when you need touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Select
+- File: https://awaui.com/arc/components/select.md
+- Summary: Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
+- Use: Use for choosing one option from a compact list.
+- Avoid: Use radio-group or radio-cards for a small set that benefits from always-visible choices, multi-select for multiple values, and combobox-style search controls when filtering is central.
+
+## Combobox
+- File: https://awaui.com/arc/components/combobox.md
+- Summary: Searchable dropdown picker with live filtering and keyboard selection.
+- Use: Use when you need searchable dropdown picker with live filtering and keyboard selection.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Chip group
+- File: https://awaui.com/arc/components/chip-group.md
+- Summary: Single or multi-select Arc pill filter chips with active accent fill.
+- Use: Use when you need single or multi-select Arc pill filter chips with active accent fill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Multi select
+- File: https://awaui.com/arc/components/multi-select.md
+- Summary: Single-line multi-select with removable chips, +N overflow folding and optional live search.
+- Use: Use when you need single-line multi-select with removable chips, +N overflow folding and optional live search.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tree select
+- File: https://awaui.com/arc/components/tree-select.md
+- Summary: Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
+- Use: Use when you need dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Cascader
+- File: https://awaui.com/arc/components/cascader.md
+- Summary: Multi-column level-by-level hierarchical picker with path display and clear button.
+- Use: Use when you need multi-column level-by-level hierarchical picker with path display and clear button.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Morph select
+- File: https://awaui.com/arc/components/morph-select.md
+- Summary: Grouped option selector with icons, trailing metadata and automatic search.
+- Use: Use when you need grouped option selector with icons, trailing metadata and automatic search.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Transfer box
+- File: https://awaui.com/arc/components/transfer-box.md
+- Summary: Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+- Use: Use when you need dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Calendar
+- File: https://awaui.com/arc/components/calendar.md
+- Summary: Interactive month grid with month navigation, today highlight and accent selection pill.
+- Use: Use when you need interactive month grid with month navigation, today highlight and accent selection pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Date picker
+- File: https://awaui.com/arc/components/date-picker.md
+- Summary: Formatted date trigger paired with a floating Calendar popover.
+- Use: Use when you need formatted date trigger paired with a floating Calendar popover.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Date range picker
+- File: https://awaui.com/arc/components/date-range-picker.md
+- Summary: Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+- Use: Use when you need dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Time picker
+- File: https://awaui.com/arc/components/time-picker.md
+- Summary: 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
+- Use: Use when you need 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Color picker
+- File: https://awaui.com/arc/components/color-picker.md
+- Summary: Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
+- Use: Use when you need arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Emoji picker
+- File: https://awaui.com/arc/components/emoji-picker.md
+- Summary: Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
+- Use: Use when you need searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Form & item
+- File: https://awaui.com/arc/components/form.md
+- Summary: Structured form container and FormItem wrapper with labels, required markers and validation errors.
+- Use: Use when you need structured form container and FormItem wrapper with labels, required markers and validation errors.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+

@@ -1,0 +1,652 @@
+# AwA.Arc selection index
+
+## Components / Buttons
+- button: Button — Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state.
+- action-button: Action button — Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
+- action-swap: Action swap — Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
+- confirm-morph: Confirm morph — In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
+- button-group: Button group — Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight.
+- floating-button-group: Floating button group — Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips.
+- expanding-button-group: Expanding button group — Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place.
+- copy-button: Copy button — Copies text to the clipboard and morphs its glyph into a check confirmation.
+- icon-morph: Icon morph — Crossfades and rotates cleanly between two Lucide icons when toggled.
+- split-button: Split button — Pairs a primary action with a secondary chevron menu for alternate commands.
+- theme-switcher: Theme switcher — Toggles light and dark appearance via ArcThemeManager with an animated sun/moon icon.
+
+## Components / Gestures
+- hold-to-confirm: Hold to confirm — Press-and-hold destructive trigger with a smooth progress sweep that cancels on early release.
+- reactions: Reactions — Pill reaction counters that toggle active accent state and update counts interactively.
+- swipe-actions: Swipe actions — Coordinated swipeable rows revealing leading and trailing contextual action trays.
+- card-stack: Card stack — Layered swipeable card deck with Pass/Keep stamps, Undo history and Reset.
+
+## Components / Menus
+- dropdown-menu: Dropdown menu — Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions.
+- context-menu: Context menu — Right-click contextual action surface anchored cleanly to the pointer position.
+- user-menu: User menu — Compact avatar trigger with presence dot, account header block and profile actions.
+- radial-menu: Radial menu — Circular pie command menu with self-drawn sector plate and keyboard navigation.
+
+## Components / Text fields
+- field: Field & frame — Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
+- form-field: Form field — Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
+- input: Input — Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots.
+- textarea: Textarea — Multi-line text editor with optional max-length clamping and live character counter.
+- password-field: Password field — Masked credential input with an inline show/hide eye toggle.
+- password-strength: Password strength — Four-segment strength meter that scores complexity live with semantic status colors.
+- search-field: Search field — Search input with leading magnifying glass, shortcut badge and instant clear button.
+- search-box: Search box — Search input paired with a non-focus-stealing anchored popup surface.
+- expanding-search: Expanding search — Icon button that expands into a ranked, grouped search field with match highlighting.
+- inline-edit: Inline edit — Click-to-edit text display that swaps into an inline input and commits on Enter or blur.
+- mention-input: Mention input — Multi-line composer with @people and #channel suggestion popovers and structured MentionValue.
+
+## Components / Special inputs
+- number-field: Number field — Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping.
+- quantity-morph: Quantity morph — Add button that grows into a quantity stepper while its plus stays under your finger: rolling digits, minus turns into remove, folds back to Add at zero and shakes off presses past the limit.
+- tag-input: Tag input — Multi-value pill token editor with Enter/comma creation and Backspace removal.
+- shortcut-recorder: Shortcut recorder — Captures keyboard modifier combinations and renders Arc Kbd keycap badges.
+- money-input: Money input — Formatted ISO 4217 currency input with currency menu, quick-add chips and range validation.
+- phone-input: Phone input — International phone input with searchable country picker, national formatting and E.164 output.
+- scrub-input: Scrub input — Figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling.
+- on-screen-keyboard: On-screen keyboard — Touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.
+
+## Components / Selects
+- select: Select — Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
+- combobox: Combobox — Searchable dropdown picker with live filtering and keyboard selection.
+- chip-group: Chip group — Single or multi-select Arc pill filter chips with active accent fill.
+- multi-select: Multi select — Single-line multi-select with removable chips, +N overflow folding and optional live search.
+- tree-select: Tree select — Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
+- cascader: Cascader — Multi-column level-by-level hierarchical picker with path display and clear button.
+- morph-select: Morph select — Grouped option selector with icons, trailing metadata and automatic search.
+- transfer-box: Transfer box — Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+
+## Components / Toggles
+- switch: Switch — Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
+- checkbox: Checkbox — Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
+- radio-group: Radio group — Mutually exclusive option list with crisp accent indicator dots.
+- radio-cards: Radio cards — Rich selectable option cards with titles, descriptions, badges and active accent rings.
+- segmented-control: Segmented control — Compact pill/rounded mode selector with an elevated active thumb.
+- toggle-group: Toggle group — Flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
+- enum-selector: Enum selector — AOT-safe enum radio and [Flags] bitmask three-state checkbox selector.
+- billing-toggle: Billing toggle — Monthly vs. annual pricing switcher with an inline savings badge.
+- billing-price: Billing price — Rolling price display with struck-through previous amount and period swap.
+- rating: Rating — Interactive star rating control with hover preview and keyboard arrow stepping.
+
+## Components / Sliders
+- slider: Slider — Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow.
+- elastic-slider: Elastic slider — Signature Arc slider with rubber-band overscroll past ends and snappy spring return.
+- lens-range: Lens range — Dual-thumb dock-magnified tick range slider with fusing bubbles and presets.
+- range-histogram-slider: Range histogram slider — Binned distribution histogram integrated directly above a dual-thumb range slider.
+- ruler-slider: Ruler slider — Precision horizontal ruler-tape slider scrubbing beneath a fixed center needle.
+
+## Components / Pickers
+- calendar: Calendar — Interactive month grid with month navigation, today highlight and accent selection pill.
+- date-picker: Date picker — Formatted date trigger paired with a floating Calendar popover.
+- date-range-picker: Date range picker — Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+- time-picker: Time picker — 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
+- color-picker: Color picker — Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
+- emoji-picker: Emoji picker — Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
+
+## Components / Editors
+- markdown: Markdown — Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
+- chat-thread: Chat thread — Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
+- code-editor: Code editor — Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
+- diff-editor: Diff editor — Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
+- token-text-editor: Token text editor — Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+- property-grid: Property grid — Categorized AOT-safe property inspector with typed inline editors and description bar.
+- file-dropzone: File dropzone — Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes.
+- signature-pad: Signature pad — Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
+- avatar-upload: Avatar upload — Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.
+
+## Components / Navigation
+- tabs: Tabs — Pill and Line tab strips coordinating active triggers and tab panels.
+- fluid-tab-control: Fluid tab control — Fluid pill and underline tab strip with BlurSwap panels and keyboard navigation.
+- breadcrumb: Breadcrumb — Hierarchical path trail with chevron separators and current-page emphasis.
+- pagination: Pagination — Smart page selector with ellipsis collapsing and prev/next navigation.
+- mega-menu-morph: Mega menu morph — Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.
+
+## Components / Expand
+- accordion: Accordion — Single or multi-open disclosure sections with rotating chevrons and clean dividers.
+- expandable-card: Expandable card — Arc surface card whose detail body toggles cleanly on header click.
+- expandable-text: Expandable text — Long copy preview with inline Show more / Show less expansion.
+- expandable-content: Expandable content — Rich-content disclosure clamp (ExpandableClamp) with fade mask and Read more toggle.
+- scroll-area: Scroll area — Bounded overflow scroll viewport for vertical, horizontal or dual-axis content.
+- resizable-panels: Resizable panels — Draggable two-pane split layout with keyboard-accessible Arc grip handle.
+
+## Components / Overlays
+- dialog: Dialog — Centered modal surface with scrim backdrop, Arc surface radius and spring entrance.
+- drawer: Drawer — Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides.
+- bottom-sheet: Bottom sheet — Bottom-docked modal sheet with a drag handle pill and backdrop dismissal.
+- popover: Popover — Anchored floating panel with collision flipping and directional popup animation.
+- hover-card: Hover card — Rich preview card triggered on hover/focus with configurable open and close delays.
+- hover-card-profile: Hover card profile — Rich user profile card with avatar, role badge, bio, stats and follow toggle.
+- tooltip: Tooltip — High-contrast pill hint displayed on pointer hover or keyboard focus.
+- splash-screen: Splash screen — Launch splash overlay with brand emblem, progress bar and optional auto-close.
+- share-access: Share access — Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.
+
+## Components / Messages
+- alert: Alert — Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones.
+- toast: Toast & stack — FIFO reactive notification queue with auto-dismiss clock, tones and inline action buttons.
+- toast-card: Toast — Standalone presentational and dismissible Arc toast notification card.
+- announcement-bar: Announcement bar — Top-level release banner with accent pill badge, CTA link and dismiss control.
+- cookie-consent: Cookie consent — Privacy consent banner with Accept all, Reject optional and granular category toggles.
+
+## Components / Progress
+- progress: Progress — Determinate and indeterminate linear progress track with semantic tone colors.
+- progress-ring: Progress ring — Circular progress indicator with spring sweep and indeterminate spinner mode.
+- skeleton: Skeleton — Shimmering loading placeholders in rectangle, circle and multi-line text shapes.
+- stepper: Stepper — Horizontal or vertical multi-step workflow indicator with completed, active and error states.
+- onboarding-checklist: Onboarding checklist — Collapsible onboarding progress card with ProgressRing and interactive steps.
+- countdown: Countdown — Live UIClock-driven countdown display with tabular digit tiles and playback controls.
+- usage-meter: Usage meter — Quota bar that shifts automatically through normal, warning and danger thresholds.
+
+## Components / Avatars
+- avatar: Avatar — Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
+- avatar-group: Avatar group — Overlapping bordered avatar stack with automatic +N overflow indicator.
+- badge: Badge — Compact pill label supporting 7 semantic variants and optional live status dots.
+- kbd: Kbd — Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
+- presence-stack: Presence stack — Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
+
+## Components / Cards
+- card: Card — Modular Arc surface container with Header, Title, Description, Content and Footer slots.
+- metric-card: Metric card — KPI showcase tile with display metric, trend delta pill and optional sparkline footer.
+- metric-ticker: Metric ticker — Horizontal KPI telemetry strip with colored delta pills and optional auto-rotation.
+- empty-state: Empty state — Centered zero-data placeholder with muted icon badge, guidance and primary CTA.
+
+## Components / Charts
+- animated-counter: Animated counter — Spring-driven numeric readout powered by MotionValue and ArcFormatting.
+- sparkline: Sparkline — Compact inline vector polyline with translucent area wash and accent end dot.
+- bar-chart: Bar chart — Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts.
+- line-chart: Line chart — Multi-series polyline and area chart with interactive legend toggles and hover readout.
+- donut-chart: Donut chart — Segmented circular ring chart with centered metric summary and legend.
+- gauge: Gauge — 220-degree radial arc gauge with smooth track and centered value readout.
+- activity-heatmap: Activity heatmap — GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
+- brush-chart: Brush chart — Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.
+- ridgeline: Ridgeline — Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting.
+- slope-chart: Slope chart — Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation.
+- streamgraph: Streamgraph — Flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend.
+- treemap: Treemap — Squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles.
+- waffle-chart: Waffle chart — Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation.
+- split-bar: Split bar — 44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.
+
+## Components / Advanced charts
+- sunburst-chart: Sunburst — Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
+- sankey-flow: Sankey flow — Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
+- funnel-chart: Funnel chart — Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
+- radar-chart: Radar chart — Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
+- realtime-stream: Realtime stream — Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+- race-bar-chart: Race bar chart — Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+- beeswarm: Beeswarm — Deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.
+- chord-diagram: Chord diagram — Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
+- wind-rose-chart: Wind rose chart — Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.
+- data-grid: Data grid — Interactive data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.
+
+## Components / Tables
+- table: Table — Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
+- tree-table: Tree table — Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
+- reorderable-list: Reorderable list — Drag-and-drop and keyboard reorderable list with grip handles and move controls.
+- filter-toolbar: Filter toolbar — Active filter chips paired with a two-step FilterMenu, search input and Clear all.
+- text-filter-box: Text filter box — Compact text filter input with cycling string comparison operator pill.
+- number-filter-box: Number filter box — Numeric comparison filter supporting single values and Between (a..b) ranges.
+- code-block: Code block — Monospace code viewer with filename/language header, line numbers and copy confirmation.
+- json-viewer: JSON viewer — Interactive collapsible JSON tree with syntax-colored primitives and item counts.
+- tree-view: Tree view — Hierarchical collapsible tree with rotating chevrons and accent selection highlight.
+
+## Components / Activity
+- timeline: Timeline — Vertical chronological feed with tone-colored milestones, rail lines and timestamps.
+- comment-thread: Comment thread — Nested discussion feed with avatars, timestamps and inline reply composer.
+
+## Components / Media
+- carousel: Carousel — Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
+- image-compare: Image compare — Interactive draggable before/after split comparison frame.
+- page-viewer: Page viewer — Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
+- qr-code: QR code — Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+- gradient-mesh: Gradient mesh — Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
+
+## Components / Text effects
+- text-shimmer: Text shimmer — Subtle animated shimmer treatment for AI status and loading headlines.
+- text-reveal: Text reveal — Staggered word-by-word reveal timed by UIClock and honoring MotionLevel.
+- text-morph: Text morph — Highlights and smoothly transitions changed words using WordDiff.
+- in-view-title: In-view title — Staggered word-by-word kinetic display title reveal.
+- slot-text: Slot text — Odometer / slot-machine rolling glyph text readout.
+- wave-text: Wave text — Interactive sine-wave kinetic typography with hover boost.
+
+## Components / Forms
+- form: Form & item — Structured form container and FormItem wrapper with labels, required markers and validation errors.
+
+## Components / Layout
+- back-to-top: Back to top — Floating return-to-top trigger that appears once scroll offset passes a threshold.
+- cyclic-panel: Cyclic panel — Seamless looping panel cycling items end-to-end across fixed viewport slots.
+- full-screen-panel: Full screen panel — Container that expands into a full-viewport portal overlay with Escape exit.
+- sticky: Sticky — Sticky edge-pinning wrapper with configurable offset, z-index and stuck elevation.
+- tile-panel: Tile panel — Bento dashboard grid supporting per-tile column and row spans.
+- waterfall-panel: Waterfall panel — Multi-column masonry layout placing variable-height items into the shortest column.
+
+## Components / Content & window
+- arc-window: Arc window — Desktop window shell combining TitleBar, sidebar, viewport body and status bar.
+- title-bar: Title bar — Custom window header bar with icon, subtitle, actions and caption buttons.
+- window-caption-buttons: Window caption buttons — Minimize, maximize/restore and close controls in Windows or macOS style.
+
+## Components / Illustrations
+- illustration: Illustration — Reusable framed PaintSurface canvas host for animated technical diagrams.
+- data-flow: Data flow — Animated event ingestion pipeline from sources through stream and transform to warehouse.
+- multi-region-failover: Multi-region failover — Interactive global load balancer with primary region failover and replica promotion.
+- payment-flow: Payment flow — Animated card tokenization, issuer authorization and merchant settlement flow.
+- vector-search: Vector search — Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+
+## Components / Applications
+- dock-layout: Dock layout — IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
+- ribbon: Ribbon — Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.
+- workflow-canvas: Workflow canvas — Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+- rich-text-editor: Rich text editor — Structured block-based rich text editor with formatting toolbar, syntax-highlighted code blocks, tables, task lists and Markdown/HTML round-trip.
+- spreadsheet-grid: DataGrid (Spreadsheet) — Virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.
+- a2ui-surface: A2UI surface — Agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.
+
+## Components / Media & 3D
+- terminal-view: Terminal — High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
+- pdf-viewer: PDF viewer — Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
+- audio-player: Audio player — Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
+- video-player: Video player — Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
+- graphics-3d: Graphics 3D — GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+
+## Components / Mobile
+- mobile-shell: Shell & navigation — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-actions: Touch actions — 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- mobile-text-fields: Mobile text fields — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-selection: Selection & wheels — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-lists: Lists & gestures — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-overlays: Overlays & sheets — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-page: Mobile page — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-navbar: Mobile navbar — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-tabbar: Mobile tabbar — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-toolbar: Mobile toolbar — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-navigation-stack: Mobile navigation stack — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-side-drawer: Mobile side drawer — 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- mobile-button: Mobile button — 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- mobile-icon-button: Mobile icon button — 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- mobile-text-field: Mobile text field — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-text-area: Mobile text area — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-searchbar: Mobile searchbar — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-pin-input: Mobile PIN input — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-text-edit-menu: Mobile text edit menu — 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- mobile-checkbox: Mobile checkbox — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-switch: Mobile switch — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-radio: Mobile radio — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-radio-cards: Mobile radio cards — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-segmented: Mobile segmented control — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-touch-slider: Mobile touch slider — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-number-stepper: Mobile number stepper — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-wheel-picker: Mobile wheel picker — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-date-wheel-picker: Mobile date wheel picker — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-picker: Mobile picker — 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- mobile-list-group: Mobile list group — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-list-cell: Mobile list cell — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-list-item: Mobile list item — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-swipeable-row: Mobile swipeable row — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-pull-to-refresh: Mobile pull to refresh — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-infinite-scroll: Mobile infinite scroll — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-carousel-pager: Mobile carousel pager — 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- mobile-action-sheet: Mobile action sheet — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-banner-notification: Mobile banner notification — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-dialog: Mobile dialog — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-modal-page: Mobile modal page — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-sheet: Mobile sheet — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- mobile-toast: Mobile toast — 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+
+## Blocks / Analytics
+- kpi-drilldown: KPI drilldown — KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
+- metric-explorer: Metric explorer — A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
+- revenue-explorer: Revenue explorer — Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
+- mrr-waterfall: MRR waterfall — A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
+- cohort-retention: Cohort retention — How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+- usage-forecast: Usage forecast — A billing cycle against a budget: measured usage and a dashed forecast with its likely range, a budget line you drag or step with the keys while the headline, tiles, red overage and alert chips react, and a metric switch that morphs every path.
+- journey-flow: Journey flow — A journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph.
+- uptime-status: Uptime status — A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
+- pivot-builder: Pivot builder — Build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals.
+- choropleth-explorer: Choropleth explorer — A map shaded by a metric in quantile steps with a linked ranked list; choose a region to fly into it and rank its counties, switch the metric to sweep new colours across the map, or change the country.
+- connected-scatter: Connected scatter — Two measures that move together, drawn as one path: a head point you scrub or play along the months, readouts that count with it, a target line that tints the healthy side, and a switch that morphs the whole path from one series to another.
+- horizon-chart: Horizon chart — Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
+- account-health: Account health — One customer account's health: the score with its band and weekly trend, the renewal date and days left, open tickets, usage by metric, the risks, and recommended actions that project the score they win back.
+
+## Blocks / Finance
+- budget-variance: Budget variance — Budget against actual spend by department as bullet charts on one shared scale, with signed variances, a period switch that springs every bar, budget lines that open in place and a total row.
+
+## Blocks / Line charts
+- small-multiples: Small multiples — A grid of small line charts, one per group, read as a single picture: one crosshair moves through every panel, the y axes switch between each group's own range and a common one, panels re-sort by value, growth or name, and flat groups can be faded.
+- line-replay: Line replay — Watch a day of data unfold: the line draws itself as a clock runs, events you mark pop up on the chart when it reaches them, and you can pause, drag to any moment or change the speed.
+
+## Blocks / AI
+- ai-chat: AI chat — A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
+- ai-composer: AI composer — The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
+- ai-answer: AI answer — A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
+- model-picker: Model picker — Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
+- model-arena: Model arena — A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+- prompt-studio: Prompt studio — A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+- document-extraction: Document extraction — Turns a document into typed data and shows where each value came from: a quiet document viewer beside an editable form whose fields fill in as the model reads, with tinted source text, curved links, low-confidence review and a typed JSON result.
+- agent-memory: Agent memory — A card that shows what an assistant remembers: filter by group, search, edit a sentence in place, forget with a few seconds to undo, file a just-noted memory and add one by hand.
+- ai-side-panel: AI side panel — An assistant beside a page the person reads: it reads the whole page, answers about it or about a selection, and proposes changes as a word diff that the person applies, discards or undoes, with a sweep on the page and an Undo pill.
+- ai-inline-edit: AI inline edit — Edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
+- research-run: Research run — A deep-research run from question to cited report: a stage stepper, the plan, sources filling as they are read, the notes taken from them, and a report whose numbered citations open their sources.
+- ai-insight-card: AI insight card — A dashboard card where an assistant explains why a metric moved: the change, the chart with the stretch it means, likely causes you can select, and one suggested next step.
+- catch-up: Catch up — A while-you-were-away summary: a written recap, highlights, mentions and decisions with who, where and when, a filter by group and read state per item or all at once.
+- ai-feature-launch: AI feature launch — An in-product announcement of a new AI feature: a short looping demo you can pause, what it does, a try button and a dismiss that remembers why.
+- ai-search-bar: AI search bar — A search field that answers in plain language above the classic results, with suggested questions, numbered citations, source cards and questions to ask next.
+- ai-setup-wizard: AI setup wizard — A five-step setup that turns on AI for a workspace: provider, model and key, data access, privacy rules, a connection test and a summary before it goes live.
+- call-insights: Call insights — A recorded sales call taken apart: a timeline with the sentiment curve, a lane per speaker, key moments and topics under a playhead you play, drag or step; a transcript that follows it; the talk-time split and the next steps.
+- lead-scoring: Lead scoring — Leads ranked by score with stage tabs, a search and score bands; choose a lead to see the fit, engagement and intent factors behind its score, and move one or many leads between stages.
+- model-menu: Model menu — Structured model and reasoning effort menu used standalone or inside ModelPicker.
+- model-pill: Model pill — Compact trigger pill displaying the active model and effort tier.
+- model-summary: Model summary — Compact token pricing, context window, and latency summary for the selected model.
+
+## Blocks / Agents
+- agent-run: Agent run — One AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
+- agent-tasks: Agent tasks — A board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
+- agent-approvals: Agent approvals — A queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
+- agent-routines: Agent routines — Scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
+- agent-orchestrator: Agent orchestrator — A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
+- mcp-servers: MCP servers — Manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+- knowledge-base: Knowledge base — The documents an assistant can search: add files by picker or drop, watch each one upload, parse and embed with its chunk count, re-index or delete it, and preview which passages a question finds with the matching words marked.
+- eval-suite: Eval suite — An evaluation suite for a prompt or a model: test cases run on a baseline and a candidate version, both pass rates with the change in points, every case marked passing, failing, regressed or fixed, filters for the regressions, and an open case with both outputs side by side or as a word diff.
+- agent-builder: Agent builder — Set up an AI agent beside a live test chat: name and description, instructions with a token count, the model, tools with switches, knowledge sources that index in place, a save bar with Discard, and Publish with a status badge.
+- agent-gallery: Agent gallery — A browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
+
+## Blocks / App shell
+- sidebar: Sidebar — Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- page-header: Page header — A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
+- command-palette: Command palette — A complete keyboard driven action surface with search, grouped results, and shortcuts.
+- notification-center: Notification center — A home for updates with read state, grouped information, and animated disclosure.
+- selection-toolbar: Selection toolbar — A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
+- empty-states: Empty states — Four empty states in one illustration whose shapes morph between scenes as you switch tabs.
+- search-results: Search results — A workspace search page with a suggestions popup, filters whose counts follow the query, a date range, sorting, removable filter chips, highlighted results and a detail sheet.
+- docs-sidebar: Docs sidebar — A documentation sidebar with a version switcher, search that narrows the pages, sections and pages that fold open, and the current page marked and scrolled into view.
+- inbox-sidebar: Inbox sidebar — A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+
+## Blocks / Auth
+- login: Login — Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
+- onboarding-illustration: Onboarding illustration — A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.
+- otp-input: OTP input — A six digit verification flow with paste support and keyboard navigation.
+- multi-step-form: Multi-step form — A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
+- two-factor-setup: Two-factor setup — Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
+- magic-link-sign-in: Magic link sign-in — Passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
+- login-centered: Login centered — Centered sign-in card layout with social OAuth providers and magic link fallback.
+- login-immersive: Login immersive — Full-bleed immersive sign-in layout over an atmospheric backdrop.
+- login-split: Login split — Two-column split sign-in layout pairing the form with product proof.
+- sign-in: Sign in — Standalone sign-in form with email, password, remember-me, and validation.
+- signup-form: Sign up form — Account creation form with password strength meter and terms acceptance.
+
+## Blocks / Settings
+- settings-page: Settings page — A full settings page: section navigation with an account card, the chosen section beside it, and a save bar for unsaved changes.
+- settings-command: Settings command — Find any setting from one search field and change it in place: toggles flip, choices cycle and links open, all from the keyboard.
+- security-settings: Security settings — A security checkup, password change, two-step verification and signed-in sessions, each handled in place.
+- billing-overview: Billing overview — The current plan, next charge, payment method and invoice history on one page, with the actions next to each.
+- usage-billing: Usage billing — A metered billing period: spend so far, a projected total, daily spend, overage per meter and a spending limit.
+- cancel-flow: Cancel flow — A considerate cancellation: ask why, offer a fitting alternative, show what ends, hold to confirm, and allow a quick return.
+- onboarding-survey: Onboarding survey — A short first-run survey asked one question at a time, with single and multiple choice, a text answer, progress, skipping and a thank-you.
+- spend-alert: Spend alert — A budget with spending alerts: what was spent against the budget and the period's pace, a meter with a tick for every alert, an editor for the budget and the alerts, and a banner when spending crosses one.
+- notification-preferences: Notification preferences — A notification routing matrix of events by channel with column ripple toggles, per-row mute, autosave ticks with undo, a project overrides drawer, and a live preview of every enabled channel.
+
+## Blocks / People
+- team-members: Team members — The members page of a workspace: invite by typing or pasting addresses that fly into pending invites as the seat count rolls, change roles, search, and remove people with an inline confirm.
+- invite-people: Invite people — Invite people by name or email into a workspace, with a role for each, a seat meter against the plan, and avatars that fly from the suggestions into chips and on into a pending list.
+- roles-permissions: Roles and permissions — A matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once.
+- profile-page: Profile page — A person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once.
+
+## Blocks / Developer
+- api-keys: API keys — API key management where a Create key pill unfolds into a form, the new secret is shown once, rows open into usage details and a hold revokes a key.
+- webhooks: Webhooks — A webhooks console where you check each endpoint's health and traffic, inspect what was sent and what came back, retry failed deliveries in place and add endpoints with a one-time signing secret.
+- integrations: Integrations — A directory of apps to connect, with search, counted category filters, a connect pill that spins, connects or offers a retry, and a drawer for permissions, sync frequency and hold to disconnect.
+- import-wizard: Import wizard — A four step CSV import in one card: drop a file and preview it, match its columns to your fields with a confidence for each guess, fix or clean up the cells with problems while the counts roll down, then import in batches and read the summary.
+- env-variables: Env variables — A project's environment variables as a matrix of switches per environment, with masked values, inline editing, .env import, a fingerprint comparison and a redeploy banner.
+- code-review: Code review — A pull request review in one card: file tabs that track what you have viewed, a syntax-colored diff where any line takes a comment, conversations that fold to one line once resolved, suggestions applied straight into the diff, and an Approve button that turns into Approved.
+- domain-verify: Domain verify — A custom domain setup card where customers add a domain and copy the DNS records, then a live checker marks each record valid, not found or misconfigured with a one-line fix and finishes with the domain verified and its SSL certificate issued.
+- webhook-tester: Webhook tester — A webhook tester where you pick an event, edit its JSON payload and send a signed test event, watch it go from signed to sent to the endpoint's answer, read the response and retry failed deliveries from a recent list.
+
+## Blocks / Pricing
+- plan-comparison: Plan comparison — Plan cards with a monthly or yearly switch that rolls every price to the new period, a highlighted plan, and a feature matrix that shows what each tier adds.
+- pricing-calculator: Pricing calculator — Plan cards priced by a seat slider and a billing switch: prices roll digit by digit as you drag, and the recommended badge glides to the plan that fits the team.
+- usage-pricing: Usage pricing — A pricing calculator that picks the plan for you: drag seats and monthly traffic and the plan name morphs, the estimate counts to the new total and the call to action follows.
+- cart-drawer: Cart drawer — A product grid whose items fly into the cart button, a count that rolls, and a side drawer with quantity steppers, a free-shipping progress bar, a rolling subtotal and checkout.
+- checkout-summary: Checkout summary — An order summary where an accepted promo code turns into a removable chip, discount and tax lines slide in, totals roll to the new amount and the pay button walks through processing to paid.
+- checkout-live: Live checkout — A subscription checkout whose summary recalculates with every change to plan, billing period, add-ons and details, then moves to the centre and unfolds into a receipt.
+- seat-manager: Seat manager — A team seats card with an avatar row and a seat meter for members, invites and open seats, a stepper that rolls today's prorated charge and the new monthly total, a confirm step before any charge, invites you can resend or revoke with undo, and a full-team state that offers another seat.
+- credit-topup: Credit top-up — A card for buying usage credits: the balance with a two-week usage chart and days left, preset packs with bonus badges, a custom amount slider with a live price, auto top-up with a threshold, the saved payment card, and a new balance that rolls in like an odometer.
+
+## Blocks / Commerce
+- wallet-card: Wallet card — A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
+- delivery-tracker: Delivery tracker — Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
+- seat-map: Seat map — Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+
+## Blocks / Support
+- activity-feed: Activity feed — What happened in a workspace, grouped by day: who did what with an icon per kind, filter chips and a person picker, and new items that slide in live or wait behind a pill while paused.
+- support-widget: Support widget — The floating help widget a customer opens from the corner of a site: a greeting, article search and recent articles, a chat with the team that shows typing and replies, and the history of earlier conversations.
+- feature-voting: Feature voting — A compact card for voting on a short list of proposed features: picking one rolls its count and glides the share bars, and sending the vote turns the card into a thank-you with the results.
+
+## Blocks / Media
+- file-upload: File upload — A complete file selection flow with constraints, progress, and error feedback.
+- media-player: Media player — An audio player with cover art, a playlist, a seek bar, previous and next, and volume with mute; skipping wraps around and keeps playing or paused, and the playing row shows moving bars.
+
+## Blocks / Projects
+- availability-picker: Availability picker — Find a meeting time across several people's calendars, see who is free at each time, and book the one that works.
+- release-readiness: Release readiness — A release gate where a short list of checks unlocks one action, with a progress bar, the owners, a notify switch and the result in place.
+- feedback-board: Feedback board — A public board of feature requests: filter by status, sort by top, newest or trending, vote with a rolling count, open a request to discuss it in a comment thread, and suggest new ones.
+- smart-scheduler: Smart scheduler — Find a meeting time by saying what matters in plain words: the best slots appear on a week next to everyone's busy times, each with its reasons, ready to book.
+- task-breakdown: Task breakdown — Break a large task into subtasks suggested from its description, then edit each title, estimate and assignee, reorder them by dragging or with the keys, and see the total and each person's load before creating them.
+- goal-tracker: Goal tracker — Team goals and key results for a period: progress bars marked where each result should be by today, owners, confidence, inline check-ins with a value and a note, and a timeline against the line to target.
+
+## Blocks / Heroes
+- hero-section: Hero section — Three full screen SaaS heroes: a live dashboard rising from the bottom edge over a drifting mesh, a workflow graph that routes sample events node by node, and editorial type over a mesh gradient.
+- hero-signup: Hero signup — A landing hero with a large headline and an email field that validates, sends and confirms in place, over a quiet dot field with a row of faces as proof.
+- hero-aurora: Aurora hero — A full-screen hero where rising aurora light illuminates the headline and catches the glass rim of a product window whose live triage list routes incoming issues to teams as you watch.
+
+## Blocks / Features
+- scroll-story: Scroll story — A story told as the page scrolls: steps of text pass a reading line while a pinned stage beside them changes its picture to the current step.
+- spotlight-grid: Spotlight grid — Feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
+- feature-bento: Feature bento — A bento grid of features in cards of different sizes, each with a small live drawing that moves only while on screen.
+- comparison-table: Comparison table — An us versus them table with a pinned header, a highlighted column and a stacked phone view.
+- zoom-into-ui: Zoom into UI — A scroll section that flies smoothly into a live product dashboard from the whole workspace down to a single data point, with captions and callouts at every zoom level.
+
+## Blocks / Social proof
+- logo-marquee: Logo marquee — A quiet, continuously moving row of marks with a pause control.
+- studio-perspectives: Studio perspectives — A testimonial stage that shows one large quote at a time with the person and their company, moving on by itself with a blur-and-rise change, progress bars, arrows and a pause button.
+- stats-band: Stats band — Headline numbers that count up in view, each with a tiny visual that proves it and a context line on hover, plain or in a hairline grid.
+- logo-field: Logo field — A customer logo wall in brand colors that parts around the pointer, springs back into place, and opens a case study card from any logo.
+
+## Blocks / Content
+- changelog-feed: Changelog feed — Release notes you can filter, open in place and scroll through month by month.
+- faq-section: FAQ section — FAQs as an accordion, a topic rail, or a searchable list that highlights matches.
+- contact-section: Contact section — A validated contact form that morphs into a confirmation, support channels, and office cards with local times.
+- team-showcase: Team showcase — A team section with generated portraits, names and roles, a bio over the portrait on hover, focus or tap, and a department filter that slides the grid into place.
+- blog-grid: Blog grid — A blog index with a featured post, a category filter, post cards, pagination and an in-place reader.
+- manifesto-scroll: Manifesto scroll — A manifesto in large display type whose words slide into place and illuminate as you scroll, lock sentence by sentence, and end with a signature that draws itself.
+- offices-map: Offices map — A dotted world map shaded by daylight with pulsing offices, local times, connecting arcs and a detail card that glides from city to city.
+
+## Blocks / Headers and footers
+- site-header: Site header — A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
+- site-footer: Site footer — A website footer with link columns and newsletter, a minimal layout, and a large fading Arc mark.
+- cta-section: CTA section — A call to action as a centered closing section, a split beside a setup card that completes itself, or a dismissible banner.
+- newsletter-signup: Newsletter signup — An email signup framed by a stack of past issues; subscribing drops the next issue, addressed to you, onto the front.
+- footer-marquee: Footer marquee — A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
+
+## Blocks / Showpieces
+- activity-terrain: Activity terrain — A week of hourly activity as a 3D terrain: orbit and zoom it, hover an hour for its numbers, fly to a bar, press it flat into a heat map, and read the total, the peak hours and the busiest day beside it.
+- revenue-globe: Revenue globe — A live payments map: arcs fly from every city to headquarters on a dotted globe, with a day timeline to replay or scrub and the revenue, regions and top cities beside it.
+- customer-galaxy: Customer galaxy — Every customer as a dot sized by revenue and colored by health, turning as a galaxy; group them into clusters, fly in, and read the totals.
+- semantic-zoom: Semantic zoom — An organization map you zoom through from teams to projects to a single task, each level showing new detail, with breadcrumbs, a minimap, a guided tour and the numbers of whatever is in view.
+- layout-morph: Layout morph — One set of cards in six views, from a grid, masonry and list to a fanned stack, a 3D carousel and a helix, with every card flying to its new place.
+- exploded-view: Exploded view — A screen that comes apart in 3D: its five layers tip back, separate with callout labels, take turns in focus with a caption each, and close into one screen again.
+
+## Screens / Dashboards
+- metrics-dashboard: Metrics dashboard — A one-screen analytics overview with a range switch, metric tabs that count to their totals, an inspectable area chart that can overlay the previous period, and two ranked lists.
+- market-terminal: Market terminal — A trading screen with a candlestick chart you zoom and pan, a live watchlist with sparklines and flashing prices, and a market and limit order ticket with its order list.
+
+## Screens / Projects
+- kanban-board: Kanban board — A team board whose cards lift, tilt with the pointer and spring into the slot that opens for them, with swimlanes by person, live work-in-progress limits, quick add and a details drawer.
+- project-board: Project board — A compact sprint board: arrow buttons step each card to the next or previous stage and it flies to its new column, under a sprint line, the team and an All work / My work switch.
+- gantt-timeline: Gantt timeline — A project timeline of phases and tasks on a calendar: drag bars to move or resize them, dependency arrows that turn red on conflicts, day, week and month zoom, folding phases and undo.
+
+## Screens / Calendars
+- week-calendar: Week calendar — A week planner where you drag to add, move and resize events and undo the last change, with a month and calendar toggles beside the grid, an all-day row, and three-day or agenda views when narrow.
+- month-calendar: Month calendar — A calendar app around a month, with event chips and bars packed into lanes and N more, a docked day panel with busy time, free gaps to block and event details, dragging to reschedule or plan across days, and upcoming, invitation and teammate views.
+
+## Screens / People and customers
+- team-directory: Team directory — A company directory with search, team filters and the picked person's profile beside the list, from bio and status to an email address to copy.
+
+## Screens / Inbox and support
+- inbox-triage: Inbox triage — An inbox for getting through it fast: swipe or press a key to archive, snooze, assign or label, undo any step from the bar at the bottom, and watch the count of what is left roll down to inbox zero.
+- support-conversation: Support conversation — A support agent's view of one customer conversation: the messages, a composer for replies or internal notes with saved replies, the status, and a panel with the customer's details and the team's notes.
+- help-center: Help center — A help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
+
+## Screens / Commerce
+- product-listing: Product listing — A product listing page: category chips, a price range, an in-stock switch and a sort over a responsive grid of product cards with ratings, reduced prices, colors and quick add to cart.
+- product-detail: Product detail — A product page: pictures per color with thumbnails, the price, color swatches, sizes with their stock, a quantity, add to cart and save, and the details and reviews behind a switch.
+- invoice-studio: Invoice studio — An invoice editor with a live printed preview: a client and payment terms, line items with quantity, price and tax, a discount as a percentage or an amount, totals that follow every edit, and a checked send.
+
+## Special components / Docks and tabs
+- action-morph: Action morph — Morphing toolbar pill expanding from icon into contextual actions.
+- gooey-menu: Gooey menu — Liquid-fused floating action menu fanning sub-items.
+- liquid-tab-bar: Liquid tab bar — Fluid spring-interpolated tab bar with gliding indicator.
+- magnify-dock: Magnify dock — macOS-inspired cosine-bell proximity-magnified icon dock with 3-hop launch bounce.
+- morph-nav: Morph nav — Navigation capsule morphing cleanly between active routes.
+- orbit-menu: Orbit menu — Radial orbital command wheel with spring-deployed actions.
+- share-sheet: Share sheet — Expandable share targets bar with quick copy confirmation.
+- tool-dock: Tool dock — Floating studio tool palette with active tool indicator.
+
+## Special components / Glass
+- glass-card: Glass card — Refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.
+- glass-menu: Glass menu — Translucent floating glass menu with crisp active rows and optical refraction.
+- glass-segmented: Glass segmented — Glassmorphic segmented switcher with frosted refractive sliding thumb.
+- glass-tab-bar: Glass tab bar — Floating frosted-glass navigation tab bar with spring-sliding glass lens.
+
+## Special components / Surfaces
+- holo-card: Holo card — Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
+- card-mirror-form: Card mirror form — Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
+- card-to-article: Card to article — Summary card expanding smoothly into a full editorial article.
+- control-center: Control center — Compact quick-settings tile grid inspired by OS control centers.
+- link-unfurl: Link unfurl — Rich URL preview unfurl card with metadata and favicon.
+- sheet-stack: Sheet stack — Layered depth-scaled stacked modal sheets.
+- wallet-stack: Wallet stack — Interactive vertical stack of layered pass/payment cards.
+
+## Special components / Galleries
+- cover-flow: Cover flow — Projective 3D perspective album carousel with mirrored floor reflections.
+- folder-stack: Folder stack — Interactive layered folder preview fanning cards on hover/click.
+- infinite-moodboard: Infinite moodboard — Pannable spatial moodboard canvas of curated visual tiles.
+- lightbox-gallery: Lightbox gallery — Thumbnail grid opening into a focused lightbox preview.
+- photo-grid: Photo grid — Responsive masonry/bento photographic gallery layout.
+- product-gallery: Product gallery — Multi-angle product showcase with thumbnail strip and zoom.
+
+## Special components / Audio and video
+- now-playing: Now playing — Animated album bar & live audio visualizer pill.
+- voice-orb: Voice orb — Reactive 5-harmonic fluid marble voice sphere with Listening/Thinking/Speaking states.
+- voice-recorder: Voice recorder — Interactive audio capture pill with live waveform, review playback, and send.
+
+## Special components / Data
+- activity-rings: Activity rings — Concentric fitness-style multi-ring completion gauges.
+- booking-pill: Booking pill — Compact interactive reservation pill with slot confirmation.
+- date-reel: Date reel — Tactile horizontal scrolling date picker reel.
+- server-rack: Server rack — Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.
+- time-dial: Time dial — Rotary circular time dial with radial hand selection.
+
+## Special components / Type
+- code-magic-move: Code magic move — Keynote-style Magic Move token diff animator for code slides.
+- keycap-keyboard: Keycap keyboard — Interactive 3D mechanical keycap row highlighting pressed keys.
+- sand-text: Sand text — Particle-dispersing kinetic sand typography canvas.
+- typewriter-terminal: Typewriter terminal — Scripted streaming typewriter CLI playback block.
+
+## Special components / Loaders
+- black-hole: Black hole — Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
+- shatter-button: Shatter button — Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
+- arming-switch: Arming switch — Guarded two-step safety arming switch for critical actions.
+- celebrate-button: Celebrate button — Confetti-bursting milestone confirmation button.
+- charge-session: Charge session — EV/battery charging progress session readout with pulse.
+- dot-matrix-loader: Dot matrix loader — Animated LED dot-matrix progress pattern loader.
+- feedback-morph: Feedback morph — Button morphing seamlessly into thumbs/rating feedback pill.
+- morph-loader: Morph loader — Geometric shape-shifting spring loading indicator.
+- padlock-toggle: Padlock toggle — Animated shackle padlock lock/unlock security toggle.
+- skeleton-morph: Skeleton morph — Shimmer skeleton smoothly crossfading into loaded content.
+- slide-to-confirm: Slide to confirm — Swipe-across rail trigger preventing accidental confirmation.
+- stretch-refresh: Stretch refresh — Elastic pull-down stretch-to-refresh spring indicator.
+
+## Special components / Playful
+- orbit-logos: Orbit logos — Concentric rotating brand emblem rings with interactive detail card.
+- page-curl: Page curl — Interactive corner-peeling page curl preview card.
+- prize-wheel: Prize wheel — Spinnable segmented reward wheel with pointer deceleration.
+- spoiler-dust: Spoiler dust — Particle-masked spoiler reveal clearing on click.
+- sticker-peel: Sticker peel — Peelable glossy vinyl sticker with curl shadow.
+- ticket-tear: Ticket tear — Perforated event ticket that tears cleanly along its seam.
+
+## Special components / Cursor
+- cursor-trail-draw: Cursor trail draw — Freehand fading ink & laser trail canvas following pointer gestures.
+- dot-grid: Dot grid — Spring-animated dot matrix with radial lens glow and click shockwave ripples.
+- gesture-onboarding: Gesture onboarding — Animated pointer/touch gesture cue for first-run walkthroughs.
+- gravity-well: Gravity well — Orbital particle canvas with gravitational lensing pull and click shockwaves.
+- image-trail: Image trail — Kinetic stack of preview frames trailing behind cursor movement.
+- ink-fluid: Ink fluid — Multi-layer watercolor & ink diffusion surface reacting to pointer strokes.
+
+## Special components / AI
+- agent-status: Agent status — Compact live agent activity status pill.
+- tool-call: Tool call — Expandable structured tool invocation arguments & result card.
+- agent-plan: Agent plan — Step-by-step executable agent plan checklist.
+- agent-timeline: Agent timeline — Chronological trace of agent steps, latency and tokens.
+- context-window: Context window — Token budget meter visualizing system, prompt and history usage.
+- reasoning-block: Reasoning block — Collapsible chain-of-thought reasoning disclosure block.
+- source-cards: Source cards — Cited web/document source cards with relevance scores.
+- model-card: Model card — LLM capability card with context length, speed and pricing.
+- ai-workflow: AI workflow — Multi-stage AI pipeline status and node preview.
+- code-suggestion: Code suggestion — Inline AI code diff suggestion with Accept / Reject.
+- ghost-text: Ghost text — Inline tab-to-accept predictive ghost-text completion.
+- image-generation: Image generation — Diffusion denoising progress preview and prompt bar.
+- dictation-button: Dictation button — Voice-to-text microphone dictation trigger with waveform.
+- speech-player: Speech player — Text-to-speech playback strip with sentence highlight.
+- meeting-summary: Meeting summary — Structured AI meeting recap with decisions and action items.
+- reply-draft: Reply draft — Suggested AI email/chat reply draft with quick insert.
+- agent-handoff: Agent handoff — Visual handoff card between specialized agents.
+- pii-redaction: PII redaction — Interactive PII entity detection and one-click redaction preview.
+- response-feedback: Response feedback — Compact thumbs-up/down and reason tag rating bar.
+- llm-cost-calculator: LLM cost calculator — Interactive input/output token pricing estimator.
+- provider-keys: Provider keys — API key vault selector for OpenAI, Anthropic, Google and local models.
+- generation-stats: Generation stats — Tokens/sec, TTFT and total cost telemetry strip.
+- ai-translate: AI translate — Side-by-side live AI language translation widget.
+- tldr-toggle: TL;DR toggle — One-click toggle switching between full copy and TL;DR summary.
+- connector-setup: Connector setup — OAuth/API data connector configuration card.
+- smart-form-fill: Smart form fill — AI auto-fill preview populating structured form fields.
+- enrich-column: Enrich column — Spreadsheet column AI batch enrichment progress card.
+- ticket-router: Ticket router — AI support ticket triage and confidence routing card.
+- ask-your-data: Ask your data — Natural-language-to-SQL / chart data Q&A prompt card.
+- agent-cursor: Agent cursor — Live collaborative AI agent cursor with action badge.
+- provider-status: Provider status — Live inference endpoint latency and uptime status list.
+- training-run: Training run — Live fine-tuning run telemetry, epoch and loss readout.
+- design-to-code: Design to code — Visual wireframe-to-code generation preview panel.
+- ai-command-palette: AI command — Natural-language AI action command bar.
+- starter-prompts: Starter prompts — Grid of clickable starter prompt suggestion pills.
+- ai-mascot: AI mascot — Expressive animated Arc AI assistant character.
+- image-reveal: Image reveal — Progressive blur-to-sharp generated artwork reveal.
+- ai-spark: AI spark — Animated AI sparkle trigger button and aura.
+- sketch-to-image: Sketch to image — Live rough-sketch-to-rendered-image transformation card.
+- building-blocks: Building blocks — Animated modular AI capability stack illustration.
+- pixel-mascot: Pixel mascot — Retro pixel-art AI sprite mascot with idle animation.
+- ghost-mascot: Ghost mascot — Playful floating ghost assistant with reactive eyes.
+- cube-mascot: Cube mascot — Geometric isometric cube companion with mood states.
+- tone-tuner: Tone tuner — Interactive writing tone adjuster (Concise / Friendly / Formal).
+- upgrade-prompt: Upgrade prompt — Contextual plan upgrade card unlocking higher AI quotas.
+- referral-card: Referral card — Credit referral invite card with copyable link.
+- trial-banner: Trial banner — Free trial remaining days & credits callout banner.
+- team-switcher: Team switcher — Workspace/organization switcher pill with plan badges.
+- live-visitors: Live visitors — Real-time active users presence counter badge.
+- social-proof-toast: Social proof toast — Live signup/adoption social proof notification toast.
+- install-snippet: Install snippet — Tabbed CLI / NuGet / SDK install snippet card.
+
+## Special components / Illustrations
+- agent-loop: Agent loop — Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
+- branch-graph: Branch graph — Interactive branching execution/commit graph illustration.
+- dns-resolution: DNS resolution — Animated recursive DNS resolver packet flow diagram.
+- observability-trace: Observability trace — Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
+- mixture-of-experts: Mixture of experts — Sparse MoE token router with glowing probability ribbons and photon trails.
+- model-training: Model training — Live loss curve & gradient descent step training diagram.
+- prompt-cache: Prompt cache — Prefix KV-cache hit/miss latency savings visualizer.
+- reasoning-tree: Reasoning tree — Tree-of-thought branching candidate exploration diagram.
+- speculative-decoding: Speculative decoding — Draft vs. verifier parallel verification laser beam speculative decoding diagram.
+
+## Special components / Controls
+- undo-toast: Undo toast — Actionable countdown undo toast bar with vector ring sweep.
+- toc-progress: ToC progress — Scroll-linked reading progress table-of-contents rail.
+- confirm-popover: Confirm popover — Compact anchored destructive confirmation popover.
+- window-range: Window range — Sliding time-window range selector with live area chart.
+

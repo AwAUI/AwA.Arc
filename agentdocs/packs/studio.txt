@@ -1,0 +1,166 @@
+# AwA.Arc pack: Studio, editor, media, and developer tools
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## Markdown
+- File: https://awaui.com/arc/components/markdown.md
+- Summary: Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
+- Use: Use to render streaming or static Markdown with GFM, code highlighting, diagrams, and math support.
+- Avoid: Use rich-text-editor for editing rich documents and code-editor for editing source code.
+
+## Chat thread
+- File: https://awaui.com/arc/components/chat-thread.md
+- Summary: Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
+- Use: Use when you need conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Code editor
+- File: https://awaui.com/arc/components/code-editor.md
+- Summary: Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
+- Use: Use for full source-code editing with syntax highlighting, folding, minimap, multi-cursor, IME, snippets, and language-service integration.
+- Avoid: Use diff-editor for comparing versions, markdown for rendering Markdown, and simpler text inputs for plain text.
+
+## Diff editor
+- File: https://awaui.com/arc/components/diff-editor.md
+- Summary: Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
+- Use: Use when you need monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Token text editor
+- File: https://awaui.com/arc/components/token-text-editor.md
+- Summary: Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+- Use: Use when you need multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Property grid
+- File: https://awaui.com/arc/components/property-grid.md
+- Summary: Categorized AOT-safe property inspector with typed inline editors and description bar.
+- Use: Use when you need categorized AOT-safe property inspector with typed inline editors and description bar.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## File dropzone
+- File: https://awaui.com/arc/components/file-dropzone.md
+- Summary: Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes.
+- Use: Use when you need dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Signature pad
+- File: https://awaui.com/arc/components/signature-pad.md
+- Summary: Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
+- Use: Use when you need freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Avatar upload
+- File: https://awaui.com/arc/components/avatar-upload.md
+- Summary: Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.
+- Use: Use when you need circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Carousel
+- File: https://awaui.com/arc/components/carousel.md
+- Summary: Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
+- Use: Use when you need slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Image compare
+- File: https://awaui.com/arc/components/image-compare.md
+- Summary: Interactive draggable before/after split comparison frame.
+- Use: Use when you need interactive draggable before/after split comparison frame.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Page viewer
+- File: https://awaui.com/arc/components/page-viewer.md
+- Summary: Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
+- Use: Use when you need multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## QR code
+- File: https://awaui.com/arc/components/qr-code.md
+- Summary: Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+- Use: Use when you need zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gradient mesh
+- File: https://awaui.com/arc/components/gradient-mesh.md
+- Summary: Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
+- Use: Use when you need interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dock layout
+- File: https://awaui.com/arc/components/dock-layout.md
+- Summary: IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
+- Use: Use when you need IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ribbon
+- File: https://awaui.com/arc/components/ribbon.md
+- Summary: Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.
+- Use: Use when you need responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Workflow canvas
+- File: https://awaui.com/arc/components/workflow-canvas.md
+- Summary: Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+- Use: Use when you need interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Rich text editor
+- File: https://awaui.com/arc/components/rich-text-editor.md
+- Summary: Structured block-based rich text editor with formatting toolbar, syntax-highlighted code blocks, tables, task lists and Markdown/HTML round-trip.
+- Use: Use when you need structured block-based rich text editor with formatting toolbar, syntax-highlighted code blocks, tables, task lists and Markdown/HTML round-trip.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## DataGrid (Spreadsheet)
+- File: https://awaui.com/arc/components/spreadsheet-grid.md
+- Summary: Virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.
+- Use: Use when you need virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## A2UI surface
+- File: https://awaui.com/arc/components/a2ui-surface.md
+- Summary: Agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.
+- Use: Use when you need agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Terminal
+- File: https://awaui.com/arc/components/terminal-view.md
+- Summary: High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
+- Use: Use when you need high-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## PDF viewer
+- File: https://awaui.com/arc/components/pdf-viewer.md
+- Summary: Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
+- Use: Use when you need full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Audio player
+- File: https://awaui.com/arc/components/audio-player.md
+- Summary: Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
+- Use: Use when you need native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Video player
+- File: https://awaui.com/arc/components/video-player.md
+- Summary: Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
+- Use: Use when you need zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Graphics 3D
+- File: https://awaui.com/arc/components/graphics-3d.md
+- Summary: GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- Use: Use when you need GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## File upload
+- File: https://awaui.com/arc/blocks/file-upload.md
+- Summary: A complete file selection flow with constraints, progress, and error feedback.
+- Use: Use when you need a complete file selection flow with constraints, progress, and error feedback.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Media player
+- File: https://awaui.com/arc/blocks/media-player.md
+- Summary: An audio player with cover art, a playlist, a seek bar, previous and next, and volume with mute; skipping wraps around and keeps playing or paused, and the playing row shows moving bars.
+- Use: Use when you need an audio player with cover art, a playlist, a seek bar, previous and next, and volume with mute; skipping wraps around and keeps playing or paused, and the playing row shows moving bars.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+

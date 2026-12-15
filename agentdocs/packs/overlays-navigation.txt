@@ -1,0 +1,148 @@
+# AwA.Arc pack: Overlays, navigation, and disclosure
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## Dropdown menu
+- File: https://awaui.com/arc/components/dropdown-menu.md
+- Summary: Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions.
+- Use: Use when you need elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Context menu
+- File: https://awaui.com/arc/components/context-menu.md
+- Summary: Right-click contextual action surface anchored cleanly to the pointer position.
+- Use: Use when you need right-click contextual action surface anchored cleanly to the pointer position.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## User menu
+- File: https://awaui.com/arc/components/user-menu.md
+- Summary: Compact avatar trigger with presence dot, account header block and profile actions.
+- Use: Use when you need compact avatar trigger with presence dot, account header block and profile actions.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Radial menu
+- File: https://awaui.com/arc/components/radial-menu.md
+- Summary: Circular pie command menu with self-drawn sector plate and keyboard navigation.
+- Use: Use when you need circular pie command menu with self-drawn sector plate and keyboard navigation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tabs
+- File: https://awaui.com/arc/components/tabs.md
+- Summary: Pill and Line tab strips coordinating active triggers and tab panels.
+- Use: Use to switch between a small number of peer panels within the same page or card.
+- Avoid: Use navigation components for moving between different pages, and accordion for independently expandable stacked sections.
+
+## Fluid tab control
+- File: https://awaui.com/arc/components/fluid-tab-control.md
+- Summary: Fluid pill and underline tab strip with BlurSwap panels and keyboard navigation.
+- Use: Use when you need fluid pill and underline tab strip with BlurSwap panels and keyboard navigation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Breadcrumb
+- File: https://awaui.com/arc/components/breadcrumb.md
+- Summary: Hierarchical path trail with chevron separators and current-page emphasis.
+- Use: Use when you need hierarchical path trail with chevron separators and current-page emphasis.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Pagination
+- File: https://awaui.com/arc/components/pagination.md
+- Summary: Smart page selector with ellipsis collapsing and prev/next navigation.
+- Use: Use when you need smart page selector with ellipsis collapsing and prev/next navigation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mega menu morph
+- File: https://awaui.com/arc/components/mega-menu-morph.md
+- Summary: Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.
+- Use: Use when you need top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Accordion
+- File: https://awaui.com/arc/components/accordion.md
+- Summary: Single or multi-open disclosure sections with rotating chevrons and clean dividers.
+- Use: Use for stacked sections that users can expand independently or as a single-open group.
+- Avoid: Use tabs when exactly one peer panel should be visible and expandable-card for one rich card detail region.
+
+## Expandable card
+- File: https://awaui.com/arc/components/expandable-card.md
+- Summary: Arc surface card whose detail body toggles cleanly on header click.
+- Use: Use when you need arc surface card whose detail body toggles cleanly on header click.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Expandable text
+- File: https://awaui.com/arc/components/expandable-text.md
+- Summary: Long copy preview with inline Show more / Show less expansion.
+- Use: Use when you need long copy preview with inline Show more / Show less expansion.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Expandable content
+- File: https://awaui.com/arc/components/expandable-content.md
+- Summary: Rich-content disclosure clamp (ExpandableClamp) with fade mask and Read more toggle.
+- Use: Use when you need rich-content disclosure clamp (ExpandableClamp) with fade mask and Read more toggle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Scroll area
+- File: https://awaui.com/arc/components/scroll-area.md
+- Summary: Bounded overflow scroll viewport for vertical, horizontal or dual-axis content.
+- Use: Use when you need bounded overflow scroll viewport for vertical, horizontal or dual-axis content.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Resizable panels
+- File: https://awaui.com/arc/components/resizable-panels.md
+- Summary: Draggable two-pane split layout with keyboard-accessible Arc grip handle.
+- Use: Use when you need draggable two-pane split layout with keyboard-accessible Arc grip handle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dialog
+- File: https://awaui.com/arc/components/dialog.md
+- Summary: Centered modal surface with scrim backdrop, Arc surface radius and spring entrance.
+- Use: Use for a focused modal task that must interrupt the current flow, such as confirmation or a short form.
+- Avoid: Use drawer for side-panel detail or navigation, bottom-sheet for mobile-first contextual actions, popover for non-modal anchored content, and toast for transient status.
+
+## Drawer
+- File: https://awaui.com/arc/components/drawer.md
+- Summary: Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides.
+- Use: Use for edge-docked detail, navigation, filters, or secondary workflows that benefit from more vertical space.
+- Avoid: Use dialog for a centered blocking decision and popover for lightweight non-modal anchored content.
+
+## Bottom sheet
+- File: https://awaui.com/arc/components/bottom-sheet.md
+- Summary: Bottom-docked modal sheet with a drag handle pill and backdrop dismissal.
+- Use: Use when you need bottom-docked modal sheet with a drag handle pill and backdrop dismissal.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Popover
+- File: https://awaui.com/arc/components/popover.md
+- Summary: Anchored floating panel with collision flipping and directional popup animation.
+- Use: Use for lightweight anchored content or actions that should not block the underlying page.
+- Avoid: Use tooltip for a short non-interactive hint and dialog/drawer when focus must be trapped in a modal workflow.
+
+## Hover card
+- File: https://awaui.com/arc/components/hover-card.md
+- Summary: Rich preview card triggered on hover/focus with configurable open and close delays.
+- Use: Use when you need rich preview card triggered on hover/focus with configurable open and close delays.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Hover card profile
+- File: https://awaui.com/arc/components/hover-card-profile.md
+- Summary: Rich user profile card with avatar, role badge, bio, stats and follow toggle.
+- Use: Use when you need rich user profile card with avatar, role badge, bio, stats and follow toggle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tooltip
+- File: https://awaui.com/arc/components/tooltip.md
+- Summary: High-contrast pill hint displayed on pointer hover or keyboard focus.
+- Use: Use for a short label or clarification attached to a control.
+- Avoid: Do not place essential interactive controls inside a tooltip; use popover or hover-card instead.
+
+## Splash screen
+- File: https://awaui.com/arc/components/splash-screen.md
+- Summary: Launch splash overlay with brand emblem, progress bar and optional auto-close.
+- Use: Use when you need launch splash overlay with brand emblem, progress bar and optional auto-close.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Share access
+- File: https://awaui.com/arc/components/share-access.md
+- Summary: Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.
+- Use: Use when you need collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+

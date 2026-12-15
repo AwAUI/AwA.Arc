@@ -1,0 +1,21 @@
+# AwA.Arc agent rules
+
+Version: 0.1.9. Canonical index: https://awaui.com/arc/llms.txt
+
+- AwA.Arc is C#/.NET for AwAUI. Never emit React, JSX, npm installation instructions, HTML event props, or camelCase React props when using these files.
+- Use exact PascalCase component names, property names, enum values, namespaces, package IDs, and registrar methods shown in the item documentation or catalog.json.
+- Install AwAUI.Arc.* NuGet packages; assembly and namespace names often remain AwA.Arc.* while package IDs use the AwAUI.Arc.* prefix.
+- Register Arc styles before mounting UI and attach ArcTheme to the UIRoot. Additional AwAUI.Arc.* packages may require their own *Controls.Register() call.
+- Prefer the documented C# object-initializer examples in normal C# code and documented .awaui examples only inside AwAUI markup files.
+- Compose UI with AwAUI Node/NodeList, State<T>, and C# delegate callbacks. Do not invent INotifyPropertyChanged, XAML, Razor, Blazor, or browser DOM patterns.
+- Use semantic Arc tokens and utility classes such as foreground, background, surface, muted, border, accent, danger, and focus-ring instead of hard-coded colors.
+- Respect ArcThemeManager.MotionLevel and reduced-motion behavior; never implement custom animation that ignores the user's motion setting.
+- Preserve accessibility: labels, focus visibility, keyboard interaction, sufficient contrast, disabled semantics, and touch target size.
+- When selection is uncertain, consult the item's Use/Do-not-use contract and related items instead of choosing the most visually elaborate component.
+
+Validation workflow for agents:
+1. Open catalog.json or the individual markdown file for the chosen item.
+2. Copy the install package, registrar, class, namespace, and API names exactly.
+3. Start from the quick-start example, then adapt only data, callbacks, layout classes, and documented properties.
+4. If a desired property is absent from the API table, do not invent it; compose with documented slots/Children/Class or choose another item.
+5. Build the project and fix type errors against the exact package version instead of guessing alternative APIs.

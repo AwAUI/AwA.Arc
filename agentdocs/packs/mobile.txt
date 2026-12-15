@@ -1,0 +1,256 @@
+# AwA.Arc pack: Mobile touch-native controls
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## Shell & navigation
+- File: https://awaui.com/arc/components/mobile-shell.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use the family when building touch-native mobile navigation, page structure, tab bars, toolbars, or drawers.
+- Avoid: Do not treat the family page as one component; choose the individual mobile-* component document for the control being composed.
+
+## Touch actions
+- File: https://awaui.com/arc/components/mobile-actions.md
+- Summary: 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- Use: Use this family overview to choose among the individual Touch actions controls listed in Children items.
+- Avoid: Do not instantiate this family overview as a component; choose one of its child mobile controls.
+
+## Mobile text fields
+- File: https://awaui.com/arc/components/mobile-text-fields.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use this family overview to choose among the individual Mobile text fields controls listed in Children items.
+- Avoid: Do not instantiate this family overview as a component; choose one of its child mobile controls.
+
+## Selection & wheels
+- File: https://awaui.com/arc/components/mobile-selection.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use this family overview to choose among the individual Selection & wheels controls listed in Children items.
+- Avoid: Do not instantiate this family overview as a component; choose one of its child mobile controls.
+
+## Lists & gestures
+- File: https://awaui.com/arc/components/mobile-lists.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use this family overview to choose among the individual Lists & gestures controls listed in Children items.
+- Avoid: Do not instantiate this family overview as a component; choose one of its child mobile controls.
+
+## Overlays & sheets
+- File: https://awaui.com/arc/components/mobile-overlays.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use this family overview to choose among the individual Overlays & sheets controls listed in Children items.
+- Avoid: Do not instantiate this family overview as a component; choose one of its child mobile controls.
+
+## Mobile page
+- File: https://awaui.com/arc/components/mobile-page.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile navbar
+- File: https://awaui.com/arc/components/mobile-navbar.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile tabbar
+- File: https://awaui.com/arc/components/mobile-tabbar.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile toolbar
+- File: https://awaui.com/arc/components/mobile-toolbar.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile navigation stack
+- File: https://awaui.com/arc/components/mobile-navigation-stack.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile side drawer
+- File: https://awaui.com/arc/components/mobile-side-drawer.md
+- Summary: 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Use: Use when you need 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile button
+- File: https://awaui.com/arc/components/mobile-button.md
+- Summary: 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- Use: Use for touch-native mobile actions requiring 44px minimum targets and mobile haptic/press behavior.
+- Avoid: Use the desktop/core button for desktop-first layouts unless a mobile shell explicitly requires the mobile variant.
+
+## Mobile icon button
+- File: https://awaui.com/arc/components/mobile-icon-button.md
+- Summary: 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- Use: Use when you need 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile text field
+- File: https://awaui.com/arc/components/mobile-text-field.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use when you need 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile text area
+- File: https://awaui.com/arc/components/mobile-text-area.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use when you need 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile searchbar
+- File: https://awaui.com/arc/components/mobile-searchbar.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use when you need 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile PIN input
+- File: https://awaui.com/arc/components/mobile-pin-input.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use when you need 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile text edit menu
+- File: https://awaui.com/arc/components/mobile-text-edit-menu.md
+- Summary: 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Use: Use when you need 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile checkbox
+- File: https://awaui.com/arc/components/mobile-checkbox.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile switch
+- File: https://awaui.com/arc/components/mobile-switch.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile radio
+- File: https://awaui.com/arc/components/mobile-radio.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile radio cards
+- File: https://awaui.com/arc/components/mobile-radio-cards.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile segmented control
+- File: https://awaui.com/arc/components/mobile-segmented.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile touch slider
+- File: https://awaui.com/arc/components/mobile-touch-slider.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile number stepper
+- File: https://awaui.com/arc/components/mobile-number-stepper.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile wheel picker
+- File: https://awaui.com/arc/components/mobile-wheel-picker.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile date wheel picker
+- File: https://awaui.com/arc/components/mobile-date-wheel-picker.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile picker
+- File: https://awaui.com/arc/components/mobile-picker.md
+- Summary: 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Use: Use when you need 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile list group
+- File: https://awaui.com/arc/components/mobile-list-group.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile list cell
+- File: https://awaui.com/arc/components/mobile-list-cell.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile list item
+- File: https://awaui.com/arc/components/mobile-list-item.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile swipeable row
+- File: https://awaui.com/arc/components/mobile-swipeable-row.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile pull to refresh
+- File: https://awaui.com/arc/components/mobile-pull-to-refresh.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile infinite scroll
+- File: https://awaui.com/arc/components/mobile-infinite-scroll.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile carousel pager
+- File: https://awaui.com/arc/components/mobile-carousel-pager.md
+- Summary: 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Use: Use when you need 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile action sheet
+- File: https://awaui.com/arc/components/mobile-action-sheet.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile banner notification
+- File: https://awaui.com/arc/components/mobile-banner-notification.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile dialog
+- File: https://awaui.com/arc/components/mobile-dialog.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile modal page
+- File: https://awaui.com/arc/components/mobile-modal-page.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile sheet
+- File: https://awaui.com/arc/components/mobile-sheet.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mobile toast
+- File: https://awaui.com/arc/components/mobile-toast.md
+- Summary: 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Use: Use when you need 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+

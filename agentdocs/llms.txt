@@ -1,0 +1,650 @@
+# AwA.Arc
+
+> AwA.Arc is a Native AOT-safe C#/.NET port and extension of the Arc design system for AwAUI. It provides components, blocks, screens, mobile controls, special AI/motion widgets, .awaui markup support, and gallery-verified examples. This documentation is for coding agents generating correct AwAUI/C# UI, not React.
+
+Base URL: https://awaui.com/arc/
+Version: 0.1.9
+
+## Non-negotiable rules for agents
+
+- AwA.Arc is C#/.NET for AwAUI. Never emit React, JSX, npm installation instructions, HTML event props, or camelCase React props when using these files.
+- Use exact PascalCase component names, property names, enum values, namespaces, package IDs, and registrar methods shown in the item documentation or catalog.json.
+- Install AwAUI.Arc.* NuGet packages; assembly and namespace names often remain AwA.Arc.* while package IDs use the AwAUI.Arc.* prefix.
+- Register Arc styles before mounting UI and attach ArcTheme to the UIRoot. Additional AwAUI.Arc.* packages may require their own *Controls.Register() call.
+- Prefer the documented C# object-initializer examples in normal C# code and documented .awaui examples only inside AwAUI markup files.
+- Compose UI with AwAUI Node/NodeList, State<T>, and C# delegate callbacks. Do not invent INotifyPropertyChanged, XAML, Razor, Blazor, or browser DOM patterns.
+- Use semantic Arc tokens and utility classes such as foreground, background, surface, muted, border, accent, danger, and focus-ring instead of hard-coded colors.
+- Respect ArcThemeManager.MotionLevel and reduced-motion behavior; never implement custom animation that ignores the user's motion setting.
+- Preserve accessibility: labels, focus visibility, keyboard interaction, sufficient contrast, disabled semantics, and touch target size.
+- When selection is uncertain, consult the item's Use/Do-not-use contract and related items instead of choosing the most visually elaborate component.
+
+## Start here
+
+- [Agent rules](https://awaui.com/arc/packs/rules.txt): compact standalone rules for generating AwA.Arc UI.
+- [Quickstart](https://awaui.com/arc/packs/quickstart.txt): package installation, registration, theme attachment, and first component.
+- [C# authoring](https://awaui.com/arc/packs/csharp-authoring.txt): object initializers, State<T>, callbacks, Node composition, and semantic tokens.
+- [.awaui authoring](https://awaui.com/arc/packs/awaui-markup.txt): markup syntax, bindings, and when to use it.
+- [Machine-readable catalog](https://awaui.com/arc/catalog.json): complete structured metadata and API extraction for every item.
+- [Selection index](https://awaui.com/arc/packs/selection-index.txt): compact inventory grouped by task/domain.
+
+## Guides
+
+- **Docs**
+  - [Getting started](https://awaui.com/arc/docs/getting-started.md): Install AwA.Arc, register the Tailwind v4 theme sheet, and attach ArcTheme to your UIRoot.
+  - [Design tokens](https://awaui.com/arc/docs/design-tokens.md): Semantic OKLCH color ramps, 8 accent presets, elevation shadows, radii, and density scales.
+  - [Motion & corners](https://awaui.com/arc/docs/motion-and-corners.md): Physical damped-harmonic springs, CSS linear() curves, Full/Reduced/Off levels, and AwA.Arc.Themes.Corners.
+  - [Pixel theme](https://awaui.com/arc/docs/pixel-theme.md): Retro Sweetie-16 light/dark pixel palettes, square corners, zero-blur hard shadows, and crisp pixel rendering via AwA.Arc.Themes.Pixel.
+
+## Components
+
+- **Buttons**
+  - [Button](https://awaui.com/arc/components/button.md): Primary, secondary, ghost, danger and text actions with snappy spring press scale and loading state.
+  - [Action button](https://awaui.com/arc/components/action-button.md): Stateful action trigger that transitions smoothly through idle, loading, success and error feedback.
+  - [Action swap](https://awaui.com/arc/components/action-swap.md): Multi-state morphing pill (Follow / Following, Send / Sent) with spring width, per-char morph and async spinner fold.
+  - [Confirm morph](https://awaui.com/arc/components/confirm-morph.md): In-place destructive confirmation pill supporting press, hold and countdown modes with undo and hover-pausable timeouts.
+  - [Button group](https://awaui.com/arc/components/button-group.md): Joins related buttons along a horizontal or vertical seam with merged corner radii and gliding hover highlight.
+  - [Floating button group](https://awaui.com/arc/components/floating-button-group.md): Quiet floating toolbar tray with one P7 morphing highlight gliding between actions and shortcut tooltips.
+  - [Expanding button group](https://awaui.com/arc/components/expanding-button-group.md): Compact icon pill where the hovered or focused action expands its label on a morph spring and confirms in place.
+  - [Copy button](https://awaui.com/arc/components/copy-button.md): Copies text to the clipboard and morphs its glyph into a check confirmation.
+  - [Icon morph](https://awaui.com/arc/components/icon-morph.md): Crossfades and rotates cleanly between two Lucide icons when toggled.
+  - [Split button](https://awaui.com/arc/components/split-button.md): Pairs a primary action with a secondary chevron menu for alternate commands.
+  - [Theme switcher](https://awaui.com/arc/components/theme-switcher.md): Toggles light and dark appearance via ArcThemeManager with an animated sun/moon icon.
+- **Gestures**
+  - [Hold to confirm](https://awaui.com/arc/components/hold-to-confirm.md): Press-and-hold destructive trigger with a smooth progress sweep that cancels on early release.
+  - [Reactions](https://awaui.com/arc/components/reactions.md): Pill reaction counters that toggle active accent state and update counts interactively.
+  - [Swipe actions](https://awaui.com/arc/components/swipe-actions.md): Coordinated swipeable rows revealing leading and trailing contextual action trays.
+  - [Card stack](https://awaui.com/arc/components/card-stack.md): Layered swipeable card deck with Pass/Keep stamps, Undo history and Reset.
+- **Menus**
+  - [Dropdown menu](https://awaui.com/arc/components/dropdown-menu.md): Elevated Arc menu surface with icons, keyboard shortcut hints, separators and danger actions.
+  - [Context menu](https://awaui.com/arc/components/context-menu.md): Right-click contextual action surface anchored cleanly to the pointer position.
+  - [User menu](https://awaui.com/arc/components/user-menu.md): Compact avatar trigger with presence dot, account header block and profile actions.
+  - [Radial menu](https://awaui.com/arc/components/radial-menu.md): Circular pie command menu with self-drawn sector plate and keyboard navigation.
+- **Text fields**
+  - [Field & frame](https://awaui.com/arc/components/field.md): Shared Arc Field layout and FieldFrame shell with top/left labels, prefix/suffix slots and validation alerts.
+  - [Form field](https://awaui.com/arc/components/form-field.md): Wraps any control with a label, required or optional marker, hint and live character count; errors swap in on a reserved line so the form never shifts.
+  - [Input](https://awaui.com/arc/components/input.md): Single-line text field with outline or ghost chrome, size scale, validation ring and leading/trailing slots.
+  - [Textarea](https://awaui.com/arc/components/textarea.md): Multi-line text editor with optional max-length clamping and live character counter.
+  - [Password field](https://awaui.com/arc/components/password-field.md): Masked credential input with an inline show/hide eye toggle.
+  - [Password strength](https://awaui.com/arc/components/password-strength.md): Four-segment strength meter that scores complexity live with semantic status colors.
+  - [Search field](https://awaui.com/arc/components/search-field.md): Search input with leading magnifying glass, shortcut badge and instant clear button.
+  - [Search box](https://awaui.com/arc/components/search-box.md): Search input paired with a non-focus-stealing anchored popup surface.
+  - [Expanding search](https://awaui.com/arc/components/expanding-search.md): Icon button that expands into a ranked, grouped search field with match highlighting.
+  - [Inline edit](https://awaui.com/arc/components/inline-edit.md): Click-to-edit text display that swaps into an inline input and commits on Enter or blur.
+  - [Mention input](https://awaui.com/arc/components/mention-input.md): Multi-line composer with @people and #channel suggestion popovers and structured MentionValue.
+- **Special inputs**
+  - [Number field](https://awaui.com/arc/components/number-field.md): Numeric stepper with +/- buttons, min/max clamping and keyboard arrow stepping.
+  - [Quantity morph](https://awaui.com/arc/components/quantity-morph.md): Add button that grows into a quantity stepper while its plus stays under your finger: rolling digits, minus turns into remove, folds back to Add at zero and shakes off presses past the limit.
+  - [Tag input](https://awaui.com/arc/components/tag-input.md): Multi-value pill token editor with Enter/comma creation and Backspace removal.
+  - [Shortcut recorder](https://awaui.com/arc/components/shortcut-recorder.md): Captures keyboard modifier combinations and renders Arc Kbd keycap badges.
+  - [Money input](https://awaui.com/arc/components/money-input.md): Formatted ISO 4217 currency input with currency menu, quick-add chips and range validation.
+  - [Phone input](https://awaui.com/arc/components/phone-input.md): International phone input with searchable country picker, national formatting and E.164 output.
+  - [Scrub input](https://awaui.com/arc/components/scrub-input.md): Figma-style drag-to-scrub number field with arithmetic expression evaluation and unit cycling.
+  - [On-screen keyboard](https://awaui.com/arc/components/on-screen-keyboard.md): Touch virtual keyboard with QWERTY, Numeric, SignedNumeric and Digits presets.
+- **Selects**
+  - [Select](https://awaui.com/arc/components/select.md): Popover option picker with outline/ghost trigger chrome, descriptions and check indicators.
+  - [Combobox](https://awaui.com/arc/components/combobox.md): Searchable dropdown picker with live filtering and keyboard selection.
+  - [Chip group](https://awaui.com/arc/components/chip-group.md): Single or multi-select Arc pill filter chips with active accent fill.
+  - [Multi select](https://awaui.com/arc/components/multi-select.md): Single-line multi-select with removable chips, +N overflow folding and optional live search.
+  - [Tree select](https://awaui.com/arc/components/tree-select.md): Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search.
+  - [Cascader](https://awaui.com/arc/components/cascader.md): Multi-column level-by-level hierarchical picker with path display and clear button.
+  - [Morph select](https://awaui.com/arc/components/morph-select.md): Grouped option selector with icons, trailing metadata and automatic search.
+  - [Transfer box](https://awaui.com/arc/components/transfer-box.md): Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+- **Toggles**
+  - [Switch](https://awaui.com/arc/components/switch.md): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
+  - [Checkbox](https://awaui.com/arc/components/checkbox.md): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
+  - [Radio group](https://awaui.com/arc/components/radio-group.md): Mutually exclusive option list with crisp accent indicator dots.
+  - [Radio cards](https://awaui.com/arc/components/radio-cards.md): Rich selectable option cards with titles, descriptions, badges and active accent rings.
+  - [Segmented control](https://awaui.com/arc/components/segmented-control.md): Compact pill/rounded mode selector with an elevated active thumb.
+  - [Toggle group](https://awaui.com/arc/components/toggle-group.md): Flat toggle row supporting single-selection gliding fill and multi-selection fused pills.
+  - [Enum selector](https://awaui.com/arc/components/enum-selector.md): AOT-safe enum radio and [Flags] bitmask three-state checkbox selector.
+  - [Billing toggle](https://awaui.com/arc/components/billing-toggle.md): Monthly vs. annual pricing switcher with an inline savings badge.
+  - [Billing price](https://awaui.com/arc/components/billing-price.md): Rolling price display with struck-through previous amount and period swap.
+  - [Rating](https://awaui.com/arc/components/rating.md): Interactive star rating control with hover preview and keyboard arrow stepping.
+- **Sliders**
+  - [Slider](https://awaui.com/arc/components/slider.md): Range slider with pointer drag capture, keyboard arrows and Arc thumb shadow.
+  - [Elastic slider](https://awaui.com/arc/components/elastic-slider.md): Signature Arc slider with rubber-band overscroll past ends and snappy spring return.
+  - [Lens range](https://awaui.com/arc/components/lens-range.md): Dual-thumb dock-magnified tick range slider with fusing bubbles and presets.
+  - [Range histogram slider](https://awaui.com/arc/components/range-histogram-slider.md): Binned distribution histogram integrated directly above a dual-thumb range slider.
+  - [Ruler slider](https://awaui.com/arc/components/ruler-slider.md): Precision horizontal ruler-tape slider scrubbing beneath a fixed center needle.
+- **Pickers**
+  - [Calendar](https://awaui.com/arc/components/calendar.md): Interactive month grid with month navigation, today highlight and accent selection pill.
+  - [Date picker](https://awaui.com/arc/components/date-picker.md): Formatted date trigger paired with a floating Calendar popover.
+  - [Date range picker](https://awaui.com/arc/components/date-range-picker.md): Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+  - [Time picker](https://awaui.com/arc/components/time-picker.md): 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
+  - [Color picker](https://awaui.com/arc/components/color-picker.md): Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
+  - [Emoji picker](https://awaui.com/arc/components/emoji-picker.md): Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
+- **Editors**
+  - [Markdown](https://awaui.com/arc/components/markdown.md): Streaming Markdown viewer backed by StreamMark with GFM, unified diff, Monarch syntax highlighting, Mermaid SVG diagrams and native RaTeX math.
+  - [Chat thread](https://awaui.com/arc/components/chat-thread.md): Conversational message feed with author grouping, day separators, live streaming Markdown replies, reactions and composer.
+  - [Code editor](https://awaui.com/arc/components/code-editor.md): Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
+  - [Diff editor](https://awaui.com/arc/components/diff-editor.md): Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
+  - [Token text editor](https://awaui.com/arc/components/token-text-editor.md): Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+  - [Property grid](https://awaui.com/arc/components/property-grid.md): Categorized AOT-safe property inspector with typed inline editors and description bar.
+  - [File dropzone](https://awaui.com/arc/components/file-dropzone.md): Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes.
+  - [Signature pad](https://awaui.com/arc/components/signature-pad.md): Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
+  - [Avatar upload](https://awaui.com/arc/components/avatar-upload.md): Circular profile photo uploader with upload progress ring and interactive 256px drag-pan & zoom crop editor.
+- **Navigation**
+  - [Tabs](https://awaui.com/arc/components/tabs.md): Pill and Line tab strips coordinating active triggers and tab panels.
+  - [Fluid tab control](https://awaui.com/arc/components/fluid-tab-control.md): Fluid pill and underline tab strip with BlurSwap panels and keyboard navigation.
+  - [Breadcrumb](https://awaui.com/arc/components/breadcrumb.md): Hierarchical path trail with chevron separators and current-page emphasis.
+  - [Pagination](https://awaui.com/arc/components/pagination.md): Smart page selector with ellipsis collapsing and prev/next navigation.
+  - [Mega menu morph](https://awaui.com/arc/components/mega-menu-morph.md): Top navigation bar with gliding highlight pill and a shared floating viewport that morphs across sections.
+- **Expand**
+  - [Accordion](https://awaui.com/arc/components/accordion.md): Single or multi-open disclosure sections with rotating chevrons and clean dividers.
+  - [Expandable card](https://awaui.com/arc/components/expandable-card.md): Arc surface card whose detail body toggles cleanly on header click.
+  - [Expandable text](https://awaui.com/arc/components/expandable-text.md): Long copy preview with inline Show more / Show less expansion.
+  - [Expandable content](https://awaui.com/arc/components/expandable-content.md): Rich-content disclosure clamp (ExpandableClamp) with fade mask and Read more toggle.
+  - [Scroll area](https://awaui.com/arc/components/scroll-area.md): Bounded overflow scroll viewport for vertical, horizontal or dual-axis content.
+  - [Resizable panels](https://awaui.com/arc/components/resizable-panels.md): Draggable two-pane split layout with keyboard-accessible Arc grip handle.
+- **Overlays**
+  - [Dialog](https://awaui.com/arc/components/dialog.md): Centered modal surface with scrim backdrop, Arc surface radius and spring entrance.
+  - [Drawer](https://awaui.com/arc/components/drawer.md): Edge-docked sliding modal panel supporting Left, Right, Top and Bottom sides.
+  - [Bottom sheet](https://awaui.com/arc/components/bottom-sheet.md): Bottom-docked modal sheet with a drag handle pill and backdrop dismissal.
+  - [Popover](https://awaui.com/arc/components/popover.md): Anchored floating panel with collision flipping and directional popup animation.
+  - [Hover card](https://awaui.com/arc/components/hover-card.md): Rich preview card triggered on hover/focus with configurable open and close delays.
+  - [Hover card profile](https://awaui.com/arc/components/hover-card-profile.md): Rich user profile card with avatar, role badge, bio, stats and follow toggle.
+  - [Tooltip](https://awaui.com/arc/components/tooltip.md): High-contrast pill hint displayed on pointer hover or keyboard focus.
+  - [Splash screen](https://awaui.com/arc/components/splash-screen.md): Launch splash overlay with brand emblem, progress bar and optional auto-close.
+  - [Share access](https://awaui.com/arc/components/share-access.md): Collaborative sharing panel with email invites, per-member role cycling, link scope control and Copy link.
+- **Messages**
+  - [Alert](https://awaui.com/arc/components/alert.md): Semantic status banner supporting Neutral, Info, Success, Warning and Danger tones.
+  - [Toast & stack](https://awaui.com/arc/components/toast.md): FIFO reactive notification queue with auto-dismiss clock, tones and inline action buttons.
+  - [Toast](https://awaui.com/arc/components/toast-card.md): Standalone presentational and dismissible Arc toast notification card.
+  - [Announcement bar](https://awaui.com/arc/components/announcement-bar.md): Top-level release banner with accent pill badge, CTA link and dismiss control.
+  - [Cookie consent](https://awaui.com/arc/components/cookie-consent.md): Privacy consent banner with Accept all, Reject optional and granular category toggles.
+- **Progress**
+  - [Progress](https://awaui.com/arc/components/progress.md): Determinate and indeterminate linear progress track with semantic tone colors.
+  - [Progress ring](https://awaui.com/arc/components/progress-ring.md): Circular progress indicator with spring sweep and indeterminate spinner mode.
+  - [Skeleton](https://awaui.com/arc/components/skeleton.md): Shimmering loading placeholders in rectangle, circle and multi-line text shapes.
+  - [Stepper](https://awaui.com/arc/components/stepper.md): Horizontal or vertical multi-step workflow indicator with completed, active and error states.
+  - [Onboarding checklist](https://awaui.com/arc/components/onboarding-checklist.md): Collapsible onboarding progress card with ProgressRing and interactive steps.
+  - [Countdown](https://awaui.com/arc/components/countdown.md): Live UIClock-driven countdown display with tabular digit tiles and playback controls.
+  - [Usage meter](https://awaui.com/arc/components/usage-meter.md): Quota bar that shifts automatically through normal, warning and danger thresholds.
+- **Avatars**
+  - [Avatar](https://awaui.com/arc/components/avatar.md): Circular identity badge with deterministic OKLCH tint, initials fallback and presence dot.
+  - [Avatar group](https://awaui.com/arc/components/avatar-group.md): Overlapping bordered avatar stack with automatic +N overflow indicator.
+  - [Badge](https://awaui.com/arc/components/badge.md): Compact pill label supporting 7 semantic variants and optional live status dots.
+  - [Kbd](https://awaui.com/arc/components/kbd.md): Keyboard keys and shortcuts drawn as crisp key caps, ⌘ or Ctrl by platform, that press down in sync when the shortcut is used.
+  - [Presence stack](https://awaui.com/arc/components/presence-stack.md): Live collaborative avatar stack with activity rings, hover fan-out readout and expandable +N roster popover.
+- **Cards**
+  - [Card](https://awaui.com/arc/components/card.md): Modular Arc surface container with Header, Title, Description, Content and Footer slots.
+  - [Metric card](https://awaui.com/arc/components/metric-card.md): KPI showcase tile with display metric, trend delta pill and optional sparkline footer.
+  - [Metric ticker](https://awaui.com/arc/components/metric-ticker.md): Horizontal KPI telemetry strip with colored delta pills and optional auto-rotation.
+  - [Empty state](https://awaui.com/arc/components/empty-state.md): Centered zero-data placeholder with muted icon badge, guidance and primary CTA.
+- **Charts**
+  - [Animated counter](https://awaui.com/arc/components/animated-counter.md): Spring-driven numeric readout powered by MotionValue and ArcFormatting.
+  - [Sparkline](https://awaui.com/arc/components/sparkline.md): Compact inline vector polyline with translucent area wash and accent end dot.
+  - [Bar chart](https://awaui.com/arc/components/bar-chart.md): Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts.
+  - [Line chart](https://awaui.com/arc/components/line-chart.md): Multi-series polyline and area chart with interactive legend toggles and hover readout.
+  - [Donut chart](https://awaui.com/arc/components/donut-chart.md): Segmented circular ring chart with centered metric summary and legend.
+  - [Gauge](https://awaui.com/arc/components/gauge.md): 220-degree radial arc gauge with smooth track and centered value readout.
+  - [Activity heatmap](https://awaui.com/arc/components/activity-heatmap.md): GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
+  - [Brush chart](https://awaui.com/arc/components/brush-chart.md): Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.
+  - [Ridgeline](https://awaui.com/arc/components/ridgeline.md): Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting.
+  - [Slope chart](https://awaui.com/arc/components/slope-chart.md): Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation.
+  - [Streamgraph](https://awaui.com/arc/components/streamgraph.md): Flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend.
+  - [Treemap](https://awaui.com/arc/components/treemap.md): Squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles.
+  - [Waffle chart](https://awaui.com/arc/components/waffle-chart.md): Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation.
+  - [Split bar](https://awaui.com/arc/components/split-bar.md): 44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.
+- **Advanced charts**
+  - [Sunburst](https://awaui.com/arc/components/sunburst-chart.md): Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
+  - [Sankey flow](https://awaui.com/arc/components/sankey-flow.md): Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
+  - [Funnel chart](https://awaui.com/arc/components/funnel-chart.md): Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
+  - [Radar chart](https://awaui.com/arc/components/radar-chart.md): Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
+  - [Realtime stream](https://awaui.com/arc/components/realtime-stream.md): Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+  - [Race bar chart](https://awaui.com/arc/components/race-bar-chart.md): Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+  - [Beeswarm](https://awaui.com/arc/components/beeswarm.md): Deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.
+  - [Chord diagram](https://awaui.com/arc/components/chord-diagram.md): Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
+  - [Wind rose chart](https://awaui.com/arc/components/wind-rose-chart.md): Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.
+  - [Data grid](https://awaui.com/arc/components/data-grid.md): Interactive data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.
+- **Tables**
+  - [Table](https://awaui.com/arc/components/table.md): Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
+  - [Tree table](https://awaui.com/arc/components/tree-table.md): Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
+  - [Reorderable list](https://awaui.com/arc/components/reorderable-list.md): Drag-and-drop and keyboard reorderable list with grip handles and move controls.
+  - [Filter toolbar](https://awaui.com/arc/components/filter-toolbar.md): Active filter chips paired with a two-step FilterMenu, search input and Clear all.
+  - [Text filter box](https://awaui.com/arc/components/text-filter-box.md): Compact text filter input with cycling string comparison operator pill.
+  - [Number filter box](https://awaui.com/arc/components/number-filter-box.md): Numeric comparison filter supporting single values and Between (a..b) ranges.
+  - [Code block](https://awaui.com/arc/components/code-block.md): Monospace code viewer with filename/language header, line numbers and copy confirmation.
+  - [JSON viewer](https://awaui.com/arc/components/json-viewer.md): Interactive collapsible JSON tree with syntax-colored primitives and item counts.
+  - [Tree view](https://awaui.com/arc/components/tree-view.md): Hierarchical collapsible tree with rotating chevrons and accent selection highlight.
+- **Activity**
+  - [Timeline](https://awaui.com/arc/components/timeline.md): Vertical chronological feed with tone-colored milestones, rail lines and timestamps.
+  - [Comment thread](https://awaui.com/arc/components/comment-thread.md): Nested discussion feed with avatars, timestamps and inline reply composer.
+- **Media**
+  - [Carousel](https://awaui.com/arc/components/carousel.md): Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
+  - [Image compare](https://awaui.com/arc/components/image-compare.md): Interactive draggable before/after split comparison frame.
+  - [Page viewer](https://awaui.com/arc/components/page-viewer.md): Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
+  - [QR code](https://awaui.com/arc/components/qr-code.md): Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+  - [Gradient mesh](https://awaui.com/arc/components/gradient-mesh.md): Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
+- **Text effects**
+  - [Text shimmer](https://awaui.com/arc/components/text-shimmer.md): Subtle animated shimmer treatment for AI status and loading headlines.
+  - [Text reveal](https://awaui.com/arc/components/text-reveal.md): Staggered word-by-word reveal timed by UIClock and honoring MotionLevel.
+  - [Text morph](https://awaui.com/arc/components/text-morph.md): Highlights and smoothly transitions changed words using WordDiff.
+  - [In-view title](https://awaui.com/arc/components/in-view-title.md): Staggered word-by-word kinetic display title reveal.
+  - [Slot text](https://awaui.com/arc/components/slot-text.md): Odometer / slot-machine rolling glyph text readout.
+  - [Wave text](https://awaui.com/arc/components/wave-text.md): Interactive sine-wave kinetic typography with hover boost.
+- **Forms**
+  - [Form & item](https://awaui.com/arc/components/form.md): Structured form container and FormItem wrapper with labels, required markers and validation errors.
+- **Layout**
+  - [Back to top](https://awaui.com/arc/components/back-to-top.md): Floating return-to-top trigger that appears once scroll offset passes a threshold.
+  - [Cyclic panel](https://awaui.com/arc/components/cyclic-panel.md): Seamless looping panel cycling items end-to-end across fixed viewport slots.
+  - [Full screen panel](https://awaui.com/arc/components/full-screen-panel.md): Container that expands into a full-viewport portal overlay with Escape exit.
+  - [Sticky](https://awaui.com/arc/components/sticky.md): Sticky edge-pinning wrapper with configurable offset, z-index and stuck elevation.
+  - [Tile panel](https://awaui.com/arc/components/tile-panel.md): Bento dashboard grid supporting per-tile column and row spans.
+  - [Waterfall panel](https://awaui.com/arc/components/waterfall-panel.md): Multi-column masonry layout placing variable-height items into the shortest column.
+- **Content & window**
+  - [Arc window](https://awaui.com/arc/components/arc-window.md): Desktop window shell combining TitleBar, sidebar, viewport body and status bar.
+  - [Title bar](https://awaui.com/arc/components/title-bar.md): Custom window header bar with icon, subtitle, actions and caption buttons.
+  - [Window caption buttons](https://awaui.com/arc/components/window-caption-buttons.md): Minimize, maximize/restore and close controls in Windows or macOS style.
+- **Illustrations**
+  - [Illustration](https://awaui.com/arc/components/illustration.md): Reusable framed PaintSurface canvas host for animated technical diagrams.
+  - [Data flow](https://awaui.com/arc/components/data-flow.md): Animated event ingestion pipeline from sources through stream and transform to warehouse.
+  - [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): Interactive global load balancer with primary region failover and replica promotion.
+  - [Payment flow](https://awaui.com/arc/components/payment-flow.md): Animated card tokenization, issuer authorization and merchant settlement flow.
+  - [Vector search](https://awaui.com/arc/components/vector-search.md): Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+- **Applications**
+  - [Dock layout](https://awaui.com/arc/components/dock-layout.md): IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
+  - [Ribbon](https://awaui.com/arc/components/ribbon.md): Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.
+  - [Workflow canvas](https://awaui.com/arc/components/workflow-canvas.md): Interactive node-graph workflow editor with typed ports, Bézier/orthogonal edges, minimap, zoom controls, auto-layout, clipboard and undo/redo.
+  - [Rich text editor](https://awaui.com/arc/components/rich-text-editor.md): Structured block-based rich text editor with formatting toolbar, syntax-highlighted code blocks, tables, task lists and Markdown/HTML round-trip.
+  - [DataGrid (Spreadsheet)](https://awaui.com/arc/components/spreadsheet-grid.md): Virtualized spreadsheet-grade data grid supporting 10k+ rows, pinned columns/rows, grouping, inline editing, smart fill series, find and CSV/TSV/JSON/XLSX export.
+  - [A2UI surface](https://awaui.com/arc/components/a2ui-surface.md): Agent-driven declarative UI protocol (A2UI v1.0) renderer with Basic & Arc catalogs, JSON Pointer two-way bindings, functions and outbound action dispatch.
+- **Media & 3D**
+  - [Terminal](https://awaui.com/arc/components/terminal-view.md): High-performance VT100/xterm terminal emulator with TrueColor SGR, OSC hyperlinks, CJK wide glyphs, alternate screen, search, selection and row-cache painting.
+  - [PDF viewer](https://awaui.com/arc/components/pdf-viewer.md): Full-featured PDF document viewer with page navigation, outline sidebar, text search, selection, zoom and safe link policy.
+  - [Audio player](https://awaui.com/arc/components/audio-player.md): Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
+  - [Video player](https://awaui.com/arc/components/video-player.md): Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
+  - [Graphics 3D](https://awaui.com/arc/components/graphics-3d.md): GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- **Mobile**
+  - [Shell & navigation](https://awaui.com/arc/components/mobile-shell.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Touch actions](https://awaui.com/arc/components/mobile-actions.md): 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+  - [Mobile text fields](https://awaui.com/arc/components/mobile-text-fields.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Selection & wheels](https://awaui.com/arc/components/mobile-selection.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Lists & gestures](https://awaui.com/arc/components/mobile-lists.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Overlays & sheets](https://awaui.com/arc/components/mobile-overlays.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile page](https://awaui.com/arc/components/mobile-page.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile navbar](https://awaui.com/arc/components/mobile-navbar.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile tabbar](https://awaui.com/arc/components/mobile-tabbar.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile toolbar](https://awaui.com/arc/components/mobile-toolbar.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile navigation stack](https://awaui.com/arc/components/mobile-navigation-stack.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile side drawer](https://awaui.com/arc/components/mobile-side-drawer.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
+  - [Mobile button](https://awaui.com/arc/components/mobile-button.md): 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+  - [Mobile icon button](https://awaui.com/arc/components/mobile-icon-button.md): 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.
+  - [Mobile text field](https://awaui.com/arc/components/mobile-text-field.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Mobile text area](https://awaui.com/arc/components/mobile-text-area.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Mobile searchbar](https://awaui.com/arc/components/mobile-searchbar.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Mobile PIN input](https://awaui.com/arc/components/mobile-pin-input.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Mobile text edit menu](https://awaui.com/arc/components/mobile-text-edit-menu.md): 5 touch-friendly inputs: TextField, TextArea, Searchbar, PinInput and TextEditMenu.
+  - [Mobile checkbox](https://awaui.com/arc/components/mobile-checkbox.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile switch](https://awaui.com/arc/components/mobile-switch.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile radio](https://awaui.com/arc/components/mobile-radio.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile radio cards](https://awaui.com/arc/components/mobile-radio-cards.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile segmented control](https://awaui.com/arc/components/mobile-segmented.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile touch slider](https://awaui.com/arc/components/mobile-touch-slider.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile number stepper](https://awaui.com/arc/components/mobile-number-stepper.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile wheel picker](https://awaui.com/arc/components/mobile-wheel-picker.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile date wheel picker](https://awaui.com/arc/components/mobile-date-wheel-picker.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile picker](https://awaui.com/arc/components/mobile-picker.md): 10 mobile selection controls: Checkbox, Switch, Radio, RadioCards, Segmented, TouchSlider, NumberStepper, WheelPicker, DateWheelPicker and Picker.
+  - [Mobile list group](https://awaui.com/arc/components/mobile-list-group.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile list cell](https://awaui.com/arc/components/mobile-list-cell.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile list item](https://awaui.com/arc/components/mobile-list-item.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile swipeable row](https://awaui.com/arc/components/mobile-swipeable-row.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile pull to refresh](https://awaui.com/arc/components/mobile-pull-to-refresh.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile infinite scroll](https://awaui.com/arc/components/mobile-infinite-scroll.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile carousel pager](https://awaui.com/arc/components/mobile-carousel-pager.md): 7 mobile list & gesture components: ListGroup, ListCell, ListItem, SwipeableRow, PullToRefresh, InfiniteScroll and CarouselPager.
+  - [Mobile action sheet](https://awaui.com/arc/components/mobile-action-sheet.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile banner notification](https://awaui.com/arc/components/mobile-banner-notification.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile dialog](https://awaui.com/arc/components/mobile-dialog.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile modal page](https://awaui.com/arc/components/mobile-modal-page.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile sheet](https://awaui.com/arc/components/mobile-sheet.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+  - [Mobile toast](https://awaui.com/arc/components/mobile-toast.md): 6 mobile modal & notification overlays inside a phone viewport: ActionSheet, BannerNotification, Dialog, ModalPage, Sheet and Toast.
+
+## Special components
+
+- **Docks and tabs**
+  - [Action morph](https://awaui.com/arc/components/action-morph.md): Morphing toolbar pill expanding from icon into contextual actions.
+  - [Gooey menu](https://awaui.com/arc/components/gooey-menu.md): Liquid-fused floating action menu fanning sub-items.
+  - [Liquid tab bar](https://awaui.com/arc/components/liquid-tab-bar.md): Fluid spring-interpolated tab bar with gliding indicator.
+  - [Magnify dock](https://awaui.com/arc/components/magnify-dock.md): macOS-inspired cosine-bell proximity-magnified icon dock with 3-hop launch bounce.
+  - [Morph nav](https://awaui.com/arc/components/morph-nav.md): Navigation capsule morphing cleanly between active routes.
+  - [Orbit menu](https://awaui.com/arc/components/orbit-menu.md): Radial orbital command wheel with spring-deployed actions.
+  - [Share sheet](https://awaui.com/arc/components/share-sheet.md): Expandable share targets bar with quick copy confirmation.
+  - [Tool dock](https://awaui.com/arc/components/tool-dock.md): Floating studio tool palette with active tool indicator.
+- **Glass**
+  - [Glass card](https://awaui.com/arc/components/glass-card.md): Refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.
+  - [Glass menu](https://awaui.com/arc/components/glass-menu.md): Translucent floating glass menu with crisp active rows and optical refraction.
+  - [Glass segmented](https://awaui.com/arc/components/glass-segmented.md): Glassmorphic segmented switcher with frosted refractive sliding thumb.
+  - [Glass tab bar](https://awaui.com/arc/components/glass-tab-bar.md): Floating frosted-glass navigation tab bar with spring-sliding glass lens.
+- **Surfaces**
+  - [Holo card](https://awaui.com/arc/components/holo-card.md): Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
+  - [Card mirror form](https://awaui.com/arc/components/card-mirror-form.md): Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
+  - [Card to article](https://awaui.com/arc/components/card-to-article.md): Summary card expanding smoothly into a full editorial article.
+  - [Control center](https://awaui.com/arc/components/control-center.md): Compact quick-settings tile grid inspired by OS control centers.
+  - [Link unfurl](https://awaui.com/arc/components/link-unfurl.md): Rich URL preview unfurl card with metadata and favicon.
+  - [Sheet stack](https://awaui.com/arc/components/sheet-stack.md): Layered depth-scaled stacked modal sheets.
+  - [Wallet stack](https://awaui.com/arc/components/wallet-stack.md): Interactive vertical stack of layered pass/payment cards.
+- **Galleries**
+  - [Cover flow](https://awaui.com/arc/components/cover-flow.md): Projective 3D perspective album carousel with mirrored floor reflections.
+  - [Folder stack](https://awaui.com/arc/components/folder-stack.md): Interactive layered folder preview fanning cards on hover/click.
+  - [Infinite moodboard](https://awaui.com/arc/components/infinite-moodboard.md): Pannable spatial moodboard canvas of curated visual tiles.
+  - [Lightbox gallery](https://awaui.com/arc/components/lightbox-gallery.md): Thumbnail grid opening into a focused lightbox preview.
+  - [Photo grid](https://awaui.com/arc/components/photo-grid.md): Responsive masonry/bento photographic gallery layout.
+  - [Product gallery](https://awaui.com/arc/components/product-gallery.md): Multi-angle product showcase with thumbnail strip and zoom.
+- **Audio and video**
+  - [Now playing](https://awaui.com/arc/components/now-playing.md): Animated album bar & live audio visualizer pill.
+  - [Voice orb](https://awaui.com/arc/components/voice-orb.md): Reactive 5-harmonic fluid marble voice sphere with Listening/Thinking/Speaking states.
+  - [Voice recorder](https://awaui.com/arc/components/voice-recorder.md): Interactive audio capture pill with live waveform, review playback, and send.
+- **Data**
+  - [Activity rings](https://awaui.com/arc/components/activity-rings.md): Concentric fitness-style multi-ring completion gauges.
+  - [Booking pill](https://awaui.com/arc/components/booking-pill.md): Compact interactive reservation pill with slot confirmation.
+  - [Date reel](https://awaui.com/arc/components/date-reel.md): Tactile horizontal scrolling date picker reel.
+  - [Server rack](https://awaui.com/arc/components/server-rack.md): Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.
+  - [Time dial](https://awaui.com/arc/components/time-dial.md): Rotary circular time dial with radial hand selection.
+- **Type**
+  - [Code magic move](https://awaui.com/arc/components/code-magic-move.md): Keynote-style Magic Move token diff animator for code slides.
+  - [Keycap keyboard](https://awaui.com/arc/components/keycap-keyboard.md): Interactive 3D mechanical keycap row highlighting pressed keys.
+  - [Sand text](https://awaui.com/arc/components/sand-text.md): Particle-dispersing kinetic sand typography canvas.
+  - [Typewriter terminal](https://awaui.com/arc/components/typewriter-terminal.md): Scripted streaming typewriter CLI playback block.
+- **Loaders**
+  - [Black hole](https://awaui.com/arc/components/black-hole.md): Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
+  - [Shatter button](https://awaui.com/arc/components/shatter-button.md): Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
+  - [Arming switch](https://awaui.com/arc/components/arming-switch.md): Guarded two-step safety arming switch for critical actions.
+  - [Celebrate button](https://awaui.com/arc/components/celebrate-button.md): Confetti-bursting milestone confirmation button.
+  - [Charge session](https://awaui.com/arc/components/charge-session.md): EV/battery charging progress session readout with pulse.
+  - [Dot matrix loader](https://awaui.com/arc/components/dot-matrix-loader.md): Animated LED dot-matrix progress pattern loader.
+  - [Feedback morph](https://awaui.com/arc/components/feedback-morph.md): Button morphing seamlessly into thumbs/rating feedback pill.
+  - [Morph loader](https://awaui.com/arc/components/morph-loader.md): Geometric shape-shifting spring loading indicator.
+  - [Padlock toggle](https://awaui.com/arc/components/padlock-toggle.md): Animated shackle padlock lock/unlock security toggle.
+  - [Skeleton morph](https://awaui.com/arc/components/skeleton-morph.md): Shimmer skeleton smoothly crossfading into loaded content.
+  - [Slide to confirm](https://awaui.com/arc/components/slide-to-confirm.md): Swipe-across rail trigger preventing accidental confirmation.
+  - [Stretch refresh](https://awaui.com/arc/components/stretch-refresh.md): Elastic pull-down stretch-to-refresh spring indicator.
+- **Playful**
+  - [Orbit logos](https://awaui.com/arc/components/orbit-logos.md): Concentric rotating brand emblem rings with interactive detail card.
+  - [Page curl](https://awaui.com/arc/components/page-curl.md): Interactive corner-peeling page curl preview card.
+  - [Prize wheel](https://awaui.com/arc/components/prize-wheel.md): Spinnable segmented reward wheel with pointer deceleration.
+  - [Spoiler dust](https://awaui.com/arc/components/spoiler-dust.md): Particle-masked spoiler reveal clearing on click.
+  - [Sticker peel](https://awaui.com/arc/components/sticker-peel.md): Peelable glossy vinyl sticker with curl shadow.
+  - [Ticket tear](https://awaui.com/arc/components/ticket-tear.md): Perforated event ticket that tears cleanly along its seam.
+- **Cursor**
+  - [Cursor trail draw](https://awaui.com/arc/components/cursor-trail-draw.md): Freehand fading ink & laser trail canvas following pointer gestures.
+  - [Dot grid](https://awaui.com/arc/components/dot-grid.md): Spring-animated dot matrix with radial lens glow and click shockwave ripples.
+  - [Gesture onboarding](https://awaui.com/arc/components/gesture-onboarding.md): Animated pointer/touch gesture cue for first-run walkthroughs.
+  - [Gravity well](https://awaui.com/arc/components/gravity-well.md): Orbital particle canvas with gravitational lensing pull and click shockwaves.
+  - [Image trail](https://awaui.com/arc/components/image-trail.md): Kinetic stack of preview frames trailing behind cursor movement.
+  - [Ink fluid](https://awaui.com/arc/components/ink-fluid.md): Multi-layer watercolor & ink diffusion surface reacting to pointer strokes.
+- **AI**
+  - [Agent status](https://awaui.com/arc/components/agent-status.md): Compact live agent activity status pill.
+  - [Tool call](https://awaui.com/arc/components/tool-call.md): Expandable structured tool invocation arguments & result card.
+  - [Agent plan](https://awaui.com/arc/components/agent-plan.md): Step-by-step executable agent plan checklist.
+  - [Agent timeline](https://awaui.com/arc/components/agent-timeline.md): Chronological trace of agent steps, latency and tokens.
+  - [Context window](https://awaui.com/arc/components/context-window.md): Token budget meter visualizing system, prompt and history usage.
+  - [Reasoning block](https://awaui.com/arc/components/reasoning-block.md): Collapsible chain-of-thought reasoning disclosure block.
+  - [Source cards](https://awaui.com/arc/components/source-cards.md): Cited web/document source cards with relevance scores.
+  - [Model card](https://awaui.com/arc/components/model-card.md): LLM capability card with context length, speed and pricing.
+  - [AI workflow](https://awaui.com/arc/components/ai-workflow.md): Multi-stage AI pipeline status and node preview.
+  - [Code suggestion](https://awaui.com/arc/components/code-suggestion.md): Inline AI code diff suggestion with Accept / Reject.
+  - [Ghost text](https://awaui.com/arc/components/ghost-text.md): Inline tab-to-accept predictive ghost-text completion.
+  - [Image generation](https://awaui.com/arc/components/image-generation.md): Diffusion denoising progress preview and prompt bar.
+  - [Dictation button](https://awaui.com/arc/components/dictation-button.md): Voice-to-text microphone dictation trigger with waveform.
+  - [Speech player](https://awaui.com/arc/components/speech-player.md): Text-to-speech playback strip with sentence highlight.
+  - [Meeting summary](https://awaui.com/arc/components/meeting-summary.md): Structured AI meeting recap with decisions and action items.
+  - [Reply draft](https://awaui.com/arc/components/reply-draft.md): Suggested AI email/chat reply draft with quick insert.
+  - [Agent handoff](https://awaui.com/arc/components/agent-handoff.md): Visual handoff card between specialized agents.
+  - [PII redaction](https://awaui.com/arc/components/pii-redaction.md): Interactive PII entity detection and one-click redaction preview.
+  - [Response feedback](https://awaui.com/arc/components/response-feedback.md): Compact thumbs-up/down and reason tag rating bar.
+  - [LLM cost calculator](https://awaui.com/arc/components/llm-cost-calculator.md): Interactive input/output token pricing estimator.
+  - [Provider keys](https://awaui.com/arc/components/provider-keys.md): API key vault selector for OpenAI, Anthropic, Google and local models.
+  - [Generation stats](https://awaui.com/arc/components/generation-stats.md): Tokens/sec, TTFT and total cost telemetry strip.
+  - [AI translate](https://awaui.com/arc/components/ai-translate.md): Side-by-side live AI language translation widget.
+  - [TL;DR toggle](https://awaui.com/arc/components/tldr-toggle.md): One-click toggle switching between full copy and TL;DR summary.
+  - [Connector setup](https://awaui.com/arc/components/connector-setup.md): OAuth/API data connector configuration card.
+  - [Smart form fill](https://awaui.com/arc/components/smart-form-fill.md): AI auto-fill preview populating structured form fields.
+  - [Enrich column](https://awaui.com/arc/components/enrich-column.md): Spreadsheet column AI batch enrichment progress card.
+  - [Ticket router](https://awaui.com/arc/components/ticket-router.md): AI support ticket triage and confidence routing card.
+  - [Ask your data](https://awaui.com/arc/components/ask-your-data.md): Natural-language-to-SQL / chart data Q&A prompt card.
+  - [Agent cursor](https://awaui.com/arc/components/agent-cursor.md): Live collaborative AI agent cursor with action badge.
+  - [Provider status](https://awaui.com/arc/components/provider-status.md): Live inference endpoint latency and uptime status list.
+  - [Training run](https://awaui.com/arc/components/training-run.md): Live fine-tuning run telemetry, epoch and loss readout.
+  - [Design to code](https://awaui.com/arc/components/design-to-code.md): Visual wireframe-to-code generation preview panel.
+  - [AI command](https://awaui.com/arc/components/ai-command-palette.md): Natural-language AI action command bar.
+  - [Starter prompts](https://awaui.com/arc/components/starter-prompts.md): Grid of clickable starter prompt suggestion pills.
+  - [AI mascot](https://awaui.com/arc/components/ai-mascot.md): Expressive animated Arc AI assistant character.
+  - [Image reveal](https://awaui.com/arc/components/image-reveal.md): Progressive blur-to-sharp generated artwork reveal.
+  - [AI spark](https://awaui.com/arc/components/ai-spark.md): Animated AI sparkle trigger button and aura.
+  - [Sketch to image](https://awaui.com/arc/components/sketch-to-image.md): Live rough-sketch-to-rendered-image transformation card.
+  - [Building blocks](https://awaui.com/arc/components/building-blocks.md): Animated modular AI capability stack illustration.
+  - [Pixel mascot](https://awaui.com/arc/components/pixel-mascot.md): Retro pixel-art AI sprite mascot with idle animation.
+  - [Ghost mascot](https://awaui.com/arc/components/ghost-mascot.md): Playful floating ghost assistant with reactive eyes.
+  - [Cube mascot](https://awaui.com/arc/components/cube-mascot.md): Geometric isometric cube companion with mood states.
+  - [Tone tuner](https://awaui.com/arc/components/tone-tuner.md): Interactive writing tone adjuster (Concise / Friendly / Formal).
+  - [Upgrade prompt](https://awaui.com/arc/components/upgrade-prompt.md): Contextual plan upgrade card unlocking higher AI quotas.
+  - [Referral card](https://awaui.com/arc/components/referral-card.md): Credit referral invite card with copyable link.
+  - [Trial banner](https://awaui.com/arc/components/trial-banner.md): Free trial remaining days & credits callout banner.
+  - [Team switcher](https://awaui.com/arc/components/team-switcher.md): Workspace/organization switcher pill with plan badges.
+  - [Live visitors](https://awaui.com/arc/components/live-visitors.md): Real-time active users presence counter badge.
+  - [Social proof toast](https://awaui.com/arc/components/social-proof-toast.md): Live signup/adoption social proof notification toast.
+  - [Install snippet](https://awaui.com/arc/components/install-snippet.md): Tabbed CLI / NuGet / SDK install snippet card.
+- **Illustrations**
+  - [Agent loop](https://awaui.com/arc/components/agent-loop.md): Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
+  - [Branch graph](https://awaui.com/arc/components/branch-graph.md): Interactive branching execution/commit graph illustration.
+  - [DNS resolution](https://awaui.com/arc/components/dns-resolution.md): Animated recursive DNS resolver packet flow diagram.
+  - [Observability trace](https://awaui.com/arc/components/observability-trace.md): Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
+  - [Mixture of experts](https://awaui.com/arc/components/mixture-of-experts.md): Sparse MoE token router with glowing probability ribbons and photon trails.
+  - [Model training](https://awaui.com/arc/components/model-training.md): Live loss curve & gradient descent step training diagram.
+  - [Prompt cache](https://awaui.com/arc/components/prompt-cache.md): Prefix KV-cache hit/miss latency savings visualizer.
+  - [Reasoning tree](https://awaui.com/arc/components/reasoning-tree.md): Tree-of-thought branching candidate exploration diagram.
+  - [Speculative decoding](https://awaui.com/arc/components/speculative-decoding.md): Draft vs. verifier parallel verification laser beam speculative decoding diagram.
+- **Controls**
+  - [Undo toast](https://awaui.com/arc/components/undo-toast.md): Actionable countdown undo toast bar with vector ring sweep.
+  - [ToC progress](https://awaui.com/arc/components/toc-progress.md): Scroll-linked reading progress table-of-contents rail.
+  - [Confirm popover](https://awaui.com/arc/components/confirm-popover.md): Compact anchored destructive confirmation popover.
+  - [Window range](https://awaui.com/arc/components/window-range.md): Sliding time-window range selector with live area chart.
+
+## Blocks
+
+- **Analytics**
+  - [KPI drilldown](https://awaui.com/arc/blocks/kpi-drilldown.md): KPI cards with sparklines and period changes that grow in place into a detail view with a trend chart, a prior-period comparison, a readout you can drive by keyboard and a breakdown by dimension.
+  - [Metric explorer](https://awaui.com/arc/blocks/metric-explorer.md): A row of KPI cards that each open into a chart you can inspect by dragging: the card's surface grows into the panel, the tabs morph the line from metric to metric point by point, the range switch moves a camera window over the daily data, and this period is drawn against the one before it.
+  - [Revenue explorer](https://awaui.com/arc/blocks/revenue-explorer.md): Monthly recurring revenue as stacked new, expansion and churn layers with three headline numbers and an overview strip: drag its window or handles and the paths, axes and numbers slide to the new range, with range presets, series chips, a previous-period comparison and a crosshair readout for the pointer and the keyboard.
+  - [MRR waterfall](https://awaui.com/arc/blocks/mrr-waterfall.md): A recurring-revenue bridge from the start of a period to its end: floating bars for new business, expansion, reactivation, contraction and churn, a side panel that lists the accounts behind any bar, and period and unit switches that move every bar, tick and number on one spring.
+  - [Cohort retention](https://awaui.com/arc/blocks/cohort-retention.md): How many of each starting group stayed, month by month: a heatmap triangle that morphs into retention curves, headline numbers that compare the newest cohorts with the oldest, segments that repaint every cell, and a cell cursor for the pointer and the keyboard.
+  - [Usage forecast](https://awaui.com/arc/blocks/usage-forecast.md): A billing cycle against a budget: measured usage and a dashed forecast with its likely range, a budget line you drag or step with the keys while the headline, tiles, red overage and alert chips react, and a metric switch that morphs every path.
+  - [Journey flow](https://awaui.com/arc/blocks/journey-flow.md): A journey as a Sankey chart: point at a step or a flow to trace that cohort through every stage, select a step to see where its people came from and went next, and switch segments to watch every flow morph.
+  - [Uptime status](https://awaui.com/arc/blocks/uptime-status.md): A status page for a set of services: 90 days of daily bars with uptime figures and a hover card per day, a response-time chart with p50 and p95 curves against a target for the chosen service, and an incident timeline, all derived from the services' samples and the incidents, with keyboard paging by a week.
+  - [Pivot builder](https://awaui.com/arc/blocks/pivot-builder.md): Build a pivot table by dragging fields into rows, columns and values, or with each chip's keyboard menu; pick each value's aggregation and the table regroups at once with row, column and grand totals.
+  - [Choropleth explorer](https://awaui.com/arc/blocks/choropleth-explorer.md): A map shaded by a metric in quantile steps with a linked ranked list; choose a region to fly into it and rank its counties, switch the metric to sweep new colours across the map, or change the country.
+  - [Connected scatter](https://awaui.com/arc/blocks/connected-scatter.md): Two measures that move together, drawn as one path: a head point you scrub or play along the months, readouts that count with it, a target line that tints the healthy side, and a switch that morphs the whole path from one series to another.
+  - [Horizon chart](https://awaui.com/arc/blocks/horizon-chart.md): Many daily series compared by how far each strays from its own baseline, folded into one thin band row each: the band count folds and unfolds every row on one spring, rows re-sort by name, peak or latest value, and one crosshair reads the same day across every row for the pointer, touch and the keyboard.
+  - [Account health](https://awaui.com/arc/blocks/account-health.md): One customer account's health: the score with its band and weekly trend, the renewal date and days left, open tickets, usage by metric, the risks, and recommended actions that project the score they win back.
+- **Finance**
+  - [Budget variance](https://awaui.com/arc/blocks/budget-variance.md): Budget against actual spend by department as bullet charts on one shared scale, with signed variances, a period switch that springs every bar, budget lines that open in place and a total row.
+- **Line charts**
+  - [Small multiples](https://awaui.com/arc/blocks/small-multiples.md): A grid of small line charts, one per group, read as a single picture: one crosshair moves through every panel, the y axes switch between each group's own range and a common one, panels re-sort by value, growth or name, and flat groups can be faded.
+  - [Line replay](https://awaui.com/arc/blocks/line-replay.md): Watch a day of data unfold: the line draws itself as a clock runs, events you mark pop up on the chart when it reaches them, and you can pause, drag to any moment or change the speed.
+- **AI**
+  - [AI chat](https://awaui.com/arc/blocks/ai-chat.md): A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
+  - [AI composer](https://awaui.com/arc/blocks/ai-composer.md): The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
+  - [AI answer](https://awaui.com/arc/blocks/ai-answer.md): A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
+  - [Model picker](https://awaui.com/arc/blocks/model-picker.md): Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
+  - [Model arena](https://awaui.com/arc/blocks/model-arena.md): A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+  - [Prompt studio](https://awaui.com/arc/blocks/prompt-studio.md): A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+  - [Document extraction](https://awaui.com/arc/blocks/document-extraction.md): Turns a document into typed data and shows where each value came from: a quiet document viewer beside an editable form whose fields fill in as the model reads, with tinted source text, curved links, low-confidence review and a typed JSON result.
+  - [Agent memory](https://awaui.com/arc/blocks/agent-memory.md): A card that shows what an assistant remembers: filter by group, search, edit a sentence in place, forget with a few seconds to undo, file a just-noted memory and add one by hand.
+  - [AI side panel](https://awaui.com/arc/blocks/ai-side-panel.md): An assistant beside a page the person reads: it reads the whole page, answers about it or about a selection, and proposes changes as a word diff that the person applies, discards or undoes, with a sweep on the page and an Undo pill.
+  - [AI inline edit](https://awaui.com/arc/blocks/ai-inline-edit.md): Edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
+  - [Research run](https://awaui.com/arc/blocks/research-run.md): A deep-research run from question to cited report: a stage stepper, the plan, sources filling as they are read, the notes taken from them, and a report whose numbered citations open their sources.
+  - [AI insight card](https://awaui.com/arc/blocks/ai-insight-card.md): A dashboard card where an assistant explains why a metric moved: the change, the chart with the stretch it means, likely causes you can select, and one suggested next step.
+  - [Catch up](https://awaui.com/arc/blocks/catch-up.md): A while-you-were-away summary: a written recap, highlights, mentions and decisions with who, where and when, a filter by group and read state per item or all at once.
+  - [AI feature launch](https://awaui.com/arc/blocks/ai-feature-launch.md): An in-product announcement of a new AI feature: a short looping demo you can pause, what it does, a try button and a dismiss that remembers why.
+  - [AI search bar](https://awaui.com/arc/blocks/ai-search-bar.md): A search field that answers in plain language above the classic results, with suggested questions, numbered citations, source cards and questions to ask next.
+  - [AI setup wizard](https://awaui.com/arc/blocks/ai-setup-wizard.md): A five-step setup that turns on AI for a workspace: provider, model and key, data access, privacy rules, a connection test and a summary before it goes live.
+  - [Call insights](https://awaui.com/arc/blocks/call-insights.md): A recorded sales call taken apart: a timeline with the sentiment curve, a lane per speaker, key moments and topics under a playhead you play, drag or step; a transcript that follows it; the talk-time split and the next steps.
+  - [Lead scoring](https://awaui.com/arc/blocks/lead-scoring.md): Leads ranked by score with stage tabs, a search and score bands; choose a lead to see the fit, engagement and intent factors behind its score, and move one or many leads between stages.
+  - [Model menu](https://awaui.com/arc/blocks/model-menu.md): Structured model and reasoning effort menu used standalone or inside ModelPicker.
+  - [Model pill](https://awaui.com/arc/blocks/model-pill.md): Compact trigger pill displaying the active model and effort tier.
+  - [Model summary](https://awaui.com/arc/blocks/model-summary.md): Compact token pricing, context window, and latency summary for the selected model.
+- **Agents**
+  - [Agent run](https://awaui.com/arc/blocks/agent-run.md): One AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
+  - [Agent tasks](https://awaui.com/arc/blocks/agent-tasks.md): A board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
+  - [Agent approvals](https://awaui.com/arc/blocks/agent-approvals.md): A queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
+  - [Agent routines](https://awaui.com/arc/blocks/agent-routines.md): Scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
+  - [Agent orchestrator](https://awaui.com/arc/blocks/agent-orchestrator.md): A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
+  - [MCP servers](https://awaui.com/arc/blocks/mcp-servers.md): Manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+  - [Knowledge base](https://awaui.com/arc/blocks/knowledge-base.md): The documents an assistant can search: add files by picker or drop, watch each one upload, parse and embed with its chunk count, re-index or delete it, and preview which passages a question finds with the matching words marked.
+  - [Eval suite](https://awaui.com/arc/blocks/eval-suite.md): An evaluation suite for a prompt or a model: test cases run on a baseline and a candidate version, both pass rates with the change in points, every case marked passing, failing, regressed or fixed, filters for the regressions, and an open case with both outputs side by side or as a word diff.
+  - [Agent builder](https://awaui.com/arc/blocks/agent-builder.md): Set up an AI agent beside a live test chat: name and description, instructions with a token count, the model, tools with switches, knowledge sources that index in place, a save bar with Discard, and Publish with a status badge.
+  - [Agent gallery](https://awaui.com/arc/blocks/agent-gallery.md): A browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
+- **App shell**
+  - [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+  - [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
+  - [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
+  - [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
+  - [Selection toolbar](https://awaui.com/arc/blocks/selection-toolbar.md): A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
+  - [Empty states](https://awaui.com/arc/blocks/empty-states.md): Four empty states in one illustration whose shapes morph between scenes as you switch tabs.
+  - [Search results](https://awaui.com/arc/blocks/search-results.md): A workspace search page with a suggestions popup, filters whose counts follow the query, a date range, sorting, removable filter chips, highlighted results and a detail sheet.
+  - [Docs sidebar](https://awaui.com/arc/blocks/docs-sidebar.md): A documentation sidebar with a version switcher, search that narrows the pages, sections and pages that fold open, and the current page marked and scrolled into view.
+  - [Inbox sidebar](https://awaui.com/arc/blocks/inbox-sidebar.md): A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+- **Auth**
+  - [Login](https://awaui.com/arc/blocks/login.md): Sign in and sign up pages, from a compact code card to full screen split and immersive layouts.
+  - [Onboarding illustration](https://awaui.com/arc/blocks/onboarding-illustration.md): A compact first-run card whose line drawing morphs from an empty box to files, a team and a badge as people step through it.
+  - [OTP input](https://awaui.com/arc/blocks/otp-input.md): A six digit verification flow with paste support and keyboard navigation.
+  - [Multi-step form](https://awaui.com/arc/blocks/multi-step-form.md): A short form asked one step at a time in a card, with a progress list, Back and Continue, checks before each step, and a success state at the end.
+  - [Two-factor setup](https://awaui.com/arc/blocks/two-factor-setup.md): Turn on two-factor sign-in: choose an authenticator app or text messages, scan a real QR code, confirm a six-digit code and save backup codes.
+  - [Magic link sign-in](https://awaui.com/arc/blocks/magic-link-sign-in.md): Passwordless sign-in by email link: enter an address, check your inbox with a resend countdown, and send a fresh link when one has expired.
+  - [Login centered](https://awaui.com/arc/blocks/login-centered.md): Centered sign-in card layout with social OAuth providers and magic link fallback.
+  - [Login immersive](https://awaui.com/arc/blocks/login-immersive.md): Full-bleed immersive sign-in layout over an atmospheric backdrop.
+  - [Login split](https://awaui.com/arc/blocks/login-split.md): Two-column split sign-in layout pairing the form with product proof.
+  - [Sign in](https://awaui.com/arc/blocks/sign-in.md): Standalone sign-in form with email, password, remember-me, and validation.
+  - [Sign up form](https://awaui.com/arc/blocks/signup-form.md): Account creation form with password strength meter and terms acceptance.
+- **Settings**
+  - [Settings page](https://awaui.com/arc/blocks/settings-page.md): A full settings page: section navigation with an account card, the chosen section beside it, and a save bar for unsaved changes.
+  - [Settings command](https://awaui.com/arc/blocks/settings-command.md): Find any setting from one search field and change it in place: toggles flip, choices cycle and links open, all from the keyboard.
+  - [Security settings](https://awaui.com/arc/blocks/security-settings.md): A security checkup, password change, two-step verification and signed-in sessions, each handled in place.
+  - [Billing overview](https://awaui.com/arc/blocks/billing-overview.md): The current plan, next charge, payment method and invoice history on one page, with the actions next to each.
+  - [Usage billing](https://awaui.com/arc/blocks/usage-billing.md): A metered billing period: spend so far, a projected total, daily spend, overage per meter and a spending limit.
+  - [Cancel flow](https://awaui.com/arc/blocks/cancel-flow.md): A considerate cancellation: ask why, offer a fitting alternative, show what ends, hold to confirm, and allow a quick return.
+  - [Onboarding survey](https://awaui.com/arc/blocks/onboarding-survey.md): A short first-run survey asked one question at a time, with single and multiple choice, a text answer, progress, skipping and a thank-you.
+  - [Spend alert](https://awaui.com/arc/blocks/spend-alert.md): A budget with spending alerts: what was spent against the budget and the period's pace, a meter with a tick for every alert, an editor for the budget and the alerts, and a banner when spending crosses one.
+  - [Notification preferences](https://awaui.com/arc/blocks/notification-preferences.md): A notification routing matrix of events by channel with column ripple toggles, per-row mute, autosave ticks with undo, a project overrides drawer, and a live preview of every enabled channel.
+- **People**
+  - [Team members](https://awaui.com/arc/blocks/team-members.md): The members page of a workspace: invite by typing or pasting addresses that fly into pending invites as the seat count rolls, change roles, search, and remove people with an inline confirm.
+  - [Invite people](https://awaui.com/arc/blocks/invite-people.md): Invite people by name or email into a workspace, with a role for each, a seat meter against the plan, and avatars that fly from the suggestions into chips and on into a pending list.
+  - [Roles and permissions](https://awaui.com/arc/blocks/roles-permissions.md): A matrix of roles and permissions with group checkboxes that ripple, locked owner access, role copies and a review bar that saves every change at once.
+  - [Profile page](https://awaui.com/arc/blocks/profile-page.md): A person's profile as one page: a cover and avatar, an about column with stats, Activity and Projects tabs, and an edit sheet whose saved fields glow once.
+- **Developer**
+  - [API keys](https://awaui.com/arc/blocks/api-keys.md): API key management where a Create key pill unfolds into a form, the new secret is shown once, rows open into usage details and a hold revokes a key.
+  - [Webhooks](https://awaui.com/arc/blocks/webhooks.md): A webhooks console where you check each endpoint's health and traffic, inspect what was sent and what came back, retry failed deliveries in place and add endpoints with a one-time signing secret.
+  - [Integrations](https://awaui.com/arc/blocks/integrations.md): A directory of apps to connect, with search, counted category filters, a connect pill that spins, connects or offers a retry, and a drawer for permissions, sync frequency and hold to disconnect.
+  - [Import wizard](https://awaui.com/arc/blocks/import-wizard.md): A four step CSV import in one card: drop a file and preview it, match its columns to your fields with a confidence for each guess, fix or clean up the cells with problems while the counts roll down, then import in batches and read the summary.
+  - [Env variables](https://awaui.com/arc/blocks/env-variables.md): A project's environment variables as a matrix of switches per environment, with masked values, inline editing, .env import, a fingerprint comparison and a redeploy banner.
+  - [Code review](https://awaui.com/arc/blocks/code-review.md): A pull request review in one card: file tabs that track what you have viewed, a syntax-colored diff where any line takes a comment, conversations that fold to one line once resolved, suggestions applied straight into the diff, and an Approve button that turns into Approved.
+  - [Domain verify](https://awaui.com/arc/blocks/domain-verify.md): A custom domain setup card where customers add a domain and copy the DNS records, then a live checker marks each record valid, not found or misconfigured with a one-line fix and finishes with the domain verified and its SSL certificate issued.
+  - [Webhook tester](https://awaui.com/arc/blocks/webhook-tester.md): A webhook tester where you pick an event, edit its JSON payload and send a signed test event, watch it go from signed to sent to the endpoint's answer, read the response and retry failed deliveries from a recent list.
+- **Pricing**
+  - [Plan comparison](https://awaui.com/arc/blocks/plan-comparison.md): Plan cards with a monthly or yearly switch that rolls every price to the new period, a highlighted plan, and a feature matrix that shows what each tier adds.
+  - [Pricing calculator](https://awaui.com/arc/blocks/pricing-calculator.md): Plan cards priced by a seat slider and a billing switch: prices roll digit by digit as you drag, and the recommended badge glides to the plan that fits the team.
+  - [Usage pricing](https://awaui.com/arc/blocks/usage-pricing.md): A pricing calculator that picks the plan for you: drag seats and monthly traffic and the plan name morphs, the estimate counts to the new total and the call to action follows.
+  - [Cart drawer](https://awaui.com/arc/blocks/cart-drawer.md): A product grid whose items fly into the cart button, a count that rolls, and a side drawer with quantity steppers, a free-shipping progress bar, a rolling subtotal and checkout.
+  - [Checkout summary](https://awaui.com/arc/blocks/checkout-summary.md): An order summary where an accepted promo code turns into a removable chip, discount and tax lines slide in, totals roll to the new amount and the pay button walks through processing to paid.
+  - [Live checkout](https://awaui.com/arc/blocks/checkout-live.md): A subscription checkout whose summary recalculates with every change to plan, billing period, add-ons and details, then moves to the centre and unfolds into a receipt.
+  - [Seat manager](https://awaui.com/arc/blocks/seat-manager.md): A team seats card with an avatar row and a seat meter for members, invites and open seats, a stepper that rolls today's prorated charge and the new monthly total, a confirm step before any charge, invites you can resend or revoke with undo, and a full-team state that offers another seat.
+  - [Credit top-up](https://awaui.com/arc/blocks/credit-topup.md): A card for buying usage credits: the balance with a two-week usage chart and days left, preset packs with bonus badges, a custom amount slider with a live price, auto top-up with a threshold, the saved payment card, and a new balance that rolls in like an odometer.
+- **Commerce**
+  - [Wallet card](https://awaui.com/arc/blocks/wallet-card.md): A payment card as it sits in a wallet: a drawn card face with an invented network mark, the balance and the month's spending against its limit, recent transactions, a freeze that frosts the card and details that reveal and copy the number.
+  - [Delivery tracker](https://awaui.com/arc/blocks/delivery-tracker.md): Where an order is: the estimated arrival, five status steps from ordered to delivered, a drawn route with the van on it, and the history of scans, newest first.
+  - [Seat map](https://awaui.com/arc/blocks/seat-map.md): Choose seats on a map of a venue or a cabin: sections colored by price tier, taken seats, a legend with prices, keyboard and pointer picking up to a limit, and a summary with fees and a total.
+- **Support**
+  - [Activity feed](https://awaui.com/arc/blocks/activity-feed.md): What happened in a workspace, grouped by day: who did what with an icon per kind, filter chips and a person picker, and new items that slide in live or wait behind a pill while paused.
+  - [Support widget](https://awaui.com/arc/blocks/support-widget.md): The floating help widget a customer opens from the corner of a site: a greeting, article search and recent articles, a chat with the team that shows typing and replies, and the history of earlier conversations.
+  - [Feature voting](https://awaui.com/arc/blocks/feature-voting.md): A compact card for voting on a short list of proposed features: picking one rolls its count and glides the share bars, and sending the vote turns the card into a thank-you with the results.
+- **Media**
+  - [File upload](https://awaui.com/arc/blocks/file-upload.md): A complete file selection flow with constraints, progress, and error feedback.
+  - [Media player](https://awaui.com/arc/blocks/media-player.md): An audio player with cover art, a playlist, a seek bar, previous and next, and volume with mute; skipping wraps around and keeps playing or paused, and the playing row shows moving bars.
+- **Projects**
+  - [Availability picker](https://awaui.com/arc/blocks/availability-picker.md): Find a meeting time across several people's calendars, see who is free at each time, and book the one that works.
+  - [Release readiness](https://awaui.com/arc/blocks/release-readiness.md): A release gate where a short list of checks unlocks one action, with a progress bar, the owners, a notify switch and the result in place.
+  - [Feedback board](https://awaui.com/arc/blocks/feedback-board.md): A public board of feature requests: filter by status, sort by top, newest or trending, vote with a rolling count, open a request to discuss it in a comment thread, and suggest new ones.
+  - [Smart scheduler](https://awaui.com/arc/blocks/smart-scheduler.md): Find a meeting time by saying what matters in plain words: the best slots appear on a week next to everyone's busy times, each with its reasons, ready to book.
+  - [Task breakdown](https://awaui.com/arc/blocks/task-breakdown.md): Break a large task into subtasks suggested from its description, then edit each title, estimate and assignee, reorder them by dragging or with the keys, and see the total and each person's load before creating them.
+  - [Goal tracker](https://awaui.com/arc/blocks/goal-tracker.md): Team goals and key results for a period: progress bars marked where each result should be by today, owners, confidence, inline check-ins with a value and a note, and a timeline against the line to target.
+- **Heroes**
+  - [Hero section](https://awaui.com/arc/blocks/hero-section.md): Three full screen SaaS heroes: a live dashboard rising from the bottom edge over a drifting mesh, a workflow graph that routes sample events node by node, and editorial type over a mesh gradient.
+  - [Hero signup](https://awaui.com/arc/blocks/hero-signup.md): A landing hero with a large headline and an email field that validates, sends and confirms in place, over a quiet dot field with a row of faces as proof.
+  - [Aurora hero](https://awaui.com/arc/blocks/hero-aurora.md): A full-screen hero where rising aurora light illuminates the headline and catches the glass rim of a product window whose live triage list routes incoming issues to teams as you watch.
+- **Features**
+  - [Scroll story](https://awaui.com/arc/blocks/scroll-story.md): A story told as the page scrolls: steps of text pass a reading line while a pinned stage beside them changes its picture to the current step.
+  - [Spotlight grid](https://awaui.com/arc/blocks/spotlight-grid.md): Feature cards lit by one soft light that follows the pointer or the keyboard focus across the grid, warming the faces and lighting the borders it passes.
+  - [Feature bento](https://awaui.com/arc/blocks/feature-bento.md): A bento grid of features in cards of different sizes, each with a small live drawing that moves only while on screen.
+  - [Comparison table](https://awaui.com/arc/blocks/comparison-table.md): An us versus them table with a pinned header, a highlighted column and a stacked phone view.
+  - [Zoom into UI](https://awaui.com/arc/blocks/zoom-into-ui.md): A scroll section that flies smoothly into a live product dashboard from the whole workspace down to a single data point, with captions and callouts at every zoom level.
+- **Social proof**
+  - [Logo marquee](https://awaui.com/arc/blocks/logo-marquee.md): A quiet, continuously moving row of marks with a pause control.
+  - [Studio perspectives](https://awaui.com/arc/blocks/studio-perspectives.md): A testimonial stage that shows one large quote at a time with the person and their company, moving on by itself with a blur-and-rise change, progress bars, arrows and a pause button.
+  - [Stats band](https://awaui.com/arc/blocks/stats-band.md): Headline numbers that count up in view, each with a tiny visual that proves it and a context line on hover, plain or in a hairline grid.
+  - [Logo field](https://awaui.com/arc/blocks/logo-field.md): A customer logo wall in brand colors that parts around the pointer, springs back into place, and opens a case study card from any logo.
+- **Content**
+  - [Changelog feed](https://awaui.com/arc/blocks/changelog-feed.md): Release notes you can filter, open in place and scroll through month by month.
+  - [FAQ section](https://awaui.com/arc/blocks/faq-section.md): FAQs as an accordion, a topic rail, or a searchable list that highlights matches.
+  - [Contact section](https://awaui.com/arc/blocks/contact-section.md): A validated contact form that morphs into a confirmation, support channels, and office cards with local times.
+  - [Team showcase](https://awaui.com/arc/blocks/team-showcase.md): A team section with generated portraits, names and roles, a bio over the portrait on hover, focus or tap, and a department filter that slides the grid into place.
+  - [Blog grid](https://awaui.com/arc/blocks/blog-grid.md): A blog index with a featured post, a category filter, post cards, pagination and an in-place reader.
+  - [Manifesto scroll](https://awaui.com/arc/blocks/manifesto-scroll.md): A manifesto in large display type whose words slide into place and illuminate as you scroll, lock sentence by sentence, and end with a signature that draws itself.
+  - [Offices map](https://awaui.com/arc/blocks/offices-map.md): A dotted world map shaded by daylight with pulsing offices, local times, connecting arcs and a detail card that glides from city to city.
+- **Headers and footers**
+  - [Site header](https://awaui.com/arc/blocks/site-header.md): A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
+  - [Site footer](https://awaui.com/arc/blocks/site-footer.md): A website footer with link columns and newsletter, a minimal layout, and a large fading Arc mark.
+  - [CTA section](https://awaui.com/arc/blocks/cta-section.md): A call to action as a centered closing section, a split beside a setup card that completes itself, or a dismissible banner.
+  - [Newsletter signup](https://awaui.com/arc/blocks/newsletter-signup.md): An email signup framed by a stack of past issues; subscribing drops the next issue, addressed to you, onto the front.
+  - [Footer marquee](https://awaui.com/arc/blocks/footer-marquee.md): A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.
+- **Showpieces**
+  - [Activity terrain](https://awaui.com/arc/blocks/activity-terrain.md): A week of hourly activity as a 3D terrain: orbit and zoom it, hover an hour for its numbers, fly to a bar, press it flat into a heat map, and read the total, the peak hours and the busiest day beside it.
+  - [Revenue globe](https://awaui.com/arc/blocks/revenue-globe.md): A live payments map: arcs fly from every city to headquarters on a dotted globe, with a day timeline to replay or scrub and the revenue, regions and top cities beside it.
+  - [Customer galaxy](https://awaui.com/arc/blocks/customer-galaxy.md): Every customer as a dot sized by revenue and colored by health, turning as a galaxy; group them into clusters, fly in, and read the totals.
+  - [Semantic zoom](https://awaui.com/arc/blocks/semantic-zoom.md): An organization map you zoom through from teams to projects to a single task, each level showing new detail, with breadcrumbs, a minimap, a guided tour and the numbers of whatever is in view.
+  - [Layout morph](https://awaui.com/arc/blocks/layout-morph.md): One set of cards in six views, from a grid, masonry and list to a fanned stack, a 3D carousel and a helix, with every card flying to its new place.
+  - [Exploded view](https://awaui.com/arc/blocks/exploded-view.md): A screen that comes apart in 3D: its five layers tip back, separate with callout labels, take turns in focus with a caption each, and close into one screen again.
+
+## Screens
+
+- **Dashboards**
+  - [Metrics dashboard](https://awaui.com/arc/screens/metrics-dashboard.md): A one-screen analytics overview with a range switch, metric tabs that count to their totals, an inspectable area chart that can overlay the previous period, and two ranked lists.
+  - [Market terminal](https://awaui.com/arc/screens/market-terminal.md): A trading screen with a candlestick chart you zoom and pan, a live watchlist with sparklines and flashing prices, and a market and limit order ticket with its order list.
+- **Projects**
+  - [Kanban board](https://awaui.com/arc/screens/kanban-board.md): A team board whose cards lift, tilt with the pointer and spring into the slot that opens for them, with swimlanes by person, live work-in-progress limits, quick add and a details drawer.
+  - [Project board](https://awaui.com/arc/screens/project-board.md): A compact sprint board: arrow buttons step each card to the next or previous stage and it flies to its new column, under a sprint line, the team and an All work / My work switch.
+  - [Gantt timeline](https://awaui.com/arc/screens/gantt-timeline.md): A project timeline of phases and tasks on a calendar: drag bars to move or resize them, dependency arrows that turn red on conflicts, day, week and month zoom, folding phases and undo.
+- **Calendars**
+  - [Week calendar](https://awaui.com/arc/screens/week-calendar.md): A week planner where you drag to add, move and resize events and undo the last change, with a month and calendar toggles beside the grid, an all-day row, and three-day or agenda views when narrow.
+  - [Month calendar](https://awaui.com/arc/screens/month-calendar.md): A calendar app around a month, with event chips and bars packed into lanes and N more, a docked day panel with busy time, free gaps to block and event details, dragging to reschedule or plan across days, and upcoming, invitation and teammate views.
+- **People and customers**
+  - [Team directory](https://awaui.com/arc/screens/team-directory.md): A company directory with search, team filters and the picked person's profile beside the list, from bio and status to an email address to copy.
+- **Inbox and support**
+  - [Inbox triage](https://awaui.com/arc/screens/inbox-triage.md): An inbox for getting through it fast: swipe or press a key to archive, snooze, assign or label, undo any step from the bar at the bottom, and watch the count of what is left roll down to inbox zero.
+  - [Support conversation](https://awaui.com/arc/screens/support-conversation.md): A support agent's view of one customer conversation: the messages, a composer for replies or internal notes with saved replies, the status, and a panel with the customer's details and the team's notes.
+  - [Help center](https://awaui.com/arc/screens/help-center.md): A help center home with search, topics and popular articles, and an article view with a breadcrumb, a table of contents that jumps to each section, related articles and a was-this-helpful question.
+- **Commerce**
+  - [Product listing](https://awaui.com/arc/screens/product-listing.md): A product listing page: category chips, a price range, an in-stock switch and a sort over a responsive grid of product cards with ratings, reduced prices, colors and quick add to cart.
+  - [Product detail](https://awaui.com/arc/screens/product-detail.md): A product page: pictures per color with thumbnails, the price, color swatches, sizes with their stock, a quantity, add to cart and save, and the details and reviews behind a switch.
+  - [Invoice studio](https://awaui.com/arc/screens/invoice-studio.md): An invoice editor with a live printed preview: a client and payment terms, line items with quantity, price and tax, a discount as a percentage or an amount, totals that follow every edit, and a checked send.
+
+## Task packs
+
+- [rules](https://awaui.com/arc/packs/rules.txt)
+- [quickstart](https://awaui.com/arc/packs/quickstart.txt)
+- [csharp-authoring](https://awaui.com/arc/packs/csharp-authoring.txt)
+- [awaui-markup](https://awaui.com/arc/packs/awaui-markup.txt)
+- [migration](https://awaui.com/arc/packs/migration.txt)
+- [selection-index](https://awaui.com/arc/packs/selection-index.txt)
+- [forms](https://awaui.com/arc/packs/forms.txt)
+- [charts-data](https://awaui.com/arc/packs/charts-data.txt)
+- [overlays-navigation](https://awaui.com/arc/packs/overlays-navigation.txt)
+- [ai-special](https://awaui.com/arc/packs/ai-special.txt)
+- [mobile](https://awaui.com/arc/packs/mobile.txt)
+- [blocks-screens](https://awaui.com/arc/packs/blocks-screens.txt)
+- [studio](https://awaui.com/arc/packs/studio.txt)
+
+## Optional
+
+- [Full corpus](https://awaui.com/arc/llms-full.txt): all generated item documentation concatenated; use only when a broad offline corpus is explicitly needed.
+- [Small index](https://awaui.com/arc/llms-small.txt): compressed inventory for narrow context windows.
+- [Catalog JSON schema](https://awaui.com/arc/schema/catalog.schema.json): schema for the machine-readable catalog.

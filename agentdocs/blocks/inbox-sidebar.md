@@ -1,0 +1,147 @@
+# Inbox sidebar
+
+> A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+
+## Identity
+
+- Kind: `block`
+- Section / category: `Blocks` / `App shell`
+- Class: `AwA.Arc.Blocks.InboxSidebar`
+- Install package: `AwAUI.Arc.Blocks.App`
+- Gallery: https://awaui.com/arc/blocks/inbox-sidebar
+- Canonical markdown: https://awaui.com/arc/blocks/inbox-sidebar.md
+- Generated from AwA.Arc `0.1.9`
+
+## Agent selection contract
+
+### Use this when
+- Use when you need a mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+
+### Do not use this when
+- Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Installation and registration
+
+```bash
+dotnet add package AwAUI.Arc.Blocks.App
+```
+
+```csharp
+// During application initialization, before mounting the root UI.
+ArcTheme.Register();
+AwA.Arc.Blocks.ArcBlocksAppControls.Register();
+
+// After creating or resolving your UIRoot:
+ArcTheme.Attach(root);
+```
+
+Use the narrow package shown above when trimming/package granularity matters. The umbrella packages (`AwAUI.Arc`, `AwAUI.Arc.Special`, `AwAUI.Arc.Special.Ai`) are acceptable when their scope matches the application.
+
+## Quick start
+
+The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
+
+````csharp
+using AwA.Arc.Blocks;
+
+// Direct instantiation or AOT-safe BlockRegistry lookup:
+var block = new InboxSidebar();
+var byName = BlockRegistry.Create("InboxSidebar");
+````
+
+## API reference
+
+| Property | Type | Default | Access | Kind | Description |
+| --- | --- | --- | --- | --- | --- |
+| `StorageTotalGb` | `double` | `15` | `set` | `configuration` | Controls the storage total gb setting. |
+| `StorageUsedGb` | `double` | `11.4` | `set` | `configuration` | Controls the storage used gb setting. |
+| `Folders` | `IReadOnlyList<MailFolder>` | `6 items` | `set` | `data` | Collection or structured folders data consumed by the component. |
+| `Labels` | `IReadOnlyList<MailLabel>` | `4 items` | `set` | `data` | Label and localization strings consumed by the component. |
+| `FolderSelected` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the folder selected event occurs; inspect the delegate signature for its event payload. |
+| `OnCompose` | `Action?` | `null` | `set` | `callback` | Invoked when the compose event occurs; inspect the delegate signature for its event payload. |
+| `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
+| `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+
+Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
+
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `MailFolder` (record)
+
+Public record used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Icon` | `SvgDocument` | `` | Structured data supplied by the consuming application. |
+| `UnreadCount` | `int` | `` | Numeric value supplied by the consuming application. |
+
+### `MailLabel` (record)
+
+Public record used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `Name` | `string` | `` | Display or lookup name for the model instance. |
+| `DotClass` | `string` | `` | Text data supplied by the consuming application. |
+| `Count` | `int` | `` | Numeric value supplied by the consuming application. |
+
+## Implementation notes
+
+Mail sidebar with Compose action, folders with unread counts, colored labels, storage meter, and icon-rail collapse toggle.
+
+## Accessibility and interaction
+
+- No component-specific accessibility notes were extracted. Preserve labels, focus behavior, keyboard access, disabled state semantics, and readable contrast.
+
+## Motion
+
+- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+
+## Responsive and platform behavior
+
+- No component-specific responsive notes were extracted. Use layout constraints and touch target sizes appropriate to the host platform.
+
+## Performance
+
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
+
+## Notes for AI agents
+
+- Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.
+- Register Arc styles before mounting UI and compose with AwAUI Node, State<T>, callbacks, and semantic Arc tokens.
+- Treat this as a composition blueprint: preserve the state model and layout intent, then adapt data and actions to the host application.
+
+## Examples
+
+### Inbox sidebar
+
+A mail sidebar with Compose, folders with unread counts, colored labels and a storage meter, which collapses to an icon rail.
+
+````csharp
+using AwA.Arc.Blocks;
+
+// Direct instantiation or AOT-safe BlockRegistry lookup:
+var block = new InboxSidebar();
+var byName = BlockRegistry.Create("InboxSidebar");
+````
+
+## Related
+
+- [Sidebar](https://awaui.com/arc/blocks/sidebar.md): Workspace navigation with sections, nested pages, counts and a gliding selection marker; collapses to icons.
+- [Page header](https://awaui.com/arc/blocks/page-header.md): A project page header that folds into a compact bar as you scroll, with tabs whose counts roll.
+- [Command palette](https://awaui.com/arc/blocks/command-palette.md): A complete keyboard driven action surface with search, grouped results, and shortcuts.
+- [Notification center](https://awaui.com/arc/blocks/notification-center.md): A home for updates with read state, grouped information, and animated disclosure.
+- [Selection toolbar](https://awaui.com/arc/blocks/selection-toolbar.md): A floating bar that rises over a list or table while items are selected, with the count, select all, bulk actions and a way to clear the selection.
+
+## Source and validation
+
+- `src/AwA.Arc.Blocks.App/Blocks/AppShell/InboxSidebar.cs`
+- API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
+
+---
+Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.

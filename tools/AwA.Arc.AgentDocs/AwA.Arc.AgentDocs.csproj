@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ArcGalleryBundle>All</ArcGalleryBundle>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../samples/AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
+  </ItemGroup>
+</Project>

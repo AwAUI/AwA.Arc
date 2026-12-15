@@ -1,0 +1,940 @@
+# AwA.Arc pack: AI, agent, and special motion widgets
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## AI chat
+- File: https://awaui.com/arc/blocks/ai-chat.md
+- Summary: A chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
+- Use: Use when you need a chat with an assistant that fills its container: a title menu, a model button and a new chat button on top, a thread with streamed Markdown replies, collapsible reasoning, tool chips, numbered citations and message actions, and a message box at the bottom.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI composer
+- File: https://awaui.com/arc/blocks/ai-composer.md
+- Summary: The prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
+- Use: Use when you need the prompt box of an AI app: a text area that grows, slash commands and @ mentions that become tokens, attachments that upload in place, tool toggles, a model and effort menu, a character counter and a send button that becomes a stop button.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI answer
+- File: https://awaui.com/arc/blocks/ai-answer.md
+- Summary: A page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
+- Use: Use when you need a page that answers one question like an article: reasoning, source cards, a streamed answer with headings, lists, a table, code and numbered citations that light the sentence they support, then actions, related questions and a follow-up box.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model picker
+- File: https://awaui.com/arc/blocks/model-picker.md
+- Summary: Choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
+- Use: Use when you need choose a model and its reasoning effort from one compact pill: featured models with a note each, an effort setting, every other model by provider, and a summary of what the choice costs.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model arena
+- File: https://awaui.com/arc/blocks/model-arena.md
+- Summary: A blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+- Use: Use when you need a blind test of two models: one prompt goes to two anonymous models, both answers stream in at the same pace, and the models are revealed after the vote, with time to first token, speed and cost per answer and a standings list.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Prompt studio
+- File: https://awaui.com/arc/blocks/prompt-studio.md
+- Summary: A card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+- Use: Use when you need a card to edit a prompt template with colored variable chips, try it on saved test cases, and compare and ship versions: version and model menus, variable fields, a Run button and an output panel for the reply.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Document extraction
+- File: https://awaui.com/arc/blocks/document-extraction.md
+- Summary: Turns a document into typed data and shows where each value came from: a quiet document viewer beside an editable form whose fields fill in as the model reads, with tinted source text, curved links, low-confidence review and a typed JSON result.
+- Use: Use when you need turns a document into typed data and shows where each value came from: a quiet document viewer beside an editable form whose fields fill in as the model reads, with tinted source text, curved links, low-confidence review and a typed JSON result.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent memory
+- File: https://awaui.com/arc/blocks/agent-memory.md
+- Summary: A card that shows what an assistant remembers: filter by group, search, edit a sentence in place, forget with a few seconds to undo, file a just-noted memory and add one by hand.
+- Use: Use when you need a card that shows what an assistant remembers: filter by group, search, edit a sentence in place, forget with a few seconds to undo, file a just-noted memory and add one by hand.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI side panel
+- File: https://awaui.com/arc/blocks/ai-side-panel.md
+- Summary: An assistant beside a page the person reads: it reads the whole page, answers about it or about a selection, and proposes changes as a word diff that the person applies, discards or undoes, with a sweep on the page and an Undo pill.
+- Use: Use when you need an assistant beside a page the person reads: it reads the whole page, answers about it or about a selection, and proposes changes as a word diff that the person applies, discards or undoes, with a sweep on the page and an Undo pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI inline edit
+- File: https://awaui.com/arc/blocks/ai-inline-edit.md
+- Summary: Edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
+- Use: Use when you need edit a passage with AI where it stands: select words, say what to change, and review the rewrite inside the paragraph as struck and added words, accepting or rejecting each change.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Research run
+- File: https://awaui.com/arc/blocks/research-run.md
+- Summary: A deep-research run from question to cited report: a stage stepper, the plan, sources filling as they are read, the notes taken from them, and a report whose numbered citations open their sources.
+- Use: Use when you need a deep-research run from question to cited report: a stage stepper, the plan, sources filling as they are read, the notes taken from them, and a report whose numbered citations open their sources.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI insight card
+- File: https://awaui.com/arc/blocks/ai-insight-card.md
+- Summary: A dashboard card where an assistant explains why a metric moved: the change, the chart with the stretch it means, likely causes you can select, and one suggested next step.
+- Use: Use when you need a dashboard card where an assistant explains why a metric moved: the change, the chart with the stretch it means, likely causes you can select, and one suggested next step.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Catch up
+- File: https://awaui.com/arc/blocks/catch-up.md
+- Summary: A while-you-were-away summary: a written recap, highlights, mentions and decisions with who, where and when, a filter by group and read state per item or all at once.
+- Use: Use when you need a while-you-were-away summary: a written recap, highlights, mentions and decisions with who, where and when, a filter by group and read state per item or all at once.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI feature launch
+- File: https://awaui.com/arc/blocks/ai-feature-launch.md
+- Summary: An in-product announcement of a new AI feature: a short looping demo you can pause, what it does, a try button and a dismiss that remembers why.
+- Use: Use when you need an in-product announcement of a new AI feature: a short looping demo you can pause, what it does, a try button and a dismiss that remembers why.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI search bar
+- File: https://awaui.com/arc/blocks/ai-search-bar.md
+- Summary: A search field that answers in plain language above the classic results, with suggested questions, numbered citations, source cards and questions to ask next.
+- Use: Use when you need a search field that answers in plain language above the classic results, with suggested questions, numbered citations, source cards and questions to ask next.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI setup wizard
+- File: https://awaui.com/arc/blocks/ai-setup-wizard.md
+- Summary: A five-step setup that turns on AI for a workspace: provider, model and key, data access, privacy rules, a connection test and a summary before it goes live.
+- Use: Use when you need a five-step setup that turns on AI for a workspace: provider, model and key, data access, privacy rules, a connection test and a summary before it goes live.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Call insights
+- File: https://awaui.com/arc/blocks/call-insights.md
+- Summary: A recorded sales call taken apart: a timeline with the sentiment curve, a lane per speaker, key moments and topics under a playhead you play, drag or step; a transcript that follows it; the talk-time split and the next steps.
+- Use: Use when you need a recorded sales call taken apart: a timeline with the sentiment curve, a lane per speaker, key moments and topics under a playhead you play, drag or step; a transcript that follows it; the talk-time split and the next steps.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Lead scoring
+- File: https://awaui.com/arc/blocks/lead-scoring.md
+- Summary: Leads ranked by score with stage tabs, a search and score bands; choose a lead to see the fit, engagement and intent factors behind its score, and move one or many leads between stages.
+- Use: Use when you need leads ranked by score with stage tabs, a search and score bands; choose a lead to see the fit, engagement and intent factors behind its score, and move one or many leads between stages.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model menu
+- File: https://awaui.com/arc/blocks/model-menu.md
+- Summary: Structured model and reasoning effort menu used standalone or inside ModelPicker.
+- Use: Use when you need structured model and reasoning effort menu used standalone or inside ModelPicker.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model pill
+- File: https://awaui.com/arc/blocks/model-pill.md
+- Summary: Compact trigger pill displaying the active model and effort tier.
+- Use: Use when you need compact trigger pill displaying the active model and effort tier.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model summary
+- File: https://awaui.com/arc/blocks/model-summary.md
+- Summary: Compact token pricing, context window, and latency summary for the selected model.
+- Use: Use when you need compact token pricing, context window, and latency summary for the selected model.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent run
+- File: https://awaui.com/arc/blocks/agent-run.md
+- Summary: One AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
+- Use: Use when you need one AI agent run shown live: the goal, a timeline of thinking, tool calls with their input and result, files touched and messages, the clock, cost and tokens, and Stop or Retry.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent tasks
+- File: https://awaui.com/arc/blocks/agent-tasks.md
+- Summary: A board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
+- Use: Use when you need a board of tasks handed to AI agents: Queued, Running, Needs you and Done columns of cards with the owner agent, progress or question, an agent filter, and a press that opens the task's run.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent approvals
+- File: https://awaui.com/arc/blocks/agent-approvals.md
+- Summary: A queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
+- Use: Use when you need a queue of actions agents want to take that need a person's yes: each request with the agent's reason, the facts, its risk and an optional note, approved or denied, with an extra check for risky ones.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent routines
+- File: https://awaui.com/arc/blocks/agent-routines.md
+- Summary: Scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
+- Use: Use when you need scheduled agent routines: cron schedules in plain words with the next run, a strip of recent outcomes, a switch to pause or resume, Run now, and the instructions and run history on demand.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent orchestrator
+- File: https://awaui.com/arc/blocks/agent-orchestrator.md
+- Summary: A lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
+- Use: Use when you need a lead agent handing work to sub-agents, shown live: a graph where every task, question and result travels as a dot between the agents, a message log, and a detail panel with each agent's task, current step and result.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## MCP servers
+- File: https://awaui.com/arc/blocks/mcp-servers.md
+- Summary: Manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+- Use: Use when you need manage the tool servers an assistant can call: each server with a live status, its tools behind switches, the error and log when it fails, and a form to add one by URL or by command.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Knowledge base
+- File: https://awaui.com/arc/blocks/knowledge-base.md
+- Summary: The documents an assistant can search: add files by picker or drop, watch each one upload, parse and embed with its chunk count, re-index or delete it, and preview which passages a question finds with the matching words marked.
+- Use: Use when you need the documents an assistant can search: add files by picker or drop, watch each one upload, parse and embed with its chunk count, re-index or delete it, and preview which passages a question finds with the matching words marked.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Eval suite
+- File: https://awaui.com/arc/blocks/eval-suite.md
+- Summary: An evaluation suite for a prompt or a model: test cases run on a baseline and a candidate version, both pass rates with the change in points, every case marked passing, failing, regressed or fixed, filters for the regressions, and an open case with both outputs side by side or as a word diff.
+- Use: Use when you need an evaluation suite for a prompt or a model: test cases run on a baseline and a candidate version, both pass rates with the change in points, every case marked passing, failing, regressed or fixed, filters for the regressions, and an open case with both outputs side by side or as a word diff.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent builder
+- File: https://awaui.com/arc/blocks/agent-builder.md
+- Summary: Set up an AI agent beside a live test chat: name and description, instructions with a token count, the model, tools with switches, knowledge sources that index in place, a save bar with Discard, and Publish with a status badge.
+- Use: Use when you need set up an AI agent beside a live test chat: name and description, instructions with a token count, the model, tools with switches, knowledge sources that index in place, a save bar with Discard, and Publish with a status badge.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent gallery
+- File: https://awaui.com/arc/blocks/agent-gallery.md
+- Summary: A browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
+- Use: Use when you need a browsable gallery of ready-made agents: category pills, a search that marks its hits, a sort switch and a responsive grid of cards, each opening a detail view with abilities, the access it needs and prompts to try, where it installs with progress or uninstalls.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Action morph
+- File: https://awaui.com/arc/components/action-morph.md
+- Summary: Morphing toolbar pill expanding from icon into contextual actions.
+- Use: Use when you need morphing toolbar pill expanding from icon into contextual actions.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gooey menu
+- File: https://awaui.com/arc/components/gooey-menu.md
+- Summary: Liquid-fused floating action menu fanning sub-items.
+- Use: Use when you need liquid-fused floating action menu fanning sub-items.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Liquid tab bar
+- File: https://awaui.com/arc/components/liquid-tab-bar.md
+- Summary: Fluid spring-interpolated tab bar with gliding indicator.
+- Use: Use when you need fluid spring-interpolated tab bar with gliding indicator.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Magnify dock
+- File: https://awaui.com/arc/components/magnify-dock.md
+- Summary: macOS-inspired cosine-bell proximity-magnified icon dock with 3-hop launch bounce.
+- Use: Use when you need macOS-inspired cosine-bell proximity-magnified icon dock with 3-hop launch bounce.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Morph nav
+- File: https://awaui.com/arc/components/morph-nav.md
+- Summary: Navigation capsule morphing cleanly between active routes.
+- Use: Use when you need navigation capsule morphing cleanly between active routes.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Orbit menu
+- File: https://awaui.com/arc/components/orbit-menu.md
+- Summary: Radial orbital command wheel with spring-deployed actions.
+- Use: Use when you need radial orbital command wheel with spring-deployed actions.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Share sheet
+- File: https://awaui.com/arc/components/share-sheet.md
+- Summary: Expandable share targets bar with quick copy confirmation.
+- Use: Use when you need expandable share targets bar with quick copy confirmation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tool dock
+- File: https://awaui.com/arc/components/tool-dock.md
+- Summary: Floating studio tool palette with active tool indicator.
+- Use: Use when you need floating studio tool palette with active tool indicator.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Glass card
+- File: https://awaui.com/arc/components/glass-card.md
+- Summary: Refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.
+- Use: Use when you need refractive frosted-glass surface card with directional 1px specular rim and pointer sheen.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Glass menu
+- File: https://awaui.com/arc/components/glass-menu.md
+- Summary: Translucent floating glass menu with crisp active rows and optical refraction.
+- Use: Use when you need translucent floating glass menu with crisp active rows and optical refraction.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Glass segmented
+- File: https://awaui.com/arc/components/glass-segmented.md
+- Summary: Glassmorphic segmented switcher with frosted refractive sliding thumb.
+- Use: Use when you need glassmorphic segmented switcher with frosted refractive sliding thumb.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Glass tab bar
+- File: https://awaui.com/arc/components/glass-tab-bar.md
+- Summary: Floating frosted-glass navigation tab bar with spring-sliding glass lens.
+- Use: Use when you need floating frosted-glass navigation tab bar with spring-sliding glass lens.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Holo card
+- File: https://awaui.com/arc/components/holo-card.md
+- Summary: Pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
+- Use: Use when you need pointer-tilting 5:7 rainbow holographic foil collector pass with parallax glitter.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Card mirror form
+- File: https://awaui.com/arc/components/card-mirror-form.md
+- Summary: Payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
+- Use: Use when you need payment form mirroring live onto a realistic card that flips to show the CVV on focus, with animated brand detection.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Card to article
+- File: https://awaui.com/arc/components/card-to-article.md
+- Summary: Summary card expanding smoothly into a full editorial article.
+- Use: Use when you need summary card expanding smoothly into a full editorial article.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Control center
+- File: https://awaui.com/arc/components/control-center.md
+- Summary: Compact quick-settings tile grid inspired by OS control centers.
+- Use: Use when you need compact quick-settings tile grid inspired by OS control centers.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Link unfurl
+- File: https://awaui.com/arc/components/link-unfurl.md
+- Summary: Rich URL preview unfurl card with metadata and favicon.
+- Use: Use when you need rich URL preview unfurl card with metadata and favicon.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sheet stack
+- File: https://awaui.com/arc/components/sheet-stack.md
+- Summary: Layered depth-scaled stacked modal sheets.
+- Use: Use when you need layered depth-scaled stacked modal sheets.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Wallet stack
+- File: https://awaui.com/arc/components/wallet-stack.md
+- Summary: Interactive vertical stack of layered pass/payment cards.
+- Use: Use when you need interactive vertical stack of layered pass/payment cards.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Cover flow
+- File: https://awaui.com/arc/components/cover-flow.md
+- Summary: Projective 3D perspective album carousel with mirrored floor reflections.
+- Use: Use when you need projective 3D perspective album carousel with mirrored floor reflections.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Folder stack
+- File: https://awaui.com/arc/components/folder-stack.md
+- Summary: Interactive layered folder preview fanning cards on hover/click.
+- Use: Use when you need interactive layered folder preview fanning cards on hover/click.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Infinite moodboard
+- File: https://awaui.com/arc/components/infinite-moodboard.md
+- Summary: Pannable spatial moodboard canvas of curated visual tiles.
+- Use: Use when you need pannable spatial moodboard canvas of curated visual tiles.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Lightbox gallery
+- File: https://awaui.com/arc/components/lightbox-gallery.md
+- Summary: Thumbnail grid opening into a focused lightbox preview.
+- Use: Use when you need thumbnail grid opening into a focused lightbox preview.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Photo grid
+- File: https://awaui.com/arc/components/photo-grid.md
+- Summary: Responsive masonry/bento photographic gallery layout.
+- Use: Use when you need responsive masonry/bento photographic gallery layout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Product gallery
+- File: https://awaui.com/arc/components/product-gallery.md
+- Summary: Multi-angle product showcase with thumbnail strip and zoom.
+- Use: Use when you need multi-angle product showcase with thumbnail strip and zoom.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Now playing
+- File: https://awaui.com/arc/components/now-playing.md
+- Summary: Animated album bar & live audio visualizer pill.
+- Use: Use when you need animated album bar & live audio visualizer pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Voice orb
+- File: https://awaui.com/arc/components/voice-orb.md
+- Summary: Reactive 5-harmonic fluid marble voice sphere with Listening/Thinking/Speaking states.
+- Use: Use when you need reactive 5-harmonic fluid marble voice sphere with Listening/Thinking/Speaking states.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Voice recorder
+- File: https://awaui.com/arc/components/voice-recorder.md
+- Summary: Interactive audio capture pill with live waveform, review playback, and send.
+- Use: Use when you need interactive audio capture pill with live waveform, review playback, and send.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Activity rings
+- File: https://awaui.com/arc/components/activity-rings.md
+- Summary: Concentric fitness-style multi-ring completion gauges.
+- Use: Use when you need concentric fitness-style multi-ring completion gauges.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Booking pill
+- File: https://awaui.com/arc/components/booking-pill.md
+- Summary: Compact interactive reservation pill with slot confirmation.
+- Use: Use when you need compact interactive reservation pill with slot confirmation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Date reel
+- File: https://awaui.com/arc/components/date-reel.md
+- Summary: Tactile horizontal scrolling date picker reel.
+- Use: Use when you need tactile horizontal scrolling date picker reel.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Server rack
+- File: https://awaui.com/arc/components/server-rack.md
+- Summary: Interactive brushed-aluminum infrastructure rack with telescopic slide-out telemetry drawers and power-cycle simulation.
+- Use: Use for infrastructure or homelab-style operational status where a physical rack metaphor makes state scanning immediate.
+- Avoid: Do not use as a generic dashboard decoration; use metric-card, data-grid, or monitoring blocks when the physical metaphor adds no meaning.
+
+## Time dial
+- File: https://awaui.com/arc/components/time-dial.md
+- Summary: Rotary circular time dial with radial hand selection.
+- Use: Use when you need rotary circular time dial with radial hand selection.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Code magic move
+- File: https://awaui.com/arc/components/code-magic-move.md
+- Summary: Keynote-style Magic Move token diff animator for code slides.
+- Use: Use when you need keynote-style Magic Move token diff animator for code slides.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Keycap keyboard
+- File: https://awaui.com/arc/components/keycap-keyboard.md
+- Summary: Interactive 3D mechanical keycap row highlighting pressed keys.
+- Use: Use when you need interactive 3D mechanical keycap row highlighting pressed keys.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sand text
+- File: https://awaui.com/arc/components/sand-text.md
+- Summary: Particle-dispersing kinetic sand typography canvas.
+- Use: Use when you need particle-dispersing kinetic sand typography canvas.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Typewriter terminal
+- File: https://awaui.com/arc/components/typewriter-terminal.md
+- Summary: Scripted streaming typewriter CLI playback block.
+- Use: Use when you need scripted streaming typewriter CLI playback block.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Black hole
+- File: https://awaui.com/arc/components/black-hole.md
+- Summary: Gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
+- Use: Use when you need gravitational lensing spacetime grid, conic accretion disk, photon ring & spiral ingestion.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Shatter button
+- File: https://awaui.com/arc/components/shatter-button.md
+- Summary: Delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
+- Use: Use when you need delete button that breaks its row into falling Voronoi glass shards, closes the gap and reassembles on undo.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Arming switch
+- File: https://awaui.com/arc/components/arming-switch.md
+- Summary: Guarded two-step safety arming switch for critical actions.
+- Use: Use when you need guarded two-step safety arming switch for critical actions.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Celebrate button
+- File: https://awaui.com/arc/components/celebrate-button.md
+- Summary: Confetti-bursting milestone confirmation button.
+- Use: Use when you need confetti-bursting milestone confirmation button.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Charge session
+- File: https://awaui.com/arc/components/charge-session.md
+- Summary: EV/battery charging progress session readout with pulse.
+- Use: Use when you need EV/battery charging progress session readout with pulse.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dot matrix loader
+- File: https://awaui.com/arc/components/dot-matrix-loader.md
+- Summary: Animated LED dot-matrix progress pattern loader.
+- Use: Use when you need animated LED dot-matrix progress pattern loader.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Feedback morph
+- File: https://awaui.com/arc/components/feedback-morph.md
+- Summary: Button morphing seamlessly into thumbs/rating feedback pill.
+- Use: Use when you need button morphing seamlessly into thumbs/rating feedback pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Morph loader
+- File: https://awaui.com/arc/components/morph-loader.md
+- Summary: Geometric shape-shifting spring loading indicator.
+- Use: Use when you need geometric shape-shifting spring loading indicator.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Padlock toggle
+- File: https://awaui.com/arc/components/padlock-toggle.md
+- Summary: Animated shackle padlock lock/unlock security toggle.
+- Use: Use when you need animated shackle padlock lock/unlock security toggle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Skeleton morph
+- File: https://awaui.com/arc/components/skeleton-morph.md
+- Summary: Shimmer skeleton smoothly crossfading into loaded content.
+- Use: Use when you need shimmer skeleton smoothly crossfading into loaded content.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Slide to confirm
+- File: https://awaui.com/arc/components/slide-to-confirm.md
+- Summary: Swipe-across rail trigger preventing accidental confirmation.
+- Use: Use when you need swipe-across rail trigger preventing accidental confirmation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Stretch refresh
+- File: https://awaui.com/arc/components/stretch-refresh.md
+- Summary: Elastic pull-down stretch-to-refresh spring indicator.
+- Use: Use when you need elastic pull-down stretch-to-refresh spring indicator.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Orbit logos
+- File: https://awaui.com/arc/components/orbit-logos.md
+- Summary: Concentric rotating brand emblem rings with interactive detail card.
+- Use: Use when you need concentric rotating brand emblem rings with interactive detail card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Page curl
+- File: https://awaui.com/arc/components/page-curl.md
+- Summary: Interactive corner-peeling page curl preview card.
+- Use: Use when you need interactive corner-peeling page curl preview card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Prize wheel
+- File: https://awaui.com/arc/components/prize-wheel.md
+- Summary: Spinnable segmented reward wheel with pointer deceleration.
+- Use: Use when you need spinnable segmented reward wheel with pointer deceleration.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Spoiler dust
+- File: https://awaui.com/arc/components/spoiler-dust.md
+- Summary: Particle-masked spoiler reveal clearing on click.
+- Use: Use when you need particle-masked spoiler reveal clearing on click.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sticker peel
+- File: https://awaui.com/arc/components/sticker-peel.md
+- Summary: Peelable glossy vinyl sticker with curl shadow.
+- Use: Use when you need peelable glossy vinyl sticker with curl shadow.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ticket tear
+- File: https://awaui.com/arc/components/ticket-tear.md
+- Summary: Perforated event ticket that tears cleanly along its seam.
+- Use: Use when you need perforated event ticket that tears cleanly along its seam.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Cursor trail draw
+- File: https://awaui.com/arc/components/cursor-trail-draw.md
+- Summary: Freehand fading ink & laser trail canvas following pointer gestures.
+- Use: Use when you need freehand fading ink & laser trail canvas following pointer gestures.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dot grid
+- File: https://awaui.com/arc/components/dot-grid.md
+- Summary: Spring-animated dot matrix with radial lens glow and click shockwave ripples.
+- Use: Use when you need spring-animated dot matrix with radial lens glow and click shockwave ripples.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gesture onboarding
+- File: https://awaui.com/arc/components/gesture-onboarding.md
+- Summary: Animated pointer/touch gesture cue for first-run walkthroughs.
+- Use: Use when you need animated pointer/touch gesture cue for first-run walkthroughs.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gravity well
+- File: https://awaui.com/arc/components/gravity-well.md
+- Summary: Orbital particle canvas with gravitational lensing pull and click shockwaves.
+- Use: Use when you need orbital particle canvas with gravitational lensing pull and click shockwaves.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Image trail
+- File: https://awaui.com/arc/components/image-trail.md
+- Summary: Kinetic stack of preview frames trailing behind cursor movement.
+- Use: Use when you need kinetic stack of preview frames trailing behind cursor movement.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ink fluid
+- File: https://awaui.com/arc/components/ink-fluid.md
+- Summary: Multi-layer watercolor & ink diffusion surface reacting to pointer strokes.
+- Use: Use when you need multi-layer watercolor & ink diffusion surface reacting to pointer strokes.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent status
+- File: https://awaui.com/arc/components/agent-status.md
+- Summary: Compact live agent activity status pill.
+- Use: Use when you need compact live agent activity status pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tool call
+- File: https://awaui.com/arc/components/tool-call.md
+- Summary: Expandable structured tool invocation arguments & result card.
+- Use: Use to present an agent tool invocation, arguments, output, approval state, and retry/expand affordances.
+- Avoid: Use chat-thread for conversational messages and code-block for static source output without tool invocation semantics.
+
+## Agent plan
+- File: https://awaui.com/arc/components/agent-plan.md
+- Summary: Step-by-step executable agent plan checklist.
+- Use: Use when you need step-by-step executable agent plan checklist.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent timeline
+- File: https://awaui.com/arc/components/agent-timeline.md
+- Summary: Chronological trace of agent steps, latency and tokens.
+- Use: Use when you need chronological trace of agent steps, latency and tokens.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Context window
+- File: https://awaui.com/arc/components/context-window.md
+- Summary: Token budget meter visualizing system, prompt and history usage.
+- Use: Use when you need token budget meter visualizing system, prompt and history usage.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Reasoning block
+- File: https://awaui.com/arc/components/reasoning-block.md
+- Summary: Collapsible chain-of-thought reasoning disclosure block.
+- Use: Use when you need collapsible chain-of-thought reasoning disclosure block.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Source cards
+- File: https://awaui.com/arc/components/source-cards.md
+- Summary: Cited web/document source cards with relevance scores.
+- Use: Use when you need cited web/document source cards with relevance scores.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model card
+- File: https://awaui.com/arc/components/model-card.md
+- Summary: LLM capability card with context length, speed and pricing.
+- Use: Use when you need LLM capability card with context length, speed and pricing.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI workflow
+- File: https://awaui.com/arc/components/ai-workflow.md
+- Summary: Multi-stage AI pipeline status and node preview.
+- Use: Use when you need multi-stage AI pipeline status and node preview.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Code suggestion
+- File: https://awaui.com/arc/components/code-suggestion.md
+- Summary: Inline AI code diff suggestion with Accept / Reject.
+- Use: Use when you need inline AI code diff suggestion with Accept / Reject.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ghost text
+- File: https://awaui.com/arc/components/ghost-text.md
+- Summary: Inline tab-to-accept predictive ghost-text completion.
+- Use: Use when you need inline tab-to-accept predictive ghost-text completion.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Image generation
+- File: https://awaui.com/arc/components/image-generation.md
+- Summary: Diffusion denoising progress preview and prompt bar.
+- Use: Use when you need diffusion denoising progress preview and prompt bar.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dictation button
+- File: https://awaui.com/arc/components/dictation-button.md
+- Summary: Voice-to-text microphone dictation trigger with waveform.
+- Use: Use when you need voice-to-text microphone dictation trigger with waveform.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Speech player
+- File: https://awaui.com/arc/components/speech-player.md
+- Summary: Text-to-speech playback strip with sentence highlight.
+- Use: Use when you need text-to-speech playback strip with sentence highlight.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Meeting summary
+- File: https://awaui.com/arc/components/meeting-summary.md
+- Summary: Structured AI meeting recap with decisions and action items.
+- Use: Use when you need structured AI meeting recap with decisions and action items.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Reply draft
+- File: https://awaui.com/arc/components/reply-draft.md
+- Summary: Suggested AI email/chat reply draft with quick insert.
+- Use: Use when you need suggested AI email/chat reply draft with quick insert.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent handoff
+- File: https://awaui.com/arc/components/agent-handoff.md
+- Summary: Visual handoff card between specialized agents.
+- Use: Use when you need visual handoff card between specialized agents.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## PII redaction
+- File: https://awaui.com/arc/components/pii-redaction.md
+- Summary: Interactive PII entity detection and one-click redaction preview.
+- Use: Use when you need interactive PII entity detection and one-click redaction preview.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Response feedback
+- File: https://awaui.com/arc/components/response-feedback.md
+- Summary: Compact thumbs-up/down and reason tag rating bar.
+- Use: Use when you need compact thumbs-up/down and reason tag rating bar.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## LLM cost calculator
+- File: https://awaui.com/arc/components/llm-cost-calculator.md
+- Summary: Interactive input/output token pricing estimator.
+- Use: Use when you need interactive input/output token pricing estimator.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Provider keys
+- File: https://awaui.com/arc/components/provider-keys.md
+- Summary: API key vault selector for OpenAI, Anthropic, Google and local models.
+- Use: Use when you need API key vault selector for OpenAI, Anthropic, Google and local models.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Generation stats
+- File: https://awaui.com/arc/components/generation-stats.md
+- Summary: Tokens/sec, TTFT and total cost telemetry strip.
+- Use: Use when you need tokens/sec, TTFT and total cost telemetry strip.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI translate
+- File: https://awaui.com/arc/components/ai-translate.md
+- Summary: Side-by-side live AI language translation widget.
+- Use: Use when you need side-by-side live AI language translation widget.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## TL;DR toggle
+- File: https://awaui.com/arc/components/tldr-toggle.md
+- Summary: One-click toggle switching between full copy and TL;DR summary.
+- Use: Use when you need one-click toggle switching between full copy and TL;DR summary.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Connector setup
+- File: https://awaui.com/arc/components/connector-setup.md
+- Summary: OAuth/API data connector configuration card.
+- Use: Use when you need OAuth/API data connector configuration card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Smart form fill
+- File: https://awaui.com/arc/components/smart-form-fill.md
+- Summary: AI auto-fill preview populating structured form fields.
+- Use: Use when you need AI auto-fill preview populating structured form fields.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Enrich column
+- File: https://awaui.com/arc/components/enrich-column.md
+- Summary: Spreadsheet column AI batch enrichment progress card.
+- Use: Use when you need spreadsheet column AI batch enrichment progress card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ticket router
+- File: https://awaui.com/arc/components/ticket-router.md
+- Summary: AI support ticket triage and confidence routing card.
+- Use: Use when you need AI support ticket triage and confidence routing card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ask your data
+- File: https://awaui.com/arc/components/ask-your-data.md
+- Summary: Natural-language-to-SQL / chart data Q&A prompt card.
+- Use: Use when you need natural-language-to-SQL / chart data Q&A prompt card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent cursor
+- File: https://awaui.com/arc/components/agent-cursor.md
+- Summary: Live collaborative AI agent cursor with action badge.
+- Use: Use when you need live collaborative AI agent cursor with action badge.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Provider status
+- File: https://awaui.com/arc/components/provider-status.md
+- Summary: Live inference endpoint latency and uptime status list.
+- Use: Use when you need live inference endpoint latency and uptime status list.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Training run
+- File: https://awaui.com/arc/components/training-run.md
+- Summary: Live fine-tuning run telemetry, epoch and loss readout.
+- Use: Use when you need live fine-tuning run telemetry, epoch and loss readout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Design to code
+- File: https://awaui.com/arc/components/design-to-code.md
+- Summary: Visual wireframe-to-code generation preview panel.
+- Use: Use when you need visual wireframe-to-code generation preview panel.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI command
+- File: https://awaui.com/arc/components/ai-command-palette.md
+- Summary: Natural-language AI action command bar.
+- Use: Use when you need natural-language AI action command bar.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Starter prompts
+- File: https://awaui.com/arc/components/starter-prompts.md
+- Summary: Grid of clickable starter prompt suggestion pills.
+- Use: Use when you need grid of clickable starter prompt suggestion pills.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI mascot
+- File: https://awaui.com/arc/components/ai-mascot.md
+- Summary: Expressive animated Arc AI assistant character.
+- Use: Use when you need expressive animated Arc AI assistant character.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Image reveal
+- File: https://awaui.com/arc/components/image-reveal.md
+- Summary: Progressive blur-to-sharp generated artwork reveal.
+- Use: Use when you need progressive blur-to-sharp generated artwork reveal.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## AI spark
+- File: https://awaui.com/arc/components/ai-spark.md
+- Summary: Animated AI sparkle trigger button and aura.
+- Use: Use when you need animated AI sparkle trigger button and aura.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sketch to image
+- File: https://awaui.com/arc/components/sketch-to-image.md
+- Summary: Live rough-sketch-to-rendered-image transformation card.
+- Use: Use when you need live rough-sketch-to-rendered-image transformation card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Building blocks
+- File: https://awaui.com/arc/components/building-blocks.md
+- Summary: Animated modular AI capability stack illustration.
+- Use: Use when you need animated modular AI capability stack illustration.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Pixel mascot
+- File: https://awaui.com/arc/components/pixel-mascot.md
+- Summary: Retro pixel-art AI sprite mascot with idle animation.
+- Use: Use when you need retro pixel-art AI sprite mascot with idle animation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ghost mascot
+- File: https://awaui.com/arc/components/ghost-mascot.md
+- Summary: Playful floating ghost assistant with reactive eyes.
+- Use: Use when you need playful floating ghost assistant with reactive eyes.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Cube mascot
+- File: https://awaui.com/arc/components/cube-mascot.md
+- Summary: Geometric isometric cube companion with mood states.
+- Use: Use when you need geometric isometric cube companion with mood states.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tone tuner
+- File: https://awaui.com/arc/components/tone-tuner.md
+- Summary: Interactive writing tone adjuster (Concise / Friendly / Formal).
+- Use: Use when you need interactive writing tone adjuster (Concise / Friendly / Formal).
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Upgrade prompt
+- File: https://awaui.com/arc/components/upgrade-prompt.md
+- Summary: Contextual plan upgrade card unlocking higher AI quotas.
+- Use: Use when you need contextual plan upgrade card unlocking higher AI quotas.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Referral card
+- File: https://awaui.com/arc/components/referral-card.md
+- Summary: Credit referral invite card with copyable link.
+- Use: Use when you need credit referral invite card with copyable link.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Trial banner
+- File: https://awaui.com/arc/components/trial-banner.md
+- Summary: Free trial remaining days & credits callout banner.
+- Use: Use when you need free trial remaining days & credits callout banner.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Team switcher
+- File: https://awaui.com/arc/components/team-switcher.md
+- Summary: Workspace/organization switcher pill with plan badges.
+- Use: Use when you need workspace/organization switcher pill with plan badges.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Live visitors
+- File: https://awaui.com/arc/components/live-visitors.md
+- Summary: Real-time active users presence counter badge.
+- Use: Use when you need real-time active users presence counter badge.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Social proof toast
+- File: https://awaui.com/arc/components/social-proof-toast.md
+- Summary: Live signup/adoption social proof notification toast.
+- Use: Use when you need live signup/adoption social proof notification toast.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Install snippet
+- File: https://awaui.com/arc/components/install-snippet.md
+- Summary: Tabbed CLI / NuGet / SDK install snippet card.
+- Use: Use when you need tabbed CLI / NuGet / SDK install snippet card.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Agent loop
+- File: https://awaui.com/arc/components/agent-loop.md
+- Summary: Animated observe-think-act-reflect autonomous agent loop with comet glow trail.
+- Use: Use when you need animated observe-think-act-reflect autonomous agent loop with comet glow trail.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Branch graph
+- File: https://awaui.com/arc/components/branch-graph.md
+- Summary: Interactive branching execution/commit graph illustration.
+- Use: Use when you need interactive branching execution/commit graph illustration.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## DNS resolution
+- File: https://awaui.com/arc/components/dns-resolution.md
+- Summary: Animated recursive DNS resolver packet flow diagram.
+- Use: Use when you need animated recursive DNS resolver packet flow diagram.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Observability trace
+- File: https://awaui.com/arc/components/observability-trace.md
+- Summary: Distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
+- Use: Use when you need distributed trace waterfall that builds span by span under a sweeping playhead, highlighting the slow span and error badge while linked services light up in a mini service map.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mixture of experts
+- File: https://awaui.com/arc/components/mixture-of-experts.md
+- Summary: Sparse MoE token router with glowing probability ribbons and photon trails.
+- Use: Use when you need sparse MoE token router with glowing probability ribbons and photon trails.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Model training
+- File: https://awaui.com/arc/components/model-training.md
+- Summary: Live loss curve & gradient descent step training diagram.
+- Use: Use when you need live loss curve & gradient descent step training diagram.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Prompt cache
+- File: https://awaui.com/arc/components/prompt-cache.md
+- Summary: Prefix KV-cache hit/miss latency savings visualizer.
+- Use: Use when you need prefix KV-cache hit/miss latency savings visualizer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Reasoning tree
+- File: https://awaui.com/arc/components/reasoning-tree.md
+- Summary: Tree-of-thought branching candidate exploration diagram.
+- Use: Use when you need tree-of-thought branching candidate exploration diagram.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Speculative decoding
+- File: https://awaui.com/arc/components/speculative-decoding.md
+- Summary: Draft vs. verifier parallel verification laser beam speculative decoding diagram.
+- Use: Use when you need draft vs. verifier parallel verification laser beam speculative decoding diagram.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Undo toast
+- File: https://awaui.com/arc/components/undo-toast.md
+- Summary: Actionable countdown undo toast bar with vector ring sweep.
+- Use: Use when you need actionable countdown undo toast bar with vector ring sweep.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## ToC progress
+- File: https://awaui.com/arc/components/toc-progress.md
+- Summary: Scroll-linked reading progress table-of-contents rail.
+- Use: Use when you need scroll-linked reading progress table-of-contents rail.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Confirm popover
+- File: https://awaui.com/arc/components/confirm-popover.md
+- Summary: Compact anchored destructive confirmation popover.
+- Use: Use when you need compact anchored destructive confirmation popover.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Window range
+- File: https://awaui.com/arc/components/window-range.md
+- Summary: Sliding time-window range selector with live area chart.
+- Use: Use when you need sliding time-window range selector with live area chart.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+

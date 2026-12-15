@@ -1,0 +1,220 @@
+# AwA.Arc pack: Charts, tables, and dense data
+
+Use this pack to select a component, then open the linked item file before writing code. Do not infer APIs from this compact index alone.
+
+## Property grid
+- File: https://awaui.com/arc/components/property-grid.md
+- Summary: Categorized AOT-safe property inspector with typed inline editors and description bar.
+- Use: Use when you need categorized AOT-safe property inspector with typed inline editors and description bar.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Animated counter
+- File: https://awaui.com/arc/components/animated-counter.md
+- Summary: Spring-driven numeric readout powered by MotionValue and ArcFormatting.
+- Use: Use when you need spring-driven numeric readout powered by MotionValue and ArcFormatting.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sparkline
+- File: https://awaui.com/arc/components/sparkline.md
+- Summary: Compact inline vector polyline with translucent area wash and accent end dot.
+- Use: Use when you need compact inline vector polyline with translucent area wash and accent end dot.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Bar chart
+- File: https://awaui.com/arc/components/bar-chart.md
+- Summary: Self-drawn rounded-top bar chart with theme-reactive Series1-4 colors and hover callouts.
+- Use: Use for comparing discrete categories or periods.
+- Avoid: Use line-chart for continuous trend shape, split-bar for proportional composition, and data-grid when exact values matter more than visual comparison.
+
+## Line chart
+- File: https://awaui.com/arc/components/line-chart.md
+- Summary: Multi-series polyline and area chart with interactive legend toggles and hover readout.
+- Use: Use for one or more continuous series over ordered x values, especially trends over time.
+- Avoid: Use bar-chart for discrete categorical comparison, sparkline for compact inline trends, realtime-stream for live rolling telemetry, and brush-chart when range selection is central.
+
+## Donut chart
+- File: https://awaui.com/arc/components/donut-chart.md
+- Summary: Segmented circular ring chart with centered metric summary and legend.
+- Use: Use when you need segmented circular ring chart with centered metric summary and legend.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gauge
+- File: https://awaui.com/arc/components/gauge.md
+- Summary: 220-degree radial arc gauge with smooth track and centered value readout.
+- Use: Use when you need 220-degree radial arc gauge with smooth track and centered value readout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Activity heatmap
+- File: https://awaui.com/arc/components/activity-heatmap.md
+- Summary: GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
+- Use: Use when you need gitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Brush chart
+- File: https://awaui.com/arc/components/brush-chart.md
+- Summary: Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.
+- Use: Use when you need focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Ridgeline
+- File: https://awaui.com/arc/components/ridgeline.md
+- Summary: Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting.
+- Use: Use when you need overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Slope chart
+- File: https://awaui.com/arc/components/slope-chart.md
+- Summary: Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation.
+- Use: Use when you need two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Streamgraph
+- File: https://awaui.com/arc/components/streamgraph.md
+- Summary: Flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend.
+- Use: Use when you need flowing stacked streamgraph supporting Wiggle, Silhouette and Zero baselines with interactive legend.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Treemap
+- File: https://awaui.com/arc/components/treemap.md
+- Summary: Squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles.
+- Use: Use when you need squarified hierarchical treemap with drill-down navigation, breadcrumb trail and proportional tiles.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Waffle chart
+- File: https://awaui.com/arc/components/waffle-chart.md
+- Summary: Proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation.
+- Use: Use when you need proportional unit-grid waffle chart using largest-remainder allocation and interactive legend isolation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Split bar
+- File: https://awaui.com/arc/components/split-bar.md
+- Summary: 44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.
+- Use: Use when you need 44px proportional split bar with tinted segments, 3px solid caps, hover widening and synchronized legend.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sunburst
+- File: https://awaui.com/arc/components/sunburst-chart.md
+- Summary: Hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
+- Use: Use when you need hierarchical multi-ring radial sunburst chart with spring sweep, drill-down breadcrumb and spotlighting.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Sankey flow
+- File: https://awaui.com/arc/components/sankey-flow.md
+- Summary: Cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
+- Use: Use when you need cubic Bézier flow ribbon diagram with interactive node path tracing and flow volume readout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Funnel chart
+- File: https://awaui.com/arc/components/funnel-chart.md
+- Summary: Multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
+- Use: Use when you need multi-stage conversion funnel with step-to-step retention percentages and overall conversion readout.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Radar chart
+- File: https://awaui.com/arc/components/radar-chart.md
+- Summary: Multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
+- Use: Use when you need multi-series polygonal spider chart with spring bloom, interactive series isolation and legend toggle.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Realtime stream
+- File: https://awaui.com/arc/components/realtime-stream.md
+- Summary: Live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+- Use: Use when you need live UIClock-driven rolling telemetry area chart with play/pause control and current/avg/peak readouts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Race bar chart
+- File: https://awaui.com/arc/components/race-bar-chart.md
+- Summary: Animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+- Use: Use when you need animated leaderboard bar race with smooth spring rank reordering, play/pause and period scrubbers.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Beeswarm
+- File: https://awaui.com/arc/components/beeswarm.md
+- Summary: Deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.
+- Use: Use when you need deterministic collision-free dot distribution plot with linear/log scales, row grouping and drag brushing.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Chord diagram
+- File: https://awaui.com/arc/components/chord-diagram.md
+- Summary: Circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
+- Use: Use when you need circular bilateral flow matrix diagram with quadratic-Bézier ribbons, spotlighting and group isolation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Wind rose chart
+- File: https://awaui.com/arc/components/wind-rose-chart.md
+- Summary: Meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.
+- Use: Use when you need meteorological polar frequency rose with stacked speed-bin petals, calm disc and percent/count rings.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Data grid
+- File: https://awaui.com/arc/components/data-grid.md
+- Summary: Interactive data grid with live filtering, multi-column sorting, column visibility, density and bulk actions.
+- Use: Use for dense interactive tabular data with filtering, sorting, column visibility, density, or bulk operations.
+- Avoid: Use table for straightforward static or lightly interactive rows, tree-table for hierarchical rows, and property-grid for editing object properties.
+
+## Table
+- File: https://awaui.com/arc/components/table.md
+- Summary: Sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
+- Use: Use when you need sortable data table with smooth FLIP row reordering, column alignment, striping, hover highlight and row selection.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tree table
+- File: https://awaui.com/arc/components/tree-table.md
+- Summary: Hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
+- Use: Use when you need hierarchical collapsible data table with smooth FLIP sorting, row selection and keyboard navigation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Reorderable list
+- File: https://awaui.com/arc/components/reorderable-list.md
+- Summary: Drag-and-drop and keyboard reorderable list with grip handles and move controls.
+- Use: Use when you need drag-and-drop and keyboard reorderable list with grip handles and move controls.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Filter toolbar
+- File: https://awaui.com/arc/components/filter-toolbar.md
+- Summary: Active filter chips paired with a two-step FilterMenu, search input and Clear all.
+- Use: Use when you need active filter chips paired with a two-step FilterMenu, search input and Clear all.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Text filter box
+- File: https://awaui.com/arc/components/text-filter-box.md
+- Summary: Compact text filter input with cycling string comparison operator pill.
+- Use: Use when you need compact text filter input with cycling string comparison operator pill.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Number filter box
+- File: https://awaui.com/arc/components/number-filter-box.md
+- Summary: Numeric comparison filter supporting single values and Between (a..b) ranges.
+- Use: Use when you need numeric comparison filter supporting single values and Between (a..b) ranges.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Code block
+- File: https://awaui.com/arc/components/code-block.md
+- Summary: Monospace code viewer with filename/language header, line numbers and copy confirmation.
+- Use: Use when you need monospace code viewer with filename/language header, line numbers and copy confirmation.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## JSON viewer
+- File: https://awaui.com/arc/components/json-viewer.md
+- Summary: Interactive collapsible JSON tree with syntax-colored primitives and item counts.
+- Use: Use when you need interactive collapsible JSON tree with syntax-colored primitives and item counts.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Tree view
+- File: https://awaui.com/arc/components/tree-view.md
+- Summary: Hierarchical collapsible tree with rotating chevrons and accent selection highlight.
+- Use: Use when you need hierarchical collapsible tree with rotating chevrons and accent selection highlight.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Small multiples
+- File: https://awaui.com/arc/blocks/small-multiples.md
+- Summary: A grid of small line charts, one per group, read as a single picture: one crosshair moves through every panel, the y axes switch between each group's own range and a common one, panels re-sort by value, growth or name, and flat groups can be faded.
+- Use: Use when you need a grid of small line charts, one per group, read as a single picture: one crosshair moves through every panel, the y axes switch between each group's own range and a common one, panels re-sort by value, growth or name, and flat groups can be faded.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Line replay
+- File: https://awaui.com/arc/blocks/line-replay.md
+- Summary: Watch a day of data unfold: the line draws itself as a clock runs, events you mark pop up on the chart when it reaches them, and you can pause, drag to any moment or change the speed.
+- Use: Use when you need watch a day of data unfold: the line draws itself as a clock runs, events you mark pop up on the chart when it reaches them, and you can pause, drag to any moment or change the speed.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
