@@ -32,15 +32,15 @@ public sealed partial class ActivityTerrain : Component
 {
     private static readonly SegmentedOption[] ViewOptions =
     [
-        new("3d", "3D Terrain"),
+        new("3d", "3D"),
         new("heatmap", "Heatmap"),
     ];
 
     private static readonly SegmentedOption[] MetricOptions =
     [
-        new("requests", "API requests"),
-        new("users", "Active users"),
-        new("deploys", "Deployments"),
+        new("requests", "Requests"),
+        new("users", "Users"),
+        new("deploys", "Deploys"),
     ];
 
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
@@ -665,7 +665,7 @@ public sealed partial class ActivityTerrain : Component
                     Class = "flex flex-col lg:flex-row gap-4 p-5",
                     Children =
                     [
-                        new Div { Class = "flex flex-1 flex-col min-w-0", Children = [stage] },
+                        new Div { Class = "flex w-full lg:flex-1 flex-col min-w-0", Children = [stage] },
                         sidePanel,
                     ],
                 },
@@ -969,10 +969,13 @@ public sealed partial class ActivityTerrain : Component
             dc.DrawLine(Project(-12f, wz, 0f), Project(12f, wz, 0f), gridCol, gridStroke);
         }
 
-        // Axis labels on base deck (Days along left edge, Hours along front edge)
+        // Axis labels on base deck (Days along left edge, Hours along front edge); skip labels that would collide
+        float lastDayLabelY = float.NegativeInfinity;
         for (int d = 0; d < dayCount; d++)
         {
             var lp = Project(-13.35f, d - 3f, 0f);
+            if (MathF.Abs(lp.Y - lastDayLabelY) < 11f) continue;
+            lastDayLabelY = lp.Y;
             _text.Draw(dc, te, days[d].Day, lp, tokens.TextMuted, 9.5f, FontWeight.Medium, tabular: false, alignX: 0.5f, alignY: 0.5f);
         }
         for (int h = 0; h < 24; h += 4)
@@ -1030,7 +1033,7 @@ public sealed partial class ActivityTerrain : Component
                 {
                     baseCol = Oklch.MixOklab(baseCol, tokens.Accent, 0.35);
                 }
-                double alpha = dimOthers ? 0.32 : (0.86 + 0.14 * norm);
+                double alpha = dimOthers ? 0.42 : (0.86 + 0.14 * norm);
 
                 Color topCol = ArcColor.WithOpacity(Oklch.MixOklab(baseCol, Color.White, 0.16), alpha);
                 Color frontCol = ArcColor.WithOpacity(Oklch.MixOklab(baseCol, Color.Black, 0.18), alpha);
@@ -1179,15 +1182,18 @@ public sealed partial class ActivityTerrain : Component
     private static Color BarColorForIntensity(float norm, ArcDesignTokens tokens)
     {
         float t = Math.Clamp(norm, 0f, 1f);
-        if (t < 0.45f)
+        // Cool-to-warm ramp built only from series hues (the mono theme's accent is near-black)
+        Color low = Oklch.MixOklab(tokens.SurfaceMuted, tokens.Series1, 0.30);
+        Color deep = Oklch.MixOklab(tokens.Series1, tokens.Series2, 0.45);
+        if (t < 0.55f)
         {
-            return Oklch.MixOklab(Oklch.MixOklab(tokens.SurfaceMuted, tokens.Series1, 0.28), tokens.Series1, t / 0.45f);
+            return Oklch.MixOklab(low, tokens.Series1, t / 0.55f);
         }
-        if (t < 0.82f)
+        if (t < 0.80f)
         {
-            return Oklch.MixOklab(tokens.Series1, tokens.Accent, (t - 0.45f) / 0.37f);
+            return Oklch.MixOklab(tokens.Series1, deep, (t - 0.55f) / 0.25f);
         }
-        return Oklch.MixOklab(tokens.Accent, tokens.Series3, (t - 0.82f) / 0.18f);
+        return Oklch.MixOklab(deep, tokens.Series3, (t - 0.80f) / 0.20f);
     }
 
     private void InvalidateSurface()

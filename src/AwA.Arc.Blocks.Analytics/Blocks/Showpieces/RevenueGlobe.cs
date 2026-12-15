@@ -415,12 +415,12 @@ public sealed partial class RevenueGlobe : Component
                         new Div { Class = "flex items-center gap-2 flex-wrap", Children = regionPills },
                         new Div
                         {
-                            Class = "flex flex-col lg:flex-row gap-4",
+                            Class = "flex flex-col lg:flex-row lg:items-start gap-4",
                             Children =
                             [
                                 new Div
                                 {
-                                    Class = "flex flex-1 flex-col overflow-hidden rounded-panel border border-border bg-surface-raised min-w-0",
+                                    Class = "flex w-full lg:flex-1 flex-col overflow-hidden rounded-panel border border-border bg-surface-raised min-w-0",
                                     Children = [globeCanvasStage, timelineBar],
                                 },
                                 sidePanel,

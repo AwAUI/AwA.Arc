@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -64,7 +65,7 @@ public sealed partial class SemanticZoom : Component
         }
     }
 
-    private readonly State<double> _zoomPct = new(16.0);
+    private readonly State<double> _zoomPct = new(0.0);
     private readonly State<string> _selectedTeamId = new("platform");
     private readonly State<string> _selectedProjectId = new("p-runtime");
     private readonly State<string?> _selectedTaskId = new((string?)null);
@@ -126,7 +127,7 @@ public sealed partial class SemanticZoom : Component
         _tourActive.Value = false;
         _selectedTaskId.Value = null;
         FlyCameraTo(WorldW * 0.5f, WorldH * 0.5f, 1.0f);
-        _zoomPct.Value = 16.0;
+        _zoomPct.Value = 0.0;
         _announcement.Value = "Fit entire organization map in view.";
     }
 
@@ -142,7 +143,7 @@ public sealed partial class SemanticZoom : Component
                 _selectedTeamId.Value = teamId;
                 if (_lastTeams[i].Projects.Count > 0) _selectedProjectId.Value = _lastTeams[i].Projects[0].Id;
                 _selectedTaskId.Value = null;
-                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.18f), WorldH / (r.Height * 1.18f)), 1.6f, 2.7f);
+                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.12f), WorldH / (r.Height * 1.12f)), 1.5f, 2.6f);
                 FlyCameraTo(r.Left + r.Width * 0.5f, r.Top + r.Height * 0.5f, z);
                 _zoomPct.Value = ZoomToPct(z);
                 _announcement.Value = "Flew into team " + _lastTeams[i].Name;
@@ -166,7 +167,7 @@ public sealed partial class SemanticZoom : Component
                 _selectedTeamId.Value = teamId;
                 _selectedProjectId.Value = projectId;
                 _selectedTaskId.Value = null;
-                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.24f), WorldH / (r.Height * 1.24f)), 3.2f, 5.2f);
+                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.15f), WorldH / (r.Height * 1.15f)), 2.6f, 4.8f);
                 FlyCameraTo(r.Left + r.Width * 0.5f, r.Top + r.Height * 0.5f, z);
                 _zoomPct.Value = ZoomToPct(z);
                 _announcement.Value = "Flew into project " + team.Projects[pi].Name;
@@ -315,7 +316,7 @@ public sealed partial class SemanticZoom : Component
 
         var stageFrame = new Div
         {
-            Class = "flex flex-1 flex-col overflow-hidden rounded-panel border border-border bg-surface-raised min-w-0",
+            Class = "flex w-full lg:flex-1 flex-col overflow-hidden rounded-panel border border-border bg-surface-raised min-w-0",
             Children =
             [
                 new Div
@@ -627,7 +628,7 @@ public sealed partial class SemanticZoom : Component
         _lastTeams = teams;
 
         int n = teams.Count;
-        int cols = n <= 3 ? n : 2;
+        int cols = n <= 1 ? 1 : 2;
         int rows = (n + cols - 1) / Math.Max(1, cols);
         float marginX = 36f;
         float marginY = 54f;
@@ -640,28 +641,32 @@ public sealed partial class SemanticZoom : Component
         {
             int col = ti % cols;
             int row = ti / cols;
-            var tRect = new Rect(marginX + col * (teamW + gap), marginY + row * (teamH + gap), teamW, teamH);
+            // Center an incomplete last row so the organization map stays balanced
+            int itemsInRow = Math.Min(cols, n - row * cols);
+            float rowOffset = (cols - itemsInRow) * (teamW + gap) * 0.5f;
+            var tRect = new Rect(marginX + rowOffset + col * (teamW + gap), marginY + row * (teamH + gap), teamW, teamH);
 
+            // Projects sit side by side inside each wide team territory (matches the stage aspect when flown into)
             var team = teams[ti];
             int pCount = team.Projects.Count;
             var pLayouts = new ProjectWorldLayout[pCount];
-            float pPad = 16f;
-            float pHeaderH = 74f;
+            float pPad = 14f;
+            float pHeaderH = 64f;
             float pGap = 12f;
-            float innerH = MathF.Max(40f, tRect.Height - pHeaderH - pPad);
-            float projH = (innerH - pGap * Math.Max(0, pCount - 1)) / Math.Max(1, pCount);
+            float projW = (tRect.Width - pPad * 2f - pGap * Math.Max(0, pCount - 1)) / Math.Max(1, pCount);
+            float projH = MathF.Max(40f, tRect.Height - pHeaderH - pPad);
 
             for (int pi = 0; pi < pCount; pi++)
             {
-                var pRect = new Rect(tRect.Left + pPad, tRect.Top + pHeaderH + pi * (projH + pGap), tRect.Width - pPad * 2f, projH);
+                var pRect = new Rect(tRect.Left + pPad + pi * (projW + pGap), tRect.Top + pHeaderH, projW, projH);
                 var proj = team.Projects[pi];
                 int tkCount = proj.Tasks.Count;
                 var tkRects = new Rect[tkCount];
-                float tkTop = pRect.Top + 44f;
-                float tkPad = 10f;
-                float tkGap = 6f;
+                float tkTop = pRect.Top + 40f;
+                float tkPad = 8f;
+                float tkGap = 5f;
                 float availH = MathF.Max(20f, pRect.Bottom - tkPad - tkTop);
-                float tkH = (availH - tkGap * Math.Max(0, tkCount - 1)) / Math.Max(1, tkCount);
+                float tkH = MathF.Min(42f, (availH - tkGap * Math.Max(0, tkCount - 1)) / Math.Max(1, tkCount));
 
                 for (int k = 0; k < tkCount; k++)
                 {
@@ -715,7 +720,7 @@ public sealed partial class SemanticZoom : Component
         _zoomPct.Value = clamped;
         float targetZ = PctToZoom(clamped);
 
-        if (clamped < 22)
+        if (clamped < 8)
         {
             FlyCameraTo(WorldW * 0.5f, WorldH * 0.5f, targetZ);
         }
@@ -725,8 +730,10 @@ public sealed partial class SemanticZoom : Component
         }
     }
 
-    private static float PctToZoom(double pct) => 1.0f + (float)(Math.Clamp(pct, 0, 100) / 100.0) * 4.2f;
-    private static double ZoomToPct(float z) => Math.Clamp(((z - 1.0f) / 4.2f) * 100.0, 0.0, 100.0);
+    // Logarithmic zoom scale: 0% = fit organization (1×), 100% = 4.8× task detail.
+    private const double MaxZoom = 4.8;
+    private static float PctToZoom(double pct) => (float)Math.Pow(MaxZoom, Math.Clamp(pct, 0, 100) / 100.0);
+    private static double ZoomToPct(float z) => Math.Clamp(Math.Log(Math.Max(1.0, z)) / Math.Log(MaxZoom) * 100.0, 0.0, 100.0);
 
     private void FlyCameraTo(float wx, float wy, float zoom)
     {
@@ -868,7 +875,7 @@ public sealed partial class SemanticZoom : Component
             var team = _lastTeams[ti];
 
             // If already zoomed into team/project level, check deeper targets
-            if (_camZoom >= 1.55f)
+            if (_camZoom >= 1.4f)
             {
                 for (int pi = 0; pi < tl.Projects.Length && pi < team.Projects.Count; pi++)
                 {
@@ -876,7 +883,7 @@ public sealed partial class SemanticZoom : Component
                     if (!pl.Rect.Contains(wp)) continue;
                     var proj = team.Projects[pi];
 
-                    if (_camZoom >= 3.0f)
+                    if (_camZoom >= 2.5f)
                     {
                         for (int k = 0; k < pl.TaskRects.Length && k < proj.Tasks.Count; k++)
                         {
@@ -911,14 +918,14 @@ public sealed partial class SemanticZoom : Component
             var tl = _worldLayout[ti];
             if (!tl.Rect.Contains(wp)) continue;
             var team = _lastTeams[ti];
-            if (_camZoom >= 1.55f)
+            if (_camZoom >= 1.4f)
             {
                 for (int pi = 0; pi < tl.Projects.Length && pi < team.Projects.Count; pi++)
                 {
                     var pl = tl.Projects[pi];
                     if (!pl.Rect.Contains(wp)) continue;
                     var proj = team.Projects[pi];
-                    if (_camZoom >= 3.0f)
+                    if (_camZoom >= 2.5f)
                     {
                         for (int k = 0; k < pl.TaskRects.Length && k < proj.Tasks.Count; k++)
                         {
@@ -978,8 +985,8 @@ public sealed partial class SemanticZoom : Component
         _text.Draw(dc, te, "ACME ENGINEERING · ORGANIZATION MAP", orgHeaderPt, ArcColor.WithOpacity(tokens.TextMuted, orgTitleAlpha), Math.Clamp(10f * MathF.Sqrt(_camZoom), 9.5f, 13f), FontWeight.SemiBold);
 
         // Semantic LOD crossfade curves
-        float projectDetailAlpha = Math.Clamp((_camZoom - 1.25f) / 0.75f, 0f, 1f);
-        float taskDetailAlpha = Math.Clamp((_camZoom - 2.65f) / 0.85f, 0f, 1f);
+        float projectDetailAlpha = Math.Clamp((_camZoom - 1.3f) / 0.5f, 0f, 1f);
+        float taskDetailAlpha = Math.Clamp((_camZoom - 2.3f) / 0.6f, 0f, 1f);
 
         string selTeamId = _selectedTeamId.Peek();
         string selProjId = _selectedProjectId.Peek();
@@ -1022,8 +1029,9 @@ public sealed partial class SemanticZoom : Component
                 }
             }
 
-            // Team mission subtitle & velocity at overview zoom
-            if (tr.Height > 70f)
+            // Team mission subtitle & velocity only when it fits above the project row (64 world px header)
+            float subSize = Math.Clamp(9.5f * MathF.Sqrt(_camZoom), 9f, 12f);
+            if (pad + titleSize + 4f + subSize + 4f <= 64f * scale - 2f)
             {
                 _text.Draw(
                     dc, te,
@@ -1043,7 +1051,7 @@ public sealed partial class SemanticZoom : Component
                     continue;
 
                 bool isProjHov = string.Equals(_hoveredId, proj.Id, StringComparison.Ordinal);
-                bool isProjSel = string.Equals(selProjId, proj.Id, StringComparison.Ordinal) && _camZoom >= 1.5f;
+                bool isProjSel = string.Equals(selProjId, proj.Id, StringComparison.Ordinal) && _camZoom >= 1.4f;
 
                 dc.FillRoundRect(new RoundRect(pr, 8f), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.94));
                 dc.StrokeRoundRect(new RoundRect(pr, 8f), isProjHov || isProjSel ? tokens.Accent : ArcColor.WithOpacity(tokens.Border, 0.8), new Stroke(isProjHov || isProjSel ? 1.5f : 0.9f));
@@ -1125,11 +1133,7 @@ public sealed partial class SemanticZoom : Component
         }
 
         // Subtle interactive hint pill in bottom-left
-        _text.Draw(
-            dc, te,
-            "Drag to pan · Click any team or project to fly in",
-            new Point(bounds.Left + 12f, bounds.Bottom - 10f),
-            tokens.TextMuted, 9.5f, FontWeight.Normal, alignY: 1f);
+        _text.DrawHintPill(dc, te, bounds, "Drag to pan · Click any team or project to fly in", tokens);
     }
 
     private void OnMinimapPointerDown(PointerEvent e)

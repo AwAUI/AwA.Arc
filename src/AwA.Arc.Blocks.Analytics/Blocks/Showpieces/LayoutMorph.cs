@@ -520,9 +520,16 @@ public sealed partial class LayoutMorph : Component
             int cols = availW >= 600f ? 6 : (availW >= 400f ? 4 : 3);
             float gap = 10f;
             float cw = (availW - gap * (cols - 1)) / cols;
-            float[] colY = new float[cols];
-            for (int c = 0; c < cols; c++) colY[c] = bounds.Top + pad;
+            static float MasonryHeight(int i) => ((i * 7 + 3) % 3) switch
+            {
+                0 => 112f,
+                1 => 92f,
+                _ => 78f,
+            };
 
+            // Pass 1: shortest-column packing at natural heights to find the tallest column
+            Span<float> colY = stackalloc float[cols];
+            Span<int> colOf = n <= 128 ? stackalloc int[n] : new int[n];
             for (int i = 0; i < n; i++)
             {
                 int bestCol = 0;
@@ -530,17 +537,23 @@ public sealed partial class LayoutMorph : Component
                 {
                     if (colY[c] < colY[bestCol]) bestCol = c;
                 }
-                float ch = ((i * 7 + 3) % 3) switch
-                {
-                    0 => 98f,
-                    1 => 76f,
-                    _ => 62f,
-                };
-                float cx = bounds.Left + pad + bestCol * (cw + gap) + cw * 0.5f;
-                float cy = colY[bestCol] + ch * 0.5f;
-                colY[bestCol] += ch + gap;
-                bool visible = cy - ch * 0.5f < bounds.Bottom - 4f;
-                SetTarget(i, cx, cy, cw, ch, 0f, i, visible ? 1f : 0.15f, animate);
+                colOf[i] = bestCol;
+                colY[bestCol] += MasonryHeight(i) + gap;
+            }
+            float tallest = 0f;
+            for (int c = 0; c < cols; c++) tallest = MathF.Max(tallest, colY[c] - gap);
+
+            // Pass 2: scale every card uniformly so the whole masonry fits the stage without clipping
+            float fit = tallest > 0f ? MathF.Min(1f, (availH - gap * 0.5f) / tallest) : 1f;
+            colY.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                int col = colOf[i];
+                float ch = MasonryHeight(i) * fit;
+                float cx = bounds.Left + pad + col * (cw + gap) + cw * 0.5f;
+                float cy = bounds.Top + pad + colY[col] + ch * 0.5f;
+                colY[col] += ch + gap;
+                SetTarget(i, cx, cy, cw, ch, 0f, i, 1f, animate);
             }
         }
         else if (mode == "list")
@@ -566,11 +579,11 @@ public sealed partial class LayoutMorph : Component
         else if (mode == "fan")
         {
             float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.62f;
+            float cy = bounds.Top + bounds.Height * 0.55f;
             int showCount = Math.Min(n, 13);
-            float spreadW = MathF.Min(availW * 0.72f, 520f);
-            float cardW = MathF.Min(126f, availW * 0.24f);
-            float cardH = cardW * 1.28f;
+            float spreadW = MathF.Min(availW * 0.86f, 760f);
+            float cardW = MathF.Min(150f, availW * 0.26f);
+            float cardH = MathF.Min(cardW * 1.28f, availH * 0.56f);
 
             for (int i = 0; i < n; i++)
             {
@@ -609,11 +622,13 @@ public sealed partial class LayoutMorph : Component
         else // 3D Helix
         {
             float cx = bounds.Left + bounds.Width * 0.5f;
-            float topY = bounds.Top + 44f;
-            float spanY = MathF.Max(120f, bounds.Height - 88f);
             float rx = availW * 0.36f;
-            float baseW = MathF.Min(116f, availW * 0.20f);
+            float baseW = MathF.Min(104f, availW * 0.18f);
             float baseH = baseW * 0.88f;
+            // Keep the largest (front) card fully inside the stage at both ends of the helix
+            float edge = baseH * 1.06f * 0.5f + 12f;
+            float topY = bounds.Top + edge;
+            float spanY = MathF.Max(120f, bounds.Height - edge * 2f);
 
             for (int i = 0; i < n; i++)
             {
@@ -624,7 +639,7 @@ public sealed partial class LayoutMorph : Component
                 float scale = 0.58f + (depth + 1f) * 0.24f;
                 float x = cx + sinA * rx;
                 float y = topY + frac * spanY;
-                float rot = MathF.Cos(ang) * 9f;
+                float rot = sinA * 4f;
                 float alpha = 0.28f + (depth + 1f) * 0.36f;
                 SetTarget(i, x, y, baseW * scale, baseH * scale, rot, (depth + 1f) * 50f + frac, alpha, animate);
             }
@@ -837,7 +852,7 @@ public sealed partial class LayoutMorph : Component
                 ArcColor.WithOpacity(isSel ? tokens.Accent : (isHov ? tokens.BorderStrong : tokens.Border), c.Alpha),
                 new Stroke(isSel ? 1.8f : 1f));
 
-            bool isListShape = c.W > c.H * 2.4f;
+            bool isListShape = mode == "list" || c.W > c.H * 3.2f;
             if (isListShape)
             {
                 // Horizontal List row layout: leading artwork swatch + title/category + metric on right

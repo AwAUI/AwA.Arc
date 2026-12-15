@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -41,10 +42,13 @@ public sealed partial class ExplodedView : Component
     private float _currentExplode = 0.68f;
     private float _targetExplode = 0.68f;
     private float _explodeVel;
-    private float _yawDeg = -32f;
-    private float _targetYaw = -32f;
-    private float _pitchDeg = 38f;
-    private float _targetPitch = 38f;
+    private const float DefaultYaw = -30f;
+    private const float DefaultPitch = 56f;
+
+    private float _yawDeg = DefaultYaw;
+    private float _targetYaw = DefaultYaw;
+    private float _pitchDeg = DefaultPitch;
+    private float _targetPitch = DefaultPitch;
 
     private bool _dragging;
     private bool _dragMoved;
@@ -96,8 +100,8 @@ public sealed partial class ExplodedView : Component
         }
         else
         {
-            if (MathF.Abs(_targetYaw) < 8f) _targetYaw = -32f;
-            if (_targetPitch < 14f) _targetPitch = 38f;
+            if (MathF.Abs(_targetYaw) < 8f) _targetYaw = DefaultYaw;
+            if (_targetPitch < 14f) _targetPitch = DefaultPitch;
         }
 
         if (EffectiveMotionLevel != ArcMotionLevel.Full)
@@ -131,8 +135,8 @@ public sealed partial class ExplodedView : Component
 
         var layer = layers[clamped - 1];
         _activeLayerId.Value = layer.Id;
-        _targetYaw = -32f + (clamped - 3) * 3.5f;
-        _targetPitch = 38f;
+        _targetYaw = DefaultYaw + (clamped - 3) * 3.5f;
+        _targetPitch = DefaultPitch;
         SetExplodePercent(82);
         _announcement.Value = "Focused layer " + layer.Name + ": " + layer.Role;
     }
@@ -476,7 +480,7 @@ public sealed partial class ExplodedView : Component
             if (_dragMoved)
             {
                 _yawDeg = Math.Clamp(_yawDeg + (pt.X - _lastPointer.X) * 0.42f, -68f, 68f);
-                _pitchDeg = Math.Clamp(_pitchDeg + (pt.Y - _lastPointer.Y) * 0.34f, 0f, 68f);
+                _pitchDeg = Math.Clamp(_pitchDeg + (pt.Y - _lastPointer.Y) * 0.34f, 8f, 74f);
                 _targetYaw = _yawDeg;
                 _targetPitch = _pitchDeg;
                 InvalidateSurface();
@@ -577,40 +581,61 @@ public sealed partial class ExplodedView : Component
         dc.FillRect(bounds, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.45));
 
         float explode = Math.Clamp(_currentExplode, 0f, 1f);
-        // Smoothly tilt from flat upright phone (0%) back into dramatic 3D perspective when exploded
-        float effYaw = (_yawDeg * explode) * (MathF.PI / 180f);
-        float effPitch = (_pitchDeg * explode) * (MathF.PI / 180f);
+        // The upright phone screen lies back (pitch about X) and turns (yaw about vertical) as it explodes,
+        // so every stratum separates along the true vertical axis with clean, readable gaps.
+        // Tilt leads separation (full lie-back by ~50%), like the scroll timeline in Arc's exploded view.
+        float tiltT = Math.Clamp(explode / 0.5f, 0f, 1f);
+        float tilt = tiltT * (2f - tiltT);
+        float effYaw = (_yawDeg * tilt) * (MathF.PI / 180f);
+        float effPitch = (_pitchDeg * tilt) * (MathF.PI / 180f);
         float cosY = MathF.Cos(effYaw), sinY = MathF.Sin(effYaw);
         float cosP = MathF.Cos(effPitch), sinP = MathF.Sin(effPitch);
 
-        // Phone screen half-dimensions (classic 9:16 mobile screen aspect)
-        float phoneHalfW = MathF.Min(bounds.Width * 0.21f, 84f);
-        float phoneHalfH = MathF.Min(bounds.Height * 0.34f, phoneHalfW * 1.62f);
-        float cx = bounds.Left + bounds.Width * (explode > 0.12f ? 0.39f : 0.50f);
-        float cy = bounds.Top + bounds.Height * 0.53f;
-        float focal = 620f;
-        float layerSpacing = explode * MathF.Min(34f, bounds.Height * 0.088f);
+        // Fit phone + separated stack inside the stage (labels reserve the right column)
+        bool narrow = bounds.Width < 440f;
+        float labelColumn = narrow ? 112f : 150f;
+        float layerSpacing = explode * MathF.Min(46f, bounds.Height * 0.115f);
+        float stackRise = layerSpacing * (layers.Count - 1) * sinP;
+        float maxPhoneHalfH = (bounds.Height - 44f - stackRise) / (2f * MathF.Max(0.42f, cosP + 0.18f * sinP));
+        float phoneHalfW = MathF.Min(MathF.Min((bounds.Width - labelColumn) * 0.24f, 92f), maxPhoneHalfH / 1.9f);
+        phoneHalfW = MathF.Max(36f, phoneHalfW);
+        float phoneHalfH = phoneHalfW * 1.9f;
+        float cx = bounds.Left + MathF.Max(phoneHalfW + 24f, (bounds.Width - labelColumn * explode) * 0.5f);
+        float cy = bounds.Top + bounds.Height * 0.5f - 6f;
+        const float focal = 900f;
 
-        // Project normalized phone coordinates u in [-1..1] (x), v in [-1..1] (y, -1=top, +1=bottom), z (height above stack center)
+        // Project normalized phone coordinates u in [-1..1] (x), v in [-1..1] (y, -1=top, +1=bottom), z (layer height toward viewer)
         Point ProjectPhone(float u, float v, float zHeight)
         {
             float x = u * phoneHalfW;
-            float y = v * phoneHalfH;
+            float y = -v * phoneHalfH; // world Y up
             float z = zHeight;
 
-            // Rotate around X (tip back by pitch)
-            float y1 = y * cosP - z * sinP;
-            float z1 = y * sinP + z * cosP;
+            // Lie back about X: top recedes, layer normal swings up
+            float y1 = y * cosP + z * sinP;
+            float z1 = -y * sinP + z * cosP;
 
-            // Rotate around Y (turn by yaw)
+            // Turn about vertical axis
             float x2 = x * cosY + z1 * sinY;
             float z2 = -x * sinY + z1 * cosY;
 
-            // Vertical separation bias so stacked planes spread cleanly vertically in viewport
-            float persp = focal / MathF.Max(220f, focal - z2);
-            float sx = cx + x2 * persp;
-            float sy = cy + (y1 - zHeight * 0.62f * explode) * persp;
-            return new Point(sx, sy);
+            float persp = focal / MathF.Max(300f, focal - z2);
+            return new Point(cx + x2 * persp, cy - y1 * persp);
+        }
+
+        // Precompute de-collided callout label rows (min 17px apart, bottom layer lowest)
+        Span<float> labelY = stackalloc float[Math.Min(8, layers.Count)];
+        Span<Point> labelAnchor = stackalloc Point[labelY.Length];
+        float centerIdxPre = (layers.Count - 1) * 0.5f;
+        for (int i = 0; i < labelY.Length; i++)
+        {
+            float zi = (i - centerIdxPre) * layerSpacing;
+            labelAnchor[i] = ProjectPhone(1f, 0f, zi);
+            labelY[i] = labelAnchor[i].Y;
+        }
+        for (int i = 1; i < labelY.Length; i++)
+        {
+            if (labelY[i] > labelY[i - 1] - 17f) labelY[i] = labelY[i - 1] - 17f;
         }
 
         string activeId = _activeLayerId.Peek();
@@ -675,16 +700,20 @@ public sealed partial class ExplodedView : Component
             if (explode > 0.12f)
             {
                 double labelAlpha = Math.Clamp((explode - 0.12f) / 0.25f, 0f, 1f) * (isSel || isHov ? 1.0 : 0.78);
-                var anchor = ProjectPhone(1f, -0.15f + (i - 2) * 0.06f, z);
-                float elbowX = MathF.Min(bounds.Right - 134f, MathF.Max(anchor.X + 22f, bounds.Left + bounds.Width * 0.65f));
-                var elbow = new Point(elbowX, anchor.Y);
+                var anchor = ProjectPhone(1f, 0f, z);
+                float rowY = i < labelY.Length ? labelY[i] - (z - (i - centerIdx) * layerSpacing) * sinP : anchor.Y;
+                float elbowX = MathF.Min(bounds.Right - labelColumn + 4f, MathF.Max(anchor.X + 18f, cx + phoneHalfW + 26f));
+                var knee = new Point(elbowX - 10f, rowY);
+                var elbow = new Point(elbowX, rowY);
 
                 Color lineCol = isSel ? tokens.Accent : (isHov ? col : ArcColor.WithOpacity(tokens.BorderStrong, 0.85));
-                dc.DrawLine(anchor, elbow, ArcColor.WithOpacity(lineCol, labelAlpha), new Stroke(isSel ? 1.7f : 1.1f));
+                var lineStroke = new Stroke(isSel ? 1.7f : 1.1f);
+                dc.DrawLine(anchor, knee, ArcColor.WithOpacity(lineCol, labelAlpha), lineStroke);
+                dc.DrawLine(knee, elbow, ArcColor.WithOpacity(lineCol, labelAlpha), lineStroke);
                 dc.FillCircle(anchor, isSel ? 3.4f : 2.5f, ArcColor.WithOpacity(isSel ? tokens.Accent : col, labelAlpha));
 
-                // Layer tag pill + name in crisp flat 2D space (never skewed!)
-                string tag = "L" + (i + 1).ToString(CultureInfo.InvariantCulture) + " · " + layer.Name;
+                // Layer tag in crisp flat 2D space (never skewed!); names only on narrow stages
+                string tag = narrow ? layer.Name : "L" + (i + 1).ToString(CultureInfo.InvariantCulture) + " · " + layer.Name;
                 _text.Draw(
                     dc, te, tag,
                     new Point(elbow.X + 7f, elbow.Y - 1f),
@@ -697,11 +726,10 @@ public sealed partial class ExplodedView : Component
         }
 
         // Subtle interactive hint in bottom-left
-        _text.Draw(
-            dc, te,
+        _text.DrawHintPill(
+            dc, te, bounds,
             explode < 0.08f ? "Assembled Tally screen · Click Exploded or drag slider" : "Drag to orbit 3D stack · Click any stratum to focus",
-            new Point(bounds.Left + 12f, bounds.Bottom - 10f),
-            tokens.TextMuted, 9.5f, FontWeight.Normal, alignY: 1f);
+            tokens);
     }
 
     private static void PaintPhoneLayerArtwork(
@@ -727,11 +755,11 @@ public sealed partial class ExplodedView : Component
         switch (layerIndex)
         {
             case 0: // L1 · Surface (Phone frame bezel, Dynamic Island, subtle ambient gradient card)
-                Quad(-0.92f, -0.94f, 0.92f, 0.94f, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.52));
+                Quad(-0.92f, -0.96f, 0.92f, 0.96f, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.52));
                 // Dynamic Island pill
-                Quad(-0.26f, -0.90f, 0.26f, -0.82f, tokens.Foreground);
+                Quad(-0.24f, -0.955f, 0.24f, -0.905f, tokens.Foreground);
                 // Bottom home indicator
-                Quad(-0.32f, 0.88f, 0.32f, 0.91f, ArcColor.WithOpacity(tokens.Foreground, 0.45));
+                Quad(-0.30f, 0.905f, 0.30f, 0.93f, ArcColor.WithOpacity(tokens.Foreground, 0.45));
                 break;
 
             case 1: // L2 · Layout Grid (4-column grid guides & safe-area rhythm — visible when exploding)
@@ -743,24 +771,24 @@ public sealed partial class ExplodedView : Component
                     for (int col = 0; col < 4; col++)
                     {
                         float u0 = -0.84f + col * 0.44f;
-                        Quad(u0, -0.76f, u0 + 0.36f, 0.80f, gFill, gLine, 0.7f);
+                        Quad(u0, -0.86f, u0 + 0.36f, 0.86f, gFill, gLine, 0.7f);
                     }
                 }
                 break;
 
             case 2: // L3 · Content (Tally balance hero card + progress bar + 3 expense rows)
                 // Balance summary card
-                Quad(-0.84f, -0.56f, 0.84f, -0.10f, tokens.Surface, tokens.Border, 0.9f);
-                Quad(-0.72f, -0.46f, -0.10f, -0.39f, ArcColor.WithOpacity(tokens.TextMuted, 0.55));
-                Quad(-0.72f, -0.33f, 0.24f, -0.22f, tokens.Foreground);
+                Quad(-0.84f, -0.46f, 0.84f, -0.06f, tokens.Surface, tokens.Border, 0.9f);
+                Quad(-0.72f, -0.38f, -0.10f, -0.33f, ArcColor.WithOpacity(tokens.TextMuted, 0.55));
+                Quad(-0.72f, -0.27f, 0.24f, -0.17f, ArcColor.WithOpacity(tokens.Foreground, 0.82));
                 // Budget utilization bar
-                Quad(-0.72f, -0.17f, 0.72f, -0.13f, tokens.SurfaceMuted);
-                Quad(-0.72f, -0.17f, 0.28f, -0.13f, tokens.Accent);
+                Quad(-0.72f, -0.125f, 0.72f, -0.095f, tokens.SurfaceMuted);
+                Quad(-0.72f, -0.125f, 0.28f, -0.095f, tokens.Accent);
 
                 // 3 Transaction rows
                 for (int r = 0; r < 3; r++)
                 {
-                    float vt = -0.02f + r * 0.22f;
+                    float vt = 0.0f + r * 0.21f;
                     Quad(-0.84f, vt, 0.84f, vt + 0.17f, tokens.Surface, tokens.Border, 0.8f);
                     Color rowDot = BlockParts.SeriesColor(r);
                     Quad(-0.74f, vt + 0.045f, -0.60f, vt + 0.125f, rowDot);
@@ -771,25 +799,25 @@ public sealed partial class ExplodedView : Component
                 break;
 
             case 3: // L4 · Controls (Segmented filter bar + primary CTA + bottom tab dock)
-                // Segmented tabs near top
-                Quad(-0.84f, -0.74f, 0.84f, -0.62f, tokens.SurfaceMuted, tokens.Border, 0.8f);
-                Quad(-0.80f, -0.72f, -0.24f, -0.64f, tokens.Surface, tokens.BorderStrong, 0.9f);
+                // Segmented tabs below the floating toast zone
+                Quad(-0.84f, -0.62f, 0.84f, -0.52f, tokens.SurfaceMuted, tokens.Border, 0.8f);
+                Quad(-0.80f, -0.605f, -0.24f, -0.535f, tokens.Surface, tokens.BorderStrong, 0.9f);
 
                 // Primary CTA pill button
-                Quad(-0.84f, 0.65f, 0.84f, 0.78f, tokens.Accent);
-                Quad(-0.28f, 0.70f, 0.28f, 0.735f, Color.White);
+                Quad(-0.84f, 0.66f, 0.84f, 0.77f, tokens.Accent);
+                Quad(-0.28f, 0.70f, 0.28f, 0.73f, Color.White);
 
                 // Bottom navigation bar indicators
-                Quad(-0.84f, 0.81f, 0.84f, 0.87f, ArcColor.WithOpacity(tokens.Surface, 0.88), tokens.Border, 0.7f);
+                Quad(-0.84f, 0.80f, 0.84f, 0.87f, ArcColor.WithOpacity(tokens.Surface, 0.88), tokens.Border, 0.7f);
                 break;
 
             default: // L5 · Floating Overlay (Elevated notification toast card)
                 // Cast subtle shadow just below toast
-                Quad(-0.74f, -0.79f, 0.78f, -0.59f, Color.FromRgba(0, 0, 0, 24));
-                Quad(-0.76f, -0.82f, 0.76f, -0.62f, tokens.Surface, tokens.Accent, 1.3f);
-                Quad(-0.66f, -0.76f, -0.52f, -0.68f, tokens.Success);
-                Quad(-0.42f, -0.765f, 0.34f, -0.72f, tokens.Foreground);
-                Quad(-0.42f, -0.695f, 0.56f, -0.665f, ArcColor.WithOpacity(tokens.TextSecondary, 0.6));
+                Quad(-0.74f, -0.83f, 0.78f, -0.66f, Color.FromRgba(0, 0, 0, 24));
+                Quad(-0.76f, -0.86f, 0.76f, -0.69f, tokens.Surface, tokens.Accent, 1.3f);
+                Quad(-0.66f, -0.815f, -0.52f, -0.735f, tokens.Success);
+                Quad(-0.42f, -0.82f, 0.34f, -0.78f, ArcColor.WithOpacity(tokens.Foreground, 0.82));
+                Quad(-0.42f, -0.755f, 0.56f, -0.725f, ArcColor.WithOpacity(tokens.TextSecondary, 0.6));
                 break;
         }
     }

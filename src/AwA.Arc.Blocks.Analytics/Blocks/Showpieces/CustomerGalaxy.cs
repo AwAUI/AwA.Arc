@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -151,11 +152,9 @@ public sealed partial class CustomerGalaxy : Component
 
         _focusedCluster.Value = clusterName;
         var bounds = _lastBounds;
-        float cx = bounds.Left + bounds.Width * 0.5f;
-        float clusterX = bounds.Left + bounds.Width * (0.19f + clusterIndex * 0.31f);
         _targetZoom = 1.48f;
         _zoom.Value = 1.48;
-        _targetPanX = (cx - clusterX) * 1.05f;
+        _targetPanX = -ClusterOffsetX(bounds, clusterIndex) * _targetZoom;
         _targetPanY = 0f;
         _announcement.Value = "Zoomed into " + clusterName + " cluster.";
 
@@ -275,11 +274,11 @@ public sealed partial class CustomerGalaxy : Component
         {
             Ref = _surfaceRef,
             Width = 560f,
-            Height = 344f,
+            Height = 400f,
             PaintVersion = _paintVersion,
             ClipToBounds = true,
             OnContentBoxChanged = OnSurfaceBoxChanged,
-            Style = "width: 100%; height: 344px;",
+            Style = "width: 100%; height: 400px;",
             Class = "block select-none",
         };
         surface.Attributes["data-slot"] = "arc-customer-galaxy-surface";
@@ -448,10 +447,10 @@ public sealed partial class CustomerGalaxy : Component
                         },
                         new Div
                         {
-                            Class = "flex flex-col lg:flex-row gap-4",
+                            Class = "flex flex-col lg:flex-row lg:items-start gap-4",
                             Children =
                             [
-                                new Div { Class = "flex flex-1 flex-col rounded-panel border border-border bg-surface-raised p-4 min-w-0", Children = canvasCol },
+                                new Div { Class = "flex w-full lg:flex-1 flex-col rounded-panel border border-border bg-surface-raised p-4 min-w-0", Children = canvasCol },
                                 new Div
                                 {
                                     Class = "flex flex-col gap-3 w-full lg:w-[292px] shrink-0 min-w-0",
@@ -772,15 +771,16 @@ public sealed partial class CustomerGalaxy : Component
             for (int r = 1; r <= 3; r++)
             {
                 float rad = baseR * (r / 3f);
-                ShowpieceCanvasText.StrokeCircle(dc, new Point(cx, cy), rad, ArcColor.WithOpacity(tokens.BorderStrong, 0.45), 1f);
+                // Orbit rings share the galaxy's 0.84 vertical flattening so stars sit on them
+                var ringBuilder = new PathBuilder();
+                ringBuilder.AddEllipse(new Rect(cx - rad, cy - rad * 0.84f, rad * 2f, rad * 1.68f));
+                dc.StrokePath(ringBuilder.ToPath(), ArcColor.WithOpacity(tokens.BorderStrong, 0.45), new Stroke(1f));
             }
 
             // Subtle axis crosshairs + tier ring labels
             dc.DrawLine(new Point(cx - baseR * 1.06f, cy), new Point(cx + baseR * 1.06f, cy), ArcColor.WithOpacity(tokens.Border, 0.32), new Stroke(0.75f));
             dc.DrawLine(new Point(cx, cy - baseR * 0.92f), new Point(cx, cy + baseR * 0.92f), ArcColor.WithOpacity(tokens.Border, 0.32), new Stroke(0.75f));
-            _text.Draw(dc, te, "Enterprise core", new Point(cx, cy - baseR * 0.34f - 6f), tokens.TextMuted, 9.5f, FontWeight.Medium, alignX: 0.5f, alignY: 1f);
-            _text.Draw(dc, te, "Mid-Market orbit", new Point(cx, cy - baseR * 0.67f - 6f), tokens.TextMuted, 9.5f, FontWeight.Normal, alignX: 0.5f, alignY: 1f);
-            _text.Draw(dc, te, "Growth frontier", new Point(cx, cy - baseR - 6f), tokens.TextMuted, 9.5f, FontWeight.Normal, alignX: 0.5f, alignY: 1f);
+            // Orbit label chips are painted after the stars (see below) so they never get buried.
         }
         else
         {
@@ -796,8 +796,8 @@ public sealed partial class CustomerGalaxy : Component
 
             for (int c = 0; c < 3; c++)
             {
-                float clusterX = bounds.Left + bounds.Width * (0.19f + c * 0.31f) + _panX;
-                float haloR = MathF.Min(bounds.Width * 0.145f, bounds.Height * 0.34f) * MathF.Min(1.35f, _currentZoom);
+                float clusterX = bounds.Left + bounds.Width * 0.5f + ClusterOffsetX(bounds, c) * _currentZoom + _panX;
+                float haloR = MathF.Min(bounds.Width * 0.145f, bounds.Height * 0.34f) * _currentZoom;
                 Color ringTint = mode == "health"
                     ? (c == 0 ? tokens.Success : (c == 1 ? tokens.Warning : tokens.Danger))
                     : BlockParts.SeriesColor(c);
@@ -848,6 +848,13 @@ public sealed partial class CustomerGalaxy : Component
             tipColor = col;
         }
 
+        if (mode == "galaxy")
+        {
+            DrawLabelChip(dc, te, "Enterprise core", new Point(cx, cy - baseR * 0.34f * 0.84f), tokens);
+            DrawLabelChip(dc, te, "Mid-Market orbit", new Point(cx, cy - baseR * 0.67f * 0.84f), tokens);
+            DrawLabelChip(dc, te, "Growth frontier", new Point(cx, cy - baseR * 0.84f - 4f), tokens);
+        }
+
         if (tipAnchor is { } anchor && tipCustomer is not null)
         {
             _text.DrawTooltipCard(
@@ -863,11 +870,10 @@ public sealed partial class CustomerGalaxy : Component
         }
 
         // Bottom-left account count caption
-        _text.Draw(
-            dc, te,
+        _text.DrawHintPill(
+            dc, te, bounds,
             string.Format(CultureInfo.InvariantCulture, "{0:N0} accounts · Drag to pan · Click any star", _lastCustomers.Count),
-            new Point(bounds.Left + 12f, bounds.Bottom - 12f),
-            tokens.TextMuted, 9.5f, FontWeight.Normal, tabular: true, alignX: 0f, alignY: 1f);
+            tokens);
     }
 
     private void DrawHighlightedDot(DrawingContext dc, int idx, bool isSelected, ArcDesignTokens tokens, out Point pos, out Color dotCol)
@@ -914,20 +920,36 @@ public sealed partial class CustomerGalaxy : Component
         _ => c.Tier == "Enterprise" ? 0 : (c.Tier == "Mid-Market" ? 1 : 2),
     };
 
+    /// <summary>Horizontal offset of cluster <paramref name="bucket"/> from the stage center at 1× zoom.</summary>
+    private static float ClusterOffsetX(Rect bounds, int bucket) => bounds.Width * (0.19f + bucket * 0.31f) - bounds.Width * 0.5f;
+
+    /// <summary>Small orbit label on a surface chip so it stays readable above dense star fields.</summary>
+    private void DrawLabelChip(DrawingContext dc, TextEngine? te, string text, Point center, ArcDesignTokens tokens)
+    {
+        var layout = _text.Get(te, text, 9.5f, FontWeight.Medium);
+        if (layout is null) return;
+        var chip = new Rect(center.X - layout.Width * 0.5f - 7f, center.Y - layout.Height * 0.5f - 3f, layout.Width + 14f, layout.Height + 6f);
+        dc.FillRoundRect(new RoundRect(chip, chip.Height * 0.5f), ArcColor.WithOpacity(tokens.Surface, 0.92));
+        dc.StrokeRoundRect(new RoundRect(chip, chip.Height * 0.5f), ArcColor.WithOpacity(tokens.Border, 0.75), new Stroke(1f));
+        layout.Paint(dc, new Point(chip.Left + 7f, chip.Top + 3f), new Paint(tokens.TextSecondary));
+    }
+
     private static Point ComputeDotPosition(GalaxyCustomer c, int idx, string mode, Rect bounds, float cx, float cy, float baseR, bool dense)
     {
         if (mode == "galaxy")
         {
             // 3-arm logarithmic spiral twist for dense galaxy book
             float r = (float)(c.Radius * baseR);
-            float spiralTwist = dense ? r * 0.0085f : 0f;
+            float spiralTwist = dense ? (float)c.Radius * 1.15f : 0f;
             float a = (float)c.AngleRad + spiralTwist;
             return new Point(cx + MathF.Cos(a) * r, cy + MathF.Sin(a) * r * 0.84f);
         }
 
+        // Clusters spread apart and grow with camera zoom so flying in never overlaps neighbours
+        float zoom = baseR / MathF.Max(1f, MathF.Min(bounds.Width, bounds.Height) * 0.43f);
         int bucket = GetClusterBucket(c, idx, mode);
-        float clusterX = bounds.Left + bounds.Width * (0.19f + bucket * 0.31f);
-        float maxClusterR = MathF.Min(bounds.Width * 0.125f, bounds.Height * 0.30f);
+        float clusterX = cx + ClusterOffsetX(bounds, bucket) * zoom;
+        float maxClusterR = MathF.Min(bounds.Width * 0.125f, bounds.Height * 0.30f) * zoom;
 
         // Golden-angle Vogel spiral packing inside each cluster (high-ARR flagship accounts near center!)
         float angle = idx * 2.3999632f;
@@ -996,7 +1018,7 @@ public sealed partial class CustomerGalaxy : Component
             };
             if (health == "At Risk") radiusBase = Math.Min(0.96, radiusBase + 0.12);
 
-            double armAngle = arm * (Math.Tau / 3.0) + radiusBase * 2.65 + (NextUnit() - 0.5) * 0.62;
+            double armAngle = arm * (Math.Tau / 3.0) + radiusBase * 2.2 + (NextUnit() - 0.5) * 0.34;
             string name = prefixes[(i * 7 + arm) % prefixes.Length] + " " + suffixes[(i * 11) % suffixes.Length] + " " + (i % 9 + 1).ToString(CultureInfo.InvariantCulture);
 
             list.Add(new GalaxyCustomer("c" + i.ToString(CultureInfo.InvariantCulture), name, tier, health, arr, seats, armAngle, radiusBase));

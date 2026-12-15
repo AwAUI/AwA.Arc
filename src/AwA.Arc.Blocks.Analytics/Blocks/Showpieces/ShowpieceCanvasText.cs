@@ -91,6 +91,19 @@ internal sealed class ShowpieceCanvasText
         layout.Paint(dc, new Point(x, y), new Paint(color));
     }
 
+    /// <summary>Draws a small hint caption on a translucent surface pill anchored to the stage's bottom-left corner.</summary>
+    public void DrawHintPill(DrawingContext dc, TextEngine? engine, Rect bounds, string text, ArcDesignTokens tokens)
+    {
+        var layout = Get(engine, text, 9.5f, FontWeight.Normal, tabular: false, maxWidth: MathF.Max(60f, bounds.Width - 40f));
+        if (layout is null) return;
+        const float padX = 8f;
+        const float padY = 4f;
+        var pill = new Rect(bounds.Left + 10f, bounds.Bottom - 10f - layout.Height - padY * 2f, layout.Width + padX * 2f, layout.Height + padY * 2f);
+        dc.FillRoundRect(new RoundRect(pill, pill.Height * 0.5f), ArcColor.WithOpacity(tokens.Surface, 0.9));
+        dc.StrokeRoundRect(new RoundRect(pill, pill.Height * 0.5f), ArcColor.WithOpacity(tokens.Border, 0.8), new Stroke(1f));
+        layout.Paint(dc, new Point(pill.Left + padX, pill.Top + padY), new Paint(tokens.TextMuted));
+    }
+
     /// <summary>Draws a crisp floating tooltip card clamped within <paramref name="bounds"/>.</summary>
     public void DrawTooltipCard(
         DrawingContext dc,
