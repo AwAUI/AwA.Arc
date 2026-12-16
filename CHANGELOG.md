@@ -2,6 +2,29 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.11] - 2026-12-17
+
+### 修复
+
+- **`CodeEditor` 首屏视口外行着色延迟修复（AwAUI/AwA.Code#14）**：`CodeEditorSurface` 在绘制期间触发的图层失效此前会被静默丢弃，导致首次打开文件时初始 400px 视口以下的代码行未被调度分词着色，需滚动后才恢复；改为通过绘制作用域延迟提交失效通知。
+- **`SegmentedControl` 滑块闪烁与回弹修复（#5）**：修复 Pixel 主题下重新打开/重新挂载时滑块位置闪烁与回弹的问题。
+
+### 变更与移除
+
+- **移除 `AwAUI.Arc.StreamMark.TextMate` 并统一至 Monarch 语法高亮**：移除 `AwA.Arc.StreamMark.TextMate` 包及 `TextMateSharp` / `TextMateSharp.Grammars`（及其原生 `Onigwrap` / `Oniguruma` 依赖），Markdown 与代码块高亮全面统一复用 `CodeEditor` 底层的纯 .NET Monarch 引擎（`AwAUI.Arc.Monarch` + `AwAUI.Arc.Highlighting` + `MarkdownHighlightPlugin` / `MarkdownCodeHighlighter`）；同步更新 README、第三方声明与 Agent 文档元数据，库包总数调整为 61。
+
+### 依赖
+
+- `Mermaider` 0.19.0 → 0.20.0。
+- 移除 `TextMateSharp`、`TextMateSharp.Grammars`（3.0.1）。
+- 发布包按 AwAUI `v0.2.20` 构建，nupkg 中直接引用的 `AwAUI.*` 框架包版本为 `0.2.20`。
+
+### 测试
+
+- 新增 `CodeEditorPaintInvalidationTests`（覆盖 XML/C# × LF/CRLF 首屏分词着色回归）。
+- 新增 `SegmentedControlReopenTests`（覆盖 Pixel 主题重新打开时滑块稳定性回归）。
+- 更新 `MarkdownPluginsAndChatTests`：以 `MarkdownCodeHighlighter.Shared`（Monarch 桥接）替换原 TextMate 跨行增量高亮测试。
+
 ## [0.1.10] - 2026-12-16
 
 ### 修复
