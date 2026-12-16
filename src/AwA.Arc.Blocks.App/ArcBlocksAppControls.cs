@@ -9,7 +9,19 @@ namespace AwA.Arc.Blocks;
 /// <summary>Registers the <c>AwA.Arc.Blocks.App</c> Tailwind stylesheet.</summary>
 public static class ArcBlocksAppControls
 {
-    public static void Register() => ArcBlocksAppTailwind.Register();
+    public static void Register()
+    {
+        // Base stylesheets must register before this package: same-layer plain utilities
+        // (e.g. .flex-col) entering the cascade after the container-query variants would
+        // win by document order and the wide-layout @[...] rules would never apply (AwAUI/AwA.Arc#14).
+        ArcControls.RegisterPrimitives();
+        ArcChartsControls.Register();
+        ArcTablesControls.Register();
+        ArcExtrasControls.Register();
+        QrCode.ArcQrCodeControls.Register();
+        ArcBlocksCoreControls.Register();
+        ArcBlocksAppTailwind.Register();
+    }
 }
 
 internal static class AppBlockHelpers

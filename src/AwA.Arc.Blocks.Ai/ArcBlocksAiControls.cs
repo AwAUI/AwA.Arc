@@ -12,7 +12,15 @@ namespace AwA.Arc.Blocks;
 /// <summary>Registers the <c>AwA.Arc.Blocks.Ai</c> Tailwind stylesheet.</summary>
 public static class ArcBlocksAiControls
 {
-    public static void Register() => ArcBlocksAiTailwind.Register();
+    public static void Register()
+    {
+        ArcControls.RegisterPrimitives();
+        ArcChartsControls.Register();
+        ArcTablesControls.Register();
+        ArcExtrasControls.Register();
+        ArcBlocksCoreControls.Register();
+        ArcBlocksAiTailwind.Register();
+    }
 }
 
 /// <summary>Reasoning effort level supported by AI models in pickers, composers, and chat headers.</summary>

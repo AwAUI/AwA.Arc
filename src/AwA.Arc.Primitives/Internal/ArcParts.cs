@@ -20,7 +20,8 @@ public static class ArcControls
         ArcThemeManager.AddStyleRegistrar(RegisterPrimitives);
     }
 
-    internal static void RegisterPrimitives() => TailwindStyles.Register();
+    /// <summary>Registers only the AwA.Arc.Primitives Tailwind stylesheet, without replaying theme style registrars. Dependent packages call this before their own stylesheets so base utilities always enter the cascade first (AwAUI/AwA.Arc#14).</summary>
+    public static void RegisterPrimitives() => TailwindStyles.Register();
 
     /// <summary>Registers the bundled AwA.Arc.Primitives Tailwind stylesheet and any loaded AwA.Arc.* stylesheets.</summary>
     public static void Register()

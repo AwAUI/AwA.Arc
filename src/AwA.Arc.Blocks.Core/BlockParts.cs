@@ -15,7 +15,14 @@ namespace AwA.Arc.Blocks;
 /// <summary>Registers the shared <c>AwA.Arc.Blocks.Core</c> Tailwind stylesheet.</summary>
 public static class ArcBlocksCoreControls
 {
-    public static void Register() => ArcBlocksCoreTailwind.Register();
+    public static void Register()
+    {
+        // Cascade ordering: base-package utilities must register before this package's
+        // container-query variants, otherwise same-layer plain rules like .flex-col win
+        // by document order over the @[...] variants (AwAUI/AwA.Arc#14).
+        ArcControls.RegisterPrimitives();
+        ArcBlocksCoreTailwind.Register();
+    }
 }
 
 /// <summary>Tracks whether the latest user interaction was keyboard-driven or pointer-driven.</summary>
