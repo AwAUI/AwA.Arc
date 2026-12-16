@@ -18,7 +18,6 @@
     <InternalsVisibleTo Include="AwA.Arc.Markdown" />
     <InternalsVisibleTo Include="AwA.Arc.StreamMark.Mermaid" />
     <InternalsVisibleTo Include="AwA.Arc.StreamMark.RaTeX" />
-    <InternalsVisibleTo Include="AwA.Arc.StreamMark.TextMate" />
     <InternalsVisibleTo Include="AwA.Arc.Chat" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>

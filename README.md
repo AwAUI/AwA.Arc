@@ -8,14 +8,14 @@ English | [简体中文](README.zh-CN.md)
 
 **The visual language and spring motion of [Arc](https://uiarc.dev), built as native [AwAUI](https://github.com/AwAUI/AwAUI) components on Tailwind v4 and CVA.**
 
-Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **62 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, bundled OFL font families, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, TextMate), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
+Inspired by the architecture and design of [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc), AwA.Arc brings Arc's complete design system to AwAUI across **61 modular packages** — from 120+ core components across 22+ categories and Pro/Special/AI controls to 153 page-level blocks and whole screens, mobile touch components, bundled OFL font families, a Monaco-derived code editor with LSP, StreamMark streaming Markdown (Mermaid, RaTeX math, Monarch highlighting), productivity workspaces (Dock, Ribbon, Workflow, RichTextEditor, DataGrid), and protocol/media/3D engines (A2UI 1.0, Terminal, PDF, Audio, Video, Graphics3D).
 
 ## Why AwA.Arc
 
 - **Native AwAUI + Tailwind v4 + CVA.** Every control is a native AwAUI component styled with compiled Tailwind v4 utilities (`bg-surface`, `text-foreground`, `border-border`, `rounded-control`, `shadow-floating`) backed by `--arc-*` CSS custom properties and CVA variants.
 - **Perceptual OKLCH color system.** Full OKLCH / OKLab gamut mapping (`Oklch`, `ArcColor`, `ArcPaletteGenerator`, `ArcPalette`) with 8 built-in accent presets (`Neutral`, `Violet`, `Blue`, `Green`, `Amber`, `Orange`, `Coral`, `Rose`) and dynamic 10-step derivation from any custom seed color.
 - **Physics spring motion.** Built-in spring solver (`Springs`, `SpringSpec`, `MotionValue`) with CSS Easing 2 `linear(...)` baking, velocity-preserving `UIClock` animation, gesture physics (`RubberBand`, `MomentumProjector`), and app-wide `Full` / `Reduced` / `Off` motion levels.
-- **Modular & NativeAOT ready.** All 62 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
+- **Modular & NativeAOT ready.** All 61 library packages target `net10.0;net11.0` with `IsAotCompatible=true` and `IsTrimmable=true`, and zero runtime reflection.
 - **Full-product breadth.** Go from individual buttons and inputs to entire AI chat surfaces, analytics dashboards, IDE docking workspaces, workflow canvases, spreadsheets, code editors, terminals, PDF/media viewers, and 3D viewports under one token system.
 
 ## Quick Start
@@ -94,9 +94,9 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
-## Packages (62 Total)
+## Packages (61 Total)
 
-All 62 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled. NuGet package IDs use the `AwAUI.Arc*` prefix; assembly names and C# namespaces remain `AwA.Arc*` for source compatibility.
+All 61 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled. NuGet package IDs use the `AwAUI.Arc*` prefix; assembly names and C# namespaces remain `AwA.Arc*` for source compatibility.
 
 ### Core, Theming & Fonts (5)
 
@@ -122,7 +122,7 @@ All 62 library packages under `src/` share one version and target `net10.0;net11
 | `AwAUI.Arc.QrCode` | Zero-dependency ISO/IEC 18004 QR encoder (`QrEncoder`, versions 1–40, payload helpers, SVG export) and `QrCode` component with styled modules, center logo safe cutout, and status overlays. |
 | `AwAUI.Arc.GradientMesh` | Interactive multi-point `GradientMesh` canvas, mesh interpolation math, swatch presets, and CSS/SVG exporter. |
 
-### Markdown, Chat & StreamMark Engine (7)
+### Markdown, Chat & StreamMark Engine (6)
 
 | Package | Contents |
 |---|---|
@@ -132,7 +132,6 @@ All 62 library packages under `src/` share one version and target `net10.0;net11
 | `AwAUI.Arc.StreamMark.Mermaid` | Pure-managed Mermaid diagram plugin powered by `Mermaider` → CSS color resolution → native AwAUI `SvgDocument` vector rendering (zero Skia, zero browser). |
 | `AwAUI.Arc.StreamMark.RaTeX` | Managed LaTeX math plugin over `libratex_ffi` (RaTeX) with embedded KaTeX OpenType math fonts rendered directly via AwAUI glyph runs and vector paths. Pair with a platform native package. |
 | `AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64` | Native macOS arm64 RaTeX FFI binary (`libratex_ffi.dylib`) for `AwAUI.Arc.StreamMark.RaTeX`. |
-| `AwAUI.Arc.StreamMark.TextMate` | Incremental TextMate syntax highlighting plugin for StreamMark using `TextMateSharp` and `TextMateSharp.Grammars`. |
 
 ### Code Editor, LSP & Syntax Highlighting (7)
 
@@ -214,7 +213,7 @@ Teams migrating from **TKCode.Arc** can reference the dedicated [**TKCode.Arc �
 |---|---|
 | `tests/AwA.Arc.Core.Tests` | Core algorithms: OKLCH/OKLab gamut math, 8 accent presets & 10-step palette derivation, spring solver & `MotionValue`, corner styles, pixel presets, gesture physics, formatting, `WordDiff`/`WordPacer`, and `ArcIcons`. |
 | `tests/AwA.Arc.Tests` | Headless UI component tests, interaction flows, and `SoftwareRenderBackend` pixel-rendering verification across `AwA.Arc`, `AwA.Arc.Pro`, and `AwA.Arc.AdvancedCharts`. |
-| `tests/AwA.Arc.Track3.Tests` | `AwA.Arc.QrCode`, `AwA.Arc.GradientMesh`, `AwA.Arc.Monarch`, `AwA.Arc.Highlighting`, `AwA.Arc.StreamMark` (+ Mermaid/RaTeX/TextMate), `AwA.Arc.Markdown`, `AwA.Arc.Chat`, and `AwA.Arc.Editor` (+ Controls/Lsp). |
+| `tests/AwA.Arc.Track3.Tests` | `AwA.Arc.QrCode`, `AwA.Arc.GradientMesh`, `AwA.Arc.Monarch`, `AwA.Arc.Highlighting`, `AwA.Arc.StreamMark` (+ Mermaid/RaTeX), `AwA.Arc.Markdown`, `AwA.Arc.Chat`, and `AwA.Arc.Editor` (+ Controls/Lsp). |
 | `tests/AwA.Arc.Productivity.Tests` | `AwA.Arc.Dock`, `AwA.Arc.Ribbon`, `AwA.Arc.Workflow`, `AwA.Arc.RichTextEditor`, and `AwA.Arc.DataGrid`. |
 | `tests/AwA.Arc.Special.Tests` | All 70 `AwA.Arc.Special` and 51 `AwA.Arc.Special.Ai` interactive components & AI explainers. |
 | `tests/AwA.Arc.BlocksAndMobile.Tests` | `BlockRegistry` instantiation & rendering across all 153 `AwA.Arc.Blocks.*` blocks/screens and all 36 `AwA.Arc.Mobile` components. |
@@ -228,7 +227,7 @@ Building requires the **.NET 11 SDK** (pinned in [`global.json`](global.json)) a
 # Clone AwAUI alongside AwA.Arc (if not already present)
 git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
 
-# Build the entire 71-project solution (62 libraries + 2 gallery projects + 7 test suites)
+# Build the entire solution (61 libraries + 1 tool + 2 gallery projects + 7 test suites)
 dotnet build AwA.Arc.slnx
 
 # Or specify a custom AwAUI checkout path
@@ -260,7 +259,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 | Path | Description |
 |---|---|
-| `src/` | All 62 modular `AwA.Arc.*` library projects (`net10.0;net11.0`, NativeAOT & trimming ready; published as `AwAUI.Arc.*` packages). |
+| `src/` | All 61 modular `AwA.Arc.*` library projects (`net10.0;net11.0`, NativeAOT & trimming ready; published as `AwAUI.Arc.*` packages). |
 | `samples/AwA.Arc.Gallery` | Cross-platform interactive component gallery application. |
 | `samples/AwA.Arc.Gallery.Desktop` | Desktop host for macOS, Windows, and Linux (`--dark`, `--devtools`, `--software`, `--page`). |
 | `tests/` | 7 xUnit test suites covering core math, headless UI rendering, productivity, special/AI, blocks/mobile, and media/protocol packages. |
@@ -270,4 +269,4 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 MIT License — see [LICENSE](LICENSE).
 
-For open-source attributions, font licenses, and third-party notices (Arc, TKCode.Arc, Lucide, `@ant-design/colors`, AwAUI, StreamMark, `remend`, RaTeX & KaTeX fonts, Mermaider, TextMateSharp & Oniguruma, Visual Studio Code / Monaco / Monarch, Sweetie-16 palette, A2UI 1.0, three.js, earcut, meshoptimizer, Draco, Basis Universal, and Zstandard), see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+For open-source attributions, font licenses, and third-party notices (Arc, TKCode.Arc, Lucide, `@ant-design/colors`, AwAUI, StreamMark, `remend`, RaTeX & KaTeX fonts, Mermaider, Visual Studio Code / Monaco / Monarch, Sweetie-16 palette, A2UI 1.0, three.js, earcut, meshoptimizer, Draco, Basis Universal, and Zstandard), see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

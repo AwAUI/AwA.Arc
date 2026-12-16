@@ -8,14 +8,14 @@
 
 **将 [Arc](https://uiarc.dev) 的视觉语言与物理弹簧动效，基于 Tailwind v4 与 CVA 实现为原生 [AwAUI](https://github.com/AwAUI/AwAUI) 组件库。**
 
-AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **62 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件、内置 OFL 开源字体包，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / TextMate）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
+AwA.Arc 借鉴 [AtomUI.Arc (TKCode.Arc)](https://github.com/AIDotNet/TKCode.Arc) 的架构与设计理念，将完整的 Arc 设计系统带入 AwAUI，涵盖 **61 个模块化 NuGet 包**——从 22+ 分类 120+ 主库组件、Pro/Special/AI 特色组件、内置 OFL 开源字体包，到 153 个页面级区块与整页界面、36 个移动端触控组件、Monaco 架构代码编辑器与 LSP、StreamMark 流式 Markdown（Mermaid / RaTeX 公式 / Monarch 高亮）、生产力工作台控件（Dock、Ribbon、Workflow、RichTextEditor、DataGrid），以及协议、媒体与 3D 引擎（A2UI 1.0、Terminal、PDF、Audio、Video、Graphics3D）。
 
 ## 核心亮点
 
 - **原生 AwAUI + Tailwind v4 + CVA。** 每个组件均为原生 AwAUI 控件，通过预编译 Tailwind v4 语义工具类（`bg-surface`、`text-foreground`、`border-border`、`rounded-control`、`shadow-floating` 等）、`--arc-*` CSS 变量与 CVA 变体驱动，无运行时反射开销。
 - **OKLCH 感知色域体系。** 完整实现 OKLCH / OKLab 色域映射（`Oklch`、`ArcColor`、`ArcPaletteGenerator`、`ArcPalette`），内置 8 套强调色预设（`Neutral`、`Violet`、`Blue`、`Green`、`Amber`、`Orange`、`Coral`、`Rose`），并支持从任意十六进制种子色实时推导 10 级明暗色板。
 - **物理弹簧动效引擎。** 内置物理弹簧求解器（`Springs`、`SpringSpec`、`MotionValue`），支持 CSS Easing 2 `linear(...)` 曲线烘焙、`UIClock` 保速弹簧驱动与手势物理（`RubberBand`、`MomentumProjector`），提供全局 `Full` / `Reduced` / `Off` 三级动效控制。
-- **模块化且支持 NativeAOT。** 全部 62 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
+- **模块化且支持 NativeAOT。** 全部 61 个库包均面向 `net10.0;net11.0` 双目标构建，默认启用 `IsAotCompatible=true` 与 `IsTrimmable=true`。
 - **覆盖完整产品形态。** 在同一套设计令牌下，既可按需引入基础按钮与表单，也可直接装配 AI 对话界面、数据分析看板、IDE 停靠工作区、工作流画布、电子表格、代码编辑器、终端、PDF/音视频播放器与 3D 视口。
 
 ## 快速开始
@@ -94,9 +94,9 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
-## 全部 62 个包一览
+## 全部 61 个包一览
 
-`src/` 下的全部 62 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。NuGet 包 ID 使用 `AwAUI.Arc*` 前缀；程序集名与 C# 命名空间仍保持 `AwA.Arc*`，以保证源码兼容。
+`src/` 下的全部 61 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。NuGet 包 ID 使用 `AwAUI.Arc*` 前缀；程序集名与 C# 命名空间仍保持 `AwA.Arc*`，以保证源码兼容。
 
 ### 核心、主题与字体（5）
 
@@ -122,7 +122,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 | `AwAUI.Arc.QrCode` | 零依赖 ISO/IEC 18004 二维码编码器（`QrEncoder`，Version 1–40、常用 Payload 构造与 SVG 导出）及 `QrCode` 控件（自定义模块样式、中心图标安全挖空与状态遮罩）。 |
 | `AwAUI.Arc.GradientMesh` | 交互式多控制点 `GradientMesh` 网格渐变画布、插值算法、色板预设与 CSS/SVG 导出器。 |
 
-### Markdown、对话与 StreamMark 流式引擎（7）
+### Markdown、对话与 StreamMark 流式引擎（6）
 
 | 包名 | 说明 |
 |---|---|
@@ -132,7 +132,6 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 | `AwAUI.Arc.StreamMark.Mermaid` | 纯托管 Mermaid 图表插件：通过 `Mermaider` 生成布局 SVG → 解析 CSS 颜色变量 → 原生 AwAUI `SvgDocument` 矢量绘制（零 Skia、零浏览器）。 |
 | `AwAUI.Arc.StreamMark.RaTeX` | 托管层 LaTeX 公式渲染插件：基于 `libratex_ffi`（RaTeX）与内嵌 KaTeX OpenType 数学字体，需配合平台原生包使用。 |
 | `AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64` | macOS arm64 平台 RaTeX 原生动态库（`libratex_ffi.dylib`）。 |
-| `AwAUI.Arc.StreamMark.TextMate` | 基于 `TextMateSharp` 与 `TextMateSharp.Grammars` 的 StreamMark 按行增量 TextMate 代码高亮插件。 |
 
 ### 代码编辑器、LSP 与语法高亮（7）
 
@@ -214,7 +213,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 |---|---|
 | `tests/AwA.Arc.Core.Tests` | 核心算法：OKLCH/OKLab 色域映射、8 套强调色预设与 10 级调色板推导、弹簧求解与 `MotionValue`、圆角与像素主题、手势物理、格式化、`WordDiff`/`WordPacer` 与 `ArcIcons`。 |
 | `tests/AwA.Arc.Tests` | 无头 UI 组件端到端测试、交互状态流转及 `SoftwareRenderBackend` 像素渲染验证（覆盖 `AwA.Arc`、`AwA.Arc.Pro`、`AwA.Arc.AdvancedCharts`）。 |
-| `tests/AwA.Arc.Track3.Tests` | `QrCode`、`GradientMesh`、`Monarch`、`Highlighting`、`StreamMark`（含 Mermaid / RaTeX / TextMate）、`Markdown`、`Chat` 与 `Editor`（含 Controls / Lsp）。 |
+| `tests/AwA.Arc.Track3.Tests` | `QrCode`、`GradientMesh`、`Monarch`、`Highlighting`、`StreamMark`（含 Mermaid / RaTeX）、`Markdown`、`Chat` 与 `Editor`（含 Controls / Lsp）。 |
 | `tests/AwA.Arc.Productivity.Tests` | `Dock`、`Ribbon`、`Workflow`、`RichTextEditor` 与 `DataGrid`。 |
 | `tests/AwA.Arc.Special.Tests` | 全部 70 个 `AwA.Arc.Special` 与 51 个 `AwA.Arc.Special.Ai` 交互组件和 AI 原理动画。 |
 | `tests/AwA.Arc.BlocksAndMobile.Tests` | 覆盖全部 153 个 `AwA.Arc.Blocks.*` 区块/整页的 `BlockRegistry` 实例化与渲染测试，以及全部 36 个 `AwA.Arc.Mobile` 组件测试。 |
@@ -228,7 +227,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 # 如尚未检出 AwAUI，将其浅克隆至相邻目录
 git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
 
-# 构建完整解决方案（62 个库 + 2 个画廊项目 + 7 个测试套件）
+# 构建完整解决方案（61 个库 + 1 个工具 + 2 个画廊项目 + 7 个测试套件）
 dotnet build AwA.Arc.slnx
 
 # 或通过 MSBuild 属性覆盖 AwAUI 路径
@@ -260,7 +259,7 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 全部 62 个 `AwA.Arc.*` 模块化库项目（`net10.0;net11.0`，支持 NativeAOT 与裁剪；以 `AwAUI.Arc.*` 包 ID 发布）。 |
+| `src/` | 全部 61 个 `AwA.Arc.*` 模块化库项目（`net10.0;net11.0`，支持 NativeAOT 与裁剪；以 `AwAUI.Arc.*` 包 ID 发布）。 |
 | `samples/AwA.Arc.Gallery` | 跨平台交互式组件画廊核心应用。 |
 | `samples/AwA.Arc.Gallery.Desktop` | macOS / Windows / Linux 桌面宿主（支持 `--dark`、`--devtools`、`--software`、`--page`）。 |
 | `tests/` | 7 个 xUnit 测试项目，覆盖核心算法、无头 UI 渲染、生产力、特效/AI、区块/移动端及媒体/协议包。 |
@@ -270,4 +269,4 @@ dotnet run --project samples/AwA.Arc.Gallery.Desktop -- --software --page button
 
 MIT License，详见 [LICENSE](LICENSE)。
 
-关于开源项目致谢、字体许可与第三方声明（Arc、TKCode.Arc、Lucide、`@ant-design/colors`、AwAUI、StreamMark、`remend`、RaTeX 与 KaTeX 字体、Mermaider、TextMateSharp 与 Oniguruma、Visual Studio Code / Monaco / Monarch、Sweetie-16 调色板、A2UI 1.0、three.js、earcut、meshoptimizer、Draco、Basis Universal 与 Zstandard），请参阅 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+关于开源项目致谢、字体许可与第三方声明（Arc、TKCode.Arc、Lucide、`@ant-design/colors`、AwAUI、StreamMark、`remend`、RaTeX 与 KaTeX 字体、Mermaider、Visual Studio Code / Monaco / Monarch、Sweetie-16 调色板、A2UI 1.0、three.js、earcut、meshoptimizer、Draco、Basis Universal 与 Zstandard），请参阅 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

@@ -5,7 +5,6 @@ using AwAUI;
 using AwAUI.UI;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.Core.Highlighting;
-using StreamMark.Highlighting.TextMate;
 using StreamMark.Mermaid;
 using StreamMark.RaTeX;
 
@@ -220,9 +219,10 @@ public sealed class MarkdownPluginsAndChatTests
     }
 
     [Fact]
-    public void TextMateHighlighter_HighlightsIncrementallyAcrossLines()
+    public void MarkdownCodeHighlighter_HighlightsIncrementallyAcrossLines()
     {
-        var highlighter = new TextMateSyntaxHighlighter();
+        ArcHighlighting.Enable();
+        var highlighter = MarkdownCodeHighlighter.Shared;
         Assert.True(highlighter.SupportsLanguage("csharp"));
         Assert.True(highlighter.SupportsLanguage("ts"));
         Assert.False(highlighter.SupportsLanguage("plaintext"));
@@ -235,6 +235,7 @@ public sealed class MarkdownPluginsAndChatTests
         var lines2 = session.Update("public class Foo\n{\n    public int Bar => 42;\n}\n// trailing comment");
         Assert.Equal(5, lines2.Count);
         Assert.Equal(lines1[0], lines2[0]);
+        Assert.Contains(lines2[4], t => t.Foreground != 0 && t.Style.HasFlag(HighlightFontStyle.Italic));
     }
 
     [Fact]

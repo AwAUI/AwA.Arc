@@ -170,14 +170,6 @@ Backslash math delimiter handling (`\(...\)` / `\[...\]`) in `src/AwA.Arc.Stream
 
 - **License:** MIT License
 
-### TextMateSharp, TextMateSharp.Grammars, Onigwrap & Oniguruma (`AwA.Arc.StreamMark.TextMate`)
-
-`AwA.Arc.StreamMark.TextMate` references `TextMateSharp` and `TextMateSharp.Grammars` for incremental TextMate syntax highlighting.
-
-- **TextMateSharp & TextMateSharp.Grammars** — MIT License, Copyright (c) 2021 Daniel Peñalba. Bundled grammars originate from Visual Studio Code (MIT License, Copyright (c) Microsoft Corporation) and upstream grammar repositories (MIT, Apache-2.0, BSD, and TextMate bundle licenses as documented in the package's `cgmanifest.json`).
-- **Onigwrap** — Native P/Invoke wrapper for Oniguruma (MIT License, Copyright (c) 2024 Aikawa Yataro; derived from fluentCODE/onigwrap, MIT License, Copyright (c) 2015 Fluent Solutions).
-- **Oniguruma** — Native regular expression library bundled by Onigwrap (BSD 2-Clause License, Copyright (c) 2002-2021 K.Kosako).
-
 ---
 
 ## 8. Visual Studio Code, Monaco Editor & Monarch (`AwA.Arc.Editor*`, `AwA.Arc.Monarch`, `AwA.Arc.Highlighting`)

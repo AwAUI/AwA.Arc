@@ -67,7 +67,7 @@ public static partial class ComponentDemoRegistry
                 new("Stream", "MarkdownStream?", "null", "Live incremental stream with pacing and reveal effects."),
                 new("StreamReveal", "StreamRevealOptions?", "null", "Configures reveal effect (Fade, SoftEdge, Decode, PixelTrail, BlurIn, Rise), pacing unit (Letter, Word, Phrase), and speed for Append() streams."),
                 new("ShowStreamCaret", "bool", "true", "Shows or hides the breathing stream caret at the active tail."),
-                new("Services", "MarkdownServices?", "null", "Optional plugins (MermaidPlugin, RaTeXPlugin, TextMatePlugin) and link/image policies."),
+                new("Services", "MarkdownServices?", "null", "Optional plugins (MermaidPlugin, RaTeXPlugin, MarkdownHighlightPlugin) and link/image policies."),
                 new("UseMonarchHighlighting", "bool", "true", "Enables built-in 89-language Monarch syntax coloring for fenced code blocks."),
                 new("OpensLinks", "bool", "true", "Opens safe clicked URLs via the host launcher."),
             ]);

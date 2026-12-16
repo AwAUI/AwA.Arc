@@ -18,7 +18,6 @@
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../../src/AwA.Arc.StreamMark.TextMate/AwA.Arc.StreamMark.TextMate.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Editor/AwA.Arc.Editor.csproj" />

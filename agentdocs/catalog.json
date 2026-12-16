@@ -19210,7 +19210,7 @@
           "defaultValue": "null",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional plugins (MermaidPlugin, RaTeXPlugin, TextMatePlugin) and link/image policies."
+          "description": "Optional plugins (MermaidPlugin, RaTeXPlugin, MarkdownHighlightPlugin) and link/image policies."
         },
         {
           "name": "ShowStreamCaret",

@@ -19,7 +19,6 @@
     <Project Path="src/AwA.Arc.StreamMark.Mermaid/AwA.Arc.StreamMark.Mermaid.csproj" />
     <Project Path="src/AwA.Arc.StreamMark.RaTeX/AwA.Arc.StreamMark.RaTeX.csproj" />
     <Project Path="src/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64/AwA.Arc.StreamMark.RaTeX.Native.osx-arm64.csproj" />
-    <Project Path="src/AwA.Arc.StreamMark.TextMate/AwA.Arc.StreamMark.TextMate.csproj" />
     <Project Path="src/AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
     <Project Path="src/AwA.Arc.Chat/AwA.Arc.Chat.csproj" />
     <Project Path="src/AwA.Arc.Editor/AwA.Arc.Editor.csproj" />

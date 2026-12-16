@@ -15748,7 +15748,7 @@ stream.Complete();
 | `OpensLinks` | `bool` | `true` | `set` | `configuration` | Opens safe clicked URLs via the host launcher. |
 | `RevealFadeDuration` | `TimeSpan?` | `null` | `set` | `configuration` | Controls the reveal fade duration setting. |
 | `RevealFadeInReducedMotion` | `bool` | `true` | `set` | `configuration` | Controls the reveal fade in reduced motion behavior or state. |
-| `Services` | `MarkdownServices?` | `null` | `set` | `configuration` | Optional plugins (MermaidPlugin, RaTeXPlugin, TextMatePlugin) and link/image policies. |
+| `Services` | `MarkdownServices?` | `null` | `set` | `configuration` | Optional plugins (MermaidPlugin, RaTeXPlugin, MarkdownHighlightPlugin) and link/image policies. |
 | `ShowStreamCaret` | `bool` | `true` | `set` | `configuration` | Shows or hides the breathing stream caret at the active tail. |
 | `Stream` | `MarkdownStream?` | `null` | `set` | `configuration` | Live incremental stream with pacing and reveal effects. |
 | `StreamReveal` | `StreamRevealOptions?` | `null` | `set` | `configuration` | Configures reveal effect (Fade, SoftEdge, Decode, PixelTrail, BlurIn, Rise), pacing unit (Letter, Word, Phrase), and speed for Append() streams. |
