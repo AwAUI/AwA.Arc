@@ -602,7 +602,7 @@ public sealed partial class NotificationPreferences : Component
 
         var grid = new Div
         {
-            Class = "min-w-0 flex-1 overflow-hidden rounded-[12px] border border-border bg-surface",
+            Class = "min-w-0 overflow-hidden rounded-[12px] border border-border bg-surface @[880px]:flex-1",
             OnKeyDown = e => HandleGridKey(e, events.Count, channels.Count),
             Children = [headerGroup, bodyGroup],
         };
