@@ -2,6 +2,29 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.10] - 2026-12-16
+
+### 修复
+
+- **通知偏好矩阵塌陷与点击无响应修复（#14）**：
+  - `NotificationPreferences` 矩阵的 `flex-1` 限定到 `@[880px]` 横向布局，修复纵向 flex 容器中矩阵塌陷至约 2px、单元格点击不翻转 `aria-checked`、不触发 `OnChange` 的问题（在 AwAUI 0.2.18 上即可生效）。
+  - 所有 `AwA.Arc.Blocks.*` 包注册入口改为链式注册：先基元与基础包（Primitives/Charts/Tables/Extras 及按依赖的 QrCode/GradientMesh/AdvancedCharts），再 Blocks.Core，最后自身样式表。修复注册顺序使 `arc.css` 同层 `.flex-col` 按文档顺序压过 `@[880px]:flex-row` 容器查询变体、宽屏布局永不生效的级联问题；`ArcControls.RegisterPrimitives()` 公开以便依赖包固定基元注册顺序。
+- **Showpieces 布局打磨**：GPU 视觉审查后修复 `SemanticZoom` 紧凑宽度舞台塌陷为 0px、`ExplodedView` 3D 投影与标注碰撞等问题。
+
+### 新增与完善
+
+- **Agent 文档生成系统**：新增可复现的 llms.txt、逐项 Markdown 目录、机器可读 API 元数据、组合部件文档与静态 NetWasm 打包，让编码代理获取准确的 AwA.Arc 指引。
+
+### 依赖
+
+- 发布包按 AwAUI `v0.2.20` 构建（含 flex 简写 `flex-basis: 0%` 引擎修复），nupkg 中直接引用的 `AwAUI.*` 框架包版本为 `0.2.20`。
+- TextMateSharp/TextMateSharp.Grammars 2.0.5 → 3.0.1；Microsoft.NET.Test.Sdk 18.0.1 → 18.13.0；xunit.runner.visualstudio 3.1.5 → 4.0.2。
+
+### 测试
+
+- 新增 `NotificationPreferencesLayoutTests` 宽窄双布局回归：820px 预览堆叠于矩阵下方、1440px 容器查询切换为行布局、真实点击翻转 `aria-checked` 且恰好一次 `OnChange`。
+- Gallery 区块计数、Showpieces 交互与 bundle 排除项同步。
+
 ## [0.1.9] - 2026-12-15
 
 ### 依赖
