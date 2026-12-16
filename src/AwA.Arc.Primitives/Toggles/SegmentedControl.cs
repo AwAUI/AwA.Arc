@@ -22,15 +22,22 @@ public sealed record SegmentedOption(
 /// </summary>
 public sealed partial class SegmentedControl : Component
 {
+    // Always reserve a 1px border so removing SegmentFallbackActiveClass when the sliding thumb
+    // mounts on frame 1 does not shift active segment geometry and trigger a spurious mount transition.
     private const string SegmentBaseClass =
-        "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[14px] font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
+        "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[14px] border border-transparent font-medium whitespace-nowrap transition-colors outline-none select-none cursor-pointer " +
         "focus-visible:ring-2 focus-visible:ring-focus-ring " +
         "disabled:pointer-events-none disabled:opacity-45 " +
         "data-[state=active]:text-foreground " +
         "data-[state=inactive]:bg-transparent data-[state=inactive]:text-muted data-[state=inactive]:hover:text-foreground";
 
     private const string SegmentFallbackActiveClass =
-        "data-[state=active]:bg-surface data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-resting";
+        "data-[state=active]:bg-surface data-[state=active]:border-border data-[state=active]:shadow-resting";
+
+    // Use a 2-function affine translation so smooth spring interpolation stays active while avoiding
+    // single-function leaf translation slots whose generation can go stale in cached parent display lists.
+    private static string FormatThumbTransform(float left) =>
+        string.Concat("translateX(", left.ToString("0.##", CultureInfo.InvariantCulture), "px) translateY(0px)");
 
     private readonly ControllableState<string> _value = new(StringComparer.Ordinal);
     private readonly Ref<Element> _trackRef = new();
@@ -59,6 +66,12 @@ public sealed partial class SegmentedControl : Component
     {
         _itemRefs?.Clear();
         _itemRefs = null;
+        _lastMeasuredKey = null;
+        _lastTrackWidth = float.NaN;
+        _lastItemRelLeft = float.NaN;
+        _lastItemWidth = float.NaN;
+        _appliedLeft = 0f;
+        _appliedWidth = 0f;
     }
 
     private Ref<Element> GetItemRef(string key)
@@ -164,9 +177,9 @@ public sealed partial class SegmentedControl : Component
                 Ref = _thumbRef,
                 Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[14px] border border-border bg-surface shadow-resting",
                 Style = string.Concat(
-                    "transform: translateX(",
-                    left.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px); width: ",
+                    "transform: ",
+                    FormatThumbTransform(left),
+                    "; width: ",
                     width.ToString("0.##", CultureInfo.InvariantCulture),
                     "px;"),
             };
@@ -221,8 +234,8 @@ public sealed partial class SegmentedControl : Component
                 if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
                 {
                     thumbEl.SetStyleOverrides([
-                        new("transform", FormattableString.Invariant($"translateX({left:0.##}px)")),
-                        new("width", FormattableString.Invariant($"{width:0.##}px")),
+                        new("transform", FormatThumbTransform(left)),
+                        new("width", string.Concat(width.ToString("0.##", CultureInfo.InvariantCulture), "px")),
                     ]);
                     return;
                 }
