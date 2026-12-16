@@ -162,6 +162,10 @@ internal sealed class CodeEditorSurface : IDisposable
     private int _bracketColorBase = -1;
     private int _bracketColorCount;
 
+    private int _paintDepth;
+    private CodeEditorLayers _deferredLayers;
+    private IDisposable? _deferredInvalidation;
+
     private double _viewportWidth = 640;
     private double _viewportHeight = 400;
     private double _gutterWidth = 48;
@@ -469,6 +473,9 @@ internal sealed class CodeEditorSurface : IDisposable
         _caretAnimating = false;
         _stabilizeTimer?.Dispose();
         _stabilizeTimer = null;
+        _deferredInvalidation?.Dispose();
+        _deferredInvalidation = null;
+        _deferredLayers = CodeEditorLayers.None;
         ClearViewLineCache();
         _textCache.Clear();
         _lineNumberGlyphCache.Clear();
@@ -629,9 +636,80 @@ internal sealed class CodeEditorSurface : IDisposable
 
     internal Color ResolveTokenColor(int colorId) => _textCache.ResolveColor(colorId, _palette.Foreground);
 
+    private PaintScope EnterPaint()
+    {
+        _paintDepth++;
+        return new PaintScope(this);
+    }
+
+    private readonly ref struct PaintScope(CodeEditorSurface surface)
+    {
+        public void Dispose() => surface._paintDepth--;
+    }
+
+    private void DeferInvalidation(CodeEditorLayers layers)
+    {
+        if (_disposed) return;
+        if (_deferredInvalidation is not null)
+        {
+            _deferredLayers |= layers;
+            return;
+        }
+        if (_root?.Clock is { } clock)
+        {
+            _deferredLayers |= layers;
+            _deferredInvalidation = clock.Schedule(TimeSpan.Zero, FlushDeferredInvalidation);
+        }
+        else if (Reactive.CurrentThreadDispatcher is { } dispatcher)
+        {
+            _deferredLayers |= layers;
+            var pending = new DeferredInvalidationToken();
+            _deferredInvalidation = pending;
+            dispatcher.Post(() =>
+            {
+                if (!pending.Cancelled) FlushDeferredInvalidation();
+            });
+        }
+        else
+        {
+            // Nothing can run after this frame: keep the previous immediate behavior.
+            InvalidateLayersNow(layers);
+        }
+    }
+
+    private void FlushDeferredInvalidation()
+    {
+        _deferredInvalidation = null;
+        var layers = _deferredLayers;
+        _deferredLayers = CodeEditorLayers.None;
+        if (_disposed || layers == CodeEditorLayers.None) return;
+        InvalidateLayers(layers);
+    }
+
+    private sealed class DeferredInvalidationToken : IDisposable
+    {
+        public bool Cancelled { get; private set; }
+        public void Dispose() => Cancelled = true;
+    }
+
     public void InvalidateKeybindings() => _keybindingResolver = null;
 
     public void InvalidateLayers(CodeEditorLayers layers)
+    {
+        if (_paintDepth > 0)
+        {
+            // A layer's Draw callback can change editor state (minimap paint forces tokenization, which raises a
+            // tokens-changed event; text paint can resolve real font metrics). AwAUI clears every dirty flag at the
+            // end of the frame, so an InvalidatePaint issued while a layer is painting is dropped and layers that
+            // already painted keep a stale display list until something else repaints them (AwA.Code#14: lines
+            // below the pre-layout viewport stayed uncolored until scrolled). Replay it after the frame instead.
+            DeferInvalidation(layers);
+            return;
+        }
+        InvalidateLayersNow(layers);
+    }
+
+    private void InvalidateLayersNow(CodeEditorLayers layers)
     {
         if ((layers & CodeEditorLayers.Background) != 0) _bgEl?.InvalidatePaint();
         if ((layers & CodeEditorLayers.Selection) != 0) _selEl?.InvalidatePaint();
@@ -943,6 +1021,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderBackground(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
         dc.FillRect(new Rect(0, 0, size.Width, size.Height), _palette.Background);
@@ -1104,6 +1183,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderSelection(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_editor.ViewModel is not { } vm) return;
         var selections = vm.GetSelections();
         var hasSelection = false;
@@ -1155,6 +1235,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderText(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_metrics.IsPlaceholder)
         {
             UpdateFont(paint.TextEngine);
@@ -1230,6 +1311,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderDecorations(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_editor.ViewModel is not { } vm) return;
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
@@ -1326,6 +1408,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderCursors(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_editor.ViewModel is not { } vm) return;
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
@@ -1418,6 +1501,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderGutter(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
         dc.FillRect(new Rect(0, 0, (float)_gutterWidth, size.Height), _palette.GutterBackground);
@@ -1734,6 +1818,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderMinimap(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_minimapWidth <= 0 || _editor.ViewModel is not { } vm) return;
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
@@ -1901,6 +1986,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderOverviewRuler(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
         var left = (float)(_viewportWidth - _overviewWidth);
@@ -1936,6 +2022,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
     public void RenderScrollBars(DrawingSurfacePaintContext paint)
     {
+        using var paintScope = EnterPaint();
         if (_editor.ViewModel is not { } vm) return;
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
@@ -3200,6 +3287,9 @@ internal sealed class CodeEditorSurface : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _deferredInvalidation?.Dispose();
+        _deferredInvalidation = null;
+        _deferredLayers = CodeEditorLayers.None;
         _editor.MarkerService.MarkerChanged -= OnMarkersChanged;
         Detach();
         _caretRenderedPositions.Clear();
