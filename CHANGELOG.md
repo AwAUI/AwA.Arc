@@ -2,6 +2,25 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.13] - 2026-12-17
+
+### 性能优化
+
+- **Illustrations 批量绘制与矢量管线重构（`67d4cd5`）**：新增 `IllustrationArcDrawing`（含 `IllustrationBrandMark` 内置矢量品牌图标与 `CubicCurveLut` 弧长参数化查找表），将 `DataFlow`、`Illustration`、`MultiRegionFailover`、`PaymentFlow` 与 `VectorSearch` 迁移至 AwAUI `0.2.22` 批量绘制管线，并同步更新 `IllustrationGlyphs`、`IllustrationRendererPalette` 与 Gallery `IllustrationsDemo`；`VectorSearchDocument` 新增 `SourceMark`、`PlaneX`、`PlaneY` 字段，`VectorSearchIndex` 新增 `Project16` 16 维确定性随机投影。
+
+### 修复与完善
+
+- **`CodeEditor` 查找匹配高亮与面板控件**：`FindController` 为当前匹配与其余匹配添加边框/圆角样式以及 Overview Ruler / Minimap 标记，并将查找与替换输入框统一切换为 `ControlSize.Small`；`CodeEditorSurface` 在选区与文本之上单独绘制 `arc-find-match-current` 边框，避免活动匹配被选区遮挡。
+
+### 依赖
+
+- 发布包按 AwAUI `v0.2.22` 构建，nupkg 中直接引用的 `AwAUI.*` 框架包版本为 `0.2.22`。
+
+### 测试与验证
+
+- 新增 `BracketPairTokenizerSourceTests`，刷新 `IllustrationsFidelityTests` 与 `ParityTrack2Tests`。
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误；`AwA.Arc.Core.Tests`（19 项）与 `AwA.Arc.Tests` 变更相关测试（33 项）全部通过。
+
 ## [0.1.12] - 2026-12-17
 
 ### 依赖与构建
