@@ -1162,9 +1162,28 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private IDisposable ScheduleAnimationFrame(Action callback)
     {
+        // 宿主窗口模式对齐 UIHost 帧周期（随显示器刷新率 60Hz / 120Hz ProMotion 同步），消除硬编码 16ms 定时器的异步拍频抖动。
+        if (Root?.Host is { } host)
+        {
+            var cancelled = false;
+            Action<UIHost>? onFrame = null;
+            onFrame = h =>
+            {
+                h.FrameCompleted -= onFrame;
+                if (!cancelled && !Model.IsDisposed()) callback();
+            };
+            host.FrameCompleted += onFrame;
+            host.RequestFrame();
+            return RegistrationDisposable.ToDisposable(() =>
+            {
+                if (cancelled) return;
+                cancelled = true;
+                host.FrameCompleted -= onFrame;
+            });
+        }
         if (Root?.Clock is { } clock)
         {
-            return clock.Schedule(TimeSpan.FromMilliseconds(16), callback);
+            return clock.Schedule(TimeSpan.FromMilliseconds(8), callback);
         }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is not null) dispatcher.Post(callback);
@@ -1227,7 +1246,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 {
                     _surface.UpdateMaxLineWidth(reset: false);
                     _surface.ScheduleVisibleLinesStabilized();
-                    _surface.InvalidateLayers(CodeEditorLayers.All);
+                    _surface.InvalidateLayers(CodeEditorLayers.All & ~CodeEditorLayers.OverviewRuler);
                 }
                 else if (scroll.ScrollLeftChanged)
                 {

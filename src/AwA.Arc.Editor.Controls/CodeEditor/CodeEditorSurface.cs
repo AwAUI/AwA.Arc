@@ -134,12 +134,32 @@ internal sealed class CodeEditorSurface : IDisposable
     private int _minimapThemeRevision;
     private bool _minimapCacheRenderCharacters = true;
     private bool _minimapProjected;
+    private DisplayList? _minimapContentDisplayList;
+    private int _minimapContentVersion = -1;
+    private int _minimapContentLineCount = -1;
+    private int _minimapContentStartLine = -1;
+    private int _minimapContentEndLine = -1;
+    private int _minimapContentMaxCols = -1;
+    private int _minimapContentThemeRevision = -1;
+    private int _minimapContentMarkersRevision = -1;
+    private int _minimapContentScale = -1;
+    private bool _minimapContentRenderCharacters;
+    private bool _minimapContentProjected;
+    private float _minimapContentLeft;
+    private float _minimapContentWidth;
+    private float _minimapContentHeight;
+    private int _markersRevision;
     private bool _hoveringMinimap;
     private bool _markersCacheDirty = true;
     private Point _lastHoverLocal = new(float.NaN, float.NaN);
     private KeyModifiers _lastHoverModifiers;
     private double _maxObservedLineWidth;
     private double _lastAppliedMaxLineWidth = -1;
+    private int _lastMaxLineWidthStartLine = -1;
+    private int _lastMaxLineWidthEndLine = -1;
+    private float _lastPaintScale = 1f;
+    private bool _wheelVisualSubpixel;
+    private bool _inWheelScroll;
     private IDisposable? _stabilizeTimer;
     private long _capturedPointerId = long.MinValue;
 
@@ -265,6 +285,7 @@ internal sealed class CodeEditorSurface : IDisposable
             if (resources[i] == myUri)
             {
                 _markersCacheDirty = true;
+                _markersRevision++;
                 InvalidateLayers(CodeEditorLayers.OverviewRuler | CodeEditorLayers.Minimap);
                 return;
             }
@@ -278,6 +299,8 @@ internal sealed class CodeEditorSurface : IDisposable
             if (!line.IsOwnedByCache) line.Dispose();
         }
         _viewLineCache.Clear();
+        _lastMaxLineWidthStartLine = -1;
+        _lastMaxLineWidthEndLine = -1;
     }
 
     internal void InvalidateLineCache()
@@ -542,6 +565,9 @@ internal sealed class CodeEditorSurface : IDisposable
         _stabilizeTimer?.Dispose();
         _stabilizeTimer = null;
         _hoveringMinimap = false;
+        _wheelRemainderX = 0;
+        _wheelRemainderY = 0;
+        _wheelVisualSubpixel = false;
         ResetHoverTracking();
         if (!_disposed && _root is not null)
         {
@@ -878,6 +904,14 @@ internal sealed class CodeEditorSurface : IDisposable
     {
         if (_editor.ViewModel is not { } vm) return;
         var vp = vm.ViewLayout.GetLinesViewportData();
+        if (!reset
+            && vp.StartLineNumber == _lastMaxLineWidthStartLine
+            && vp.EndLineNumber == _lastMaxLineWidthEndLine)
+        {
+            return;
+        }
+        _lastMaxLineWidthStartLine = vp.StartLineNumber;
+        _lastMaxLineWidthEndLine = vp.EndLineNumber;
         var visibleRange = VisibleRangeOf(vm, vp);
         double maxW = reset ? 0 : _maxObservedLineWidth;
         for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
@@ -895,10 +929,36 @@ internal sealed class CodeEditorSurface : IDisposable
 
     // ---- Coordinate Helpers ----
 
+    private double SnapSubpixelToDevicePixel(double rem)
+    {
+        if (!_wheelVisualSubpixel || rem == 0) return 0;
+        var scale = _lastPaintScale > 0f ? (double)_lastPaintScale : 1.0;
+        if (scale <= 1.01) return 0;
+        return Math.Truncate(rem * scale) / scale;
+    }
+
+    private double GetVisualScrollTop(EditorViewModel vm)
+    {
+        var top = vm.ViewLayout.GetCurrentScrollTop();
+        var sub = SnapSubpixelToDevicePixel(_wheelRemainderY);
+        if (sub == 0) return top;
+        var maxScroll = Math.Max(0, vm.ViewLayout.GetScrollHeight() - _viewportHeight);
+        return Math.Clamp(top + sub, 0, maxScroll);
+    }
+
+    private double GetVisualScrollLeft(EditorViewModel vm)
+    {
+        var left = vm.ViewLayout.GetCurrentScrollLeft();
+        var sub = SnapSubpixelToDevicePixel(_wheelRemainderX);
+        if (sub == 0) return left;
+        var maxScroll = Math.Max(0, vm.ViewLayout.GetScrollWidth() - _contentWidth);
+        return Math.Clamp(left + sub, 0, maxScroll);
+    }
+
     public double GetY(int viewLineNumber)
     {
         if (_editor.ViewModel is not { } vm) return 0;
-        return vm.ViewLayout.GetVerticalOffsetForLineNumber(viewLineNumber) - vm.ViewLayout.GetCurrentScrollTop();
+        return vm.ViewLayout.GetVerticalOffsetForLineNumber(viewLineNumber) - GetVisualScrollTop(vm);
     }
 
     public double GetX(int viewLineNumber, int viewColumn)
@@ -906,7 +966,7 @@ internal sealed class CodeEditorSurface : IDisposable
         if (_editor.ViewModel is not { } vm) return _gutterWidth;
         var vp = vm.ViewLayout.GetLinesViewportData();
         var shaped = GetShapedLine(viewLineNumber, VisibleRangeOf(vm, vp));
-        return _gutterWidth + shaped.GetX(viewColumn) - vm.ViewLayout.GetCurrentScrollLeft();
+        return _gutterWidth + shaped.GetX(viewColumn) - GetVisualScrollLeft(vm);
     }
 
     internal double MeasurePreeditAdvance(string text, int charCount)
@@ -1100,10 +1160,11 @@ internal sealed class CodeEditorSurface : IDisposable
         dc.FillRect(new Rect(0, 0, size.Width, size.Height), _palette.Background);
         if (_editor.ViewModel is not { } vm) return;
 
+        if (paint.Scale > 0f) _lastPaintScale = paint.Scale;
         var vp = vm.ViewLayout.GetLinesViewportData();
         var visibleRange = VisibleRangeOf(vm, vp);
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
         var primaryViewLine = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(vm.GetPosition()).LineNumber;
 
         dc.Save();
@@ -1284,8 +1345,8 @@ internal sealed class CodeEditorSurface : IDisposable
         var size = paint.ContentBox.Size;
         var vp = vm.ViewLayout.GetLinesViewportData();
         var visibleRange = VisibleRangeOf(vm, vp);
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
         var selColor = _focused ? _palette.SelectionBackground : _palette.InactiveSelectionBackground;
 
         dc.Save();
@@ -1335,10 +1396,16 @@ internal sealed class CodeEditorSurface : IDisposable
         var dc = paint.DrawingContext;
         var size = paint.ContentBox.Size;
 
+        if (paint.Scale > 0f) _lastPaintScale = paint.Scale;
         var vp = vm.ViewLayout.GetLinesViewportData();
-        var visibleRange = VisibleRangeOf(vm, vp);
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var rawScrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
+        var startLine = scrollTop < rawScrollTop ? Math.Max(1, vp.StartLineNumber - 1) : vp.StartLineNumber;
+        var endLine = scrollTop > rawScrollTop ? Math.Min(vm.GetLineCount(), vp.EndLineNumber + 1) : vp.EndLineNumber;
+        var visibleRange = startLine == vp.StartLineNumber && endLine == vp.EndLineNumber
+            ? VisibleRangeOf(vm, vp)
+            : new EditorTextRange(startLine, 1, endLine, vm.GetLineMaxColumn(endLine));
         var visibleRight = scrollLeft + _contentWidth;
 
         // Tell model which lines are visible so background tokenization prioritizes them
@@ -1348,7 +1415,7 @@ internal sealed class CodeEditorSurface : IDisposable
         dc.ClipRect(new Rect((float)_gutterWidth, 0, (float)_contentWidth, size.Height));
         try
         {
-            for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
+            for (var line = startLine; line <= endLine; line++)
             {
                 var shaped = GetShapedLine(line, visibleRange);
                 var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
@@ -1409,8 +1476,8 @@ internal sealed class CodeEditorSurface : IDisposable
 
         var vp = vm.ViewLayout.GetLinesViewportData();
         var visibleRange = VisibleRangeOf(vm, vp);
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
         var decorations = vm.GetDecorationsInViewport(visibleRange);
         var whitespaceMode = _editor.RenderWhitespace;
         var drawWhitespace = !string.Equals(whitespaceMode, "none", StringComparison.Ordinal)
@@ -1570,8 +1637,8 @@ internal sealed class CodeEditorSurface : IDisposable
 
             var cursorStyle = _editor.CursorStyle;
             var charW = (float)Math.Max(4, _metrics.CharWidth);
-            var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
-            var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
+            var scrollLeft = GetVisualScrollLeft(vm);
+            var scrollTop = GetVisualScrollTop(vm);
             var cursorColor = _cursorOpacity < 0.999f
                 ? CodeEditorPalette.WithAlpha(_palette.CursorColor, _palette.CursorColor.A * _cursorOpacity)
                 : _palette.CursorColor;
@@ -1646,8 +1713,12 @@ internal sealed class CodeEditorSurface : IDisposable
 
         if (_editor.ViewModel is not { } vm) return;
 
+        if (paint.Scale > 0f) _lastPaintScale = paint.Scale;
         var vp = vm.ViewLayout.GetLinesViewportData();
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var rawScrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var scrollTop = GetVisualScrollTop(vm);
+        var startLine = scrollTop < rawScrollTop ? Math.Max(1, vp.StartLineNumber - 1) : vp.StartLineNumber;
+        var endLine = scrollTop > rawScrollTop ? Math.Min(vm.GetLineCount(), vp.EndLineNumber + 1) : vp.EndLineNumber;
         var primaryModelLine = vm.GetPosition().LineNumber;
 
         double beforeWidth = 0;
@@ -1658,11 +1729,11 @@ internal sealed class CodeEditorSurface : IDisposable
             else afterWidth += col.EffectiveWidth;
         }
         var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
-        var lastModelLine = vp.StartLineNumber > 1
-            ? vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(vp.StartLineNumber - 1, 1)).LineNumber
+        var lastModelLine = startLine > 1
+            ? vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(startLine - 1, 1)).LineNumber
             : -1;
 
-        for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
+        for (var line = startLine; line <= endLine; line++)
         {
             var modelPos = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(line, 1));
             var isFirst = modelPos.LineNumber != lastModelLine;
@@ -1702,10 +1773,12 @@ internal sealed class CodeEditorSurface : IDisposable
     {
         _minimapCacheVersion = -1;
         _minimapSegmentCache.Clear();
+        _minimapContentDisplayList = null;
     }
 
     internal void InvalidateMinimapForTokenRanges(IReadOnlyList<ModelTokensChangedRange> ranges)
     {
+        _minimapContentDisplayList = null;
         if (_minimapSegmentCache.Count == 0 || ranges.Count == 0) return;
         if (!MinimapUsesProjection && _editor.ViewModel is { } vm && vm.GetLineCount() == _editor.Model.GetLineCount())
         {
@@ -1947,6 +2020,14 @@ internal sealed class CodeEditorSurface : IDisposable
             repaint = true;
         }
         _minimapCacheVersion = change.VersionId;
+        if (repaint)
+        {
+            _minimapContentDisplayList = null;
+        }
+        else if (_minimapContentDisplayList is not null && _minimapContentVersion == change.VersionId - 1)
+        {
+            _minimapContentVersion = change.VersionId;
+        }
         return repaint;
     }
 
@@ -2023,6 +2104,7 @@ internal sealed class CodeEditorSurface : IDisposable
                     || model.Tokenization.HasAccurateTokensForLine(Math.Max(1, targetTokenLine - MaxMinimapTokenizeLinesPerPaint))))
             {
                 model.Tokenization.ForceTokenization(targetTokenLine);
+                _minimapContentDisplayList = null;
             }
         }
 
@@ -2039,6 +2121,7 @@ internal sealed class CodeEditorSurface : IDisposable
             || _minimapProjected != projected)
         {
             _minimapSegmentCache.Clear();
+            _minimapContentDisplayList = null;
             _minimapProjected = projected;
             _minimapCacheVersion = ver;
             _minimapCacheLineCount = lineCount;
@@ -2047,98 +2130,135 @@ internal sealed class CodeEditorSurface : IDisposable
             _minimapCacheRenderCharacters = renderCharacters;
         }
 
-        var tokenAlpha = renderCharacters ? 0.80f : 0.64f;
-        var barH = MathF.Max(1f, (float)(pxPerLine * (renderCharacters ? 0.68 : 0.78)));
-        var maxRight = left + (float)_minimapWidth - 2f;
-        bool nonOverlappingRows = barH <= pxPerLine + 0.001;
-        if (nonOverlappingRows)
-        {
-            foreach (var list in _minimapColorBatches.Values)
-            {
-                list.Clear();
-                _minimapRectListPool.Add(list);
-            }
-            _minimapColorBatches.Clear();
-        }
-
-        for (var line = startLine; line <= endLine; line++)
-        {
-            if (!_minimapSegmentCache.TryGetValue(line, out var segments))
-            {
-                segments = projected
-                    ? MeasureProjectedMinimapSegments(vm, line, maxCols)
-                    : MeasureModelMinimapSegments(line, maxCols);
-                if (_minimapSegmentCache.Count >= MaxMinimapSegmentCacheEntries)
-                {
-                    EvictDistantMinimapSegments(startLine, endLine);
-                }
-                _minimapSegmentCache[line] = segments;
-            }
-            if (segments.Length == 0) continue;
-
-            var y = (float)((line - startLine) * pxPerLine);
-            for (var segIdx = 0; segIdx < segments.Length; segIdx++)
-            {
-                var seg = segments[segIdx];
-                var bx = left + 4f + seg.StartCol * charW;
-                if (bx >= maxRight) break;
-                var bw = MathF.Max(1.4f, (seg.EndCol - seg.StartCol) * charW);
-                if (bx + bw > maxRight) bw = MathF.Max(1f, maxRight - bx);
-                var rect = new Rect(bx, y, bw, barH);
-                var color = CodeEditorPalette.WithAlpha(seg.Color, tokenAlpha);
-                if (nonOverlappingRows)
-                {
-                    if (!_minimapColorBatches.TryGetValue(color, out var list))
-                    {
-                        if (_minimapRectListPool.Count > 0)
-                        {
-                            int last = _minimapRectListPool.Count - 1;
-                            list = _minimapRectListPool[last];
-                            _minimapRectListPool.RemoveAt(last);
-                        }
-                        else
-                        {
-                            list = new List<Rect>(64);
-                        }
-                        _minimapColorBatches[color] = list;
-                    }
-                    list.Add(rect);
-                }
-                else
-                {
-                    dc.FillRect(rect, color);
-                }
-            }
-        }
-
-        if (nonOverlappingRows)
-        {
-            foreach (var (color, list) in _minimapColorBatches)
-            {
-                if (list.Count > 0)
-                {
-                    dc.FillRects(CollectionsMarshal.AsSpan(list), color);
-                }
-            }
-        }
-
-        // Diagnostic marker indicator bands on the minimap
         EnsureMarkersCached();
-        for (var i = 0; i < _cachedMarkers.Count; i++)
+        var minimapWidthF = (float)_minimapWidth;
+        var cachedContent = _minimapContentDisplayList;
+        if (cachedContent is null
+            || _minimapContentVersion != ver
+            || _minimapContentLineCount != lineCount
+            || _minimapContentStartLine != startLine
+            || _minimapContentEndLine != endLine
+            || _minimapContentMaxCols != maxCols
+            || _minimapContentThemeRevision != _minimapThemeRevision
+            || _minimapContentMarkersRevision != _markersRevision
+            || _minimapContentScale != scale
+            || _minimapContentRenderCharacters != renderCharacters
+            || _minimapContentProjected != projected
+            || _minimapContentLeft != left
+            || _minimapContentWidth != minimapWidthF
+            || _minimapContentHeight != size.Height)
         {
-            var marker = _cachedMarkers[i];
-            if (marker.Severity is not (MarkerSeverity.Error or MarkerSeverity.Warning)) continue;
-            var mLine = Math.Clamp(marker.StartLineNumber, 1, Math.Max(1, modelLineCount));
-            var viewLine = projected
-                ? vm.CoordinatesConverter.ConvertModelPositionToViewPosition(new TextPosition(mLine, 1)).LineNumber
-                : mLine;
-            if (viewLine < startLine || viewLine > endLine) continue;
-            var my = (float)((viewLine - startLine) * pxPerLine);
-            var bandColor = marker.Severity == MarkerSeverity.Error
-                ? CodeEditorPalette.WithAlpha(_palette.Error, 0.72f)
-                : CodeEditorPalette.WithAlpha(_palette.Warning, 0.68f);
-            dc.FillRect(new Rect(left + 1f, my, (float)_minimapWidth - 1f, MathF.Max(2f, (float)pxPerLine)), bandColor);
+            using var mmDc = new DrawingContext();
+            var tokenAlpha = renderCharacters ? 0.80f : 0.64f;
+            var barH = MathF.Max(1f, (float)(pxPerLine * (renderCharacters ? 0.68 : 0.78)));
+            var maxRight = left + minimapWidthF - 2f;
+            bool nonOverlappingRows = barH <= pxPerLine + 0.001;
+            if (nonOverlappingRows)
+            {
+                foreach (var list in _minimapColorBatches.Values)
+                {
+                    list.Clear();
+                    _minimapRectListPool.Add(list);
+                }
+                _minimapColorBatches.Clear();
+            }
+
+            for (var line = startLine; line <= endLine; line++)
+            {
+                if (!_minimapSegmentCache.TryGetValue(line, out var segments))
+                {
+                    segments = projected
+                        ? MeasureProjectedMinimapSegments(vm, line, maxCols)
+                        : MeasureModelMinimapSegments(line, maxCols);
+                    if (_minimapSegmentCache.Count >= MaxMinimapSegmentCacheEntries)
+                    {
+                        EvictDistantMinimapSegments(startLine, endLine);
+                    }
+                    _minimapSegmentCache[line] = segments;
+                }
+                if (segments.Length == 0) continue;
+
+                var y = (float)((line - startLine) * pxPerLine);
+                for (var segIdx = 0; segIdx < segments.Length; segIdx++)
+                {
+                    var seg = segments[segIdx];
+                    var bx = left + 4f + seg.StartCol * charW;
+                    if (bx >= maxRight) break;
+                    var bw = MathF.Max(1.4f, (seg.EndCol - seg.StartCol) * charW);
+                    if (bx + bw > maxRight) bw = MathF.Max(1f, maxRight - bx);
+                    var rect = new Rect(bx, y, bw, barH);
+                    var color = CodeEditorPalette.WithAlpha(seg.Color, tokenAlpha);
+                    if (nonOverlappingRows)
+                    {
+                        if (!_minimapColorBatches.TryGetValue(color, out var list))
+                        {
+                            if (_minimapRectListPool.Count > 0)
+                            {
+                                int last = _minimapRectListPool.Count - 1;
+                                list = _minimapRectListPool[last];
+                                _minimapRectListPool.RemoveAt(last);
+                            }
+                            else
+                            {
+                                list = new List<Rect>(64);
+                            }
+                            _minimapColorBatches[color] = list;
+                        }
+                        list.Add(rect);
+                    }
+                    else
+                    {
+                        mmDc.FillRect(rect, color);
+                    }
+                }
+            }
+
+            if (nonOverlappingRows)
+            {
+                foreach (var (color, list) in _minimapColorBatches)
+                {
+                    if (list.Count > 0)
+                    {
+                        mmDc.FillRects(CollectionsMarshal.AsSpan(list), color);
+                    }
+                }
+            }
+
+            // Diagnostic marker indicator bands on the minimap
+            for (var i = 0; i < _cachedMarkers.Count; i++)
+            {
+                var marker = _cachedMarkers[i];
+                if (marker.Severity is not (MarkerSeverity.Error or MarkerSeverity.Warning)) continue;
+                var mLine = Math.Clamp(marker.StartLineNumber, 1, Math.Max(1, modelLineCount));
+                var viewLine = projected
+                    ? vm.CoordinatesConverter.ConvertModelPositionToViewPosition(new TextPosition(mLine, 1)).LineNumber
+                    : mLine;
+                if (viewLine < startLine || viewLine > endLine) continue;
+                var my = (float)((viewLine - startLine) * pxPerLine);
+                var bandColor = marker.Severity == MarkerSeverity.Error
+                    ? CodeEditorPalette.WithAlpha(_palette.Error, 0.72f)
+                    : CodeEditorPalette.WithAlpha(_palette.Warning, 0.68f);
+                mmDc.FillRect(new Rect(left + 1f, my, minimapWidthF - 1f, MathF.Max(2f, (float)pxPerLine)), bandColor);
+            }
+
+            cachedContent = mmDc.Finish();
+            _minimapContentDisplayList = cachedContent;
+            _minimapContentVersion = ver;
+            _minimapContentLineCount = lineCount;
+            _minimapContentStartLine = startLine;
+            _minimapContentEndLine = endLine;
+            _minimapContentMaxCols = maxCols;
+            _minimapContentThemeRevision = _minimapThemeRevision;
+            _minimapContentMarkersRevision = _markersRevision;
+            _minimapContentScale = scale;
+            _minimapContentRenderCharacters = renderCharacters;
+            _minimapContentProjected = projected;
+            _minimapContentLeft = left;
+            _minimapContentWidth = minimapWidthF;
+            _minimapContentHeight = size.Height;
         }
+
+        dc.DrawDisplayList(cachedContent);
 
         // Translucent viewport slider overlay honoring MinimapShowSlider ("always" | "mouseover")
         var showAlways = !string.Equals(_editor.MinimapShowSlider, "mouseover", StringComparison.OrdinalIgnoreCase);
@@ -2222,7 +2342,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
         // Vertical scrollbar thumb (over overview ruler edge)
         var scrollH = vm.ViewLayout.GetScrollHeight();
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
+        var scrollTop = GetVisualScrollTop(vm);
         if (scrollH > _viewportHeight + 1)
         {
             var thumbH = Math.Max(24, _viewportHeight * (_viewportHeight / scrollH));
@@ -2235,7 +2355,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
         // Horizontal scrollbar thumb
         var scrollW = vm.ViewLayout.GetScrollWidth();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollLeft = GetVisualScrollLeft(vm);
         if (scrollW > _contentWidth + 1)
         {
             var thumbW = Math.Max(24, _contentWidth * (_contentWidth / scrollW));
@@ -2526,8 +2646,8 @@ internal sealed class CodeEditorSurface : IDisposable
             return new CodeEditorMouseTarget(CodeEditorMouseTargetType.Unknown, null, null) { Point = local };
         }
 
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
         var absY = Math.Max(0, local.Y + scrollTop);
         var viewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(absY), 1, vm.GetLineCount());
         var modelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, 1)).LineNumber;
@@ -2589,8 +2709,8 @@ internal sealed class CodeEditorSurface : IDisposable
     /// </summary>
     private TextPosition HitTestDragPosition(EditorViewModel vm, Point local)
     {
-        var scrollTop = vm.ViewLayout.GetCurrentScrollTop();
-        var scrollLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        var scrollTop = GetVisualScrollTop(vm);
+        var scrollLeft = GetVisualScrollLeft(vm);
         var absY = Math.Max(0, local.Y + scrollTop);
         var viewLine = Math.Clamp(vm.ViewLayout.GetLineNumberAtVerticalOffset(absY), 1, vm.GetLineCount());
         if (local.X < _gutterWidth)
@@ -2932,7 +3052,7 @@ internal sealed class CodeEditorSurface : IDisposable
             return false;
         }
 
-        var absY = localY + vm.ViewLayout.GetCurrentScrollTop();
+        var absY = localY + GetVisualScrollTop(vm);
         if (absY < 0)
         {
             viewLine = 0;
@@ -3112,19 +3232,125 @@ internal sealed class CodeEditorSurface : IDisposable
         _editor.RaiseMouseLeave(e);
     }
 
+    private double _wheelRemainderX;
+    private double _wheelRemainderY;
+
     public void HandleWheel(WheelEvent e)
     {
         if (_editor.ViewModel is not { } vm) return;
-        var shift = (e.Modifiers & KeyModifiers.Shift) != 0;
-        var dx = shift ? e.DeltaY : e.DeltaX;
-        var dy = shift ? 0 : e.DeltaY;
-        var nextTop = vm.ViewLayout.GetCurrentScrollTop() + dy;
-        var nextLeft = vm.ViewLayout.GetCurrentScrollLeft() + dx;
-        vm.ViewLayout.SetScrollPosition(
-            new NewScrollPosition { ScrollTop = nextTop, ScrollLeft = nextLeft },
-            _editor.SmoothScrolling ? ScrollType.Smooth : ScrollType.Immediate);
         e.PreventDefault();
         e.StopPropagation();
+
+        // 手指刚轻触触控板（MayBegin）：立即停止在途平滑滚动动画并清空小数残余，对齐 macOS / VS Code 原生手感。
+        if (e.ScrollPhase == ScrollPhase.MayBegin)
+        {
+            var prevTop = GetVisualScrollTop(vm);
+            var prevLeft = GetVisualScrollLeft(vm);
+            _wheelRemainderX = 0;
+            _wheelRemainderY = 0;
+            _wheelVisualSubpixel = false;
+            vm.ViewLayout.SetScrollPosition(
+                new NewScrollPosition
+                {
+                    ScrollTop = vm.ViewLayout.GetCurrentScrollTop(),
+                    ScrollLeft = vm.ViewLayout.GetCurrentScrollLeft(),
+                },
+                ScrollType.Immediate);
+            InvalidateIfVisualScrollChanged(vm, prevTop, prevLeft);
+            return;
+        }
+
+        var prevVisualTop = GetVisualScrollTop(vm);
+        var prevVisualLeft = GetVisualScrollLeft(vm);
+
+        if (e.ScrollPhase == ScrollPhase.Began)
+        {
+            _wheelRemainderX = 0;
+            _wheelRemainderY = 0;
+        }
+
+        var dx = (double)e.DeltaX;
+        var dy = (double)e.DeltaY;
+        if ((e.Modifiers & KeyModifiers.Shift) != 0 && !e.IsPrecise && dx == 0 && dy != 0)
+        {
+            dx = dy;
+            dy = 0;
+        }
+
+        // 触控板 / 带手势相位的精确输入自带系统原生逐帧增量与惯性，必须 Immediate 1:1 跟随；
+        // 只有离散鼠标滚轮在 SmoothScrolling 开启时才走 Smooth 缓动。
+        var hasPhase = e.ScrollPhase != ScrollPhase.None || e.MomentumPhase != ScrollPhase.None;
+        var isPreciseInput = e.IsPrecise || hasPhase;
+        var scrollType = !isPreciseInput && _editor.SmoothScrolling ? ScrollType.Smooth : ScrollType.Immediate;
+        _wheelVisualSubpixel = isPreciseInput && scrollType == ScrollType.Immediate;
+
+        // 反向滚动时清空反向残余，并累加亚像素小数避免 Scrollable(forceIntegerValues: true) 截断吞掉轻滑与惯性尾段。
+        if (dx != 0 && _wheelRemainderX != 0 && Math.Sign(dx) != Math.Sign(_wheelRemainderX)) _wheelRemainderX = 0;
+        if (dy != 0 && _wheelRemainderY != 0 && Math.Sign(dy) != Math.Sign(_wheelRemainderY)) _wheelRemainderY = 0;
+
+        var totalX = dx + _wheelRemainderX;
+        var totalY = dy + _wheelRemainderY;
+        var stepX = Math.Truncate(totalX);
+        var stepY = Math.Truncate(totalY);
+        _wheelRemainderX = totalX - stepX;
+        _wheelRemainderY = totalY - stepY;
+
+        if (stepX == 0 && stepY == 0)
+        {
+            InvalidateIfVisualScrollChanged(vm, prevVisualTop, prevVisualLeft);
+            return;
+        }
+
+        // Smooth 模式下基于 GetFutureViewport() 累加，避免连续滚轮扔掉尚未走完的动画目标位移。
+        double baseTop, baseLeft;
+        if (scrollType == ScrollType.Smooth)
+        {
+            var future = vm.ViewLayout.GetFutureViewport();
+            baseTop = future.Top;
+            baseLeft = future.Left;
+        }
+        else
+        {
+            baseTop = vm.ViewLayout.GetCurrentScrollTop();
+            baseLeft = vm.ViewLayout.GetCurrentScrollLeft();
+        }
+
+        _inWheelScroll = true;
+        try
+        {
+            vm.ViewLayout.SetScrollPosition(
+                new NewScrollPosition
+                {
+                    ScrollTop = stepY != 0 ? baseTop + stepY : null,
+                    ScrollLeft = stepX != 0 ? baseLeft + stepX : null,
+                },
+                scrollType);
+        }
+        finally
+        {
+            _inWheelScroll = false;
+        }
+
+        if (scrollType == ScrollType.Immediate)
+        {
+            if (stepY != 0 && vm.ViewLayout.GetCurrentScrollTop() == baseTop) _wheelRemainderY = 0;
+            if (stepX != 0 && vm.ViewLayout.GetCurrentScrollLeft() == baseLeft) _wheelRemainderX = 0;
+            if (vm.ViewLayout.GetCurrentScrollTop() == baseTop && vm.ViewLayout.GetCurrentScrollLeft() == baseLeft)
+            {
+                InvalidateIfVisualScrollChanged(vm, prevVisualTop, prevVisualLeft);
+            }
+        }
+    }
+
+    private void InvalidateIfVisualScrollChanged(EditorViewModel vm, double prevVisualTop, double prevVisualLeft)
+    {
+        var topChanged = GetVisualScrollTop(vm) != prevVisualTop;
+        var leftChanged = GetVisualScrollLeft(vm) != prevVisualLeft;
+        if (!topChanged && !leftChanged) return;
+        var layers = CodeEditorLayers.Background | CodeEditorLayers.Selection | CodeEditorLayers.Text
+            | CodeEditorLayers.Decorations | CodeEditorLayers.Cursors | CodeEditorLayers.ScrollBars;
+        if (topChanged) layers |= CodeEditorLayers.Gutter;
+        InvalidateLayers(layers);
     }
 
     public void HandleFocus()
@@ -3288,6 +3514,12 @@ internal sealed class CodeEditorSurface : IDisposable
 
     internal void OnScrollChanged()
     {
+        if (!_inWheelScroll)
+        {
+            _wheelRemainderX = 0;
+            _wheelRemainderY = 0;
+            _wheelVisualSubpixel = false;
+        }
         if (_caretAnimating)
         {
             SnapCaretsToCurrentSelections();
