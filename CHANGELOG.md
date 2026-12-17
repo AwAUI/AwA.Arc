@@ -2,6 +2,31 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.12] - 2026-12-17
+
+### 依赖与构建
+
+- **全面切换至 AwAUI `0.2.22` NuGet 引用**：移除 `Directory.Build.props` 中的本地 `$(AwAUIRoot)` 源码项目引用，将全仓库库、示例与测试项目统一迁至 `Directory.Packages.props` 集中管理的 `AwAUI.*` `0.2.22` NuGet 包（含 `AwAUI.Generators` 分析器包）；同步移除 `.github/awaui-ref` 并更新 CI/发布工作流与 README 文档（仅 `Gallery.NetWasm` 保留 NetWasm SDK 源码链接的本地兜底）。
+- 发布包按 AwAUI `v0.2.22` 构建，nupkg 中直接引用的 `AwAUI.*` 框架包版本为 `0.2.22`。
+
+### 性能优化
+
+- **全面接入 AwAUI `0.2.22` 批量渲染与折线 API**：使用 `DrawingContext.FillCircles`、`FillRects`、`FillRoundRects`、`DrawLines`、`DrawPolyline` 与 `PathBuilder.AddPolyline` 重构高频自绘组件管线，19 组同引擎 A/B 实测整体 DisplayList 图元指令减少 **86.9%**（单帧托管分配最高降低 **76.9%**）：
+  - **代码与富文本编辑器**：`CodeEditorSurface` 批处理诊断波浪线、虚线/点线装饰、缩进参考线、选区矩形、空白符点/制表线、缩略图分桶色条与 Overview Ruler 标记（实测图元指令 **-86.0%**、单帧分配 **-55.9%**）；`RichTextEditorSurface` 批处理行内代码背景、查找高亮与跨块选区。
+  - **终端**：`TerminalView` 与 `TerminalBuiltInGlyphs` 批处理非重叠背景色段、查找匹配与选区、悬停链接/双线/虚线/点线/波浪下划线，以及 `U+2500..U+2590` 制表符框线与块元素（TUI 表格实测端到端提速 **1.90×**、指令 **-95.7%**、分配 **-76.9%**）。
+  - **二维码**：`QrCode` 将深色模块按 `Dots` / `Rounded` / `Square` 分别合批提交（指令 **-99.5%**，软光栅端到端提速 **1.54×~1.58×**）。
+  - **图表与高级图表**：`LineChartRenderer`（网格、顶点与折线路径）、`SparklineRenderer`、`BarChartRenderer`、`WaffleChartRenderer`、`ActivityHeatmapRenderer`（跨格同色分桶合批，UI 录制 **1.95×**）、`SlopeChartRenderer`（期轴与折肘引导线，分配 **-40.9%**）、`BeeswarmRenderer`、`RadarChartRenderer` 与 `RealtimeStreamRenderer`（网格、刻度、`AddPolyline` 与多系列 `DrawPolyline`）。
+  - **工作流**：`WorkflowCanvas` 背景网格点/线及 `WorkflowMinimap` 连线与同色连续节点批处理。
+- **编辑器分词与括号树零拷贝视图**：新增 `RawLineTokens` 值视图及 `TokenizationTextModelPart`、`ContiguousTokensStore`、`BracketPairs` 只读视图路径，减少后台分词与括号解析期间的内存分配。
+
+### 修复
+
+- **`CodeEditor` IME 组合光标与高亮快照保持**：修正中文/日文等输入法 preedit 组合状态下的光标渲染，并在增量编辑期间保留语法高亮快照（`2d26392`）。
+
+### 验证
+
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误；`AwA.Arc.Core.Tests`、`AwA.Arc.Track3.Tests`、`AwA.Arc.Productivity.Tests`、`AwA.Arc.MediaAndProtocol.Tests`、`AwA.Arc.BlocksAndMobile.Tests` 及修改组件对应的 `AwA.Arc.Tests` 回归验证通过。
+
 ## [0.1.11] - 2026-12-17
 
 ### 修复
