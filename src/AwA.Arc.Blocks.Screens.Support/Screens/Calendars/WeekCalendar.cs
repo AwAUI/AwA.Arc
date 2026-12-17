@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -107,13 +106,48 @@ public sealed partial class WeekCalendar : Component
     private static readonly DateOnly s_defaultToday = new(2026, 11, 12);     // Thursday, Nov 12, 2026
     private const int DefaultNowMinutes = 12 * 60 + 15;                       // 12:15 PM
 
+    private static readonly string[] s_weekdayShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    private static readonly string[] s_weekdayNarrow = ["S", "M", "T", "W", "T", "F", "S"];
+    private static readonly string[] s_weekdayLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    private static readonly string[] s_monthShort = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    private static readonly string[] s_dayNumbers =
+    [
+        "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+        "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+        "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+    ];
+    private static readonly string[] s_hourShortLabels =
+    [
+        "12 AM", "1 AM", "2 AM", "3 AM", "4 AM", "5 AM", "6 AM", "7 AM", "8 AM", "9 AM", "10 AM", "11 AM",
+        "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM", "6 PM", "7 PM", "8 PM", "9 PM", "10 PM", "11 PM", "12 AM",
+    ];
+
+    // Precomputed OKLCH tone colors (zero trig math per paint!)
+    private static readonly Color s_toneSkyLight = Oklch.ToColor(0.60, 0.16, 232);
+    private static readonly Color s_toneSkyDark = Oklch.ToColor(0.72, 0.14, 232);
+    private static readonly Color s_toneVioletLight = Oklch.ToColor(0.56, 0.18, 285);
+    private static readonly Color s_toneVioletDark = Oklch.ToColor(0.70, 0.16, 285);
+    private static readonly Color s_toneTealLight = Oklch.ToColor(0.55, 0.13, 185);
+    private static readonly Color s_toneTealDark = Oklch.ToColor(0.70, 0.12, 185);
+    private static readonly Color s_toneRoseLight = Oklch.ToColor(0.58, 0.18, 12);
+    private static readonly Color s_toneRoseDark = Oklch.ToColor(0.70, 0.16, 12);
+    private static readonly Color s_toneGreenLight = Oklch.ToColor(0.55, 0.15, 150);
+    private static readonly Color s_toneGreenDark = Oklch.ToColor(0.70, 0.14, 150);
+    private static readonly Color s_toneAmberLight = Oklch.ToColor(0.64, 0.16, 72);
+    private static readonly Color s_toneAmberDark = Oklch.ToColor(0.75, 0.14, 72);
+    private static readonly Color s_toneOrchidLight = Oklch.ToColor(0.58, 0.16, 326);
+    private static readonly Color s_toneOrchidDark = Oklch.ToColor(0.70, 0.15, 326);
+    private static readonly Color s_nowLight = Oklch.ToColor(0.58, 0.22, 25);
+    private static readonly Color s_nowDark = Oklch.ToColor(0.68, 0.21, 25);
+
     private const float HeaderRowHeight = 54f;
     private const float AllDayLaneHeight = 23f;
     private const float AllDayPadV = 6f;
     private const float HourRowHeight = 48f;
     private const float PxPerMinute = HourRowHeight / 60f;
-    private const float WideGutterWidth = 58f;
-    private const float NarrowGutterWidth = 44f;
+    private const float WideGutterWidth = 64f;
+    private const float NarrowGutterWidth = 56f;
+    private const float MinMultiDayColWidth = 72f;
     private const float ResizeHandleZone = 10f;
     private const float DragSlopPx = 4f;
     private const int MaxCollapsedAllDayLanes = 2;
@@ -201,10 +235,30 @@ public sealed partial class WeekCalendar : Component
     private double _paneSlideVel;
     private double _hoverSlotAlpha;
     private readonly Dictionary<string, double> _eventHoverAlpha = new(StringComparer.Ordinal);
+    private readonly List<string> _hoverKeysScratch = new(8);
+    private readonly List<string> _hoverRemoveScratch = new(4);
+    private string _lastCursor = "default";
 
-    // Cached TextLayouts (Color.Black in TextStyle + runtime Paint(color) -> zero re-shaping on theme switch)
+    // Cached layout results & reusable scratch buffers (zero per-paint allocations!)
+    private bool _layoutDirty = true;
+    private int _cachedStartHour = -1;
+    private int _cachedEndHour = -1;
+    private AllDayLayout _cachedAllDayLayout = new(new List<AllDayBar>(0), 0);
+    private List<PlacedTimedEvent>[] _cachedDayPlacements = Array.Empty<List<PlacedTimedEvent>>();
+    private List<WeekCalendarEvent>[] _cachedAgendaDayEvents = Array.Empty<List<WeekCalendarEvent>>();
+    private readonly Dictionary<DateOnly, int> _scratchDayIndexMap = new(8);
+    private readonly List<int> _scratchLaneEnds = new(4);
+    private readonly List<WeekCalendarEvent> _scratchDayItems = new(16);
+    private readonly Dictionary<string, (int Col, int Span, int Cols)> _scratchPlacements = new(16, StringComparer.Ordinal);
+    private readonly List<WeekCalendarEvent> _scratchCluster = new(8);
+    private readonly List<List<WeekCalendarEvent>> _scratchColumns = new(4);
+
+    // Cached TextLayouts & formatting caches (zero re-shaping on theme switch, zero per-paint string allocs)
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(256);
+    private readonly Dictionary<int, string> _timeFullCache = new(64);
+    private readonly Dictionary<long, string> _timeRangeCache = new(64);
+    private readonly Dictionary<string, AvatarVisualCache> _avatarVisualCache = new(32, StringComparer.Ordinal);
 
     private bool _initialized;
     private bool _themeSubscribed;
@@ -342,7 +396,7 @@ public sealed partial class WeekCalendar : Component
         // Top Toolbar (lightweight DOM with isolated leaf states — zero WeekCalendar rebuilds!)
         var toolbarLeft = new Div
         {
-            Class = "flex items-center gap-2 min-w-0 flex-1",
+            Class = "flex items-center gap-2 min-w-0 shrink-0 flex-wrap",
             Children =
             [
                 new TodayButtonLeaf
@@ -353,13 +407,13 @@ public sealed partial class WeekCalendar : Component
                 BuildStepper(),
                 new Div
                 {
-                    Class = "flex items-baseline gap-2 min-w-0 ml-1",
+                    Class = "flex items-baseline gap-2 min-w-0 ml-0.5",
                     Children =
                     [
                         UIText.Bind(() => _headerTitleState.Value)
-                            .WithClass("text-[15px] font-semibold tracking-tight text-foreground truncate tabular-nums"),
+                            .WithClass("text-[15px] font-semibold tracking-tight text-foreground whitespace-nowrap tabular-nums"),
                         UIText.Bind(() => _headerWeekState.Value)
-                            .WithClass("hidden sm:inline text-xs font-medium text-muted tabular-nums shrink-0"),
+                            .WithClass("hidden @[460px]:inline! text-xs font-medium text-muted tabular-nums whitespace-nowrap shrink-0"),
                     ],
                 },
             ],
@@ -369,8 +423,9 @@ public sealed partial class WeekCalendar : Component
         {
             Variant = ButtonVariant.Secondary,
             Size = ControlSize.Small,
-            Class = "md:hidden",
+            Class = "@[900px]:hidden! shrink-0",
             OnClick = _ => _compactCalendarsOpenState.Value = !_compactCalendarsOpenState.Peek(),
+            Rest = new AttributeDictionary { ["data-slot"] = "arc-week-calendar-sidebar-toggle" },
             Children =
             [
                 BlockParts.Glyph(ArcIcons.SlidersHorizontal, "size-3.5"),
@@ -382,6 +437,7 @@ public sealed partial class WeekCalendar : Component
         {
             Variant = ButtonVariant.Primary,
             Size = ControlSize.Small,
+            Class = "shrink-0",
             OnClick = _ => CreateQuickEventAtNextFreeSlot(),
             Rest = new AttributeDictionary { ["aria-keyshortcuts"] = "N" },
             Children =
@@ -393,7 +449,7 @@ public sealed partial class WeekCalendar : Component
 
         var toolbarRight = new Div
         {
-            Class = "flex items-center gap-2 flex-wrap shrink-0",
+            Class = "flex items-center gap-2 flex-wrap min-w-0 max-w-full",
             Children =
             [
                 new ViewSwitchLeaf
@@ -409,7 +465,7 @@ public sealed partial class WeekCalendar : Component
 
         var toolbar = new Div
         {
-            Class = "flex items-center justify-between gap-3 flex-wrap",
+            Class = "flex items-center justify-between gap-x-3 gap-y-2 flex-wrap min-w-0",
             Children = [toolbarLeft, toolbarRight],
         };
         toolbar.Attributes["data-slot"] = "arc-week-calendar-toolbar";
@@ -438,7 +494,7 @@ public sealed partial class WeekCalendar : Component
 
         var surfaceScroller = new Div
         {
-            Class = "h-full w-full overflow-y-auto",
+            Class = "h-full w-full overflow-auto",
             Children = [surface],
         };
 
@@ -500,7 +556,7 @@ public sealed partial class WeekCalendar : Component
         return BlockParts.Style(
             root,
             "arc-screen-week-calendar",
-            "flex flex-col gap-3 w-full min-w-0 text-foreground",
+            "@container flex flex-col gap-3 w-full min-w-0 text-foreground",
             Class,
             Rest);
     }
@@ -672,6 +728,7 @@ public sealed partial class WeekCalendar : Component
 
         string name = _calendarMap.TryGetValue(calendarId, out var cal) ? cal.Name : calendarId;
         _announcementState.Value = name + (nowVisible ? " shown" : " hidden");
+        _layoutDirty = true;
         BumpSidebar();
         InvalidateSurfaceLayout();
     }
@@ -798,12 +855,20 @@ public sealed partial class WeekCalendar : Component
         SaveUndoSnapshot();
         _events.RemoveAt(idx);
         _selectedEventId = null;
+        _layoutDirty = true;
         CloseInspector();
         OnEventDelete?.Invoke(ev);
 
         string msg = "Deleted " + ev.Title;
         ShowToast(msg);
-        InvalidateSurfaceLayout();
+        if (ev.IsAllDay || string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            InvalidateSurfaceLayout();
+        }
+        else
+        {
+            InvalidateSurfacePaint();
+        }
     }
 
     /// <summary>Restores the last event snapshot before a move, resize, create, RSVP, or delete.</summary>
@@ -815,6 +880,7 @@ public sealed partial class WeekCalendar : Component
         _selectedEventId = _undoSelectedId;
         _undoSnapshot = null;
         _undoSelectedId = null;
+        _layoutDirty = true;
         _toastState.Value = null;
 
         if (_selectedEventId is not null && FindEvent(_selectedEventId) is { } restored)
@@ -841,7 +907,7 @@ public sealed partial class WeekCalendar : Component
             SetView("week");
         }
 
-        DateOnly day = _visibleDays.Contains(_cursorDate)
+        DateOnly day = Array.IndexOf(_visibleDays, _cursorDate) >= 0
             ? _cursorDate
             : (_visibleDays.Length > 0 ? _visibleDays[0] : _today);
 
@@ -930,10 +996,18 @@ public sealed partial class WeekCalendar : Component
 
         _events.Add(created);
         _selectedEventId = created.Id;
+        _layoutDirty = true;
         OnEventCreate?.Invoke(created);
         PublishInspector(created, isNew: true);
         ShowToast("Created New event · " + FormatShortDate(day) + ", " + FormatTimeRange(created.StartMinute, created.EndMinute));
-        InvalidateSurfaceLayout();
+        if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            InvalidateSurfaceLayout();
+        }
+        else
+        {
+            InvalidateSurfacePaint();
+        }
     }
 
     private void ReplaceEvent(WeekCalendarEvent existing, WeekCalendarEvent updated, bool recordUndo, string? toastMessage)
@@ -946,6 +1020,7 @@ public sealed partial class WeekCalendar : Component
             SaveUndoSnapshot();
         }
         _events[idx] = updated;
+        _layoutDirty = true;
         OnEventUpdate?.Invoke(updated);
 
         if (_inspectorState.Peek() is { } cur && string.Equals(cur.Event.Id, updated.Id, StringComparison.Ordinal))
@@ -958,7 +1033,14 @@ public sealed partial class WeekCalendar : Component
             ShowToast(toastMessage);
         }
 
-        InvalidateSurfaceLayout();
+        if (existing.IsAllDay || updated.IsAllDay || string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
+        {
+            InvalidateSurfaceLayout();
+        }
+        else
+        {
+            InvalidateSurfacePaint();
+        }
     }
 
     private void SaveUndoSnapshot()
@@ -1041,10 +1123,11 @@ public sealed partial class WeekCalendar : Component
             _ => [mon, mon.AddDays(1), mon.AddDays(2), mon.AddDays(3), mon.AddDays(4), mon.AddDays(5), mon.AddDays(6)],
         };
 
-        if (!_visibleDays.Contains(_cursorDate))
+        if (Array.IndexOf(_visibleDays, _cursorDate) < 0)
         {
-            _cursorDate = _visibleDays.Contains(_today) ? _today : _visibleDays[0];
+            _cursorDate = Array.IndexOf(_visibleDays, _today) >= 0 ? _today : _visibleDays[0];
         }
+        _layoutDirty = true;
     }
 
     private void SyncHeaderSignals()
@@ -1074,7 +1157,7 @@ public sealed partial class WeekCalendar : Component
         int isoWeek = ISOWeek.GetWeekOfYear(first.ToDateTime(TimeOnly.MinValue));
         _headerTitleState.Value = title;
         _headerWeekState.Value = "Week " + isoWeek.ToString(CultureInfo.InvariantCulture);
-        _canTodayState.Value = !_visibleDays.Contains(_today);
+        _canTodayState.Value = Array.IndexOf(_visibleDays, _today) < 0;
     }
 
     private void BumpSidebar()
@@ -1111,10 +1194,11 @@ public sealed partial class WeekCalendar : Component
             return;
         }
 
-        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        double dt = _hasLastTickTime
+            ? Math.Clamp((clock.Now - _lastTickTime).TotalSeconds, 1.0 / 240.0, 0.05)
+            : (1.0 / 60.0);
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1161,7 +1245,7 @@ public sealed partial class WeekCalendar : Component
             _hoverSlotAlpha = slotTarget;
         }
 
-        // 3. Per-event hover alpha (prune settled zeroes)
+        // 3. Per-event hover alpha (prune settled zeroes without per-frame list allocations)
         if (_eventHoverAlpha.Count > 0 || _hoveredEventId is not null)
         {
             if (_hoveredEventId is not null && !_eventHoverAlpha.ContainsKey(_hoveredEventId))
@@ -1169,11 +1253,16 @@ public sealed partial class WeekCalendar : Component
                 _eventHoverAlpha[_hoveredEventId] = 0.0;
             }
 
-            List<string>? toRemove = null;
-            List<string> keys = new(_eventHoverAlpha.Keys);
-            for (int i = 0; i < keys.Count; i++)
+            _hoverKeysScratch.Clear();
+            foreach (var k in _eventHoverAlpha.Keys)
             {
-                string key = keys[i];
+                _hoverKeysScratch.Add(k);
+            }
+            _hoverRemoveScratch.Clear();
+
+            for (int i = 0; i < _hoverKeysScratch.Count; i++)
+            {
+                string key = _hoverKeysScratch[i];
                 double cur = _eventHoverAlpha[key];
                 double target = string.Equals(key, _hoveredEventId, StringComparison.Ordinal) ? 1.0 : 0.0;
                 if (Math.Abs(cur - target) > 0.01)
@@ -1196,16 +1285,12 @@ public sealed partial class WeekCalendar : Component
 
                 if (_eventHoverAlpha[key] <= 0.001 && target == 0.0)
                 {
-                    toRemove ??= new List<string>(4);
-                    toRemove.Add(key);
+                    _hoverRemoveScratch.Add(key);
                 }
             }
-            if (toRemove is not null)
+            for (int i = 0; i < _hoverRemoveScratch.Count; i++)
             {
-                for (int i = 0; i < toRemove.Count; i++)
-                {
-                    _eventHoverAlpha.Remove(toRemove[i]);
-                }
+                _eventHoverAlpha.Remove(_hoverRemoveScratch[i]);
             }
         }
 
@@ -1225,8 +1310,9 @@ public sealed partial class WeekCalendar : Component
 
     private Size MeasureSurface(DrawingSurfaceMeasureContext ctx)
     {
-        float w = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 100f ? ctx.AvailableWidth : 900f;
-        _lastSurfaceWidth = w;
+        EnsureLayoutCache();
+        float availW = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 100f ? ctx.AvailableWidth : 900f;
+        float w = availW;
 
         float h;
         if (string.Equals(_viewMode, "agenda", StringComparison.Ordinal))
@@ -1235,13 +1321,21 @@ public sealed partial class WeekCalendar : Component
         }
         else
         {
-            var allDayLayout = ComputeAllDayLayout();
-            float allDayH = ComputeAllDayStripHeight(allDayLayout.LaneCount);
+            int colCount = Math.Max(1, _visibleDays.Length);
+            if (colCount >= 5)
+            {
+                float minGutter = availW < 540f ? NarrowGutterWidth : WideGutterWidth;
+                float minGridW = minGutter + colCount * MinMultiDayColWidth;
+                if (w < minGridW) w = minGridW;
+            }
+
+            float allDayH = ComputeAllDayStripHeight(_cachedAllDayLayout.LaneCount);
             _lastAllDayHeight = allDayH;
             float bodyH = (EffectiveEndHour - EffectiveStartHour) * HourRowHeight;
             h = HeaderRowHeight + allDayH + bodyH + 12f;
         }
 
+        _lastSurfaceWidth = w;
         _lastSurfaceHeight = h;
         return new Size(w, h);
     }
@@ -1251,9 +1345,8 @@ public sealed partial class WeekCalendar : Component
         float y = 12f;
         for (int d = 0; d < _visibleDays.Length; d++)
         {
-            var day = _visibleDays[d];
             y += 40f; // Day heading row
-            int count = CountVisibleEventsOnDay(day);
+            int count = d < _cachedAgendaDayEvents.Length ? _cachedAgendaDayEvents[d].Count : 0;
             if (count == 0)
             {
                 y += 30f; // "Nothing planned"
@@ -1270,6 +1363,7 @@ public sealed partial class WeekCalendar : Component
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
+        EnsureLayoutCache();
         var bounds = ctx.ContentBox;
         float w = bounds.Width;
         float h = bounds.Height;
@@ -1314,7 +1408,7 @@ public sealed partial class WeekCalendar : Component
         Rect bounds)
     {
         float w = bounds.Width;
-        float gutterW = w < 560f ? NarrowGutterWidth : WideGutterWidth;
+        float gutterW = w < 540f ? NarrowGutterWidth : WideGutterWidth;
         _lastGutterWidth = gutterW;
 
         int colCount = Math.Max(1, _visibleDays.Length);
@@ -1323,7 +1417,7 @@ public sealed partial class WeekCalendar : Component
         float colW = gridW / colCount;
         float slideX = (float)_paneSlideX;
 
-        var allDayLayout = ComputeAllDayLayout();
+        var allDayLayout = _cachedAllDayLayout;
         float allDayH = ComputeAllDayStripHeight(allDayLayout.LaneCount);
         _lastAllDayHeight = allDayH;
 
@@ -1338,7 +1432,7 @@ public sealed partial class WeekCalendar : Component
         var paintAccentFg = new Paint(tokens.AccentForeground);
         Color weekendBg = ArcColor.WithOpacity(tokens.SurfaceMuted, isDark ? 0.35 : 0.48);
         Color halfLineColor = ArcColor.WithOpacity(tokens.BorderSubtle, isDark ? 0.55 : 0.45);
-        Color nowColor = isDark ? Oklch.ToColor(0.68, 0.21, 25) : Oklch.ToColor(0.58, 0.22, 25);
+        Color nowColor = isDark ? s_nowDark : s_nowLight;
 
         // ---- 1. Sticky Day Header Row ----
         dc.FillRect(new Rect(bounds.Left, headTop, w, HeaderRowHeight), tokens.Surface);
@@ -1346,7 +1440,7 @@ public sealed partial class WeekCalendar : Component
         // Timezone corner label
         if (w >= 460f && !string.IsNullOrEmpty(TimeZoneLabel))
         {
-            var tzLayout = GetText(engine, TimeZoneLabel, 10.5f, FontWeight.Normal, gutterW - 8f, tabular: true);
+            var tzLayout = GetText(engine, TimeZoneLabel, 10.5f, FontWeight.Normal, gutterW - 10f, tabular: true);
             tzLayout.Paint(dc, new Point(gridX - 8f - tzLayout.Width, headTop + HeaderRowHeight - tzLayout.Height - 8f), paintMuted);
         }
 
@@ -1371,12 +1465,12 @@ public sealed partial class WeekCalendar : Component
 
             float centerX = cx + colW * 0.5f;
 
-            string wkText = day.ToString("ddd", CultureInfo.InvariantCulture);
+            string wkText = colW < 44f ? s_weekdayNarrow[(int)day.DayOfWeek] : s_weekdayShort[(int)day.DayOfWeek];
             var wkLayout = GetText(engine, wkText, 11.5f, FontWeight.Medium, colW - 4f, tabular: false);
             var wkPaint = isToday ? paintFg : isWeekend ? paintMuted : paintSec;
             wkLayout.Paint(dc, new Point(centerX - wkLayout.Width * 0.5f, headTop + 6f), wkPaint);
 
-            string dayNum = day.Day.ToString(CultureInfo.InvariantCulture);
+            string dayNum = s_dayNumbers[day.Day];
             var numLayout = GetText(engine, dayNum, 15f, isToday ? FontWeight.SemiBold : FontWeight.Medium, 34f, tabular: true);
             float pillCy = headTop + 36f;
             if (isToday)
@@ -1406,17 +1500,20 @@ public sealed partial class WeekCalendar : Component
         dc.FillRect(new Rect(bounds.Left, allDayTop + 1f, w, allDayH - 1f), tokens.Surface);
 
         bool canCollapseAllDay = allDayLayout.LaneCount > MaxCollapsedAllDayLanes;
-        var allDayLbl = GetText(engine, "All day", 10.5f, FontWeight.Normal, gutterW - 8f, tabular: false);
-        float lblX = gridX - 8f - allDayLbl.Width - (canCollapseAllDay ? 12f : 0f);
-        float lblY = allDayTop + 7f;
-        allDayLbl.Paint(dc, new Point(MathF.Max(bounds.Left + 4f, lblX), lblY), paintMuted);
+        bool stackedAllDayToggle = canCollapseAllDay && gutterW < 62f;
+        float allDayMaxTextW = canCollapseAllDay && !stackedAllDayToggle ? MathF.Max(28f, gutterW - 22f) : MathF.Max(32f, gutterW - 10f);
+        var allDayLbl = GetText(engine, "All day", 10f, FontWeight.Normal, allDayMaxTextW, tabular: false);
+        float lblRight = canCollapseAllDay && !stackedAllDayToggle ? gridX - 18f : gridX - 8f;
+        float lblX = MathF.Max(bounds.Left + 4f, lblRight - allDayLbl.Width);
+        float lblY = stackedAllDayToggle ? allDayTop + 5f : allDayTop + 7f;
+        allDayLbl.Paint(dc, new Point(lblX, lblY), paintMuted);
 
         if (canCollapseAllDay)
         {
             _hasAllDayToggle = true;
             _allDayToggleRect = new Rect(0f, HeaderRowHeight, gutterW, allDayH);
-            float chevX = gridX - 12f;
-            float chevY = lblY + allDayLbl.Height * 0.5f;
+            float chevX = stackedAllDayToggle ? gridX - 16f : gridX - 9f;
+            float chevY = stackedAllDayToggle ? lblY + allDayLbl.Height + 7f : lblY + allDayLbl.Height * 0.5f;
             PaintMiniChevron(dc, chevX, chevY, _allDayExpanded ? MathF.PI : 0f, tokens.TextMuted);
         }
 
@@ -1470,10 +1567,7 @@ public sealed partial class WeekCalendar : Component
 
             if (!bar.CutStart)
             {
-                dc.Save();
-                dc.ClipRoundRect(barRr);
-                dc.FillRect(new Rect(bx, by, 3f, bh), calColor);
-                dc.Restore();
+                dc.FillRoundRect(new RoundRect(new Rect(bx, by, 3f, bh), rLeft, 0f, 0f, rLeft), calColor);
             }
 
             if (isPending)
@@ -1536,7 +1630,7 @@ public sealed partial class WeekCalendar : Component
             float hy = gridTop + (hour - EffectiveStartHour) * HourRowHeight;
             if (showNow && MathF.Abs(hy - nowY) < 14f) continue;
 
-            string hText = FormatHourShort(hour);
+            string hText = s_hourShortLabels[Math.Clamp(hour, 0, 24)];
             var hLayout = GetText(engine, hText, 10.5f, FontWeight.Normal, gutterW - 10f, tabular: true);
             hLayout.Paint(dc, new Point(gridX - 9f - hLayout.Width, hy - hLayout.Height * 0.5f), paintMuted);
         }
@@ -1544,11 +1638,11 @@ public sealed partial class WeekCalendar : Component
         // Now time pill in the gutter!
         if (showNow)
         {
-            string nowText = FormatTimeCompact(NowMinutes);
-            var nowLbl = GetText(engine, nowText, 10f, FontWeight.SemiBold, gutterW - 4f, tabular: true);
-            float pillW = MathF.Min(gutterW - 4f, nowLbl.Width + 10f);
+            string nowText = FormatNowPill(NowMinutes);
+            var nowLbl = GetText(engine, nowText, 10f, FontWeight.SemiBold, gutterW - 8f, tabular: true);
+            float pillW = MathF.Min(gutterW - 6f, nowLbl.Width + 10f);
             float pillH = 18f;
-            float pillX = gridX - pillW - 3f;
+            float pillX = gridX - pillW - 4f;
             float pillY = nowY - pillH * 0.5f;
             dc.FillRoundRect(new RoundRect(new Rect(pillX, pillY, pillW, pillH), 9f), nowColor);
             nowLbl.Paint(dc, new Point(pillX + (pillW - nowLbl.Width) * 0.5f, pillY + (pillH - nowLbl.Height) * 0.5f), new Paint(Color.White));
@@ -1594,18 +1688,19 @@ public sealed partial class WeekCalendar : Component
             Color hoverBg = ArcColor.WithOpacity(tokens.SurfaceMuted, 0.78 * _hoverSlotAlpha);
             dc.FillRoundRect(new RoundRect(new Rect(hx, hy, hw, hh), 6f), hoverBg);
 
-            var slotLbl = GetText(engine, FormatTimeFull(_hoverSlotMinute), 10.5f, FontWeight.Medium, hw - 10f, tabular: true);
+            var slotLbl = GetText(engine, GetCachedTimeFull(_hoverSlotMinute), 10.5f, FontWeight.Medium, hw - 10f, tabular: true);
             slotLbl.Paint(dc, new Point(hx + 7f, hy + 4f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, _hoverSlotAlpha)));
         }
 
-        // ---- 4. Timed Events with Automatic Overlap Column Layout ----
+        // ---- 4. Timed Events with Automatic Overlap Column Layout (cached!) ----
         bool hasEventDrag = _activeDrag.Kind is DragKind.Move or DragKind.Resize && _activeDrag.EventId is not null;
         WeekCalendarEvent? draggedEvent = hasEventDrag ? FindEvent(_activeDrag.EventId!) : null;
 
         for (int d = 0; d < colCount; d++)
         {
             var day = _visibleDays[d];
-            var placed = LayoutDayTimedEvents(day);
+            var placed = d < _cachedDayPlacements.Length ? _cachedDayPlacements[d] : null;
+            if (placed is null || placed.Count == 0) continue;
             float colX = gridX + d * colW + slideX;
 
             for (int p = 0; p < placed.Count; p++)
@@ -1703,10 +1798,7 @@ public sealed partial class WeekCalendar : Component
                 var ghostRr = new RoundRect(new Rect(gx, gy, gw, gh), 7f);
 
                 dc.FillRoundRect(ghostRr, ghostFill);
-                dc.Save();
-                dc.ClipRoundRect(ghostRr);
-                dc.FillRect(new Rect(gx, gy, 3f, gh), calColor);
-                dc.Restore();
+                dc.FillRoundRect(new RoundRect(new Rect(gx, gy, 3f, gh), 7f, 0f, 0f, 7f), calColor);
                 dc.StrokeRoundRect(ghostRr, ArcColor.WithOpacity(calColor, 0.72), s_selectedThinStroke);
 
                 var gt = GetText(engine, "New event", 11.5f, FontWeight.SemiBold, MathF.Max(16f, gw - 14f), tabular: false, ellipsis: true);
@@ -1778,30 +1870,29 @@ public sealed partial class WeekCalendar : Component
             dc.FillRoundRect(shadowRr, ArcColor.WithOpacity(Color.Black, isDark ? 0.38 : 0.14));
         }
 
-        // Card fill + clipped left accent bar & teammate diagonal stripe hatch
+        // Card fill + left accent bar (only clip rounded rect when hatching read-only overlays!)
         dc.FillRoundRect(cardRr, fillColor);
 
-        dc.Save();
-        dc.ClipRoundRect(cardRr);
-
-        // Subtle diagonal hatched stripes for Teammates read-only overlay blocks!
         if (readOnly)
         {
+            dc.Save();
+            dc.ClipRoundRect(cardRr);
             Color stripeColor = ArcColor.WithOpacity(calColor, isDark ? 0.20 : 0.15);
             const float step = 9f;
             for (float sx = x - h; sx < x + w + h; sx += step)
             {
                 dc.DrawLine(new Point(sx, y + h), new Point(sx + h, y), stripeColor, s_hatchStroke);
             }
+            dc.Restore();
         }
 
-        // Crisp 3px left accent bar
+        // Crisp 3px left accent bar (rounded left corners — zero ClipRoundRect overhead!)
         Color barColor = isDeclined ? ArcColor.WithOpacity(calColor, 0.45) : (readOnly ? ArcColor.WithOpacity(calColor, 0.72) : calColor);
-        dc.FillRect(new Rect(x, y, 3f, h), barColor);
+        dc.FillRoundRect(new RoundRect(new Rect(x, y, 3f, h), 7f, 0f, 0f, 7f), barColor);
 
         // Card text content
-        float padL = 7f;
-        float padR = 5f;
+        float padL = w < 64f ? 5.5f : 7f;
+        float padR = w < 64f ? 3.5f : 5f;
         float contentW = MathF.Max(12f, w - padL - padR);
         bool isCompact = h < 28f;
         bool isMedium = h >= 28f && h < 58f;
@@ -1810,7 +1901,6 @@ public sealed partial class WeekCalendar : Component
         if (isCompact)
         {
             // Single-line compact row (e.g. 15-min standup)
-            string timeShort = FormatTimeCompact(displayStartMin);
             bool showInlineTime = contentW >= 92f;
             float titleAvail = showInlineTime ? MathF.Max(20f, contentW - 44f) : contentW;
 
@@ -1826,7 +1916,7 @@ public sealed partial class WeekCalendar : Component
 
             if (showInlineTime)
             {
-                var timeLayout = GetText(engine, timeShort, 10f, FontWeight.Normal, 44f, tabular: true);
+                var timeLayout = GetText(engine, GetCachedTimeFull(displayStartMin), 10f, FontWeight.Normal, 44f, tabular: true);
                 timeLayout.Paint(dc, new Point(x + w - padR - timeLayout.Width, y + (h - timeLayout.Height) * 0.5f), new Paint(subInk));
             }
         }
@@ -1861,8 +1951,8 @@ public sealed partial class WeekCalendar : Component
             if (contentW >= 54f && cy + 12f <= y + h - 3f)
             {
                 string timeText = isMedium && contentW < 92f
-                    ? FormatTimeCompact(displayStartMin)
-                    : FormatTimeRange(displayStartMin, displayEndMin);
+                    ? GetCachedTimeFull(displayStartMin)
+                    : GetCachedTimeRange(displayStartMin, displayEndMin);
                 var timeLayout = GetText(engine, timeText, 10.5f, FontWeight.Normal, contentW, tabular: true, ellipsis: true);
                 timeLayout.Paint(dc, new Point(x + padL, cy), new Paint(subInk));
                 cy += timeLayout.Height + 2f;
@@ -1889,7 +1979,7 @@ public sealed partial class WeekCalendar : Component
             // Attendee OKLCH avatar dots at bottom of tall cards
             if (ev.Attendees is { Count: > 1 } attendees && h >= 88f && contentW >= 78f && y + h - 22f >= cy)
             {
-                PaintAvatarStrip(dc, engine, attendees, x + padL, y + h - 22f, 17f, maxCount: 4, fillColor, isDark);
+                PaintAvatarStrip(dc, engine, tokens, attendees, x + padL, y + h - 22f, 17f, maxCount: 4, fillColor, isDark);
             }
         }
 
@@ -1902,8 +1992,6 @@ public sealed partial class WeekCalendar : Component
                 new RoundRect(new Rect(x + (w - gripW) * 0.5f, y + h - 5f, gripW, 2.5f), 1.25f),
                 ArcColor.WithOpacity(inkColor, gripAlpha));
         }
-
-        dc.Restore();
 
         // Outer border: crisp white/surface separation hairline, dashed for pending, or accent ring for selected/dragging
         if (isPending)
@@ -1972,7 +2060,7 @@ public sealed partial class WeekCalendar : Component
             // Day header row
             float headCy = y + 18f;
             float dateCircleX = contentX + 16f;
-            string dayNum = day.Day.ToString(CultureInfo.InvariantCulture);
+            string dayNum = s_dayNumbers[day.Day];
             var numLayout = GetText(engine, dayNum, 14f, FontWeight.SemiBold, 32f, tabular: true);
             if (isToday)
             {
@@ -1984,8 +2072,8 @@ public sealed partial class WeekCalendar : Component
                 numLayout.Paint(dc, new Point(dateCircleX - numLayout.Width * 0.5f, headCy - numLayout.Height * 0.5f), paintFg);
             }
 
-            string weekday = day.ToString("dddd", CultureInfo.InvariantCulture);
-            string monthDay = day.ToString("MMM d", CultureInfo.InvariantCulture);
+            string weekday = s_weekdayLong[(int)day.DayOfWeek];
+            string monthDay = s_monthShort[day.Month] + " " + s_dayNumbers[day.Day];
             var wkLayout = GetText(engine, weekday, 13.5f, FontWeight.SemiBold, 160f, tabular: false);
             var mdLayout = GetText(engine, monthDay, 13f, FontWeight.Normal, 100f, tabular: true);
             float tx = contentX + 40f;
@@ -2002,8 +2090,8 @@ public sealed partial class WeekCalendar : Component
             dc.FillRect(new Rect(contentX, y, contentW, 1f), tokens.BorderSubtle);
             y += 4f;
 
-            var dayEvents = GetVisibleEventsOnDaySorted(day);
-            if (dayEvents.Count == 0)
+            var dayEvents = d < _cachedAgendaDayEvents.Length ? _cachedAgendaDayEvents[d] : null;
+            if (dayEvents is null || dayEvents.Count == 0)
             {
                 var emptyLbl = GetText(engine, "Nothing planned", 12f, FontWeight.Normal, 200f, tabular: false);
                 emptyLbl.Paint(dc, new Point(contentX + 42f, y + 6f), paintMuted);
@@ -2039,8 +2127,8 @@ public sealed partial class WeekCalendar : Component
                     }
                     else
                     {
-                        var sLbl = GetText(engine, FormatTimeFull(ev.StartMinute), 11.5f, FontWeight.Medium, timeColW, tabular: true);
-                        var eLbl = GetText(engine, FormatTimeFull(ev.EndMinute), 11f, FontWeight.Normal, timeColW, tabular: true);
+                        var sLbl = GetText(engine, GetCachedTimeFull(ev.StartMinute), 11.5f, FontWeight.Medium, timeColW, tabular: true);
+                        var eLbl = GetText(engine, GetCachedTimeFull(ev.EndMinute), 11f, FontWeight.Normal, timeColW, tabular: true);
                         float stackH = sLbl.Height + 2f + eLbl.Height;
                         float sy = y + (rowH - stackH) * 0.5f;
                         sLbl.Paint(dc, new Point(contentX + timeColW - sLbl.Width, sy), paintFg);
@@ -2080,7 +2168,7 @@ public sealed partial class WeekCalendar : Component
 
                     if (ev.Attendees is { Count: > 1 } attendees && contentW > 380f)
                     {
-                        PaintAvatarStrip(dc, engine, attendees, contentX + contentW - 84f, y + (rowH - 20f) * 0.5f, 20f, maxCount: 3, tokens.Surface, isDark);
+                        PaintAvatarStrip(dc, engine, tokens, attendees, contentX + contentW - 84f, y + (rowH - 20f) * 0.5f, 20f, maxCount: 3, tokens.Surface, isDark);
                     }
 
                     var localRect = new Rect(rowRect.Left - bounds.Left, rowRect.Top - bounds.Top, rowRect.Width, rowRect.Height);
@@ -2100,6 +2188,7 @@ public sealed partial class WeekCalendar : Component
     private void PaintAvatarStrip(
         DrawingContext dc,
         TextEngine engine,
+        ArcDesignTokens tokens,
         IReadOnlyList<WeekCalendarAttendee> attendees,
         float startX,
         float topY,
@@ -2118,15 +2207,14 @@ public sealed partial class WeekCalendar : Component
             var person = attendees[i];
             float cx = startX + i * step + radius;
             float cy = topY + radius;
-            double hue = ComputeDeterministicHue(person.Name);
-            Color bg = isDark ? Oklch.ToColor(0.34, 0.08, hue) : Oklch.ToColor(0.90, 0.06, hue);
-            Color fg = isDark ? Oklch.ToColor(0.90, 0.08, hue) : Oklch.ToColor(0.34, 0.12, hue);
+            var vis = GetAvatarVisual(person.Name);
+            Color bg = isDark ? vis.DarkBg : vis.LightBg;
+            Color fg = isDark ? vis.DarkFg : vis.LightFg;
 
             dc.FillCircle(new Point(cx, cy), radius + 1.2f, ringBg);
             dc.FillCircle(new Point(cx, cy), radius, bg);
 
-            string initials = BlockParts.InitialsOf(person.Name);
-            var initLayout = GetText(engine, initials, diameter * 0.44f, FontWeight.SemiBold, diameter, tabular: false);
+            var initLayout = GetText(engine, vis.Initials, diameter * 0.44f, FontWeight.SemiBold, diameter, tabular: false);
             initLayout.Paint(dc, new Point(cx - initLayout.Width * 0.5f, cy - initLayout.Height * 0.5f), new Paint(fg));
         }
 
@@ -2134,14 +2222,27 @@ public sealed partial class WeekCalendar : Component
         {
             float cx = startX + shown * step + radius;
             float cy = topY + radius;
-            var tokens = ArcThemeManager.PeekTokens();
             dc.FillCircle(new Point(cx, cy), radius + 1.2f, ringBg);
             dc.FillCircle(new Point(cx, cy), radius, tokens.SurfaceMuted);
 
-            string ovText = "+" + overflow.ToString(CultureInfo.InvariantCulture);
+            string ovText = overflow < 10 ? "+" + s_dayNumbers[overflow] : "+" + overflow.ToString(CultureInfo.InvariantCulture);
             var ovLayout = GetText(engine, ovText, diameter * 0.42f, FontWeight.SemiBold, diameter + 4f, tabular: true);
             ovLayout.Paint(dc, new Point(cx - ovLayout.Width * 0.5f, cy - ovLayout.Height * 0.5f), new Paint(tokens.TextSecondary));
         }
+    }
+
+    private AvatarVisualCache GetAvatarVisual(string name)
+    {
+        if (_avatarVisualCache.TryGetValue(name, out var cached)) return cached;
+        double hue = ComputeDeterministicHue(name);
+        var created = new AvatarVisualCache(
+            BlockParts.InitialsOf(name),
+            Oklch.ToColor(0.90, 0.06, hue),
+            Oklch.ToColor(0.34, 0.12, hue),
+            Oklch.ToColor(0.34, 0.08, hue),
+            Oklch.ToColor(0.90, 0.08, hue));
+        _avatarVisualCache[name] = created;
+        return created;
     }
 
     private static void PaintMiniVideoIcon(DrawingContext dc, float x, float y, Color color)
@@ -2169,15 +2270,51 @@ public sealed partial class WeekCalendar : Component
         dc.DrawLine(p1, p2, color, s_thinIconStroke);
     }
 
-    // ----------------------------------------------------------------- Layout Algorithms (1:1 from official_week.js)
+    // ----------------------------------------------------------------- Cached Layout Algorithms (1:1 from official_week.js)
+
+    private void EnsureLayoutCache()
+    {
+        int startH = EffectiveStartHour;
+        int endH = EffectiveEndHour;
+        if (!_layoutDirty && _cachedStartHour == startH && _cachedEndHour == endH)
+        {
+            return;
+        }
+        _layoutDirty = false;
+        _cachedStartHour = startH;
+        _cachedEndHour = endH;
+
+        _cachedAllDayLayout = ComputeAllDayLayout();
+
+        int colCount = _visibleDays.Length;
+        if (_cachedDayPlacements.Length != colCount)
+        {
+            _cachedDayPlacements = new List<PlacedTimedEvent>[colCount];
+            for (int d = 0; d < colCount; d++) _cachedDayPlacements[d] = new List<PlacedTimedEvent>(8);
+        }
+        if (_cachedAgendaDayEvents.Length != colCount)
+        {
+            _cachedAgendaDayEvents = new List<WeekCalendarEvent>[colCount];
+            for (int d = 0; d < colCount; d++) _cachedAgendaDayEvents[d] = new List<WeekCalendarEvent>(8);
+        }
+
+        for (int d = 0; d < colCount; d++)
+        {
+            var day = _visibleDays[d];
+            LayoutDayTimedEventsInto(day, _cachedDayPlacements[d]);
+            PopulateVisibleEventsOnDaySorted(day, _cachedAgendaDayEvents[d]);
+        }
+    }
 
     private AllDayLayout ComputeAllDayLayout()
     {
         int colCount = _visibleDays.Length;
-        var bars = new List<AllDayBar>(8);
+        var bars = _cachedAllDayLayout.Bars;
+        bars.Clear();
         if (colCount == 0) return new AllDayLayout(bars, 0);
 
-        var dayIndexMap = new Dictionary<DateOnly, int>(colCount);
+        var dayIndexMap = _scratchDayIndexMap;
+        dayIndexMap.Clear();
         for (int i = 0; i < colCount; i++)
         {
             dayIndexMap[_visibleDays[i]] = i;
@@ -2218,7 +2355,8 @@ public sealed partial class WeekCalendar : Component
             return string.Compare(a.Event.Id, b.Event.Id, StringComparison.Ordinal);
         });
 
-        var laneEnds = new List<int>(4);
+        var laneEnds = _scratchLaneEnds;
+        laneEnds.Clear();
         for (int i = 0; i < bars.Count; i++)
         {
             var bar = bars[i];
@@ -2255,9 +2393,12 @@ public sealed partial class WeekCalendar : Component
     /// <summary>
     /// Exact connected-cluster + greedy column + span-expansion overlap layout ported from official <c>official_week.js</c>.
     /// </summary>
-    private List<PlacedTimedEvent> LayoutDayTimedEvents(DateOnly day)
+    private void LayoutDayTimedEventsInto(DateOnly day, List<PlacedTimedEvent> result)
     {
-        var dayItems = new List<WeekCalendarEvent>(12);
+        result.Clear();
+        var dayItems = _scratchDayItems;
+        dayItems.Clear();
+
         for (int i = 0; i < _events.Count; i++)
         {
             var ev = _events[i];
@@ -2266,7 +2407,7 @@ public sealed partial class WeekCalendar : Component
             dayItems.Add(ev);
         }
 
-        if (dayItems.Count == 0) return new List<PlacedTimedEvent>(0);
+        if (dayItems.Count == 0) return;
 
         dayItems.Sort((a, b) =>
         {
@@ -2280,15 +2421,19 @@ public sealed partial class WeekCalendar : Component
         const int minLayoutMinutes = 22;
         static int EffectiveEnd(WeekCalendarEvent e) => Math.Max(e.EndMinute, e.StartMinute + minLayoutMinutes);
 
-        var placements = new Dictionary<string, (int Col, int Span, int Cols)>(dayItems.Count, StringComparer.Ordinal);
-        var cluster = new List<WeekCalendarEvent>(8);
-        var columns = new List<List<WeekCalendarEvent>>(4);
+        var placements = _scratchPlacements;
+        placements.Clear();
+        var cluster = _scratchCluster;
+        cluster.Clear();
+        var columns = _scratchColumns;
+        for (int c = 0; c < columns.Count; c++) columns[c].Clear();
+        int activeColumns = 0;
         int clusterEnd = int.MinValue;
 
         void FlushCluster()
         {
             if (cluster.Count == 0) return;
-            int totalCols = columns.Count;
+            int totalCols = activeColumns;
             for (int i = 0; i < cluster.Count; i++)
             {
                 var item = cluster[i];
@@ -2314,7 +2459,8 @@ public sealed partial class WeekCalendar : Component
                 placements[item.Id] = (cur.Col, span, totalCols);
             }
             cluster.Clear();
-            columns.Clear();
+            for (int c = 0; c < activeColumns; c++) columns[c].Clear();
+            activeColumns = 0;
         }
 
         for (int i = 0; i < dayItems.Count; i++)
@@ -2327,20 +2473,25 @@ public sealed partial class WeekCalendar : Component
             }
 
             int placedCol = -1;
-            for (int c = 0; c < columns.Count; c++)
+            for (int c = 0; c < activeColumns; c++)
             {
-                var lastInCol = columns[c][^1];
+                var colList = columns[c];
+                var lastInCol = colList[^1];
                 if (EffectiveEnd(lastInCol) <= ev.StartMinute)
                 {
                     placedCol = c;
-                    columns[c].Add(ev);
+                    colList.Add(ev);
                     break;
                 }
             }
             if (placedCol < 0)
             {
-                placedCol = columns.Count;
-                columns.Add([ev]);
+                placedCol = activeColumns++;
+                if (placedCol >= columns.Count)
+                {
+                    columns.Add(new List<WeekCalendarEvent>(4));
+                }
+                columns[placedCol].Add(ev);
             }
 
             placements[ev.Id] = (placedCol, 1, 1);
@@ -2349,31 +2500,17 @@ public sealed partial class WeekCalendar : Component
         }
         FlushCluster();
 
-        var result = new List<PlacedTimedEvent>(dayItems.Count);
         for (int i = 0; i < dayItems.Count; i++)
         {
             var ev = dayItems[i];
             var p = placements[ev.Id];
             result.Add(new PlacedTimedEvent(ev, p.Col, p.Span, p.Cols));
         }
-        return result;
     }
 
-    private int CountVisibleEventsOnDay(DateOnly day)
+    private void PopulateVisibleEventsOnDaySorted(DateOnly day, List<WeekCalendarEvent> list)
     {
-        int count = 0;
-        for (int i = 0; i < _events.Count; i++)
-        {
-            var ev = _events[i];
-            if (_hiddenCalendars.Contains(ev.CalendarId)) continue;
-            if (IsEventOnDay(ev, day)) count++;
-        }
-        return count;
-    }
-
-    private List<WeekCalendarEvent> GetVisibleEventsOnDaySorted(DateOnly day)
-    {
-        var list = new List<WeekCalendarEvent>(8);
+        list.Clear();
         for (int i = 0; i < _events.Count; i++)
         {
             var ev = _events[i];
@@ -2388,7 +2525,6 @@ public sealed partial class WeekCalendar : Component
             if (cmp != 0) return cmp;
             return a.EndMinute.CompareTo(b.EndMinute);
         });
-        return list;
     }
 
     private static bool IsEventOnDay(WeekCalendarEvent ev, DateOnly day)
@@ -2596,7 +2732,7 @@ public sealed partial class WeekCalendar : Component
                     sMin,
                     eMin,
                     FormatTimeRange(sMin, eMin));
-                _surfaceRef.Current?.SetStyleOverride("cursor", "crosshair");
+                SetSurfaceCursor("crosshair");
             }
             else if (origin.Intent == DragKind.Move)
             {
@@ -2611,7 +2747,7 @@ public sealed partial class WeekCalendar : Component
                     sMin,
                     eMin,
                     FormatTimeRange(sMin, eMin));
-                _surfaceRef.Current?.SetStyleOverride("cursor", "grabbing");
+                SetSurfaceCursor("grabbing");
             }
             else if (origin.Intent == DragKind.Resize)
             {
@@ -2623,7 +2759,7 @@ public sealed partial class WeekCalendar : Component
                     origin.OriginStartMinute,
                     eMin,
                     FormatTimeRange(origin.OriginStartMinute, eMin));
-                _surfaceRef.Current?.SetStyleOverride("cursor", "ns-resize");
+                SetSurfaceCursor("ns-resize");
             }
 
             InvalidateSurfacePaint();
@@ -2640,7 +2776,7 @@ public sealed partial class WeekCalendar : Component
 
         var preview = _activeDrag;
         _activeDrag = default;
-        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+        SetSurfaceCursor("default");
 
         // Click without dragging
         if (preview.Kind == DragKind.None)
@@ -2701,7 +2837,7 @@ public sealed partial class WeekCalendar : Component
         if (_dragSession.EndIfMatches(e))
         {
             _activeDrag = default;
-            _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+            SetSurfaceCursor("default");
             InvalidateSurfacePaint();
         }
     }
@@ -2782,7 +2918,7 @@ public sealed partial class WeekCalendar : Component
             }
         }
 
-        _surfaceRef.Current?.SetStyleOverride("cursor", cursor);
+        SetSurfaceCursor(cursor);
 
         bool changed = !string.Equals(nextEventHover, _hoveredEventId, StringComparison.Ordinal)
             || nextDayHeader != _hoveredDayHeader
@@ -2816,7 +2952,7 @@ public sealed partial class WeekCalendar : Component
         _hoveredDayHeader = -1;
         _hoverSlotDay = -1;
         _hoverSlotMinute = -1;
-        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+        SetSurfaceCursor("default");
 
         if (EffectiveMotionLevel == ArcMotionLevel.Full)
         {
@@ -2828,6 +2964,13 @@ public sealed partial class WeekCalendar : Component
             _eventHoverAlpha.Clear();
             InvalidateSurfacePaint();
         }
+    }
+
+    private void SetSurfaceCursor(string cursor)
+    {
+        if (string.Equals(_lastCursor, cursor, StringComparison.Ordinal)) return;
+        _lastCursor = cursor;
+        _surfaceRef.Current?.SetStyleOverride("cursor", cursor);
     }
 
     private void HandleFocus(FocusEvent e)
@@ -2865,6 +3008,10 @@ public sealed partial class WeekCalendar : Component
                     _dragSession.End();
                     _activeDrag = default;
                     InvalidateSurfacePaint();
+                }
+                else if (_compactCalendarsOpenState.Peek())
+                {
+                    _compactCalendarsOpenState.Value = false;
                 }
                 else if (_inspectorState.Peek() is not null)
                 {
@@ -2970,7 +3117,7 @@ public sealed partial class WeekCalendar : Component
         bool ellipsis = false)
     {
         int widthBucket = Math.Max(16, (int)MathF.Ceiling(maxWidth / 4f) * 4);
-        var key = new TextCacheKey(text, (int)MathF.Round(fontSize * 10f), weight.GetHashCode(), widthBucket, tabular, ellipsis);
+        var key = new TextCacheKey(text, (int)MathF.Round(fontSize * 10f), weight, widthBucket, tabular, ellipsis);
         if (_textCache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -3002,6 +3149,25 @@ public sealed partial class WeekCalendar : Component
 
     // ----------------------------------------------------------------- Formatting & Color Helpers (InvariantCulture!)
 
+    private string GetCachedTimeFull(int minuteOfDay)
+    {
+        if (_timeFullCache.TryGetValue(minuteOfDay, out var cached)) return cached;
+        if (_timeFullCache.Count > 256) _timeFullCache.Clear();
+        string formatted = FormatTimeFull(minuteOfDay);
+        _timeFullCache[minuteOfDay] = formatted;
+        return formatted;
+    }
+
+    private string GetCachedTimeRange(int startMin, int endMin)
+    {
+        long key = ((long)startMin << 16) | (uint)(endMin & 0xFFFF);
+        if (_timeRangeCache.TryGetValue(key, out var cached)) return cached;
+        if (_timeRangeCache.Count > 256) _timeRangeCache.Clear();
+        string formatted = FormatTimeRange(startMin, endMin);
+        _timeRangeCache[key] = formatted;
+        return formatted;
+    }
+
     private Color ResolveCalendarColor(string calendarId, bool isDark)
     {
         string tone = _calendarMap.TryGetValue(calendarId, out var cal) ? cal.ColorTone : "sky";
@@ -3010,14 +3176,14 @@ public sealed partial class WeekCalendar : Component
 
     private static Color ResolveToneColor(string tone, bool isDark) => tone switch
     {
-        "sky" => isDark ? Oklch.ToColor(0.72, 0.14, 232) : Oklch.ToColor(0.60, 0.16, 232),
-        "violet" => isDark ? Oklch.ToColor(0.70, 0.16, 285) : Oklch.ToColor(0.56, 0.18, 285),
-        "teal" => isDark ? Oklch.ToColor(0.70, 0.12, 185) : Oklch.ToColor(0.55, 0.13, 185),
-        "rose" => isDark ? Oklch.ToColor(0.70, 0.16, 12) : Oklch.ToColor(0.58, 0.18, 12),
-        "green" => isDark ? Oklch.ToColor(0.70, 0.14, 150) : Oklch.ToColor(0.55, 0.15, 150),
-        "amber" => isDark ? Oklch.ToColor(0.75, 0.14, 72) : Oklch.ToColor(0.64, 0.16, 72),
-        "orchid" => isDark ? Oklch.ToColor(0.70, 0.15, 326) : Oklch.ToColor(0.58, 0.16, 326),
-        _ => isDark ? Oklch.ToColor(0.72, 0.14, 232) : Oklch.ToColor(0.60, 0.16, 232),
+        "sky" => isDark ? s_toneSkyDark : s_toneSkyLight,
+        "violet" => isDark ? s_toneVioletDark : s_toneVioletLight,
+        "teal" => isDark ? s_toneTealDark : s_toneTealLight,
+        "rose" => isDark ? s_toneRoseDark : s_toneRoseLight,
+        "green" => isDark ? s_toneGreenDark : s_toneGreenLight,
+        "amber" => isDark ? s_toneAmberDark : s_toneAmberLight,
+        "orchid" => isDark ? s_toneOrchidDark : s_toneOrchidLight,
+        _ => isDark ? s_toneSkyDark : s_toneSkyLight,
     };
 
     private static string NormalizeView(string? view) => view?.ToLowerInvariant() switch
@@ -3050,29 +3216,17 @@ public sealed partial class WeekCalendar : Component
     private static int Snap15(int minute) => (int)Math.Round(minute / 15.0) * 15;
     private static int Snap15Floor(int minute) => (minute / 15) * 15;
 
-    private static string FormatHourShort(int hour24)
-    {
-        int h = ((hour24 % 24) + 24) % 24;
-        string suffix = h < 12 ? "AM" : "PM";
-        int h12 = h % 12;
-        if (h12 == 0) h12 = 12;
-        return h12.ToString(CultureInfo.InvariantCulture) + " " + suffix;
-    }
-
-    private static string FormatTimeFull(int minuteOfDay)
+    private static string FormatNowPill(int minuteOfDay)
     {
         int clamped = Math.Clamp(minuteOfDay, 0, 24 * 60);
         int h = (clamped / 60) % 24;
         int m = clamped % 60;
-        string suffix = (clamped / 60) < 12 || clamped == 24 * 60 ? "AM" : "PM";
         int h12 = h % 12;
         if (h12 == 0) h12 = 12;
-        return m == 0
-            ? h12.ToString(CultureInfo.InvariantCulture) + " " + suffix
-            : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00} {2}", h12, m, suffix);
+        return string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", h12, m);
     }
 
-    private static string FormatTimeCompact(int minuteOfDay)
+    private static string FormatTimeFull(int minuteOfDay)
     {
         int clamped = Math.Clamp(minuteOfDay, 0, 24 * 60);
         int h = (clamped / 60) % 24;
@@ -3296,10 +3450,17 @@ public sealed partial class WeekCalendar : Component
     private readonly record struct TextCacheKey(
         string Text,
         int FontSizeTenths,
-        int Weight,
+        FontWeight Weight,
         int WidthBucket,
         bool Tabular,
         bool Ellipsis);
+
+    private readonly record struct AvatarVisualCache(
+        string Initials,
+        Color LightBg,
+        Color LightFg,
+        Color DarkBg,
+        Color DarkFg);
 
     private sealed record InspectorSnapshot(
         WeekCalendarEvent Event,
@@ -3363,7 +3524,7 @@ public sealed partial class WeekCalendar : Component
             _ = VersionState.Value;
             return new Div
             {
-                Class = "hidden md:flex flex-col gap-5 w-[238px] shrink-0 border-r border-border bg-surface p-3.5",
+                Class = "hidden @[900px]:flex! flex-col gap-5 w-[238px] shrink-0 border-r border-border bg-surface p-3.5 overflow-y-auto min-h-0",
                 Children =
                 [
                     BuildMiniMonth(Owner),
@@ -3599,9 +3760,10 @@ public sealed partial class WeekCalendar : Component
             closeBtn.Attributes["type"] = "button";
             closeBtn.Attributes["aria-label"] = "Close calendars";
 
-            return new Div
+            var drawer = new Div
             {
-                Class = "md:hidden absolute right-3 top-3 z-30 w-[264px] max-w-[calc(100%-24px)] rounded-[18px] border border-border bg-surface-raised p-3.5 shadow-floating flex flex-col gap-3",
+                Class = "flex h-full w-[268px] max-w-[88%] flex-col gap-4 overflow-y-auto border-r border-border bg-surface-raised p-3.5 shadow-floating",
+                OnPointerDown = e => e.StopPropagation(),
                 Children =
                 [
                     new Div
@@ -3613,8 +3775,19 @@ public sealed partial class WeekCalendar : Component
                             closeBtn,
                         ],
                     },
+                    SidebarLeaf.BuildMiniMonth(Owner),
                     SidebarLeaf.BuildCalendarsSection(Owner),
                 ],
+            };
+            drawer.Attributes["role"] = "dialog";
+            drawer.Attributes["aria-label"] = "Calendars";
+            drawer.Attributes["data-slot"] = "arc-week-calendar-drawer";
+
+            return new Div
+            {
+                Class = "@[900px]:hidden! absolute inset-0 z-30 flex bg-scrim",
+                OnPointerDown = _ => OpenState.Value = false,
+                Children = [drawer],
             };
         }
     }

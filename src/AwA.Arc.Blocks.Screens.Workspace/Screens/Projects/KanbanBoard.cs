@@ -126,6 +126,35 @@ public sealed partial class KanbanBoard : Component
     private static readonly Color s_figmaPurple = Color.FromRgb(0xA2, 0x59, 0xFF);
     private static readonly Color s_figmaBlue = Color.FromRgb(0x1A, 0xBC, 0xFE);
 
+    private static readonly Color s_toneTealDark = Oklch.ToColor(0.74, 0.13, 185);
+    private static readonly Color s_toneTealLight = Oklch.ToColor(0.54, 0.13, 185);
+    private static readonly Color s_toneVioletDark = Oklch.ToColor(0.73, 0.16, 290);
+    private static readonly Color s_toneVioletLight = Oklch.ToColor(0.53, 0.17, 290);
+    private static readonly Color s_toneSkyDark = Oklch.ToColor(0.74, 0.14, 240);
+    private static readonly Color s_toneSkyLight = Oklch.ToColor(0.54, 0.14, 240);
+    private static readonly Color s_toneAmberDark = Oklch.ToColor(0.78, 0.15, 76);
+    private static readonly Color s_toneAmberLight = Oklch.ToColor(0.60, 0.15, 70);
+    private static readonly Color s_toneOrchidDark = Oklch.ToColor(0.75, 0.16, 330);
+    private static readonly Color s_toneOrchidLight = Oklch.ToColor(0.55, 0.17, 330);
+    private static readonly Color s_toneRoseDark = Oklch.ToColor(0.72, 0.18, 18);
+    private static readonly Color s_toneRoseLight = Oklch.ToColor(0.56, 0.19, 18);
+    private static readonly Color s_toneGreenDark = Oklch.ToColor(0.73, 0.15, 148);
+    private static readonly Color s_toneGreenLight = Oklch.ToColor(0.53, 0.15, 148);
+    private static readonly Color s_toneDefaultDark = Oklch.ToColor(0.70, 0.04, 240);
+    private static readonly Color s_toneDefaultLight = Oklch.ToColor(0.52, 0.04, 240);
+
+    private static readonly string[] s_smallInts = BuildSmallIntStrings(128);
+
+    private static string[] BuildSmallIntStrings(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = i.ToString(CultureInfo.InvariantCulture);
+        return arr;
+    }
+
+    private static string IntStr(int n)
+        => (uint)n < (uint)s_smallInts.Length ? s_smallInts[n] : n.ToString(CultureInfo.InvariantCulture);
+
     private static readonly string[] s_monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     private static readonly (string Id, string Label)[] s_priorities =
     [
@@ -217,6 +246,7 @@ public sealed partial class KanbanBoard : Component
     private readonly State<string> _headerMeta = new("");
     private readonly State<string> _announcement = new("");
 
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
 
     // ---- Cached DrawingSurface delegates (allocated once in ctor) ----
@@ -284,7 +314,15 @@ public sealed partial class KanbanBoard : Component
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
-    // ---- Text layout & avatar caches ----
+    // ---- Text layout, avatar & scratch paint caches (zero per-paint allocations) ----
+    private readonly PathBuilder _pathBuilder = new();
+    private readonly Dictionary<string, int> _colCountsScratch = new(8, StringComparer.Ordinal);
+    private readonly List<LaneDescriptor> _lanesScratch = new(8);
+    private float[] _laneHeightsScratch = new float[8];
+    private float[] _cardHeightsScratch = new float[64];
+    private readonly Dictionary<string, string> _prNumCache = new(StringComparer.Ordinal);
+    private string? _cachedTodayStr;
+    private int? _cachedTodayOrd;
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
     private readonly Dictionary<string, AvatarPalette> _avatarPalettes = new(StringComparer.Ordinal);
@@ -719,7 +757,15 @@ public sealed partial class KanbanBoard : Component
 
     public void ToggleSidebar()
     {
-        if (_lastSurfaceW < 640f)
+        float containerW = _lastSurfaceW;
+        if (_rootRef.Current is { } rootEl)
+        {
+            var r = rootEl.BoundingRect;
+            if (!r.IsFinite || r.Width <= 0f) r = rootEl.GetBoundingClientRect();
+            if (r.IsFinite && r.Width > 0f) containerW = r.Width;
+        }
+
+        if (containerW < 900f)
         {
             _sidebarOpenNarrow = !_sidebarOpenNarrow;
         }
@@ -824,7 +870,7 @@ public sealed partial class KanbanBoard : Component
             Children =
             [
                 BlockParts.Glyph(ArcIcons.Keyboard, "size-3.5"),
-                new Span { Class = "hidden sm:inline", Children = [new UIText("?")] },
+                new Span { Class = "hidden @[560px]:inline!", Children = [new UIText("?")] },
             ],
         };
         shortcutsBtn.Attributes["type"] = "button";
@@ -854,37 +900,37 @@ public sealed partial class KanbanBoard : Component
 
         var header = new Div
         {
-            Class = "flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-2.5 min-w-0 shrink-0 bg-surface",
+            Class = "flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-2.5 min-w-0 shrink-0 overflow-hidden bg-surface",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center gap-2.5 min-w-0",
+                    Class = "flex flex-1 items-center gap-2.5 min-w-0 overflow-hidden",
                     Children =
                     [
                         toggleSidebarBtn,
                         new Div
                         {
-                            Class = "flex flex-col min-w-0",
+                            Class = "flex flex-1 flex-col min-w-0 overflow-hidden",
                             Children =
                             [
                                 new Div
                                 {
-                                    Class = "flex items-center gap-1.5 text-xs text-muted min-w-0",
+                                    Class = "flex items-center gap-1.5 text-xs text-muted min-w-0 overflow-hidden",
                                     Children =
                                     [
                                         workspaceCrumb,
-                                        new Span { Class = "opacity-50", Children = [new UIText("/")] },
+                                        new Span { Class = "opacity-50 shrink-0", Children = [new UIText("/")] },
                                         UIText.Bind(() => _headerTrail.Value).WithClass("truncate"),
                                     ],
                                 },
                                 new Div
                                 {
-                                    Class = "flex items-baseline gap-2.5 min-w-0",
+                                    Class = "flex items-baseline gap-2.5 min-w-0 overflow-hidden",
                                     Children =
                                     [
                                         UIText.Bind(() => _headerTitle.Value).WithClass("text-[15px] font-semibold tracking-tight text-foreground truncate"),
-                                        UIText.Bind(() => _headerMeta.Value).WithClass("text-xs text-muted tabular-nums shrink-0"),
+                                        UIText.Bind(() => _headerMeta.Value).WithClass("hidden @[520px]:inline! text-xs text-muted tabular-nums shrink-0"),
                                     ],
                                 },
                             ],
@@ -958,15 +1004,18 @@ public sealed partial class KanbanBoard : Component
         announcer.Attributes["aria-live"] = "polite";
         announcer.Attributes["aria-atomic"] = "true";
 
+        var compactSidebarOverlay = new CompactSidebarOverlayLeaf { Owner = this, Version = _sidebarVersion };
+
         var root = new Div
         {
-            Children = [sidebar, mainColumn, peekDrawer, announcer],
+            Ref = _rootRef,
+            Children = [sidebar, mainColumn, peekDrawer, compactSidebarOverlay, announcer],
         };
 
         return BlockParts.Style(
             root,
             "arc-screen-kanban-board",
-            "relative flex w-full h-[760px] rounded-[16px] border border-border bg-surface text-foreground overflow-hidden shadow-resting",
+            "@container relative flex w-full h-[760px] rounded-[16px] border border-border bg-surface text-foreground overflow-hidden shadow-resting",
             Class,
             Rest);
     }
@@ -1229,14 +1278,15 @@ public sealed partial class KanbanBoard : Component
 
     // ----------------------------------------------------------------- Swimlane Helpers
 
-    private List<LaneDescriptor> BuildActiveLanes()
+    private void PopulateActiveLanes(List<LaneDescriptor> result)
     {
+        result.Clear();
         if (_groupBy == KanbanGroupBy.None)
         {
-            return [new LaneDescriptor(null, "", null, null)];
+            result.Add(new LaneDescriptor(null, "", null, null));
+            return;
         }
 
-        var result = new List<LaneDescriptor>();
         if (_groupBy == KanbanGroupBy.Priority)
         {
             for (int i = 0; i < s_priorities.Length; i++)
@@ -1280,7 +1330,6 @@ public sealed partial class KanbanBoard : Component
         {
             result.Add(new LaneDescriptor(null, "", null, null));
         }
-        return result;
     }
 
     private int CountVisibleInLane(string laneKey)
@@ -1333,7 +1382,7 @@ public sealed partial class KanbanBoard : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1416,13 +1465,26 @@ public sealed partial class KanbanBoard : Component
     private float ComputeColumnWidth(float surfaceWidth, int colCount)
     {
         if (colCount <= 0) return 240f;
-        if (surfaceWidth < 680f)
-        {
-            return MathF.Max(240f, surfaceWidth - 52f);
-        }
         float avail = surfaceWidth - BoardPadX * 2f - ColGap * (colCount - 1);
-        float fit = avail / colCount;
-        return MathF.Max(208f, fit);
+        float fitAll = avail / colCount;
+        if (fitAll >= 224f)
+        {
+            return fitAll;
+        }
+        if (surfaceWidth >= 660f)
+        {
+            // Fit 3 full columns cleanly at 688px-880px with smooth horizontal scroll for additional columns
+            int visibleCols = Math.Min(colCount, 3);
+            float fit3 = (surfaceWidth - BoardPadX * 2f - ColGap * (visibleCols - 1)) / visibleCols;
+            return Math.Clamp(fit3, 210f, 260f);
+        }
+        if (surfaceWidth >= 500f)
+        {
+            int visibleCols = Math.Min(colCount, 2);
+            float fit2 = (surfaceWidth - BoardPadX * 2f - ColGap * (visibleCols - 1)) / visibleCols;
+            return Math.Clamp(fit2, 224f, 280f);
+        }
+        return Math.Clamp(surfaceWidth - 64f, 236f, 300f);
     }
 
     private void PaintBoard(DrawingSurfacePaintContext ctx)
@@ -1465,6 +1527,9 @@ public sealed partial class KanbanBoard : Component
         Color cardSelectedBg = ArcColor.LerpOklab(cardBg, tokens.Accent, isDark ? 0.10 : 0.05);
         Color cardSelectedBorder = ArcColor.LerpOklab(cardBorder, tokens.Accent, 0.45);
         Color cardHoverBorder = tokens.BorderStrong;
+        Color cardFloatingBorder = ArcColor.LerpOklab(cardBorder, tokens.Accent, 0.55);
+        Color cardBadgeBg = ArcColor.LerpOklab(cardBg, tokens.Foreground, isDark ? 0.07 : 0.05);
+        Color cardSelectedBadgeBg = ArcColor.LerpOklab(cardSelectedBg, tokens.Foreground, isDark ? 0.07 : 0.05);
         Color wellOverBg = ArcColor.LerpOklab(colBg, tokens.Danger, isDark ? 0.10 : 0.055);
         Color wellOverBorder = ArcColor.WithOpacity(tokens.Danger, isDark ? 0.40 : 0.32);
         Color wellTargetBg = ArcColor.LerpOklab(colBg, tokens.Accent, isDark ? 0.10 : 0.05);
@@ -1477,8 +1542,9 @@ public sealed partial class KanbanBoard : Component
         var paintWarning = new Paint(tokens.Warning);
         var paintSuccess = new Paint(tokens.Success);
 
-        // Compute live column counts (including dragged card moved to target column)
-        var colCounts = new Dictionary<string, int>(colCount, StringComparer.Ordinal);
+        // Compute live column counts (reusing scratch dictionary — 0 allocations)
+        var colCounts = _colCountsScratch;
+        colCounts.Clear();
         for (int c = 0; c < colCount; c++) colCounts[cols[c].Id] = 0;
         for (int i = 0; i < _visibleCards.Count; i++)
         {
@@ -1499,12 +1565,28 @@ public sealed partial class KanbanBoard : Component
         _cardLayouts.Clear();
         _hasEmptyClearBtn = false;
 
-        var lanes = BuildActiveLanes();
+        PopulateActiveLanes(_lanesScratch);
+        var lanes = _lanesScratch;
         bool showProjectDot = !_activeView.StartsWith("p-", StringComparison.Ordinal);
+
+        // Pre-measure every visible card height ONCE into reusable scratch array
+        float cardMeasureW = colW - WellPad * 2f;
+        if (_cardHeightsScratch.Length < _visibleCards.Count)
+        {
+            _cardHeightsScratch = new float[Math.Max(_visibleCards.Count, _cardHeightsScratch.Length * 2)];
+        }
+        for (int i = 0; i < _visibleCards.Count; i++)
+        {
+            _cardHeightsScratch[i] = MeasureCardHeight(engine, _visibleCards[i], cardMeasureW);
+        }
 
         // Pre-compute content height & lane heights so vertical scroll works smoothly
         float contentStartY = BoardPadTop + ColHeadH + ColHeadGap;
-        float[] laneHeights = new float[lanes.Count];
+        if (_laneHeightsScratch.Length < lanes.Count)
+        {
+            _laneHeightsScratch = new float[Math.Max(lanes.Count, _laneHeightsScratch.Length * 2)];
+        }
+        float[] laneHeights = _laneHeightsScratch;
         float totalContentH = contentStartY + BoardPadBottom;
 
         for (int l = 0; l < lanes.Count; l++)
@@ -1523,7 +1605,7 @@ public sealed partial class KanbanBoard : Component
                     if (lane.Key is not null && !string.Equals(GetCardLaneKey(card), lane.Key, StringComparison.Ordinal)) continue;
 
                     if (cardInCell > 0) cellH += CardGap;
-                    cellH += MeasureCardHeight(engine, card, colW - WellPad * 2f);
+                    cellH += _cardHeightsScratch[i];
                     cardInCell++;
                 }
                 if (_activeDrag is not null
@@ -1643,7 +1725,7 @@ public sealed partial class KanbanBoard : Component
                         cardLocalY += _activeDrag.CardHeight + CardGap;
                     }
 
-                    float cardH = MeasureCardHeight(engine, card, cardW);
+                    float cardH = _cardHeightsScratch[i];
                     var cardLocalRect = new Rect(cardLocalX, cardLocalY, cardW, cardH);
                     _cardLayouts.Add(new CardLayout(card.Id, col.Id, lane.Key, cellIdx, cardLocalRect));
 
@@ -1659,7 +1741,8 @@ public sealed partial class KanbanBoard : Component
                             dc, engine, tokens, isDark, card,
                             new Rect(bounds.Left + cardLocalX, bounds.Top + cardLocalY, cardW, cardH),
                             showProjectDot, isSelected, isHovered, isFocused, isFloating: false,
-                            cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder,
+                            cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
+                            isSelected ? cardSelectedBadgeBg : cardBadgeBg,
                             paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
                     }
 
@@ -1713,8 +1796,8 @@ public sealed partial class KanbanBoard : Component
 
             // Count + WIP limit
             string countText = col.WipLimit.HasValue
-                ? string.Concat(countInCol.ToString(CultureInfo.InvariantCulture), "/", col.WipLimit.Value.ToString(CultureInfo.InvariantCulture))
-                : countInCol.ToString(CultureInfo.InvariantCulture);
+                ? string.Concat(IntStr(countInCol), "/", IntStr(col.WipLimit.Value))
+                : IntStr(countInCol);
             var countLayout = GetCachedText(engine, countText, 12f, isOverWip ? FontWeight.SemiBold : FontWeight.Medium, 48f, 1, tabular: true);
             Paint countPaint = isOverWip ? paintDanger : isAtWip ? paintWarning : paintMuted;
             countLayout.Paint(dc, new Point(x, cy - countLayout.Height * 0.5f), countPaint);
@@ -1801,7 +1884,8 @@ public sealed partial class KanbanBoard : Component
                 dc, engine, tokens, isDark, draggedCardModel,
                 floatRect, showProjectDot,
                 isSelected: false, isHovered: false, isFocused: false, isFloating: !drag.IsDropping,
-                cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder,
+                cardBg, cardBorder, cardSelectedBg, cardSelectedBorder, cardHoverBorder, cardFloatingBorder,
+                cardBadgeBg,
                 paintFg, paintSec, paintMuted, paintDanger, paintWarning, paintSuccess);
 
             dc.Restore();
@@ -1833,6 +1917,8 @@ public sealed partial class KanbanBoard : Component
         Color cardSelectedBg,
         Color cardSelectedBorder,
         Color cardHoverBorder,
+        Color cardFloatingBorder,
+        Color badgeBg,
         Paint paintFg,
         Paint paintSec,
         Paint paintMuted,
@@ -1852,7 +1938,7 @@ public sealed partial class KanbanBoard : Component
 
         Color fill = isSelected ? cardSelectedBg : cardBg;
         Color border = isFloating
-            ? ArcColor.LerpOklab(cardBorder, tokens.Accent, 0.55)
+            ? cardFloatingBorder
             : isSelected
                 ? cardSelectedBorder
                 : isHovered
@@ -1898,8 +1984,12 @@ public sealed partial class KanbanBoard : Component
             }
             if (gh is not null && x + 52f < right - 24f)
             {
-                int sp = gh.Title.IndexOf(' ');
-                string prNum = sp > 0 ? gh.Title.Substring(0, sp) : gh.Title;
+                if (!_prNumCache.TryGetValue(gh.Title, out string? prNum))
+                {
+                    int sp = gh.Title.IndexOf(' ');
+                    prNum = sp > 0 ? gh.Title.Substring(0, sp) : gh.Title;
+                    _prNumCache[gh.Title] = prNum;
+                }
                 Color prColor = gh.State switch
                 {
                     "open" => ResolveToneColor("green", isDark),
@@ -1951,7 +2041,7 @@ public sealed partial class KanbanBoard : Component
 
         if (card.CommentCount > 0)
         {
-            string cText = card.CommentCount.ToString(CultureInfo.InvariantCulture);
+            string cText = IntStr(card.CommentCount);
             var cLayout = GetCachedText(engine, cText, 11f, FontWeight.Normal, 28f, 1, tabular: true);
             statRight -= cLayout.Width;
             cLayout.Paint(dc, new Point(statRight, metaCy - cLayout.Height * 0.5f), paintMuted);
@@ -1967,7 +2057,7 @@ public sealed partial class KanbanBoard : Component
             int done = 0;
             for (int i = 0; i < subs.Count; i++) if (subs[i].Done) done++;
             bool complete = done == subs.Count;
-            string subText = string.Concat(done.ToString(CultureInfo.InvariantCulture), "/", subs.Count.ToString(CultureInfo.InvariantCulture));
+            string subText = string.Concat(IntStr(done), "/", IntStr(subs.Count));
             var subLayout = GetCachedText(engine, subText, 11f, FontWeight.Normal, 36f, 1, tabular: true);
             statRight -= subLayout.Width;
             subLayout.Paint(dc, new Point(statRight, metaCy - subLayout.Height * 0.5f), complete ? paintSuccess : paintMuted);
@@ -1981,7 +2071,6 @@ public sealed partial class KanbanBoard : Component
         PaintPriorityIcon(dc, tokens, isDark, card.Priority, mx + 7f, metaCy);
         mx += 19f;
 
-        Color badgeBg = ArcColor.LerpOklab(fill, tokens.Foreground, isDark ? 0.07 : 0.05);
         int shownLabels = 0;
         for (int i = 0; i < card.Labels.Count && shownLabels < 2; i++)
         {
@@ -2043,7 +2132,7 @@ public sealed partial class KanbanBoard : Component
         curX += titleLayout.Width + 8f;
 
         int count = lane.Key is not null ? CountVisibleInLane(lane.Key) : _visibleCards.Count;
-        var countLayout = GetCachedText(engine, count.ToString(CultureInfo.InvariantCulture), 12f, FontWeight.Normal, 40f, 1, tabular: true);
+        var countLayout = GetCachedText(engine, IntStr(count), 12f, FontWeight.Normal, 40f, 1, tabular: true);
         countLayout.Paint(dc, new Point(curX, cy - countLayout.Height * 0.5f), paintMuted);
     }
 
@@ -2114,54 +2203,52 @@ public sealed partial class KanbanBoard : Component
         initialsLayout.Paint(dc, new Point(cx - initialsLayout.Width * 0.5f, cy - initialsLayout.Height * 0.5f), pal.FgPaint);
     }
 
-    private static void PaintStatusIcon(DrawingContext dc, ArcDesignTokens tokens, bool isDark, string kind, float cx, float cy)
+    private void PaintStatusIcon(DrawingContext dc, ArcDesignTokens tokens, bool isDark, string kind, float cx, float cy)
     {
         const float r = 5.5f;
         if (string.Equals(kind, "done", StringComparison.Ordinal))
         {
             Color green = ResolveToneColor("green", isDark);
             dc.FillCircle(new Point(cx, cy), r + 0.5f, green);
-            var pb = new PathBuilder()
+            _pathBuilder.Clear()
                 .MoveTo(cx - 2.6f, cy + 0.2f)
                 .LineTo(cx - 0.8f, cy + 2.1f)
                 .LineTo(cx + 2.8f, cy - 2.1f);
-            dc.StrokePath(pb.ToPath(), tokens.Surface, s_stroke15);
+            dc.StrokePath(_pathBuilder.ToPath(), tokens.Surface, s_stroke15);
         }
         else if (string.Equals(kind, "backlog", StringComparison.Ordinal))
         {
-            var circle = new PathBuilder().AddCircle(new Point(cx, cy), r).ToPath();
-            dc.StrokePath(circle, tokens.TextMuted, s_dashedBacklog);
+            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
+            dc.StrokePath(_pathBuilder.ToPath(), tokens.TextMuted, s_dashedBacklog);
         }
         else if (string.Equals(kind, "started", StringComparison.Ordinal))
         {
             Color amber = ResolveToneColor("amber", isDark);
-            var circle = new PathBuilder().AddCircle(new Point(cx, cy), r).ToPath();
-            dc.StrokePath(circle, amber, s_stroke15);
+            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
+            dc.StrokePath(_pathBuilder.ToPath(), amber, s_stroke15);
             // Right half pie filled
-            var pie = new PathBuilder()
+            _pathBuilder.Clear()
                 .MoveTo(cx, cy)
                 .AddArc(new Point(cx, cy), 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI, connect: true)
-                .Close()
-                .ToPath();
-            dc.FillPath(pie, amber);
+                .Close();
+            dc.FillPath(_pathBuilder.ToPath(), amber);
         }
         else if (string.Equals(kind, "review", StringComparison.Ordinal))
         {
             Color sky = ResolveToneColor("sky", isDark);
-            var circle = new PathBuilder().AddCircle(new Point(cx, cy), r).ToPath();
-            dc.StrokePath(circle, sky, s_stroke15);
+            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
+            dc.StrokePath(_pathBuilder.ToPath(), sky, s_stroke15);
             // 3/4 pie filled
-            var pie = new PathBuilder()
+            _pathBuilder.Clear()
                 .MoveTo(cx, cy)
                 .AddArc(new Point(cx, cy), 3.2f, 3.2f, -MathF.PI * 0.5f, MathF.PI * 1.5f, connect: true)
-                .Close()
-                .ToPath();
-            dc.FillPath(pie, sky);
+                .Close();
+            dc.FillPath(_pathBuilder.ToPath(), sky);
         }
         else
         {
-            var circle = new PathBuilder().AddCircle(new Point(cx, cy), r).ToPath();
-            dc.StrokePath(circle, tokens.TextSecondary, s_stroke15);
+            _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
+            dc.StrokePath(_pathBuilder.ToPath(), tokens.TextSecondary, s_stroke15);
         }
     }
 
@@ -2201,20 +2288,20 @@ public sealed partial class KanbanBoard : Component
         }
     }
 
-    private static void PaintSubtaskRing(DrawingContext dc, ArcDesignTokens tokens, float cx, float cy, int done, int total)
+    private void PaintSubtaskRing(DrawingContext dc, ArcDesignTokens tokens, float cx, float cy, int done, int total)
     {
         const float r = 4.6f;
         bool complete = done >= total && total > 0;
         Color baseColor = complete ? tokens.Success : tokens.TextSecondary;
-        var track = new PathBuilder().AddCircle(new Point(cx, cy), r).ToPath();
-        dc.StrokePath(track, ArcColor.WithOpacity(baseColor, 0.24), s_stroke175);
+        _pathBuilder.Clear().AddCircle(new Point(cx, cy), r);
+        dc.StrokePath(_pathBuilder.ToPath(), ArcColor.WithOpacity(baseColor, 0.24), s_stroke175);
 
         if (done > 0 && total > 0)
         {
             float frac = Math.Clamp((float)done / total, 0f, 1f);
             float sweep = frac >= 0.999f ? MathF.PI * 1.999f : MathF.PI * 2f * frac;
-            var arc = new PathBuilder().AddArc(new Point(cx, cy), r, r, -MathF.PI * 0.5f, sweep).ToPath();
-            dc.StrokePath(arc, baseColor, s_stroke175);
+            _pathBuilder.Clear().AddArc(new Point(cx, cy), r, r, -MathF.PI * 0.5f, sweep);
+            dc.StrokePath(_pathBuilder.ToPath(), baseColor, s_stroke175);
         }
     }
 
@@ -2783,7 +2870,12 @@ public sealed partial class KanbanBoard : Component
     {
         if (string.IsNullOrEmpty(due) || string.Equals(columnId, "done", StringComparison.Ordinal)) return null;
         int? dueOrd = ParseMonthDay(due);
-        int? todayOrd = ParseMonthDay(Cycle.Today);
+        if (!string.Equals(_cachedTodayStr, Cycle.Today, StringComparison.Ordinal))
+        {
+            _cachedTodayStr = Cycle.Today;
+            _cachedTodayOrd = ParseMonthDay(Cycle.Today);
+        }
+        int? todayOrd = _cachedTodayOrd;
         if (!dueOrd.HasValue || !todayOrd.HasValue) return null;
         if (dueOrd.Value < todayOrd.Value) return "overdue";
         if (dueOrd.Value <= todayOrd.Value + 1) return "soon";
@@ -2793,25 +2885,34 @@ public sealed partial class KanbanBoard : Component
     private static int? ParseMonthDay(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        int sp = text.IndexOf(' ');
-        if (sp <= 0 || sp >= text.Length - 1) return null;
-        string mon = text.Substring(0, sp);
-        int mIdx = Array.IndexOf(s_monthNames, mon);
+        ReadOnlySpan<char> span = text.AsSpan();
+        int sp = span.IndexOf(' ');
+        if (sp <= 0 || sp >= span.Length - 1) return null;
+        ReadOnlySpan<char> mon = span.Slice(0, sp);
+        int mIdx = -1;
+        for (int i = 0; i < s_monthNames.Length; i++)
+        {
+            if (mon.Equals(s_monthNames[i].AsSpan(), StringComparison.Ordinal))
+            {
+                mIdx = i;
+                break;
+            }
+        }
         if (mIdx < 0) return null;
-        if (!int.TryParse(text.AsSpan(sp + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int day)) return null;
+        if (!int.TryParse(span.Slice(sp + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int day)) return null;
         return mIdx * 31 + day;
     }
 
     private static Color ResolveToneColor(string? tone, bool isDark) => tone switch
     {
-        "teal" => isDark ? Oklch.ToColor(0.74, 0.13, 185) : Oklch.ToColor(0.54, 0.13, 185),
-        "violet" => isDark ? Oklch.ToColor(0.73, 0.16, 290) : Oklch.ToColor(0.53, 0.17, 290),
-        "sky" => isDark ? Oklch.ToColor(0.74, 0.14, 240) : Oklch.ToColor(0.54, 0.14, 240),
-        "amber" => isDark ? Oklch.ToColor(0.78, 0.15, 76) : Oklch.ToColor(0.60, 0.15, 70),
-        "orchid" => isDark ? Oklch.ToColor(0.75, 0.16, 330) : Oklch.ToColor(0.55, 0.17, 330),
-        "rose" => isDark ? Oklch.ToColor(0.72, 0.18, 18) : Oklch.ToColor(0.56, 0.19, 18),
-        "green" => isDark ? Oklch.ToColor(0.73, 0.15, 148) : Oklch.ToColor(0.53, 0.15, 148),
-        _ => isDark ? Oklch.ToColor(0.70, 0.04, 240) : Oklch.ToColor(0.52, 0.04, 240),
+        "teal" => isDark ? s_toneTealDark : s_toneTealLight,
+        "violet" => isDark ? s_toneVioletDark : s_toneVioletLight,
+        "sky" => isDark ? s_toneSkyDark : s_toneSkyLight,
+        "amber" => isDark ? s_toneAmberDark : s_toneAmberLight,
+        "orchid" => isDark ? s_toneOrchidDark : s_toneOrchidLight,
+        "rose" => isDark ? s_toneRoseDark : s_toneRoseLight,
+        "green" => isDark ? s_toneGreenDark : s_toneGreenLight,
+        _ => isDark ? s_toneDefaultDark : s_toneDefaultLight,
     };
 
     private static string ResolveToneDotHex(string? tone, bool isDark)
@@ -3037,12 +3138,23 @@ public sealed partial class KanbanBoard : Component
         {
             _ = Version.Value;
             var o = Owner;
-            bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
-
-            if (o._sidebarCollapsedDesktop && !o._sidebarOpenNarrow)
+            if (o._sidebarCollapsedDesktop)
             {
                 return new Div { Class = "hidden" };
             }
+
+            var aside = new Div
+            {
+                Class = "hidden @[900px]:flex! w-[224px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35",
+                Children = BuildSidebarSections(o, onClose: null),
+            };
+            aside.Attributes["data-slot"] = "arc-kanban-sidebar";
+            return aside;
+        }
+
+        public static NodeList BuildSidebarSections(KanbanBoard o, Action? onClose)
+        {
+            bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
 
             // Saved views
             var savedViews = new (string Id, string Label, SvgDocument Icon, int Count)[]
@@ -3141,26 +3253,47 @@ public sealed partial class KanbanBoard : Component
                 Children = [new UIText(o.Title.Length > 0 ? o.Title.Substring(0, 1).ToUpperInvariant() : "L")],
             };
 
+            var wsHeaderChildren = new NodeList
+            {
+                new Div
+                {
+                    Class = "flex items-center gap-2.5 min-w-0",
+                    Children =
+                    [
+                        wsMark,
+                        new Div
+                        {
+                            Class = "flex flex-col min-w-0",
+                            Children =
+                            [
+                                new Span { Class = "text-xs font-semibold text-foreground truncate", Children = [new UIText(o.Title)] },
+                                new Span
+                                {
+                                    Class = "text-[11px] text-muted truncate tabular-nums",
+                                    Children = [new UIText(string.Format(CultureInfo.InvariantCulture, "Product team \u00b7 {0} members", (o.People ?? DefaultPeople).Count))],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            };
+            if (onClose is not null)
+            {
+                var closeDrawerBtn = new UIButton
+                {
+                    Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    OnClick = _ => onClose(),
+                    Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+                };
+                closeDrawerBtn.Attributes["type"] = "button";
+                closeDrawerBtn.Attributes["aria-label"] = "Close sidebar";
+                wsHeaderChildren.Add(closeDrawerBtn);
+            }
+
             var wsHeader = new Div
             {
-                Class = "flex items-center gap-2.5 px-3 py-3 border-b border-border-subtle",
-                Children =
-                [
-                    wsMark,
-                    new Div
-                    {
-                        Class = "flex flex-col min-w-0",
-                        Children =
-                        [
-                            new Span { Class = "text-xs font-semibold text-foreground truncate", Children = [new UIText(o.Title)] },
-                            new Span
-                            {
-                                Class = "text-[11px] text-muted truncate tabular-nums",
-                                Children = [new UIText(string.Format(CultureInfo.InvariantCulture, "Product team \u00b7 {0} members", (o.People ?? DefaultPeople).Count))],
-                            },
-                        ],
-                    },
-                ],
+                Class = "flex items-center justify-between gap-2 px-3 py-3 border-b border-border-subtle",
+                Children = wsHeaderChildren,
             };
 
             var navBody = new Div
@@ -3195,17 +3328,7 @@ public sealed partial class KanbanBoard : Component
                 Children = [cycleBtn],
             };
 
-            string containerClass = o._sidebarOpenNarrow
-                ? "flex w-[224px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/40 z-30"
-                : "hidden md:flex w-[224px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35";
-
-            var aside = new Div
-            {
-                Class = containerClass,
-                Children = [wsHeader, navBody, footer],
-            };
-            aside.Attributes["data-slot"] = "arc-kanban-sidebar";
-            return aside;
+            return [wsHeader, navBody, footer];
         }
 
         private static UIButton BuildNavRow(string id, string label, Node leading, int count, bool active, Action onClick)
@@ -3241,6 +3364,45 @@ public sealed partial class KanbanBoard : Component
         }
     }
 
+    /// <summary>Slide-over sidebar drawer rendered when container width is below 900px and sidebar is toggled open.</summary>
+    private sealed partial class CompactSidebarOverlayLeaf : Component
+    {
+        public KanbanBoard Owner { get; set; } = null!;
+        public State<int> Version { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            _ = Version.Value;
+            var o = Owner;
+            if (!o._sidebarOpenNarrow)
+            {
+                return new Div { Class = "hidden" };
+            }
+
+            var drawerPanel = new Div
+            {
+                Class = "flex w-[224px] max-w-[85%] h-full shrink-0 flex-col border-r border-border-subtle bg-surface shadow-floating",
+                OnClick = e => e.StopPropagation(),
+                Children = SidebarLeaf.BuildSidebarSections(o, onClose: () =>
+                {
+                    o._sidebarOpenNarrow = false;
+                    o._sidebarVersion.Value = o._sidebarVersion.Peek() + 1;
+                }),
+            };
+
+            return new Div
+            {
+                Class = "absolute inset-0 z-30 flex bg-scrim/40 @[900px]:hidden!",
+                OnClick = _ =>
+                {
+                    o._sidebarOpenNarrow = false;
+                    o._sidebarVersion.Value = o._sidebarVersion.Peek() + 1;
+                },
+                Children = [drawerPanel],
+            };
+        }
+    }
+
     /// <summary>Isolated filter toolbar: Search input, Priority filter, Label filter, Clear button, Group by SegmentedControl.</summary>
     private sealed partial class FilterToolbarLeaf : Component
     {
@@ -3260,7 +3422,7 @@ public sealed partial class KanbanBoard : Component
                 Placeholder = "Filter issues",
                 ShortcutHint = "/",
                 Size = ControlSize.Small,
-                Class = "w-full sm:w-[204px] shrink-0",
+                Class = "w-full @[560px]:w-[204px]! shrink-0",
             };
 
             var prioBtn = BuildFilterTrigger(
@@ -3326,16 +3488,16 @@ public sealed partial class KanbanBoard : Component
 
             var topRow = new Div
             {
-                Class = "flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border-subtle bg-surface min-w-0",
+                Class = "flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border-subtle bg-surface min-w-0 overflow-hidden",
                 Children =
                 [
                     new Div { Class = "flex flex-wrap items-center gap-1.5 min-w-0", Children = filterControls },
                     new Div
                     {
-                        Class = "flex items-center gap-2 shrink-0",
+                        Class = "flex items-center gap-2 shrink-0 min-w-0 max-w-full overflow-x-auto",
                         Children =
                         [
-                            new Span { Class = "hidden xl:inline text-xs text-muted", Children = [new UIText("Group by")] },
+                            new Span { Class = "hidden @[1120px]:inline! text-xs text-muted", Children = [new UIText("Group by")] },
                             groupBy,
                         ],
                     },
@@ -3468,7 +3630,7 @@ public sealed partial class KanbanBoard : Component
 
             var bar = new Div
             {
-                Class = "flex flex-wrap items-center gap-2 border-b border-border-subtle bg-accent-subtle/20 px-4 py-2 shrink-0",
+                Class = "flex flex-wrap items-center gap-2 border-b border-border-subtle bg-accent-subtle/20 px-4 py-2 shrink-0 min-w-0 overflow-hidden",
                 Children =
                 [
                     new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText("Adding to " + colName)] },
@@ -3479,7 +3641,7 @@ public sealed partial class KanbanBoard : Component
                         OnSubmit = _ => Submit(),
                         Placeholder = "Issue title...",
                         Size = ControlSize.Small,
-                        Class = "flex-1 min-w-[200px]",
+                        Class = "flex-1 min-w-[160px]",
                     },
                     new ArcButton
                     {

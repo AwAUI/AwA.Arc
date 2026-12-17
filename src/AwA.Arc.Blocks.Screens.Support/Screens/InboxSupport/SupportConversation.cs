@@ -132,6 +132,7 @@ public sealed partial class SupportConversation : Component
 
     private static readonly Stroke s_borderStroke = new(1.0f);
     private static readonly Stroke s_thinStroke = new(0.75f);
+    private static readonly Stroke s_dashedThinStroke = new(0.75f, StrokeCap.Butt, StrokeJoin.Miter, 4f, [3f, 2f], 0f);
     private static readonly Stroke s_iconStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_focusStroke = new(2.0f);
 
@@ -187,6 +188,7 @@ public sealed partial class SupportConversation : Component
     ];
 
     private static readonly string[] s_week46Days = ["Mon 9", "Tue 10", "Wed 11", "Thu 12", "Fri 13"];
+    private static readonly string[] s_week46Hours = ["9:00", "10:00", "11:00", "12:00", "13:00"];
 
     private static readonly SvgDocument s_googleBrandSvg = SvgDocument.Parse(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"currentColor\">" +
@@ -307,12 +309,18 @@ public sealed partial class SupportConversation : Component
     private bool _readyFired;
     private float _lastMeasuredHeight = -1f;
 
-    // Cached text layouts & deterministic avatar colors
+    // Cached text layouts, theme colors, & deterministic avatar colors
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
     private readonly Dictionary<string, AvatarColors> _avatarColorCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, string> _ticketNumberCache = new();
+    private readonly Dictionary<int, string> _articleSubCache = new();
     private bool _avatarCacheDark;
     private bool _avatarCacheInitialized;
+    private Color _cachedSky;
+    private Color _cachedViolet;
+    private Color _cachedTeal;
+    private Color _cachedAmber;
 
     // ---- Diagnostics (for fidelity & perf tests) ----
     internal int BuildCount { get; private set; }
@@ -1125,7 +1133,7 @@ public sealed partial class SupportConversation : Component
         {
             Ref = _surfaceRef,
             Measure = _measureDelegate,
-            ClipToBounds = false,
+            ClipToBounds = true,
             Class = "block w-full select-none outline-none",
             Style = "width: 100%;",
             TabIndex = 0,
@@ -1143,14 +1151,14 @@ public sealed partial class SupportConversation : Component
         var threadScroll = new Div
         {
             Ref = _scrollRef,
-            Class = "flex-1 min-w-0 min-h-0 overflow-y-auto bg-background",
+            Class = "flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden bg-background",
             Children = [surface],
         };
         threadScroll.Attributes["data-slot"] = "arc-support-thread-scroll";
 
         var centerCol = new Div
         {
-            Class = "relative flex flex-1 min-w-0 min-h-0 flex-col bg-background",
+            Class = "relative flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-background",
             Children =
             [
                 new HeaderLeaf { Owner = this, HeaderVersion = _headerVersion },
@@ -1197,7 +1205,7 @@ public sealed partial class SupportConversation : Component
         return BlockParts.Style(
             root,
             "arc-screen-support-conversation",
-            "relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "@container relative flex w-full h-[760px] min-w-0 flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -1367,7 +1375,7 @@ public sealed partial class SupportConversation : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1426,7 +1434,7 @@ public sealed partial class SupportConversation : Component
 
         bool compact = width <= 500f;
         float padX = compact ? 14f : 32f;
-        float colW = MathF.Min(720f, MathF.Max(220f, width - padX * 2f));
+        float colW = MathF.Min(720f, MathF.Max(1f, width - padX * 2f));
         float bubbleMaxW = MathF.Min(compact ? colW * 0.86f : colW * 0.74f, 500f);
 
         float y = compact ? 16f : 22f;
@@ -1523,7 +1531,7 @@ public sealed partial class SupportConversation : Component
         bool compact = w <= 500f;
         float padX = compact ? 14f : 32f;
         float padTop = compact ? 14f : 20f;
-        float colW = MathF.Min(720f, MathF.Max(200f, w - padX * 2f));
+        float colW = MathF.Min(720f, MathF.Max(1f, w - padX * 2f));
         float leftX = bounds.Left + (w - colW) * 0.5f;
         float rightX = leftX + colW;
         float y = bounds.Top + padTop;
@@ -1542,10 +1550,23 @@ public sealed partial class SupportConversation : Component
         // 2. Thread Timeline Items
         float bubbleMaxW = MathF.Min(compact ? colW * 0.86f : colW * 0.75f, 500f);
         Color bubbleBg = BlendColor(tokens.Background, tokens.Foreground, isDark ? 0.08f : 0.05f);
-        Color amberTone = ResolveToneColor("amber", isDark);
+        Color amberTone = _cachedAmber;
         Color noteBg = BlendColor(tokens.Background, amberTone, isDark ? 0.14f : 0.10f);
         Color noteBorder = ArcColor.WithOpacity(amberTone, isDark ? 0.28 : 0.24);
         Color noteLabelCol = BlendColor(tokens.Foreground, amberTone, 0.85f);
+        var paintNoteLabel = new Paint(noteLabelCol);
+        var paintAccentFg = new Paint(tokens.AccentForeground);
+
+        // Precompute last agent message index once (O(N) instead of O(N^2))
+        int lastAgentMsgIdx = -1;
+        for (int k = conv.Items.Count - 1; k >= 0; k--)
+        {
+            if (conv.Items[k].Kind == "message" && string.Equals(conv.Items[k].From, "agent", StringComparison.Ordinal))
+            {
+                lastAgentMsgIdx = k;
+                break;
+            }
+        }
 
         for (int i = 0; i < conv.Items.Count; i++)
         {
@@ -1553,6 +1574,8 @@ public sealed partial class SupportConversation : Component
             bool isAnimated = string.Equals(item.Id, _animatedItemId, StringComparison.Ordinal) && _itemEnterCur < 0.999;
             float animYOffset = isAnimated ? (float)((1.0 - _itemEnterCur) * 8.0) : 0f;
             float alpha = isAnimated ? Math.Clamp((float)_itemEnterCur, 0.15f, 1f) : 1f;
+            Paint itemFgPaint = isAnimated ? new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)) : paintFg;
+            Paint itemMutedPaint = isAnimated ? new Paint(ArcColor.WithOpacity(tokens.TextMuted, alpha)) : paintMuted;
 
             if (item.Kind == "divider")
             {
@@ -1573,10 +1596,10 @@ public sealed partial class SupportConversation : Component
             if (item.Kind == "event")
             {
                 y += 10f;
-                string line = string.IsNullOrEmpty(item.Time) ? item.Text : item.Text + "  " + item.Time;
-                var evLayout = GetText(engine, line, 12f, FontWeight.Normal, true, colW - 16f, 2, false);
+                string line = string.IsNullOrEmpty(item.Time) ? item.Text : string.Concat(item.Text, "  ", item.Time);
+                var evLayout = GetText(engine, line, 12f, FontWeight.Normal, true, MathF.Max(40f, colW - 16f), 2, false);
                 float evX = leftX + MathF.Max(0f, (colW - evLayout.Width) * 0.5f);
-                evLayout.Paint(dc, new Point(evX, y + animYOffset), new Paint(ArcColor.WithOpacity(tokens.TextMuted, alpha)));
+                evLayout.Paint(dc, new Point(evX, y + animYOffset), itemMutedPaint);
                 y += evLayout.Height + 4f;
                 continue;
             }
@@ -1591,8 +1614,8 @@ public sealed partial class SupportConversation : Component
                 PaintAvatarCircle(dc, engine, item.Author ?? "note", avatarFullName, leftX + 14f, topY + 14f, 28f, isDark, alpha);
 
                 float cardX = leftX + 38f;
-                float cardW = MathF.Min(colW - 38f, 540f);
-                float innerW = MathF.Max(120f, cardW - 26f);
+                float cardW = MathF.Min(MathF.Max(60f, colW - 38f), 540f);
+                float innerW = MathF.Max(40f, cardW - 26f);
 
                 var authorLbl = GetText(engine, authorName, 12f, FontWeight.Medium, false, 160f, 1, true);
                 var badgeLbl = GetText(engine, "Internal note", 11.5f, FontWeight.Medium, false, 110f, 1, true);
@@ -1602,19 +1625,20 @@ public sealed partial class SupportConversation : Component
                 float cardH = 9f + 18f + 5f + bodyLbl.Height + 11f;
                 var cardRect = new Rect(cardX, topY, cardW, cardH);
 
-                dc.FillRoundRect(new RoundRect(cardRect, 12f), ArcColor.WithOpacity(noteBg, alpha));
-                dc.StrokeRoundRect(new RoundRect(cardRect, 12f), ArcColor.WithOpacity(noteBorder, alpha), s_borderStroke);
+                dc.FillRoundRect(new RoundRect(cardRect, 12f), isAnimated ? ArcColor.WithOpacity(noteBg, alpha) : noteBg);
+                dc.StrokeRoundRect(new RoundRect(cardRect, 12f), isAnimated ? ArcColor.WithOpacity(noteBorder, alpha) : noteBorder, s_borderStroke);
 
                 float hx = cardX + 13f;
                 float hy = topY + 9f;
-                authorLbl.Paint(dc, new Point(hx, hy), new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)));
+                authorLbl.Paint(dc, new Point(hx, hy), itemFgPaint);
 
                 // Lock icon + Internal note label
                 float lockX = hx + authorLbl.Width + 10f;
-                PaintMiniLockGlyph(dc, lockX + 4f, hy + 7.5f, ArcColor.WithOpacity(noteLabelCol, alpha));
-                badgeLbl.Paint(dc, new Point(lockX + 12f, hy + 0.5f), new Paint(ArcColor.WithOpacity(noteLabelCol, alpha)));
+                Color activeNoteCol = isAnimated ? ArcColor.WithOpacity(noteLabelCol, alpha) : noteLabelCol;
+                PaintMiniLockGlyph(dc, lockX + 4f, hy + 7.5f, activeNoteCol);
+                badgeLbl.Paint(dc, new Point(lockX + 12f, hy + 0.5f), isAnimated ? new Paint(activeNoteCol) : paintNoteLabel);
 
-                timeLbl.Paint(dc, new Point(cardRect.Right - 13f - timeLbl.Width, hy + 0.5f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, alpha)));
+                timeLbl.Paint(dc, new Point(cardRect.Right - 13f - timeLbl.Width, hy + 0.5f), itemMutedPaint);
 
                 // Highlight leading @Mention pill cleanly when present
                 float bodyY = hy + 21f;
@@ -1629,7 +1653,7 @@ public sealed partial class SupportConversation : Component
                         dc.FillRoundRect(new RoundRect(pillRect, 4f), ArcColor.WithOpacity(amberTone, isDark ? 0.26 * alpha : 0.22 * alpha));
                     }
                 }
-                bodyLbl.Paint(dc, new Point(hx, bodyY), new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)));
+                bodyLbl.Paint(dc, new Point(hx, bodyY), itemFgPaint);
 
                 y += cardH + 2f;
                 continue;
@@ -1642,19 +1666,7 @@ public sealed partial class SupportConversation : Component
                 var next = i + 1 < conv.Items.Count ? conv.Items[i + 1] : null;
                 bool grouped = prev is not null && prev.Kind == "message" && prev.From == item.From && prev.Author == item.Author;
                 bool isEndOfGroup = next is null || next.Kind != "message" || next.From != item.From || next.Author != item.Author;
-
-                bool isLastAgentMsg = isAgent;
-                if (isAgent)
-                {
-                    for (int k = i + 1; k < conv.Items.Count; k++)
-                    {
-                        if (conv.Items[k].Kind == "message" && conv.Items[k].From == "agent")
-                        {
-                            isLastAgentMsg = false;
-                            break;
-                        }
-                    }
-                }
+                bool isLastAgentMsg = i == lastAgentMsgIdx;
 
                 y += grouped ? 5f : 14f;
                 float topY = y + animYOffset;
@@ -1667,7 +1679,7 @@ public sealed partial class SupportConversation : Component
                 }
 
                 float contentLeft = isAgent ? leftX : leftX + 38f;
-                float availW = isAgent ? bubbleMaxW : MathF.Min(bubbleMaxW, colW - 38f);
+                float availW = isAgent ? bubbleMaxW : MathF.Max(40f, MathF.Min(bubbleMaxW, colW - 38f));
 
                 // Author & timestamp line
                 if (!grouped)
@@ -1680,13 +1692,13 @@ public sealed partial class SupportConversation : Component
                     {
                         float metaW = authorLbl.Width + 8f + timeLbl.Width;
                         float mx = rightX - metaW - 2f;
-                        authorLbl.Paint(dc, new Point(mx, curY), new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)));
-                        timeLbl.Paint(dc, new Point(mx + authorLbl.Width + 8f, curY + 0.5f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, alpha)));
+                        authorLbl.Paint(dc, new Point(mx, curY), itemFgPaint);
+                        timeLbl.Paint(dc, new Point(mx + authorLbl.Width + 8f, curY + 0.5f), itemMutedPaint);
                     }
                     else
                     {
-                        authorLbl.Paint(dc, new Point(contentLeft + 2f, curY), new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)));
-                        timeLbl.Paint(dc, new Point(contentLeft + 2f + authorLbl.Width + 8f, curY + 0.5f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, alpha)));
+                        authorLbl.Paint(dc, new Point(contentLeft + 2f, curY), itemFgPaint);
+                        timeLbl.Paint(dc, new Point(contentLeft + 2f + authorLbl.Width + 8f, curY + 0.5f), itemMutedPaint);
                     }
                     curY += 19f;
                 }
@@ -1694,15 +1706,17 @@ public sealed partial class SupportConversation : Component
                 // Message text bubble
                 if (!string.IsNullOrEmpty(item.Text))
                 {
-                    var textLayout = GetText(engine, item.Text, 13f, FontWeight.Normal, false, MathF.Max(80f, availW - 26f), 20, false);
+                    var textLayout = GetText(engine, item.Text, 13f, FontWeight.Normal, false, MathF.Max(40f, availW - 26f), 20, false);
                     float bw = MathF.Min(availW, MathF.Max(44f, textLayout.Width + 26f));
                     float bh = textLayout.Height + 17f;
                     float bx = isAgent ? rightX - bw : contentLeft;
 
                     Color fill = isAgent ? tokens.Accent : bubbleBg;
-                    Color fg = isAgent ? tokens.AccentForeground : tokens.Foreground;
-                    dc.FillRoundRect(new RoundRect(new Rect(bx, curY, bw, bh), 15f), ArcColor.WithOpacity(fill, alpha));
-                    textLayout.Paint(dc, new Point(bx + 13f, curY + 8f), new Paint(ArcColor.WithOpacity(fg, alpha)));
+                    Paint bubbleTextPaint = isAgent
+                        ? (isAnimated ? new Paint(ArcColor.WithOpacity(tokens.AccentForeground, alpha)) : paintAccentFg)
+                        : itemFgPaint;
+                    dc.FillRoundRect(new RoundRect(new Rect(bx, curY, bw, bh), 15f), isAnimated ? ArcColor.WithOpacity(fill, alpha) : fill);
+                    textLayout.Paint(dc, new Point(bx + 13f, curY + 8f), bubbleTextPaint);
                     curY += bh + 6f;
                 }
 
@@ -1718,10 +1732,10 @@ public sealed partial class SupportConversation : Component
 
                     bool shotHovered = string.Equals(_hoveredHitKey, "screenshot", StringComparison.Ordinal);
                     dc.FillRoundRect(new RoundRect(cardRect, 12f), tokens.SurfaceRaised);
-                    PaintCalendarWeekScreenshot(dc, engine, tokens, isDark, new Rect(cx + 1f, curY + 1f, cardW - 2f, shotH - 1f));
+                    PaintCalendarWeekScreenshot(dc, engine, tokens, isDark, new Rect(cx + 1f, curY + 1f, cardW - 2f, shotH - 1f), paintMuted);
 
                     dc.DrawLine(new Point(cx, curY + shotH), new Point(cx + cardW, curY + shotH), tokens.BorderSubtle, s_borderStroke);
-                    var imgName = GetText(engine, item.ImageName, 12f, FontWeight.Normal, false, cardW - 76f, 1, true);
+                    var imgName = GetText(engine, item.ImageName, 12f, FontWeight.Normal, false, MathF.Max(40f, cardW - 76f), 1, true);
                     var imgSize = GetText(engine, item.ImageSize ?? "", 11.5f, FontWeight.Normal, true, 64f, 1, true);
                     imgName.Paint(dc, new Point(cx + 10f, curY + shotH + (metaH - imgName.Height) * 0.5f), paintSec);
                     imgSize.Paint(dc, new Point(cx + cardW - 10f - imgSize.Width, curY + shotH + (metaH - imgSize.Height) * 0.5f), paintMuted);
@@ -1741,16 +1755,17 @@ public sealed partial class SupportConversation : Component
                     float cx = isAgent ? rightX - cardW : contentLeft;
                     var cardRect = new Rect(cx, curY, cardW, cardH);
 
-                    bool artHovered = string.Equals(_hoveredHitKey, "article:" + article.Id, StringComparison.Ordinal);
+                    bool artHovered = _hoveredHitKey is not null
+                        && _hoveredHitKey.StartsWith("article:", StringComparison.Ordinal)
+                        && _hoveredHitKey.AsSpan(8).SequenceEqual(article.Id.AsSpan());
                     dc.FillRoundRect(new RoundRect(cardRect, 12f), tokens.SurfaceRaised);
                     dc.StrokeRoundRect(new RoundRect(cardRect, 12f), artHovered ? tokens.BorderStrong : tokens.Border, s_borderStroke);
 
                     // Book glyph
                     PaintMiniBookGlyph(dc, cx + 19f, curY + cardH * 0.5f, tokens.TextSecondary);
 
-                    var artTitle = GetText(engine, article.Title, 12.5f, FontWeight.Medium, false, cardW - 44f, 1, true);
-                    string artSubStr = string.Format(CultureInfo.InvariantCulture, "Help center \u00B7 {0} min read", article.Minutes);
-                    var artSub = GetText(engine, artSubStr, 11.5f, FontWeight.Normal, false, cardW - 44f, 1, true);
+                    var artTitle = GetText(engine, article.Title, 12.5f, FontWeight.Medium, false, MathF.Max(40f, cardW - 44f), 1, true);
+                    var artSub = GetText(engine, GetCachedArticleSubtitle(article.Minutes), 11.5f, FontWeight.Normal, false, MathF.Max(40f, cardW - 44f), 1, true);
                     artTitle.Paint(dc, new Point(cx + 34f, curY + 10f), paintFg);
                     artSub.Paint(dc, new Point(cx + 34f, curY + 28f), paintMuted);
 
@@ -1824,7 +1839,7 @@ public sealed partial class SupportConversation : Component
         float lineH = 24f;
 
         // #4821
-        string numStr = "#" + conv.Number.ToString(CultureInfo.InvariantCulture);
+        string numStr = GetCachedTicketNumber(conv.Number);
         var numLbl = GetText(engine, numStr, 12.5f, FontWeight.Normal, true, 72f, 1, true);
         numLbl.Paint(dc, new Point(curX, rowY + (lineH - numLbl.Height) * 0.5f), paintMuted);
         curX += numLbl.Width + 14f;
@@ -1894,7 +1909,7 @@ public sealed partial class SupportConversation : Component
         return rowY + lineH;
     }
 
-    private void PaintCalendarWeekScreenshot(DrawingContext dc, TextEngine engine, ArcDesignTokens tokens, bool isDark, Rect r)
+    private void PaintCalendarWeekScreenshot(DrawingContext dc, TextEngine engine, ArcDesignTokens tokens, bool isDark, Rect r, Paint paintMuted)
     {
         float sx = r.Width / 320f;
         float sy = r.Height / 190f;
@@ -1906,8 +1921,6 @@ public sealed partial class SupportConversation : Component
         dc.FillCircle(new Point(r.X + 10f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
         dc.FillCircle(new Point(r.X + 20f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
         dc.FillCircle(new Point(r.X + 30f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
-
-        var paintMuted = new Paint(tokens.TextMuted);
 
         // Day headers (Mon 9 .. Fri 13)
         for (int d = 0; d < s_week46Days.Length; d++)
@@ -1923,16 +1936,15 @@ public sealed partial class SupportConversation : Component
             dc.DrawLine(new Point(r.X + 34f * sx, ly), new Point(r.X + 316f * sx, ly), tokens.Border, s_thinStroke);
             if (h < 5)
             {
-                string hr = (9 + h).ToString(CultureInfo.InvariantCulture) + ":00";
-                var hl = GetText(engine, hr, MathF.Max(7f, 7f * sx), FontWeight.Medium, true, 28f * sx, 1, true);
+                var hl = GetText(engine, s_week46Hours[h], MathF.Max(7f, 7f * sx), FontWeight.Medium, true, 28f * sx, 1, true);
                 hl.Paint(dc, new Point(r.X + 5f * sx, ly + 2f * sy), paintMuted);
             }
         }
 
-        // 10 original appointments + offset duplicate copies (1 hour later)
-        Color sky = ResolveToneColor("sky", isDark);
-        Color violet = ResolveToneColor("violet", isDark);
-        Color teal = ResolveToneColor("teal", isDark);
+        // 10 original appointments + offset duplicate copies (1 hour later) using cached theme colors & dashed stroke
+        Color sky = _cachedSky;
+        Color violet = _cachedViolet;
+        Color teal = _cachedTeal;
 
         for (int i = 0; i < s_week46Events.Length; i++)
         {
@@ -1946,38 +1958,19 @@ public sealed partial class SupportConversation : Component
             float ew = 50f * sx;
             float eh = (30f * ev.Length - 4f) * sy;
 
-            dc.FillRoundRect(new RoundRect(new Rect(ex, ey, ew, eh), 3f * sx), fillCol);
-            dc.StrokeRoundRect(new RoundRect(new Rect(ex, ey, ew, eh), 3f * sx), strokeCol, s_thinStroke);
+            var evRr = new RoundRect(new Rect(ex, ey, ew, eh), 3f * sx);
+            dc.FillRoundRect(evRr, fillCol);
+            dc.StrokeRoundRect(evRr, strokeCol, s_thinStroke);
 
             // Duplicate copy shifted 1 hour later (+30px in 320x190 space)
             float cy = 36f + 30f * ev.Start + 30f;
             float ch = MathF.Min(30f * ev.Length - 4f, 186f - cy);
             if (ch > 8f)
             {
-                var dupRect = new Rect(r.X + (34f + 56f * ev.Day + 8f) * sx, r.Y + cy * sy, 44f * sx, ch * sy);
-                dc.FillRoundRect(new RoundRect(dupRect, 3f * sx), ArcColor.WithOpacity(fillCol, 0.85));
-                PaintDashedRect(dc, dupRect, strokeCol);
+                var dupRr = new RoundRect(new Rect(r.X + (34f + 56f * ev.Day + 8f) * sx, r.Y + cy * sy, 44f * sx, ch * sy), 3f * sx);
+                dc.FillRoundRect(dupRr, ArcColor.WithOpacity(fillCol, 0.85));
+                dc.StrokeRoundRect(dupRr, strokeCol, s_dashedThinStroke);
             }
-        }
-    }
-
-    private static void PaintDashedRect(DrawingContext dc, Rect r, Color color)
-    {
-        const float dash = 3f;
-        const float gap = 2f;
-        float step = dash + gap;
-
-        for (float x = r.Left + 2f; x < r.Right - 2f; x += step)
-        {
-            float x2 = MathF.Min(x + dash, r.Right - 2f);
-            dc.DrawLine(new Point(x, r.Top), new Point(x2, r.Top), color, s_thinStroke);
-            dc.DrawLine(new Point(x, r.Bottom), new Point(x2, r.Bottom), color, s_thinStroke);
-        }
-        for (float y = r.Top + 2f; y < r.Bottom - 2f; y += step)
-        {
-            float y2 = MathF.Min(y + dash, r.Bottom - 2f);
-            dc.DrawLine(new Point(r.Left, y), new Point(r.Left, y2), color, s_thinStroke);
-            dc.DrawLine(new Point(r.Right, y), new Point(r.Right, y2), color, s_thinStroke);
         }
     }
 
@@ -2250,7 +2243,31 @@ public sealed partial class SupportConversation : Component
             _avatarCacheInitialized = true;
             _avatarCacheDark = isDark;
             _avatarColorCache.Clear();
+            _cachedSky = ResolveToneColor("sky", isDark);
+            _cachedViolet = ResolveToneColor("violet", isDark);
+            _cachedTeal = ResolveToneColor("teal", isDark);
+            _cachedAmber = ResolveToneColor("amber", isDark);
         }
+    }
+
+    private string GetCachedTicketNumber(int number)
+    {
+        if (!_ticketNumberCache.TryGetValue(number, out var s))
+        {
+            s = "#" + number.ToString(CultureInfo.InvariantCulture);
+            _ticketNumberCache[number] = s;
+        }
+        return s;
+    }
+
+    private string GetCachedArticleSubtitle(int minutes)
+    {
+        if (!_articleSubCache.TryGetValue(minutes, out var s))
+        {
+            s = string.Format(CultureInfo.InvariantCulture, "Help center \u00B7 {0} min read", minutes);
+            _articleSubCache[minutes] = s;
+        }
+        return s;
     }
 
     private TextLayout GetText(TextEngine engine, string text, float fontSize, FontWeight weight, bool tabular, float maxWidth, int maxLines, bool ellipsis)
@@ -2545,7 +2562,7 @@ public sealed partial class SupportConversation : Component
 
             var aside = new Div
             {
-                Class = "hidden md:flex w-[252px] shrink-0 flex-col border-r border-border bg-surface min-h-0",
+                Class = "hidden @[820px]:flex! w-[252px] shrink-0 flex-col border-r border-border bg-surface min-w-0 min-h-0 overflow-hidden",
                 Children = content,
             };
             aside.Attributes["data-slot"] = "arc-support-sidebar";
@@ -2893,10 +2910,10 @@ public sealed partial class SupportConversation : Component
                 }
             }
 
-            // Mobile queue drawer trigger
+            // Narrow queue drawer trigger (wrapped in @[820px]:hidden block to avoid competing inline-flex display)
             var queueBtn = new UIButton
             {
-                Class = "inline-flex md:hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
+                Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
                 AriaLabel = "Open queue",
                 OnClick = _ => o.SetMobileQueueOpen(!o._mobileQueueOpen),
                 Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
@@ -2906,17 +2923,17 @@ public sealed partial class SupportConversation : Component
 
             var titleGroup = new Div
             {
-                Class = "flex items-center gap-2 min-w-0",
+                Class = "flex flex-1 items-center gap-2 min-w-0 overflow-hidden",
                 Children =
                 [
-                    queueBtn,
+                    new Div { Class = "@[820px]:hidden! shrink-0", Children = [queueBtn] },
                     new Div
                     {
-                        Class = "flex items-baseline gap-2 min-w-0",
+                        Class = "flex items-baseline gap-2 min-w-0 overflow-hidden",
                         Children =
                         [
                             new Span { Class = "text-[14px] font-semibold text-foreground truncate", Children = [new UIText(cust?.Name ?? "Conversation")] },
-                            new Span { Class = "hidden sm:inline text-[12.5px] text-muted truncate", Children = [new UIText(cust?.Company ?? "")] },
+                            new Span { Class = "hidden @[620px]:inline! text-[12.5px] text-muted truncate", Children = [new UIText(cust?.Company ?? "")] },
                         ],
                     },
                 ],
@@ -2931,8 +2948,8 @@ public sealed partial class SupportConversation : Component
                 var prevBtn = new UIButton
                 {
                     Class = prevDisabled
-                        ? "hidden sm:inline-flex size-7 items-center justify-center rounded-[7px] text-muted opacity-35"
-                        : "hidden sm:inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                        ? "inline-flex size-7 items-center justify-center rounded-[7px] text-muted opacity-35"
+                        : "inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
                     Disabled = prevDisabled,
                     AriaLabel = "Previous conversation",
                     OnClick = _ => o.StepConversation(-1),
@@ -2944,8 +2961,8 @@ public sealed partial class SupportConversation : Component
                 var nextBtn = new UIButton
                 {
                     Class = nextDisabled
-                        ? "hidden sm:inline-flex size-7 items-center justify-center rounded-[7px] text-muted opacity-35"
-                        : "hidden sm:inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                        ? "inline-flex size-7 items-center justify-center rounded-[7px] text-muted opacity-35"
+                        : "inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
                     Disabled = nextDisabled,
                     AriaLabel = "Next conversation",
                     OnClick = _ => o.StepConversation(1),
@@ -2954,7 +2971,7 @@ public sealed partial class SupportConversation : Component
                 nextBtn.Attributes["type"] = "button";
                 nextBtn.Attributes["data-slot"] = "arc-support-next-btn";
 
-                rightChildren.Add(new Div { Class = "flex items-center gap-0.5 mr-1", Children = [prevBtn, nextBtn] });
+                rightChildren.Add(new Div { Class = "hidden @[560px]:flex! items-center gap-0.5 mr-1 shrink-0", Children = [prevBtn, nextBtn] });
 
                 // Assignee button + popover
                 var assignee = conv.Assignee is not null ? o.FindAgent(conv.Assignee) : null;
@@ -2968,8 +2985,8 @@ public sealed partial class SupportConversation : Component
                 var assignTrigger = new UIButton
                 {
                     Class = assignOpen
-                        ? "inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-surface-muted px-2.5 text-[12.5px] text-foreground cursor-pointer outline-none"
-                        : "inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
+                        ? "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-surface-muted px-2 text-[12.5px] text-foreground cursor-pointer outline-none"
+                        : "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
                     AriaLabel = "Assignee: " + assignLabel,
                     OnClick = _ => o.SetOpenPopover("assign"),
                     Children =
@@ -2977,8 +2994,8 @@ public sealed partial class SupportConversation : Component
                         assignee is not null
                             ? new Avatar { Name = assignee.Name, Size = ControlSize.Small, Class = "size-[18px] text-[8px] shrink-0" }
                             : BlockParts.Glyph(ArcIcons.User, "size-3.5 shrink-0"),
-                        new Span { Class = "hidden sm:inline font-medium", Children = [new UIText(assignLabel)] },
-                        BlockParts.Glyph(ArcIcons.ChevronDown, "hidden sm:inline size-3 text-muted"),
+                        new Span { Class = "hidden @[500px]:inline! font-medium", Children = [new UIText(assignLabel)] },
+                        BlockParts.Glyph(ArcIcons.ChevronDown, "hidden @[500px]:inline! size-3 text-muted"),
                     ],
                 };
                 assignTrigger.Attributes["type"] = "button";
@@ -3052,7 +3069,7 @@ public sealed partial class SupportConversation : Component
                     Children =
                     [
                         BlockParts.Glyph(ArcIcons.Clock3, "size-3.5 shrink-0"),
-                        new Span { Class = "hidden sm:inline", Children = [new UIText("Snooze")] },
+                        new Span { Class = "hidden @[500px]:inline!", Children = [new UIText("Snooze")] },
                     ],
                 };
                 snoozeTrigger.Attributes["type"] = "button";
@@ -3105,21 +3122,21 @@ public sealed partial class SupportConversation : Component
                 rightChildren.Add(resolveBtn);
             }
 
-            // Right drawer toggle on narrow / medium screens (< xl)
+            // Right drawer toggle on narrow / medium containers (< 1060px, wrapped in @[1060px]:hidden block)
             var custBtn = new UIButton
             {
-                Class = "inline-flex xl:hidden size-8 shrink-0 items-center justify-center rounded-[8px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
+                Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
                 AriaLabel = "Customer details",
                 OnClick = _ => o.SetCustomerDrawerOpen(!o._customerDrawerOpen),
                 Children = [BlockParts.Glyph(ArcIcons.PanelRight, "size-4")],
             };
             custBtn.Attributes["type"] = "button";
             custBtn.Attributes["data-slot"] = "arc-support-customer-drawer-btn";
-            rightChildren.Add(custBtn);
+            rightChildren.Add(new Div { Class = "@[1060px]:hidden! shrink-0", Children = [custBtn] });
 
             var bar = new Div
             {
-                Class = "flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 md:px-5",
+                Class = "flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 @[820px]:px-5! min-w-0",
                 Children =
                 [
                     titleGroup,
@@ -3200,7 +3217,7 @@ public sealed partial class SupportConversation : Component
 
                 return new Div
                 {
-                    Class = "shrink-0 w-full max-w-[784px] mx-auto px-3 md:px-8 pt-1 pb-4",
+                    Class = "shrink-0 w-full max-w-[784px] mx-auto px-3 @[820px]:px-8! pt-1 pb-4 min-w-0",
                     Children = [notice],
                 };
             }
@@ -3385,7 +3402,7 @@ public sealed partial class SupportConversation : Component
                 Children =
                 [
                     BlockParts.Glyph(ArcIcons.Zap, "size-3.5 shrink-0"),
-                    new Span { Class = "hidden sm:inline", Children = [new UIText("Saved replies")] },
+                    new Span { Class = "hidden @[520px]:inline!", Children = [new UIText("Saved replies")] },
                 ],
             };
             savedBtn.Attributes["type"] = "button";
@@ -3403,7 +3420,7 @@ public sealed partial class SupportConversation : Component
                 Children =
                 [
                     BlockParts.Glyph(ArcIcons.BookOpen, "size-3.5 shrink-0"),
-                    new Span { Class = "hidden sm:inline", Children = [new UIText("Article")] },
+                    new Span { Class = "hidden @[520px]:inline!", Children = [new UIText("Article")] },
                 ],
             };
             articleBtn.Attributes["type"] = "button";
@@ -3444,9 +3461,10 @@ public sealed partial class SupportConversation : Component
                     savedBtn,
                     articleBtn,
                     attachBtn,
+                    new Div { Class = "flex-1 min-w-1" },
                     new Span
                     {
-                        Class = "hidden sm:inline ml-auto mr-2 rounded-[5px] border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-muted tabular-nums",
+                        Class = "hidden @[560px]:inline! mr-2 rounded-[5px] border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-muted tabular-nums shrink-0",
                         Children = [new UIText("Ctrl+Enter")],
                     },
                     sendBtn,
@@ -3465,8 +3483,8 @@ public sealed partial class SupportConversation : Component
             var composerCard = new Div
             {
                 Class = isNote
-                    ? "relative rounded-[14px] border border-warning/40 bg-warning-subtle/25 shadow-resting"
-                    : "relative rounded-[14px] border border-border bg-surface-raised shadow-resting",
+                    ? "relative rounded-[14px] border border-warning/40 bg-warning-subtle/25 shadow-resting min-w-0"
+                    : "relative rounded-[14px] border border-border bg-surface-raised shadow-resting min-w-0",
                 Children = cardChildren,
             };
             composerCard.Attributes["data-slot"] = "arc-support-composer";
@@ -3474,7 +3492,7 @@ public sealed partial class SupportConversation : Component
 
             return new Div
             {
-                Class = "shrink-0 w-full max-w-[784px] mx-auto px-3 md:px-8 pt-1 pb-4",
+                Class = "shrink-0 w-full max-w-[784px] mx-auto px-3 @[820px]:px-8! pt-1 pb-4 min-w-0",
                 Children = [composerCard],
             };
         }
@@ -3620,8 +3638,15 @@ public sealed partial class SupportConversation : Component
 
             var aside = new Div
             {
-                Class = "hidden xl:flex w-[328px] shrink-0 flex-col overflow-y-auto border-l border-border bg-surface p-5 min-h-0",
-                Children = o.BuildCustomerPanelContent(cust),
+                Class = "hidden @[1060px]:flex! w-[328px] shrink-0 flex-col border-l border-border bg-surface min-w-0 min-h-0 overflow-hidden",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex flex-1 min-h-0 flex-col overflow-y-auto p-5 min-w-0",
+                        Children = [new Div { Class = "flex flex-col shrink-0 min-w-0", Children = o.BuildCustomerPanelContent(cust) }],
+                    },
+                ],
             };
             aside.Attributes["data-slot"] = "arc-support-customer-panel";
             return aside;
@@ -4086,6 +4111,12 @@ public sealed partial class SupportConversation : Component
             // 1. Mobile Queue Drawer (narrow screens)
             if (o._mobileQueueOpen)
             {
+                overlays.Add(new Div
+                {
+                    Class = "absolute inset-0 z-10 bg-scrim/25",
+                    OnClick = _ => o.SetMobileQueueOpen(false),
+                });
+
                 var closeBtn = new UIButton
                 {
                     Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
@@ -4097,19 +4128,19 @@ public sealed partial class SupportConversation : Component
 
                 var drawer = new Div
                 {
-                    Class = "absolute top-0 left-0 bottom-0 z-20 flex w-[276px] max-w-full flex-col border-r border-border bg-surface shadow-floating",
+                    Class = "absolute top-0 left-0 bottom-0 z-20 flex w-[276px] max-w-full flex-col border-r border-border bg-surface shadow-floating min-w-0 overflow-hidden",
                     Children =
                     [
                         new Div
                         {
-                            Class = "flex items-center justify-between px-3 py-2 border-b border-border-subtle",
+                            Class = "flex items-center justify-between px-3 py-2 border-b border-border-subtle shrink-0",
                             Children =
                             [
                                 new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Support queues")] },
                                 closeBtn,
                             ],
                         },
-                        new Div { Class = "flex flex-1 min-h-0 flex-col", Children = o.BuildSidebarContent() },
+                        new Div { Class = "flex flex-1 min-h-0 flex-col overflow-hidden", Children = o.BuildSidebarContent() },
                     ],
                 };
                 drawer.Attributes["data-slot"] = "arc-support-mobile-queue-drawer";
@@ -4119,6 +4150,12 @@ public sealed partial class SupportConversation : Component
             // 2. Customer Context Drawer (narrow / medium screens)
             if (o._customerDrawerOpen && o.ActiveCustomer is { } cust)
             {
+                overlays.Add(new Div
+                {
+                    Class = "absolute inset-0 z-10 bg-scrim/25",
+                    OnClick = _ => o.SetCustomerDrawerOpen(false),
+                });
+
                 var closeBtn = new UIButton
                 {
                     Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
@@ -4130,19 +4167,23 @@ public sealed partial class SupportConversation : Component
 
                 var drawer = new Div
                 {
-                    Class = "absolute top-0 right-0 bottom-0 z-20 flex w-[328px] max-w-full flex-col overflow-y-auto border-l border-border bg-surface p-4 shadow-floating",
+                    Class = "absolute top-0 right-0 bottom-0 z-20 flex w-[328px] max-w-full flex-col border-l border-border bg-surface shadow-floating min-w-0 overflow-hidden",
                     Children =
                     [
                         new Div
                         {
-                            Class = "flex items-center justify-between pb-3 mb-2 border-b border-border-subtle",
+                            Class = "flex items-center justify-between px-4 py-2.5 border-b border-border-subtle shrink-0",
                             Children =
                             [
                                 new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Customer")] },
                                 closeBtn,
                             ],
                         },
-                        new Div { Class = "flex flex-col", Children = o.BuildCustomerPanelContent(cust) },
+                        new Div
+                        {
+                            Class = "flex flex-1 min-h-0 flex-col overflow-y-auto p-4 min-w-0",
+                            Children = [new Div { Class = "flex flex-col shrink-0 min-w-0", Children = o.BuildCustomerPanelContent(cust) }],
+                        },
                     ],
                 };
                 drawer.Attributes["data-slot"] = "arc-support-customer-drawer";

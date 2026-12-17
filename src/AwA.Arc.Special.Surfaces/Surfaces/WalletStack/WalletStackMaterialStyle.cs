@@ -23,6 +23,16 @@ internal enum WalletStackNoise
 internal sealed class WalletStackMaterialStyle
 {
     private Color _tint;
+    internal Color TintColor => _tint;
+
+    private static readonly WalletStackMaterialStyle s_blackLight = CreateBlack(dark: false);
+    private static readonly WalletStackMaterialStyle s_blackDark = CreateBlack(dark: true);
+    private static readonly WalletStackMaterialStyle s_glassLight = CreateGlass(dark: false);
+    private static readonly WalletStackMaterialStyle s_glassDark = CreateGlass(dark: true);
+    private static readonly WalletStackMaterialStyle s_metalLight = CreateMetal(dark: false);
+    private static readonly WalletStackMaterialStyle s_metalDark = CreateMetal(dark: true);
+    private static readonly WalletStackMaterialStyle s_brickLight = ColorStyle(WalletStackSamples.BrickTint, dark: false);
+    private static readonly WalletStackMaterialStyle s_brickDark = ColorStyle(WalletStackSamples.BrickTint, dark: true);
 
     public WalletStackMaterial Kind { get; private init; }
     public bool IsDark { get; private init; }
@@ -54,73 +64,81 @@ internal sealed class WalletStackMaterialStyle
 
     public static WalletStackMaterialStyle For(WalletStackCard card, bool dark) => card.Material switch
     {
-        WalletStackMaterial.Black => new WalletStackMaterialStyle
-        {
-            Kind = WalletStackMaterial.Black,
-            IsDark = dark,
-            Ink = Oklch.ToColor(0.9, 0.006, 260),
-            ProductAlpha = 0.62,
-            NumberInk = Oklch.ToColor(0.86, 0.008, 260),
-            EmbossLight = Oklch.ToColor(1, 0, 0, 0.14),
-            EmbossDark = Oklch.ToColor(0, 0, 0, 0.70),
-            EdgeLine = Oklch.ToColor(1, 0, 0, 0.08),
-            EdgeTop = Oklch.ToColor(1, 0, 0, 0.20),
-            EdgeBottom = Oklch.ToColor(0, 0, 0, 0.50),
-            GoldChip = false,
-            NoiseKind = WalletStackNoise.Grain,
-            NoiseFrequency = 0.9,
-            NoiseOpacity = 0.22,
-            NoiseSeed = 29,
-            NoiseBlend = BlendMode.SrcOver,
-            LightBlend = BlendMode.Screen,
-            LightStops = (0.16, 0.04),
-            Fallback = Oklch.ToColor(0.19, 0.024, 265),
-        },
-        WalletStackMaterial.Glass => new WalletStackMaterialStyle
-        {
-            Kind = WalletStackMaterial.Glass,
-            IsDark = dark,
-            Ink = dark ? Oklch.ToColor(0.96, 0.01, 230) : Oklch.ToColor(0.27, 0.03, 240),
-            ProductAlpha = 0.70,
-            NumberInk = dark ? Oklch.ToColor(0.96, 0.01, 230) : Oklch.ToColor(0.27, 0.03, 240),
-            EmbossLight = Oklch.ToColor(1, 0, 0, 0.45),
-            EmbossDark = Oklch.ToColor(0, 0, 0, 0.12),
-            EdgeLine = Oklch.ToColor(1, 0, 0, dark ? 0.32 : 0.80),
-            EdgeTop = Oklch.ToColor(1, 0, 0, dark ? 0.32 : 0.80),
-            EdgeBottom = Oklch.ToColor(0, 0, 0, 0.08),
-            GoldChip = false,
-            NoiseKind = WalletStackNoise.Grain,
-            NoiseFrequency = 0.8,
-            NoiseOpacity = 0.14,
-            NoiseSeed = 41,
-            NoiseBlend = BlendMode.Overlay,
-            LightBlend = BlendMode.SoftLight,
-            LightStops = (0.42, 0.12),
-            Fallback = dark ? Oklch.ToColor(0.6, 0.035, 230, 0.5) : Oklch.ToColor(0.93, 0.03, 220, 0.8),
-        },
-        WalletStackMaterial.Color => ColorStyle(card.Tint ?? WalletStackSamples.BrickTint, dark),
-        _ => new WalletStackMaterialStyle
-        {
-            Kind = WalletStackMaterial.Metal,
-            IsDark = dark,
-            Ink = Oklch.ToColor(0.3, 0.01, 260),
-            ProductAlpha = 0.72,
-            NumberInk = Oklch.ToColor(0.3, 0.01, 260),
-            EmbossLight = Oklch.ToColor(1, 0, 0, 0.75),
-            EmbossDark = Oklch.ToColor(0, 0, 0, 0.22),
-            EdgeLine = Oklch.ToColor(0, 0, 0, 0.10),
-            EdgeTop = Oklch.ToColor(1, 0, 0, 0.85),
-            EdgeBottom = Oklch.ToColor(0, 0, 0, 0.18),
-            GoldChip = true,
-            NoiseKind = WalletStackNoise.Brushed,
-            NoiseFrequency = 0.9,
-            NoiseOpacity = 0.50,
-            NoiseSeed = 7,
-            NoiseBlend = BlendMode.Overlay,
-            LightBlend = BlendMode.Overlay,
-            LightStops = (0.42, 0.12),
-            Fallback = Oklch.ToColor(0.88, 0.004, 260),
-        },
+        WalletStackMaterial.Black => dark ? s_blackDark : s_blackLight,
+        WalletStackMaterial.Glass => dark ? s_glassDark : s_glassLight,
+        WalletStackMaterial.Color => card.Tint is { } tint
+            ? (tint.Equals(WalletStackSamples.BrickTint) ? (dark ? s_brickDark : s_brickLight) : ColorStyle(tint, dark))
+            : (dark ? s_brickDark : s_brickLight),
+        _ => dark ? s_metalDark : s_metalLight,
+    };
+
+    private static WalletStackMaterialStyle CreateBlack(bool dark) => new()
+    {
+        Kind = WalletStackMaterial.Black,
+        IsDark = dark,
+        Ink = Oklch.ToColor(0.9, 0.006, 260),
+        ProductAlpha = 0.62,
+        NumberInk = Oklch.ToColor(0.86, 0.008, 260),
+        EmbossLight = Oklch.ToColor(1, 0, 0, 0.14),
+        EmbossDark = Oklch.ToColor(0, 0, 0, 0.70),
+        EdgeLine = Oklch.ToColor(1, 0, 0, 0.08),
+        EdgeTop = Oklch.ToColor(1, 0, 0, 0.20),
+        EdgeBottom = Oklch.ToColor(0, 0, 0, 0.50),
+        GoldChip = false,
+        NoiseKind = WalletStackNoise.Grain,
+        NoiseFrequency = 0.9,
+        NoiseOpacity = 0.22,
+        NoiseSeed = 29,
+        NoiseBlend = BlendMode.SrcOver,
+        LightBlend = BlendMode.Screen,
+        LightStops = (0.16, 0.04),
+        Fallback = Oklch.ToColor(0.19, 0.024, 265),
+    };
+
+    private static WalletStackMaterialStyle CreateGlass(bool dark) => new()
+    {
+        Kind = WalletStackMaterial.Glass,
+        IsDark = dark,
+        Ink = dark ? Oklch.ToColor(0.96, 0.01, 230) : Oklch.ToColor(0.27, 0.03, 240),
+        ProductAlpha = 0.70,
+        NumberInk = dark ? Oklch.ToColor(0.96, 0.01, 230) : Oklch.ToColor(0.27, 0.03, 240),
+        EmbossLight = Oklch.ToColor(1, 0, 0, 0.45),
+        EmbossDark = Oklch.ToColor(0, 0, 0, 0.12),
+        EdgeLine = Oklch.ToColor(1, 0, 0, dark ? 0.32 : 0.80),
+        EdgeTop = Oklch.ToColor(1, 0, 0, dark ? 0.32 : 0.80),
+        EdgeBottom = Oklch.ToColor(0, 0, 0, 0.08),
+        GoldChip = false,
+        NoiseKind = WalletStackNoise.Grain,
+        NoiseFrequency = 0.8,
+        NoiseOpacity = 0.14,
+        NoiseSeed = 41,
+        NoiseBlend = BlendMode.Overlay,
+        LightBlend = BlendMode.SoftLight,
+        LightStops = (0.42, 0.12),
+        Fallback = dark ? Oklch.ToColor(0.6, 0.035, 230, 0.5) : Oklch.ToColor(0.93, 0.03, 220, 0.8),
+    };
+
+    private static WalletStackMaterialStyle CreateMetal(bool dark) => new()
+    {
+        Kind = WalletStackMaterial.Metal,
+        IsDark = dark,
+        Ink = Oklch.ToColor(0.3, 0.01, 260),
+        ProductAlpha = 0.72,
+        NumberInk = Oklch.ToColor(0.3, 0.01, 260),
+        EmbossLight = Oklch.ToColor(1, 0, 0, 0.75),
+        EmbossDark = Oklch.ToColor(0, 0, 0, 0.22),
+        EdgeLine = Oklch.ToColor(0, 0, 0, 0.10),
+        EdgeTop = Oklch.ToColor(1, 0, 0, 0.85),
+        EdgeBottom = Oklch.ToColor(0, 0, 0, 0.18),
+        GoldChip = true,
+        NoiseKind = WalletStackNoise.Brushed,
+        NoiseFrequency = 0.9,
+        NoiseOpacity = 0.50,
+        NoiseSeed = 7,
+        NoiseBlend = BlendMode.Overlay,
+        LightBlend = BlendMode.Overlay,
+        LightStops = (0.42, 0.12),
+        Fallback = Oklch.ToColor(0.88, 0.004, 260),
     };
 
     private static WalletStackMaterialStyle ColorStyle(Color tint, bool dark)

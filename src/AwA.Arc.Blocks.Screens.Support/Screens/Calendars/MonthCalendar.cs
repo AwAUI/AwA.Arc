@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -111,6 +110,7 @@ public sealed partial class MonthCalendar : Component
     private static readonly Stroke s_strikeStroke = new(1f);
     private static readonly string[] s_weekdayShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     private static readonly string[] s_weekdayNarrow = ["S", "M", "T", "W", "T", "F", "S"];
+    private static readonly string?[] s_shortTimeCache = new string?[1440];
 
     private static readonly SegmentedOption[] s_rsvpOptions =
     [
@@ -180,12 +180,15 @@ public sealed partial class MonthCalendar : Component
     private readonly State<int> _panelVersion = new(0);
     private readonly State<int> _toastVersion = new(0);
     private readonly State<int> _shortcutsVersion = new(0);
+    private readonly State<bool> _sidebarDrawerOpen = new(false);
+    private readonly State<bool> _rightDrawerOpen = new(false);
     private readonly State<string> _searchQueryState = new("");
     private readonly State<string> _headerTitle = new("November 2026");
     private readonly State<string> _headerMeta = new("");
     private readonly State<string> _headerBreadcrumb = new("Calendar");
     private readonly State<string> _announcement = new("");
 
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
 
     // ---- Cached delegates (zero per-build allocations) ----
@@ -207,6 +210,7 @@ public sealed partial class MonthCalendar : Component
     private readonly List<MonthCalendarEvent> _events = new(DefaultEvents);
     private readonly List<MonthCalendarSource> _calendars = new(DefaultCalendars);
     private readonly Dictionary<string, MonthCalendarSource> _calendarMap = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Color Light, Color Dark)> _calendarColorCache = new(StringComparer.Ordinal);
     private readonly List<MonthCalendarPerson> _people = new(DefaultPeople);
     private readonly Dictionary<string, MonthCalendarPerson> _personMap = new(StringComparer.Ordinal);
     private readonly HashSet<string> _hiddenCalendars = new(StringComparer.Ordinal);
@@ -218,6 +222,7 @@ public sealed partial class MonthCalendar : Component
     private DateOnly _focusedDate = DefaultToday;
     private string _activeView = "calendar"; // "calendar", "upcoming", "invites", or "person:<id>"
     private string _searchQuery = "";
+    private string _trimmedSearchQuery = "";
     private bool _mondayStart = true;
     private bool _showWeekends = true;
     private bool _shortcutsOpen;
@@ -229,12 +234,20 @@ public sealed partial class MonthCalendar : Component
     private ToastData? _toast;
     private int _nextIdSeq = 1;
 
-    // ---- Precomputed week layout & hit-test cache ----
+    // ---- Precomputed week layout, scratch buffers & hit-test cache ----
     private readonly List<WeekRowData> _weeks = new(6);
+    private readonly List<MonthCalendarEvent> _scratchVisibleEvents = new(64);
+    private readonly List<(MonthCalendarEvent Ev, int From, int To)> _scratchRawSegs = new(32);
+    private readonly List<bool[]> _scratchLaneOccupancy = new(8);
     private readonly List<CellHit> _cellHits = new(42);
     private readonly List<ChipHit> _chipHits = new(96);
     private readonly List<MoreHit> _moreHits = new(16);
     private bool _weeksDirty = true;
+    private float _lastGridColW;
+    private float _lastGridRowH;
+    private int _lastGridColCount;
+    private int _lastGridWeekCount;
+    private string _lastCursor = "default";
 
     // ---- Pointer hover, drag, focus & 60Hz spring animation state ----
     private DragState _drag;
@@ -272,7 +285,14 @@ public sealed partial class MonthCalendar : Component
 
     public MonthCalendar()
     {
-        for (int i = 0; i < _calendars.Count; i++) _calendarMap[_calendars[i].Id] = _calendars[i];
+        for (int i = 0; i < _calendars.Count; i++)
+        {
+            var cal = _calendars[i];
+            _calendarMap[cal.Id] = cal;
+            _calendarColorCache[cal.Id] = (
+                Oklch.ToColor(cal.LightL, cal.LightChroma, cal.Hue),
+                Oklch.ToColor(cal.DarkL, cal.DarkChroma, cal.Hue));
+        }
         for (int i = 0; i < _people.Count; i++) _personMap[_people[i].Id] = _people[i];
 
         _paintDelegate = PaintGrid;
@@ -443,6 +463,7 @@ public sealed partial class MonthCalendar : Component
         }
 
         BumpPanel();
+        OpenRightDrawerIfCompact();
         _announcement.Value = "Opened event " + ev.Title;
     }
 
@@ -457,6 +478,7 @@ public sealed partial class MonthCalendar : Component
         _activeEventId = null;
         _rightPaneMode = RightPaneMode.Create;
         BumpPanel();
+        OpenRightDrawerIfCompact();
         InvalidateSurfacePaint();
         _announcement.Value = "Creating new event on " + start.ToString("MMMM d", CultureInfo.InvariantCulture);
     }
@@ -471,6 +493,7 @@ public sealed partial class MonthCalendar : Component
         _createEnd = ev.EffectiveEndDate;
         _rightPaneMode = RightPaneMode.Edit;
         BumpPanel();
+        OpenRightDrawerIfCompact();
         _announcement.Value = "Editing " + ev.Title;
     }
 
@@ -562,6 +585,7 @@ public sealed partial class MonthCalendar : Component
     {
         _hiddenCalendars.Clear();
         _searchQuery = "";
+        _trimmedSearchQuery = "";
         _searchQueryState.Value = "";
         _weeksDirty = true;
         UpdateHeaderBindings();
@@ -577,6 +601,7 @@ public sealed partial class MonthCalendar : Component
         string normalized = query ?? "";
         if (string.Equals(_searchQuery, normalized, StringComparison.Ordinal)) return;
         _searchQuery = normalized;
+        _trimmedSearchQuery = normalized.Trim();
         _searchQueryState.Value = normalized;
         UpdateHeaderBindings();
         BumpListOverlay();
@@ -976,7 +1001,7 @@ public sealed partial class MonthCalendar : Component
 
         var mainColumn = new Div
         {
-            Class = "flex flex-col min-w-0 min-h-0 flex-1 bg-surface",
+            Class = "flex flex-col min-w-0 min-h-0 flex-1 overflow-hidden bg-surface",
             Children = [topBar, mainBody],
         };
 
@@ -987,11 +1012,26 @@ public sealed partial class MonthCalendar : Component
             Version = _panelVersion,
         };
 
-        // 5. Responsive 3-column desktop / compact mobile layout
+        // 5. Responsive 3-column desktop / compact container-query drawer layout
         var shellGrid = new Div
         {
-            Class = "flex flex-row w-full flex-1 min-h-0 min-w-0 divide-x divide-border-subtle",
+            Class = "flex flex-row w-full flex-1 min-h-0 min-w-0",
             Children = [sidebarLeaf, mainColumn, rightPanelLeaf],
+        };
+
+        // 5b. Compact slide-over drawers (only mounted when open, hidden via container queries at wide sizes)
+        var sidebarDrawerLeaf = new SidebarDrawerLeaf
+        {
+            Owner = this,
+            OpenState = _sidebarDrawerOpen,
+            Version = _sidebarVersion,
+        };
+
+        var rightDrawerLeaf = new RightDrawerLeaf
+        {
+            Owner = this,
+            OpenState = _rightDrawerOpen,
+            Version = _panelVersion,
         };
 
         // 6. Floating Undo Toast leaf + Shortcuts Dialog leaf + Live Announcer
@@ -1019,33 +1059,44 @@ public sealed partial class MonthCalendar : Component
 
         var root = new Div
         {
+            Ref = _rootRef,
             OnKeyDown = _rootKeyDownDelegate,
-            Children = [shellGrid, toastLeaf, shortcutsLeaf, announcer],
+            Children = [shellGrid, sidebarDrawerLeaf, rightDrawerLeaf, toastLeaf, shortcutsLeaf, announcer],
         };
 
         return BlockParts.Style(
             root,
             "arc-screen-month-calendar",
-            "relative flex flex-col w-full h-[740px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "@container relative flex flex-col w-full h-[740px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
 
     private Div BuildTopBar()
     {
+        var sidebarToggleBtn = new UIButton
+        {
+            Class = "inline-flex @[820px]:hidden! size-8 shrink-0 items-center justify-center rounded-control border border-border-subtle text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            OnClick = _ => ToggleSidebarDrawer(),
+            Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
+        };
+        sidebarToggleBtn.Attributes["type"] = "button";
+        sidebarToggleBtn.Attributes["aria-label"] = "Toggle calendars sidebar";
+        sidebarToggleBtn.Attributes["data-slot"] = "arc-month-sidebar-toggle";
+
         var titleBlock = new Div
         {
-            Class = "flex items-baseline gap-2.5 min-w-0",
+            Class = "flex items-baseline gap-2 min-w-0",
             Children =
             [
                 new Span
                 {
-                    Class = "text-base font-semibold tracking-tight text-foreground truncate",
+                    Class = "text-base font-semibold tracking-tight text-foreground whitespace-nowrap truncate",
                     Children = [UIText.Bind(() => _headerTitle.Value)],
                 },
                 new Span
                 {
-                    Class = "text-xs text-muted tabular-nums whitespace-nowrap",
+                    Class = "text-xs text-muted tabular-nums whitespace-nowrap shrink-0",
                     Children = [UIText.Bind(() => _headerMeta.Value)],
                 },
             ],
@@ -1053,14 +1104,22 @@ public sealed partial class MonthCalendar : Component
 
         var crumb = new Div
         {
-            Class = "text-[11px] font-medium text-muted leading-none",
+            Class = "text-[11px] font-medium text-muted leading-none truncate",
             Children = [UIText.Bind(() => _headerBreadcrumb.Value)],
         };
 
         var leftGroup = new Div
         {
-            Class = "flex flex-col gap-0.5 min-w-0",
-            Children = [crumb, titleBlock],
+            Class = "flex items-center gap-2 min-w-0 shrink-0",
+            Children =
+            [
+                sidebarToggleBtn,
+                new Div
+                {
+                    Class = "flex flex-col gap-0.5 min-w-0",
+                    Children = [crumb, titleBlock],
+                },
+            ],
         };
 
         var searchLeaf = new SearchInputLeaf
@@ -1071,7 +1130,7 @@ public sealed partial class MonthCalendar : Component
 
         var todayBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center justify-center rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex h-8 shrink-0 items-center justify-center rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => JumpToToday(),
             Children = [new UIText("Today")],
         };
@@ -1080,7 +1139,7 @@ public sealed partial class MonthCalendar : Component
 
         var prevBtn = new UIButton
         {
-            Class = "inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => PreviousMonth(),
             Children = [BlockParts.Glyph(ArcIcons.ChevronLeft, "size-4")],
         };
@@ -1090,7 +1149,7 @@ public sealed partial class MonthCalendar : Component
 
         var nextBtn = new UIButton
         {
-            Class = "inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => NextMonth(),
             Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-4")],
         };
@@ -1100,7 +1159,7 @@ public sealed partial class MonthCalendar : Component
 
         var newEventBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-accent px-3 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity",
+            Class = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer whitespace-nowrap transition-opacity",
             OnClick = _ => OpenCreateForm(_selectedDate),
             Children =
             [
@@ -1111,9 +1170,23 @@ public sealed partial class MonthCalendar : Component
         newEventBtn.Attributes["type"] = "button";
         newEventBtn.Attributes["data-slot"] = "arc-month-new";
 
+        var scheduleToggleBtn = new UIButton
+        {
+            Class = "inline-flex @[1060px]:hidden! h-8 shrink-0 items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            OnClick = _ => ToggleRightDrawer(),
+            Children =
+            [
+                BlockParts.Glyph(ArcIcons.PanelRight, "size-3.5"),
+                new Span { Class = "hidden @[480px]:inline!", Children = [new UIText("Schedule")] },
+            ],
+        };
+        scheduleToggleBtn.Attributes["type"] = "button";
+        scheduleToggleBtn.Attributes["aria-label"] = "Toggle day schedule";
+        scheduleToggleBtn.Attributes["data-slot"] = "arc-month-schedule-toggle";
+
         var shortcutsBtn = new UIButton
         {
-            Class = "inline-flex size-8 items-center justify-center rounded-[8px] text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors",
+            Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-border-subtle text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors",
             OnClick = _ => SetShortcutsOpen(!_shortcutsOpen),
             Children = [new UIText("?")],
         };
@@ -1123,24 +1196,51 @@ public sealed partial class MonthCalendar : Component
 
         var rightControls = new Div
         {
-            Class = "flex items-center gap-1.5 flex-wrap",
+            Class = "flex items-center gap-1.5 flex-wrap min-w-0 max-w-full",
             Children =
             [
                 searchLeaf,
                 todayBtn,
-                new Div { Class = "inline-flex items-center", Children = [prevBtn, nextBtn] },
+                new Div { Class = "inline-flex shrink-0 items-center", Children = [prevBtn, nextBtn] },
                 newEventBtn,
+                scheduleToggleBtn,
                 shortcutsBtn,
             ],
         };
 
         var bar = new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-4 py-2.5 shrink-0",
+            Class = "flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 border-b border-border-subtle bg-surface px-3 @[560px]:px-4! py-2.5 shrink-0 min-w-0 overflow-hidden",
             Children = [leftGroup, rightControls],
         };
         bar.Attributes["data-slot"] = "arc-month-topbar";
         return bar;
+    }
+
+    private void ToggleSidebarDrawer()
+    {
+        bool next = !_sidebarDrawerOpen.Peek();
+        if (next && _rightDrawerOpen.Peek()) _rightDrawerOpen.Value = false;
+        _sidebarDrawerOpen.Value = next;
+    }
+
+    private void ToggleRightDrawer()
+    {
+        bool next = !_rightDrawerOpen.Peek();
+        if (next && _sidebarDrawerOpen.Peek()) _sidebarDrawerOpen.Value = false;
+        _rightDrawerOpen.Value = next;
+    }
+
+    private void OpenRightDrawerIfCompact()
+    {
+        if (_rootRef.Current is not { } rootEl) return;
+        var rect = rootEl.BoundingRect;
+        if (!rect.IsFinite || rect.Width <= 0f) rect = rootEl.GetBoundingClientRect();
+        if (rect.IsFinite && rect.Width > 0f && rect.Width < 1060f)
+        {
+            if (_sidebarDrawerOpen.Peek()) _sidebarDrawerOpen.Value = false;
+            if (!_rightDrawerOpen.Peek()) _rightDrawerOpen.Value = true;
+        }
     }
 
     private void EnsureInitialized()
@@ -1238,10 +1338,11 @@ public sealed partial class MonthCalendar : Component
             return;
         }
 
-        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        double dt = _hasLastTickTime
+            ? Math.Clamp((clock.Now - _lastTickTime).TotalSeconds, 1.0 / 240.0, 0.05)
+            : (1.0 / 60.0);
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1354,6 +1455,11 @@ public sealed partial class MonthCalendar : Component
         float gridH = MathF.Max(1f, h - WeekdayHeaderH);
         float rowH = gridH / weekCount;
 
+        _lastGridColW = colW;
+        _lastGridRowH = rowH;
+        _lastGridColCount = colCount;
+        _lastGridWeekCount = weekCount;
+
         var paintForeground = new Paint(tokens.Foreground);
         var paintSecondary = new Paint(tokens.TextSecondary);
         var paintMuted = new Paint(tokens.TextMuted);
@@ -1375,10 +1481,13 @@ public sealed partial class MonthCalendar : Component
         }
         dc.FillRect(new Rect(bounds.Left, gridTop - 1f, w, 1f), tokens.BorderSubtle);
 
-        // Prepare drag/range preview spans
-        (DateOnly Start, DateOnly End)? dropRange = ComputeDragDropRange();
+        // Prepare drag/range preview spans (resolve dragged event once per paint)
+        MonthCalendarEvent? draggedEv = _drag.Kind == DragKind.Move && _drag.IsActive
+            ? FindEventById(_drag.EventId)
+            : null;
+        (DateOnly Start, DateOnly End)? dropRange = ComputeDragDropRange(draggedEv);
         (DateOnly Start, DateOnly End)? selectRange = ComputeSelectRange();
-        bool hasSearch = !string.IsNullOrWhiteSpace(_searchQuery);
+        bool hasSearch = _trimmedSearchQuery.Length > 0;
 
         _cellHits.Clear();
         _chipHits.Clear();
@@ -1446,12 +1555,6 @@ public sealed partial class MonthCalendar : Component
                 else if (isOutside && !dotMode)
                 {
                     dc.FillRect(cellRect, outsideBg);
-                }
-
-                // Vertical column separator
-                if (c > 0 && !dotMode)
-                {
-                    dc.FillRect(new Rect(x, y, 1f, rowH), tokens.BorderSubtle);
                 }
 
                 // Drop target accent outline
@@ -1708,8 +1811,17 @@ public sealed partial class MonthCalendar : Component
             }
         }
 
+        // Single-pass vertical column separators across full grid height (replaces row*col FillRects)
+        if (!dotMode)
+        {
+            for (int c = 1; c < colCount; c++)
+            {
+                dc.FillRect(new Rect(bounds.Left + c * colW, gridTop, 1f, gridH), tokens.BorderSubtle);
+            }
+        }
+
         // 5. Floating Drag Ghost Chip (rendered directly on DrawingSurface -> 60fps, 0 DOM rebuilds!)
-        if (_drag.Kind == DragKind.Move && _drag.IsActive && FindEventById(_drag.EventId) is { } draggedEv)
+        if (draggedEv is not null)
         {
             PaintDragGhost(dc, engine, tokens, isDark, bounds, draggedEv);
         }
@@ -1858,7 +1970,7 @@ public sealed partial class MonthCalendar : Component
             if (!_drag.IsActive && MathF.Sqrt(dx * dx + dy * dy) > DragActivationDistance)
             {
                 _drag.IsActive = true;
-                _surfaceRef.Current?.SetStyleOverride("cursor", "grabbing");
+                SetSurfaceCursor("grabbing");
             }
 
             _drag.PointerPos = pt;
@@ -1914,7 +2026,7 @@ public sealed partial class MonthCalendar : Component
         }
 
         bool pointerCursor = _hoveredMoreDate.HasValue || _hoveredChipEventId is not null;
-        _surfaceRef.Current?.SetStyleOverride("cursor", pointerCursor ? "pointer" : "default");
+        SetSurfaceCursor(pointerCursor ? "pointer" : "default");
 
         if (prevCell != _hoveredCellDate || !string.Equals(prevChip, _hoveredChipEventId, StringComparison.Ordinal) || prevMore != _hoveredMoreDate)
         {
@@ -1929,7 +2041,7 @@ public sealed partial class MonthCalendar : Component
         var finished = _drag;
         _drag = default;
         _surfaceRef.Current?.ReleasePointerCapture(finished.PointerId);
-        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+        SetSurfaceCursor("default");
 
         if (finished.Kind == DragKind.Move)
         {
@@ -1973,7 +2085,7 @@ public sealed partial class MonthCalendar : Component
         long pid = _drag.PointerId;
         _drag = default;
         _surfaceRef.Current?.ReleasePointerCapture(pid);
-        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+        SetSurfaceCursor("default");
         InvalidateSurfacePaint();
     }
 
@@ -1984,8 +2096,15 @@ public sealed partial class MonthCalendar : Component
         _hoveredCellDate = null;
         _hoveredChipEventId = null;
         _hoveredMoreDate = null;
-        _surfaceRef.Current?.SetStyleOverride("cursor", "default");
+        SetSurfaceCursor("default");
         InvalidateSurfacePaint();
+    }
+
+    private void SetSurfaceCursor(string cursor)
+    {
+        if (string.Equals(_lastCursor, cursor, StringComparison.Ordinal)) return;
+        _lastCursor = cursor;
+        _surfaceRef.Current?.SetStyleOverride("cursor", cursor);
     }
 
     private void HandleSurfaceFocus(FocusEvent e)
@@ -2104,10 +2223,20 @@ public sealed partial class MonthCalendar : Component
                 e.PreventDefault();
                 SetShortcutsOpen(false);
             }
+            else if (_sidebarDrawerOpen.Peek())
+            {
+                e.PreventDefault();
+                _sidebarDrawerOpen.Value = false;
+            }
             else if (_rightPaneMode != RightPaneMode.Day)
             {
                 e.PreventDefault();
                 BackToDayPanel();
+            }
+            else if (_rightDrawerOpen.Peek())
+            {
+                e.PreventDefault();
+                _rightDrawerOpen.Value = false;
             }
             return;
         }
@@ -2152,7 +2281,8 @@ public sealed partial class MonthCalendar : Component
         int daysInMonth = DateTime.DaysInMonth(firstOfMonth.Year, firstOfMonth.Month);
         int weekCount = (int)Math.Ceiling((offset + daysInMonth) / 7.0);
 
-        var visibleEvents = new List<MonthCalendarEvent>(_events.Count);
+        var visibleEvents = _scratchVisibleEvents;
+        visibleEvents.Clear();
         for (int i = 0; i < _events.Count; i++)
         {
             if (PassesCalendarAndTeammateFilter(_events[i]))
@@ -2161,17 +2291,30 @@ public sealed partial class MonthCalendar : Component
             }
         }
 
-        var rawSegs = new List<(MonthCalendarEvent Ev, int From, int To)>(32);
-        var laneOccupancy = new List<bool[]>(8);
+        var rawSegs = _scratchRawSegs;
+        var laneOccupancy = _scratchLaneOccupancy;
 
         for (int w = 0; w < weekCount; w++)
         {
-            var fullWeek = new DateOnly[7];
-            for (int d = 0; d < 7; d++) fullWeek[d] = gridStart.AddDays(w * 7 + d);
-
-            DateOnly[] days = _showWeekends
-                ? fullWeek
-                : fullWeek.Where(d => d.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday).ToArray();
+            DateOnly[] days;
+            if (_showWeekends)
+            {
+                days = new DateOnly[7];
+                for (int d = 0; d < 7; d++) days[d] = gridStart.AddDays(w * 7 + d);
+            }
+            else
+            {
+                days = new DateOnly[5];
+                int idx = 0;
+                for (int d = 0; d < 7 && idx < 5; d++)
+                {
+                    var cur = gridStart.AddDays(w * 7 + d);
+                    if (cur.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday)
+                    {
+                        days[idx++] = cur;
+                    }
+                }
+            }
 
             var weekStart = days[0];
             var weekEnd = days[^1];
@@ -2204,7 +2347,18 @@ public sealed partial class MonthCalendar : Component
                 return CompareEvents(a.Ev, b.Ev);
             });
 
-            laneOccupancy.Clear();
+            for (int l = 0; l < laneOccupancy.Count; l++)
+            {
+                if (laneOccupancy[l].Length < days.Length)
+                {
+                    laneOccupancy[l] = new bool[days.Length];
+                }
+                else
+                {
+                    Array.Clear(laneOccupancy[l], 0, days.Length);
+                }
+            }
+
             var segments = new List<WeekSegment>(rawSegs.Count);
             for (int i = 0; i < rawSegs.Count; i++)
             {
@@ -2214,15 +2368,17 @@ public sealed partial class MonthCalendar : Component
                 {
                     while (lane >= laneOccupancy.Count) laneOccupancy.Add(new bool[days.Length]);
                     bool occupied = false;
+                    var occRow = laneOccupancy[lane];
                     for (int c = from; c <= to; c++)
                     {
-                        if (laneOccupancy[lane][c]) { occupied = true; break; }
+                        if (occRow[c]) { occupied = true; break; }
                     }
                     if (!occupied) break;
                     lane++;
                 }
 
-                for (int c = from; c <= to; c++) laneOccupancy[lane][c] = true;
+                var targetRow = laneOccupancy[lane];
+                for (int c = from; c <= to; c++) targetRow[c] = true;
 
                 segments.Add(new WeekSegment(
                     ev,
@@ -2254,6 +2410,19 @@ public sealed partial class MonthCalendar : Component
 
     private DateOnly? HitTestCell(Point localPt)
     {
+        if (_lastGridColW > 0f && _lastGridRowH > 0f && _lastGridColCount > 0 && _lastGridWeekCount > 0)
+        {
+            if (localPt.Y < WeekdayHeaderH || localPt.X < 0f) return null;
+            int col = (int)MathF.Floor(localPt.X / _lastGridColW);
+            int row = (int)MathF.Floor((localPt.Y - WeekdayHeaderH) / _lastGridRowH);
+            if (col >= 0 && col < _lastGridColCount && row >= 0 && row < _lastGridWeekCount && row < _weeks.Count)
+            {
+                var days = _weeks[row].Days;
+                if (col < days.Length) return days[col];
+            }
+            return null;
+        }
+
         for (int i = 0; i < _cellHits.Count; i++)
         {
             if (_cellHits[i].Rect.Contains(localPt))
@@ -2264,11 +2433,9 @@ public sealed partial class MonthCalendar : Component
         return null;
     }
 
-    private (DateOnly Start, DateOnly End)? ComputeDragDropRange()
+    private (DateOnly Start, DateOnly End)? ComputeDragDropRange(MonthCalendarEvent? ev)
     {
-        if (_drag.Kind != DragKind.Move || !_drag.IsActive) return null;
-        var ev = FindEventById(_drag.EventId);
-        if (ev is null) return null;
+        if (_drag.Kind != DragKind.Move || !_drag.IsActive || ev is null) return null;
         int delta = _drag.OverDate.DayNumber - _drag.OriginDate.DayNumber;
         var start = ev.StartDate.AddDays(delta);
         int span = ev.EffectiveEndDate.DayNumber - ev.StartDate.DayNumber;
@@ -2315,8 +2482,8 @@ public sealed partial class MonthCalendar : Component
 
     private bool MatchesSearch(MonthCalendarEvent ev)
     {
-        if (string.IsNullOrWhiteSpace(_searchQuery)) return true;
-        string q = _searchQuery.Trim();
+        string q = _trimmedSearchQuery;
+        if (q.Length == 0) return true;
         if (ev.Title.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
         if (ev.Location is not null && ev.Location.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
         if (ev.Notes is not null && ev.Notes.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
@@ -2358,7 +2525,21 @@ public sealed partial class MonthCalendar : Component
             var ev = _events[i];
             if (!string.Equals(ev.CalendarId, calendarId, StringComparison.Ordinal)) continue;
             if (ev.StartDate > monthEnd || ev.EffectiveEndDate < monthStart) continue;
-            if (teammate is not null && (ev.Attendees is null || !ev.Attendees.Any(a => string.Equals(a.PersonId, teammate, StringComparison.Ordinal)))) continue;
+            if (teammate is not null)
+            {
+                var attendees = ev.Attendees;
+                if (attendees is null) continue;
+                bool hasTeammate = false;
+                for (int a = 0; a < attendees.Count; a++)
+                {
+                    if (string.Equals(attendees[a].PersonId, teammate, StringComparison.Ordinal))
+                    {
+                        hasTeammate = true;
+                        break;
+                    }
+                }
+                if (!hasTeammate) continue;
+            }
             count++;
         }
         return count;
@@ -2403,11 +2584,16 @@ public sealed partial class MonthCalendar : Component
 
     private Color ResolveCalendarColor(string calendarId, bool isDark, ArcDesignTokens tokens)
     {
+        if (_calendarColorCache.TryGetValue(calendarId, out var pair))
+        {
+            return isDark ? pair.Dark : pair.Light;
+        }
         if (_calendarMap.TryGetValue(calendarId, out var cal))
         {
-            return isDark
-                ? Oklch.ToColor(cal.DarkL, cal.DarkChroma, cal.Hue)
-                : Oklch.ToColor(cal.LightL, cal.LightChroma, cal.Hue);
+            var light = Oklch.ToColor(cal.LightL, cal.LightChroma, cal.Hue);
+            var dark = Oklch.ToColor(cal.DarkL, cal.DarkChroma, cal.Hue);
+            _calendarColorCache[calendarId] = (light, dark);
+            return isDark ? dark : light;
         }
         return tokens.TextMuted;
     }
@@ -2570,14 +2756,18 @@ public sealed partial class MonthCalendar : Component
     public static string FormatShortTime(int minuteOfDay)
     {
         int clamped = Math.Clamp(minuteOfDay, 0, 1439);
+        if (s_shortTimeCache[clamped] is { } cached) return cached;
+
         int h24 = clamped / 60;
         int m = clamped % 60;
         string suffix = h24 >= 12 ? "p" : "a";
         int h12 = h24 % 12;
         if (h12 == 0) h12 = 12;
-        return m == 0
+        string formatted = m == 0
             ? h12.ToString(CultureInfo.InvariantCulture) + suffix
             : h12.ToString(CultureInfo.InvariantCulture) + ":" + m.ToString("00", CultureInfo.InvariantCulture) + suffix;
+        s_shortTimeCache[clamped] = formatted;
+        return formatted;
     }
 
     /// <summary>Formats minute-of-day in 12-hour format (e.g. <c>9:30 AM</c>, <c>2:00 PM</c>).</summary>
@@ -2845,21 +3035,28 @@ public sealed partial class MonthCalendar : Component
                 trailing = clearBtn;
             }
 
-            return new ArcInput
+            return new Div
             {
-                Value = val,
-                ValueChanged = v => OnQueryChange?.Invoke(v),
-                Placeholder = "Filter events",
-                InputType = "search",
-                Size = ControlSize.Small,
-                Class = "w-[168px] sm:w-[192px]",
-                Leading = BlockParts.Glyph(ArcIcons.Search, "size-3.5 text-muted pointer-events-none"),
-                Trailing = trailing,
-                Rest = new AttributeDictionary
-                {
-                    ["aria-label"] = "Filter events",
-                    ["data-slot"] = "arc-month-search",
-                },
+                Class = "min-w-0 max-w-full overflow-hidden shrink",
+                Children =
+                [
+                    new ArcInput
+                    {
+                        Value = val,
+                        ValueChanged = v => OnQueryChange?.Invoke(v),
+                        Placeholder = "Filter events",
+                        InputType = "search",
+                        Size = ControlSize.Small,
+                        Class = "w-[136px] @[520px]:w-[164px]! @[760px]:w-[188px]! max-w-full",
+                        Leading = BlockParts.Glyph(ArcIcons.Search, "size-3.5 text-muted pointer-events-none"),
+                        Trailing = trailing,
+                        Rest = new AttributeDictionary
+                        {
+                            ["aria-label"] = "Filter events",
+                            ["data-slot"] = "arc-month-search",
+                        },
+                    },
+                ],
             };
         }
     }
@@ -2873,31 +3070,56 @@ public sealed partial class MonthCalendar : Component
         protected override Node Build()
         {
             _ = Version.Value;
-            var owner = Owner;
+            var aside = new Div
+            {
+                Class = "hidden @[820px]:flex! w-[212px] shrink-0 flex-col overflow-y-auto border-r border-border-subtle bg-surface-raised/60 min-w-0",
+                Children = BuildSidebarContent(Owner, onCloseDrawer: null),
+            };
+            aside.Attributes["data-slot"] = "arc-month-sidebar";
+            return aside;
+        }
+
+        internal static NodeList BuildSidebarContent(MonthCalendar owner, Action? onCloseDrawer)
+        {
             int pendingInvites = owner.CountPendingInvitations();
             string? soloId = owner.GetSoloCalendarId();
+
+            var workspaceHeaderChildren = new NodeList
+            {
+                new Div
+                {
+                    Class = "flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-accent text-[11px] font-semibold text-accent-foreground",
+                    Children = [new UIText("C")],
+                },
+                new Div
+                {
+                    Class = "flex flex-1 flex-col min-w-0",
+                    Children =
+                    [
+                        new Span { Class = "text-[13px] font-semibold text-foreground leading-tight truncate", Children = [new UIText(WorkspaceName)] },
+                        new Span { Class = "text-[11px] text-muted leading-tight truncate", Children = [new UIText("Team plan \u00b7 18 members")] },
+                    ],
+                },
+            };
+
+            if (onCloseDrawer is not null)
+            {
+                var closeBtn = new UIButton
+                {
+                    Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    OnClick = _ => onCloseDrawer(),
+                    Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+                };
+                closeBtn.Attributes["type"] = "button";
+                closeBtn.Attributes["aria-label"] = "Close sidebar";
+                workspaceHeaderChildren.Add(closeBtn);
+            }
 
             // Workspace header
             var workspaceRow = new Div
             {
                 Class = "flex items-center gap-2.5 px-3 py-3 border-b border-border-subtle",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-accent text-[11px] font-semibold text-accent-foreground",
-                        Children = [new UIText("C")],
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-col min-w-0",
-                        Children =
-                        [
-                            new Span { Class = "text-[13px] font-semibold text-foreground leading-tight truncate", Children = [new UIText(WorkspaceName)] },
-                            new Span { Class = "text-[11px] text-muted leading-tight truncate", Children = [new UIText("Team plan \u00b7 18 members")] },
-                        ],
-                    },
-                ],
+                Children = workspaceHeaderChildren,
             };
 
             // Primary Navigation
@@ -2906,9 +3128,9 @@ public sealed partial class MonthCalendar : Component
                 Class = "flex flex-col gap-0.5 px-2 pt-2.5",
                 Children =
                 [
-                    NavButton("Calendar", ArcIcons.CalendarDays, owner._activeView == "calendar", null, () => owner.SetView("calendar"), "arc-month-nav-calendar"),
-                    NavButton("Upcoming", ArcIcons.Clock, owner._activeView == "upcoming", null, () => owner.SetView("upcoming"), "arc-month-nav-upcoming"),
-                    NavButton("Invitations", ArcIcons.Inbox, owner._activeView == "invites", pendingInvites > 0 ? pendingInvites.ToString(CultureInfo.InvariantCulture) : null, () => owner.SetView("invites"), "arc-month-nav-invites"),
+                    NavButton("Calendar", ArcIcons.CalendarDays, owner._activeView == "calendar", null, () => { owner.SetView("calendar"); onCloseDrawer?.Invoke(); }, "arc-month-nav-calendar"),
+                    NavButton("Upcoming", ArcIcons.Clock, owner._activeView == "upcoming", null, () => { owner.SetView("upcoming"); onCloseDrawer?.Invoke(); }, "arc-month-nav-upcoming"),
+                    NavButton("Invitations", ArcIcons.Inbox, owner._activeView == "invites", pendingInvites > 0 ? pendingInvites.ToString(CultureInfo.InvariantCulture) : null, () => { owner.SetView("invites"); onCloseDrawer?.Invoke(); }, "arc-month-nav-invites"),
                 ],
             };
 
@@ -2994,7 +3216,7 @@ public sealed partial class MonthCalendar : Component
                     Class = BlockParts.Cn(
                         "flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[13px] cursor-pointer transition-colors",
                         active ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
-                    OnClick = _ => owner.SetView(viewKey),
+                    OnClick = _ => { owner.SetView(viewKey); onCloseDrawer?.Invoke(); },
                     Children =
                     [
                         new Avatar { Name = person.Name, Size = ControlSize.Small, Class = "size-5 text-[9px]" },
@@ -3061,13 +3283,7 @@ public sealed partial class MonthCalendar : Component
                 Children = [weekStartBtn, weekendsBtn],
             };
 
-            var aside = new Div
-            {
-                Class = "hidden md:flex w-[212px] shrink-0 flex-col overflow-y-auto bg-surface-raised/60 min-w-0",
-                Children = [workspaceRow, navList, calSection, teamSection, footer],
-            };
-            aside.Attributes["data-slot"] = "arc-month-sidebar";
-            return aside;
+            return [workspaceRow, navList, calSection, teamSection, footer];
         }
 
         private static UIButton NavButton(string label, SvgDocument icon, bool active, string? count, Action onClick, string slot)
@@ -3101,6 +3317,37 @@ public sealed partial class MonthCalendar : Component
         }
     }
 
+    /// <summary>Compact slide-over drawer for the left calendars sidebar below 820px container width.</summary>
+    private sealed partial class SidebarDrawerLeaf : Component
+    {
+        public MonthCalendar Owner { get; set; } = null!;
+        public State<bool> OpenState { get; set; } = null!;
+        public State<int> Version { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            if (!OpenState.Value) return new Fragment();
+            _ = Version.Value;
+
+            var drawer = new Div
+            {
+                Class = "flex h-full w-[252px] max-w-[85%] flex-col overflow-y-auto border-r border-border bg-surface shadow-floating min-w-0",
+                OnPointerDown = e => e.StopPropagation(),
+                Children = SidebarLeaf.BuildSidebarContent(Owner, () => OpenState.Value = false),
+            };
+            drawer.Attributes["role"] = "dialog";
+            drawer.Attributes["aria-label"] = "Calendars";
+            drawer.Attributes["data-slot"] = "arc-month-sidebar-drawer";
+
+            return new Div
+            {
+                Class = "@[820px]:hidden! absolute inset-0 z-30 flex bg-scrim",
+                OnPointerDown = _ => OpenState.Value = false,
+                Children = [drawer],
+            };
+        }
+    }
+
     /// <summary>Isolated main overlay leaf for Upcoming and Invitations list views (keeps DrawingSurface mounted underneath).</summary>
     private sealed partial class MainListOverlayLeaf : Component
     {
@@ -3129,16 +3376,19 @@ public sealed partial class MonthCalendar : Component
             for (int offset = 0; offset < 28; offset++)
             {
                 var day = owner._today.AddDays(offset);
-                var dayEvents = owner.GetVisibleDayEvents(day).Where(owner.MatchesSearch).ToList();
-                if (dayEvents.Count == 0) continue;
+                var visibleDayEvents = owner.GetVisibleDayEvents(day);
+                var rows = new NodeList();
+                for (int i = 0; i < visibleDayEvents.Count; i++)
+                {
+                    var ev = visibleDayEvents[i];
+                    if (owner.MatchesSearch(ev))
+                    {
+                        rows.Add(BuildEventListRow(owner, ev, day, dimmed: false));
+                    }
+                }
+                if (rows.Count == 0) continue;
 
                 string dayTitle = offset == 0 ? "Today" : offset == 1 ? "Tomorrow" : FormatShortDate(day);
-                var rows = new NodeList();
-                for (int i = 0; i < dayEvents.Count; i++)
-                {
-                    var ev = dayEvents[i];
-                    rows.Add(BuildEventListRow(owner, ev, day, dimmed: false));
-                }
 
                 groups.Add(new Div
                 {
@@ -3186,11 +3436,17 @@ public sealed partial class MonthCalendar : Component
 
         private static Div BuildInvitationsView(MonthCalendar owner)
         {
-            var invites = owner._events
-                .Where(e => e.Rsvp == MonthCalendarRsvp.Pending)
-                .OrderBy(e => e.StartDate)
-                .ThenBy(e => e.StartMinute ?? -1)
-                .ToList();
+            var invites = new List<MonthCalendarEvent>(8);
+            for (int i = 0; i < owner._events.Count; i++)
+            {
+                var ev = owner._events[i];
+                if (ev.Rsvp == MonthCalendarRsvp.Pending) invites.Add(ev);
+            }
+            invites.Sort((a, b) =>
+            {
+                int cmp = a.StartDate.CompareTo(b.StartDate);
+                return cmp != 0 ? cmp : (a.StartMinute ?? -1).CompareTo(b.StartMinute ?? -1);
+            });
 
             var cards = new NodeList();
             for (int i = 0; i < invites.Count; i++)
@@ -3322,9 +3578,18 @@ public sealed partial class MonthCalendar : Component
         protected override Node Build()
         {
             _ = Version.Value;
-            var owner = Owner;
+            var aside = new Div
+            {
+                Class = "hidden @[1060px]:flex! w-[304px] shrink-0 flex-col min-w-0 min-h-0 overflow-y-auto border-l border-border-subtle bg-surface-raised/35",
+                Children = [BuildActiveLayer(Owner)],
+            };
+            aside.Attributes["data-slot"] = "arc-month-right-panel";
+            return aside;
+        }
 
-            Node layer = owner._rightPaneMode switch
+        internal static Node BuildActiveLayer(MonthCalendar owner)
+        {
+            return owner._rightPaneMode switch
             {
                 RightPaneMode.Event when owner.FindEventById(owner._activeEventId) is { } ev => BuildEventDetailLayer(owner, ev),
                 RightPaneMode.Create => new EventFormLeaf
@@ -3345,29 +3610,39 @@ public sealed partial class MonthCalendar : Component
                 },
                 _ => BuildDayOverviewLayer(owner),
             };
-
-            var aside = new Div
-            {
-                Class = "hidden md:flex w-[304px] shrink-0 flex-col min-w-0 min-h-0 overflow-y-auto bg-surface-raised/35",
-                Children = [layer],
-            };
-            aside.Attributes["data-slot"] = "arc-month-right-panel";
-            return aside;
         }
 
         private static Div BuildDayOverviewLayer(MonthCalendar owner)
         {
             var day = owner._selectedDate;
             var dayEvents = owner.GetVisibleDayEvents(day);
-            var allDay = dayEvents.Where(e => !e.IsTimed).ToList();
-            var timed = dayEvents.Where(e => e.IsTimed).OrderBy(e => e.StartMinute ?? 0).ToList();
-
-            int bookedMinutes = timed
-                .Where(e => e.Rsvp != MonthCalendarRsvp.No && e.Rsvp != MonthCalendarRsvp.Pending)
-                .Sum(e => e.DurationMinutes);
+            var allDay = new List<MonthCalendarEvent>(4);
+            var timed = new List<MonthCalendarEvent>(dayEvents.Count);
+            int bookedMinutes = 0;
+            for (int i = 0; i < dayEvents.Count; i++)
+            {
+                var ev = dayEvents[i];
+                if (!ev.IsTimed)
+                {
+                    allDay.Add(ev);
+                }
+                else
+                {
+                    timed.Add(ev);
+                    if (ev.Rsvp != MonthCalendarRsvp.No && ev.Rsvp != MonthCalendarRsvp.Pending)
+                    {
+                        bookedMinutes += ev.DurationMinutes;
+                    }
+                }
+            }
+            timed.Sort((a, b) => (a.StartMinute ?? 0).CompareTo(b.StartMinute ?? 0));
 
             var gaps = ComputeFreeGaps(timed);
-            int freeMinutes = gaps.Sum(g => g.To - g.From);
+            int freeMinutes = 0;
+            for (int i = 0; i < gaps.Count; i++)
+            {
+                freeMinutes += gaps[i].To - gaps[i].From;
+            }
             bool isToday = day == owner._today;
 
             // Header with Date + Today badge + summary meta + 24h visual busy strip
@@ -3600,7 +3875,7 @@ public sealed partial class MonthCalendar : Component
         {
             var blockBtn = new UIButton
             {
-                Class = "inline-flex h-7 shrink-0 items-center justify-center rounded-control px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "inline-flex h-7 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-surface-muted cursor-pointer whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => owner.QuickBlockFocusTime(day, fromMin, toMin),
                 Children = [new UIText("Block focus time")],
             };
@@ -3609,13 +3884,25 @@ public sealed partial class MonthCalendar : Component
 
             return new Div
             {
-                Class = "flex items-center justify-between gap-2 rounded-[10px] border border-dashed border-border px-2.5 py-1.5 text-xs text-muted",
+                Class = "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-[10px] border border-dashed border-border px-2.5 py-2 text-xs text-muted",
                 Children =
                 [
-                    new Span
+                    new Div
                     {
-                        Class = "truncate tabular-nums",
-                        Children = [new UIText("Free " + FormatTime12(fromMin) + " to " + FormatTime12(toMin))],
+                        Class = "flex flex-col min-w-0",
+                        Children =
+                        [
+                            new Span
+                            {
+                                Class = "text-[11px] font-medium text-secondary leading-tight",
+                                Children = [new UIText("Free \u00b7 " + FormatDuration(toMin - fromMin))],
+                            },
+                            new Span
+                            {
+                                Class = "text-[11px] text-muted tabular-nums whitespace-nowrap leading-tight",
+                                Children = [new UIText(FormatTime12(fromMin) + " \u2013 " + FormatTime12(toMin))],
+                            },
+                        ],
                     },
                     blockBtn,
                 ],
@@ -3923,6 +4210,64 @@ public sealed partial class MonthCalendar : Component
             };
             pane.Attributes["data-slot"] = "arc-month-event-pane";
             return pane;
+        }
+    }
+
+    /// <summary>Compact slide-over drawer for the right Day Schedule / Event / Form panel below 1060px container width.</summary>
+    private sealed partial class RightDrawerLeaf : Component
+    {
+        public MonthCalendar Owner { get; set; } = null!;
+        public State<bool> OpenState { get; set; } = null!;
+        public State<int> Version { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            if (!OpenState.Value) return new Fragment();
+            _ = Version.Value;
+
+            var closeBtn = new UIButton
+            {
+                Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                OnClick = _ => OpenState.Value = false,
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+            };
+            closeBtn.Attributes["type"] = "button";
+            closeBtn.Attributes["aria-label"] = "Close day schedule";
+
+            var drawerHeader = new Div
+            {
+                Class = "flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-raised/60 px-4 py-2 shrink-0",
+                Children =
+                [
+                    new Span { Class = "text-xs font-semibold text-secondary", Children = [new UIText("Day schedule")] },
+                    closeBtn,
+                ],
+            };
+
+            var drawer = new Div
+            {
+                Class = "flex h-full w-[320px] max-w-[92%] flex-col min-w-0 min-h-0 border-l border-border bg-surface shadow-floating",
+                OnPointerDown = e => e.StopPropagation(),
+                Children =
+                [
+                    drawerHeader,
+                    new Div
+                    {
+                        Class = "flex flex-1 flex-col min-h-0 overflow-y-auto",
+                        Children = [RightPanelLeaf.BuildActiveLayer(Owner)],
+                    },
+                ],
+            };
+            drawer.Attributes["role"] = "dialog";
+            drawer.Attributes["aria-label"] = "Day schedule";
+            drawer.Attributes["data-slot"] = "arc-month-right-drawer";
+
+            return new Div
+            {
+                Class = "@[1060px]:hidden! absolute inset-0 z-30 flex justify-end bg-scrim",
+                OnPointerDown = _ => OpenState.Value = false,
+                Children = [drawer],
+            };
         }
     }
 

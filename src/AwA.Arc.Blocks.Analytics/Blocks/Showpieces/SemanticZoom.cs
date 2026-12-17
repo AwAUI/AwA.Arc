@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -13,745 +13,392 @@ using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Task item visible at depth 3 inside <see cref="SemanticZoom"/>.</summary>
+/// <summary>One task rendered at deep zoom inside a <see cref="SemanticZoom"/> project.</summary>
 public sealed record SemanticTask(string Id, string Title, string Assignee, string Status, int Points);
 
-/// <summary>Project node visible at depth 2 inside <see cref="SemanticZoom"/>.</summary>
-public sealed record SemanticProject(string Id, string Name, string Lead, int ProgressPct, IReadOnlyList<SemanticTask> Tasks);
+/// <summary>One project card rendered inside a <see cref="SemanticZoom"/> team territory.</summary>
+public sealed record SemanticProject(
+    string Id,
+    string Name,
+    string Owner,
+    int ProgressPct,
+    IReadOnlyList<SemanticTask> Tasks,
+    string Description = "");
 
-/// <summary>Organization team cluster visible at depth 1 inside <see cref="SemanticZoom"/>.</summary>
-public sealed record SemanticTeam(string Id, string Name, string Mission, int Headcount, int Velocity, int ColorIndex, IReadOnlyList<SemanticProject> Projects);
+/// <summary>One team territory rendered on the <see cref="SemanticZoom"/> organization canvas.</summary>
+public sealed record SemanticTeam(
+    string Id,
+    string Name,
+    string Description,
+    int Headcount,
+    int VelocityPts,
+    int ActiveAlerts,
+    IReadOnlyList<SemanticProject> Projects,
+    string Lead = "Team Lead");
 
 /// <summary>
-/// Infinite-zoom semantic organization canvas (1:1 port of official <c>uiarc.dev/components/blocks/semantic-zoom</c>):
-/// <para>
-/// Renders a continuous world-space company map on a retained <see cref="DrawingSurface"/> where Teams → Projects →
-/// Tasks &amp; People smoothly fade in with level-of-detail (LOD) crossfading as the camera zooms in. Features 60Hz
-/// spring fly-to camera transitions, drag-to-pan, click-to-fly-in, breadcrumbs, a synchronized interactive minimap,
-/// guided tour playback, and a live in-view metrics &amp; people inspector panel with zero text overlap.
-/// </para>
+/// Continuous infinite-zoom canvas map matching official <c>uiarc.dev/components/blocks/semantic-zoom</c>:
+/// 1×–53× continuous zoom with <see cref="ShowpieceCamera2D"/> + <see cref="VanWijkPath"/> flights
+/// (<c>460 + 380·S ms</c> on <c>cubic-bezier(.65,0,.35,1)</c>), release inertia (×0.941/frame), rubber-band
+/// zoom overflow, multi-scale infinite background dot grid, 9 smoothed LOD layers revealing Organization →
+/// Teams → Projects → Task Tiles → Full Task Details &amp; Interactive Checklists, scope dimming, 7-stop guided
+/// tour, live clickable breadcrumbs, floating zoom controls, and synchronized clickable/draggable minimap.
 /// </summary>
 public sealed partial class SemanticZoom : Component
 {
-    private const float WorldW = 1080f;
-    private const float WorldH = 620f;
+    private static readonly string[] s_checklistPool =
+    [
+        "Draft the brief", "Get sign-off", "Walk the route", "Check the budget", "Book the contractor",
+        "Brief the team", "Test on one route", "Update the docs", "Collect feedback", "Confirm dates",
+        "Review with lead", "Publish the notice"
+    ];
+
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly struct TeamWorldLayout
-    {
-        public readonly int TeamIndex;
-        public readonly Rect Rect;
-        public readonly ProjectWorldLayout[] Projects;
-
-        public TeamWorldLayout(int teamIndex, Rect rect, ProjectWorldLayout[] projects)
-        {
-            TeamIndex = teamIndex;
-            Rect = rect;
-            Projects = projects;
-        }
-    }
-
-    private readonly struct ProjectWorldLayout
-    {
-        public readonly int ProjectIndex;
-        public readonly Rect Rect;
-        public readonly Rect[] TaskRects;
-
-        public ProjectWorldLayout(int projectIndex, Rect rect, Rect[] taskRects)
-        {
-            ProjectIndex = projectIndex;
-            Rect = rect;
-            TaskRects = taskRects;
-        }
-    }
-
-    private readonly State<double> _zoomPct = new(0.0);
-    private readonly State<string> _selectedTeamId = new("platform");
-    private readonly State<string> _selectedProjectId = new("p-runtime");
-    private readonly State<string?> _selectedTaskId = new((string?)null);
-    private readonly State<bool> _tourActive = new(false);
-    private readonly State<int> _tourStep = new(0);
+    private readonly State<double> _zoomReadout = new(1.0);
+    private readonly State<int> _focusedBox = new(-1);
+    private readonly State<bool> _tourRunning = new(false);
+    private readonly State<int> _checklistRevision = new(0);
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _minimapRef = new();
     private readonly ShowpieceCanvasText _text = new();
+    private readonly SemanticZoomTourClock _tour = new();
 
-    private Action<DrawingSurfacePaintContext>? _stagePaintDelegate;
-    private Action<DrawingSurfacePaintContext>? _minimapPaintDelegate;
-    private IReadOnlyList<SemanticTeam> _lastTeams = Array.Empty<SemanticTeam>();
-    private TeamWorldLayout[] _worldLayout = Array.Empty<TeamWorldLayout>();
+    private readonly ShowpieceCamera2D _camera = new()
+    {
+        MinZoom = 1,
+        MaxZoom = 53.04,
+        Insets = new ShowpieceInsets(24, 64, 24, 60),
+        BoundsMode = ShowpieceBoundsMode.Immediate,
+        ZoomOverflow = ShowpieceZoomOverflow.RubberBand,
+        ZoomRubberBandDimension = 0.2,
+        HasInertia = true,
+        FlightMode = ShowpieceFlightMode.VanWijk,
+        FollowSpring = ShowpieceSprings.CameraFollow,
+        SettleSpring = ShowpieceSprings.CameraFollow,
+    };
 
-    // Continuous world camera (center in world coords + zoom multiplier relative to fit-all)
-    private float _camX = WorldW * 0.5f;
-    private float _camY = WorldH * 0.5f;
-    private float _camZoom = 1.0f;
-    private float _targetCamX = WorldW * 0.5f;
-    private float _targetCamY = WorldH * 0.5f;
-    private float _targetCamZoom = 1.0f;
-    private float _vx, _vy, _vz;
+    private SemanticZoomLayoutEngine? _layout;
+    private IReadOnlyList<SemanticTeam>? _layoutSource;
+    private readonly double[] _lod = new double[SemanticZoomLod.LayerCount];
+    private double[] _boxDim = [];
+    private int _hoveredBox = -1;
+    private int[] _tourStops = [];
 
-    private Rect _stageBounds = new(0, 0, 620, 380);
+    private Rect _stageBounds = new(0, 0, 720, 480);
+    private Rect _minimapBounds = new(0, 0, 148, 92);
     private bool _dragging;
     private bool _dragMoved;
     private Point _downPos;
     private Point _lastPos;
-    private string? _hoveredId;
+    private double _velX;
+    private double _velY;
+    private DateTime _lastMoveUtc;
+    private bool _minimapDragging;
 
-    private int _stagePaintVersion;
-    private int _minimapPaintVersion;
+    private readonly List<(Rect HitRect, int TaskEntityIndex, int CheckIndex)> _checklistHits = new();
+    private readonly Point[] _dotBuf = new Point[1600];
+    private CircleInstance[] _peopleOuterBuf = new CircleInstance[96];
+    private CircleInstance[] _peopleInnerBuf = new CircleInstance[96];
+    private readonly Rect[][] _chipBuckets = CreateChipBuckets();
+    private readonly int[] _chipCounts = new int[5];
+
+    private DisplayList? _minimapStaticCache;
+    private float _minimapCacheW, _minimapCacheH;
+    private Color _minimapCacheSurface, _minimapCacheFg;
+    private SemanticZoomLayoutEngine? _minimapCacheLayout;
+
+    private static Rect[][] CreateChipBuckets()
+    {
+        var arr = new Rect[5][];
+        for (int i = 0; i < arr.Length; i++) arr[i] = new Rect[64];
+        return arr;
+    }
+
+    private Action<DrawingSurfacePaintContext>? _stagePaintDelegate;
+    private Action<DrawingSurfacePaintContext>? _minimapPaintDelegate;
     private IDisposable? _frameSchedule;
     private Action? _tickAction;
-    private IDisposable? _tourTimer;
     private bool _readyFired;
 
     // ---- Diagnostics ----
     internal int BuildCount { get; private set; }
-    internal int StagePaintCount { get; private set; }
+    internal int PaintCount { get; private set; }
     internal int MinimapPaintCount { get; private set; }
     internal bool IsAnimationLoopActive => _frameSchedule is not null;
 
-    public string Title { get; set; } = "Semantic organization zoom";
-    public string Subtitle { get; set; } = "Zoom smoothly across an infinite canvas map: Organization → Teams → Projects → Tasks & People.";
+    public string Title { get; set; } = "Harbor Line Transit";
+    public string Subtitle { get; set; } = "Zoom from the organization down to every team, project, task, and live checklist.";
     public IReadOnlyList<SemanticTeam> Teams { get; set; } = DefaultTeams;
+    public bool AutoStartTour { get; set; }
+    public bool SidePanel { get; set; }
+    public bool CompactLayout { get; set; }
     public ArcMotionLevel? MotionLevel { get; set; }
     public Action<SemanticZoom>? OnReady { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+    private bool Animates => EffectiveMotionLevel == ArcMotionLevel.Full;
 
-    /// <summary>Smoothly flies the camera to the whole organization overview (Level 1).</summary>
-    public void FitAll()
-    {
-        _tourActive.Value = false;
-        _selectedTaskId.Value = null;
-        FlyCameraTo(WorldW * 0.5f, WorldH * 0.5f, 1.0f);
-        _zoomPct.Value = 0.0;
-        _announcement.Value = "Fit entire organization map in view.";
-    }
-
-    /// <summary>Smoothly flies the camera into a specific team (Level 2).</summary>
+    /// <summary>Flies smoothly along a van Wijk path into the specified team territory.</summary>
     public void FlyToTeam(string teamId)
     {
-        EnsureWorldLayout(_lastTeams.Count > 0 ? _lastTeams : (Teams ?? Array.Empty<SemanticTeam>()));
-        for (int i = 0; i < _worldLayout.Length && i < _lastTeams.Count; i++)
+        EnsureLayout();
+        _tour.Stop();
+        _tourRunning.Value = false;
+        for (int t = 0; t < _layout!.TeamCount; t++)
         {
-            if (string.Equals(_lastTeams[i].Id, teamId, StringComparison.Ordinal))
+            if (string.Equals(_layout.Teams[t].Id, teamId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_layout.Teams[t].Name, teamId, StringComparison.OrdinalIgnoreCase))
             {
-                var r = _worldLayout[i].Rect;
-                _selectedTeamId.Value = teamId;
-                if (_lastTeams[i].Projects.Count > 0) _selectedProjectId.Value = _lastTeams[i].Projects[0].Id;
-                _selectedTaskId.Value = null;
-                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.12f), WorldH / (r.Height * 1.12f)), 1.5f, 2.6f);
-                FlyCameraTo(r.Left + r.Width * 0.5f, r.Top + r.Height * 0.5f, z);
-                _zoomPct.Value = ZoomToPct(z);
-                _announcement.Value = "Flew into team " + _lastTeams[i].Name;
+                FlyToBox(t);
                 return;
             }
         }
     }
 
-    /// <summary>Smoothly flies the camera into a specific project (Level 3).</summary>
+    /// <summary>Flies smoothly along a van Wijk path into the specified project card.</summary>
     public void FlyToProject(string teamId, string projectId)
     {
-        EnsureWorldLayout(_lastTeams.Count > 0 ? _lastTeams : (Teams ?? Array.Empty<SemanticTeam>()));
-        for (int ti = 0; ti < _worldLayout.Length && ti < _lastTeams.Count; ti++)
+        EnsureLayout();
+        _tour.Stop();
+        _tourRunning.Value = false;
+        for (int i = _layout!.FirstProject; i < _layout.FirstTask; i++)
         {
-            if (!string.Equals(_lastTeams[ti].Id, teamId, StringComparison.Ordinal)) continue;
-            var team = _lastTeams[ti];
-            for (int pi = 0; pi < _worldLayout[ti].Projects.Length && pi < team.Projects.Count; pi++)
+            var p = _layout.Projects[_layout.Boxes[i].EntityIndex];
+            if (string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p.Name, projectId, StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.Equals(team.Projects[pi].Id, projectId, StringComparison.Ordinal)) continue;
-                var r = _worldLayout[ti].Projects[pi].Rect;
-                _selectedTeamId.Value = teamId;
-                _selectedProjectId.Value = projectId;
-                _selectedTaskId.Value = null;
-                float z = Math.Clamp(MathF.Min(WorldW / (r.Width * 1.15f), WorldH / (r.Height * 1.15f)), 2.6f, 4.8f);
-                FlyCameraTo(r.Left + r.Width * 0.5f, r.Top + r.Height * 0.5f, z);
-                _zoomPct.Value = ZoomToPct(z);
-                _announcement.Value = "Flew into project " + team.Projects[pi].Name;
+                FlyToBox(i);
                 return;
             }
+        }
+    }
+
+    /// <summary>Flies smoothly back to the full organization overview.</summary>
+    public void FitAll()
+    {
+        EnsureLayout();
+        _tour.Stop();
+        _tourRunning.Value = false;
+        _focusedBox.Value = -1;
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.Fit(animate: Animates);
+        _zoomReadout.Value = 1.0;
+        StartOrInvalidate();
+    }
+
+    /// <summary>Starts or stops the 7-stop guided van Wijk tour.</summary>
+    public void ToggleTour()
+    {
+        EnsureLayout();
+        if (_tour.IsPlaying)
+        {
+            _tour.Stop();
+            _tourRunning.Value = false;
+            return;
+        }
+        BuildTourStops();
+        _tour.IsReduced = !Animates;
+        int first = _tour.Start(_tourStops.Length);
+        if (first >= 0)
+        {
+            _tourRunning.Value = true;
+            GoToTourStop(first);
+            EnsureAnimationLoop();
+        }
+    }
+
+    private void BuildTourStops()
+    {
+        var stops = new List<int>(7);
+        var lay = _layout!;
+        if (lay.TeamCount > 0)
+        {
+            stops.Add(0); // Team 0
+            var t0 = lay.Boxes[0];
+            if (t0.ChildCount > 0) stops.Add(t0.FirstChild); // Project 0 of Team 0
+            int taskProjBox = t0.ChildCount > 1 ? t0.FirstChild + 1 : (t0.ChildCount > 0 ? t0.FirstChild : -1);
+            if (taskProjBox >= 0)
+            {
+                var pb = lay.Boxes[taskProjBox];
+                for (int k = 0; k < Math.Min(2, pb.ChildCount); k++) stops.Add(pb.FirstChild + k);
+            }
+            if (lay.TeamCount > 1)
+            {
+                stops.Add(1); // Team 1
+                var t1 = lay.Boxes[1];
+                if (t1.ChildCount > 0) stops.Add(t1.FirstChild); // Project 0 of Team 1
+            }
+        }
+        stops.Add(-1); // Whole organization
+        _tourStops = stops.ToArray();
+    }
+
+    private void GoToTourStop(int stopIdx)
+    {
+        if ((uint)stopIdx >= (uint)_tourStops.Length) return;
+        int box = _tourStops[stopIdx];
+        if (box < 0)
+        {
+            _focusedBox.Value = -1;
+            _camera.MotionLevel = EffectiveMotionLevel;
+            _camera.Fit(animate: Animates);
+            _zoomReadout.Value = 1.0;
+        }
+        else
+        {
+            FlyToBox(box, cancelTour: false);
+        }
+        StartOrInvalidate();
+    }
+
+    private void FlyToBox(int boxIndex, bool cancelTour = true)
+    {
+        if (cancelTour && _tour.IsPlaying)
+        {
+            _tour.Stop();
+            _tourRunning.Value = false;
+        }
+        EnsureLayout();
+        if ((uint)boxIndex >= (uint)_layout!.Boxes.Length) return;
+        var box = _layout.Boxes[boxIndex];
+        double fill = box.Kind == SemanticZoomNodeKind.Task ? 0.96 : 0.97;
+        _focusedBox.Value = boxIndex;
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.FlyToRect(box.Rect, fill);
+        _zoomReadout.Value = _camera.TargetZoom;
+        StartOrInvalidate();
+    }
+
+    private void ZoomStep(double factor)
+    {
+        if (_tour.IsPlaying) { _tour.Stop(); _tourRunning.Value = false; }
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.ZoomBy(factor);
+        _zoomReadout.Value = _camera.TargetZoom;
+        StartOrInvalidate();
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        EnsureLayout();
+        if (AutoStartTour) ToggleTour();
+        if (!_readyFired && OnReady is not null)
+        {
+            _readyFired = true;
+            OnReady(this);
         }
     }
 
     protected override void OnUnmount()
     {
-        StopTour();
         StopAnimationLoop();
+        base.OnUnmount();
     }
 
-    private void StopTour()
+    private void EnsureLayout()
     {
-        _tourTimer?.Dispose();
-        _tourTimer = null;
-    }
+        var src = Teams is { Count: > 0 } ? Teams : DefaultTeams;
+        if (_layout is not null && ReferenceEquals(_layoutSource, src)) return;
+        _layoutSource = src;
 
-    protected override Node Build()
-    {
-        BuildCount++;
-        var teams = Teams ?? Array.Empty<SemanticTeam>();
-        if (teams.Count == 0)
+        var rng = new ShowpieceSeed(20261022);
+        var runtimeTeams = new SemanticZoomTeamRuntime[src.Count];
+        for (int ti = 0; ti < src.Count; ti++)
         {
-            return BlockParts.Shell("arc-block-semantic-zoom", Class, Rest, [BlockParts.HeaderBar(Title, Subtitle)]);
-        }
-
-        EnsureWorldLayout(teams);
-
-        double zoomPct = Math.Clamp(_zoomPct.Value, 0, 100);
-        int depth = zoomPct < 36 ? 0 : (zoomPct < 68 ? 1 : 2);
-        var activeTeam = teams.FirstOrDefault(t => string.Equals(t.Id, _selectedTeamId.Value, StringComparison.Ordinal)) ?? teams[0];
-        var activeProject = activeTeam.Projects.FirstOrDefault(p => string.Equals(p.Id, _selectedProjectId.Value, StringComparison.Ordinal)) ?? activeTeam.Projects[0];
-        string? activeTaskId = _selectedTaskId.Value;
-        bool tour = _tourActive.Value;
-
-        UseEffect(() =>
-        {
-            if (!_readyFired)
+            var t = src[ti];
+            var projs = new SemanticZoomProjectRuntime[t.Projects.Count];
+            for (int pi = 0; pi < t.Projects.Count; pi++)
             {
-                _readyFired = true;
-                OnReady?.Invoke(this);
-            }
-            return () =>
-            {
-                StopTour();
-                StopAnimationLoop();
-            };
-        });
+                var p = t.Projects[pi];
+                var tasks = new SemanticZoomTaskRuntime[p.Tasks.Count];
+                var peopleSet = new List<string> { p.Owner };
+                int blockedCount = 0;
 
-        UseEffect(() =>
-        {
-            StopTour();
-            if (!tour || Root?.Clock is not { } clock) return null;
-
-            void StepTour()
-            {
-                _tourTimer = clock.Schedule(TimeSpan.FromMilliseconds(1900), () =>
+                for (int ki = 0; ki < p.Tasks.Count; ki++)
                 {
-                    _tourTimer = null;
-                    if (!IsMounted || !_tourActive.Peek()) return;
-                    int next = (_tourStep.Peek() + 1) % 4;
-                    _tourStep.Value = next;
-                    if (next == 0) FitAll();
-                    else if (next == 1) FlyToTeam(teams[0].Id);
-                    else if (next == 2 && teams[0].Projects.Count > 0) FlyToProject(teams[0].Id, teams[0].Projects[0].Id);
-                    else if (teams.Count > 1) FlyToTeam(teams[1].Id);
-                    StepTour();
-                });
-            }
+                    var tk = p.Tasks[ki];
+                    if (string.Equals(tk.Status, "Blocked", StringComparison.OrdinalIgnoreCase)) blockedCount++;
+                    if (!peopleSet.Contains(tk.Assignee)) peopleSet.Add(tk.Assignee);
 
-            StepTour();
-            return StopTour;
-        }, tour);
+                    int checkCount = 3 + rng.Next(3);
+                    int ticked = tk.Status.ToLowerInvariant() switch
+                    {
+                        "done" => checkCount,
+                        "in review" => checkCount - 1,
+                        "in progress" => Math.Max(1, checkCount - 2),
+                        "blocked" => 1,
+                        _ => 0,
+                    };
+                    var checks = new List<SemanticChecklistEntry>(checkCount);
+                    int start = rng.Next(s_checklistPool.Length);
+                    for (int c = 0; c < checkCount; c++)
+                        checks.Add(new SemanticChecklistEntry(s_checklistPool[(start + c * 3) % s_checklistPool.Length], c < ticked));
 
-        int inViewTeams = depth == 0 ? teams.Count : 1;
-        int inViewProjects = depth == 0 ? teams.Sum(t => t.Projects.Count) : (depth == 1 ? activeTeam.Projects.Count : 1);
-        int inViewTasks = depth == 0
-            ? teams.Sum(t => t.Projects.Sum(p => p.Tasks.Count))
-            : (depth == 1 ? activeTeam.Projects.Sum(p => p.Tasks.Count) : activeProject.Tasks.Count);
+                    string due = string.Equals(tk.Status, "Done", StringComparison.OrdinalIgnoreCase)
+                        ? $"Sep {4 + rng.Next(16)}"
+                        : $"Oct {2 + rng.Next(26)}";
 
-        var trailing = new Div
-        {
-            Class = "flex items-center gap-1.5 flex-wrap",
-            Children =
-            [
-                BlockParts.PillButton(tour ? "Stop tour" : "Guided tour", tour, () =>
-                {
-                    _tourActive.Value = !tour;
-                    _announcement.Value = !tour ? "Started semantic zoom guided tour." : "Stopped guided tour.";
-                }, icon: tour ? ArcIcons.Pause : ArcIcons.Play),
-                BlockParts.PillButton("−", false, () => StepZoom(-28)),
-                BlockParts.PillButton("+", false, () => StepZoom(28)),
-                BlockParts.PillButton("Fit", depth == 0, FitAll),
-            ],
-        };
-
-        // Breadcrumb bar
-        var crumbs = new NodeList
-        {
-            BlockParts.PillButton("Organization", depth == 0, FitAll),
-        };
-        if (depth >= 1)
-        {
-            crumbs.Add(new UIText("/") { Class = "text-xs text-muted" });
-            crumbs.Add(BlockParts.PillButton(activeTeam.Name, depth == 1, () =>
-            {
-                _tourActive.Value = false;
-                FlyToTeam(activeTeam.Id);
-            }));
-        }
-        if (depth >= 2)
-        {
-            crumbs.Add(new UIText("/") { Class = "text-xs text-muted" });
-            crumbs.Add(BlockParts.PillButton(activeProject.Name, true, () =>
-            {
-                _tourActive.Value = false;
-                FlyToProject(activeTeam.Id, activeProject.Id);
-            }));
-        }
-
-        // Main infinite-zoom canvas stage
-        _stagePaintVersion++;
-        _stagePaintDelegate ??= PaintStage;
-        var stageSurface = new DrawingSurface(_stagePaintDelegate)
-        {
-            Ref = _stageRef,
-            Width = 620f,
-            Height = 384f,
-            PaintVersion = _stagePaintVersion,
-            ClipToBounds = true,
-            OnContentBoxChanged = (box, _) =>
-            {
-                if (box.Width > 8f && box.Height > 8f)
-                {
-                    _stageBounds = box;
-                    InvalidateSurfaces();
+                    tasks[ki] = new SemanticZoomTaskRuntime
+                    {
+                        Id = tk.Id,
+                        Title = tk.Title,
+                        Assignee = tk.Assignee,
+                        Status = tk.Status,
+                        Points = tk.Points,
+                        DueLabel = due,
+                        Checklist = checks,
+                    };
                 }
-            },
-            Style = "width: 100%; height: 384px;",
-            Class = "block select-none",
-        };
-        stageSurface.Attributes["data-slot"] = "arc-semantic-zoom-stage";
 
-        var stageFrame = new Div
-        {
-            Class = "flex w-full lg:flex-1 flex-col overflow-hidden rounded-panel border border-border bg-surface-raised min-w-0",
-            Children =
-            [
-                new Div
+                string health = blockedCount == 0 ? "On track" : blockedCount == 1 ? "At risk" : "Off track";
+                projs[pi] = new SemanticZoomProjectRuntime
                 {
-                    Class = "relative w-full cursor-grab active:cursor-grabbing select-none",
-                    OnPointerDown = OnStagePointerDown,
-                    OnPointerMove = OnStagePointerMove,
-                    OnPointerUp = OnStagePointerUp,
-                    Children = [stageSurface],
-                },
-                new Div
-                {
-                    Class = "flex flex-col gap-2 border-t border-border-subtle bg-surface px-4 py-3",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2 text-xs",
-                            Children =
-                            [
-                                new UIText(DepthLabel(depth)) { Class = "font-semibold text-foreground truncate" },
-                                new UIText(string.Format(CultureInfo.InvariantCulture, "{0:0.0}× · {1:0}%", _targetCamZoom, zoomPct)) { Class = "text-secondary tabular-nums shrink-0" },
-                            ],
-                        },
-                        new Slider
-                        {
-                            Min = 0,
-                            Max = 100,
-                            Step = 2,
-                            Value = zoomPct,
-                            ValueChanged = v => ApplyZoomPercent(v),
-                        },
-                        new Div
-                        {
-                            Class = "flex items-center justify-between text-[10px] text-muted",
-                            Children = [new UIText("L1 · Organization"), new UIText("L2 · Projects"), new UIText("L3 · Tasks & People")],
-                        },
-                    ],
-                },
-            ],
-        };
-
-        // Minimap retained DrawingSurface
-        _minimapPaintVersion++;
-        _minimapPaintDelegate ??= PaintMinimap;
-        var minimapSurface = new DrawingSurface(_minimapPaintDelegate)
-        {
-            Ref = _minimapRef,
-            Width = 240f,
-            Height = 96f,
-            PaintVersion = _minimapPaintVersion,
-            ClipToBounds = true,
-            Style = "width: 100%; height: 96px;",
-            Class = "block select-none",
-        };
-        minimapSurface.Attributes["data-slot"] = "arc-semantic-zoom-minimap";
-
-        var minimapCard = new Div
-        {
-            Class = "flex flex-col gap-1.5 rounded-panel border border-border bg-surface-raised p-3",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center justify-between text-[11px]",
-                    Children =
-                    [
-                        new UIText("Minimap viewport") { Class = "font-semibold text-foreground" },
-                        new UIText("Click to jump") { Class = "text-muted" },
-                    ],
-                },
-                new Div
-                {
-                    Class = "w-full cursor-pointer select-none overflow-hidden rounded-control",
-                    OnPointerDown = OnMinimapPointerDown,
-                    Children = [minimapSurface],
-                },
-            ],
-        };
-
-        // Context-aware inspector card (zero overlap, clean truncation at all widths!)
-        Node focusInspector = BuildFocusInspector(teams, activeTeam, activeProject, activeTaskId, depth);
-
-        var sidePanel = new Div
-        {
-            Class = "flex flex-col gap-3 w-full lg:w-[276px] shrink-0 min-w-0",
-            Children =
-            [
-                new Div
-                {
-                    Class = "grid grid-cols-3 gap-2",
-                    Children =
-                    [
-                        CompactStat("Teams", inViewTeams.ToString(CultureInfo.InvariantCulture)),
-                        CompactStat("Projects", inViewProjects.ToString(CultureInfo.InvariantCulture)),
-                        CompactStat("Tasks", inViewTasks.ToString(CultureInfo.InvariantCulture)),
-                    ],
-                },
-                focusInspector,
-                minimapCard,
-            ],
-        };
-
-        return BlockParts.Shell(
-            "arc-block-semantic-zoom",
-            Class,
-            Rest,
-            [
-                BlockParts.HeaderBar(Title, Subtitle, trailing, ArcIcons.Expand),
-                new Div
-                {
-                    Class = "flex flex-col gap-3.5 p-5",
-                    Children =
-                    [
-                        new Div { Class = "flex items-center gap-2 flex-wrap", Children = crumbs },
-                        new Div
-                        {
-                            Class = "flex flex-col lg:flex-row gap-4",
-                            Children = [stageFrame, sidePanel],
-                        },
-                    ],
-                },
-                new BlockAnnouncer { Message = _announcement.Value },
-            ]);
-    }
-
-    private static Div CompactStat(string label, string value) => new()
-    {
-        Class = "flex flex-col gap-0.5 rounded-control border border-border bg-surface-raised px-2.5 py-2 min-w-0",
-        Children =
-        [
-            new UIText(label) { Class = "text-[10px] font-medium text-muted truncate" },
-            new UIText(value) { Class = "text-base font-semibold text-foreground tabular-nums" },
-        ],
-    };
-
-    private Node BuildFocusInspector(
-        IReadOnlyList<SemanticTeam> teams,
-        SemanticTeam activeTeam,
-        SemanticProject activeProject,
-        string? activeTaskId,
-        int depth)
-    {
-        if (depth == 0)
-        {
-            var teamRows = new NodeList(teams.Count);
-            for (int i = 0; i < teams.Count; i++)
-            {
-                var t = teams[i];
-                Color dot = BlockParts.SeriesColor(t.ColorIndex);
-                var btn = new UIButton
-                {
-                    Key = "ins-t-" + t.Id,
-                    Class = "w-full min-w-0 flex items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface px-2.5 py-2 text-left hover:bg-surface-muted cursor-pointer outline-none",
-                    OnClick = _ => { _tourActive.Value = false; FlyToTeam(t.Id); },
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-2 min-w-0 flex-1",
-                            Children =
-                            [
-                                new Div { Class = "size-2 rounded-pill shrink-0", Style = "background-color: " + Oklch.ToCssHex(dot) + ";" },
-                                new Div
-                                {
-                                    Class = "flex flex-col min-w-0",
-                                    Children =
-                                    [
-                                        new UIText(t.Name) { Class = "text-xs font-semibold text-foreground truncate" },
-                                        new UIText(string.Format(CultureInfo.InvariantCulture, "{0} people · {1} pts/wk", t.Headcount, t.Velocity)) { Class = "text-[10px] text-muted truncate" },
-                                    ],
-                                },
-                            ],
-                        },
-                        new UIText("→") { Class = "text-xs text-muted shrink-0" },
-                    ],
+                    Id = p.Id,
+                    Name = p.Name,
+                    Owner = p.Owner,
+                    Description = p.Description,
+                    Health = health,
+                    DueLabel = $"Oct {8 + (ti * 5 + pi * 3) % 22}",
+                    InitialProgressPct = p.ProgressPct,
+                    Tasks = tasks,
+                    People = peopleSet.ToArray(),
                 };
-                btn.Attributes["type"] = "button";
-                teamRows.Add(btn);
             }
 
-            return new Div
+            runtimeTeams[ti] = new SemanticZoomTeamRuntime
             {
-                Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5 min-w-0",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new UIText("Teams on map") { Class = "text-xs font-semibold text-foreground" },
-                            new UIText("Click to fly in") { Class = "text-[11px] text-muted" },
-                        ],
-                    },
-                    new Div { Class = "flex flex-col gap-1.5", Children = teamRows },
-                ],
+                Id = t.Id,
+                Name = t.Name,
+                Description = t.Description,
+                Lead = t.Lead,
+                Projects = projs,
             };
+            runtimeTeams[ti].RefreshCache();
         }
 
-        if (depth == 1)
-        {
-            var projRows = new NodeList(activeTeam.Projects.Count);
-            for (int i = 0; i < activeTeam.Projects.Count; i++)
-            {
-                var p = activeTeam.Projects[i];
-                bool isSel = string.Equals(p.Id, activeProject.Id, StringComparison.Ordinal);
-                var btn = new UIButton
-                {
-                    Key = "ins-p-" + p.Id,
-                    Class = BlockParts.Cn(
-                        "w-full min-w-0 flex flex-col gap-1.5 rounded-control border px-2.5 py-2 text-left cursor-pointer outline-none",
-                        isSel ? "border-accent bg-accent-subtle/35" : "border-border-subtle bg-surface hover:bg-surface-muted"),
-                    OnClick = _ => { _tourActive.Value = false; FlyToProject(activeTeam.Id, p.Id); },
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2 w-full min-w-0",
-                            Children =
-                            [
-                                new UIText(p.Name) { Class = "text-xs font-semibold text-foreground truncate" },
-                                new UIText(p.ProgressPct.ToString(CultureInfo.InvariantCulture) + "%") { Class = "text-[11px] font-semibold text-accent tabular-nums shrink-0" },
-                            ],
-                        },
-                        new UIText("Lead: " + p.Lead) { Class = "text-[10px] text-muted truncate" },
-                        BlockParts.ProgressBar(p.ProgressPct / 100.0, p.ProgressPct >= 75 ? "bg-success" : "bg-accent", "h-1"),
-                    ],
-                };
-                btn.Attributes["type"] = "button";
-                projRows.Add(btn);
-            }
-
-            return new Div
-            {
-                Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5 min-w-0",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2",
-                        Children =
-                        [
-                            new UIText(activeTeam.Name) { Class = "text-xs font-semibold text-foreground truncate" },
-                            new Badge { Variant = BadgeVariant.Default, Children = [new UIText(activeTeam.Headcount.ToString(CultureInfo.InvariantCulture) + " ppl")] },
-                        ],
-                    },
-                    new UIText(activeTeam.Mission) { Class = "text-[11px] text-secondary leading-snug" },
-                    new Div { Class = "flex flex-col gap-1.5 pt-1", Children = projRows },
-                ],
-            };
-        }
-
-        // Depth 2: Project tasks & people
-        var taskRows = new NodeList(activeProject.Tasks.Count);
-        for (int i = 0; i < activeProject.Tasks.Count; i++)
-        {
-            var tk = activeProject.Tasks[i];
-            bool isSel = string.Equals(tk.Id, activeTaskId, StringComparison.Ordinal);
-            BadgeVariant v = tk.Status == "Done" ? BadgeVariant.Success : (tk.Status == "In Review" ? BadgeVariant.Warning : BadgeVariant.Secondary);
-            taskRows.Add(new Div
-            {
-                Key = "ins-tk-" + tk.Id,
-                Class = BlockParts.Cn(
-                    "flex items-center justify-between gap-2 rounded-control border px-2.5 py-2 min-w-0 cursor-pointer",
-                    isSel ? "border-accent bg-accent-subtle/35" : "border-border-subtle bg-surface hover:bg-surface-muted"),
-                OnClick = _ => { _selectedTaskId.Value = tk.Id; InvalidateSurfaces(); },
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex flex-col min-w-0 flex-1",
-                        Children =
-                        [
-                            new UIText(tk.Title) { Class = "text-[11px] font-semibold text-foreground truncate" },
-                            new UIText(tk.Assignee + " · " + tk.Points.ToString(CultureInfo.InvariantCulture) + " pts") { Class = "text-[10px] text-muted truncate" },
-                        ],
-                    },
-                    new Badge { Variant = v, Children = [new UIText(tk.Status)] },
-                ],
-            });
-        }
-
-        return new Div
-        {
-            Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5 min-w-0",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-2",
-                    Children =
-                    [
-                        new UIText(activeProject.Name) { Class = "text-xs font-semibold text-foreground truncate" },
-                        new Badge { Variant = BadgeVariant.Success, Children = [new UIText(activeProject.ProgressPct.ToString(CultureInfo.InvariantCulture) + "%")] },
-                    ],
-                },
-                new UIText(activeTeam.Name + " · Lead: " + activeProject.Lead) { Class = "text-[11px] text-secondary truncate" },
-                new Div { Class = "flex flex-col gap-1.5 pt-1", Children = taskRows },
-            ],
-        };
+        _layout = SemanticZoomLayoutEngine.Build(runtimeTeams);
+        _boxDim = new double[_layout.Boxes.Length];
+        Array.Fill(_boxDim, 1.0);
+        _camera.SetViewport(new ShowpieceSize(Math.Max(320, _stageBounds.Width), Math.Max(260, _stageBounds.Height)));
+        _camera.SetContent(_layout.ContentBounds);
+        _camera.Fit(animate: false);
+        SemanticZoomLod.Targets(_camera.Scale, _lod);
     }
 
-    // ---- Spatial World Layout & Infinite-Zoom Canvas Painting ----
-
-    private void EnsureWorldLayout(IReadOnlyList<SemanticTeam> teams)
+    private void StartOrInvalidate()
     {
-        if (ReferenceEquals(_lastTeams, teams) && _worldLayout.Length == teams.Count) return;
-        _lastTeams = teams;
-
-        int n = teams.Count;
-        int cols = n <= 1 ? 1 : 2;
-        int rows = (n + cols - 1) / Math.Max(1, cols);
-        float marginX = 36f;
-        float marginY = 54f;
-        float gap = 24f;
-        float teamW = (WorldW - marginX * 2f - gap * (cols - 1)) / Math.Max(1, cols);
-        float teamH = (WorldH - marginY - 36f - gap * (rows - 1)) / Math.Max(1, rows);
-
-        var layouts = new TeamWorldLayout[n];
-        for (int ti = 0; ti < n; ti++)
-        {
-            int col = ti % cols;
-            int row = ti / cols;
-            // Center an incomplete last row so the organization map stays balanced
-            int itemsInRow = Math.Min(cols, n - row * cols);
-            float rowOffset = (cols - itemsInRow) * (teamW + gap) * 0.5f;
-            var tRect = new Rect(marginX + rowOffset + col * (teamW + gap), marginY + row * (teamH + gap), teamW, teamH);
-
-            // Projects sit side by side inside each wide team territory (matches the stage aspect when flown into)
-            var team = teams[ti];
-            int pCount = team.Projects.Count;
-            var pLayouts = new ProjectWorldLayout[pCount];
-            float pPad = 14f;
-            float pHeaderH = 64f;
-            float pGap = 12f;
-            float projW = (tRect.Width - pPad * 2f - pGap * Math.Max(0, pCount - 1)) / Math.Max(1, pCount);
-            float projH = MathF.Max(40f, tRect.Height - pHeaderH - pPad);
-
-            for (int pi = 0; pi < pCount; pi++)
-            {
-                var pRect = new Rect(tRect.Left + pPad + pi * (projW + pGap), tRect.Top + pHeaderH, projW, projH);
-                var proj = team.Projects[pi];
-                int tkCount = proj.Tasks.Count;
-                var tkRects = new Rect[tkCount];
-                float tkTop = pRect.Top + 40f;
-                float tkPad = 8f;
-                float tkGap = 5f;
-                float availH = MathF.Max(20f, pRect.Bottom - tkPad - tkTop);
-                float tkH = MathF.Min(42f, (availH - tkGap * Math.Max(0, tkCount - 1)) / Math.Max(1, tkCount));
-
-                for (int k = 0; k < tkCount; k++)
-                {
-                    tkRects[k] = new Rect(pRect.Left + tkPad, tkTop + k * (tkH + tkGap), pRect.Width - tkPad * 2f, MathF.Max(14f, tkH));
-                }
-                pLayouts[pi] = new ProjectWorldLayout(pi, pRect, tkRects);
-            }
-
-            layouts[ti] = new TeamWorldLayout(ti, tRect, pLayouts);
-        }
-        _worldLayout = layouts;
-    }
-
-    private float ComputeBaseScale(Rect bounds)
-        => MathF.Min((bounds.Width - 24f) / WorldW, (bounds.Height - 24f) / WorldH);
-
-    private Point WorldToScreen(Point w, Rect bounds)
-    {
-        float s = ComputeBaseScale(bounds) * _camZoom;
-        float sx = bounds.Left + bounds.Width * 0.5f + (w.X - _camX) * s;
-        float sy = bounds.Top + bounds.Height * 0.5f + (w.Y - _camY) * s;
-        return new Point(sx, sy);
-    }
-
-    private Rect WorldToScreen(Rect wr, Rect bounds)
-    {
-        float s = ComputeBaseScale(bounds) * _camZoom;
-        float sx = bounds.Left + bounds.Width * 0.5f + (wr.Left - _camX) * s;
-        float sy = bounds.Top + bounds.Height * 0.5f + (wr.Top - _camY) * s;
-        return new Rect(sx, sy, wr.Width * s, wr.Height * s);
-    }
-
-    private Point ScreenToWorld(Point sp, Rect bounds)
-    {
-        float s = MathF.Max(0.01f, ComputeBaseScale(bounds) * _camZoom);
-        float wx = _camX + (sp.X - (bounds.Left + bounds.Width * 0.5f)) / s;
-        float wy = _camY + (sp.Y - (bounds.Top + bounds.Height * 0.5f)) / s;
-        return new Point(wx, wy);
-    }
-
-    private void StepZoom(double deltaPct)
-    {
-        _tourActive.Value = false;
-        ApplyZoomPercent(Math.Clamp(_zoomPct.Peek() + deltaPct, 0, 100));
-    }
-
-    private void ApplyZoomPercent(double pct)
-    {
-        double clamped = Math.Clamp(pct, 0, 100);
-        _tourActive.Value = false;
-        _zoomPct.Value = clamped;
-        float targetZ = PctToZoom(clamped);
-
-        if (clamped < 8)
-        {
-            FlyCameraTo(WorldW * 0.5f, WorldH * 0.5f, targetZ);
-        }
-        else
-        {
-            FlyCameraTo(_targetCamX, _targetCamY, targetZ);
-        }
-    }
-
-    // Logarithmic zoom scale: 0% = fit organization (1×), 100% = 4.8× task detail.
-    private const double MaxZoom = 4.8;
-    private static float PctToZoom(double pct) => (float)Math.Pow(MaxZoom, Math.Clamp(pct, 0, 100) / 100.0);
-    private static double ZoomToPct(float z) => Math.Clamp(Math.Log(Math.Max(1.0, z)) / Math.Log(MaxZoom) * 100.0, 0.0, 100.0);
-
-    private void FlyCameraTo(float wx, float wy, float zoom)
-    {
-        _targetCamX = Math.Clamp(wx, 60f, WorldW - 60f);
-        _targetCamY = Math.Clamp(wy, 40f, WorldH - 40f);
-        _targetCamZoom = Math.Clamp(zoom, 0.9f, 5.4f);
-
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
-        {
-            _camX = _targetCamX;
-            _camY = _targetCamY;
-            _camZoom = _targetCamZoom;
-            _vx = _vy = _vz = 0f;
-            InvalidateSurfaces();
-        }
-        else
-        {
+        if (Animates && (_camera.IsMoving || _tour.IsPlaying))
             EnsureAnimationLoop();
+        else
+        {
+            SemanticZoomLod.Targets(_camera.Scale, _lod);
+            InvalidateSurfaces();
         }
     }
 
@@ -759,8 +406,12 @@ public sealed partial class SemanticZoom : Component
     {
         if (_frameSchedule is not null || !IsMounted) return;
         var clock = Root?.Clock;
-        if (clock is null) return;
-        _tickAction ??= OnFrameTick;
+        if (clock is null)
+        {
+            InvalidateSurfaces();
+            return;
+        }
+        _tickAction ??= OnAnimationTick;
         _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
     }
 
@@ -770,94 +421,600 @@ public sealed partial class SemanticZoom : Component
         _frameSchedule = null;
     }
 
-    private void OnFrameTick()
+    private void OnAnimationTick()
     {
         _frameSchedule = null;
         if (!IsMounted) return;
 
-        const float dt = 1f / 60f;
-        const float omega = 11.5f;
-        const float zeta = 0.92f;
+        const double dt = 1.0 / 60.0;
+        _camera.MotionLevel = EffectiveMotionLevel;
+        bool camMoving = _camera.Advance(dt);
+
+        // Smooth LOD layers (tau ~ 140ms) with a single hoisted Math.Exp per frame
+        Span<double> targets = stackalloc double[SemanticZoomLod.LayerCount];
+        SemanticZoomLod.Targets(_camera.Scale, targets);
+        bool lodMoving = false;
+        double decay = Math.Exp(-dt / ShowpieceInertia.DimTimeConstant);
+        for (int i = 0; i < SemanticZoomLod.LayerCount; i++)
+        {
+            double next = Animates ? ShowpieceInertia.ApproachWithDecay(_lod[i], targets[i], decay, 0.004) : targets[i];
+            if (next != _lod[i]) { _lod[i] = next; lodMoving = true; }
+        }
+
+        // Scope dimming
+        bool dimMoving = UpdateDimming(decay);
+
+        // Tour step
+        if (_tour.IsPlaying)
+        {
+            int act = _tour.Advance(dt, camMoving);
+            if (act >= 0) GoToTourStop(act);
+            else if (act == -2) _tourRunning.Value = false;
+        }
+
+        if (camMoving) InvalidateSurfaces();
+        else (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (camMoving || lodMoving || dimMoving || _tour.IsPlaying) EnsureAnimationLoop();
+    }
+
+    private bool UpdateDimming(double decay)
+    {
+        if (_layout is null || _boxDim.Length != _layout.Boxes.Length) return false;
+        int focused = _focusedBox.Peek();
+        int focusTeam = -1, focusProj = -1;
+        if (focused >= 0 && focused < _layout.Boxes.Length)
+        {
+            var b = _layout.Boxes[focused];
+            if (b.Kind == SemanticZoomNodeKind.Team) focusTeam = focused;
+            else if (b.Kind == SemanticZoomNodeKind.Project) { focusProj = focused; focusTeam = b.Parent; }
+            else { focusProj = b.Parent; focusTeam = _layout.Boxes[focusProj].Parent; }
+        }
+
         bool moving = false;
-
-        moving |= StepSpring(ref _camX, _targetCamX, ref _vx, omega, zeta, dt, 0.4f, 0.5f);
-        moving |= StepSpring(ref _camY, _targetCamY, ref _vy, omega, zeta, dt, 0.4f, 0.5f);
-        moving |= StepSpring(ref _camZoom, _targetCamZoom, ref _vz, omega, zeta, dt, 0.004f, 0.01f);
-
-        InvalidateSurfaces();
-        if (moving)
+        for (int i = 0; i < _layout.Boxes.Length; i++)
         {
-            EnsureAnimationLoop();
+            var b = _layout.Boxes[i];
+            double target = 1.0;
+            if (focusTeam >= 0)
+            {
+                if (b.Kind == SemanticZoomNodeKind.Team && i != focusTeam) target = SemanticZoomLod.TeamDim;
+                else if (b.Kind == SemanticZoomNodeKind.Project)
+                {
+                    if (b.Parent != focusTeam) target = SemanticZoomLod.TeamDim;
+                    else if (focusProj >= 0 && i != focusProj) target = SemanticZoomLod.ProjectDim;
+                }
+            }
+            if (_boxDim[i] == target) continue;
+            double next = Animates ? ShowpieceInertia.ApproachWithDecay(_boxDim[i], target, decay, 0.005) : target;
+            if (next != _boxDim[i]) { _boxDim[i] = next; moving = true; }
+        }
+        return moving;
+    }
+
+    private void InvalidateSurfaces()
+    {
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_minimapRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    // ---- Stage Painting ----
+
+    private static Color StatusColor(byte statusKind, ArcDesignTokens tokens) => statusKind switch
+    {
+        0 => tokens.Success,
+        1 => tokens.Accent,
+        2 => tokens.Warning,
+        3 => tokens.Danger,
+        _ => tokens.TextMuted,
+    };
+
+    private static Color HealthColor(byte healthKind, ArcDesignTokens tokens) => healthKind switch
+    {
+        0 => tokens.Success,
+        1 => tokens.Warning,
+        _ => tokens.Danger,
+    };
+
+    private void RefreshAllTeamCaches()
+    {
+        if (_layout is null) return;
+        for (int i = 0; i < _layout.Teams.Length; i++) _layout.Teams[i].RefreshCache();
+    }
+
+    private void PaintStage(DrawingSurfacePaintContext ctx)
+    {
+        PaintCount++;
+        EnsureLayout();
+        var dc = ctx.DrawingContext;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        if (Math.Abs(bounds.Width - _stageBounds.Width) > 1f || Math.Abs(bounds.Height - _stageBounds.Height) > 1f)
+        {
+            _stageBounds = bounds;
+            _camera.SetViewport(new ShowpieceSize(bounds.Width, bounds.Height));
+            SemanticZoomLod.Targets(_camera.Scale, _lod);
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        var te = ctx.TextEngine;
+        _text.BeginFrame();
+        dc.FillRect(bounds, tokens.Surface);
+
+        // 1. Multi-scale infinite background dot grid (96 · 4^n · k) batched into 3 paths
+        DrawBackgroundDots(dc, bounds, tokens);
+
+        _checklistHits.Clear();
+        var lay = _layout!;
+        double k = _camera.Scale;
+
+        double teamLineA = _lod[(int)SemanticZoomLayer.TeamLine];
+        double tilesA = _lod[(int)SemanticZoomLayer.Tiles];
+        double projTitleA = _lod[(int)SemanticZoomLayer.ProjectTitle];
+        double projStatusA = _lod[(int)SemanticZoomLayer.ProjectStatus];
+        double projPeopleA = _lod[(int)SemanticZoomLayer.ProjectPeople];
+        double taskTitleA = _lod[(int)SemanticZoomLayer.TaskTitle];
+        double taskMetaA = _lod[(int)SemanticZoomLayer.TaskMeta];
+        double taskDetailA = _lod[(int)SemanticZoomLayer.TaskDetail];
+        double checklistA = _lod[(int)SemanticZoomLayer.Checklist];
+
+        float teamRadius = (float)SemanticZoomLod.TeamRadius(k);
+        float cardRadius = (float)SemanticZoomLod.CardRadius(k);
+        float tileRadius = (float)SemanticZoomLod.TileRadius(k);
+        float barH = (float)SemanticZoomLod.BarHeight(k);
+
+        // 2. Team territories
+        for (int t = 0; t < lay.TeamCount; t++)
+        {
+            var box = lay.Boxes[t];
+            var sr = WorldToScreenRect(box.Rect);
+            if (!sr.Intersects(bounds)) continue;
+            var team = lay.Teams[t];
+            double dim = _boxDim[t];
+            bool hovered = _hoveredBox == t;
+
+            dc.FillRoundRect(new RoundRect(sr, teamRadius), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.72 * dim));
+            dc.StrokeRoundRect(new RoundRect(sr, teamRadius),
+                ArcColor.WithOpacity(hovered ? tokens.Foreground : tokens.Border, (hovered ? 0.5 : 0.9) * dim),
+                hovered ? ShowpieceCanvasText.Stroke15 : ShowpieceCanvasText.Stroke1);
+
+            float pad = MathF.Max(8f, (float)(15 * k));
+            float titleSize = (float)SemanticZoomLod.TeamTitleSize(k);
+            float pctSize = (float)SemanticZoomLod.TeamPercentSize(k);
+            _text.Draw(dc, te, team.Name, new Point(sr.Left + pad, sr.Top + pad * 0.75f),
+                ArcColor.WithOpacity(tokens.Foreground, dim), titleSize, FontWeight.SemiBold, false, MathF.Max(40f, sr.Width - pad * 2f - 42f));
+            _text.Draw(dc, te, team.PercentLabel, new Point(sr.Right - pad, sr.Top + pad * 0.75f + 1f),
+                ArcColor.WithOpacity(tokens.TextSecondary, dim), pctSize, FontWeight.Medium, true, float.PositiveInfinity, 1f, 0f);
+
+            if (teamLineA > 0.02 && sr.Height > 46f)
+            {
+                _text.Draw(dc, te, team.MetaLine, new Point(sr.Left + pad, sr.Top + pad * 0.75f + titleSize + 5f),
+                    ArcColor.WithOpacity(tokens.TextMuted, teamLineA * dim),
+                    (float)SemanticZoomLod.TeamLineSize(k), FontWeight.Normal, false, MathF.Max(40f, sr.Width - pad * 2f));
+            }
+        }
+
+        // 3. Project cards (people avatar dots batched into 2 FillCircles(CircleInstance) calls -> 0 PathOps!)
+        int peopleCount = 0;
+        for (int pi = lay.FirstProject; pi < lay.FirstTask; pi++)
+        {
+            var box = lay.Boxes[pi];
+            var sr = WorldToScreenRect(box.Rect);
+            if (!sr.Intersects(bounds)) continue;
+            var proj = lay.Projects[box.EntityIndex];
+            double dim = _boxDim[pi];
+            bool hovered = _hoveredBox == pi;
+
+            dc.FillRoundRect(new RoundRect(sr, cardRadius), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.96 * dim));
+            dc.StrokeRoundRect(new RoundRect(sr, cardRadius),
+                ArcColor.WithOpacity(hovered ? tokens.Accent : tokens.Border, (hovered ? 0.85 : 0.9) * dim),
+                hovered ? ShowpieceCanvasText.Stroke15 : ShowpieceCanvasText.Stroke1);
+
+            float pad = MathF.Max(5f, (float)(9 * k));
+            if (projTitleA > 0.02)
+            {
+                float ptsz = (float)SemanticZoomLod.ProjectTitleSize(k);
+                float smallSz = (float)SemanticZoomLod.ProjectSmallSize(k);
+                _text.Draw(dc, te, proj.Name, new Point(sr.Left + pad, sr.Top + pad),
+                    ArcColor.WithOpacity(tokens.Foreground, projTitleA * dim), ptsz, FontWeight.Medium, false, MathF.Max(28f, sr.Width - pad * 2f - 34f));
+                _text.Draw(dc, te, proj.PercentLabel, new Point(sr.Right - pad, sr.Top + pad + 1f),
+                    ArcColor.WithOpacity(tokens.TextSecondary, projTitleA * dim), smallSz, FontWeight.Normal, true, float.PositiveInfinity, 1f, 0f);
+
+                if (projStatusA > 0.02)
+                {
+                    float sy = sr.Top + pad + ptsz + 4f;
+                    var hc = HealthColor(proj.HealthKind, tokens);
+                    dc.FillCircle(new Point(sr.Left + pad + 3.5f, sy + smallSz * 0.55f), 3f, ArcColor.WithOpacity(hc, projStatusA * dim));
+                    _text.Draw(dc, te, proj.StatusDueLabel, new Point(sr.Left + pad + 11f, sy),
+                        ArcColor.WithOpacity(tokens.TextMuted, projStatusA * dim), smallSz, FontWeight.Normal, false, MathF.Max(24f, sr.Width - pad * 2f - 12f));
+                }
+            }
+            else if (sr.Width > 18f)
+            {
+                // Low-zoom summary progress bar inside card header
+                var track = new Rect(sr.Left + pad, sr.Top + pad, MathF.Max(8f, sr.Width - pad * 2f), barH);
+                dc.FillRoundRect(new RoundRect(track, barH * 0.5f), ArcColor.WithOpacity(tokens.Border, 0.7 * dim));
+                var fillW = track.Width * Math.Clamp(proj.ProgressPct / 100f, 0f, 1f);
+                if (fillW > 0.5f)
+                    dc.FillRoundRect(new RoundRect(new Rect(track.Left, track.Top, fillW, barH), barH * 0.5f),
+                        ArcColor.WithOpacity(HealthColor(proj.HealthKind, tokens), 0.85 * dim));
+            }
+
+            // People dots / row near bottom of project card (outer ring + inner fill batched!)
+            float peopleY = sr.Bottom - MathF.Max(6f, (float)(13 * k));
+            float dotR = Math.Clamp((float)(4.5 * k), 2f, 9f);
+            float dotStep = dotR * 2.1f;
+            int shownPeople = Math.Min(4, proj.People.Length);
+            Color ringBg = ArcColor.WithOpacity(tokens.SurfaceRaised, dim);
+            for (int pp = 0; pp < shownPeople; pp++)
+            {
+                float px = sr.Left + pad + dotR + pp * dotStep;
+                if (px + dotR > sr.Right - pad) break;
+                Color avCol = pp % 3 == 0 ? tokens.Accent : pp % 3 == 1 ? tokens.Warning : tokens.Success;
+                if (peopleCount == _peopleOuterBuf.Length)
+                {
+                    Array.Resize(ref _peopleOuterBuf, _peopleOuterBuf.Length * 2);
+                    Array.Resize(ref _peopleInnerBuf, _peopleInnerBuf.Length * 2);
+                }
+                var centerPt = new Point(px, peopleY);
+                _peopleOuterBuf[peopleCount] = new CircleInstance(centerPt, dotR + 0.5f, ringBg);
+                _peopleInnerBuf[peopleCount] = new CircleInstance(centerPt, MathF.Max(1f, dotR - 0.5f), ArcColor.WithOpacity(avCol, 0.24 * dim));
+                peopleCount++;
+            }
+            if (projPeopleA > 0.02 && proj.PeopleSummary.Length > 0)
+            {
+                float textX = sr.Left + pad + shownPeople * dotStep + 6f;
+                _text.Draw(dc, te, proj.PeopleSummary, new Point(textX, peopleY - 6f),
+                    ArcColor.WithOpacity(tokens.TextMuted, projPeopleA * dim), 11f, FontWeight.Normal, false, MathF.Max(20f, sr.Right - pad - textX));
+            }
+        }
+        if (peopleCount > 0)
+        {
+            dc.FillCircles(_peopleOuterBuf.AsSpan(0, peopleCount));
+            dc.FillCircles(_peopleInnerBuf.AsSpan(0, peopleCount));
+        }
+
+        // 4. Task chips / tiles / full detail & interactive checklists
+        // Low-zoom overview fast path: batch all ~150 colored task chips into <= 5 FillRoundRects calls!
+        bool batchOverviewChips = tilesA <= 0.02 && _focusedBox.Peek() < 0;
+        if (batchOverviewChips)
+        {
+            Array.Clear(_chipCounts);
+            for (int ki = lay.FirstTask; ki < lay.Boxes.Length; ki++)
+            {
+                var box = lay.Boxes[ki];
+                var sr = WorldToScreenRect(box.Rect);
+                if (!sr.Intersects(bounds)) continue;
+                var task = lay.Tasks[box.EntityIndex];
+                int sk = task.StatusKind;
+                if ((uint)sk >= 5u) sk = 4;
+                var arr = _chipBuckets[sk];
+                int cnt = _chipCounts[sk];
+                if (cnt == arr.Length)
+                {
+                    Array.Resize(ref arr, arr.Length * 2);
+                    _chipBuckets[sk] = arr;
+                }
+                arr[cnt] = sr;
+                _chipCounts[sk] = cnt + 1;
+            }
+            ReadOnlySpan<double> chipAlphas = [0.16, 0.85, 0.45, 0.85, 0.58];
+            for (int sk = 0; sk < 5; sk++)
+            {
+                int cnt = _chipCounts[sk];
+                if (cnt > 0)
+                    dc.FillRoundRects(_chipBuckets[sk].AsSpan(0, cnt), tileRadius, ArcColor.WithOpacity(StatusColor((byte)sk, tokens), chipAlphas[sk]));
+            }
+            return;
+        }
+
+        for (int ki = lay.FirstTask; ki < lay.Boxes.Length; ki++)
+        {
+            var box = lay.Boxes[ki];
+            var sr = WorldToScreenRect(box.Rect);
+            if (!sr.Intersects(bounds)) continue;
+            var task = lay.Tasks[box.EntityIndex];
+            double dim = _boxDim[box.Parent];
+            bool hovered = _hoveredBox == ki;
+            Color stCol = StatusColor(task.StatusKind, tokens);
+
+            if (tilesA < 0.99)
+            {
+                double chipA = task.ChipAlpha * (1.0 - tilesA) * dim;
+                if (chipA > 0.01)
+                    dc.FillRoundRect(new RoundRect(sr, tileRadius), ArcColor.WithOpacity(stCol, chipA));
+            }
+
+            if (tilesA > 0.02)
+            {
+                dc.FillRoundRect(new RoundRect(sr, tileRadius), ArcColor.WithOpacity(tokens.Surface, tilesA * dim));
+                dc.StrokeRoundRect(new RoundRect(sr, tileRadius),
+                    ArcColor.WithOpacity(hovered ? tokens.Accent : tokens.Border, (hovered ? 0.95 : 0.85) * tilesA * dim),
+                    hovered ? ShowpieceCanvasText.Stroke15 : ShowpieceCanvasText.Stroke1);
+            }
+
+            // Medium zoom: task title + corner meta
+            if (taskTitleA > 0.02 && taskDetailA < 0.95)
+            {
+                double a = taskTitleA * (1.0 - taskDetailA) * dim;
+                float pad = MathF.Max(4f, sr.Height * 0.16f);
+                float tsz = (float)SemanticZoomLod.TaskTitleSize(k);
+                dc.FillCircle(new Point(sr.Left + pad + 3f, sr.Top + pad + tsz * 0.5f), 2.8f, ArcColor.WithOpacity(stCol, a));
+                _text.Draw(dc, te, task.Title, new Point(sr.Left + pad + 10f, sr.Top + pad),
+                    ArcColor.WithOpacity(tokens.Foreground, a), tsz, FontWeight.Medium, false, MathF.Max(16f, sr.Width - pad * 2f - 12f));
+
+                if (taskMetaA > 0.02 && sr.Height > 30f)
+                {
+                    _text.Draw(dc, te, task.MetaLabel, new Point(sr.Left + pad, sr.Bottom - pad - 12f),
+                        ArcColor.WithOpacity(tokens.TextMuted, taskMetaA * dim), (float)SemanticZoomLod.TaskMetaSize(k), FontWeight.Normal, true);
+                }
+            }
+
+            // Deep zoom: full task detail card + interactive checklist!
+            if (taskDetailA > 0.02 && sr.Width > 140f && sr.Height > 90f)
+            {
+                double a = taskDetailA * dim;
+                float pad = Math.Clamp(sr.Width * 0.06f, 12f, 24f);
+                float titleSz = (float)SemanticZoomLod.DetailTitleSize(k);
+                float cy = sr.Top + pad;
+
+                // Status badge pill
+                var pillRect = new Rect(sr.Left + pad, cy, 86f, 20f);
+                dc.FillRoundRect(new RoundRect(pillRect, 10f), ArcColor.WithOpacity(stCol, 0.15 * a));
+                dc.FillCircle(new Point(pillRect.Left + 10f, pillRect.Top + 10f), 3f, ArcColor.WithOpacity(stCol, a));
+                _text.Draw(dc, te, task.Status, new Point(pillRect.Left + 18f, pillRect.Top + 3.5f),
+                    ArcColor.WithOpacity(stCol, a), 11f, FontWeight.Medium);
+
+                _text.Draw(dc, te, task.PointsDueLabel, new Point(sr.Right - pad, cy + 3f),
+                    ArcColor.WithOpacity(tokens.TextMuted, a), 11.5f, FontWeight.Normal, true, float.PositiveInfinity, 1f, 0f);
+                cy += 28f;
+
+                // Big task title
+                _text.Draw(dc, te, task.Title, new Point(sr.Left + pad, cy),
+                    ArcColor.WithOpacity(tokens.Foreground, a), titleSz, FontWeight.SemiBold, false, sr.Width - pad * 2f);
+                cy += titleSz + 8f;
+
+                // Assignee line
+                _text.Draw(dc, te, task.AssigneeLabel, new Point(sr.Left + pad, cy),
+                    ArcColor.WithOpacity(tokens.TextSecondary, a), 12.5f, FontWeight.Normal, false, sr.Width - pad * 2f);
+                cy += 24f;
+
+                // Interactive Checklist
+                if (checklistA > 0.02 && cy < sr.Bottom - 36f)
+                {
+                    double ca = checklistA * dim;
+                    _text.Draw(dc, te, task.ChecklistTitle, new Point(sr.Left + pad, cy),
+                        ArcColor.WithOpacity(tokens.TextSecondary, ca), 12f, FontWeight.Medium);
+                    cy += 18f;
+
+                    float barW = sr.Width - pad * 2f;
+                    dc.FillRoundRect(new RoundRect(new Rect(sr.Left + pad, cy, barW, 4f), 2f), ArcColor.WithOpacity(tokens.Border, ca));
+                    float frac = task.Checklist.Count > 0 ? (float)task.DoneChecks / task.Checklist.Count : 0f;
+                    if (frac > 0)
+                        dc.FillRoundRect(new RoundRect(new Rect(sr.Left + pad, cy, barW * frac, 4f), 2f), ArcColor.WithOpacity(tokens.Success, ca));
+                    cy += 12f;
+
+                    for (int ci = 0; ci < task.Checklist.Count && cy + 20f < sr.Bottom - 8f; ci++)
+                    {
+                        var item = task.Checklist[ci];
+                        var rowRect = new Rect(sr.Left + pad, cy, barW, 22f);
+                        _checklistHits.Add((rowRect, box.EntityIndex, ci));
+
+                        var cb = new Rect(sr.Left + pad, cy + 3f, 14f, 14f);
+                        if (item.Done)
+                        {
+                            dc.FillRoundRect(new RoundRect(cb, 3.5f), ArcColor.WithOpacity(tokens.Success, ca));
+                            ReadOnlySpan<Point> ckPts =
+                            [
+                                new Point(cb.Left + 3f, cb.Top + 7f),
+                                new Point(cb.Left + 6f, cb.Top + 10.5f),
+                                new Point(cb.Left + 11f, cb.Top + 4f),
+                            ];
+                            dc.DrawPolyline(ckPts, ArcColor.WithOpacity(tokens.Background, ca), ShowpieceCanvasText.StrokeRound16);
+                        }
+                        else
+                        {
+                            dc.StrokeRoundRect(new RoundRect(cb, 3.5f), ArcColor.WithOpacity(tokens.BorderStrong, ca), ShowpieceCanvasText.Stroke125);
+                        }
+
+                        _text.Draw(dc, te, item.Text, new Point(sr.Left + pad + 22f, cy + 2f),
+                            ArcColor.WithOpacity(item.Done ? tokens.TextMuted : tokens.Foreground, ca), 13f, FontWeight.Normal, false, barW - 24f);
+                        cy += 24f;
+                    }
+                }
+            }
         }
     }
 
-    private static bool StepSpring(ref float v, float target, ref float vel, float omega, float zeta, float dt, float epsV, float epsVel)
+    private void DrawBackgroundDots(DrawingContext dc, Rect bounds, ArcDesignTokens tokens)
     {
-        float d = v - target;
-        if (MathF.Abs(d) <= epsV && MathF.Abs(vel) <= epsVel)
+        double k = _camera.Scale;
+        int n0 = SemanticZoomLod.FirstDotLayer(k);
+        var vis = _camera.VisibleWorldRect;
+        float dotR = (float)SemanticZoomLod.DotSize * 0.65f;
+        double cx0 = _camera.Center.X;
+        double cy0 = _camera.Center.Y;
+        double halfW = bounds.Width * 0.5;
+        double halfH = bounds.Height * 0.5;
+        var dotBuf = _dotBuf;
+
+        // Batched FillCircles -> Metal CircleRun (16B/circle) / GPU FillSolidCircleRun / Software FillCircleBatch (0 PathOps!)
+        for (int n = n0; n <= n0 + 2; n++)
         {
-            v = target;
-            vel = 0f;
-            return false;
+            double worldStep = SemanticZoomLod.DotSpacing * Math.Pow(4.0, n);
+            double screenStep = worldStep * k;
+            double alpha = SemanticZoomLod.DotAlpha(screenStep);
+            if (alpha <= 0.01) continue;
+
+            double startX = Math.Floor(vis.Left / worldStep) * worldStep;
+            double startY = Math.Floor(vis.Top / worldStep) * worldStep;
+            int count = 0;
+
+            for (double wx = startX; wx <= vis.Right && count < dotBuf.Length; wx += worldStep)
+            {
+                float sx = (float)((wx - cx0) * k + halfW);
+                for (double wy = startY; wy <= vis.Bottom && count < dotBuf.Length; wy += worldStep)
+                {
+                    dotBuf[count++] = new Point(sx, (float)((wy - cy0) * k + halfH));
+                }
+            }
+
+            if (count > 0)
+            {
+                dc.FillCircles(dotBuf.AsSpan(0, count), dotR, ArcColor.WithOpacity(tokens.BorderStrong, alpha));
+            }
         }
-        float acc = -(omega * omega) * d - (2f * zeta * omega) * vel;
-        vel += acc * dt;
-        v += vel * dt;
-        if (MathF.Abs(v - target) <= epsV && MathF.Abs(vel) <= epsVel)
-        {
-            v = target;
-            vel = 0f;
-            return false;
-        }
-        return true;
     }
 
-    private Point ToStageLocal(PointerEvent e)
+    private Rect WorldToScreenRect(ShowpieceRect r)
     {
-        if (_stageRef.Current is { } el)
+        var tl = _camera.WorldToScreen(new ShowpiecePoint(r.Left, r.Top));
+        var br = _camera.WorldToScreen(new ShowpiecePoint(r.Right, r.Bottom));
+        return new Rect((float)tl.X, (float)tl.Y, (float)(br.X - tl.X), (float)(br.Y - tl.Y));
+    }
+
+    // ---- Minimap Painting ----
+
+    private void PaintMinimap(DrawingSurfacePaintContext ctx)
+    {
+        MinimapPaintCount++;
+        EnsureLayout();
+        var dc = ctx.DrawingContext;
+        var bounds = ctx.ContentBox;
+        _minimapBounds = bounds;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        var tokens = ArcThemeManager.PeekTokens();
+        var lay = _layout!;
+        var cb = lay.ContentBounds;
+        const float pad = 6f;
+        double scale = Math.Min((bounds.Width - pad * 2) / Math.Max(1, cb.Width), (bounds.Height - pad * 2) / Math.Max(1, cb.Height));
+        double ox = (bounds.Width - cb.Width * scale) * 0.5 - cb.Left * scale;
+        double oy = (bounds.Height - cb.Height * scale) * 0.5 - cb.Top * scale;
+
+        // Retained static minimap DisplayList (5 teams + 22 batched FillRects) replayed in O(1); only viewport rect moves!
+        if (_minimapStaticCache is null
+            || _minimapCacheW != bounds.Width || _minimapCacheH != bounds.Height
+            || _minimapCacheSurface != tokens.SurfaceRaised || _minimapCacheFg != tokens.Foreground
+            || !ReferenceEquals(_minimapCacheLayout, lay))
         {
-            var r = el.GetBoundingClientRect();
-            return new Point(e.Position.X - r.Left, e.Position.Y - r.Top);
+            using var mdc = new DrawingContext(1024);
+            mdc.FillRoundRect(new RoundRect(bounds, 8f), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.94));
+            mdc.StrokeRoundRect(new RoundRect(bounds, 8f), tokens.Border, ShowpieceCanvasText.Stroke1);
+
+            for (int t = 0; t < lay.TeamCount; t++)
+            {
+                var r = lay.Boxes[t].Rect;
+                var mr = new Rect((float)(r.X * scale + ox), (float)(r.Y * scale + oy), (float)(r.Width * scale), (float)(r.Height * scale));
+                mdc.FillRoundRect(new RoundRect(mr, 2f), ArcColor.WithOpacity(tokens.Foreground, 0.10));
+            }
+
+            int projCount = lay.FirstTask - lay.FirstProject;
+            if (projCount > 0)
+            {
+                Span<Rect> projRects = projCount <= 64 ? stackalloc Rect[projCount] : new Rect[projCount];
+                for (int pi = 0; pi < projCount; pi++)
+                {
+                    var r = lay.Boxes[lay.FirstProject + pi].Rect;
+                    projRects[pi] = new Rect((float)(r.X * scale + ox), (float)(r.Y * scale + oy), (float)(r.Width * scale), (float)(r.Height * scale));
+                }
+                mdc.FillRects(projRects, ArcColor.WithOpacity(tokens.Foreground, 0.22));
+            }
+
+            _minimapStaticCache = mdc.Finish();
+            _minimapCacheW = bounds.Width;
+            _minimapCacheH = bounds.Height;
+            _minimapCacheSurface = tokens.SurfaceRaised;
+            _minimapCacheFg = tokens.Foreground;
+            _minimapCacheLayout = lay;
         }
-        return e.Position;
+        dc.DrawDisplayList(_minimapStaticCache);
+
+        // Live viewport rectangle
+        var vis = _camera.VisibleWorldRect;
+        float vx = (float)(Math.Clamp(vis.Left, cb.Left - 30, cb.Right) * scale + ox);
+        float vy = (float)(Math.Clamp(vis.Top, cb.Top - 30, cb.Bottom) * scale + oy);
+        float vx2 = (float)(Math.Clamp(vis.Right, cb.Left, cb.Right + 30) * scale + ox);
+        float vy2 = (float)(Math.Clamp(vis.Bottom, cb.Top, cb.Bottom + 30) * scale + oy);
+        var vpRect = new Rect(vx, vy, MathF.Max(8f, vx2 - vx), MathF.Max(6f, vy2 - vy));
+        dc.FillRoundRect(new RoundRect(vpRect, 2f), ArcColor.WithOpacity(tokens.Accent, 0.16));
+        dc.StrokeRoundRect(new RoundRect(vpRect, 2f), tokens.Accent, ShowpieceCanvasText.Stroke14);
+    }
+
+    // ---- Input & Hit-testing ----
+
+    private int HitTestBox(Point local)
+    {
+        if (_layout is null) return -1;
+        var world = _camera.ScreenToWorld(ShowpiecePoint.FromPoint(local));
+        double zoom = _camera.Zoom;
+
+        // Deepest visible level first
+        if (zoom >= SemanticZoomLod.ProjectZoom * 0.75)
+        {
+            for (int ki = _layout.FirstTask; ki < _layout.Boxes.Length; ki++)
+                if (_layout.Boxes[ki].Rect.Contains(world)) return ki;
+        }
+        if (zoom >= SemanticZoomLod.TeamZoom * 0.9)
+        {
+            for (int pi = _layout.FirstProject; pi < _layout.FirstTask; pi++)
+                if (_layout.Boxes[pi].Rect.Contains(world)) return pi;
+        }
+        for (int t = 0; t < _layout.TeamCount; t++)
+            if (_layout.Boxes[t].Rect.Contains(world)) return t;
+        return -1;
+    }
+
+    private Point ToLocal(Element? el, Point clientPos)
+    {
+        if (el is null) return clientPos;
+        var r = el.GetBoundingClientRect();
+        return new Point(clientPos.X - r.Left, clientPos.Y - r.Top);
     }
 
     private void OnStagePointerDown(PointerEvent e)
     {
-        var pt = ToStageLocal(e);
+        if (_tour.IsPlaying) { _tour.Stop(); _tourRunning.Value = false; }
         _dragging = true;
         _dragMoved = false;
-        _downPos = pt;
-        _lastPos = pt;
+        _downPos = e.Position;
+        _lastPos = e.Position;
+        _velX = 0;
+        _velY = 0;
+        _lastMoveUtc = DateTime.UtcNow;
+        _camera.BeginPan();
+        _stageRef.Current?.Focus();
     }
 
     private void OnStagePointerMove(PointerEvent e)
     {
-        var pt = ToStageLocal(e);
+        var local = ToLocal(_stageRef.Current, e.Position);
         if (_dragging)
         {
-            if (!_dragMoved && (MathF.Abs(pt.X - _downPos.X) > 4f || MathF.Abs(pt.Y - _downPos.Y) > 4f))
-            {
+            double dx = e.Position.X - _lastPos.X;
+            double dy = e.Position.Y - _lastPos.Y;
+            if (!_dragMoved && ShowpieceHelpers.Hypot(e.Position.X - _downPos.X, e.Position.Y - _downPos.Y) > 5.0)
                 _dragMoved = true;
-            }
+
+            var now = DateTime.UtcNow;
+            double dt = Math.Max(0.004, (now - _lastMoveUtc).TotalSeconds);
+            _lastMoveUtc = now;
+            _lastPos = e.Position;
             if (_dragMoved)
             {
-                float s = MathF.Max(0.05f, ComputeBaseScale(_stageBounds) * _camZoom);
-                _camX = Math.Clamp(_camX - (pt.X - _lastPos.X) / s, 40f, WorldW - 40f);
-                _camY = Math.Clamp(_camY - (pt.Y - _lastPos.Y) / s, 40f, WorldH - 40f);
-                _targetCamX = _camX;
-                _targetCamY = _camY;
+                _velX = _velX * 0.4 + (dx / dt) * 0.6;
+                _velY = _velY * 0.4 + (dy / dt) * 0.6;
+                _camera.PanBy(new ShowpieceVector(dx, dy));
                 InvalidateSurfaces();
             }
-            _lastPos = pt;
             return;
         }
 
-        string? hit = HitTestWorldId(ScreenToWorld(pt, _stageBounds));
-        if (!string.Equals(hit, _hoveredId, StringComparison.Ordinal))
+        int hit = HitTestBox(local);
+        if (hit != _hoveredBox)
         {
-            _hoveredId = hit;
-            InvalidateSurfaces();
+            _hoveredBox = hit;
+            (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
     }
 
@@ -865,401 +1022,360 @@ public sealed partial class SemanticZoom : Component
     {
         if (!_dragging) return;
         _dragging = false;
-        if (_dragMoved) return;
-
-        var wp = ScreenToWorld(ToStageLocal(e), _stageBounds);
-        for (int ti = 0; ti < _worldLayout.Length && ti < _lastTeams.Count; ti++)
+        if (_dragMoved)
         {
-            var tl = _worldLayout[ti];
-            if (!tl.Rect.Contains(wp)) continue;
-            var team = _lastTeams[ti];
-
-            // If already zoomed into team/project level, check deeper targets
-            if (_camZoom >= 1.4f)
-            {
-                for (int pi = 0; pi < tl.Projects.Length && pi < team.Projects.Count; pi++)
-                {
-                    var pl = tl.Projects[pi];
-                    if (!pl.Rect.Contains(wp)) continue;
-                    var proj = team.Projects[pi];
-
-                    if (_camZoom >= 2.5f)
-                    {
-                        for (int k = 0; k < pl.TaskRects.Length && k < proj.Tasks.Count; k++)
-                        {
-                            if (pl.TaskRects[k].Contains(wp))
-                            {
-                                _selectedTeamId.Value = team.Id;
-                                _selectedProjectId.Value = proj.Id;
-                                _selectedTaskId.Value = proj.Tasks[k].Id;
-                                _announcement.Value = "Selected task " + proj.Tasks[k].Title;
-                                InvalidateSurfaces();
-                                return;
-                            }
-                        }
-                    }
-
-                    _tourActive.Value = false;
-                    FlyToProject(team.Id, proj.Id);
-                    return;
-                }
-            }
-
-            _tourActive.Value = false;
-            FlyToTeam(team.Id);
+            _camera.MotionLevel = EffectiveMotionLevel;
+            _camera.EndPan(new ShowpieceVector(_velX, _velY));
+            StartOrInvalidate();
             return;
         }
-    }
 
-    private string? HitTestWorldId(Point wp)
-    {
-        for (int ti = 0; ti < _worldLayout.Length && ti < _lastTeams.Count; ti++)
+        var local = ToLocal(_stageRef.Current, e.Position);
+
+        // First check interactive checklist items when zoomed in on a task!
+        foreach (var (rect, taskIdx, checkIdx) in _checklistHits)
         {
-            var tl = _worldLayout[ti];
-            if (!tl.Rect.Contains(wp)) continue;
-            var team = _lastTeams[ti];
-            if (_camZoom >= 1.4f)
+            if (rect.Contains(local))
             {
-                for (int pi = 0; pi < tl.Projects.Length && pi < team.Projects.Count; pi++)
-                {
-                    var pl = tl.Projects[pi];
-                    if (!pl.Rect.Contains(wp)) continue;
-                    var proj = team.Projects[pi];
-                    if (_camZoom >= 2.5f)
-                    {
-                        for (int k = 0; k < pl.TaskRects.Length && k < proj.Tasks.Count; k++)
-                        {
-                            if (pl.TaskRects[k].Contains(wp)) return proj.Tasks[k].Id;
-                        }
-                    }
-                    return proj.Id;
-                }
-            }
-            return team.Id;
-        }
-        return null;
-    }
-
-    private void PaintStage(DrawingSurfacePaintContext ctx)
-    {
-        StagePaintCount++;
-        var bounds = ctx.ContentBox;
-        if (bounds.Width <= 8f || bounds.Height <= 8f) return;
-        _stageBounds = bounds;
-
-        var dc = ctx.DrawingContext;
-        var te = ctx.TextEngine;
-        var tokens = ArcThemeManager.PeekTokens();
-        var teams = _lastTeams;
-        EnsureWorldLayout(teams);
-
-        // 1. Canvas background + subtle architectural dot grid in world space
-        dc.FillRect(bounds, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.5));
-        float scale = ComputeBaseScale(bounds) * _camZoom;
-        float gridStepW = 48f;
-        float gridStepPx = gridStepW * scale;
-        if (gridStepPx >= 12f)
-        {
-            var topLeftW = ScreenToWorld(new Point(bounds.Left, bounds.Top), bounds);
-            var botRightW = ScreenToWorld(new Point(bounds.Right, bounds.Bottom), bounds);
-            float startX = MathF.Floor(topLeftW.X / gridStepW) * gridStepW;
-            float startY = MathF.Floor(topLeftW.Y / gridStepW) * gridStepW;
-            var dotCol = ArcColor.WithOpacity(tokens.BorderStrong, 0.34);
-            for (float gx = startX; gx <= botRightW.X; gx += gridStepW)
-            {
-                for (float gy = startY; gy <= botRightW.Y; gy += gridStepW)
-                {
-                    var sp = WorldToScreen(new Point(gx, gy), bounds);
-                    dc.FillCircle(sp, 1.1f, dotCol);
-                }
-            }
-        }
-
-        // Organization outer frame & title header
-        var orgRect = WorldToScreen(new Rect(14f, 14f, WorldW - 28f, WorldH - 28f), bounds);
-        dc.FillRoundRect(new RoundRect(orgRect, 14f), ArcColor.WithOpacity(tokens.Surface, 0.55));
-        dc.StrokeRoundRect(new RoundRect(orgRect, 14f), ArcColor.WithOpacity(tokens.Border, 0.75), new Stroke(1f));
-
-        float orgTitleAlpha = Math.Clamp(1.6f - (_camZoom - 1.0f) * 0.9f, 0.25f, 1f);
-        var orgHeaderPt = WorldToScreen(new Point(36f, 26f), bounds);
-        _text.Draw(dc, te, "ACME ENGINEERING · ORGANIZATION MAP", orgHeaderPt, ArcColor.WithOpacity(tokens.TextMuted, orgTitleAlpha), Math.Clamp(10f * MathF.Sqrt(_camZoom), 9.5f, 13f), FontWeight.SemiBold);
-
-        // Semantic LOD crossfade curves
-        float projectDetailAlpha = Math.Clamp((_camZoom - 1.3f) / 0.5f, 0f, 1f);
-        float taskDetailAlpha = Math.Clamp((_camZoom - 2.3f) / 0.6f, 0f, 1f);
-
-        string selTeamId = _selectedTeamId.Peek();
-        string selProjId = _selectedProjectId.Peek();
-        string? selTaskId = _selectedTaskId.Peek();
-
-        for (int ti = 0; ti < _worldLayout.Length && ti < teams.Count; ti++)
-        {
-            var tl = _worldLayout[ti];
-            var team = teams[ti];
-            var tr = WorldToScreen(tl.Rect, bounds);
-            if (tr.Right < bounds.Left - 20f || tr.Left > bounds.Right + 20f || tr.Bottom < bounds.Top - 20f || tr.Top > bounds.Bottom + 20f)
-                continue;
-
-            Color teamCol = BlockParts.SeriesColor(team.ColorIndex);
-            bool isTeamHov = string.Equals(_hoveredId, team.Id, StringComparison.Ordinal);
-            bool isTeamSel = string.Equals(selTeamId, team.Id, StringComparison.Ordinal);
-
-            // Team card container
-            dc.FillRoundRect(new RoundRect(tr, 12f), ArcColor.WithOpacity(tokens.Surface, 0.94));
-            dc.FillRoundRect(new RoundRect(tr, 12f), ArcColor.WithOpacity(teamCol, isTeamHov ? 0.11 : 0.06));
-            dc.StrokeRoundRect(new RoundRect(tr, 12f), isTeamHov || isTeamSel ? ArcColor.WithOpacity(teamCol, 0.9) : ArcColor.WithOpacity(tokens.Border, 0.9), new Stroke(isTeamHov ? 1.8f : 1.15f));
-
-            // Team header strip (always cleanly bounded to tr.Width)
-            float pad = Math.Clamp(10f * MathF.Sqrt(_camZoom), 8f, 18f);
-            float titleSize = Math.Clamp(11.5f * MathF.Sqrt(_camZoom), 10.5f, 16f);
-            dc.FillCircle(new Point(tr.Left + pad + 4f, tr.Top + pad + titleSize * 0.55f), 4f, teamCol);
-            _text.Draw(dc, te, team.Name, new Point(tr.Left + pad + 13f, tr.Top + pad), tokens.Foreground, titleSize, FontWeight.SemiBold, maxWidth: MathF.Max(40f, tr.Width - pad * 2f - 58f));
-
-            // Headcount badge aligned right inside team card (never collides!)
-            if (tr.Width > 120f)
-            {
-                string pplText = team.Headcount.ToString(CultureInfo.InvariantCulture) + " ppl";
-                var pplLayout = _text.Get(te, pplText, 9.5f, FontWeight.SemiBold, tabular: true);
-                if (pplLayout is not null)
-                {
-                    float bw = pplLayout.Width + 10f;
-                    var badgeRect = new Rect(tr.Right - pad - bw, tr.Top + pad - 1f, bw, 16f);
-                    dc.FillRoundRect(new RoundRect(badgeRect, 8f), ArcColor.WithOpacity(teamCol, 0.15));
-                    pplLayout.Paint(dc, new Point(badgeRect.Left + 5f, badgeRect.Top + (16f - pplLayout.Height) * 0.5f), new Paint(teamCol));
-                }
-            }
-
-            // Team mission subtitle & velocity only when it fits above the project row (64 world px header)
-            float subSize = Math.Clamp(9.5f * MathF.Sqrt(_camZoom), 9f, 12f);
-            if (pad + titleSize + 4f + subSize + 4f <= 64f * scale - 2f)
-            {
-                _text.Draw(
-                    dc, te,
-                    string.Format(CultureInfo.InvariantCulture, "{0} projects · {1} pts/wk", team.Projects.Count, team.Velocity),
-                    new Point(tr.Left + pad + 13f, tr.Top + pad + titleSize + 4f),
-                    tokens.TextSecondary, Math.Clamp(9.5f * MathF.Sqrt(_camZoom), 9f, 12f), FontWeight.Normal, tabular: true,
-                    maxWidth: MathF.Max(40f, tr.Width - pad * 2f - 16f));
-            }
-
-            // Projects nested inside Team territory
-            for (int pi = 0; pi < tl.Projects.Length && pi < team.Projects.Count; pi++)
-            {
-                var pl = tl.Projects[pi];
-                var proj = team.Projects[pi];
-                var pr = WorldToScreen(pl.Rect, bounds);
-                if (pr.Right < bounds.Left || pr.Left > bounds.Right || pr.Bottom < bounds.Top || pr.Top > bounds.Bottom)
-                    continue;
-
-                bool isProjHov = string.Equals(_hoveredId, proj.Id, StringComparison.Ordinal);
-                bool isProjSel = string.Equals(selProjId, proj.Id, StringComparison.Ordinal) && _camZoom >= 1.4f;
-
-                dc.FillRoundRect(new RoundRect(pr, 8f), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.94));
-                dc.StrokeRoundRect(new RoundRect(pr, 8f), isProjHov || isProjSel ? tokens.Accent : ArcColor.WithOpacity(tokens.Border, 0.8), new Stroke(isProjHov || isProjSel ? 1.5f : 0.9f));
-
-                float pPad = Math.Clamp(7f * MathF.Sqrt(_camZoom), 6f, 14f);
-                if (pr.Height >= 22f)
-                {
-                    float pTitleSize = Math.Clamp(9.5f * MathF.Sqrt(_camZoom), 9f, 14f);
-                    _text.Draw(dc, te, proj.Name, new Point(pr.Left + pPad, pr.Top + pPad), tokens.Foreground, pTitleSize, FontWeight.SemiBold, maxWidth: MathF.Max(30f, pr.Width - pPad * 2f - 36f));
-                    _text.Draw(dc, te, proj.ProgressPct.ToString(CultureInfo.InvariantCulture) + "%", new Point(pr.Right - pPad, pr.Top + pPad), proj.ProgressPct >= 75 ? tokens.Success : tokens.Accent, Math.Clamp(9f * MathF.Sqrt(_camZoom), 8.5f, 12.5f), FontWeight.SemiBold, tabular: true, alignX: 1f);
-
-                    // Project progress bar
-                    float barY = pr.Top + pPad + pTitleSize + 5f;
-                    if (barY + 5f < pr.Bottom)
-                    {
-                        float barW = MathF.Max(16f, pr.Width - pPad * 2f);
-                        dc.FillRoundRect(new RoundRect(new Rect(pr.Left + pPad, barY, barW, 4f), 2f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.95));
-                        dc.FillRoundRect(new RoundRect(new Rect(pr.Left + pPad, barY, barW * (proj.ProgressPct / 100f), 4f), 2f), proj.ProgressPct >= 75 ? tokens.Success : teamCol);
-                    }
-
-                    // Level 2 detail: Project lead + task summary fades in smoothly
-                    if (projectDetailAlpha > 0.05f && pr.Height >= 56f)
-                    {
-                        _text.Draw(
-                            dc, te,
-                            string.Format(CultureInfo.InvariantCulture, "Lead: {0} · {1} tasks", proj.Lead, proj.Tasks.Count),
-                            new Point(pr.Left + pPad, barY + 8f),
-                            ArcColor.WithOpacity(tokens.TextSecondary, projectDetailAlpha),
-                            Math.Clamp(8.5f * MathF.Sqrt(_camZoom), 8.5f, 11.5f),
-                            FontWeight.Normal,
-                            maxWidth: MathF.Max(30f, pr.Width - pPad * 2f));
-                    }
-                }
-
-                // Level 3 detail: Tasks & People cards fade in smoothly inside each Project!
-                if (taskDetailAlpha > 0.05f)
-                {
-                    for (int k = 0; k < pl.TaskRects.Length && k < proj.Tasks.Count; k++)
-                    {
-                        var task = proj.Tasks[k];
-                        var kr = WorldToScreen(pl.TaskRects[k], bounds);
-                        if (kr.Height < 14f || kr.Right < bounds.Left || kr.Left > bounds.Right || kr.Bottom < bounds.Top || kr.Top > bounds.Bottom)
-                            continue;
-
-                        bool isTkSel = string.Equals(selTaskId, task.Id, StringComparison.Ordinal);
-                        bool isTkHov = string.Equals(_hoveredId, task.Id, StringComparison.Ordinal);
-                        Color statusCol = task.Status == "Done" ? tokens.Success : (task.Status == "In Review" ? tokens.Warning : tokens.Accent);
-
-                        dc.FillRoundRect(new RoundRect(kr, 6f), ArcColor.WithOpacity(tokens.Surface, taskDetailAlpha * 0.96));
-                        dc.StrokeRoundRect(new RoundRect(kr, 6f), ArcColor.WithOpacity(isTkSel || isTkHov ? tokens.Accent : tokens.Border, taskDetailAlpha), new Stroke(isTkSel ? 1.5f : 0.9f));
-
-                        // Assignee initials avatar circle
-                        float avR = Math.Clamp(kr.Height * 0.28f, 7f, 11f);
-                        var avCenter = new Point(kr.Left + avR + 8f, kr.Top + kr.Height * 0.5f);
-                        dc.FillCircle(avCenter, avR, ArcColor.WithOpacity(teamCol, taskDetailAlpha * 0.22));
-                        _text.Draw(dc, te, BlockParts.InitialsOf(task.Assignee), avCenter, ArcColor.WithOpacity(teamCol, taskDetailAlpha), Math.Clamp(avR * 0.85f, 7.5f, 10f), FontWeight.SemiBold, alignX: 0.5f, alignY: 0.5f);
-
-                        // Task title & assignee
-                        float textX = avCenter.X + avR + 8f;
-                        float textMaxW = MathF.Max(30f, kr.Right - textX - 68f);
-                        _text.Draw(dc, te, task.Title, new Point(textX, kr.Top + kr.Height * 0.24f), ArcColor.WithOpacity(tokens.Foreground, taskDetailAlpha), Math.Clamp(10.5f, 9f, 12f), FontWeight.SemiBold, maxWidth: textMaxW);
-                        if (kr.Height >= 30f)
-                        {
-                            _text.Draw(dc, te, task.Assignee + " · " + task.Points.ToString(CultureInfo.InvariantCulture) + " pts", new Point(textX, kr.Top + kr.Height * 0.56f), ArcColor.WithOpacity(tokens.TextMuted, taskDetailAlpha), 9.5f, FontWeight.Normal, tabular: true, maxWidth: textMaxW);
-                        }
-
-                        // Status pill on right
-                        var stLayout = _text.Get(te, task.Status, 9f, FontWeight.SemiBold);
-                        if (stLayout is not null && kr.Width > 140f)
-                        {
-                            float sw = stLayout.Width + 10f;
-                            var pillR = new Rect(kr.Right - sw - 7f, kr.Top + (kr.Height - 16f) * 0.5f, sw, 16f);
-                            dc.FillRoundRect(new RoundRect(pillR, 8f), ArcColor.WithOpacity(statusCol, taskDetailAlpha * 0.16));
-                            stLayout.Paint(dc, new Point(pillR.Left + 5f, pillR.Top + (16f - stLayout.Height) * 0.5f), new Paint(ArcColor.WithOpacity(statusCol, taskDetailAlpha)));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Subtle interactive hint pill in bottom-left
-        _text.DrawHintPill(dc, te, bounds, "Drag to pan · Click any team or project to fly in", tokens);
-    }
-
-    private void OnMinimapPointerDown(PointerEvent e)
-    {
-        if (_lastTeams.Count == 0 || _minimapRef.Current is not { } el) return;
-        var rect = el.GetBoundingClientRect();
-        if (rect.Width <= 16f || rect.Height <= 16f) return;
-
-        float nx = Math.Clamp((e.Position.X - rect.Left - 6f) / MathF.Max(1f, rect.Width - 12f), 0f, 1f);
-        float ny = Math.Clamp((e.Position.Y - rect.Top - 6f) / MathF.Max(1f, rect.Height - 12f), 0f, 1f);
-        var wp = new Point(nx * WorldW, ny * WorldH);
-
-        for (int ti = 0; ti < _worldLayout.Length && ti < _lastTeams.Count; ti++)
-        {
-            if (_worldLayout[ti].Rect.Contains(wp))
-            {
-                _tourActive.Value = false;
-                FlyToTeam(_lastTeams[ti].Id);
+                var task = _layout!.Tasks[taskIdx];
+                task.Checklist[checkIdx].Done = !task.Checklist[checkIdx].Done;
+                RefreshAllTeamCaches();
+                _checklistRevision.Value = _checklistRevision.Peek() + 1;
+                InvalidateSurfaces();
                 return;
             }
         }
 
-        FlyCameraTo(wp.X, wp.Y, MathF.Max(1.6f, _targetCamZoom));
+        int hit = HitTestBox(local);
+        if (hit >= 0) FlyToBox(hit);
+        else FitAll();
     }
 
-    private void PaintMinimap(DrawingSurfacePaintContext ctx)
+    private void OnStageWheel(WheelEvent e)
     {
-        MinimapPaintCount++;
-        var bounds = ctx.ContentBox;
-        if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+        if (_tour.IsPlaying) { _tour.Stop(); _tourRunning.Value = false; }
+        e.PreventDefault();
+        var local = ToLocal(_stageRef.Current, e.Position);
+        bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        double sens = ctrl ? ShowpieceWheel.PinchSensitivity : ShowpieceWheel.WheelSensitivity;
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.ZoomBy(ShowpieceWheel.ZoomFactorFromWebDelta(e.DeltaY, sens), ShowpiecePoint.FromPoint(local));
+        _zoomReadout.Value = _camera.TargetZoom;
+        StartOrInvalidate();
+    }
 
-        var dc = ctx.DrawingContext;
-        var tokens = ArcThemeManager.PeekTokens();
-        var teams = _lastTeams;
-        EnsureWorldLayout(teams);
-
-        dc.FillRoundRect(new RoundRect(bounds, 8f), ArcColor.WithOpacity(tokens.SurfaceMuted, 0.75));
-        float pad = 6f;
-        float mapW = MathF.Max(10f, bounds.Width - pad * 2f);
-        float mapH = MathF.Max(10f, bounds.Height - pad * 2f);
-        float sx = mapW / WorldW;
-        float sy = mapH / WorldH;
-
-        for (int i = 0; i < _worldLayout.Length && i < teams.Count; i++)
+    private void OnStageKeyDown(KeyEvent e)
+    {
+        switch (e.Key)
         {
-            var r = _worldLayout[i].Rect;
-            var mr = new Rect(bounds.Left + pad + r.Left * sx, bounds.Top + pad + r.Top * sy, r.Width * sx, r.Height * sy);
-            Color col = BlockParts.SeriesColor(teams[i].ColorIndex);
-            dc.FillRoundRect(new RoundRect(mr, 3f), ArcColor.WithOpacity(col, 0.35));
-            dc.StrokeRoundRect(new RoundRect(mr, 3f), ArcColor.WithOpacity(col, 0.7), new Stroke(0.9f));
+            case "+": case "=": ZoomStep(1.5); e.PreventDefault(); break;
+            case "-": case "_": ZoomStep(1.0 / 1.5); e.PreventDefault(); break;
+            case "0": case "Home": FitAll(); e.PreventDefault(); break;
+            case "Escape":
+                if (_tour.IsPlaying) ToggleTour();
+                else if (_focusedBox.Peek() >= 0 && _layout is not null)
+                {
+                    int parent = _layout.Boxes[_focusedBox.Peek()].Parent;
+                    if (parent >= 0) FlyToBox(parent);
+                    else FitAll();
+                }
+                else FitAll();
+                e.PreventDefault();
+                break;
+        }
+    }
+
+    private void OnMinimapPointerDown(PointerEvent e)
+    {
+        _minimapDragging = true;
+        JumpToMinimapPoint(ToLocal(_minimapRef.Current, e.Position));
+    }
+
+    private void OnMinimapPointerMove(PointerEvent e)
+    {
+        if (_minimapDragging) JumpToMinimapPoint(ToLocal(_minimapRef.Current, e.Position));
+    }
+
+    private void OnMinimapPointerUp(PointerEvent e) => _minimapDragging = false;
+
+    private void JumpToMinimapPoint(Point pt)
+    {
+        if (_layout is null || _minimapBounds.Width <= 1) return;
+        if (_tour.IsPlaying) { _tour.Stop(); _tourRunning.Value = false; }
+        var cb = _layout.ContentBounds;
+        const float pad = 6f;
+        double scale = Math.Min((_minimapBounds.Width - pad * 2) / Math.Max(1, cb.Width), (_minimapBounds.Height - pad * 2) / Math.Max(1, cb.Height));
+        double ox = (_minimapBounds.Width - cb.Width * scale) * 0.5 - cb.Left * scale;
+        double oy = (_minimapBounds.Height - cb.Height * scale) * 0.5 - cb.Top * scale;
+        double wx = (pt.X - ox) / Math.Max(1e-6, scale);
+        double wy = (pt.Y - oy) / Math.Max(1e-6, scale);
+        _camera.JumpTo(new ShowpiecePoint(wx, wy), _camera.Zoom);
+        InvalidateSurfaces();
+    }
+
+    // ---- Build ----
+
+    protected override Node Build()
+    {
+        BuildCount++;
+        EnsureLayout();
+        var lay = _layout!;
+        int focused = _focusedBox.Value;
+        bool tourPlaying = _tourRunning.Value;
+        _ = _checklistRevision.Value;
+
+        // Breadcrumb bar
+        var crumbs = new NodeList
+        {
+            MakeCrumb(Title, focused < 0, FitAll)
+        };
+        if (focused >= 0 && focused < lay.Boxes.Length)
+        {
+            var chain = new List<int>();
+            int cur = focused;
+            while (cur >= 0) { chain.Add(cur); cur = lay.Boxes[cur].Parent; }
+            chain.Reverse();
+            foreach (int idx in chain)
+            {
+                int cIdx = idx;
+                var b = lay.Boxes[idx];
+                string label = b.Kind switch
+                {
+                    SemanticZoomNodeKind.Team => lay.Teams[b.EntityIndex].Name,
+                    SemanticZoomNodeKind.Project => lay.Projects[b.EntityIndex].Name,
+                    _ => lay.Tasks[b.EntityIndex].Title,
+                };
+                crumbs.Add(new UIText("›") { Class = "text-xs text-muted" });
+                crumbs.Add(MakeCrumb(label, idx == focused, () => FlyToBox(cIdx)));
+            }
         }
 
-        // Exact live camera frustum rectangle in minimap coordinates!
-        var tl = ScreenToWorld(new Point(_stageBounds.Left, _stageBounds.Top), _stageBounds);
-        var br = ScreenToWorld(new Point(_stageBounds.Right, _stageBounds.Bottom), _stageBounds);
-        float vx0 = Math.Clamp(tl.X, 0f, WorldW);
-        float vy0 = Math.Clamp(tl.Y, 0f, WorldH);
-        float vx1 = Math.Clamp(br.X, 0f, WorldW);
-        float vy1 = Math.Clamp(br.Y, 0f, WorldH);
+        _stagePaintDelegate ??= PaintStage;
+        _minimapPaintDelegate ??= PaintMinimap;
 
-        var viewRect = new Rect(
-            bounds.Left + pad + vx0 * sx,
-            bounds.Top + pad + vy0 * sy,
-            MathF.Max(10f, (vx1 - vx0) * sx),
-            MathF.Max(8f, (vy1 - vy0) * sy));
-        dc.FillRoundRect(new RoundRect(viewRect, 4f), ArcColor.WithOpacity(tokens.Accent, 0.14));
-        dc.StrokeRoundRect(new RoundRect(viewRect, 4f), tokens.Accent, new Stroke(1.8f));
+        var stageSurface = new DrawingSurface(_stagePaintDelegate)
+        {
+            Ref = _stageRef,
+            ClipToBounds = true,
+            Class = "w-full h-full block cursor-grab active:cursor-grabbing select-none outline-none",
+            OnPointerDown = OnStagePointerDown,
+            OnPointerMove = OnStagePointerMove,
+            OnPointerUp = OnStagePointerUp,
+            OnWheel = OnStageWheel,
+            OnKeyDown = OnStageKeyDown,
+        };
+        stageSurface.Attributes["tabindex"] = "0";
+
+        var minimapSurface = new DrawingSurface(_minimapPaintDelegate)
+        {
+            Ref = _minimapRef,
+            ClipToBounds = true,
+            Class = "w-[148px] h-[92px] block cursor-pointer select-none",
+            OnPointerDown = OnMinimapPointerDown,
+            OnPointerMove = OnMinimapPointerMove,
+            OnPointerUp = OnMinimapPointerUp,
+        };
+
+        var tourBtn = new UIButton
+        {
+            Class = tourPlaying
+                ? "inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-accent/40 bg-accent text-xs font-medium text-accent-foreground shadow-sm cursor-pointer"
+                : "inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-border bg-surface/95 text-xs font-medium text-foreground hover:bg-surface-muted shadow-sm cursor-pointer",
+            OnClick = _ => ToggleTour(),
+            Children = [new UIText(tourPlaying ? "■ Stop tour" : "▶ Guided tour")],
+        };
+        tourBtn.Attributes["type"] = "button";
+
+        var zoomLabel = UIText.Bind(() => ShowpieceFormat.ZoomReadout(_zoomReadout.Value));
+        zoomLabel.Class = "text-xs text-secondary tabular-nums px-1.5 min-w-[40px] text-center";
+        var zoomBar = new Div
+        {
+            Class = "absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-[10px] border border-border bg-surface/95 px-1.5 py-1 shadow-sm",
+            Children =
+            [
+                MakeZoomBtn("−", () => ZoomStep(1.0 / 1.6)),
+                zoomLabel,
+                MakeZoomBtn("+", () => ZoomStep(1.6)),
+                MakeZoomBtn("Fit", FitAll),
+            ],
+        };
+
+        var stageBox = new Div
+        {
+            Class = CompactLayout
+                ? "relative w-full h-[360px] rounded-xl border border-border overflow-hidden bg-surface"
+                : SidePanel
+                    ? "relative flex-1 min-w-0 h-[480px] rounded-xl border border-border overflow-hidden bg-surface"
+                    : "relative w-full h-[480px] rounded-xl border border-border overflow-hidden bg-surface",
+            Children =
+            [
+                stageSurface,
+                // Top-left floating breadcrumb bar
+                new Div
+                {
+                    Class = "absolute top-3 left-3 flex flex-wrap items-center gap-1.5 rounded-[10px] border border-border bg-surface/95 px-2.5 py-1.5 shadow-sm max-w-[70%]",
+                    Children = crumbs,
+                },
+                // Top-right guided tour button
+                new Div { Class = "absolute top-3 right-3", Children = [tourBtn] },
+                // Bottom-left minimap
+                new Div { Class = "absolute bottom-3 left-3 shadow-sm rounded-lg overflow-hidden", Children = [minimapSurface] },
+                // Bottom-right zoom controls
+                zoomBar,
+            ],
+        };
+
+        var bodyChildren = new NodeList { stageBox };
+        if (SidePanel && !CompactLayout)
+        {
+            bodyChildren.Add(BuildSidePanel(lay, focused));
+        }
+
+        var root = new Div
+        {
+            Class = BlockParts.Cn("rounded-2xl border border-border bg-surface p-5 flex flex-col gap-4", Class),
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-col gap-0.5",
+                    Children =
+                    [
+                        new UIText(Title) { Class = "text-[16px] leading-[18px] font-medium tracking-tight text-foreground" },
+                        new UIText(Subtitle) { Class = "text-[13px] leading-[18px] text-secondary" },
+                    ],
+                },
+                new Div
+                {
+                    Class = SidePanel && !CompactLayout ? "flex flex-row gap-4 items-stretch" : "flex flex-col gap-3",
+                    Children = bodyChildren,
+                },
+            ],
+        };
+        root.Attributes["data-slot"] = "arc-block-semantic-zoom";
+        ShowpieceHelpers.ApplyRest(root, Rest);
+        return root;
     }
 
-    private void InvalidateSurfaces()
+    private Node BuildSidePanel(SemanticZoomLayoutEngine lay, int focused)
     {
-        _stagePaintVersion++;
-        _minimapPaintVersion++;
-        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-        (_minimapRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        var items = new NodeList();
+        if (focused < 0 || focused >= lay.Boxes.Length)
+        {
+            items.Add(new UIText($"{lay.TeamCount} teams · {lay.ProjectCount} projects · {lay.TaskCount} tasks") { Class = "text-xs text-muted mb-2" });
+            for (int t = 0; t < lay.TeamCount; t++)
+            {
+                int ct = t;
+                var team = lay.Teams[t];
+                items.Add(MakeSideRow(team.Name, $"{team.ProgressPct}%", () => FlyToBox(ct)));
+            }
+        }
+        else
+        {
+            var b = lay.Boxes[focused];
+            if (b.Kind == SemanticZoomNodeKind.Team)
+            {
+                var team = lay.Teams[b.EntityIndex];
+                items.Add(new UIText(team.Name) { Class = "text-sm font-semibold text-foreground" });
+                items.Add(new UIText(team.Description) { Class = "text-xs text-secondary mb-2" });
+                for (int i = 0; i < b.ChildCount; i++)
+                {
+                    int cp = b.FirstChild + i;
+                    var p = lay.Projects[lay.Boxes[cp].EntityIndex];
+                    items.Add(MakeSideRow(p.Name, $"{p.ProgressPct}%", () => FlyToBox(cp)));
+                }
+            }
+            else if (b.Kind == SemanticZoomNodeKind.Project)
+            {
+                var p = lay.Projects[b.EntityIndex];
+                items.Add(new UIText(p.Name) { Class = "text-sm font-semibold text-foreground" });
+                items.Add(new UIText($"{p.Health} · Lead {p.Owner} · {p.ProgressPct}%") { Class = "text-xs text-secondary mb-2" });
+                for (int i = 0; i < b.ChildCount; i++)
+                {
+                    int ck = b.FirstChild + i;
+                    var tk = lay.Tasks[lay.Boxes[ck].EntityIndex];
+                    items.Add(MakeSideRow(tk.Title, tk.Status, () => FlyToBox(ck)));
+                }
+            }
+            else
+            {
+                var tk = lay.Tasks[b.EntityIndex];
+                items.Add(new UIText(tk.Title) { Class = "text-sm font-semibold text-foreground" });
+                items.Add(new UIText($"{tk.Status} · {tk.Assignee} · {tk.Points} pts") { Class = "text-xs text-secondary mb-2" });
+                for (int ci = 0; ci < tk.Checklist.Count; ci++)
+                {
+                    int cci = ci;
+                    var entry = tk.Checklist[ci];
+                    var btn = new UIButton
+                    {
+                        Class = "w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-muted text-left text-xs cursor-pointer",
+                        OnClick = _ =>
+                        {
+                            entry.Done = !entry.Done;
+                            RefreshAllTeamCaches();
+                            _checklistRevision.Value = _checklistRevision.Peek() + 1;
+                            InvalidateSurfaces();
+                        },
+                        Children =
+                        [
+                            new UIText(entry.Done ? "☑" : "☐") { Class = entry.Done ? "text-success" : "text-muted" },
+                            new UIText(entry.Text) { Class = entry.Done ? "text-muted line-through" : "text-foreground" },
+                        ],
+                    };
+                    btn.Attributes["type"] = "button";
+                    items.Add(btn);
+                }
+            }
+        }
+
+        return new Div
+        {
+            Class = "w-[244px] shrink-0 rounded-xl border border-border bg-surface p-3.5 flex flex-col gap-1 overflow-y-auto max-h-[480px]",
+            Children = items,
+        };
     }
 
-    private static string DepthLabel(int depth) => depth switch
+    private static UIButton MakeSideRow(string label, string meta, Action onClick)
     {
-        0 => "Level 1 · Organization & Teams",
-        1 => "Level 2 · Team Projects",
-        _ => "Level 3 · Tasks & People",
-    };
+        var btn = new UIButton
+        {
+            Class = "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-muted text-xs cursor-pointer",
+            OnClick = _ => onClick(),
+            Children =
+            [
+                new UIText(label) { Class = "text-foreground truncate" },
+                new UIText(meta) { Class = "text-muted tabular-nums shrink-0" },
+            ],
+        };
+        btn.Attributes["type"] = "button";
+        return btn;
+    }
 
-    private static readonly SemanticTeam[] DefaultTeams =
-    [
-        new("platform", "Core Platform", "Rendering engine, state signals, and cross-platform layout runtime.", 14, 68, 0,
-        [
-            new("p-runtime", "AOT Graphics Pipeline", "Elena Rostova", 82,
-            [
-                new("t1", "Zero-alloc display list batching", "Elena R.", "Done", 8),
-                new("t2", "Subpixel glyph atlas caching", "Marcus K.", "In Review", 5),
-                new("t3", "GPU scissor clip fast-path", "Devon C.", "In Progress", 8),
-            ]),
-            new("p-motion", "Spring Motion Engine", "Liam Chen", 64,
-            [
-                new("t4", "Reduced-motion fallback verifier", "Liam C.", "Done", 3),
-                new("t5", "Interruptible gesture handoff", "Nadia P.", "In Progress", 5),
-            ]),
-        ]),
-        new("analytics", "Analytics & Data", "Interactive charts, query federation, and semantic drilldowns.", 11, 54, 1,
-        [
-            new("p-charts", "Arc Advanced Charts", "Priya Nair", 78,
-            [
-                new("t6", "Sankey end-to-end cohort trace", "Priya N.", "Done", 8),
-                new("t7", "Synchronized small-multiples crosshair", "Samir H.", "In Review", 5),
-                new("t8", "Quantile choropleth drilldown", "Avery W.", "In Progress", 5),
-            ]),
-            new("p-pivot", "Pivot Aggregation Engine", "Omar Farid", 58,
-            [
-                new("t9", "Rollup & subtotal cache", "Omar F.", "In Progress", 8),
-                new("t10", "CSV export streaming", "Chloe B.", "In Progress", 3),
-            ]),
-        ]),
-        new("growth", "Growth & Revenue", "Checkout conversion, usage metering, and enterprise expansion.", 9, 46, 2,
-        [
-            new("p-billing", "Metered Usage Alerts", "Hannah Park", 88,
-            [
-                new("t11", "Real-time budget threshold webhook", "Hannah P.", "Done", 5),
-                new("t12", "Overage forecast confidence band", "Noah T.", "Done", 5),
-            ]),
-            new("p-onboard", "Self-Serve Onboarding", "Mei Lin", 71,
-            [
-                new("t13", "Interactive template starter", "Mei L.", "In Review", 5),
-                new("t14", "Workspace seat invite flow", "Jordan S.", "In Progress", 3),
-            ]),
-        ]),
-    ];
+    private static UIButton MakeCrumb(string label, bool active, Action onClick)
+    {
+        var btn = new UIButton
+        {
+            Class = active
+                ? "text-xs font-medium text-foreground cursor-pointer"
+                : "text-xs text-secondary hover:text-foreground cursor-pointer",
+            OnClick = _ => onClick(),
+            Children = [new UIText(label)],
+        };
+        btn.Attributes["type"] = "button";
+        return btn;
+    }
+
+    private static UIButton MakeZoomBtn(string text, Action onClick)
+    {
+        var btn = new UIButton
+        {
+            Class = "inline-flex items-center justify-center h-6 min-w-6 px-1.5 rounded-md text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => onClick(),
+            Children = [new UIText(text)],
+        };
+        btn.Attributes["type"] = "button";
+        return btn;
+    }
+
+    public static IReadOnlyList<SemanticTeam> DefaultTeams { get; } = SemanticZoomLayoutEngine.CreateHarborLineTransit();
 }

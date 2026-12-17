@@ -1,717 +1,409 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Blocks;
 
-/// <summary>Morphable card item displayed across the six spatial layouts in <see cref="LayoutMorph"/>.</summary>
-public sealed record MorphCardItem(string Id, string Title, string Category, string Metric, string Detail, int ColorIndex);
+/// <summary>One curated card item rendered across all 6 spatial layouts in <see cref="LayoutMorph"/>.</summary>
+public sealed record MorphCardItem(
+    string Id,
+    string Title,
+    string Category,
+    string Metric,
+    string Detail,
+    int PaletteIndex,
+    double AspectRatio = 1.15,
+    string VisualKind = "cover",
+    string ActionText = "Inspect");
 
 /// <summary>
-/// Spatial multi-layout gallery (1:1 port of official <c>uiarc.dev/components/blocks/layout-morph</c>):
-/// <para>
-/// Renders a curated 24-card gallery on a retained <see cref="DrawingSurface"/> where every card smoothly flies
-/// along staggered 60Hz spring trajectories between Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete
-/// with procedural cover artwork, drag-to-spin / scrub physics in spatial modes, an expandable open-card detail view
-/// with bookmarking, and zero per-frame DOM rebuilds or idle timers.
-/// </para>
+/// Multi-layout 3D spatial gallery matching official <c>uiarc.dev/components/blocks/layout-morph</c>:
+/// 24 cards flying on staggered 3D perspective springs (<c>MorphProgress k=100, c=20</c>, distance stagger 330ms,
+/// flight arc lift <c>0.1·D</c> + lateral tilt <c>6.2e-5 rad/px</c>) across Grid, Masonry, List, Fan (Stack),
+/// Carousel, and 3D Helix layouts using GPU perspective layers (<see cref="DrawingContext.PushPerspectiveLayer"/>),
+/// drag-to-spin Carousel &amp; Helix with velocity-projected snap (<c>MorphSnap k=110, c=19.5</c>), hover lift/pull
+/// (<c>MorphLift k=500, c=49</c>), and smooth open-to-detail card morphing (<c>MorphOpen k=130, c=26</c>).
 /// </summary>
 public sealed partial class LayoutMorph : Component
 {
-    private static readonly SegmentedOption[] LayoutOptions =
+    private static readonly SegmentedOption[] s_modeOptions =
     [
         new("grid", "Grid"),
         new("masonry", "Masonry"),
         new("list", "List"),
-        new("fan", "Fan"),
+        new("stack", "Stack"),
         new("carousel", "Carousel"),
-        new("helix", "3D Helix"),
+        new("helix", "Helix"),
     ];
 
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private struct CardSpring
-    {
-        public float X, Y, W, H, RotDeg, ZOrder, Alpha;
-        public float Vx, Vy, Vw, Vh, Vrot;
-        public float Tx, Ty, Tw, Th, TRotDeg, TZOrder, TAlpha;
-        public bool Initialized;
-    }
-
     private readonly State<string> _mode = new("grid");
-    private readonly State<string> _activeId = new("m1");
-    private readonly State<bool> _detailOpen = new(false);
-    private readonly State<int> _savedMask = new(0);
-    private readonly State<string> _announcement = new("");
+    private readonly State<int> _openIndex = new(-1);
+    private readonly State<int> _activeIndex = new(2);
+    private readonly State<string> _actionMessage = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly ShowpieceCanvasText _text = new();
 
-    private CardSpring[] _cards = Array.Empty<CardSpring>();
-    private int[] _drawOrder = Array.Empty<int>();
-    private IReadOnlyList<MorphCardItem> _lastItems = Array.Empty<MorphCardItem>();
-    private Rect _stageBounds = new(0, 0, 760, 412);
+    // Per-card spring animation state
+    private IReadOnlyList<MorphCardItem> _items = DefaultItems;
+    private LayoutMorphPose[] _fromPoses = [];
+    private LayoutMorphPose[] _targetPoses = [];
+    private LayoutMorphPose[] _currentPoses = [];
+    private ShowpieceSpringChannel[] _progress = [];
+    private ShowpieceSpringChannel[] _lift = [];
+    private double[] _delays = [];
+    private double[] _travel = [];
+    private double[] _travelDx = [];
+    private ShowpieceMatrix3x3[] _screenMatrices = [];
+    private int[] _drawOrder = [];
+    private double[] _drawDepths = [];
+    private double[] _aspectsScratch = [];
+    private ShowpiecePoint[] _startsScratch = [];
+    private LayoutMorphPose[] _arrangedScratch = [];
 
-    // Interactive spatial orbit/scrub state for Fan / Carousel / 3D Helix (0 DOM rebuilds!)
-    private float _phase;
-    private float _phaseVel;
+    // Retained per-card local DisplayList cache (eliminates re-shaping/re-recording during spin/hover/flat draws!)
+    private struct CardCacheEntry
+    {
+        public DisplayList? List;
+        public int Wq, Hq, RadQ, Mwq, Mhq;
+        public LayoutMorphCaption Caption;
+        public bool Hovered, IsOpen;
+        public Color Surface, Border;
+    }
+    private CardCacheEntry[] _cardCaches = [];
+    private string? _cachedUpperCatSrc;
+    private string _cachedUpperCat = "";
+
+    private LayoutMorphCamera _fromCamera;
+    private LayoutMorphCamera _targetCamera;
+    private LayoutMorphCamera _currentCamera;
+    private ShowpieceSpringChannel _cameraProgress = new(1, 1e-4, 1e-3);
+    private ShowpieceSpringChannel _front = new(2, 1e-4, 1e-3);
+    private ShowpieceSpringChannel _recede = new(0, 0.2, 1.0);
+    private ShowpieceSpringChannel _openDim = new(1, 0.005, 0.02);
+
+    private bool _initialized;
+    private double _scrollY;
+    private double _scrollRange;
+    private int _hovered = -1;
+    private int _opened = -1;
     private bool _dragging;
     private bool _dragMoved;
     private Point _downPos;
     private Point _lastPos;
-    private int _hoveredIndex = -1;
+    private double _rawFront;
+    private double _dragVelPx;
+    private DateTime _lastMoveUtc;
+    private Rect _stageBounds = new(0, 0, 820, 560);
 
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private IDisposable? _frameSchedule;
     private Action? _tickAction;
-    private int _paintVersion;
     private bool _readyFired;
 
     // ---- Diagnostics ----
     internal int BuildCount { get; private set; }
     internal int PaintCount { get; private set; }
-    internal int FrameTickCount { get; private set; }
     internal bool IsAnimationLoopActive => _frameSchedule is not null;
 
-    public string Title { get; set; } = "Multi-layout gallery morph";
-    public string Subtitle { get; set; } = "24 cards flying on springs between Grid, Masonry, List, Fan, Carousel, and a 3D Helix.";
+    public string Title { get; set; } = "One shelf, six ways to look";
+    public string Subtitle { get; set; } = "The Harbor Lane spring edit: 14 desk pieces from 10 designers. Choose a view and every card glides to its new spot.";
     public IReadOnlyList<MorphCardItem> Items { get; set; } = DefaultItems;
+    public string InitialMode { get; set; } = "grid";
+    public bool Framed { get; set; } = true;
+    public bool CompactLayout { get; set; }
     public ArcMotionLevel? MotionLevel { get; set; }
     public Action<LayoutMorph>? OnReady { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public string ActiveMode => _mode.Peek();
-    public string ActiveCardId => _activeId.Peek();
-
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+    private bool Animates => EffectiveMotionLevel == ArcMotionLevel.Full;
 
-    /// <summary>Switches the gallery layout and flies every card to its new position on staggered springs.</summary>
+    private static LayoutMorphMode ParseMode(string? mode) => (mode ?? "grid").ToLowerInvariant() switch
+    {
+        "masonry" => LayoutMorphMode.Masonry,
+        "list" => LayoutMorphMode.List,
+        "fan" or "stack" => LayoutMorphMode.Stack,
+        "carousel" => LayoutMorphMode.Carousel,
+        "helix" => LayoutMorphMode.Helix,
+        _ => LayoutMorphMode.Grid,
+    };
+
+    private static string ModeKey(LayoutMorphMode m) => m switch
+    {
+        LayoutMorphMode.Masonry => "masonry",
+        LayoutMorphMode.List => "list",
+        LayoutMorphMode.Stack => "stack",
+        LayoutMorphMode.Carousel => "carousel",
+        LayoutMorphMode.Helix => "helix",
+        _ => "grid",
+    };
+
+    /// <summary>Morphs all cards on staggered 3D springs to the target layout mode.</summary>
     public void SetMode(string mode)
     {
-        string normalized = NormalizeMode(mode);
-        _mode.Value = normalized;
-        _detailOpen.Value = false;
-        _announcement.Value = "Morphed gallery layout to " + normalized + " view.";
-        RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full);
+        var next = ParseMode(mode);
+        string key = ModeKey(next);
+        EnsureInitialized();
+        if (_opened >= 0) CloseCard();
+        if (string.Equals(_mode.Peek(), key, StringComparison.Ordinal)) return;
+
+        _mode.Value = key;
+        _scrollY = 0;
+        int defFront = LayoutMorphEngine.DefaultFront(next, _items.Count);
+        _front.Jump(defFront);
+        _activeIndex.Value = defFront;
+
+        BeginLayoutTransition(next, animate: Animates);
     }
 
-    /// <summary>Selects a card by ID and optionally opens its detail view.</summary>
+    /// <summary>Selects a card by ID and optionally morphs it open into its detail sheet.</summary>
     public void SelectCardById(string id, bool openDetail = false)
     {
-        var items = Items ?? Array.Empty<MorphCardItem>();
-        for (int i = 0; i < items.Count; i++)
+        EnsureInitialized();
+        for (int i = 0; i < _items.Count; i++)
         {
-            if (string.Equals(items[i].Id, id, StringComparison.Ordinal))
+            if (string.Equals(_items[i].Id, id, StringComparison.OrdinalIgnoreCase))
             {
-                _activeId.Value = id;
-                if (openDetail) _detailOpen.Value = true;
-                _announcement.Value = "Selected " + items[i].Title + " (" + items[i].Metric + ").";
-                RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full);
+                _activeIndex.Value = i;
+                var m = ParseMode(_mode.Peek());
+                if (m is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
+                {
+                    if (Animates) _front.SpringTo(i, ShowpieceSprings.MorphSnap);
+                    else _front.Jump(i);
+                }
+                if (openDetail) OpenCard(i);
+                else StartOrInvalidate();
                 return;
             }
+        }
+    }
+
+    private void OpenCard(int index)
+    {
+        EnsureInitialized();
+        if ((uint)index >= (uint)_items.Count) return;
+        if (_opened == index) { CloseCard(); return; }
+
+        _opened = index;
+        _openIndex.Value = index;
+        _activeIndex.Value = index;
+
+        var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+        bool hero = _items[index].VisualKind is "lamp" or "chair" or "pourover" or "desk" or "print";
+        var baked = LayoutMorphEngine.Bake(_currentPoses[index], _currentCamera, _scrollY, _recede.Value);
+        var openPose = LayoutMorphEngine.OpenPose(metrics, hero, out _);
+
+        _fromPoses[index] = baked;
+        _targetPoses[index] = openPose;
+        _delays[index] = 0;
+        _travel[index] = 0;
+        _travelDx[index] = 0;
+
+        if (Animates)
+        {
+            _progress[index].Jump(0);
+            _progress[index].SpringTo(1, ShowpieceSprings.MorphOpen);
+            _recede.SpringTo(LayoutMorphEngine.OpenRecede, ShowpieceSprings.MorphOpen);
+            _openDim.SpringTo(LayoutMorphEngine.OpenDimOpacity, ShowpieceSprings.MorphCaptionOut);
+            EnsureAnimationLoop();
+        }
+        else
+        {
+            _progress[index].Jump(1);
+            _currentPoses[index] = openPose;
+            _recede.Jump(LayoutMorphEngine.OpenRecede);
+            _openDim.Jump(LayoutMorphEngine.OpenDimOpacity);
+            InvalidateSurface();
+        }
+    }
+
+    private void CloseCard()
+    {
+        if (_opened < 0 || _opened >= _items.Count) return;
+        int idx = _opened;
+        _opened = -1;
+        _openIndex.Value = -1;
+
+        var mode = ParseMode(_mode.Peek());
+        var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+        int n = _items.Count;
+        var aspects = _aspectsScratch;
+        for (int i = 0; i < n; i++) aspects[i] = _items[i].AspectRatio;
+        LayoutMorphEngine.Arrange(mode, metrics, aspects.AsSpan(0, n), _front.Value, _arrangedScratch.AsSpan(0, n), out _, out _);
+
+        _fromPoses[idx] = _currentPoses[idx];
+        _targetPoses[idx] = LayoutMorphEngine.Bake(_arrangedScratch[idx], _currentCamera, _scrollY, 0);
+        _delays[idx] = 0;
+        _travel[idx] = 0;
+        _travelDx[idx] = 0;
+
+        if (Animates)
+        {
+            _progress[idx].Jump(0);
+            _progress[idx].SpringTo(1, ShowpieceSprings.MorphOpen);
+            _recede.SpringTo(0, ShowpieceSprings.MorphOpen);
+            _openDim.SpringTo(1, ShowpieceSprings.MorphCaptionIn);
+            EnsureAnimationLoop();
+        }
+        else
+        {
+            _progress[idx].Jump(1);
+            _targetPoses[idx] = _arrangedScratch[idx];
+            _currentPoses[idx] = _arrangedScratch[idx];
+            _recede.Jump(0);
+            _openDim.Jump(1);
+            InvalidateSurface();
+        }
+    }
+
+    protected override void OnMount()
+    {
+        base.OnMount();
+        var init = ParseMode(InitialMode);
+        _mode.Value = ModeKey(init);
+        EnsureInitialized();
+        if (!_readyFired && OnReady is not null)
+        {
+            _readyFired = true;
+            OnReady(this);
         }
     }
 
     protected override void OnUnmount()
     {
         StopAnimationLoop();
+        base.OnUnmount();
     }
 
-    protected override Node Build()
+    private void EnsureInitialized()
     {
-        BuildCount++;
-        var items = Items ?? Array.Empty<MorphCardItem>();
-        if (items.Count == 0)
+        var src = Items is { Count: > 0 } ? Items : DefaultItems;
+        if (_initialized && ReferenceEquals(_items, src)) return;
+
+        _items = src;
+        int n = src.Count;
+        _fromPoses = new LayoutMorphPose[n];
+        _targetPoses = new LayoutMorphPose[n];
+        _currentPoses = new LayoutMorphPose[n];
+        _progress = new ShowpieceSpringChannel[n];
+        _lift = new ShowpieceSpringChannel[n];
+        _delays = new double[n];
+        _travel = new double[n];
+        _travelDx = new double[n];
+        _screenMatrices = new ShowpieceMatrix3x3[n];
+        _drawOrder = new int[n];
+        _drawDepths = new double[n];
+        _aspectsScratch = new double[n];
+        _startsScratch = new ShowpiecePoint[n];
+        _arrangedScratch = new LayoutMorphPose[n];
+        _cardCaches = new CardCacheEntry[n];
+
+        for (int i = 0; i < n; i++)
         {
-            return BlockParts.Shell("arc-block-layout-morph", Class, Rest, [BlockParts.HeaderBar(Title, Subtitle)]);
+            _progress[i] = new ShowpieceSpringChannel(1, 1e-4, 1e-3);
+            _lift[i] = new ShowpieceSpringChannel(0, 1e-3, 1e-2);
+            _drawOrder[i] = i;
         }
 
-        string mode = NormalizeMode(_mode.Value);
-        string activeId = _activeId.Value;
-        bool detailOpen = _detailOpen.Value;
-        int savedMask = _savedMask.Value;
+        var mode = ParseMode(_mode.Peek());
+        int defFront = LayoutMorphEngine.DefaultFront(mode, n);
+        _front.Jump(defFront);
+        _activeIndex.Value = defFront;
 
-        int activeIdx = 0;
-        for (int i = 0; i < items.Count; i++)
+        ArrangeImmediate(mode);
+        _initialized = true;
+    }
+
+    private void ArrangeImmediate(LayoutMorphMode mode)
+    {
+        int n = _items.Count;
+        var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+        for (int i = 0; i < n; i++) _aspectsScratch[i] = _items[i].AspectRatio;
+
+        LayoutMorphEngine.Arrange(mode, metrics, _aspectsScratch.AsSpan(0, n), _front.Value, _targetPoses, out _targetCamera, out _scrollRange);
+        _currentCamera = _targetCamera;
+        _fromCamera = _targetCamera;
+        _cameraProgress.Jump(1);
+        for (int i = 0; i < n; i++)
         {
-            if (string.Equals(items[i].Id, activeId, StringComparison.Ordinal)) { activeIdx = i; break; }
+            _fromPoses[i] = _targetPoses[i];
+            _currentPoses[i] = _targetPoses[i];
+            _progress[i].Jump(1);
+            _delays[i] = 0;
         }
-        var active = items[activeIdx];
+    }
 
-        _lastItems = items;
-        if (_cards.Length != items.Count)
+    private void BeginLayoutTransition(LayoutMorphMode mode, bool animate)
+    {
+        int n = _items.Count;
+        var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+        for (int i = 0; i < n; i++)
         {
-            _cards = new CardSpring[items.Count];
-            _drawOrder = new int[items.Count];
-            for (int i = 0; i < items.Count; i++) _drawOrder[i] = i;
+            _aspectsScratch[i] = _items[i].AspectRatio;
+            _fromPoses[i] = _currentPoses[i];
+            _startsScratch[i] = _currentPoses[i].Center;
         }
-        RecomputeTargets(animate: EffectiveMotionLevel == ArcMotionLevel.Full && IsMounted, triggerLoop: false);
+        _fromCamera = _currentCamera;
 
-        UseEffect(() =>
+        LayoutMorphEngine.Arrange(mode, metrics, _aspectsScratch.AsSpan(0, n), _front.Value, _targetPoses, out _targetCamera, out _scrollRange);
+
+        if (!animate)
         {
-            if (!_readyFired)
+            _currentCamera = _targetCamera;
+            _cameraProgress.Jump(1);
+            for (int i = 0; i < n; i++)
             {
-                _readyFired = true;
-                OnReady?.Invoke(this);
+                _currentPoses[i] = _targetPoses[i];
+                _progress[i].Jump(1);
+                _delays[i] = 0;
             }
-            if (NeedsAnimation()) EnsureAnimationLoop();
-            return StopAnimationLoop;
-        });
-
-        var trailing = new SegmentedControl
-        {
-            Options = LayoutOptions,
-            Value = mode,
-            Size = ControlSize.Small,
-            OnValueChange = SetMode,
-        };
-
-        _paintDelegate ??= PaintSurface;
-        var surface = new DrawingSurface(_paintDelegate)
-        {
-            Ref = _surfaceRef,
-            Width = 760f,
-            Height = 412f,
-            PaintVersion = _paintVersion,
-            ClipToBounds = true,
-            OnContentBoxChanged = (box, _) =>
-            {
-                if (box.Width > 8f && box.Height > 8f)
-                {
-                    _stageBounds = box;
-                    RecomputeTargets(animate: false, triggerLoop: false);
-                    InvalidateSurface();
-                }
-            },
-            Style = "width: 100%; height: 412px;",
-            Class = "block select-none",
-        };
-        surface.Attributes["data-slot"] = "arc-layout-morph-surface";
-
-        bool isInteractiveSpin = mode is "carousel" or "helix" or "fan";
-        var stageChildren = new NodeList
-        {
-            surface,
-            new Div
-            {
-                Class = "flex items-center justify-between gap-2 flex-wrap border-t border-border-subtle bg-surface px-4 py-2.5",
-                Children =
-                [
-                    new UIText(isInteractiveSpin
-                        ? "Drag horizontally to spin · Click any card to inspect"
-                        : string.Format(CultureInfo.InvariantCulture, "{0} cards · Switch layout to watch every card fly into place", items.Count))
-                    {
-                        Class = "text-[11px] text-muted",
-                    },
-                    new Div
-                    {
-                        Class = "flex items-center gap-1.5",
-                        Children =
-                        [
-                            BlockParts.PillButton("← Prev", false, () => StepActive(items, -1)),
-                            BlockParts.PillButton("Next →", false, () => StepActive(items, 1)),
-                            BlockParts.PillButton(detailOpen ? "Close detail" : "Open card", detailOpen, () => _detailOpen.Value = !detailOpen),
-                        ],
-                    },
-                ],
-            },
-        };
-
-        var stage = new Div
-        {
-            Class = BlockParts.Cn(
-                "relative w-full overflow-hidden rounded-panel border border-border bg-surface-raised select-none",
-                isInteractiveSpin ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"),
-            OnPointerDown = OnStagePointerDown,
-            OnPointerMove = OnStagePointerMove,
-            OnPointerUp = OnStagePointerUp,
-            Children = stageChildren,
-        };
-        stage.Attributes["data-slot"] = "arc-layout-morph-stage";
-
-        Color activeColor = BlockParts.SeriesColor(active.ColorIndex);
-        bool isSaved = (savedMask & (1 << (activeIdx % 30))) != 0;
-
-        var bodyChildren = new NodeList { stage };
-
-        // Optional expanded card detail drawer (official Arc open-card view with Save toggle)
-        if (detailOpen)
-        {
-            bodyChildren.Add(new Div
-            {
-                Class = "flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-panel border border-accent/45 bg-accent-subtle/20 p-4",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-3.5 min-w-0 flex-1",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "flex size-12 shrink-0 items-center justify-center rounded-control text-sm font-bold text-white shadow-resting",
-                                Style = "background-color: " + Oklch.ToCssHex(activeColor) + ";",
-                                Children = [new UIText("#" + (activeIdx + 1).ToString(CultureInfo.InvariantCulture))],
-                            },
-                            new Div
-                            {
-                                Class = "flex flex-col gap-1 min-w-0",
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex items-center gap-2 flex-wrap",
-                                        Children =
-                                        [
-                                            new UIText(active.Title) { Class = "text-sm font-semibold text-foreground" },
-                                            new Badge { Variant = BadgeVariant.Outline, Children = [new UIText(active.Category)] },
-                                            new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText(active.Metric)] },
-                                        ],
-                                    },
-                                    new UIText(active.Detail) { Class = "text-xs text-secondary leading-relaxed" },
-                                ],
-                            },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex items-center gap-2 shrink-0",
-                        Children =
-                        [
-                            BlockParts.PillButton(isSaved ? "Saved" : "Save", isSaved, () =>
-                            {
-                                int bit = 1 << (activeIdx % 30);
-                                _savedMask.Value = _savedMask.Peek() ^ bit;
-                            }),
-                            BlockParts.PillButton("Close", false, () => _detailOpen.Value = false),
-                        ],
-                    },
-                ],
-            });
-        }
-        else
-        {
-            // Compact active card inspector bar
-            bodyChildren.Add(new Div
-            {
-                Class = "flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-panel border border-border bg-surface-raised px-4 py-3",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center gap-3 min-w-0 flex-1",
-                        Children =
-                        [
-                            new Div { Class = "size-2.5 rounded-pill shrink-0", Style = "background-color: " + Oklch.ToCssHex(activeColor) + ";" },
-                            new Div
-                            {
-                                Class = "flex flex-col gap-0.5 min-w-0",
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex items-center gap-2 flex-wrap",
-                                        Children =
-                                        [
-                                            new UIText(active.Title) { Class = "text-xs font-semibold text-foreground" },
-                                            new Badge { Variant = BadgeVariant.Outline, Children = [new UIText(active.Category)] },
-                                        ],
-                                    },
-                                    new UIText(active.Detail) { Class = "text-[11px] text-secondary truncate" },
-                                ],
-                            },
-                        ],
-                    },
-                    new Div
-                    {
-                        Class = "flex items-center gap-2 shrink-0",
-                        Children =
-                        [
-                            new Badge { Variant = BadgeVariant.Secondary, Children = [new UIText(active.Metric)] },
-                            new UIText(string.Format(CultureInfo.InvariantCulture, "{0} / {1}", activeIdx + 1, items.Count)) { Class = "text-[11px] text-muted tabular-nums" },
-                        ],
-                    },
-                ],
-            });
-        }
-
-        return BlockParts.Shell(
-            "arc-block-layout-morph",
-            Class,
-            Rest,
-            [
-                BlockParts.HeaderBar(Title, Subtitle, trailing, ArcIcons.LayoutTemplate),
-                new Div
-                {
-                    Class = "flex flex-col gap-3.5 p-5",
-                    Children = bodyChildren,
-                },
-                new BlockAnnouncer { Message = _announcement.Value },
-            ]);
-    }
-
-    private void StepActive(IReadOnlyList<MorphCardItem> items, int delta)
-    {
-        if (items.Count == 0) return;
-        int cur = 0;
-        for (int i = 0; i < items.Count; i++)
-        {
-            if (string.Equals(items[i].Id, _activeId.Peek(), StringComparison.Ordinal)) { cur = i; break; }
-        }
-        int next = ((cur + delta) % items.Count + items.Count) % items.Count;
-        _phase += delta * (MathF.Tau / MathF.Max(6, items.Count));
-        SelectCardById(items[next].Id, openDetail: _detailOpen.Peek());
-    }
-
-    private static string NormalizeMode(string mode) => mode switch
-    {
-        "stack" => "fan",
-        "ring" => "carousel",
-        "compact" => "masonry",
-        "grid" or "masonry" or "list" or "fan" or "carousel" or "helix" => mode,
-        _ => "grid",
-    };
-
-    // ---- Retained 60Hz Spring Layout Engine (0 DOM rebuilds during flight!) ----
-
-    private Point ToLocal(PointerEvent e)
-    {
-        if (_surfaceRef.Current is { } el)
-        {
-            var r = el.GetBoundingClientRect();
-            return new Point(e.Position.X - r.Left, e.Position.Y - r.Top);
-        }
-        return e.Position;
-    }
-
-    private int HitTestCard(Point pt)
-    {
-        // Test front-to-back according to Z-order
-        for (int k = _drawOrder.Length - 1; k >= 0; k--)
-        {
-            int idx = _drawOrder[k];
-            if ((uint)idx >= (uint)_cards.Length) continue;
-            ref var c = ref _cards[idx];
-            if (c.Alpha < 0.15f) continue;
-
-            float dx = pt.X - c.X;
-            float dy = pt.Y - c.Y;
-            if (MathF.Abs(c.RotDeg) > 0.5f)
-            {
-                float rad = -c.RotDeg * (MathF.PI / 180f);
-                float cos = MathF.Cos(rad), sin = MathF.Sin(rad);
-                float rx = dx * cos - dy * sin;
-                float ry = dx * sin + dy * cos;
-                dx = rx;
-                dy = ry;
-            }
-            if (MathF.Abs(dx) <= c.W * 0.5f && MathF.Abs(dy) <= c.H * 0.5f)
-            {
-                return idx;
-            }
-        }
-        return -1;
-    }
-
-    private void OnStagePointerDown(PointerEvent e)
-    {
-        var pt = ToLocal(e);
-        _dragging = true;
-        _dragMoved = false;
-        _downPos = pt;
-        _lastPos = pt;
-    }
-
-    private void OnStagePointerMove(PointerEvent e)
-    {
-        var pt = ToLocal(e);
-        string mode = NormalizeMode(_mode.Peek());
-        if (_dragging)
-        {
-            if (!_dragMoved && (MathF.Abs(pt.X - _downPos.X) > 4f || MathF.Abs(pt.Y - _downPos.Y) > 4f))
-            {
-                _dragMoved = true;
-            }
-            if (_dragMoved && mode is "carousel" or "helix" or "fan")
-            {
-                float dx = pt.X - _lastPos.X;
-                _phase += dx * 0.0085f;
-                _phaseVel = dx * 0.16f;
-                RecomputeTargets(animate: false, triggerLoop: false);
-                InvalidateSurface();
-            }
-            _lastPos = pt;
+            InvalidateSurface();
             return;
         }
 
-        int hit = HitTestCard(pt);
-        if (hit != _hoveredIndex)
+        // Distance stagger from top-left / origin
+        LayoutMorphEngine.StaggerDelays(_startsScratch.AsSpan(0, n), new ShowpiecePoint(-metrics.Width * 0.4, -metrics.Height * 0.4), LayoutMorphEngine.DefaultStaggerSeconds, _delays);
+
+        _cameraProgress.Jump(0);
+        _cameraProgress.SpringTo(1, ShowpieceSprings.MorphProgress);
+
+        for (int i = 0; i < n; i++)
         {
-            _hoveredIndex = hit;
-            InvalidateSurface();
+            double dx = _targetPoses[i].X - _fromPoses[i].X;
+            double dy = _targetPoses[i].Y - _fromPoses[i].Y;
+            _travelDx[i] = dx;
+            _travel[i] = ShowpieceHelpers.Hypot(dx, dy);
+            _progress[i].Jump(0);
+            if (_delays[i] <= 0) _progress[i].SpringTo(1, ShowpieceSprings.MorphProgress);
         }
+        EnsureAnimationLoop();
     }
 
-    private void OnStagePointerUp(PointerEvent e)
+    private void StartOrInvalidate()
     {
-        if (!_dragging) return;
-        _dragging = false;
-
-        if (!_dragMoved)
-        {
-            int hit = HitTestCard(ToLocal(e));
-            if (hit >= 0 && hit < _lastItems.Count)
-            {
-                var item = _lastItems[hit];
-                bool alreadyActive = string.Equals(item.Id, _activeId.Peek(), StringComparison.Ordinal);
-                SelectCardById(item.Id, openDetail: alreadyActive && !_detailOpen.Peek());
-            }
-        }
-        else if (EffectiveMotionLevel == ArcMotionLevel.Full && MathF.Abs(_phaseVel) > 0.05f)
-        {
-            EnsureAnimationLoop();
-        }
-    }
-
-    private void RecomputeTargets(bool animate, bool triggerLoop = true)
-    {
-        var bounds = _stageBounds;
-        int n = _cards.Length;
-        if (n == 0 || bounds.Width <= 16f || bounds.Height <= 16f) return;
-
-        string mode = NormalizeMode(_mode.Peek());
-        string activeId = _activeId.Peek();
-        float pad = 16f;
-        float availW = bounds.Width - pad * 2f;
-        float availH = bounds.Height - pad * 2f;
-
-        if (mode == "grid")
-        {
-            int cols = availW >= 620f ? 6 : (availW >= 420f ? 4 : 3);
-            int rows = (n + cols - 1) / cols;
-            float gap = 10f;
-            float cw = (availW - gap * (cols - 1)) / cols;
-            float ch = MathF.Min(92f, (availH - gap * Math.Max(0, rows - 1)) / Math.Max(1, rows));
-            float totalH = rows * ch + Math.Max(0, rows - 1) * gap;
-            float startY = bounds.Top + pad + MathF.Max(0f, (availH - totalH) * 0.5f);
-
-            for (int i = 0; i < n; i++)
-            {
-                int col = i % cols;
-                int row = i / cols;
-                SetTarget(i,
-                    bounds.Left + pad + col * (cw + gap) + cw * 0.5f,
-                    startY + row * (ch + gap) + ch * 0.5f,
-                    cw, ch, 0f, i, 1f, animate);
-            }
-        }
-        else if (mode == "masonry")
-        {
-            int cols = availW >= 600f ? 6 : (availW >= 400f ? 4 : 3);
-            float gap = 10f;
-            float cw = (availW - gap * (cols - 1)) / cols;
-            static float MasonryHeight(int i) => ((i * 7 + 3) % 3) switch
-            {
-                0 => 112f,
-                1 => 92f,
-                _ => 78f,
-            };
-
-            // Pass 1: shortest-column packing at natural heights to find the tallest column
-            Span<float> colY = stackalloc float[cols];
-            Span<int> colOf = n <= 128 ? stackalloc int[n] : new int[n];
-            for (int i = 0; i < n; i++)
-            {
-                int bestCol = 0;
-                for (int c = 1; c < cols; c++)
-                {
-                    if (colY[c] < colY[bestCol]) bestCol = c;
-                }
-                colOf[i] = bestCol;
-                colY[bestCol] += MasonryHeight(i) + gap;
-            }
-            float tallest = 0f;
-            for (int c = 0; c < cols; c++) tallest = MathF.Max(tallest, colY[c] - gap);
-
-            // Pass 2: scale every card uniformly so the whole masonry fits the stage without clipping
-            float fit = tallest > 0f ? MathF.Min(1f, (availH - gap * 0.5f) / tallest) : 1f;
-            colY.Clear();
-            for (int i = 0; i < n; i++)
-            {
-                int col = colOf[i];
-                float ch = MasonryHeight(i) * fit;
-                float cx = bounds.Left + pad + col * (cw + gap) + cw * 0.5f;
-                float cy = bounds.Top + pad + colY[col] + ch * 0.5f;
-                colY[col] += ch + gap;
-                SetTarget(i, cx, cy, cw, ch, 0f, i, 1f, animate);
-            }
-        }
-        else if (mode == "list")
-        {
-            int cols = availW >= 540f ? 2 : 1;
-            int rows = Math.Min(8, (n + cols - 1) / cols);
-            float gapX = 12f;
-            float gapY = 7f;
-            float cw = (availW - gapX * (cols - 1)) / cols;
-            float ch = MathF.Min(42f, (availH - gapY * Math.Max(0, rows - 1)) / Math.Max(1, rows));
-            float startY = bounds.Top + pad;
-
-            for (int i = 0; i < n; i++)
-            {
-                int col = i % cols;
-                int row = i / cols;
-                float cx = bounds.Left + pad + col * (cw + gapX) + cw * 0.5f;
-                float cy = startY + row * (ch + gapY) + ch * 0.5f;
-                bool inBounds = cy + ch * 0.5f <= bounds.Bottom - 6f;
-                SetTarget(i, cx, cy, cw, ch, 0f, i, inBounds ? 1f : 0f, animate);
-            }
-        }
-        else if (mode == "fan")
-        {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.55f;
-            int showCount = Math.Min(n, 13);
-            float spreadW = MathF.Min(availW * 0.86f, 760f);
-            float cardW = MathF.Min(150f, availW * 0.26f);
-            float cardH = MathF.Min(cardW * 1.28f, availH * 0.56f);
-
-            for (int i = 0; i < n; i++)
-            {
-                bool isSel = i < _lastItems.Count && string.Equals(_lastItems[i].Id, activeId, StringComparison.Ordinal);
-                float t = ((i - (showCount - 1) * 0.5f) / MathF.Max(1f, showCount * 0.5f)) + MathF.Sin(_phase) * 0.18f;
-                float clamped = Math.Clamp(t, -1.35f, 1.35f);
-                float x = cx + clamped * spreadW * 0.44f;
-                float y = cy + clamped * clamped * 56f - (isSel ? 28f : 0f);
-                float rot = clamped * 26f;
-                float alpha = i < showCount ? 1f : 0f;
-                SetTarget(i, x, y, cardW, cardH, rot, isSel ? 100f : i, alpha, animate);
-            }
-        }
-        else if (mode == "carousel")
-        {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.51f;
-            float rx = availW * 0.41f;
-            float ry = availH * 0.14f;
-            float baseW = MathF.Min(138f, availW * 0.24f);
-            float baseH = baseW * 1.18f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float ang = (i / (float)n) * MathF.Tau + _phase;
-                float depth = MathF.Cos(ang); // +1 front, -1 back
-                float sinA = MathF.Sin(ang);
-                float scale = 0.54f + (depth + 1f) * 0.26f;
-                float x = cx + sinA * rx;
-                float y = cy + depth * ry - (depth > 0.75f ? 10f : 0f);
-                float rot = sinA * 10f * depth;
-                float alpha = 0.22f + (depth + 1f) * 0.39f;
-                SetTarget(i, x, y, baseW * scale, baseH * scale, rot, (depth + 1f) * 50f, alpha, animate);
-            }
-        }
-        else // 3D Helix
-        {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float rx = availW * 0.36f;
-            float baseW = MathF.Min(104f, availW * 0.18f);
-            float baseH = baseW * 0.88f;
-            // Keep the largest (front) card fully inside the stage at both ends of the helix
-            float edge = baseH * 1.06f * 0.5f + 12f;
-            float topY = bounds.Top + edge;
-            float spanY = MathF.Max(120f, bounds.Height - edge * 2f);
-
-            for (int i = 0; i < n; i++)
-            {
-                float frac = n <= 1 ? 0.5f : i / (float)(n - 1);
-                float ang = frac * MathF.Tau * 2.15f + _phase;
-                float depth = MathF.Cos(ang);
-                float sinA = MathF.Sin(ang);
-                float scale = 0.58f + (depth + 1f) * 0.24f;
-                float x = cx + sinA * rx;
-                float y = topY + frac * spanY;
-                float rot = sinA * 4f;
-                float alpha = 0.28f + (depth + 1f) * 0.36f;
-                SetTarget(i, x, y, baseW * scale, baseH * scale, rot, (depth + 1f) * 50f + frac, alpha, animate);
-            }
-        }
-
-        SortDrawOrder();
-
-        if (triggerLoop && animate && NeedsAnimation())
-        {
-            EnsureAnimationLoop();
-        }
-        else if (!animate)
-        {
-            InvalidateSurface();
-        }
-    }
-
-    private void SetTarget(int i, float x, float y, float w, float h, float rot, float z, float alpha, bool animate)
-    {
-        ref var c = ref _cards[i];
-        c.Tx = x;
-        c.Ty = y;
-        c.Tw = MathF.Max(24f, w);
-        c.Th = MathF.Max(20f, h);
-        c.TRotDeg = rot;
-        c.TZOrder = z;
-        c.TAlpha = alpha;
-        if (!c.Initialized || !animate)
-        {
-            c.X = c.Tx;
-            c.Y = c.Ty;
-            c.W = c.Tw;
-            c.H = c.Th;
-            c.RotDeg = c.TRotDeg;
-            c.ZOrder = c.TZOrder;
-            c.Alpha = c.TAlpha;
-            c.Vx = c.Vy = c.Vw = c.Vh = c.Vrot = 0f;
-            c.Initialized = true;
-        }
-    }
-
-    private void SortDrawOrder()
-    {
-        int n = _drawOrder.Length;
-        for (int i = 0; i < n; i++) _drawOrder[i] = i;
-        Array.Sort(_drawOrder, (a, b) => _cards[a].ZOrder.CompareTo(_cards[b].ZOrder));
-    }
-
-    private bool NeedsAnimation()
-    {
-        if (MathF.Abs(_phaseVel) > 0.02f) return true;
-        for (int i = 0; i < _cards.Length; i++)
-        {
-            ref var c = ref _cards[i];
-            if (MathF.Abs(c.X - c.Tx) > 0.35f || MathF.Abs(c.Y - c.Ty) > 0.35f
-                || MathF.Abs(c.W - c.Tw) > 0.35f || MathF.Abs(c.H - c.Th) > 0.35f
-                || MathF.Abs(c.RotDeg - c.TRotDeg) > 0.15f
-                || MathF.Abs(c.Alpha - c.TAlpha) > 0.015f
-                || MathF.Abs(c.Vx) > 0.6f || MathF.Abs(c.Vy) > 0.6f)
-            {
-                return true;
-            }
-        }
-        return false;
+        if (Animates) EnsureAnimationLoop();
+        else InvalidateSurface();
     }
 
     private void EnsureAnimationLoop()
     {
         if (_frameSchedule is not null || !IsMounted) return;
         var clock = Root?.Clock;
-        if (clock is null) return;
-        _tickAction ??= OnFrameTick;
+        if (clock is null) { InvalidateSurface(); return; }
+        _tickAction ??= OnAnimationTick;
         _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
     }
 
@@ -721,281 +413,712 @@ public sealed partial class LayoutMorph : Component
         _frameSchedule = null;
     }
 
-    private void OnFrameTick()
+    private void OnAnimationTick()
     {
         _frameSchedule = null;
         if (!IsMounted) return;
 
-        FrameTickCount++;
-        const float dt = 1f / 60f;
+        const double dt = 1.0 / 60.0;
         bool moving = false;
+        var mode = ParseMode(_mode.Peek());
+        int n = _items.Count;
 
-        if (!_dragging && MathF.Abs(_phaseVel) > 0.02f)
+        // Carousel / Helix front spin spring
+        if (_front.Step(dt))
         {
-            _phase += _phaseVel * dt;
-            _phaseVel *= MathF.Pow(0.06f, dt);
-            if (MathF.Abs(_phaseVel) <= 0.02f) _phaseVel = 0f;
-            else moving = true;
-            RecomputeTargets(animate: true, triggerLoop: false);
-        }
-
-        for (int i = 0; i < _cards.Length; i++)
-        {
-            ref var c = ref _cards[i];
-            // Staggered spring natural frequency so cards ripple outward organically!
-            float omega = 13.5f + (i % 6) * 0.7f;
-            const float zeta = 0.86f;
-
-            moving |= StepSpring(ref c.X, c.Tx, ref c.Vx, omega, zeta, dt, 0.3f, 0.5f);
-            moving |= StepSpring(ref c.Y, c.Ty, ref c.Vy, omega, zeta, dt, 0.3f, 0.5f);
-            moving |= StepSpring(ref c.W, c.Tw, ref c.Vw, omega, zeta, dt, 0.3f, 0.5f);
-            moving |= StepSpring(ref c.H, c.Th, ref c.Vh, omega, zeta, dt, 0.3f, 0.5f);
-            moving |= StepSpring(ref c.RotDeg, c.TRotDeg, ref c.Vrot, omega, zeta, dt, 0.12f, 0.3f);
-
-            c.ZOrder += (c.TZOrder - c.ZOrder) * MathF.Min(1f, dt * 14f);
-            float da = c.TAlpha - c.Alpha;
-            if (MathF.Abs(da) > 0.012f)
+            moving = true;
+            if (mode is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
             {
-                c.Alpha += da * MathF.Min(1f, dt * 14f);
-                moving = true;
+                UpdateRingPoses(mode, _front.Value);
             }
-            else c.Alpha = c.TAlpha;
         }
 
-        SortDrawOrder();
+        if (_cameraProgress.Step(dt))
+        {
+            moving = true;
+            _currentCamera = LayoutMorphCamera.Lerp(_fromCamera, _targetCamera, _cameraProgress.Value);
+        }
+
+        moving |= _recede.Step(dt);
+        moving |= _openDim.Step(dt);
+
+        for (int i = 0; i < n; i++)
+        {
+            double step = dt;
+            if (_delays[i] > 0)
+            {
+                _delays[i] -= dt;
+                if (_delays[i] > 0) { moving = true; continue; }
+                step = -_delays[i];
+                _delays[i] = 0;
+                _progress[i].SpringTo(1, ShowpieceSprings.MorphProgress);
+            }
+
+            if (_progress[i].Step(step))
+            {
+                moving = true;
+                _currentPoses[i] = LayoutMorphPose.Lerp(_fromPoses[i], _targetPoses[i], _progress[i].Value);
+            }
+            else if (_progress[i].Value >= 1.0 && _opened != i && !_currentPoses[i].UsesCamera)
+            {
+                // Card finished returning from open detail back to world
+                _currentPoses[i] = _targetPoses[i];
+                _currentPoses[i].UsesCamera = true;
+            }
+
+            moving |= _lift[i].Step(dt);
+        }
+
         InvalidateSurface();
         if (moving) EnsureAnimationLoop();
     }
 
-    private static bool StepSpring(ref float v, float t, ref float vel, float omega, float zeta, float dt, float epsV, float epsVel)
+    private void UpdateRingPoses(LayoutMorphMode mode, double front)
     {
-        float d = v - t;
-        if (MathF.Abs(d) <= epsV && MathF.Abs(vel) <= epsVel)
+        int n = _items.Count;
+        var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+        for (int i = 0; i < n; i++) _aspectsScratch[i] = _items[i].AspectRatio;
+
+        LayoutMorphEngine.Arrange(mode, metrics, _aspectsScratch.AsSpan(0, n), front, _targetPoses, out _targetCamera, out _scrollRange);
+        _currentCamera = _targetCamera;
+        for (int i = 0; i < n; i++)
         {
-            v = t;
-            vel = 0f;
-            return false;
+            if (i == _opened) continue;
+            if (!_progress[i].IsMoving && _delays[i] <= 0)
+                _currentPoses[i] = _targetPoses[i];
         }
-        float acc = -(omega * omega) * d - (2f * zeta * omega) * vel;
-        vel += acc * dt;
-        v += vel * dt;
-        if (MathF.Abs(v - t) <= epsV && MathF.Abs(vel) <= epsVel)
-        {
-            v = t;
-            vel = 0f;
-            return false;
-        }
-        return true;
     }
+
+    private void InvalidateSurface() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    // ---- 3D Perspective Rendering ----
 
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
-        var bounds = ctx.ContentBox;
-        if (bounds.Width <= 8f || bounds.Height <= 8f) return;
-        _stageBounds = bounds;
-
+        EnsureInitialized();
         var dc = ctx.DrawingContext;
-        var te = ctx.TextEngine;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        if (Math.Abs(bounds.Width - _stageBounds.Width) > 2f || Math.Abs(bounds.Height - _stageBounds.Height) > 2f)
+        {
+            _stageBounds = bounds;
+            if (_opened < 0) ArrangeImmediate(ParseMode(_mode.Peek()));
+        }
+
         var tokens = ArcThemeManager.PeekTokens();
-        string mode = NormalizeMode(_mode.Peek());
-        string activeId = _activeId.Peek();
+        var te = ctx.TextEngine;
+        var stageSize = new ShowpieceSize(bounds.Width, bounds.Height);
+        var metrics = new LayoutMorphMetrics(bounds.Width, bounds.Height);
+        int n = _items.Count;
 
-        dc.FillRect(bounds, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.45));
+        dc.FillRect(bounds, tokens.Surface);
 
-        // Subtle orbital guide in Carousel / Helix modes
-        if (mode == "carousel")
+        // Compute 3D plane transforms & sort back-to-front by world Z
+        for (int i = 0; i < n; i++)
         {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            float cy = bounds.Top + bounds.Height * 0.56f;
-            var pb = new PathBuilder();
-            pb.AddEllipse(new Rect(cx - bounds.Width * 0.39f, cy - bounds.Height * 0.12f, bounds.Width * 0.78f, bounds.Height * 0.24f));
-            dc.StrokePath(pb.ToPath(), ArcColor.WithOpacity(tokens.BorderStrong, 0.35), new Stroke(1f));
+            double vel = _progress[i].Velocity;
+            double fLift = LayoutMorphEngine.FlightLift(_travel[i], vel);
+            double fTilt = LayoutMorphEngine.FlightTilt(_travelDx[i], vel);
+            var plane = LayoutMorphEngine.CardTransform(_currentPoses[i], _lift[i].Value, fLift, fTilt, _currentCamera, _scrollY, _recede.Value);
+            _screenMatrices[i] = LayoutMorphEngine.ScreenMatrix(plane, metrics.Perspective, stageSize);
+
+            var center3 = plane.Transform(_currentPoses[i].Width * 0.5, _currentPoses[i].Height * 0.5, 0);
+            _drawOrder[i] = i;
+            // Opened card always draws last (on top); hovered stack card gets slight boost
+            _drawDepths[i] = i == _opened ? 1e9 : center3.Z + (i == _hovered ? 40.0 : 0.0) + i * 1e-5;
         }
-        else if (mode == "helix")
+        Array.Sort(_drawDepths, _drawOrder);
+
+        // Draw cards in painter's order:
+        // 1) CPU frustum cull offscreen cards
+        // 2) Pure 2D affine cards (Grid/Masonry/List/settled Stack) bypass PushPerspectiveLayer completely!
+        // 3) True 3D perspective cards pass TIGHT LayerOptions.Bounds (20-50x smaller offscreen textures!)
+        // 4) Retained per-card DisplayList cache eliminates re-recording during spin/hover/flat frames!
+        for (int k = 0; k < n; k++)
         {
-            float cx = bounds.Left + bounds.Width * 0.5f;
-            dc.DrawLine(new Point(cx, bounds.Top + 20f), new Point(cx, bounds.Bottom - 20f), ArcColor.WithOpacity(tokens.BorderStrong, 0.32), new Stroke(1f));
-        }
+            int i = _drawOrder[k];
+            ref readonly var pose = ref _currentPoses[i];
+            double opacity = pose.Opacity * (i == _opened ? 1.0 : _openDim.Value);
+            if (opacity <= 0.015) continue;
 
-        for (int k = 0; k < _drawOrder.Length; k++)
-        {
-            int idx = _drawOrder[k];
-            if ((uint)idx >= (uint)_cards.Length || idx >= _lastItems.Count) continue;
-            ref var c = ref _cards[idx];
-            if (c.Alpha <= 0.03f) continue;
+            ref readonly var sm = ref _screenMatrices[i];
+            float w = (float)pose.Width;
+            float h = (float)pose.Height;
+            if (!IsCardVisible(in sm, w, h, bounds)) continue;
 
-            var item = _lastItems[idx];
-            bool isSel = string.Equals(item.Id, activeId, StringComparison.Ordinal);
-            bool isHov = idx == _hoveredIndex;
-            Color accent = BlockParts.SeriesColor(item.ColorIndex);
+            bool hovered = i == _hovered;
+            bool isOpen = i == _opened;
+            float fOpacity = (float)Math.Clamp(opacity, 0, 1);
+            var localBounds = new Rect(-2f, -2f, w + 4f, h + (isOpen ? 14f : 7f));
+            bool sizeSettled = !_progress[i].IsMoving && _delays[i] <= 0;
+            DisplayList? cardList = sizeSettled
+                ? GetOrBuildCardDisplayList(i, te, _items[i], in pose, hovered, isOpen, in metrics, tokens)
+                : null;
 
-            dc.Save();
-            float liftY = isHov && !isSel ? -4f : 0f;
-            dc.Translate(c.X, c.Y + liftY);
-            if (MathF.Abs(c.RotDeg) > 0.05f)
+            if (TryToAffine2D(in sm, out var mat2d))
             {
-                dc.Transform(Matrix3x2.CreateRotation(c.RotDeg * (MathF.PI / 180f)));
-            }
-
-            var rect = new Rect(-c.W * 0.5f, -c.H * 0.5f, c.W, c.H);
-            float corner = MathF.Min(11f, MathF.Min(c.W, c.H) * 0.16f);
-
-            // Soft elevation shadow
-            var shadowRect = new Rect(rect.Left, rect.Top + 3f, rect.Width, rect.Height);
-            dc.FillRoundRect(new RoundRect(shadowRect, corner), Color.FromRgba(0, 0, 0, (byte)(c.Alpha * (isSel ? 36 : 18))));
-
-            // Card surface & border
-            dc.FillRoundRect(new RoundRect(rect, corner), ArcColor.WithOpacity(tokens.Surface, c.Alpha * 0.98));
-            dc.StrokeRoundRect(
-                new RoundRect(rect, corner),
-                ArcColor.WithOpacity(isSel ? tokens.Accent : (isHov ? tokens.BorderStrong : tokens.Border), c.Alpha),
-                new Stroke(isSel ? 1.8f : 1f));
-
-            bool isListShape = mode == "list" || c.W > c.H * 3.2f;
-            if (isListShape)
-            {
-                // Horizontal List row layout: leading artwork swatch + title/category + metric on right
-                float artSize = MathF.Max(18f, c.H - 12f);
-                var artRect = new Rect(rect.Left + 6f, rect.Top + 6f, artSize, artSize);
-                DrawCardArtwork(dc, artRect, idx, accent, c.Alpha, tokens);
-
-                float tx = artRect.Right + 10f;
-                float maxW = MathF.Max(40f, rect.Right - tx - 72f);
-                _text.Draw(dc, te, item.Title, new Point(tx, rect.Top + c.H * 0.26f), ArcColor.WithOpacity(tokens.Foreground, c.Alpha), 11f, FontWeight.SemiBold, maxWidth: maxW);
-                if (c.H >= 32f)
+                // Zero-offscreen 2D affine fast path (Grid, Masonry, List, settled Stack!)
+                dc.Save();
+                dc.Transform(in mat2d);
+                if (fOpacity < 0.995f)
                 {
-                    _text.Draw(dc, te, item.Category + " · " + item.Detail, new Point(tx, rect.Top + c.H * 0.57f), ArcColor.WithOpacity(tokens.TextMuted, c.Alpha), 9.5f, FontWeight.Normal, maxWidth: maxW);
+                    dc.PushLayer(new LayerOptions(fOpacity, bounds: localBounds));
+                    if (cardList is not null) dc.DrawDisplayList(cardList);
+                    else DrawCardLocal(dc, te, _items[i], in pose, hovered, isOpen, in metrics, tokens);
+                    dc.PopLayer();
                 }
-                _text.Draw(dc, te, item.Metric, new Point(rect.Right - 10f, rect.Top + c.H * 0.5f), ArcColor.WithOpacity(tokens.Foreground, c.Alpha), 11f, FontWeight.SemiBold, tabular: true, alignX: 1f, alignY: 0.5f);
+                else
+                {
+                    if (cardList is not null) dc.DrawDisplayList(cardList);
+                    else DrawCardLocal(dc, te, _items[i], in pose, hovered, isOpen, in metrics, tokens);
+                }
+                dc.Restore();
             }
             else
             {
-                // Vertical gallery card layout: procedural cover artwork on top + crisp metadata footer
-                float pad = MathF.Max(4f, MathF.Min(7f, c.W * 0.06f));
-                float footerH = MathF.Min(34f, c.H * 0.42f);
-                float artH = MathF.Max(14f, c.H - footerH - pad * 2f);
-                var artRect = new Rect(rect.Left + pad, rect.Top + pad, MathF.Max(12f, c.W - pad * 2f), artH);
-                DrawCardArtwork(dc, artRect, idx, accent, c.Alpha, tokens);
-
-                float textTop = artRect.Bottom + 4f;
-                float textW = MathF.Max(20f, c.W - pad * 2f);
-                float titleSize = Math.Clamp(c.W * 0.095f, 8.5f, 11.5f);
-                _text.Draw(dc, te, item.Title, new Point(rect.Left + pad, textTop), ArcColor.WithOpacity(tokens.Foreground, c.Alpha), titleSize, FontWeight.SemiBold, maxWidth: textW);
-                if (footerH >= 24f)
-                {
-                    float subSize = Math.Clamp(c.W * 0.08f, 8f, 10f);
-                    _text.Draw(dc, te, item.Category, new Point(rect.Left + pad, textTop + titleSize + 2f), ArcColor.WithOpacity(tokens.TextMuted, c.Alpha), subSize, FontWeight.Normal, maxWidth: textW * 0.58f);
-                    _text.Draw(dc, te, item.Metric, new Point(rect.Right - pad, textTop + titleSize + 2f), ArcColor.WithOpacity(accent, c.Alpha), subSize, FontWeight.SemiBold, tabular: true, alignX: 1f);
-                }
+                // True 3D perspective layer with tight card-sized offscreen bounds!
+                var m4 = sm.ToPerspectiveMatrix4x4();
+                dc.PushPerspectiveLayer(m4, new LayerOptions(fOpacity, bounds: localBounds), backfaceHidden: false);
+                if (cardList is not null) dc.DrawDisplayList(cardList);
+                else DrawCardLocal(dc, te, _items[i], in pose, hovered, isOpen, in metrics, tokens);
+                dc.PopLayer();
             }
-
-            dc.Restore();
         }
     }
 
-    private static void DrawCardArtwork(DrawingContext dc, Rect artRect, int idx, Color accent, float alpha, ArcDesignTokens tokens)
+    private static bool TryToAffine2D(in ShowpieceMatrix3x3 m, out System.Numerics.Matrix3x2 affine)
     {
-        float r = MathF.Min(7f, MathF.Min(artRect.Width, artRect.Height) * 0.18f);
-        Color baseTint = Oklch.MixOklab(tokens.SurfaceMuted, accent, 0.24);
-        Color deepTint = Oklch.MixOklab(accent, tokens.Foreground, 0.18);
-        dc.FillRoundRect(new RoundRect(artRect, r), ArcColor.WithOpacity(baseTint, alpha));
-
-        dc.Save();
-        dc.ClipRoundRect(new RoundRect(artRect, r));
-
-        float cx = artRect.Left + artRect.Width * 0.5f;
-        float cy = artRect.Top + artRect.Height * 0.5f;
-        float minD = MathF.Min(artRect.Width, artRect.Height);
-
-        // Bespoke deterministic vector motif per card (5 distinct visual styles)
-        switch (idx % 5)
+        if (Math.Abs(m.M13) < 1e-6 && Math.Abs(m.M23) < 1e-6 && Math.Abs(m.M33) > 1e-6)
         {
-            case 0: // Concentric orbital rings
-                dc.FillCircle(new Point(artRect.Left + artRect.Width * 0.72f, artRect.Top + artRect.Height * 0.34f), minD * 0.44f, ArcColor.WithOpacity(accent, alpha * 0.38));
-                ShowpieceCanvasText.StrokeCircle(dc, new Point(cx, cy), minD * 0.32f, ArcColor.WithOpacity(deepTint, alpha * 0.65), 1.3f);
-                dc.FillCircle(new Point(artRect.Left + artRect.Width * 0.3f, artRect.Top + artRect.Height * 0.65f), minD * 0.18f, ArcColor.WithOpacity(accent, alpha * 0.75));
-                break;
-            case 1: // Layered architectural columns
-                for (int b = 0; b < 4; b++)
-                {
-                    float bw = artRect.Width * 0.14f;
-                    float bh = artRect.Height * (0.34f + ((idx + b * 3) % 4) * 0.16f);
-                    float bx = artRect.Left + artRect.Width * (0.14f + b * 0.2f);
-                    dc.FillRoundRect(new RoundRect(new Rect(bx, artRect.Bottom - bh - 4f, bw, bh), 3f), ArcColor.WithOpacity(b == 2 ? accent : deepTint, alpha * (0.32 + b * 0.14)));
-                }
-                break;
-            case 2: // Diagonal light ribbon & sphere
-                ShowpieceCanvasText.FillQuad(
-                    dc,
-                    new Point(artRect.Left - 4f, artRect.Bottom),
-                    new Point(artRect.Right * 0.6f + artRect.Left * 0.4f, artRect.Top),
-                    new Point(artRect.Right + 4f, artRect.Top),
-                    new Point(artRect.Right * 0.4f + artRect.Left * 0.6f, artRect.Bottom),
-                    ArcColor.WithOpacity(accent, alpha * 0.28));
-                dc.FillCircle(new Point(cx, cy), minD * 0.24f, ArcColor.WithOpacity(accent, alpha * 0.85));
-                break;
-            case 3: // Minimal grid tiles
-                float tw = artRect.Width * 0.24f;
-                float th = artRect.Height * 0.30f;
-                for (int r0 = 0; r0 < 2; r0++)
-                {
-                    for (int c0 = 0; c0 < 3; c0++)
-                    {
-                        var tr = new Rect(artRect.Left + artRect.Width * 0.1f + c0 * (tw + 4f), artRect.Top + artRect.Height * 0.16f + r0 * (th + 4f), tw, th);
-                        dc.FillRoundRect(new RoundRect(tr, 3f), ArcColor.WithOpacity((r0 + c0) % 2 == 0 ? accent : deepTint, alpha * 0.38));
-                    }
-                }
-                break;
-            default: // Horizon wave silhouette
-                var pb = new PathBuilder();
-                pb.MoveTo(new Point(artRect.Left, artRect.Bottom));
-                pb.LineTo(new Point(artRect.Left, cy + minD * 0.08f));
-                pb.CubicTo(
-                    new Point(artRect.Left + artRect.Width * 0.33f, artRect.Top + artRect.Height * 0.14f),
-                    new Point(artRect.Left + artRect.Width * 0.66f, artRect.Bottom - artRect.Height * 0.12f),
-                    new Point(artRect.Right, cy - minD * 0.12f));
-                pb.LineTo(new Point(artRect.Right, artRect.Bottom));
-                pb.Close();
-                dc.FillPath(pb.ToPath(), ArcColor.WithOpacity(accent, alpha * 0.48));
-                dc.FillCircle(new Point(artRect.Left + artRect.Width * 0.78f, artRect.Top + artRect.Height * 0.26f), minD * 0.14f, ArcColor.WithOpacity(deepTint, alpha * 0.72));
-                break;
+            double invW = 1.0 / m.M33;
+            affine = new System.Numerics.Matrix3x2(
+                (float)(m.M11 * invW), (float)(m.M12 * invW),
+                (float)(m.M21 * invW), (float)(m.M22 * invW),
+                (float)(m.M31 * invW), (float)(m.M32 * invW));
+            return true;
+        }
+        affine = default;
+        return false;
+    }
+
+    private static bool IsCardVisible(in ShowpieceMatrix3x3 m, float w, float h, Rect bounds)
+    {
+        var p0 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(0, 0));
+        var p1 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(w, 0));
+        var p2 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(w, h));
+        var p3 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(0, h));
+        double minX = Math.Min(Math.Min(p0.X, p1.X), Math.Min(p2.X, p3.X));
+        double maxX = Math.Max(Math.Max(p0.X, p1.X), Math.Max(p2.X, p3.X));
+        double minY = Math.Min(Math.Min(p0.Y, p1.Y), Math.Min(p2.Y, p3.Y));
+        double maxY = Math.Max(Math.Max(p0.Y, p1.Y), Math.Max(p2.Y, p3.Y));
+        return maxX >= bounds.Left - 12 && minX <= bounds.Right + 12 && maxY >= bounds.Top - 12 && minY <= bounds.Bottom + 12;
+    }
+
+    private DisplayList GetOrBuildCardDisplayList(
+        int index, TextEngine? te, MorphCardItem item, in LayoutMorphPose pose,
+        bool hovered, bool isOpen, in LayoutMorphMetrics metrics, ArcDesignTokens tokens)
+    {
+        int wq = (int)Math.Round(pose.Width * 4.0);
+        int hq = (int)Math.Round(pose.Height * 4.0);
+        int rq = (int)Math.Round(pose.Radius * 4.0);
+        int mwq = (int)Math.Round(pose.MediaWidth * 4.0);
+        int mhq = (int)Math.Round(pose.MediaHeight * 4.0);
+
+        ref var entry = ref _cardCaches[index];
+        if (entry.List is not null
+            && entry.Wq == wq && entry.Hq == hq && entry.RadQ == rq
+            && entry.Mwq == mwq && entry.Mhq == mhq
+            && entry.Caption == pose.Caption
+            && entry.Hovered == hovered && entry.IsOpen == isOpen
+            && entry.Surface == tokens.SurfaceRaised && entry.Border == tokens.Border)
+        {
+            return entry.List;
         }
 
+        using var cardDc = new DrawingContext(1024);
+        DrawCardLocal(cardDc, te, item, in pose, hovered, isOpen, in metrics, tokens);
+        var built = cardDc.Finish();
+        entry = new CardCacheEntry
+        {
+            List = built,
+            Wq = wq, Hq = hq, RadQ = rq, Mwq = mwq, Mhq = mhq,
+            Caption = pose.Caption,
+            Hovered = hovered, IsOpen = isOpen,
+            Surface = tokens.SurfaceRaised, Border = tokens.Border,
+        };
+        return built;
+    }
+
+    private void DrawCardLocal(
+        DrawingContext dc, TextEngine? te, MorphCardItem item, in LayoutMorphPose pose,
+        bool hovered, bool isOpen, in LayoutMorphMetrics metrics, ArcDesignTokens tokens)
+    {
+        float w = (float)pose.Width;
+        float h = (float)pose.Height;
+        float rad = (float)pose.Radius;
+        var cardRect = new Rect(0, 0, w, h);
+
+        // Soft drop shadow
+        dc.FillRoundRect(new RoundRect(new Rect(0, isOpen ? 10f : 3f, w, h), rad),
+            Color.FromRgba(0, 0, 0, (byte)(isOpen ? 36 : hovered ? 26 : 14)));
+
+        // Card shell
+        dc.FillRoundRect(new RoundRect(cardRect, rad), tokens.SurfaceRaised);
+        dc.StrokeRoundRect(new RoundRect(cardRect, rad),
+            hovered || isOpen ? tokens.BorderStrong : tokens.Border, ShowpieceCanvasText.Stroke1);
+
+        // Media artwork box
+        var mediaRect = new Rect((float)pose.MediaX, (float)pose.MediaY, (float)pose.MediaWidth, (float)pose.MediaHeight);
+        if (mediaRect.Width > 2f && mediaRect.Height > 2f)
+        {
+            DrawArtwork(dc, te, item, mediaRect, (float)pose.MediaRadius, tokens);
+        }
+
+        // Caption layers depending on layout
+        if (pose.Caption == LayoutMorphCaption.Compact && te is not null)
+        {
+            float cy = mediaRect.Bottom + 6f;
+            _text.Draw(dc, te, item.Title, new Point(8f, cy), tokens.Foreground, 11.5f, FontWeight.Medium, false, w - 16f);
+            _text.Draw(dc, te, item.Metric, new Point(8f, cy + 15f), tokens.TextMuted, 10.5f, FontWeight.Normal, true, w - 16f);
+        }
+        else if (pose.Caption == LayoutMorphCaption.Row && te is not null)
+        {
+            float tx = mediaRect.Right + 10f;
+            float maxW = MathF.Max(40f, w - tx - 68f);
+            _text.Draw(dc, te, item.Title, new Point(tx, 11f), tokens.Foreground, 13f, FontWeight.Medium, false, maxW);
+            _text.Draw(dc, te, item.Category, new Point(tx, 29f), tokens.TextMuted, 11.5f, FontWeight.Normal, false, maxW);
+            _text.Draw(dc, te, item.Metric, new Point(w - 12f, 19f), tokens.TextSecondary, 12.5f, FontWeight.Medium, true, float.PositiveInfinity, 1f, 0f);
+        }
+        else if (pose.Caption == LayoutMorphCaption.Detail && te is not null)
+        {
+            float cy = mediaRect.Bottom + 12f;
+            _text.Draw(dc, te, item.Title, new Point(14f, cy), tokens.Foreground, 14f, FontWeight.Medium, false, w - 92f);
+            _text.Draw(dc, te, item.Metric, new Point(w - 14f, cy + 1f), tokens.Foreground, 13.5f, FontWeight.Medium, true, float.PositiveInfinity, 1f, 0f);
+            _text.Draw(dc, te, item.Category, new Point(14f, cy + 22f), tokens.TextMuted, 12f, FontWeight.Normal, false, w - 28f);
+        }
+        else if (pose.Caption == LayoutMorphCaption.Sheet && te is not null)
+        {
+            bool hero = item.VisualKind is "lamp" or "chair" or "pourover" or "desk" or "print";
+            LayoutMorphEngine.OpenPose(metrics, hero, out var sheet);
+            float sx = (float)sheet.Left;
+            float sy = (float)sheet.Top;
+            float sw = MathF.Max(80f, w - sx - (float)sheet.Right);
+
+            if (!ReferenceEquals(_cachedUpperCatSrc, item.Category))
+            {
+                _cachedUpperCatSrc = item.Category;
+                _cachedUpperCat = item.Category.ToUpperInvariant();
+            }
+            _text.Draw(dc, te, _cachedUpperCat, new Point(sx, sy), tokens.TextMuted, 10.5f, FontWeight.Medium);
+            _text.Draw(dc, te, item.Title, new Point(sx, sy + 18f), tokens.Foreground, 20f, FontWeight.SemiBold, false, sw);
+            _text.Draw(dc, te, item.Metric, new Point(sx, sy + 48f), tokens.Accent, 16f, FontWeight.Medium, true);
+
+            // Description lines (cached per open item & width)
+            float dy = sy + 80f;
+            foreach (string line in GetWrappedDetail(item.Detail, Math.Max(22, (int)(sw / 7.2f))))
+            {
+                _text.Draw(dc, te, line, new Point(sx, dy), tokens.TextSecondary, 13f, FontWeight.Normal, false, sw);
+                dy += 19f;
+            }
+
+            // Action pill + Close hint at bottom
+            var actRect = new Rect(sx, h - 54f, 116f, 34f);
+            dc.FillRoundRect(new RoundRect(actRect, 10f), tokens.Foreground);
+            _text.Draw(dc, te, item.ActionText, new Point(actRect.Left + actRect.Width * 0.5f, actRect.Top + 17f),
+                tokens.Background, 12.5f, FontWeight.Medium, false, float.PositiveInfinity, 0.5f, 0.5f);
+
+            var closeRect = new Rect(w - 40f, 14f, 26f, 26f);
+            dc.FillRoundRect(new RoundRect(closeRect, 13f), tokens.SurfaceMuted);
+            _text.Draw(dc, te, "✕", new Point(closeRect.Left + 13f, closeRect.Top + 13f), tokens.TextSecondary, 11f, FontWeight.Medium, false, float.PositiveInfinity, 0.5f, 0.5f);
+        }
+    }
+
+    private void DrawArtwork(DrawingContext dc, TextEngine? te, MorphCardItem item, Rect r, float rad, ArcDesignTokens tokens)
+    {
+        (Color Top, Color Bottom, Color Shape) pal = (item.PaletteIndex % 6) switch
+        {
+            0 => (Color.FromRgb(233, 224, 212), Color.FromRgb(198, 184, 166), Color.FromRgb(84, 72, 60)),
+            1 => (Color.FromRgb(212, 224, 236), Color.FromRgb(166, 188, 210), Color.FromRgb(56, 76, 98)),
+            2 => (Color.FromRgb(210, 228, 218), Color.FromRgb(164, 194, 178), Color.FromRgb(52, 82, 68)),
+            3 => (Color.FromRgb(234, 216, 206), Color.FromRgb(198, 166, 152), Color.FromRgb(94, 62, 52)),
+            4 => (Color.FromRgb(224, 216, 236), Color.FromRgb(182, 170, 204), Color.FromRgb(74, 64, 96)),
+            _ => (Color.FromRgb(228, 224, 206), Color.FromRgb(192, 186, 154), Color.FromRgb(82, 78, 56)),
+        };
+
+        // Ground fill (clipped cleanly by GPU analytic ClipRoundRect, so inner fills can be fast FillRect!)
+        dc.Save();
+        dc.ClipRoundRect(new RoundRect(r, rad));
+        dc.FillRect(r, pal.Top);
+        var lower = new Rect(r.Left, r.Top + r.Height * 0.55f, r.Width, r.Height * 0.45f);
+        dc.FillRect(lower, ArcColor.WithOpacity(pal.Bottom, 0.72));
+
+        float cx = r.Left + r.Width * 0.5f;
+        float cy = r.Top + r.Height * 0.5f;
+        float s = MathF.Min(r.Width, r.Height);
+
+        if (item.VisualKind == "portrait")
+        {
+            // Abstract designer portrait (matches LayoutMorphDemoData.DrawPortrait)
+            dc.FillCircle(new Point(cx, r.Top + r.Height * 0.88f), s * 0.36f, ArcColor.WithOpacity(pal.Shape, 0.78));
+            dc.FillCircle(new Point(cx, r.Top + r.Height * 0.40f), s * 0.17f, Color.FromRgb(198, 188, 176));
+            dc.FillCircle(new Point(cx, r.Top + r.Height * 0.35f), s * 0.175f, ArcColor.WithOpacity(pal.Shape, 0.90));
+            dc.FillCircle(new Point(cx, r.Top + r.Height * 0.42f), s * 0.155f, Color.FromRgb(210, 200, 188));
+        }
+        else if (item.VisualKind is "lamp" or "chair" or "pourover" or "desk" or "print")
+        {
+            // Soft sunlit orb + dark table band + clean object silhouette
+            dc.FillCircle(new Point(r.Left + r.Width * 0.35f, r.Top + r.Height * 0.28f), s * 0.34f, Color.FromRgba(255, 250, 238, 110));
+            dc.FillRect(new Rect(r.Left, r.Top + r.Height * 0.72f, r.Width, r.Height * 0.28f), ArcColor.WithOpacity(pal.Shape, 0.85));
+            if (item.VisualKind == "lamp")
+            {
+                dc.FillRect(new Rect(cx - s * 0.02f, r.Top + r.Height * 0.26f, s * 0.04f, r.Height * 0.46f), pal.Shape);
+                dc.FillRoundRect(new RoundRect(new Rect(cx - s * 0.20f, r.Top + r.Height * 0.20f, s * 0.40f, s * 0.14f), s * 0.07f), pal.Shape);
+            }
+            else if (item.VisualKind == "print")
+            {
+                var frame = new Rect(r.Left + r.Width * 0.18f, r.Top + r.Height * 0.14f, r.Width * 0.64f, r.Height * 0.52f);
+                dc.FillRoundRect(new RoundRect(frame, 4f), Color.FromRgb(248, 246, 242));
+                dc.FillCircle(new Point(frame.Left + frame.Width * 0.5f, frame.Top + frame.Height * 0.44f), s * 0.11f, Color.FromRgb(244, 212, 166));
+            }
+            else
+            {
+                dc.FillRoundRect(new RoundRect(new Rect(cx - s * 0.24f, r.Top + r.Height * 0.44f, s * 0.48f, r.Height * 0.28f), 6f), pal.Shape);
+            }
+        }
+        else
+        {
+            // Minimalist typographic cover (like Arc's cover cards)
+            dc.FillCircle(new Point(r.Right - s * 0.22f, r.Top + s * 0.24f), s * 0.16f, ArcColor.WithOpacity(pal.Shape, 0.14));
+            if (te is not null && r.Width >= 60f)
+            {
+                float pad = MathF.Max(7f, s * 0.11f);
+                float tsz = Math.Clamp(s * 0.125f, 10f, 18f);
+                _text.Draw(dc, te, item.Title, new Point(r.Left + pad, r.Top + pad), pal.Shape, tsz, FontWeight.SemiBold, false, r.Width - pad * 2f);
+                _text.Draw(dc, te, item.Metric, new Point(r.Left + pad, r.Bottom - pad - tsz * 0.9f), ArcColor.WithOpacity(pal.Shape, 0.78), tsz * 0.88f, FontWeight.Medium, true);
+            }
+        }
         dc.Restore();
     }
 
-    private void InvalidateSurface()
+    private string? _wrapCacheText;
+    private int _wrapCacheCols;
+    private List<string> _wrapCacheLines = [];
+
+    private List<string> GetWrappedDetail(string text, int maxChars)
     {
-        _paintVersion++;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (string.Equals(_wrapCacheText, text, StringComparison.Ordinal) && _wrapCacheCols == maxChars)
+            return _wrapCacheLines;
+        _wrapCacheText = text;
+        _wrapCacheCols = maxChars;
+        _wrapCacheLines = WrapText(text, maxChars);
+        return _wrapCacheLines;
     }
 
-    private static readonly MorphCardItem[] DefaultItems =
-    [
-        new("m1", "Checkout Flow", "Commerce", "99.4%", "Stripe & Apple Pay conversion across web and mobile.", 0),
-        new("m2", "Realtime Sync", "Core", "38 ms", "Median CRDT delta propagation across 14 edge PoPs.", 1),
-        new("m3", "Search Engine", "Discovery", "1.4M/d", "Semantic + lexical queries served with zero timeouts.", 2),
-        new("m4", "Billing Ledger", "Finance", "$418K", "Automated metered invoicing with real-time dunning.", 3),
-        new("m5", "Webhook Bus", "Developer", "99.98%", "Signed event delivery with exponential backoff queues.", 4),
-        new("m6", "AI Copilot", "Assistant", "4.8/5", "Inline workflow suggestions rated by active builders.", 5),
-        new("m7", "Audit Trail", "Security", "SOC2 II", "Immutable append-only activity stream with exports.", 0),
-        new("m8", "Asset CDN", "Media", "94% hit", "AVIF/WebP image transforms cached at the edge.", 1),
-        new("m9", "Design Tokens", "System", "142 vars", "OKLCH semantic palettes synced across light and dark.", 2),
-        new("m10", "Spring Physics", "Motion", "120 fps", "Interruptible velocity-preserving UI springs.", 3),
-        new("m11", "Edge Auth", "Identity", "12 ms", "Passkey and OIDC verification in 28 regions.", 4),
-        new("m12", "Live Presence", "Collab", "8.2K", "Concurrent cursors and selection highlights.", 5),
-        new("m13", "Query Studio", "Analytics", "210 ms", "Columnar rollups with instant chart drilldowns.", 0),
-        new("m14", "Feature Flags", "Release", "100%", "Deterministic cohort bucketing with instant rollback.", 1),
-        new("m15", "Email Flows", "Growth", "44.2%", "Transactional digests and lifecycle onboarding.", 2),
-        new("m16", "Mobile Shell", "iOS", "44 px", "Touch-first sheets, haptics and wheel pickers.", 3),
-        new("m17", "Vector Icons", "Craft", "1,400+", "Pixel-aligned Lucide stroke paths rendered natively.", 4),
-        new("m18", "AOT Compiler", "Runtime", "0 IL2026", "Zero-reflection native binaries with instant cold start.", 5),
-        new("m19", "Alert Router", "Ops", "< 4 s", "On-call escalation and incident timeline sync.", 0),
-        new("m20", "Docs Search", "Content", "98% CSAT", "Instant command palette and AI markdown endpoints.", 1),
-        new("m21", "Rate Limiter", "Edge", "4.2M/s", "Distributed token buckets with burst protection.", 2),
-        new("m22", "Usage Meter", "Billing", "Real-time", "Sub-second aggregation for seat and API tiers.", 3),
-        new("m23", "Theme Studio", "Brand", "6 presets", "Live accent hue, radius, and surface elevation tuning.", 4),
-        new("m24", "Canvas Engine", "Graphics", "Metal/DX", "Retained display lists with GPU scissor fast-paths.", 5),
-    ];
+    private static List<string> WrapText(string text, int maxChars)
+    {
+        var lines = new List<string>();
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string cur = "";
+        foreach (var w in words)
+        {
+            if (cur.Length + w.Length + 1 > maxChars && cur.Length > 0)
+            {
+                lines.Add(cur);
+                cur = w;
+            }
+            else cur = cur.Length == 0 ? w : $"{cur} {w}";
+        }
+        if (cur.Length > 0) lines.Add(cur);
+        return lines;
+    }
+
+    // ---- Input & Hit-testing via projective unprojection ----
+
+    private int HitTestCard(Point local)
+    {
+        var sp = ShowpiecePoint.FromPoint(local);
+        for (int k = _drawOrder.Length - 1; k >= 0; k--)
+        {
+            int i = _drawOrder[k];
+            ref readonly var pose = ref _currentPoses[i];
+            if (pose.Opacity <= 0.05) continue;
+            if (ShowpieceProjection.TryUnproject(_screenMatrices[i], sp, out var planePt))
+            {
+                if (planePt.X >= 0 && planePt.X <= pose.Width && planePt.Y >= 0 && planePt.Y <= pose.Height)
+                    return i;
+            }
+        }
+        return -1;
+    }
+
+    private Point ToLocal(Point clientPos)
+    {
+        var el = _surfaceRef.Current;
+        if (el is null) return clientPos;
+        var r = el.GetBoundingClientRect();
+        return new Point(clientPos.X - r.Left, clientPos.Y - r.Top);
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        _dragging = true;
+        _dragMoved = false;
+        _downPos = e.Position;
+        _lastPos = e.Position;
+        _rawFront = _front.Value;
+        _dragVelPx = 0;
+        _lastMoveUtc = DateTime.UtcNow;
+        _surfaceRef.Current?.Focus();
+    }
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        var local = ToLocal(e.Position);
+        var mode = ParseMode(_mode.Peek());
+
+        if (_dragging && _opened < 0 && mode is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
+        {
+            double dx = e.Position.X - _lastPos.X;
+            double dy = e.Position.Y - _lastPos.Y;
+            if (!_dragMoved && ShowpieceHelpers.Hypot(e.Position.X - _downPos.X, e.Position.Y - _downPos.Y) > 5.0)
+                _dragMoved = true;
+
+            var now = DateTime.UtcNow;
+            double dt = Math.Max(0.004, (now - _lastMoveUtc).TotalSeconds);
+            _lastMoveUtc = now;
+            _lastPos = e.Position;
+
+            if (_dragMoved)
+            {
+                double deltaPx = mode == LayoutMorphMode.Helix ? (dx - dy * 0.4) : dx;
+                _dragVelPx = _dragVelPx * 0.4 + (deltaPx / dt) * 0.6;
+                var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+                double arc = Math.Max(1.0, LayoutMorphEngine.ArcPerCard(mode, metrics));
+                _rawFront -= deltaPx / arc;
+                double stretched = LayoutMorphEngine.StretchFront(_rawFront, _items.Count, arc, metrics.InnerHeight);
+                _front.Jump(stretched);
+                UpdateRingPoses(mode, stretched);
+                InvalidateSurface();
+            }
+            return;
+        }
+
+        if (!_dragging && _opened < 0)
+        {
+            int hit = HitTestCard(local);
+            if (hit != _hovered)
+            {
+                if (_hovered >= 0 && _hovered < _lift.Length)
+                {
+                    if (Animates) _lift[_hovered].SpringTo(0, ShowpieceSprings.MorphLift);
+                    else _lift[_hovered].Jump(0);
+                }
+                _hovered = hit;
+                if (_hovered >= 0 && _hovered < _lift.Length)
+                {
+                    if (Animates) _lift[_hovered].SpringTo(1, ShowpieceSprings.MorphLift);
+                    else _lift[_hovered].Jump(1);
+                }
+                StartOrInvalidate();
+            }
+        }
+    }
+
+    private void OnStagePointerUp(PointerEvent e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        var mode = ParseMode(_mode.Peek());
+
+        if (_dragMoved && mode is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
+        {
+            var metrics = new LayoutMorphMetrics(_stageBounds.Width, _stageBounds.Height);
+            double arc = Math.Max(1.0, LayoutMorphEngine.ArcPerCard(mode, metrics));
+            double snapped = Math.Clamp(LayoutMorphEngine.SnapFront(_front.Value, _dragVelPx, arc), 0, Math.Max(0, _items.Count - 1));
+            _activeIndex.Value = (int)snapped;
+            if (Animates) _front.SpringTo(snapped, ShowpieceSprings.MorphSnap, -_dragVelPx / arc);
+            else { _front.Jump(snapped); UpdateRingPoses(mode, snapped); }
+            StartOrInvalidate();
+            return;
+        }
+
+        var local = ToLocal(e.Position);
+        if (_opened >= 0)
+        {
+            int hitOpen = HitTestCard(local);
+            if (hitOpen != _opened)
+            {
+                CloseCard();
+                return;
+            }
+            // Check close button top-right or action button bottom-left inside opened card
+            if (ShowpieceProjection.TryUnproject(_screenMatrices[_opened], ShowpiecePoint.FromPoint(local), out var p))
+            {
+                var pose = _currentPoses[_opened];
+                if (p.X >= pose.Width - 46 && p.Y <= 46) { CloseCard(); return; }
+                if (p.Y >= pose.Height - 62)
+                {
+                    _actionMessage.Value = $"{_items[_opened].Title}: {_items[_opened].ActionText} ✓";
+                    return;
+                }
+            }
+            return;
+        }
+
+        int hit = HitTestCard(local);
+        if (hit >= 0) OpenCard(hit);
+    }
+
+    private void OnStageWheel(WheelEvent e)
+    {
+        var mode = ParseMode(_mode.Peek());
+        if (_opened >= 0) return;
+
+        if (mode is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
+        {
+            e.PreventDefault();
+            double step = Math.Sign(e.DeltaY + e.DeltaX);
+            if (step == 0) return;
+            double next = Math.Clamp(Math.Round(_front.Target + step), 0, Math.Max(0, _items.Count - 1));
+            _activeIndex.Value = (int)next;
+            if (Animates) _front.SpringTo(next, ShowpieceSprings.MorphSnap);
+            else { _front.Jump(next); UpdateRingPoses(mode, next); }
+            StartOrInvalidate();
+        }
+        else if (mode == LayoutMorphMode.List && _scrollRange > 0)
+        {
+            e.PreventDefault();
+            _scrollY = Math.Clamp(_scrollY - e.DeltaY * 0.6, -_scrollRange, 0);
+            InvalidateSurface();
+        }
+    }
+
+    private void OnStageKeyDown(KeyEvent e)
+    {
+        var mode = ParseMode(_mode.Peek());
+        if (e.Key == "Escape" && _opened >= 0) { CloseCard(); e.PreventDefault(); return; }
+        if (mode is LayoutMorphMode.Carousel or LayoutMorphMode.Helix)
+        {
+            if (e.Key is "ArrowLeft" or "ArrowUp")
+            {
+                double next = Math.Clamp(Math.Round(_front.Target - 1), 0, Math.Max(0, _items.Count - 1));
+                _activeIndex.Value = (int)next;
+                if (Animates) _front.SpringTo(next, ShowpieceSprings.MorphSnap);
+                else { _front.Jump(next); UpdateRingPoses(mode, next); }
+                StartOrInvalidate();
+                e.PreventDefault();
+            }
+            else if (e.Key is "ArrowRight" or "ArrowDown")
+            {
+                double next = Math.Clamp(Math.Round(_front.Target + 1), 0, Math.Max(0, _items.Count - 1));
+                _activeIndex.Value = (int)next;
+                if (Animates) _front.SpringTo(next, ShowpieceSprings.MorphSnap);
+                else { _front.Jump(next); UpdateRingPoses(mode, next); }
+                StartOrInvalidate();
+                e.PreventDefault();
+            }
+        }
+    }
+
+    // ---- Build ----
+
+    protected override Node Build()
+    {
+        BuildCount++;
+        EnsureInitialized();
+        string activeMode = _mode.Value;
+        int openIdx = _openIndex.Value;
+        int activeIdx = Math.Clamp(_activeIndex.Value, 0, Math.Max(0, _items.Count - 1));
+        string actMsg = _actionMessage.Value;
+
+        _paintDelegate ??= PaintSurface;
+        var surface = new DrawingSurface(_paintDelegate)
+        {
+            Ref = _surfaceRef,
+            ClipToBounds = true,
+            Class = "w-full h-full block cursor-pointer select-none outline-none",
+            OnPointerDown = OnStagePointerDown,
+            OnPointerMove = OnStagePointerMove,
+            OnPointerUp = OnStagePointerUp,
+            OnWheel = OnStageWheel,
+            OnKeyDown = OnStageKeyDown,
+        };
+        surface.Attributes["tabindex"] = "0";
+        surface.Attributes["data-slot"] = "arc-layout-morph-surface";
+
+        var currentItem = _items.Count > 0 ? _items[openIdx >= 0 ? openIdx : activeIdx] : null;
+        string hint = activeMode is "carousel" or "helix"
+            ? "Drag or scroll to spin · Click any card to inspect"
+            : "Click any card to open detail · Hover stack cards to lift";
+
+        var stageFrame = new Div
+        {
+            Class = CompactLayout
+                ? "relative w-full h-[460px] rounded-xl overflow-hidden bg-surface"
+                : "relative w-full h-[540px] rounded-xl overflow-hidden bg-surface",
+            Children = [surface],
+        };
+
+        var footer = new Div
+        {
+            Class = "flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border text-xs text-muted",
+            Children =
+            [
+                new UIText(string.IsNullOrEmpty(actMsg)
+                    ? (currentItem is not null ? $"{_items.Count} items · {currentItem.Title} ({currentItem.Metric})" : $"{_items.Count} items")
+                    : actMsg)
+                { Class = "text-xs text-secondary font-medium" },
+                new UIText(hint) { Class = "text-xs text-muted" },
+            ],
+        };
+
+        var root = new Div
+        {
+            Class = BlockParts.Cn(
+                Framed
+                    ? "rounded-2xl border border-border bg-surface p-5 flex flex-col gap-4"
+                    : "flex flex-col gap-4",
+                Class),
+            Children =
+            [
+                new Div
+                {
+                    Class = "flex flex-wrap items-start justify-between gap-3",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-col gap-0.5",
+                            Children =
+                            [
+                                new UIText(Title) { Class = "text-[16px] leading-[18px] font-medium tracking-tight text-foreground" },
+                                new UIText(Subtitle) { Class = "text-[13px] leading-[18px] text-secondary" },
+                            ],
+                        },
+                        new SegmentedControl
+                        {
+                            Options = s_modeOptions,
+                            Value = activeMode,
+                            OnValueChange = SetMode,
+                        },
+                    ],
+                },
+                stageFrame,
+                footer,
+            ],
+        };
+        root.Attributes["data-slot"] = "arc-block-layout-morph";
+        ShowpieceHelpers.ApplyRest(root, Rest);
+        return root;
+    }
+
+    public static IReadOnlyList<MorphCardItem> DefaultItems { get; } = LayoutMorphEngine.CreateHarborLaneSpringEdit();
+
+    /// <summary>Returns the 14 Harbor Lane desk pieces for catalogue views.</summary>
+    public static IReadOnlyList<MorphCardItem> CreatePieces() => LayoutMorphEngine.CreatePieces();
+
+    /// <summary>Returns the 10 Harbor Lane designers for team views.</summary>
+    public static IReadOnlyList<MorphCardItem> CreateDesigners() => LayoutMorphEngine.CreateDesigners();
 }

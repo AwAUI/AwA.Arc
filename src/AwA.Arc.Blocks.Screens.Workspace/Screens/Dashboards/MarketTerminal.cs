@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -147,6 +146,7 @@ public sealed partial class MarketTerminal : Component
 
     private static readonly string[] s_months =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    private static readonly int[] s_timeStrides = [1, 2, 3, 4, 6, 12, 24, 48, 96, 192];
 
     private static readonly HashSet<string> s_marketHolidays = new(StringComparer.Ordinal)
     {
@@ -394,9 +394,14 @@ public sealed partial class MarketTerminal : Component
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
 
-    // Cached TextLayouts
+    // Cached TextLayouts & zero-alloc batched paint scratch buffers
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(256);
+    private Rect[] _volUpRects = new Rect[256];
+    private Rect[] _volDownRects = new Rect[256];
+    private Rect[] _barUpRects = new Rect[512];
+    private Rect[] _barDownRects = new Rect[512];
+    private Point[] _maPointsBuf = new Point[320];
 
     private bool _initialized;
     private bool _themeSubscribed;
@@ -580,7 +585,7 @@ public sealed partial class MarketTerminal : Component
                 new ChartToolbarLeaf { Owner = this, Version = _toolbarVersion },
                 new Div
                 {
-                    Class = "flex flex-1 flex-col min-w-0 min-h-0 px-4 pb-2 pt-1",
+                    Class = "flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden px-2 @[560px]:px-4! pb-2 pt-1",
                     Children = [chartSurface],
                 },
             ],
@@ -611,7 +616,7 @@ public sealed partial class MarketTerminal : Component
 
         var mainColumn = new Div
         {
-            Class = "flex flex-1 flex-col min-w-0 min-h-0 bg-surface",
+            Class = "flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-surface",
             Children =
             [
                 new HeaderLeaf { Owner = this, Version = _headerVersion },
@@ -642,7 +647,7 @@ public sealed partial class MarketTerminal : Component
         return BlockParts.Style(
             root,
             "arc-screen-market-terminal",
-            "relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "@container relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -675,7 +680,12 @@ public sealed partial class MarketTerminal : Component
     /// <summary>Selects a brokerage account by ID (<c>individual</c> or <c>roth</c>).</summary>
     public void SelectAccount(string accountId)
     {
-        if (!_accounts.Any(a => string.Equals(a.Id, accountId, StringComparison.Ordinal))) return;
+        bool found = false;
+        for (int i = 0; i < _accounts.Count; i++)
+        {
+            if (string.Equals(_accounts[i].Id, accountId, StringComparison.Ordinal)) { found = true; break; }
+        }
+        if (!found) return;
         _activeAccountId = accountId;
         _accountMenuOpen = false;
         _inspectedPositionTicker = null;
@@ -692,7 +702,12 @@ public sealed partial class MarketTerminal : Component
     /// <summary>Selects a watchlist by ID (<c>tech</c>, <c>momentum</c>, <c>income</c>, or custom).</summary>
     public void SelectWatchlist(string watchlistId)
     {
-        if (!_watchlists.Any(w => string.Equals(w.Id, watchlistId, StringComparison.Ordinal))) return;
+        bool found = false;
+        for (int i = 0; i < _watchlists.Count; i++)
+        {
+            if (string.Equals(_watchlists[i].Id, watchlistId, StringComparison.Ordinal)) { found = true; break; }
+        }
+        if (!found) return;
         _activeWatchlistId = watchlistId;
         _watchlistMenuOpen = false;
         Bump(_sidebarVersion);
@@ -1289,6 +1304,8 @@ public sealed partial class MarketTerminal : Component
         if (!TryToChartLocal(e.Position, out var local) || _activeBars.Count == 0) return;
         float plotW = MathF.Max(1f, _lastSurfaceW - RightAxisWidth);
 
+        bool dirty = false;
+
         if (_isPanning && e.PointerId == _panPointerId)
         {
             if (!_panMoved && MathF.Abs(local.X - _panStartX) >= DragSlopPx)
@@ -1300,7 +1317,13 @@ public sealed partial class MarketTerminal : Component
                 float dx = local.X - _panLastX;
                 _panLastX = local.X;
                 double span = Math.Max(1.0, _targetE - _targetS);
-                PanChart(-dx / (plotW / span), immediate: true);
+                double deltaBars = -dx / (plotW / span);
+                _targetS += deltaBars;
+                _targetE += deltaBars;
+                ClampTargets();
+                _viewS = _targetS;
+                _viewE = _targetE;
+                dirty = true;
             }
         }
 
@@ -1311,13 +1334,18 @@ public sealed partial class MarketTerminal : Component
             {
                 _hoveredCandleIdx = nextIdx;
                 _crossY = local.Y;
-                InvalidateChartPaint();
+                dirty = true;
             }
         }
         else if (_hoveredCandleIdx >= 0)
         {
             _hoveredCandleIdx = -1;
             _crossY = null;
+            dirty = true;
+        }
+
+        if (dirty)
+        {
             InvalidateChartPaint();
         }
     }
@@ -1485,7 +1513,7 @@ public sealed partial class MarketTerminal : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool reduced = EffectiveMotionLevel == ArcMotionLevel.Reduced;
@@ -1662,19 +1690,19 @@ public sealed partial class MarketTerminal : Component
             }
         }
 
-        // 3. Time Axis Vertical Gridlines & Bottom Ticks (rank 2 boundaries first, then rank 1)
-        int[] strides = [1, 2, 3, 4, 6, 12, 24, 48, 96, 192];
+        // 3. Time Axis Vertical Gridlines & Bottom Ticks (rank 2 boundaries first, then rank 1; zero heap alloc!)
         int stride = 384;
-        for (int s = 0; s < strides.Length; s++)
+        for (int s = 0; s < s_timeStrides.Length; s++)
         {
-            if (strides[s] * slotW >= 76f)
+            if (s_timeStrides[s] * slotW >= 76f)
             {
-                stride = strides[s];
+                stride = s_timeStrides[s];
                 break;
             }
         }
 
-        var placedTickXs = new List<float>(16);
+        Span<float> placedTickXs = stackalloc float[64];
+        int placedTickCount = 0;
         for (int pass = 2; pass >= 1; pass--)
         {
             float minGap = pass == 2 ? 60.8f : 76f;
@@ -1688,7 +1716,7 @@ public sealed partial class MarketTerminal : Component
                 if (tx < ox + 24f || tx > ox + plotW - 24f) continue;
 
                 bool tooClose = false;
-                for (int k = 0; k < placedTickXs.Count; k++)
+                for (int k = 0; k < placedTickCount; k++)
                 {
                     if (MathF.Abs(placedTickXs[k] - tx) < minGap)
                     {
@@ -1698,7 +1726,10 @@ public sealed partial class MarketTerminal : Component
                 }
                 if (tooClose) continue;
 
-                placedTickXs.Add(tx);
+                if (placedTickCount < placedTickXs.Length)
+                {
+                    placedTickXs[placedTickCount++] = tx;
+                }
                 float lineX = MathF.Round(tx) + 0.5f;
                 dc.DrawLine(new Point(lineX, oy + priceTop - 6f), new Point(lineX, oy + plotBottom), tokens.BorderSubtle, s_gridStroke);
 
@@ -1720,7 +1751,7 @@ public sealed partial class MarketTerminal : Component
                 ArcColor.WithOpacity(tokens.Foreground, 0.06));
         }
 
-        // 5. Clipped Plot Area: Volume Histogram + Moving Averages + Candlesticks (NO PushLayer!)
+        // 5. Clipped Plot Area: Batched Volume Histogram + Zero-Alloc Polyline MAs + Batched Candlesticks (NO PushLayer!)
         dc.Save();
         dc.ClipRect(new Rect(ox, oy + priceTop - 8f, plotW, plotBottom - priceTop + 9f), antiAlias: false);
 
@@ -1731,52 +1762,83 @@ public sealed partial class MarketTerminal : Component
         Color barUp = ArcColor.WithOpacity(tokens.Success, alpha);
         Color barDown = ArcColor.WithOpacity(tokens.Danger, alpha);
 
-        // 5a. Volume bars
+        int visCount = Math.Max(0, lastIdx - firstIdx + 1);
+        if (_volUpRects.Length < visCount) _volUpRects = new Rect[Math.Max(visCount, _volUpRects.Length * 2)];
+        if (_volDownRects.Length < visCount) _volDownRects = new Rect[Math.Max(visCount, _volDownRects.Length * 2)];
+        int maxCandleRects = visCount * 2;
+        if (_barUpRects.Length < maxCandleRects) _barUpRects = new Rect[Math.Max(maxCandleRects, _barUpRects.Length * 2)];
+        if (_barDownRects.Length < maxCandleRects) _barDownRects = new Rect[Math.Max(maxCandleRects, _barDownRects.Length * 2)];
+
+        int volUpCount = 0, volDownCount = 0, barUpCount = 0, barDownCount = 0;
         double safeVMax = Math.Max(1.0, _vMax);
+        float volScale = (volH - 4f) / (float)safeVMax;
+        float bwVol = MathF.Max(1f, MathF.Round(bodyW));
+        int roundedBodyW = Math.Max(2, (int)MathF.Round(bodyW));
+        float wickOffset = bodyW > 3f ? 0.5f : 0f;
+        bool drawBody = bodyW > 1.5f;
+        int halfBodyW = roundedBodyW / 2;
+
+        // Single pass builds batched volume & candlestick geometry (4 FillRects calls instead of ~900 FillRects!)
         for (int i = firstIdx; i <= lastIdx; i++)
         {
             var bar = _activeBars[i];
-            float vh = MathF.Max(1f, (float)(bar.Volume / safeVMax * (volH - 4f)));
-            float bx = MathF.Round(XFor(i) - bodyW * 0.5f);
-            float bw = MathF.Max(1f, MathF.Round(bodyW));
-            dc.FillRect(new Rect(bx, oy + plotBottom - vh, bw, vh), CloseAt(i) >= bar.Open ? volUp : volDown);
-        }
-
-        // 5b. Moving Averages (MA 20 & MA 50)
-        if (_showMa20)
-        {
-            DrawMovingAverage(dc, _ma20, 20, firstIdx, lastIdx, n, XFor, YFor, ArcColor.WithOpacity(tokens.Series1, alpha));
-        }
-        if (_showMa50)
-        {
-            DrawMovingAverage(dc, _ma50, 50, firstIdx, lastIdx, n, XFor, YFor, ArcColor.WithOpacity(tokens.Series3, alpha));
-        }
-
-        // 5c. OHLC Candlesticks
-        int roundedBodyW = Math.Max(2, (int)MathF.Round(bodyW));
-        for (int i = firstIdx; i <= lastIdx; i++)
-        {
-            double o = _activeBars[i].Open;
+            double o = bar.Open;
             double c = CloseAt(i);
             double hi = HighAt(i);
             double lo = LowAt(i);
-            Color col = c >= o ? barUp : barDown;
+            bool upBar = c >= o;
 
-            float cx = MathF.Round(XFor(i));
+            float xCenter = XFor(i);
+            float vh = MathF.Max(1f, (float)bar.Volume * volScale);
+            float bx = MathF.Round(xCenter - bodyW * 0.5f);
+            var volRect = new Rect(bx, oy + plotBottom - vh, bwVol, vh);
+            if (upBar) _volUpRects[volUpCount++] = volRect;
+            else _volDownRects[volDownCount++] = volRect;
+
+            float cx = MathF.Round(xCenter);
             float yHi = YFor(hi);
             float yLo = YFor(lo);
-            float wickH = MathF.Max(1f, yLo - yHi);
-            dc.FillRect(new Rect(cx - (bodyW > 3f ? 0.5f : 0f), yHi, 1f, wickH), col);
+            var wickRect = new Rect(cx - wickOffset, yHi, 1f, MathF.Max(1f, yLo - yHi));
 
-            if (bodyW > 1.5f)
+            if (upBar)
             {
-                float yo = YFor(o);
-                float yc = YFor(c);
-                float top = MathF.Min(yo, yc);
-                float bh = MathF.Max(1.5f, MathF.Abs(yc - yo));
-                dc.FillRect(new Rect(cx - (roundedBodyW / 2), top, roundedBodyW, bh), col);
+                _barUpRects[barUpCount++] = wickRect;
+                if (drawBody)
+                {
+                    float yo = YFor(o);
+                    float yc = YFor(c);
+                    _barUpRects[barUpCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
+                }
+            }
+            else
+            {
+                _barDownRects[barDownCount++] = wickRect;
+                if (drawBody)
+                {
+                    float yo = YFor(o);
+                    float yc = YFor(c);
+                    _barDownRects[barDownCount++] = new Rect(cx - halfBodyW, MathF.Min(yo, yc), roundedBodyW, MathF.Max(1.5f, MathF.Abs(yc - yo)));
+                }
             }
         }
+
+        // 5a. Volume bars (2 batched draw calls)
+        if (volUpCount > 0) dc.FillRects(_volUpRects.AsSpan(0, volUpCount), volUp);
+        if (volDownCount > 0) dc.FillRects(_volDownRects.AsSpan(0, volDownCount), volDown);
+
+        // 5b. Moving Averages (MA 20 & MA 50 — zero-alloc DrawPolyline!)
+        if (_showMa20)
+        {
+            DrawMovingAverage(dc, _ma20, 20, firstIdx, lastIdx, n, ox, oy, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series1, alpha));
+        }
+        if (_showMa50)
+        {
+            DrawMovingAverage(dc, _ma50, 50, firstIdx, lastIdx, n, ox, oy, slotW, priceTop, priceBottom, ySpan, ArcColor.WithOpacity(tokens.Series3, alpha));
+        }
+
+        // 5c. OHLC Candlesticks (2 batched draw calls)
+        if (barUpCount > 0) dc.FillRects(_barUpRects.AsSpan(0, barUpCount), barUp);
+        if (barDownCount > 0) dc.FillRects(_barDownRects.AsSpan(0, barDownCount), barDown);
 
         dc.Restore();
 
@@ -1851,23 +1913,32 @@ public sealed partial class MarketTerminal : Component
         int firstIdx,
         int lastIdx,
         int n,
-        Func<double, float> xFor,
-        Func<double, float> yFor,
+        float ox,
+        float oy,
+        float slotW,
+        float priceTop,
+        float priceBottom,
+        double ySpan,
         Color color)
     {
         if (values.Length < n) return;
-        PathBuilder? pb = null;
+        int maxPts = Math.Max(0, lastIdx - firstIdx + 1);
+        if (_maPointsBuf.Length < maxPts)
+        {
+            _maPointsBuf = new Point[Math.Max(maxPts, _maPointsBuf.Length * 2)];
+        }
+
+        float yHeight = priceBottom - priceTop;
         int segPoints = 0;
         for (int i = firstIdx; i <= lastIdx; i++)
         {
             double v = values[i];
             if (double.IsNaN(v))
             {
-                if (pb is not null && segPoints >= 2)
+                if (segPoints >= 2)
                 {
-                    dc.StrokePath(pb.ToPath(), color, s_maStroke);
+                    dc.DrawPolyline(_maPointsBuf.AsSpan(0, segPoints), color, s_maStroke);
                 }
-                pb = null;
                 segPoints = 0;
                 continue;
             }
@@ -1875,22 +1946,13 @@ public sealed partial class MarketTerminal : Component
             {
                 v += (_shownPrice - _activeBars[i].Close) / period;
             }
-            var pt = new Point(xFor(i), yFor(v));
-            if (pb is null)
-            {
-                pb = new PathBuilder();
-                pb.MoveTo(pt);
-                segPoints = 1;
-            }
-            else
-            {
-                pb.LineTo(pt);
-                segPoints++;
-            }
+            float px = ox + (float)((i - _viewS + 0.5) * slotW);
+            float py = oy + priceBottom - (float)((v - _lo) / ySpan) * yHeight;
+            _maPointsBuf[segPoints++] = new Point(px, py);
         }
-        if (pb is not null && segPoints >= 2)
+        if (segPoints >= 2)
         {
-            dc.StrokePath(pb.ToPath(), color, s_maStroke);
+            dc.DrawPolyline(_maPointsBuf.AsSpan(0, segPoints), color, s_maStroke);
         }
     }
 
@@ -2057,13 +2119,16 @@ public sealed partial class MarketTerminal : Component
 
     private void RecomputeMovingAverages()
     {
-        _ma20 = ComputeSma(_activeBars, 20);
-        _ma50 = ComputeSma(_activeBars, 50);
+        ComputeSmaInto(_activeBars, 20, ref _ma20);
+        ComputeSmaInto(_activeBars, 50, ref _ma50);
     }
 
-    private static double[] ComputeSma(List<ChartBar> bars, int period)
+    private static void ComputeSmaInto(List<ChartBar> bars, int period, ref double[] arr)
     {
-        var arr = new double[bars.Count];
+        if (arr.Length != bars.Count)
+        {
+            arr = new double[bars.Count];
+        }
         double sum = 0.0;
         for (int i = 0; i < bars.Count; i++)
         {
@@ -2071,7 +2136,6 @@ public sealed partial class MarketTerminal : Component
             if (i >= period) sum -= bars[i - period].Close;
             arr[i] = i >= period - 1 ? sum / period : double.NaN;
         }
-        return arr;
     }
 
     /// <summary>
@@ -2202,10 +2266,14 @@ public sealed partial class MarketTerminal : Component
         if (!string.Equals(range.Id, "1D", StringComparison.Ordinal))
         {
             var intraday = GetOrGenerateSeries(sym, FindRange("1D"));
-            var today1D = intraday.Where(b => b.IsToday).ToList();
+            var today1D = new List<ChartBar>();
+            for (int i = 0; i < intraday.Count; i++)
+                if (intraday[i].IsToday) today1D.Add(intraday[i]);
             if (today1D.Count > 0)
             {
-                var todayTarget = bars.Where(b => b.IsToday).ToList();
+                var todayTarget = new List<ChartBar>();
+                for (int i = 0; i < bars.Count; i++)
+                    if (bars[i].IsToday) todayTarget.Add(bars[i]);
                 int step = range.Minutes > 0 ? range.Minutes / 5 : today1D.Count;
                 for (int i = 0; i < todayTarget.Count; i++)
                 {
@@ -2267,10 +2335,18 @@ public sealed partial class MarketTerminal : Component
         => _prices.TryGetValue(ticker, out double p) ? p : (_symbolMap.TryGetValue(ticker, out var s) ? s.Price : 0.0);
 
     private MutableAccount GetActiveAccount()
-        => _accounts.FirstOrDefault(a => string.Equals(a.Id, _activeAccountId, StringComparison.Ordinal)) ?? _accounts[0];
+    {
+        for (int i = 0; i < _accounts.Count; i++)
+            if (string.Equals(_accounts[i].Id, _activeAccountId, StringComparison.Ordinal)) return _accounts[i];
+        return _accounts[0];
+    }
 
     private MutableWatchlist GetActiveWatchlist()
-        => _watchlists.FirstOrDefault(w => string.Equals(w.Id, _activeWatchlistId, StringComparison.Ordinal)) ?? _watchlists[0];
+    {
+        for (int i = 0; i < _watchlists.Count; i++)
+            if (string.Equals(_watchlists[i].Id, _activeWatchlistId, StringComparison.Ordinal)) return _watchlists[i];
+        return _watchlists[0];
+    }
 
     private double DefaultLimitPrice(string ticker, string side)
         => Round2(GetPrice(ticker) * (string.Equals(side, "buy", StringComparison.Ordinal) ? 0.99 : 1.01));
@@ -2425,7 +2501,7 @@ public sealed partial class MarketTerminal : Component
         bool tabular)
     {
         int widthBucket = Math.Max(16, (int)MathF.Ceiling(maxWidth / 4f) * 4);
-        var key = new TextCacheKey(text, (int)MathF.Round(fontSize * 10f), weight.GetHashCode(), widthBucket, tabular);
+        var key = new TextCacheKey(text, (int)MathF.Round(fontSize * 10f), weight, widthBucket, tabular);
         if (_textCache.TryGetValue(key, out var cached)) return cached;
         if (_textCache.Count > 512) _textCache.Clear();
 
@@ -2620,7 +2696,7 @@ public sealed partial class MarketTerminal : Component
             _ = Version.Value;
             return new Div
             {
-                Class = "hidden md:flex w-[248px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35 min-h-0",
+                Class = "hidden @[840px]:flex! w-[248px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35 min-h-0",
                 Children = [BuildSidebarContents(Owner)],
             };
         }
@@ -3060,15 +3136,16 @@ public sealed partial class MarketTerminal : Component
             };
             menuBtn.Attributes["type"] = "button";
             menuBtn.Attributes["aria-label"] = "Toggle navigation";
+            menuBtn.Attributes["data-slot"] = "arc-market-sidebar-toggle";
 
             var left = new Div
             {
-                Class = "flex items-center gap-2 min-w-0",
+                Class = "flex items-center gap-2 min-w-0 overflow-hidden",
                 Children =
                 [
-                    new Div { Class = "md:hidden shrink-0", Children = [menuBtn] },
+                    new Div { Class = "@[840px]:hidden! shrink-0", Children = [menuBtn] },
                     new Span { Class = "text-[13px] text-muted truncate", Children = [new UIText(acc.Name)] },
-                    new Span { Class = "text-[13px] text-muted", Children = [new UIText("/")] },
+                    new Span { Class = "text-[13px] text-muted shrink-0", Children = [new UIText("/")] },
                     new Span { Class = "text-[13.5px] font-semibold text-foreground truncate", Children = [new UIText(PageTitle(Owner._activePage))] },
                 ],
             };
@@ -3077,7 +3154,7 @@ public sealed partial class MarketTerminal : Component
             {
                 new Span
                 {
-                    Class = "hidden sm:inline text-[12px] text-muted tabular-nums whitespace-nowrap",
+                    Class = "hidden @[600px]:inline! text-[12px] text-muted tabular-nums whitespace-nowrap",
                     Children = [new UIText("Market open, " + FormatClock(Owner._marketMinutes) + " ET")],
                 },
             };
@@ -3131,11 +3208,11 @@ public sealed partial class MarketTerminal : Component
             };
             compactTicketBtn.Attributes["type"] = "button";
             compactTicketBtn.Attributes["data-slot"] = "arc-market-compact-ticket";
-            rightChildren.Add(new Div { Class = "lg:hidden shrink-0", Children = [compactTicketBtn] });
+            rightChildren.Add(new Div { Class = "@[1080px]:hidden! shrink-0", Children = [compactTicketBtn] });
 
             return new Div
             {
-                Class = "flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4",
+                Class = "flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 @[560px]:px-4! min-w-0 overflow-hidden",
                 Children =
                 [
                     left,
@@ -3191,7 +3268,7 @@ public sealed partial class MarketTerminal : Component
 
             return new Div
             {
-                Class = "flex flex-wrap items-end justify-between gap-x-6 gap-y-2.5 px-5 pt-4 pb-1 shrink-0",
+                Class = "flex flex-wrap items-end justify-between gap-x-5 gap-y-2 px-3 @[560px]:px-5! pt-3 @[560px]:pt-4! pb-1 shrink-0 min-w-0 overflow-hidden",
                 Children =
                 [
                     new Div
@@ -3235,7 +3312,7 @@ public sealed partial class MarketTerminal : Component
                     },
                     new Div
                     {
-                        Class = "flex items-center gap-x-5 gap-y-1 flex-wrap pb-0.5",
+                        Class = "flex items-center gap-x-4 @[560px]:gap-x-5! gap-y-1.5 flex-wrap min-w-0 pb-0.5",
                         Children = statsChildren,
                     },
                 ],
@@ -3245,7 +3322,7 @@ public sealed partial class MarketTerminal : Component
         private static Div BuildStat(string label, string value, bool hideNarrow)
             => new()
             {
-                Class = hideNarrow ? "hidden xl:flex flex-col gap-0.5 min-w-0" : "flex flex-col gap-0.5 min-w-0",
+                Class = hideNarrow ? "hidden @[600px]:flex! flex-col gap-0.5 min-w-0" : "flex flex-col gap-0.5 min-w-0",
                 Children =
                 [
                     new Span { Class = "text-[11.5px] text-muted whitespace-nowrap", Children = [new UIText(label)] },
@@ -3275,7 +3352,7 @@ public sealed partial class MarketTerminal : Component
 
             return new Div
             {
-                Class = "flex flex-wrap items-center justify-between gap-2 px-5 pt-2.5 pb-1 shrink-0",
+                Class = "flex flex-wrap items-center justify-between gap-2 px-3 @[560px]:px-5! pt-2 pb-1 shrink-0 min-w-0 overflow-hidden",
                 Children =
                 [
                     new SegmentedControl
@@ -3346,7 +3423,7 @@ public sealed partial class MarketTerminal : Component
             _ = Version.Value;
             return new Div
             {
-                Class = "hidden lg:flex w-[320px] shrink-0 flex-col border-l border-border-subtle bg-surface min-h-0 overflow-y-auto",
+                Class = "hidden @[1080px]:flex! w-[320px] shrink-0 flex-col border-l border-border-subtle bg-surface min-h-0 overflow-y-auto",
                 Children = BuildSidePaneContents(Owner),
             };
         }
@@ -3501,7 +3578,9 @@ public sealed partial class MarketTerminal : Component
             // Open orders panel (hidden when already on Orders page, matching official)
             if (!string.Equals(owner._activePage, "orders", StringComparison.Ordinal))
             {
-                var working = acc.Orders.Where(o => string.Equals(o.Status, "working", StringComparison.Ordinal)).ToList();
+                var working = new List<MarketAccountOrder>();
+                for (int i = 0; i < acc.Orders.Count; i++)
+                    if (string.Equals(acc.Orders[i].Status, "working", StringComparison.Ordinal)) working.Add(acc.Orders[i]);
                 var openBody = new NodeList();
                 if (working.Count == 0)
                 {
@@ -3732,9 +3811,17 @@ public sealed partial class MarketTerminal : Component
                     ValueChanged = f => Owner.SetOrderFilter(f),
                     Size = ControlSize.Small,
                 };
-                var filtered = string.Equals(Owner._orderFilter, "all", StringComparison.Ordinal)
-                    ? acc.Orders
-                    : acc.Orders.Where(o => string.Equals(o.Status, Owner._orderFilter, StringComparison.Ordinal)).ToList();
+                List<MarketAccountOrder> filtered;
+                if (string.Equals(Owner._orderFilter, "all", StringComparison.Ordinal))
+                {
+                    filtered = acc.Orders;
+                }
+                else
+                {
+                    filtered = new List<MarketAccountOrder>(acc.Orders.Count);
+                    for (int i = 0; i < acc.Orders.Count; i++)
+                        if (string.Equals(acc.Orders[i].Status, Owner._orderFilter, StringComparison.Ordinal)) filtered.Add(acc.Orders[i]);
+                }
                 sectionBody = BuildOrdersTable(Owner, filtered);
             }
             else
@@ -3747,11 +3834,24 @@ public sealed partial class MarketTerminal : Component
                     ValueChanged = f => Owner.SetActivityFilter(f),
                     Size = ControlSize.Small,
                 };
-                var filtered = string.Equals(Owner._activityFilter, "all", StringComparison.Ordinal)
-                    ? acc.Activity
-                    : acc.Activity.Where(a => string.Equals(Owner._activityFilter, "transfer", StringComparison.Ordinal)
-                        ? string.Equals(a.Kind, "transfer", StringComparison.Ordinal) || string.Equals(a.Kind, "interest", StringComparison.Ordinal)
-                        : string.Equals(a.Kind, Owner._activityFilter, StringComparison.Ordinal)).ToList();
+                List<MarketActivityItem> filtered;
+                if (string.Equals(Owner._activityFilter, "all", StringComparison.Ordinal))
+                {
+                    filtered = acc.Activity;
+                }
+                else
+                {
+                    filtered = new List<MarketActivityItem>(acc.Activity.Count);
+                    bool isTransfer = string.Equals(Owner._activityFilter, "transfer", StringComparison.Ordinal);
+                    for (int i = 0; i < acc.Activity.Count; i++)
+                    {
+                        var a = acc.Activity[i];
+                        bool match = isTransfer
+                            ? string.Equals(a.Kind, "transfer", StringComparison.Ordinal) || string.Equals(a.Kind, "interest", StringComparison.Ordinal)
+                            : string.Equals(a.Kind, Owner._activityFilter, StringComparison.Ordinal);
+                        if (match) filtered.Add(a);
+                    }
+                }
                 sectionBody = BuildActivityList(filtered);
             }
 
@@ -3814,12 +3914,12 @@ public sealed partial class MarketTerminal : Component
                 [
                     new Div { Class = "flex-[2.2] min-w-[120px]", Children = [BuildSortButton(owner, "symbol", "Symbol")] },
                     new Div { Class = "w-[56px] text-right", Children = [new UIText("Shares")] },
-                    new Div { Class = "hidden xl:block w-[74px] text-right", Children = [new UIText("Avg cost")] },
+                    new Div { Class = "hidden @[1120px]:block! w-[74px] text-right", Children = [new UIText("Avg cost")] },
                     new Div { Class = "w-[74px] text-right", Children = [new UIText("Price")] },
                     new Div { Class = "w-[96px] text-right", Children = [BuildSortButton(owner, "value", "Market value")] },
-                    new Div { Class = "hidden sm:block w-[124px] text-right", Children = [BuildSortButton(owner, "day", "Today")] },
-                    new Div { Class = "hidden md:block w-[134px] text-right", Children = [BuildSortButton(owner, "gain", "Total return")] },
-                    new Div { Class = "hidden xl:block w-[114px] text-right", Children = [new UIText("Allocation")] },
+                    new Div { Class = "hidden @[560px]:block! w-[124px] text-right", Children = [BuildSortButton(owner, "day", "Today")] },
+                    new Div { Class = "hidden @[720px]:block! w-[134px] text-right", Children = [BuildSortButton(owner, "gain", "Total return")] },
+                    new Div { Class = "hidden @[1120px]:block! w-[114px] text-right", Children = [new UIText("Allocation")] },
                 ],
             };
 
@@ -3857,14 +3957,14 @@ public sealed partial class MarketTerminal : Component
                             ],
                         },
                         new Span { Class = "w-[56px] text-right tabular-nums text-foreground", Children = [new UIText(r.Shares.ToString(CultureInfo.InvariantCulture))] },
-                        new Span { Class = "hidden xl:inline w-[74px] text-right tabular-nums text-muted", Children = [new UIText(FormatNumber(r.Cost))] },
+                        new Span { Class = "hidden @[1120px]:inline! w-[74px] text-right tabular-nums text-muted", Children = [new UIText(FormatNumber(r.Cost))] },
                         new Span { Class = "w-[74px] text-right tabular-nums text-foreground", Children = [new UIText(FormatNumber(r.Price))] },
                         new Span { Class = "w-[96px] text-right tabular-nums font-medium text-foreground", Children = [new UIText(FormatCurrency(r.Value))] },
-                        new Div { Class = "hidden sm:flex w-[124px] justify-end", Children = [BuildDeltaNode(r.Day, r.DayPercent, isMoney: true)] },
-                        new Div { Class = "hidden md:flex w-[134px] justify-end", Children = [BuildDeltaNode(r.Gain, r.GainPercent, isMoney: true)] },
+                        new Div { Class = "hidden @[560px]:flex! w-[124px] justify-end", Children = [BuildDeltaNode(r.Day, r.DayPercent, isMoney: true)] },
+                        new Div { Class = "hidden @[720px]:flex! w-[134px] justify-end", Children = [BuildDeltaNode(r.Gain, r.GainPercent, isMoney: true)] },
                         new Div
                         {
-                            Class = "hidden xl:flex w-[114px] items-center justify-end gap-2",
+                            Class = "hidden @[1120px]:flex! w-[114px] items-center justify-end gap-2",
                             Children =
                             [
                                 new Div
@@ -3930,10 +4030,10 @@ public sealed partial class MarketTerminal : Component
                 Children =
                 [
                     new Div { Class = "flex-[2] min-w-[130px]", Children = [new UIText("Order")] },
-                    new Div { Class = "hidden sm:block w-[72px]", Children = [new UIText("Type")] },
+                    new Div { Class = "hidden @[560px]:block! w-[72px]", Children = [new UIText("Type")] },
                     new Div { Class = "w-[76px] text-right", Children = [new UIText("Price")] },
-                    new Div { Class = "hidden sm:block w-[92px] text-right", Children = [new UIText("Total")] },
-                    new Div { Class = "hidden lg:block w-[68px] text-right", Children = [new UIText("Time")] },
+                    new Div { Class = "hidden @[560px]:block! w-[92px] text-right", Children = [new UIText("Total")] },
+                    new Div { Class = "hidden @[900px]:block! w-[68px] text-right", Children = [new UIText("Time")] },
                     new Div { Class = "w-[96px] text-right", Children = [new UIText("Status")] },
                     new Div { Class = "w-[32px]" },
                 ],
@@ -3985,10 +4085,10 @@ public sealed partial class MarketTerminal : Component
                                 },
                             ],
                         },
-                        new Span { Class = "hidden sm:inline w-[72px] text-muted", Children = [new UIText(string.Equals(o.Type, "limit", StringComparison.Ordinal) ? "Limit" : "Market")] },
+                        new Span { Class = "hidden @[560px]:inline! w-[72px] text-muted", Children = [new UIText(string.Equals(o.Type, "limit", StringComparison.Ordinal) ? "Limit" : "Market")] },
                         new Span { Class = "w-[76px] text-right tabular-nums text-foreground", Children = [new UIText(FormatNumber(o.Price))] },
-                        new Span { Class = "hidden sm:inline w-[92px] text-right tabular-nums text-foreground", Children = [new UIText(FormatCurrency(o.Price * o.Shares))] },
-                        new Span { Class = "hidden lg:inline w-[68px] text-right tabular-nums text-muted", Children = [new UIText(o.Time)] },
+                        new Span { Class = "hidden @[560px]:inline! w-[92px] text-right tabular-nums text-foreground", Children = [new UIText(FormatCurrency(o.Price * o.Shares))] },
+                        new Span { Class = "hidden @[900px]:inline! w-[68px] text-right tabular-nums text-muted", Children = [new UIText(o.Time)] },
                         new Div { Class = "w-[96px] flex justify-end", Children = [new Badge { Variant = statusVariant, Children = [new UIText(statusText)] }] },
                     ],
                 };
@@ -4118,8 +4218,16 @@ public sealed partial class MarketTerminal : Component
             }
 
             var acc = Owner.GetActiveAccount();
-            var pos = Owner.ComputePositions(acc, sorted: false)
-                .FirstOrDefault(p => string.Equals(p.Symbol.Ticker, Owner._inspectedPositionTicker, StringComparison.Ordinal));
+            var allPositions = Owner.ComputePositions(acc, sorted: false);
+            MarketPositionRow? pos = null;
+            for (int i = 0; i < allPositions.Count; i++)
+            {
+                if (string.Equals(allPositions[i].Symbol.Ticker, Owner._inspectedPositionTicker, StringComparison.Ordinal))
+                {
+                    pos = allPositions[i];
+                    break;
+                }
+            }
             if (pos is null)
             {
                 return new Div { Class = "hidden" };
@@ -4321,9 +4429,10 @@ public sealed partial class MarketTerminal : Component
                 closeBtn.Attributes["type"] = "button";
                 closeBtn.Attributes["aria-label"] = "Close navigation";
 
-                return new Div
+                var drawer = new Div
                 {
-                    Class = "absolute top-0 left-0 bottom-0 z-20 flex w-[264px] max-w-full flex-col border-r border-border-subtle bg-surface shadow-floating",
+                    Class = "flex w-[264px] max-w-[85%] h-full flex-col border-r border-border-subtle bg-surface shadow-floating",
+                    OnClick = e => e.StopPropagation(),
                     Children =
                     [
                         new Div
@@ -4337,6 +4446,16 @@ public sealed partial class MarketTerminal : Component
                         },
                         SidebarLeaf.BuildSidebarContents(Owner),
                     ],
+                };
+                return new Div
+                {
+                    Class = "absolute inset-0 z-20 flex bg-scrim/40 @[840px]:hidden!",
+                    OnClick = _ =>
+                    {
+                        Owner._compactSidebarOpen = false;
+                        Bump(Owner._compactOverlayVersion);
+                    },
+                    Children = [drawer],
                 };
             }
 
@@ -4367,10 +4486,21 @@ public sealed partial class MarketTerminal : Component
             };
             ticketNodes.AddRange(SidePaneLeaf.BuildSidePaneContents(Owner));
 
+            var ticketDrawer = new Div
+            {
+                Class = "flex w-[320px] max-w-[85%] h-full flex-col border-l border-border-subtle bg-surface shadow-floating overflow-y-auto",
+                OnClick = e => e.StopPropagation(),
+                Children = ticketNodes,
+            };
             return new Div
             {
-                Class = "absolute top-0 right-0 bottom-0 z-20 flex w-[320px] max-w-full flex-col border-l border-border-subtle bg-surface shadow-floating overflow-y-auto",
-                Children = ticketNodes,
+                Class = "absolute inset-0 z-20 flex justify-end bg-scrim/40 @[1080px]:hidden!",
+                OnClick = _ =>
+                {
+                    Owner._compactTicketOpen = false;
+                    Bump(Owner._compactOverlayVersion);
+                },
+                Children = [ticketDrawer],
             };
         }
     }
@@ -4467,7 +4597,7 @@ public sealed partial class MarketTerminal : Component
     private readonly record struct TextCacheKey(
         string Text,
         int FontSizeTenths,
-        int WeightHash,
+        FontWeight Weight,
         int MaxWidthBucket,
         bool Tabular);
 }

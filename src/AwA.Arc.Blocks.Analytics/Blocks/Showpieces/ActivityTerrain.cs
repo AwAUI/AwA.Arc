@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -17,105 +18,180 @@ namespace AwA.Arc.Blocks;
 public sealed record ActivityDaySeries(string Day, IReadOnlyList<double> Hours);
 
 /// <summary>Metric dataset selectable inside <see cref="ActivityTerrain"/>.</summary>
-public sealed record ActivityTerrainMetric(string Id, string Label, string Unit, IReadOnlyList<ActivityDaySeries> Days);
+public sealed record ActivityTerrainMetric(
+    string Id,
+    string Label,
+    string Unit,
+    IReadOnlyList<ActivityDaySeries> Days,
+    ActivityTerrainTone Tone = ActivityTerrainTone.Accent,
+    bool HigherIsBetter = true,
+    double[]? PreviousValues = null);
 
 /// <summary>
-/// 3D weekly hourly activity terrain (1:1 port of official <c>uiarc.dev/components/blocks/activity-terrain</c>):
-/// <para>
-/// Renders a 7×24 hourly extruded 3D bar terrain on a retained <see cref="DrawingSurface"/> with depth-sorted
-/// isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with
-/// staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp;
-/// click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
-/// </para>
+/// Interactive 7×24 hourly 3D activity terrain matching official <c>uiarc.dev/components/blocks/activity-terrain</c>:
+/// pinhole perspective projection, 168 per-bar OKLab color and height springs with diagonal metric/intro waves,
+/// drag-to-orbit with inertia &amp; pitch rubber-banding, Ctrl/⌘+wheel zoom, click-to-fly focus, smooth perspective ↔
+/// top-view flattening, crosshair bands + guide lines + X-ray dashed top outline + inverted axis pills,
+/// spring-following hover detail card with 24-hour mini histogram, and synced weekly summary stats.
 /// </summary>
 public sealed partial class ActivityTerrain : Component
 {
-    private static readonly SegmentedOption[] ViewOptions =
+    private static readonly string[] s_dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    private static readonly string[] s_dayAbbrs = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    private static readonly string[] s_hourLong = ["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"];
+    private static readonly string[] s_hourShort = ["00", "03", "06", "09", "12", "15", "18", "21"];
+    private static readonly string[] s_pillLong = Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToArray();
+    private static readonly string[] s_pillShort = Enumerable.Range(0, 24).Select(h => $"{h:00}").ToArray();
+
+    private static readonly int[] s_faceMinusX = [0, 3, 7, 4];
+    private static readonly int[] s_facePlusX = [1, 2, 6, 5];
+    private static readonly int[] s_faceMinusZ = [0, 1, 5, 4];
+    private static readonly int[] s_facePlusZ = [3, 2, 6, 7];
+    private static readonly int[] s_faceTop = [4, 5, 6, 7];
+
+    private const byte MaskMinusX = 1;
+    private const byte MaskPlusX = 2;
+    private const byte MaskMinusZ = 4;
+    private const byte MaskPlusZ = 8;
+    private const byte MaskTop = 16;
+
+    private static readonly SegmentedOption[] s_viewOptions =
     [
-        new("3d", "3D"),
-        new("heatmap", "Heatmap"),
+        new("perspective", "Perspective"),
+        new("top", "Top view"),
     ];
 
-    private static readonly SegmentedOption[] MetricOptions =
-    [
-        new("requests", "Requests"),
-        new("users", "Users"),
-        new("deploys", "Deploys"),
-    ];
+    private static readonly string[] s_hourRanges = BuildHourRanges();
+    private static readonly string[] s_shareOfDay = BuildShareOfDay();
+
+    private static string[] BuildHourRanges()
+    {
+        var arr = new string[24];
+        for (int h = 0; h < 24; h++) arr[h] = $"{h:00}:00 to {(h + 1):00}:00";
+        return arr;
+    }
+
+    private static string[] BuildShareOfDay()
+    {
+        var arr = new string[7];
+        for (int d = 0; d < 7; d++) arr[d] = $"Share of {s_dayAbbrs[d]}";
+        return arr;
+    }
 
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
-    private readonly State<string> _viewMode = new("3d");
-    private readonly State<string> _metricId = new("requests");
-    private readonly State<double> _orbitDeg = new(-32.0);
-    private readonly State<int> _selectedDay = new(3);
-    private readonly State<int> _selectedHour = new(14);
-    private readonly State<bool> _hasFocusedBar = new(false);
+    private readonly State<string> _viewMode = new("perspective");
+    private readonly State<string> _metricId = new("");
+    private readonly State<int> _focusedPeakIndex = new(-1);
+    private readonly State<bool> _showReset = new(false);
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly ShowpieceCanvasText _text = new();
+    private readonly ShowpieceOrbitCamera _camera;
+    private readonly ActivityTerrainSummaryData _summary = new();
 
-    // Imperative 60Hz spring camera & bar animation state (0 DOM rebuilds during motion!)
-    private float _currentYaw = -32f;
-    private float _targetYaw = -32f;
-    private float _yawVel;
+    private readonly ShowpieceSpringChannel[] _height = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly ShowpieceSpringChannel[] _colorL = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly ShowpieceSpringChannel[] _colorA = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly ShowpieceSpringChannel[] _colorB = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly ShowpieceSpringChannel[] _lift = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly ShowpieceSpringChannel[] _dim = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+    private readonly double[] _delay = new double[ActivityTerrainMath.Cells];
+    private readonly double[] _pendingHeight = new double[ActivityTerrainMath.Cells];
+    private readonly ActivityTerrainOklab[] _pendingColor = new ActivityTerrainOklab[ActivityTerrainMath.Cells];
+    private SpringSpec _pendingSpring = ActivityTerrainMath.BarSpring;
 
-    private float _currentPitch = 34f;
-    private float _targetPitch = 34f;
-    private float _pitchVel;
+    private ShowpieceSpringChannel _fitScale = new(1, 1e-4, 1e-3);
+    private ShowpieceSpringChannel _fitX = new(0, 0.01, 0.05);
+    private ShowpieceSpringChannel _fitY = new(0, 0.01, 0.05);
+    private bool _fitKnown;
+    private ShowpieceSize _fitSize;
 
-    private float _currentZoom = 1f;
-    private float _targetZoom = 1f;
-    private float _zoomVel;
+    // Hover card spring position (CardFollow k=138, c=20.6)
+    private ShowpieceSpringChannel _cardX = new(0, 0.1, 0.5);
+    private ShowpieceSpringChannel _cardY = new(0, 0.1, 0.5);
+    private ShowpieceSpringChannel _cardAlpha = new(0, 0.005, 0.02);
+    private bool _cardPlaced;
+    private ActivityTerrainCell? _cardCell;
+    private int _cardFmtIndex = -1;
+    private int _cardFmtDataVersion = -1;
+    private string _cardFmtVal = "";
+    private string _cardFmtPrev = "";
+    private string _cardFmtDelta = "";
+    private string _cardFmtShare = "";
+    private double _cardFmtDeltaVal;
+    private double _cardFmtDayMax = 1;
 
-    private float _currentFlatten; // 0 = 3D terrain, 1 = flat 2D heatmap
-    private float _targetFlatten;
-    private float _flattenVel;
+    // Projected scene buffers
+    private readonly ShowpiecePoint[] _corners = new ShowpiecePoint[ActivityTerrainMath.Cells * 8];
+    private readonly byte[] _mask = new byte[ActivityTerrainMath.Cells];
+    private readonly bool[] _visible = new bool[ActivityTerrainMath.Cells];
+    private readonly int[] _order = new int[ActivityTerrainMath.Cells];
+    private readonly double[] _orderKeys = new double[ActivityTerrainMath.Cells];
+    private readonly ShowpiecePoint[] _floor = new ShowpiecePoint[4];
+    private double _sortX = double.NaN;
+    private double _sortZ = double.NaN;
+    private Color _cachedThemeSurface;
+    private Color _cachedThemeSurfaceMuted;
+    private Color _cachedFloorColor;
+    private ActivityTerrainOklab _cachedDimTarget;
+    private bool _themeCacheValid;
 
-    private float _panOffsetX;
-    private float _targetPanX;
-    private float _panOffsetY;
-    private float _targetPanY;
+    // Retained terrain scene DisplayList (replayed in O(1) while only the hover card glides)
+    private DisplayList? _terrainCache;
+    private int _sceneVersion;
+    private int _terrainCacheSceneVer = -1;
+    private float _terrainCacheW, _terrainCacheH;
+    private Color _terrainCacheSurface, _terrainCacheAccent;
+    private bool _anyBarMoving;
+    private readonly Color[] _barTopColor = new Color[ActivityTerrainMath.Cells];
+    private readonly Color[] _barLeftColor = new Color[ActivityTerrainMath.Cells];
+    private readonly Color[] _barRightColor = new Color[ActivityTerrainMath.Cells];
+    private bool _barColorsDirty = true;
 
-    private readonly float[] _barNorm = new float[7 * 24];
-    private readonly float[] _barTarget = new float[7 * 24];
-    private readonly float[] _barVel = new float[7 * 24];
-    private bool _barsInitialized;
-
+    // Interaction state
+    private bool _dataInitialized;
+    private string _loadedDataKey = "";
+    private ActivityTerrainTone _activeTone = ActivityTerrainTone.Accent;
+    private bool _activeHigherIsBetter = true;
+    private string _activeUnit = "visits";
+    private string _activeMetricLabel = "Visits";
+    private ActivityTerrainCell? _highlighted;
+    private ActivityTerrainCell? _focused;
     private bool _dragging;
     private bool _dragMoved;
     private Point _pointerDownPos;
     private Point _lastPointer;
-    private int _hoveredDay = -1;
-    private int _hoveredHour = -1;
-    private float _maxValue = 1f;
-
-    // Projected bar top centers & hit quads from latest paint pass (for accurate direct hit-testing)
-    private readonly Point[] _hitTopCenter = new Point[7 * 24];
-    private readonly float[] _hitRadius = new float[7 * 24];
-    private readonly Rect[] _hitFlatRect = new Rect[7 * 24];
-    private IReadOnlyList<ActivityDaySeries> _lastDays = DefaultDays;
-    private string _lastUnit = "events/hr";
+    private double _velX;
+    private double _velY;
+    private DateTime _lastMoveUtc;
+    private Rect _lastBounds;
+    private bool _narrow;
+    private int _dataVersion;
 
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private IDisposable? _frameSchedule;
     private Action? _tickAction;
-    private int _paintVersion;
     private bool _readyFired;
+    private bool _introPending;
 
     // ---- Diagnostics ----
     internal int BuildCount { get; private set; }
     internal int PaintCount { get; private set; }
     internal int FrameTickCount { get; private set; }
     internal bool IsAnimationLoopActive => _frameSchedule is not null;
-    internal int HoveredDay => _hoveredDay;
-    internal int HoveredHour => _hoveredHour;
+    internal int HoveredDay => _highlighted?.Day ?? -1;
+    internal int HoveredHour => _highlighted?.Hour ?? -1;
 
-    public string Title { get; set; } = "Activity terrain";
-    public string Subtitle { get; set; } = "A week of hourly activity in 3D: drag to orbit, click a peak to fly in, or press flat into a heatmap.";
+    public string Title { get; set; } = "Weekly rhythm";
+    public string Subtitle { get; set; } = "Hourly visits, builds and incidents for Mar 2 to 8, 2026, server time.";
     public IReadOnlyList<ActivityDaySeries>? Days { get; set; }
     public IReadOnlyList<ActivityTerrainMetric> Metrics { get; set; } = DefaultMetrics;
+    public string? InitialMetricId { get; set; }
+    public string InitialViewMode { get; set; } = "perspective";
+    public bool PlayIntro { get; set; }
+    public bool CompactLayout { get; set; }
     public ArcMotionLevel? MotionLevel { get; set; }
     public Action<ActivityTerrain>? OnReady { get; set; }
     public string? Class { get; set; }
@@ -123,695 +199,268 @@ public sealed partial class ActivityTerrain : Component
 
     public string ActiveViewMode => _viewMode.Peek();
     public string ActiveMetricId => _metricId.Peek();
-    public double ActiveOrbitDeg => _orbitDeg.Peek();
-    public int ActiveDayIndex => _selectedDay.Peek();
-    public int ActiveHourIndex => _selectedHour.Peek();
+    public double ActiveOrbitDeg => _camera.Yaw * 180.0 / Math.PI;
+    public int ActiveDayIndex => _focused?.Day ?? _highlighted?.Day ?? 2;
+    public int ActiveHourIndex => _focused?.Hour ?? _highlighted?.Hour ?? 14;
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
+    private bool Animates => EffectiveMotionLevel == ArcMotionLevel.Full;
+    private ActivityTerrainViewMode CurrentMode => IsTopMode(_viewMode.Peek()) ? ActivityTerrainViewMode.Top : ActivityTerrainViewMode.Perspective;
 
-    /// <summary>Smoothly springs the 3D terrain camera to the specified orbit azimuth in degrees.</summary>
+    public ActivityTerrain()
+    {
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            _height[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorL[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorA[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorB[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _lift[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _dim[i] = new ShowpieceSpringChannel(0, 1e-3, 1e-2);
+            _order[i] = i;
+        }
+
+        _camera = new ShowpieceOrbitCamera
+        {
+            PitchMin = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMinDegrees),
+            PitchMax = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMaxDegrees),
+            ZoomMin = ActivityTerrainMath.ZoomMin,
+            ZoomMax = ActivityTerrainMath.ZoomMax,
+            HasPitchInertia = true,
+            RestPose = ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Perspective, false),
+        };
+        _camera.JumpTo(_camera.RestPose);
+    }
+
+    private static bool IsTopMode(string? mode) =>
+        string.Equals(mode, "top", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(mode, "heatmap", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Smoothly springs the 3D terrain camera azimuth to <paramref name="degrees"/>.</summary>
     public void SetOrbit(double degrees)
     {
-        float clamped = (float)Math.Clamp(degrees, -80.0, 80.0);
-        _targetYaw = clamped;
-        _orbitDeg.Value = clamped;
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
-        {
-            _currentYaw = clamped;
-            _yawVel = 0f;
-            InvalidateSurface();
-        }
-        else
-        {
-            EnsureAnimationLoop();
-        }
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.AnimateTo(new ShowpieceOrbitPose { Yaw = ActivityTerrainMath.Radians(degrees) }, ShowpieceSprings.OrbitStep, shortestYaw: false);
+        SyncResetButton();
+        StartOrInvalidate();
     }
 
-    /// <summary>Switches between <c>"3d"</c> terrain and flattened <c>"heatmap"</c> mode with smooth spring transition.</summary>
+    /// <summary>Switches between <c>"perspective"</c> (or <c>"3d"</c>) and <c>"top"</c> (or <c>"heatmap"</c>).</summary>
     public void SetViewMode(string mode)
     {
-        bool flat = string.Equals(mode, "heatmap", StringComparison.Ordinal);
-        _viewMode.Value = flat ? "heatmap" : "3d";
-        _targetFlatten = flat ? 1f : 0f;
-        _targetPitch = flat ? 86f : 34f;
-        if (flat)
-        {
-            _targetYaw = 0f;
-            _targetZoom = 1f;
-            _targetPanX = 0f;
-            _targetPanY = 0f;
-        }
-        else
-        {
-            _targetYaw = (float)Math.Clamp(_orbitDeg.Peek(), -80.0, 80.0);
-        }
+        bool top = IsTopMode(mode);
+        string norm = top ? "top" : "perspective";
+        if (string.Equals(_viewMode.Peek(), norm, StringComparison.Ordinal)) return;
 
-        _announcement.Value = flat ? "Flattened activity terrain into 2D heatmap." : "Expanded 3D activity terrain.";
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        _viewMode.Value = norm;
+        var vm = top ? ActivityTerrainViewMode.Top : ActivityTerrainViewMode.Perspective;
+        var rest = ActivityTerrainMath.RestPose(vm, _narrow);
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.RestPose = rest;
+        var pose = new ShowpieceOrbitPose { Yaw = rest.Yaw, Pitch = rest.Pitch, Distance = rest.Distance };
+
+        if (Animates)
         {
-            _currentFlatten = _targetFlatten;
-            _currentPitch = _targetPitch;
-            _currentYaw = _targetYaw;
-            _currentZoom = _targetZoom;
-            _panOffsetX = _targetPanX;
-            _panOffsetY = _targetPanY;
-            _flattenVel = _pitchVel = _yawVel = _zoomVel = 0f;
-            InvalidateSurface();
-        }
-        else
-        {
+            _camera.AnimateTo(pose, ShowpieceSprings.OrbitTopView);
+            _pendingSpring = ActivityTerrainMath.BarSpring;
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+            {
+                double targetH = top ? ActivityTerrainMath.FlatHeight : ActivityTerrainMath.BarHeight(_summary.Values[i], _summary.Max);
+                if (_delay[i] > 0) _pendingHeight[i] = targetH;
+                else _height[i].SpringTo(targetH, ActivityTerrainMath.BarSpring);
+            }
+            _anyBarMoving = true;
+            _sceneVersion++;
             EnsureAnimationLoop();
         }
+        else
+        {
+            _camera.JumpTo(pose);
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+            {
+                double targetH = top ? ActivityTerrainMath.FlatHeight : ActivityTerrainMath.BarHeight(_summary.Values[i], _summary.Max);
+                _pendingHeight[i] = targetH;
+                if (_delay[i] <= 0) _height[i].Jump(targetH);
+            }
+            _fitKnown = false;
+            _sceneVersion++;
+            InvalidateSurface();
+        }
+
+        SyncResetButton();
+        _announcement.Value = top ? "Switched to top view heat map." : "Switched to 3D perspective terrain.";
     }
 
-    /// <summary>Switches the active weekly metric dataset and spring-morphs all 168 bars.</summary>
+    /// <summary>Switches the active metric and triggers the diagonal wave bar morph.</summary>
     public void SetMetric(string metricId)
     {
-        if (string.Equals(_metricId.Peek(), metricId, StringComparison.Ordinal)) return;
+        if (string.IsNullOrEmpty(metricId) || string.Equals(_metricId.Peek(), metricId, StringComparison.Ordinal)) return;
         _metricId.Value = metricId;
-        var active = ResolveActiveMetric(metricId);
-        SyncBarTargets(active.Days, animate: EffectiveMotionLevel == ArcMotionLevel.Full);
-        _announcement.Value = "Switched activity terrain metric to " + active.Label + ".";
-        if (EffectiveMotionLevel == ArcMotionLevel.Full)
-        {
-            EnsureAnimationLoop();
-        }
-        else
-        {
-            InvalidateSurface();
-        }
+        LoadActiveMetric(animate: true, intro: false);
+        _announcement.Value = $"Showing {_activeMetricLabel}.";
     }
 
-    /// <summary>Selects a day/hour cell and optionally flies the camera into it.</summary>
-    public void SelectCell(int dayIndex, int hourIndex, bool flyTo = true)
+    /// <summary>Replaces the active dataset dynamically (live updates demo) with wave morphing.</summary>
+    public void RefreshData()
     {
-        var days = ResolveDays(out _);
-        if (days.Count == 0) return;
+        _dataVersion++;
+        LoadActiveMetric(animate: true, intro: false);
+    }
 
-        int d = Math.Clamp(dayIndex, 0, days.Count - 1);
-        int h = Math.Clamp(hourIndex, 0, Math.Max(0, days[d].Hours.Count - 1));
-        bool sameFocused = _hasFocusedBar.Peek() && _selectedDay.Peek() == d && _selectedHour.Peek() == h;
+    /// <summary>Replays the official camera swoop-in &amp; diagonal bar rise intro.</summary>
+    public void ReplayIntro()
+    {
+        _introPending = false;
+        LoadActiveMetric(animate: true, intro: true);
+    }
 
-        _selectedDay.Value = d;
-        _selectedHour.Value = h;
-
-        if (flyTo && !sameFocused)
+    /// <summary>Flies the camera to the specified cell (day 0..6, hour 0..23).</summary>
+    public void SelectCell(int day, int hour, bool flyTo = true)
+    {
+        var cell = new ActivityTerrainCell(Math.Clamp(day, 0, 6), Math.Clamp(hour, 0, 23));
+        if (_focused == cell && flyTo)
         {
-            _hasFocusedBar.Value = true;
-            if (!string.Equals(_viewMode.Peek(), "heatmap", StringComparison.Ordinal))
-            {
-                float hNorm = (h - 11.5f) / 11.5f;
-                float dNorm = (d - 3f) / 3f;
-                _targetYaw = Math.Clamp(-hNorm * 24f - 18f, -68f, 68f);
-                _targetPitch = 30f;
-                _targetZoom = 1.24f;
-                _targetPanX = -hNorm * 46f;
-                _targetPanY = -dNorm * 18f;
-                _orbitDeg.Value = Math.Round(_targetYaw);
-            }
-        }
-        else if (flyTo && sameFocused)
-        {
-            ResetCamera();
+            ShowWeek();
             return;
         }
 
-        double val = h < days[d].Hours.Count ? days[d].Hours[h] : 0;
-        _announcement.Value = string.Format(
-            CultureInfo.InvariantCulture,
-            "{0} at {1:00}:00 — {2:N0} {3}.",
-            days[d].Day,
-            h,
-            val,
-            _lastUnit);
+        _focused = cell;
+        _highlighted = cell;
+        SyncFocusedPeak();
+        RetargetHighlight();
 
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        if (flyTo)
         {
-            _currentYaw = _targetYaw;
-            _currentPitch = _targetPitch;
-            _currentZoom = _targetZoom;
-            _panOffsetX = _targetPanX;
-            _panOffsetY = _targetPanY;
-            _yawVel = _pitchVel = _zoomVel = 0f;
-            InvalidateSurface();
-        }
-        else
-        {
-            EnsureAnimationLoop();
+            _camera.MotionLevel = EffectiveMotionLevel;
+            double h = CurrentMode == ActivityTerrainViewMode.Top
+                ? ActivityTerrainMath.FlatHeight
+                : ActivityTerrainMath.BarHeight(_summary.Values[cell.Index], _summary.Max);
+            _camera.AnimateTo(new ShowpieceOrbitPose
+            {
+                Target = new ShowpieceVec3(ActivityTerrainMath.CellX(cell.Hour), h * 0.5, ActivityTerrainMath.CellZ(cell.Day)),
+                Zoom = Math.Max(_camera.TargetZoom, ActivityTerrainMath.FlyZoom),
+            }, ShowpieceSprings.OrbitFlyIn);
+            SyncResetButton();
+            StartOrInvalidate();
         }
     }
 
-    /// <summary>Zooms camera by <paramref name="delta"/> and triggers smooth spring interpolation.</summary>
-    public void AdjustZoom(float delta)
+    /// <summary>Returns from a focused bar back to the whole week (keeping yaw/pitch).</summary>
+    public void ShowWeek()
     {
-        _targetZoom = Math.Clamp(_targetZoom + delta, 0.72f, 1.65f);
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        _focused = null;
+        SyncFocusedPeak();
+        RetargetHighlight();
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.AnimateTo(new ShowpieceOrbitPose
         {
-            _currentZoom = _targetZoom;
-            _zoomVel = 0f;
-            InvalidateSurface();
-        }
-        else
-        {
-            EnsureAnimationLoop();
-        }
+            Target = ActivityTerrainMath.RestTarget,
+            Zoom = 1,
+        }, ShowpieceSprings.OrbitExit);
+        SyncResetButton();
+        StartOrInvalidate();
     }
 
-    /// <summary>Resets camera orbit, pitch, pan, and zoom back to the whole-week overview.</summary>
-    public void ResetCamera()
+    /// <summary>Resets yaw, pitch, zoom, and target to the rest pose of the current view mode.</summary>
+    public void ResetView()
     {
-        _hasFocusedBar.Value = false;
-        bool flat = string.Equals(_viewMode.Peek(), "heatmap", StringComparison.Ordinal);
-        _targetYaw = flat ? 0f : -32f;
-        _targetPitch = flat ? 86f : 34f;
-        _targetZoom = 1f;
-        _targetPanX = 0f;
-        _targetPanY = 0f;
-        _orbitDeg.Value = _targetYaw;
-        _announcement.Value = "Reset activity terrain camera to full week.";
+        _focused = null;
+        _highlighted = null;
+        SyncFocusedPeak();
+        RetargetHighlight();
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.Reset(ShowpieceSprings.OrbitReset);
+        SyncResetButton();
+        StartOrInvalidate();
+        _announcement.Value = "Camera reset to default view.";
+    }
 
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+    protected override void OnMount()
+    {
+        base.OnMount();
+        if (IsTopMode(InitialViewMode))
         {
-            _currentYaw = _targetYaw;
-            _currentPitch = _targetPitch;
-            _currentZoom = _targetZoom;
-            _panOffsetX = 0f;
-            _panOffsetY = 0f;
-            _yawVel = _pitchVel = _zoomVel = 0f;
-            InvalidateSurface();
+            _viewMode.Value = "top";
+            var rest = ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Top, CompactLayout);
+            _camera.RestPose = rest;
+            _camera.JumpTo(rest);
         }
-        else
+        else if (CompactLayout)
         {
-            EnsureAnimationLoop();
+            _narrow = true;
+            var rest = ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Perspective, true);
+            _camera.RestPose = rest;
+            _camera.JumpTo(rest);
+        }
+
+        if (!_dataInitialized)
+        {
+            _introPending = PlayIntro;
+            LoadActiveMetric(animate: _introPending, intro: _introPending);
+            _introPending = false;
+        }
+
+        if (!_readyFired && OnReady is not null)
+        {
+            _readyFired = true;
+            OnReady(this);
         }
     }
 
     protected override void OnUnmount()
     {
         StopAnimationLoop();
+        base.OnUnmount();
     }
 
-    private ActivityTerrainMetric ResolveActiveMetric(string metricId)
+    private void SyncResetButton()
     {
-        var list = Metrics is { Count: > 0 } ? Metrics : DefaultMetrics;
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (string.Equals(list[i].Id, metricId, StringComparison.Ordinal)) return list[i];
-        }
-        return list[0];
+        bool needReset = !_camera.IsAtRest || _focused is not null;
+        if (_showReset.Peek() != needReset) _showReset.Value = needReset;
     }
 
-    private IReadOnlyList<ActivityDaySeries> ResolveDays(out string unit)
+    private void SyncFocusedPeak()
     {
-        if (Days is { Count: > 0 } custom)
+        int peakIdx = -1;
+        if (_focused is { } f)
         {
-            unit = "events/hr";
-            return custom;
-        }
-        var active = ResolveActiveMetric(_metricId.Peek());
-        unit = active.Unit;
-        return active.Days;
-    }
-
-    private void SyncBarTargets(IReadOnlyList<ActivityDaySeries> days, bool animate)
-    {
-        double maxV = 1.0;
-        for (int d = 0; d < days.Count && d < 7; d++)
-        {
-            var hrs = days[d].Hours;
-            for (int h = 0; h < hrs.Count && h < 24; h++)
+            var peaks = _summary.Peaks;
+            for (int p = 0; p < peaks.Length; p++)
             {
-                if (hrs[h] > maxV) maxV = hrs[h];
-            }
-        }
-        _maxValue = (float)maxV;
-
-        for (int d = 0; d < 7; d++)
-        {
-            for (int h = 0; h < 24; h++)
-            {
-                int idx = d * 24 + h;
-                float norm = (d < days.Count && h < days[d].Hours.Count)
-                    ? (float)Math.Clamp(days[d].Hours[h] / maxV, 0.0, 1.0)
-                    : 0f;
-                _barTarget[idx] = norm;
-                if (!_barsInitialized || !animate)
+                if (peaks[p].Day == f.Day && peaks[p].Hour == f.Hour)
                 {
-                    _barNorm[idx] = norm;
-                    _barVel[idx] = 0f;
+                    peakIdx = p;
+                    break;
                 }
             }
         }
-        _barsInitialized = true;
+        if (_focusedPeakIndex.Peek() != peakIdx) _focusedPeakIndex.Value = peakIdx;
     }
 
-    protected override Node Build()
+    private void StartOrInvalidate()
     {
-        BuildCount++;
-        string mode = _viewMode.Value;
-        string metricId = _metricId.Value;
-        var days = ResolveDays(out string unit);
-        _lastDays = days;
-        _lastUnit = unit;
-        SyncBarTargets(days, animate: false);
-
-        if (days.Count == 0)
-        {
-            return BlockParts.Shell("arc-block-activity-terrain", Class, Rest, [BlockParts.HeaderBar(Title, Subtitle)]);
-        }
-
-        int selDay = Math.Clamp(_selectedDay.Value, 0, days.Count - 1);
-        int selHour = Math.Clamp(_selectedHour.Value, 0, Math.Max(0, days[selDay].Hours.Count - 1));
-        bool focused = _hasFocusedBar.Value;
-
-        // Compute weekly total, busiest day, and top 4 peak hours
-        double weekTotal = 0;
-        double busiestTotal = -1;
-        int busiestDayIdx = 0;
-        double[] dayTotals = new double[days.Count];
-        var peakCandidates = new List<(int Day, int Hour, double Value)>(days.Count * 24);
-
-        for (int d = 0; d < days.Count; d++)
-        {
-            double dt = 0;
-            var hrs = days[d].Hours;
-            for (int h = 0; h < hrs.Count; h++)
-            {
-                double v = hrs[h];
-                dt += v;
-                weekTotal += v;
-                peakCandidates.Add((d, h, v));
-            }
-            dayTotals[d] = dt;
-            if (dt > busiestTotal)
-            {
-                busiestTotal = dt;
-                busiestDayIdx = d;
-            }
-        }
-
-        var topPeaks = peakCandidates
-            .OrderByDescending(p => p.Value)
-            .Take(4)
-            .ToArray();
-
-        double selVal = selHour < days[selDay].Hours.Count ? days[selDay].Hours[selHour] : 0;
-        double selShare = dayTotals[selDay] > 0 ? (selVal / dayTotals[selDay]) * 100.0 : 0.0;
-
-        UseEffect(() =>
-        {
-            if (!_readyFired)
-            {
-                _readyFired = true;
-                OnReady?.Invoke(this);
-            }
-            return StopAnimationLoop;
-        });
-
-        var headerControls = new NodeList();
-        if (Days is null)
-        {
-            headerControls.Add(new SegmentedControl
-            {
-                Options = MetricOptions,
-                Value = metricId,
-                Size = ControlSize.Small,
-                OnValueChange = SetMetric,
-            });
-        }
-        headerControls.Add(new SegmentedControl
-        {
-            Options = ViewOptions,
-            Value = mode,
-            Size = ControlSize.Small,
-            OnValueChange = SetViewMode,
-        });
-
-        var trailing = new Div
-        {
-            Class = "flex items-center gap-2 flex-wrap",
-            Children = headerControls,
-        };
-
-        _paintDelegate ??= PaintSurface;
-        var surface = new DrawingSurface(_paintDelegate)
-        {
-            Ref = _surfaceRef,
-            Width = 640f,
-            Height = 356f,
-            PaintVersion = _paintVersion,
-            ClipToBounds = true,
-            Style = "width: 100%; height: 356px;",
-            Class = "block select-none",
-        };
-        surface.Attributes["data-slot"] = "arc-activity-terrain-surface";
-
-        var stage = new Div
-        {
-            Class = "relative w-full overflow-hidden rounded-panel border border-border bg-surface-raised cursor-grab active:cursor-grabbing select-none",
-            OnPointerDown = OnStagePointerDown,
-            OnPointerMove = OnStagePointerMove,
-            OnPointerUp = OnStagePointerUp,
-            Children =
-            [
-                surface,
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-2 flex-wrap border-t border-border-subtle bg-surface px-3.5 py-2.5",
-                    Children =
-                    [
-                        new UIText(mode == "heatmap"
-                            ? "Flat 7×24 heatmap · Click any hour to inspect"
-                            : "Drag to orbit · Click any bar to fly in")
-                        {
-                            Class = "text-[11px] text-muted",
-                        },
-                        new Div
-                        {
-                            Class = "flex items-center gap-1.5",
-                            Children =
-                            [
-                                BlockParts.PillButton("−", false, () => AdjustZoom(-0.18f)),
-                                BlockParts.PillButton("+", false, () => AdjustZoom(0.18f)),
-                                BlockParts.PillButton(mode == "heatmap" ? "3D view" : "Flatten", mode == "heatmap", () => SetViewMode(mode == "heatmap" ? "3d" : "heatmap")),
-                                BlockParts.PillButton("Reset", false, ResetCamera),
-                            ],
-                        },
-                    ],
-                },
-            ],
-        };
-        stage.Attributes["data-slot"] = "arc-activity-terrain-stage";
-
-        // Peak hours clickable buttons (fly camera straight to peak hour!)
-        var peakRows = new NodeList(topPeaks.Length);
-        for (int i = 0; i < topPeaks.Length; i++)
-        {
-            var pk = topPeaks[i];
-            int pDay = pk.Day;
-            int pHour = pk.Hour;
-            bool isSelected = focused && selDay == pDay && selHour == pHour;
-            double pctOfMax = _maxValue > 0 ? pk.Value / _maxValue : 0;
-
-            var btn = new UIButton
-            {
-                Key = $"pk-{pDay}-{pHour}",
-                Class = BlockParts.Cn(
-                    "w-full min-w-0 flex flex-col gap-1.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors",
-                    isSelected ? "border-accent bg-accent-subtle/40" : "border-border-subtle bg-surface hover:bg-surface-muted"),
-                OnClick = _ => SelectCell(pDay, pHour, flyTo: true),
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "flex items-center justify-between gap-2 w-full min-w-0",
-                        Children =
-                        [
-                            new UIText(string.Format(CultureInfo.InvariantCulture, "{0} · {1:00}:00", days[pDay].Day, pHour))
-                            {
-                                Class = "text-xs font-semibold text-foreground truncate",
-                            },
-                            new UIText(pk.Value.ToString("N0", CultureInfo.InvariantCulture))
-                            {
-                                Class = "text-xs font-semibold text-accent tabular-nums shrink-0",
-                            },
-                        ],
-                    },
-                    BlockParts.ProgressBar(pctOfMax, isSelected ? "bg-accent" : "bg-foreground/75", "h-1"),
-                ],
-            };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["aria-pressed"] = isSelected ? "true" : "false";
-            peakRows.Add(btn);
-        }
-
-        // Mini daily volume bars (click a day to fly to that day's peak)
-        var dayBars = new NodeList(days.Count);
-        for (int d = 0; d < days.Count; d++)
-        {
-            int capturedDay = d;
-            double frac = busiestTotal > 0 ? dayTotals[d] / busiestTotal : 0;
-            bool isBusiest = d == busiestDayIdx;
-            int dayPeakHour = 0;
-            double dayPeakV = -1;
-            for (int h = 0; h < days[d].Hours.Count; h++)
-            {
-                if (days[d].Hours[h] > dayPeakV)
-                {
-                    dayPeakV = days[d].Hours[h];
-                    dayPeakHour = h;
-                }
-            }
-            int capturedPeakHour = dayPeakHour;
-
-            var row = new Div
-            {
-                Key = "day-" + d.ToString(CultureInfo.InvariantCulture),
-                Class = "flex items-center gap-2 cursor-pointer rounded-sm py-0.5 hover:bg-surface-muted/70 px-1",
-                OnClick = _ => SelectCell(capturedDay, capturedPeakHour, flyTo: true),
-                Children =
-                [
-                    new UIText(days[d].Day) { Class = BlockParts.Cn("w-8 text-[11px] shrink-0", isBusiest ? "font-semibold text-foreground" : "text-secondary") },
-                    new Div { Class = "flex-1 min-w-0", Children = [BlockParts.ProgressBar(frac, isBusiest ? "bg-accent" : "bg-foreground/55", "h-1.5")] },
-                    new UIText(BlockParts.FormatCompact(dayTotals[d])) { Class = "w-10 text-right text-[11px] tabular-nums text-secondary shrink-0" },
-                ],
-            };
-            dayBars.Add(row);
-        }
-
-        var sidePanel = new Div
-        {
-            Class = "flex flex-col gap-3 w-full lg:w-[272px] shrink-0 min-w-0",
-            Children =
-            [
-                BlockParts.KpiTile(
-                    "Weekly total",
-                    weekTotal.ToString("N0", CultureInfo.InvariantCulture),
-                    string.Format(CultureInfo.InvariantCulture, "Avg {0:N0} {1}", weekTotal / 168.0, unit),
-                    true),
-                new Div
-                {
-                    Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2",
-                            Children =
-                            [
-                                new UIText("Peak hours") { Class = "text-xs font-semibold text-foreground" },
-                                new UIText("Click to fly in") { Class = "text-[11px] text-muted" },
-                            ],
-                        },
-                        new Div { Class = "flex flex-col gap-1.5", Children = peakRows },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex flex-col gap-2 rounded-panel border border-border bg-surface-raised p-3.5",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center justify-between gap-2",
-                            Children =
-                            [
-                                new UIText("Busiest day") { Class = "text-xs font-semibold text-foreground" },
-                                new Badge { Variant = BadgeVariant.Accent, Children = [new UIText(days[busiestDayIdx].Day)] },
-                            ],
-                        },
-                        new Div { Class = "flex flex-col gap-1", Children = dayBars },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-2 rounded-panel border border-border bg-surface-raised px-3.5 py-2.5",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex flex-col min-w-0",
-                            Children =
-                            [
-                                new UIText("Focused hour") { Class = "text-[11px] text-muted" },
-                                new UIText(string.Format(CultureInfo.InvariantCulture, "{0} · {1:00}:00", days[selDay].Day, selHour))
-                                {
-                                    Class = "text-xs font-semibold text-foreground",
-                                },
-                            ],
-                        },
-                        new Div
-                        {
-                            Class = "flex flex-col items-end shrink-0",
-                            Children =
-                            [
-                                new UIText(selVal.ToString("N0", CultureInfo.InvariantCulture)) { Class = "text-sm font-bold text-foreground tabular-nums" },
-                                new UIText(string.Format(CultureInfo.InvariantCulture, "{0:0.0}% of day", selShare)) { Class = "text-[11px] text-muted tabular-nums" },
-                            ],
-                        },
-                    ],
-                },
-            ],
-        };
-
-        return BlockParts.Shell(
-            "arc-block-activity-terrain",
-            Class,
-            Rest,
-            [
-                BlockParts.HeaderBar(Title, Subtitle, trailing, ArcIcons.ChartBar),
-                new Div
-                {
-                    Class = "flex flex-col lg:flex-row gap-4 p-5",
-                    Children =
-                    [
-                        new Div { Class = "flex w-full lg:flex-1 flex-col min-w-0", Children = [stage] },
-                        sidePanel,
-                    ],
-                },
-                new BlockAnnouncer { Message = _announcement.Value },
-            ]);
+        if (Animates && HasPendingMotion()) EnsureAnimationLoop();
+        else InvalidateSurface();
     }
 
-    // ---- Retained 3D Surface Interaction & 60Hz Spring Loop (0 DOM rebuilds!) ----
-
-    private Point ToLocal(PointerEvent e)
+    private bool HasPendingMotion()
     {
-        if (_surfaceRef.Current is { } el)
-        {
-            var r = el.GetBoundingClientRect();
-            return new Point(e.Position.X - r.Left, e.Position.Y - r.Top);
-        }
-        return e.Position;
-    }
-
-    private void OnStagePointerDown(PointerEvent e)
-    {
-        var pt = ToLocal(e);
-        _dragging = true;
-        _dragMoved = false;
-        _pointerDownPos = pt;
-        _lastPointer = pt;
-    }
-
-    private void OnStagePointerMove(PointerEvent e)
-    {
-        var pt = ToLocal(e);
-        if (_dragging)
-        {
-            float dx = pt.X - _lastPointer.X;
-            float dy = pt.Y - _lastPointer.Y;
-            if (!_dragMoved && (MathF.Abs(pt.X - _pointerDownPos.X) > 4f || MathF.Abs(pt.Y - _pointerDownPos.Y) > 4f))
-            {
-                _dragMoved = true;
-            }
-            if (_dragMoved && _currentFlatten < 0.85f)
-            {
-                _targetYaw = Math.Clamp(_targetYaw + dx * 0.42f, -80f, 80f);
-                _currentYaw = _targetYaw;
-                _yawVel = dx * 12f;
-                _targetPitch = Math.Clamp(_targetPitch + dy * 0.28f, 16f, 76f);
-                _currentPitch = _targetPitch;
-                _pitchVel = dy * 8f;
-                InvalidateSurface();
-            }
-            _lastPointer = pt;
-            return;
-        }
-
-        if (HitTestCell(pt, out int hd, out int hh))
-        {
-            if (hd != _hoveredDay || hh != _hoveredHour)
-            {
-                _hoveredDay = hd;
-                _hoveredHour = hh;
-                InvalidateSurface();
-            }
-        }
-        else if (_hoveredDay != -1 || _hoveredHour != -1)
-        {
-            _hoveredDay = -1;
-            _hoveredHour = -1;
-            InvalidateSurface();
-        }
-    }
-
-    private void OnStagePointerUp(PointerEvent e)
-    {
-        if (!_dragging) return;
-        _dragging = false;
-
-        if (!_dragMoved)
-        {
-            var pt = ToLocal(e);
-            if (HitTestCell(pt, out int d, out int h))
-            {
-                SelectCell(d, h, flyTo: true);
-            }
-        }
-        else
-        {
-            _orbitDeg.Value = Math.Round(_targetYaw);
-            if (EffectiveMotionLevel == ArcMotionLevel.Full && (MathF.Abs(_yawVel) > 4f || MathF.Abs(_pitchVel) > 4f))
-            {
-                EnsureAnimationLoop();
-            }
-        }
-    }
-
-    private bool HitTestCell(Point pt, out int day, out int hour)
-    {
-        day = -1;
-        hour = -1;
-        int dayCount = Math.Min(7, _lastDays.Count);
-
-        if (_currentFlatten > 0.72f)
-        {
-            for (int d = 0; d < dayCount; d++)
-            {
-                int hrs = Math.Min(24, _lastDays[d].Hours.Count);
-                for (int h = 0; h < hrs; h++)
-                {
-                    if (_hitFlatRect[d * 24 + h].Contains(pt))
-                    {
-                        day = d;
-                        hour = h;
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        float bestSq = float.MaxValue;
-        for (int d = 0; d < dayCount; d++)
-        {
-            int hrs = Math.Min(24, _lastDays[d].Hours.Count);
-            for (int h = 0; h < hrs; h++)
-            {
-                int idx = d * 24 + h;
-                var c = _hitTopCenter[idx];
-                float r = MathF.Max(8f, _hitRadius[idx]);
-                float dx = pt.X - c.X;
-                float dy = pt.Y - c.Y;
-                float dSq = dx * dx + dy * dy;
-                if (dSq <= r * r && dSq < bestSq)
-                {
-                    bestSq = dSq;
-                    day = d;
-                    hour = h;
-                }
-            }
-        }
-        return day >= 0;
+        if (_camera.IsMoving || _fitScale.IsMoving || _fitX.IsMoving || _fitY.IsMoving
+            || _cardX.IsMoving || _cardY.IsMoving || _cardAlpha.IsMoving || _anyBarMoving)
+            return true;
+        return false;
     }
 
     private void EnsureAnimationLoop()
     {
         if (_frameSchedule is not null || !IsMounted) return;
         var clock = Root?.Clock;
-        if (clock is null) return;
-        _tickAction ??= OnFrameTick;
+        if (clock is null)
+        {
+            InvalidateSurface();
+            return;
+        }
+        _tickAction ??= OnAnimationTick;
         _frameSchedule = clock.Schedule(s_frameStep, _tickAction);
     }
 
@@ -821,424 +470,1281 @@ public sealed partial class ActivityTerrain : Component
         _frameSchedule = null;
     }
 
-    private void OnFrameTick()
+    private void OnAnimationTick()
     {
         _frameSchedule = null;
         if (!IsMounted) return;
 
         FrameTickCount++;
-        const float dt = 1f / 60f;
-        const float omega = 13f;
-        const float zeta = 0.86f;
+        const double dt = 1.0 / 60.0;
+        _camera.MotionLevel = EffectiveMotionLevel;
+
+        bool camMoving = _camera.Advance(dt);
+        bool barsMoving = AdvanceBars(dt);
+        bool fitMoving = AdvanceFit(dt);
+        bool cardMoving = AdvanceCard(dt);
+        if (camMoving || barsMoving || fitMoving) _sceneVersion++;
+
+        SyncResetButton();
+        InvalidateSurface();
+        if (camMoving || barsMoving || fitMoving || cardMoving) EnsureAnimationLoop();
+    }
+
+    private bool AdvanceBars(double dt)
+    {
+        if (!_anyBarMoving) return false;
         bool moving = false;
-
-        // Apply drag inertia into target before spring
-        if (!_dragging && MathF.Abs(_yawVel) > 0.2f && MathF.Abs(_currentYaw - _targetYaw) < 0.5f)
+        bool colorChanged = false;
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
         {
-            _targetYaw = Math.Clamp(_targetYaw + _yawVel * dt * 0.25f, -80f, 80f);
-        }
-
-        moving |= StepSpring(ref _currentYaw, _targetYaw, ref _yawVel, omega, zeta, dt, 0.08f, 0.2f);
-        moving |= StepSpring(ref _currentPitch, _targetPitch, ref _pitchVel, omega, zeta, dt, 0.08f, 0.2f);
-        moving |= StepSpring(ref _currentZoom, _targetZoom, ref _zoomVel, omega, zeta, dt, 0.002f, 0.01f);
-        moving |= StepSpring(ref _currentFlatten, _targetFlatten, ref _flattenVel, 11.5f, 0.9f, dt, 0.002f, 0.01f);
-
-        if (MathF.Abs(_panOffsetX - _targetPanX) > 0.2f)
-        {
-            _panOffsetX += (_targetPanX - _panOffsetX) * MathF.Min(1f, dt * 11f);
-            moving = true;
-        }
-        else _panOffsetX = _targetPanX;
-
-        if (MathF.Abs(_panOffsetY - _targetPanY) > 0.2f)
-        {
-            _panOffsetY += (_targetPanY - _panOffsetY) * MathF.Min(1f, dt * 11f);
-            moving = true;
-        }
-        else _panOffsetY = _targetPanY;
-
-        // Bar height spring morph (metric switch wave)
-        for (int i = 0; i < _barNorm.Length; i++)
-        {
-            if (MathF.Abs(_barNorm[i] - _barTarget[i]) > 0.003f || MathF.Abs(_barVel[i]) > 0.01f)
+            double step = dt;
+            if (_delay[i] > 0)
             {
-                float cellOmega = 12f + (i % 24) * 0.18f;
-                StepSpring(ref _barNorm[i], _barTarget[i], ref _barVel[i], cellOmega, 0.85f, dt, 0.003f, 0.01f);
-                moving = true;
+                _delay[i] -= dt;
+                if (_delay[i] > 0)
+                {
+                    moving = true;
+                }
+                else
+                {
+                    step = -_delay[i];
+                    StartBar(i);
+                }
+            }
+            if (_height[i].IsMoving) moving |= _height[i].Step(step);
+            if (_colorL[i].IsMoving) { moving |= _colorL[i].Step(step); colorChanged = true; }
+            if (_colorA[i].IsMoving) { moving |= _colorA[i].Step(step); colorChanged = true; }
+            if (_colorB[i].IsMoving) { moving |= _colorB[i].Step(step); colorChanged = true; }
+            if (_lift[i].IsMoving) moving |= _lift[i].Step(dt);
+            if (_dim[i].IsMoving) { moving |= _dim[i].Step(dt); colorChanged = true; }
+        }
+        if (colorChanged) _barColorsDirty = true;
+        _anyBarMoving = moving;
+        return moving;
+    }
+
+    private void StartBar(int i)
+    {
+        _delay[i] = 0;
+        _height[i].SpringTo(_pendingHeight[i], _pendingSpring);
+        var c = _pendingColor[i];
+        _colorL[i].SpringTo(c.L, _pendingSpring);
+        _colorA[i].SpringTo(c.A, _pendingSpring);
+        _colorB[i].SpringTo(c.B, _pendingSpring);
+    }
+
+    private bool AdvanceFit(double dt)
+    {
+        if (_lastBounds.Width <= 1 || _lastBounds.Height <= 1) return false;
+        var size = new ShowpieceSize(_lastBounds.Width, _lastBounds.Height);
+        var target = ActivityTerrainMath.Fit(size, _camera.Pitch, _narrow, CurrentMode);
+        if (!_fitKnown || size != _fitSize || !Animates)
+        {
+            JumpFit(target, size);
+            return false;
+        }
+        _fitScale.SpringTo(target.Scale, ActivityTerrainMath.FitSpring);
+        _fitX.SpringTo(target.Offset.X, ActivityTerrainMath.FitSpring);
+        _fitY.SpringTo(target.Offset.Y, ActivityTerrainMath.FitSpring);
+        bool moving = _fitScale.Step(dt);
+        moving |= _fitX.Step(dt);
+        moving |= _fitY.Step(dt);
+        return moving;
+    }
+
+    private void JumpFit(in ActivityTerrainFit fit, ShowpieceSize size)
+    {
+        _fitScale.Jump(fit.Scale);
+        _fitX.Jump(fit.Offset.X);
+        _fitY.Jump(fit.Offset.Y);
+        _fitKnown = true;
+        _fitSize = size;
+    }
+
+    private bool AdvanceCard(double dt)
+    {
+        var active = _highlighted;
+        if (active is { IsValid: true } cell && _lastBounds.Width > 1 && _lastBounds.Height > 1)
+        {
+            _cardCell = cell;
+            var view = CurrentView(new ShowpieceSize(_lastBounds.Width, _lastBounds.Height));
+            var top = new ShowpieceVec3(ActivityTerrainMath.CellX(cell.Hour), _lift[cell.Index].Value + Math.Max(0, _height[cell.Index].Value), ActivityTerrainMath.CellZ(cell.Day));
+            if (view.Project(top, out var anchor, out _))
+            {
+                const double cardW = 208;
+                const double cardH = 158;
+                double tx = anchor.X + 14;
+                if (tx + cardW > _lastBounds.Width - 10) tx = anchor.X - cardW - 14;
+                tx = Math.Clamp(tx, 10, Math.Max(10, _lastBounds.Width - cardW - 10));
+                double ty = Math.Clamp(anchor.Y - cardH * 0.45, 10, Math.Max(10, _lastBounds.Height - cardH - 10));
+
+                if (!_cardPlaced || !Animates)
+                {
+                    _cardX.Jump(tx);
+                    _cardY.Jump(ty);
+                    _cardPlaced = true;
+                }
+                else
+                {
+                    _cardX.SpringTo(tx, ShowpieceSprings.CardFollow);
+                    _cardY.SpringTo(ty, ShowpieceSprings.CardFollow);
+                }
+            }
+            if (Animates) _cardAlpha.SpringTo(1, ShowpieceSprings.CardFollow);
+            else _cardAlpha.Jump(1);
+        }
+        else
+        {
+            if (Animates) _cardAlpha.SpringTo(0, ShowpieceSprings.CardFollow);
+            else _cardAlpha.Jump(0);
+            if (_cardAlpha.Value <= 0.01)
+            {
+                _cardPlaced = false;
+                _cardCell = null;
             }
         }
 
-        InvalidateSurface();
-        if (moving)
-        {
-            EnsureAnimationLoop();
-        }
+        bool moving = _cardX.Step(dt);
+        moving |= _cardY.Step(dt);
+        moving |= _cardAlpha.Step(dt);
+        return moving;
     }
 
-    private static bool StepSpring(ref float val, float target, ref float vel, float omega, float zeta, float dt, float epsVal, float epsVel)
+    private void InvalidateSurface() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+    private (IReadOnlyList<ActivityDaySeries> Days, ActivityTerrainMetric? Metric) ResolveActiveData()
     {
-        float diff = val - target;
-        if (MathF.Abs(diff) <= epsVal && MathF.Abs(vel) <= epsVel)
+        if (Days is { Count: > 0 } customDays)
         {
-            val = target;
-            vel = 0f;
-            return false;
+            return (customDays, null);
         }
-        float acc = -(omega * omega) * diff - (2f * zeta * omega) * vel;
-        vel += acc * dt;
-        val += vel * dt;
-        if (MathF.Abs(val - target) <= epsVal && MathF.Abs(vel) <= epsVel)
+        var metrics = Metrics is { Count: > 0 } ? Metrics : DefaultMetrics;
+        string activeId = _metricId.Peek();
+        if (string.IsNullOrEmpty(activeId))
         {
-            val = target;
-            vel = 0f;
-            return false;
+            activeId = !string.IsNullOrEmpty(InitialMetricId) ? InitialMetricId : metrics[0].Id;
+            _metricId.Value = activeId;
         }
-        return true;
+        var metric = metrics.FirstOrDefault(m => string.Equals(m.Id, activeId, StringComparison.OrdinalIgnoreCase)) ?? metrics[0];
+        return (metric.Days, metric);
+    }
+
+    private void LoadActiveMetric(bool animate, bool intro)
+    {
+        var (days, metric) = ResolveActiveData();
+        _activeTone = metric?.Tone ?? ActivityTerrainTone.Accent;
+        _activeHigherIsBetter = metric?.HigherIsBetter ?? true;
+        _activeUnit = metric?.Unit ?? "events";
+        _activeMetricLabel = metric?.Label ?? "Activity";
+        _summary.Compute(days, metric?.PreviousValues);
+        _cardFmtIndex = -1;
+        _dataInitialized = true;
+        _loadedDataKey = $"{metric?.Id ?? "custom"}:{_dataVersion}:{Days?.Count ?? 0}";
+
+        var tokens = ArcThemeManager.PeekTokens();
+        var low = ActivityTerrainMath.LowColor(tokens);
+        var high = ActivityTerrainOklab.FromColor(ActivityTerrainMath.ToneColor(tokens, _activeTone));
+        bool top = CurrentMode == ActivityTerrainViewMode.Top;
+
+        if (intro && Animates)
+        {
+            var rest = ActivityTerrainMath.RestPose(CurrentMode, _narrow);
+            _camera.MotionLevel = EffectiveMotionLevel;
+            _camera.RestPose = rest;
+            _camera.JumpTo(new ShowpieceOrbitPose
+            {
+                Yaw = (rest.Yaw ?? 0) + ActivityTerrainMath.Radians(ActivityTerrainMath.IntroYawOffsetDegrees),
+                Pitch = ActivityTerrainMath.Radians(ActivityTerrainMath.IntroPitchDegrees),
+                Zoom = ActivityTerrainMath.IntroZoom,
+                Distance = rest.Distance,
+                Target = rest.Target,
+            });
+            _camera.AnimateTo(rest, ActivityTerrainMath.IntroCameraSpring);
+            _fitKnown = false;
+
+            _pendingSpring = ActivityTerrainMath.IntroBarSpring;
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+            {
+                var c = ActivityTerrainCell.FromIndex(i);
+                double t = _summary.Max > 0 ? Math.Clamp(_summary.Values[i] / _summary.Max, 0, 1) : 0;
+                _height[i].Jump(0);
+                _colorL[i].Jump(low.L);
+                _colorA[i].Jump(low.A);
+                _colorB[i].Jump(low.B);
+                _pendingHeight[i] = top ? ActivityTerrainMath.FlatHeight : ActivityTerrainMath.BarHeight(_summary.Values[i], _summary.Max);
+                _pendingColor[i] = low.Mix(high, t);
+                _delay[i] = ActivityTerrainMath.IntroDelay(c.Day, c.Hour);
+            }
+            _anyBarMoving = true;
+            _barColorsDirty = true;
+            _sceneVersion++;
+            EnsureAnimationLoop();
+            return;
+        }
+
+        if (animate && Animates)
+        {
+            _pendingSpring = ActivityTerrainMath.BarSpring;
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+            {
+                var c = ActivityTerrainCell.FromIndex(i);
+                double t = _summary.Max > 0 ? Math.Clamp(_summary.Values[i] / _summary.Max, 0, 1) : 0;
+                _pendingHeight[i] = top ? ActivityTerrainMath.FlatHeight : ActivityTerrainMath.BarHeight(_summary.Values[i], _summary.Max);
+                _pendingColor[i] = low.Mix(high, t);
+                double delay = ActivityTerrainMath.MetricDelay(c.Day, c.Hour);
+                if (delay <= 0) StartBar(i);
+                else _delay[i] = delay;
+            }
+            _anyBarMoving = true;
+            _barColorsDirty = true;
+            _sceneVersion++;
+            EnsureAnimationLoop();
+            return;
+        }
+
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            double t = _summary.Max > 0 ? Math.Clamp(_summary.Values[i] / _summary.Max, 0, 1) : 0;
+            double h = top ? ActivityTerrainMath.FlatHeight : ActivityTerrainMath.BarHeight(_summary.Values[i], _summary.Max);
+            var col = low.Mix(high, t);
+            _delay[i] = 0;
+            _height[i].Jump(h);
+            _colorL[i].Jump(col.L);
+            _colorA[i].Jump(col.A);
+            _colorB[i].Jump(col.B);
+        }
+        _anyBarMoving = false;
+        _barColorsDirty = true;
+        _sceneVersion++;
+        InvalidateSurface();
+    }
+
+    private void RetargetHighlight()
+    {
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            var c = ActivityTerrainCell.FromIndex(i);
+            bool lifted = c == _highlighted || c == _focused;
+            bool dimmed = _highlighted is { } h && c.Day != h.Day && c.Hour != h.Hour;
+            double lift = lifted ? ActivityTerrainMath.Lift : 0;
+            double dim = dimmed ? 1 : 0;
+            if (Animates)
+            {
+                _lift[i].SpringTo(lift, ActivityTerrainMath.LiftSpring);
+                _dim[i].SpringTo(dim, ActivityTerrainMath.DimSpring);
+            }
+            else
+            {
+                _lift[i].Jump(lift);
+                _dim[i].Jump(dim);
+            }
+        }
+        _anyBarMoving = Animates;
+        _barColorsDirty = true;
+        _sceneVersion++;
+        StartOrInvalidate();
+    }
+
+    private ShowpieceOrbitView CurrentView(ShowpieceSize size)
+    {
+        if (!_fitKnown || size != _fitSize || _frameSchedule is null)
+        {
+            JumpFit(ActivityTerrainMath.Fit(size, _camera.Pitch, _narrow, CurrentMode), size);
+        }
+        var center = new ShowpiecePoint(size.Width * 0.5 + _fitX.Value, size.Height * 0.5 + _fitY.Value);
+        return _camera.GetView(center, _fitScale.Value * _camera.Distance);
+    }
+
+    // ---- Scene projection & Painter's rendering ----
+
+    private void BuildScene(in ShowpieceOrbitView view, ShowpieceSize size)
+    {
+        var cam = ActivityTerrainMath.CameraPosition(view.Yaw, view.Pitch, view.Distance, view.Target);
+        if (cam.X != _sortX || cam.Z != _sortZ)
+        {
+            _sortX = cam.X;
+            _sortZ = cam.Z;
+            for (int k = 0; k < ActivityTerrainMath.Cells; k++)
+            {
+                int i = _order[k];
+                var cell = ActivityTerrainCell.FromIndex(i);
+                double dx = ActivityTerrainMath.CellX(cell.Hour) - cam.X;
+                double dz = ActivityTerrainMath.CellZ(cell.Day) - cam.Z;
+                _orderKeys[k] = -(dx * dx + dz * dz) + i * 1e-9;
+            }
+            Array.Sort(_orderKeys, _order);
+        }
+
+        bool isTopView = CurrentMode == ActivityTerrainViewMode.Top;
+        const double half = ActivityTerrainMath.BarSize * 0.5;
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            var cell = ActivityTerrainCell.FromIndex(i);
+            double cx = ActivityTerrainMath.CellX(cell.Hour);
+            double cz = ActivityTerrainMath.CellZ(cell.Day);
+            double x0 = cx - half, x1 = cx + half, z0 = cz - half, z1 = cz + half;
+            double y0 = _lift[i].Value;
+            double y1 = y0 + Math.Max(0, _height[i].Value);
+            int b = i * 8;
+            bool ok = view.Project(new ShowpieceVec3(x0, y0, z0), out _corners[b], out _)
+                    & view.Project(new ShowpieceVec3(x1, y0, z0), out _corners[b + 1], out _)
+                    & view.Project(new ShowpieceVec3(x1, y0, z1), out _corners[b + 2], out _)
+                    & view.Project(new ShowpieceVec3(x0, y0, z1), out _corners[b + 3], out _)
+                    & view.Project(new ShowpieceVec3(x0, y1, z0), out _corners[b + 4], out _)
+                    & view.Project(new ShowpieceVec3(x1, y1, z0), out _corners[b + 5], out _)
+                    & view.Project(new ShowpieceVec3(x1, y1, z1), out _corners[b + 6], out _)
+                    & view.Project(new ShowpieceVec3(x0, y1, z1), out _corners[b + 7], out _);
+            if (!ok)
+            {
+                _visible[i] = false;
+                continue;
+            }
+
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            for (int c = 0; c < 8; c++)
+            {
+                var p = _corners[b + c];
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+            _visible[i] = maxX >= -2 && minX <= size.Width + 2 && maxY >= -2 && minY <= size.Height + 2;
+
+            byte mask = 0;
+            if (cam.X < x0) mask |= MaskMinusX;
+            else if (cam.X > x1) mask |= MaskPlusX;
+            if (cam.Z < z0) mask |= MaskMinusZ;
+            else if (cam.Z > z1) mask |= MaskPlusZ;
+            if (cam.Y > y1) mask |= MaskTop;
+            _mask[i] = mask;
+        }
+
+        view.Project(new ShowpieceVec3(-ActivityTerrainMath.FloorHalfX, 0, -ActivityTerrainMath.FloorHalfZ), out _floor[0], out _);
+        view.Project(new ShowpieceVec3(ActivityTerrainMath.FloorHalfX, 0, -ActivityTerrainMath.FloorHalfZ), out _floor[1], out _);
+        view.Project(new ShowpieceVec3(ActivityTerrainMath.FloorHalfX, 0, ActivityTerrainMath.FloorHalfZ), out _floor[2], out _);
+        view.Project(new ShowpieceVec3(-ActivityTerrainMath.FloorHalfX, 0, ActivityTerrainMath.FloorHalfZ), out _floor[3], out _);
     }
 
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
-        var bounds = ctx.ContentBox;
-        if (bounds.Width <= 16f || bounds.Height <= 16f) return;
-
         var dc = ctx.DrawingContext;
-        var te = ctx.TextEngine;
-        var tokens = ArcThemeManager.PeekTokens();
-        var days = _lastDays;
-        int dayCount = Math.Min(7, days.Count);
-        if (dayCount == 0) return;
+        var bounds = ctx.ContentBox;
+        _lastBounds = bounds;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
-        int selDay = Math.Clamp(_selectedDay.Peek(), 0, dayCount - 1);
-        int selHour = Math.Clamp(_selectedHour.Peek(), 0, 23);
-        bool hasFocus = _hasFocusedBar.Peek();
-
-        // Subtle atmospheric stage backdrop
-        dc.FillRect(bounds, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.42));
-
-        // Pure 2D aligned heatmap when flattened near 1.0
-        if (_currentFlatten > 0.92f)
+        bool narrow = CompactLayout || bounds.Width < ActivityTerrainMath.NarrowWidth - 40;
+        if (narrow != _narrow)
         {
-            PaintFlatHeatmap(dc, te, bounds, days, dayCount, selDay, selHour, hasFocus, tokens);
+            bool wasRest = _camera.IsAtRest;
+            _narrow = narrow;
+            _camera.RestPose = ActivityTerrainMath.RestPose(CurrentMode, _narrow);
+            if (wasRest && CurrentMode == ActivityTerrainViewMode.Perspective && !_camera.IsMoving)
+            {
+                _camera.JumpTo(new ShowpieceOrbitPose { Yaw = _camera.RestPose.Yaw });
+            }
+            _fitKnown = false;
+        }
+
+        var tokens = ArcThemeManager.PeekTokens();
+        if (!_themeCacheValid || tokens.Surface != _cachedThemeSurface || tokens.SurfaceMuted != _cachedThemeSurfaceMuted)
+        {
+            _cachedThemeSurface = tokens.Surface;
+            _cachedThemeSurfaceMuted = tokens.SurfaceMuted;
+            _cachedDimTarget = ActivityTerrainOklab.FromColor(tokens.SurfaceMuted);
+            _cachedFloorColor = _cachedDimTarget.Mix(ActivityTerrainOklab.FromColor(tokens.Surface), 0.2).ToColor();
+            _themeCacheValid = true;
+            _barColorsDirty = true;
+            _sceneVersion++;
+        }
+
+        _text.BeginFrame();
+
+        // Background
+        dc.FillRect(bounds, tokens.Surface);
+
+        // Replay retained terrain scene DisplayList in O(1) when only hover card is moving!
+        bool sceneMoving = _dragging || _camera.IsMoving || _anyBarMoving || _fitScale.IsMoving || _fitX.IsMoving || _fitY.IsMoving;
+        if (!sceneMoving
+            && _terrainCache is not null
+            && _terrainCacheSceneVer == _sceneVersion
+            && _terrainCacheW == bounds.Width && _terrainCacheH == bounds.Height
+            && _terrainCacheSurface == tokens.Surface && _terrainCacheAccent == tokens.Accent)
+        {
+            dc.DrawDisplayList(_terrainCache);
+        }
+        else if (!sceneMoving)
+        {
+            using var sceneDc = new DrawingContext(16384);
+            RecordTerrainScene(sceneDc, ctx.TextEngine, bounds, tokens);
+            _terrainCache = sceneDc.Finish();
+            _terrainCacheSceneVer = _sceneVersion;
+            _terrainCacheW = bounds.Width;
+            _terrainCacheH = bounds.Height;
+            _terrainCacheSurface = tokens.Surface;
+            _terrainCacheAccent = tokens.Accent;
+            dc.DrawDisplayList(_terrainCache);
+        }
+        else
+        {
+            _terrainCache = null;
+            RecordTerrainScene(dc, ctx.TextEngine, bounds, tokens);
+        }
+
+        // 6. Floating spring-following hover detail card with 24-bar mini histogram
+        if (_cardAlpha.Value > 0.02 && _cardCell is { IsValid: true } cardCell)
+        {
+            DrawHoverCard(dc, ctx.TextEngine, cardCell, tokens, (float)_cardAlpha.Value);
+        }
+    }
+
+    private void RefreshBarColors(in ActivityTerrainOklab dimTarget)
+    {
+        if (!_barColorsDirty) return;
+        _barColorsDirty = false;
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            var topLab = new ActivityTerrainOklab(_colorL[i].Value, _colorA[i].Value, _colorB[i].Value);
+            double dim = _dim[i].Value * ActivityTerrainMath.DimAmount;
+            _barTopColor[i] = topLab.Mix(dimTarget, dim).ToColor();
+            _barLeftColor[i] = topLab.Scale(ActivityTerrainMath.LeftShade).Mix(dimTarget, dim).ToColor();
+            _barRightColor[i] = topLab.Scale(ActivityTerrainMath.RightShade).Mix(dimTarget, dim).ToColor();
+        }
+    }
+
+    private void RecordTerrainScene(DrawingContext dc, TextEngine? textEngine, Rect bounds, ArcDesignTokens tokens)
+    {
+        var size = new ShowpieceSize(bounds.Width, bounds.Height);
+        var view = CurrentView(size);
+        BuildScene(view, size);
+        RefreshBarColors(in _cachedDimTarget);
+
+        bool isTopView = CurrentMode == ActivityTerrainViewMode.Top;
+        bool axisAlignedTop = isTopView && Math.Abs(view.Yaw) < 1e-4 && Math.Abs(view.Pitch - Math.PI * 0.5) < 1e-4;
+
+        // 1. Floor quad (axis-aligned FillRect in Top View -> GPU FillSolidRectRun, 0 PathOps!)
+        if (axisAlignedTop)
+        {
+            dc.FillRect(QuadBounds(_floor[0], _floor[1], _floor[2], _floor[3]), _cachedFloorColor);
+        }
+        else
+        {
+            _text.FillQuadPooled(dc, _floor[0].ToPoint(), _floor[1].ToPoint(), _floor[2].ToPoint(), _floor[3].ToPoint(), _cachedFloorColor);
+        }
+
+        // 2. Crosshair bands + guide lines on floor
+        if (_highlighted is { IsValid: true } hl)
+        {
+            var bandColor = ArcColor.WithOpacity(tokens.Foreground, 0.05);
+            double cx = ActivityTerrainMath.CellX(hl.Hour);
+            double cz = ActivityTerrainMath.CellZ(hl.Day);
+            FillFloorQuad(dc, view, bandColor, ActivityTerrainMath.BandOuterX, cx, cz - 0.5, cz + 0.5, axisAlignedTop);
+            FillFloorQuad(dc, view, bandColor, cx - 0.5, cx + 0.5, cz, ActivityTerrainMath.BandOuterZ, axisAlignedTop);
+            if (view.Project(new ShowpieceVec3(cx, 0, cz), out var center, out _))
+            {
+                var guideColor = ArcColor.WithOpacity(tokens.Foreground, 0.55);
+                if (view.Project(new ShowpieceVec3(ActivityTerrainMath.BandOuterX, 0, cz), out var left, out _))
+                    dc.DrawLine(center.ToPoint(), left.ToPoint(), guideColor, ShowpieceCanvasText.StrokeRound1);
+                if (view.Project(new ShowpieceVec3(cx, 0, ActivityTerrainMath.BandOuterZ), out var front, out _))
+                    dc.DrawLine(center.ToPoint(), front.ToPoint(), guideColor, ShowpieceCanvasText.StrokeRound1);
+            }
+        }
+
+        // 3. Bars in strict back-to-front painter's order
+        var shadowColor = ArcColor.WithOpacity(tokens.Foreground, 0.10);
+        var outlineColor = ArcColor.WithOpacity(tokens.Foreground, 0.90);
+        var xrayColor = ArcColor.WithOpacity(tokens.Foreground, 0.50);
+        int highlightedIdx = _highlighted is { IsValid: true } hc ? hc.Index : -1;
+
+        if (axisAlignedTop)
+        {
+            // Fast 2D heat map path: 168 FillRect calls -> GPU FillSolidRectRun & Software SIMD FillRect (0 PathOps!)
+            Rect highlightedRect = default;
+            bool hasHighlight = false;
+            for (int k = 0; k < ActivityTerrainMath.Cells; k++)
+            {
+                int i = _order[k];
+                if (!_visible[i]) continue;
+                int b = i * 8;
+                var r = QuadBounds(_corners[b + 4], _corners[b + 5], _corners[b + 6], _corners[b + 7]);
+                dc.FillRect(r, _barTopColor[i]);
+                if (i == highlightedIdx)
+                {
+                    highlightedRect = r;
+                    hasHighlight = true;
+                }
+            }
+            if (hasHighlight)
+            {
+                dc.StrokeRect(highlightedRect, outlineColor, ShowpieceCanvasText.Stroke125);
+            }
+        }
+        else
+        {
+            double cos = Math.Cos(view.Yaw);
+            double sin = Math.Sin(view.Yaw);
+            bool minusXLeft = -cos < 0;
+            bool plusXLeft = cos < 0;
+            bool minusZLeft = -sin < 0;
+            bool plusZLeft = sin < 0;
+
+            VectorPath? highlightedTopPath = null;
+            const double half = ActivityTerrainMath.BarSize * 0.5;
+            for (int k = 0; k < ActivityTerrainMath.Cells; k++)
+            {
+                int i = _order[k];
+                if (!_visible[i]) continue;
+
+                int b = i * 8;
+                byte mask = _mask[i];
+
+                if (_lift[i].Value > 0.002)
+                {
+                    var cell = ActivityTerrainCell.FromIndex(i);
+                    double cx = ActivityTerrainMath.CellX(cell.Hour);
+                    double cz = ActivityTerrainMath.CellZ(cell.Day);
+                    FillFloorQuad(dc, view, shadowColor, cx - half, cx + half, cz - half, cz + half, false);
+                }
+
+                // Slightly inflate side quads by 0.25px so adjacent faces overlap cleanly with ZERO StrokePath seam calls!
+                if ((mask & MaskMinusX) != 0)
+                {
+                    FillSideFaceExpanded(dc, b, s_faceMinusX, minusXLeft ? _barLeftColor[i] : _barRightColor[i]);
+                }
+                else if ((mask & MaskPlusX) != 0)
+                {
+                    FillSideFaceExpanded(dc, b, s_facePlusX, plusXLeft ? _barLeftColor[i] : _barRightColor[i]);
+                }
+
+                if ((mask & MaskMinusZ) != 0)
+                {
+                    FillSideFaceExpanded(dc, b, s_faceMinusZ, minusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                }
+                else if ((mask & MaskPlusZ) != 0)
+                {
+                    FillSideFaceExpanded(dc, b, s_facePlusZ, plusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                }
+
+                if ((mask & MaskTop) != 0)
+                {
+                    var topColor = _barTopColor[i];
+                    if (i == highlightedIdx)
+                    {
+                        highlightedTopPath = BuildFacePath(b, s_faceTop);
+                        dc.FillPath(highlightedTopPath, topColor);
+                        dc.StrokePath(highlightedTopPath, outlineColor, ShowpieceCanvasText.StrokeRound125);
+                    }
+                    else
+                    {
+                        dc.FillPath(BuildFacePath(b, s_faceTop), topColor);
+                    }
+                }
+                else if (i == highlightedIdx)
+                {
+                    highlightedTopPath = BuildFacePath(b, s_faceTop);
+                }
+            }
+
+            // 4. X-ray dashed top outline drawn AFTER all bars so it peeks through taller foreground bars
+            if (highlightedTopPath is not null)
+            {
+                dc.StrokePath(highlightedTopPath, xrayColor, ShowpieceCanvasText.StrokeXrayDashed);
+            }
+        }
+
+        // 5. Axis labels + inverted active pills
+        DrawAxisLabels(dc, textEngine, view, tokens);
+    }
+
+    private static Rect QuadBounds(in ShowpiecePoint a, in ShowpiecePoint b, in ShowpiecePoint c, in ShowpiecePoint d)
+    {
+        float minX = (float)Math.Min(Math.Min(a.X, b.X), Math.Min(c.X, d.X));
+        float maxX = (float)Math.Max(Math.Max(a.X, b.X), Math.Max(c.X, d.X));
+        float minY = (float)Math.Min(Math.Min(a.Y, b.Y), Math.Min(c.Y, d.Y));
+        float maxY = (float)Math.Max(Math.Max(a.Y, b.Y), Math.Max(c.Y, d.Y));
+        return new Rect(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    private void DrawAxisLabels(DrawingContext dc, TextEngine? textEngine, in ShowpieceOrbitView view, ArcDesignTokens tokens)
+    {
+        if (textEngine is null) return;
+        const float fontSize = 11f;
+        bool top = CurrentMode == ActivityTerrainViewMode.Top;
+
+        Span<ShowpiecePoint> dayAnchors = stackalloc ShowpiecePoint[7];
+        Span<bool> dayOk = stackalloc bool[7];
+        for (int d = 0; d < 7; d++)
+            dayOk[d] = view.Project(new ShowpieceVec3(ActivityTerrainMath.DayLabelX, 0, ActivityTerrainMath.CellZ(d)), out dayAnchors[d], out _);
+
+        double perDay = dayOk[0] && dayOk[1] ? (dayAnchors[1] - dayAnchors[0]).Length : 0;
+        int step = ActivityTerrainMath.DayLabelStep(perDay, top);
+
+        Span<ShowpiecePoint> hourAnchors = stackalloc ShowpiecePoint[8];
+        Span<bool> hourOk = stackalloc bool[8];
+        for (int k = 0; k < 8; k++)
+            hourOk[k] = view.Project(new ShowpieceVec3(ActivityTerrainMath.CellX(k * 3), 0, ActivityTerrainMath.HourLabelZ), out hourAnchors[k], out _);
+
+        double perThree = hourOk[0] && hourOk[1] ? (hourAnchors[1] - hourAnchors[0]).Length : 0;
+        bool longHours = ActivityTerrainMath.UsesLongHourLabels(perThree);
+
+        ShowpiecePoint? dayPill = null;
+        ShowpiecePoint? hourPill = null;
+        string? dayPillLabel = null;
+        string? hourPillLabel = null;
+        if (_highlighted is { IsValid: true } cell)
+        {
+            if (dayOk[cell.Day])
+            {
+                dayPill = dayAnchors[cell.Day];
+                dayPillLabel = s_dayAbbrs[cell.Day];
+            }
+            if (view.Project(new ShowpieceVec3(ActivityTerrainMath.CellX(cell.Hour), 0, ActivityTerrainMath.HourLabelZ), out var hAnchor, out _))
+            {
+                hourPill = hAnchor;
+                hourPillLabel = longHours ? s_pillLong[cell.Hour] : s_pillShort[cell.Hour];
+            }
+        }
+
+        double daySpacing = top ? ActivityTerrainMath.TopDayLabelSpacing : ActivityTerrainMath.DayLabelSpacing;
+        for (int d = 0; d < 7; d += step)
+        {
+            if (!dayOk[d] || (dayPill is { } dp && (dayAnchors[d] - dp).Length < daySpacing)) continue;
+            _text.Draw(dc, textEngine, s_dayAbbrs[d], dayAnchors[d].ToPoint(), tokens.TextMuted, fontSize, FontWeight.Normal, false, float.PositiveInfinity, 0.5f, 0.5f);
+        }
+
+        var hourPillLayout = hourPillLabel is not null ? _text.Get(textEngine, hourPillLabel, fontSize, FontWeight.Medium, true) : null;
+        for (int k = 0; k < 8; k++)
+        {
+            if (!hourOk[k]) continue;
+            string lbl = longHours ? s_hourLong[k] : s_hourShort[k];
+            var lblLayout = _text.Get(textEngine, lbl, fontSize, FontWeight.Normal, true);
+            if (hourPill is { } hp && hourPillLayout is not null && lblLayout is not null
+                && (hourAnchors[k] - hp).Length < (hourPillLayout.Width + 12f + lblLayout.Width) * 0.5 + 4.0)
+            {
+                continue;
+            }
+            _text.Draw(dc, textEngine, lbl, hourAnchors[k].ToPoint(), tokens.TextMuted, fontSize, FontWeight.Normal, true, float.PositiveInfinity, 0.5f, 0.5f);
+        }
+
+        if (dayPill is { } dpa && dayPillLabel is not null)
+            DrawAxisPill(dc, textEngine, dayPillLabel, dpa.ToPoint(), tokens, fontSize);
+        if (hourPill is { } hpa && hourPillLabel is not null)
+            DrawAxisPill(dc, textEngine, hourPillLabel, hpa.ToPoint(), tokens, fontSize);
+    }
+
+    private void DrawAxisPill(DrawingContext dc, TextEngine textEngine, string label, Point anchor, ArcDesignTokens tokens, float fontSize)
+    {
+        var layout = _text.Get(textEngine, label, fontSize, FontWeight.Medium, true);
+        if (layout is null) return;
+        float w = layout.Width + 12f;
+        var rect = new Rect(anchor.X - w * 0.5f, anchor.Y - 10f, w, 20f);
+        dc.FillRoundRect(new RoundRect(rect, 10f), tokens.Foreground);
+        layout.PaintDirect(dc, new Point(anchor.X - layout.Width * 0.5f, anchor.Y - layout.Height * 0.5f), new Paint(tokens.Background));
+    }
+
+    private void DrawHoverCard(DrawingContext dc, TextEngine? textEngine, ActivityTerrainCell cell, ArcDesignTokens tokens, float alpha)
+    {
+        if (textEngine is null) return;
+        const float w = 208f;
+        const float h = 158f;
+        float x = (float)_cardX.Value;
+        float y = (float)_cardY.Value;
+
+        var rect = new Rect(x, y, w, h);
+        dc.FillRoundRect(new RoundRect(new Rect(x, y + 4f, w, h), 12f), Color.FromRgba(0, 0, 0, (byte)(28 * alpha)));
+        dc.FillRoundRect(new RoundRect(rect, 12f), ArcColor.WithOpacity(tokens.SurfaceRaised, 0.98 * alpha));
+        dc.StrokeRoundRect(new RoundRect(rect, 12f), ArcColor.WithOpacity(tokens.Border, alpha), ShowpieceCanvasText.Stroke1);
+
+        float px = x + 12f;
+        float py = y + 10f;
+        float innerW = w - 24f;
+
+        // Row 1: Day full name + HH:00 to HH+1:00
+        _text.Draw(dc, textEngine, s_dayNames[cell.Day], new Point(px, py), ArcColor.WithOpacity(tokens.Foreground, alpha), 12f, FontWeight.Medium);
+        _text.Draw(dc, textEngine, s_hourRanges[cell.Hour], new Point(px + innerW, py), ArcColor.WithOpacity(tokens.TextMuted, alpha), 11.5f, FontWeight.Normal, true, float.PositiveInfinity, 1f, 0f);
+
+        // Row 2 & 3: cache formatted numbers per hovered cell & data version (0 string allocs during orbit/card-follow!)
+        if (_cardFmtIndex != cell.Index || _cardFmtDataVersion != _dataVersion)
+        {
+            _cardFmtIndex = cell.Index;
+            _cardFmtDataVersion = _dataVersion;
+            double val = _summary.Values[cell.Index];
+            _cardFmtVal = ShowpieceFormat.Grouped(val);
+            if (_summary.PreviousValues is { } prevArr0)
+            {
+                double prev0 = prevArr0[cell.Index];
+                _cardFmtPrev = ShowpieceFormat.Grouped(prev0);
+                _cardFmtDeltaVal = prev0 > 0 ? (val - prev0) / prev0 : 0;
+                _cardFmtDelta = ShowpieceFormat.Percent(_cardFmtDeltaVal, 1, signed: true);
+            }
+            double daySum0 = _summary.DayTotals[cell.Day];
+            _cardFmtShare = ShowpieceFormat.Percent(daySum0 > 0 ? val / daySum0 : 0, 1);
+            double dm = 1;
+            int dayBase = cell.Day * 24;
+            for (int hh = 0; hh < 24; hh++)
+            {
+                double v = _summary.Values[dayBase + hh];
+                if (v > dm) dm = v;
+            }
+            _cardFmtDayMax = dm;
+        }
+
+        var valLayout = _text.Get(textEngine, _cardFmtVal, 18f, FontWeight.Medium, true);
+        float row2Y = py + 20f;
+        valLayout?.PaintDirect(dc, new Point(px, row2Y), new Paint(ArcColor.WithOpacity(tokens.Foreground, alpha)));
+        float unitX = px + (valLayout?.Width ?? 0f) + 5f;
+        _text.Draw(dc, textEngine, _activeUnit, new Point(unitX, row2Y + 5f), ArcColor.WithOpacity(tokens.TextMuted, alpha), 11.5f, FontWeight.Normal);
+
+        // Row 3: dl (Last week, Change, Share of Day)
+        float dlY = row2Y + 28f;
+        if (_summary.PreviousValues is not null)
+        {
+            _text.Draw(dc, textEngine, "Last week", new Point(px, dlY), ArcColor.WithOpacity(tokens.TextSecondary, alpha), 11.5f);
+            _text.Draw(dc, textEngine, _cardFmtPrev, new Point(px + innerW, dlY), ArcColor.WithOpacity(tokens.Foreground, alpha), 11.5f, FontWeight.Normal, true, float.PositiveInfinity, 1f, 0f);
+            dlY += 17f;
+
+            double delta = _cardFmtDeltaVal;
+            bool good = delta == 0 || (delta > 0 ? _activeHigherIsBetter : !_activeHigherIsBetter);
+            Color deltaColor = delta == 0 ? tokens.Foreground : good ? tokens.Success : tokens.Danger;
+            _text.Draw(dc, textEngine, "Change", new Point(px, dlY), ArcColor.WithOpacity(tokens.TextSecondary, alpha), 11.5f);
+            _text.Draw(dc, textEngine, _cardFmtDelta, new Point(px + innerW, dlY), ArcColor.WithOpacity(deltaColor, alpha), 11.5f, FontWeight.Medium, true, float.PositiveInfinity, 1f, 0f);
+            dlY += 17f;
+        }
+
+        _text.Draw(dc, textEngine, s_shareOfDay[cell.Day], new Point(px, dlY), ArcColor.WithOpacity(tokens.TextSecondary, alpha), 11.5f);
+        _text.Draw(dc, textEngine, _cardFmtShare, new Point(px + innerW, dlY), ArcColor.WithOpacity(tokens.Foreground, alpha), 11.5f, FontWeight.Normal, true, float.PositiveInfinity, 1f, 0f);
+
+        // Row 4: 24-bar mini histogram of the day (batched FillRoundRects -> GPU QuadFast SDF, 0 PathOps!)
+        float histTop = y + h - 32f;
+        const float histH = 22f;
+        const float gap = 1f;
+        float barW = (innerW - gap * 23f) / 24f;
+        double dayMax = _cardFmtDayMax;
+        Color toneColor = ActivityTerrainMath.ToneColor(tokens, _activeTone);
+        Span<Rect> histRects = stackalloc Rect[24];
+        int histCount = 0;
+        Rect activeBarRect = default;
+        for (int hh = 0; hh < 24; hh++)
+        {
+            double frac = Math.Max(0.06, _summary.Values[cell.Day * 24 + hh] / dayMax);
+            float bh = (float)(histH * frac);
+            float bx = px + hh * (barW + gap);
+            var barRect = new Rect(bx, histTop + histH - bh, barW, bh);
+            if (hh == cell.Hour) activeBarRect = barRect;
+            else histRects[histCount++] = barRect;
+        }
+        if (histCount > 0)
+            dc.FillRoundRects(histRects[..histCount], 1f, ArcColor.WithOpacity(tokens.BorderStrong, alpha));
+        dc.FillRoundRect(new RoundRect(activeBarRect, 1f), ArcColor.WithOpacity(toneColor, alpha));
+    }
+
+    private void FillFloorQuad(DrawingContext dc, in ShowpieceOrbitView view, Color color, double x0, double x1, double z0, double z1, bool axisAligned)
+    {
+        if (view.Project(new ShowpieceVec3(x0, 0, z0), out var a, out _)
+            && view.Project(new ShowpieceVec3(x1, 0, z0), out var b, out _)
+            && view.Project(new ShowpieceVec3(x1, 0, z1), out var c, out _)
+            && view.Project(new ShowpieceVec3(x0, 0, z1), out var d, out _))
+        {
+            if (axisAligned)
+                dc.FillRect(QuadBounds(a, b, c, d), color);
+            else
+                _text.FillQuadPooled(dc, a.ToPoint(), b.ToPoint(), c.ToPoint(), d.ToPoint(), color);
+        }
+    }
+
+    /// <summary>
+    /// Fills a 3D bar side face with a subtle 0.25px outward seam expansion around its 2D centroid,
+    /// eliminating subpixel seams between adjacent faces without emitting ~504 extra StrokePath calls!
+    /// </summary>
+    private void FillSideFaceExpanded(DrawingContext dc, int b, int[] face, Color color)
+    {
+        var p0 = _corners[b + face[0]];
+        var p1 = _corners[b + face[1]];
+        var p2 = _corners[b + face[2]];
+        var p3 = _corners[b + face[3]];
+        float cx = (float)((p0.X + p1.X + p2.X + p3.X) * 0.25);
+        float cy = (float)((p0.Y + p1.Y + p2.Y + p3.Y) * 0.25);
+        const float expand = 0.28f;
+        dc.FillPath(_text.BuildQuadPooled(
+            ExpandCorner((float)p0.X, (float)p0.Y, cx, cy, expand),
+            ExpandCorner((float)p1.X, (float)p1.Y, cx, cy, expand),
+            ExpandCorner((float)p2.X, (float)p2.Y, cx, cy, expand),
+            ExpandCorner((float)p3.X, (float)p3.Y, cx, cy, expand)), color);
+    }
+
+    private static Point ExpandCorner(float x, float y, float cx, float cy, float amount)
+    {
+        float dx = x - cx;
+        float dy = y - cy;
+        float manhattan = MathF.Abs(dx) + MathF.Abs(dy);
+        if (manhattan <= 1e-3f) return new Point(x, y);
+        float inv = amount / manhattan;
+        return new Point(x + dx * inv, y + dy * inv);
+    }
+
+    private VectorPath BuildFacePath(int b, int[] face)
+    {
+        return _text.BuildQuadPooled(
+            _corners[b + face[0]].ToPoint(),
+            _corners[b + face[1]].ToPoint(),
+            _corners[b + face[2]].ToPoint(),
+            _corners[b + face[3]].ToPoint());
+    }
+
+    // ---- Hit testing & Input ----
+
+    private int HitTestBar(Point pos)
+    {
+        if (_lastBounds.Width <= 1 || _lastBounds.Height <= 1) return -1;
+        var p = ShowpiecePoint.FromPoint(pos);
+        for (int k = ActivityTerrainMath.Cells - 1; k >= 0; k--)
+        {
+            int i = _order[k];
+            if (!_visible[i]) continue;
+            int b = i * 8;
+            byte mask = _mask[i];
+            if ((mask & MaskTop) != 0 && PointInFace(b, s_faceTop, p)) return i;
+            if (((mask & MaskMinusX) != 0 && PointInFace(b, s_faceMinusX, p))
+                || ((mask & MaskPlusX) != 0 && PointInFace(b, s_facePlusX, p))
+                || ((mask & MaskMinusZ) != 0 && PointInFace(b, s_faceMinusZ, p))
+                || ((mask & MaskPlusZ) != 0 && PointInFace(b, s_facePlusZ, p)))
+                return i;
+        }
+        return -1;
+    }
+
+    private bool PointInFace(int b, int[] face, ShowpiecePoint p)
+    {
+        bool inside = false;
+        for (int a = 0, z = face.Length - 1; a < face.Length; z = a++)
+        {
+            var pa = _corners[b + face[a]];
+            var pz = _corners[b + face[z]];
+            if ((pa.Y > p.Y) != (pz.Y > p.Y) && p.X < (pz.X - pa.X) * (p.Y - pa.Y) / (pz.Y - pa.Y) + pa.X)
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    private Point ToLocal(Point clientPos)
+    {
+        var el = _surfaceRef.Current;
+        if (el is null) return clientPos;
+        var rect = el.GetBoundingClientRect();
+        return new Point(clientPos.X - rect.Left, clientPos.Y - rect.Top);
+    }
+
+    private void OnStagePointerDown(PointerEvent e)
+    {
+        _dragging = true;
+        _dragMoved = false;
+        _pointerDownPos = e.Position;
+        _lastPointer = e.Position;
+        _velX = 0;
+        _velY = 0;
+        _lastMoveUtc = DateTime.UtcNow;
+        if (CurrentMode == ActivityTerrainViewMode.Perspective)
+        {
+            _camera.BeginDrag();
+        }
+        _surfaceRef.Current?.Focus();
+    }
+
+    private void OnStagePointerMove(PointerEvent e)
+    {
+        var local = ToLocal(e.Position);
+        if (_dragging)
+        {
+            double dx = e.Position.X - _lastPointer.X;
+            double dy = e.Position.Y - _lastPointer.Y;
+            if (!_dragMoved && ShowpieceHelpers.Hypot(e.Position.X - _pointerDownPos.X, e.Position.Y - _pointerDownPos.Y) > 5.0)
+                _dragMoved = true;
+
+            var now = DateTime.UtcNow;
+            double dt = Math.Max(0.004, (now - _lastMoveUtc).TotalSeconds);
+            _lastMoveUtc = now;
+            _lastPointer = e.Position;
+
+            if (_dragMoved && CurrentMode == ActivityTerrainViewMode.Perspective)
+            {
+                _velX = _velX * 0.4 + (dx / dt) * 0.6;
+                _velY = _velY * 0.4 + (dy / dt) * 0.6;
+                _camera.MotionLevel = EffectiveMotionLevel;
+                _camera.DragBy(new ShowpieceVector(dx, dy));
+                _sceneVersion++;
+                SyncResetButton();
+                EnsureAnimationLoop();
+                InvalidateSurface();
+            }
             return;
         }
 
-        float yawRad = _currentYaw * (MathF.PI / 180f);
-        float pitchRad = _currentPitch * (MathF.PI / 180f);
-        float cosY = MathF.Cos(yawRad);
-        float sinY = MathF.Sin(yawRad);
-        float sinP = MathF.Sin(pitchRad);
-        float cosP = MathF.Cos(pitchRad);
-
-        float cx = bounds.Left + bounds.Width * 0.51f + _panOffsetX;
-        float cy = bounds.Top + bounds.Height * 0.62f + _panOffsetY;
-        float baseScale = MathF.Min(bounds.Width / 34f, bounds.Height / 17.5f) * _currentZoom;
-        float heightScale = (1f - _currentFlatten) * (bounds.Height * 0.34f * _currentZoom);
-
-        Point Project(float wx, float wz, float wy)
+        int hit = HitTestBar(local);
+        ActivityTerrainCell? next = hit >= 0 ? ActivityTerrainCell.FromIndex(hit) : _focused;
+        if (next != _highlighted)
         {
-            float rx = wx * cosY - wz * sinY;
-            float rz = wx * sinY + wz * cosY;
-            float sx = cx + rx * baseScale;
-            float sy = cy + rz * baseScale * sinP - wy * heightScale * cosP;
-            return new Point(sx, sy);
+            _highlighted = next;
+            RetargetHighlight();
         }
+    }
 
-        // Draw subtle base deck shadow & gridlines under terrain
-        var deckA = Project(-12.4f, -3.9f, 0f);
-        var deckB = Project(12.4f, -3.9f, 0f);
-        var deckC = Project(12.4f, 3.9f, 0f);
-        var deckD = Project(-12.4f, 3.9f, 0f);
-        ShowpieceCanvasText.FillQuad(
-            dc, deckA, deckB, deckC, deckD,
-            ArcColor.WithOpacity(tokens.Surface, 0.72),
-            ArcColor.WithOpacity(tokens.Border, 0.65),
-            1f);
-
-        // Subtle floor grid every 4 hours & every day
-        var gridCol = ArcColor.WithOpacity(tokens.Border, 0.42);
-        var gridStroke = new Stroke(0.75f);
-        for (int h = 0; h <= 24; h += 4)
+    private void OnStagePointerUp(PointerEvent e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        if (_dragMoved)
         {
-            float wx = h - 12f;
-            dc.DrawLine(Project(wx, -3.5f, 0f), Project(wx, 3.5f, 0f), gridCol, gridStroke);
-        }
-        for (int d = 0; d <= dayCount; d++)
-        {
-            float wz = d - 3.5f;
-            dc.DrawLine(Project(-12f, wz, 0f), Project(12f, wz, 0f), gridCol, gridStroke);
-        }
-
-        // Axis labels on base deck (Days along left edge, Hours along front edge); skip labels that would collide
-        float lastDayLabelY = float.NegativeInfinity;
-        for (int d = 0; d < dayCount; d++)
-        {
-            var lp = Project(-13.35f, d - 3f, 0f);
-            if (MathF.Abs(lp.Y - lastDayLabelY) < 11f) continue;
-            lastDayLabelY = lp.Y;
-            _text.Draw(dc, te, days[d].Day, lp, tokens.TextMuted, 9.5f, FontWeight.Medium, tabular: false, alignX: 0.5f, alignY: 0.5f);
-        }
-        for (int h = 0; h < 24; h += 4)
-        {
-            var hp = Project(h - 11.5f, 4.45f, 0f);
-            _text.Draw(dc, te, h.ToString("00", CultureInfo.InvariantCulture) + "h", hp, tokens.TextMuted, 9.5f, FontWeight.Normal, tabular: true, alignX: 0.5f, alignY: 0.5f);
-        }
-
-        // Depth-sort traversal order so painter's algorithm never overlaps regardless of yaw sign
-        int dStart = cosY >= 0f ? 0 : dayCount - 1;
-        int dEnd = cosY >= 0f ? dayCount : -1;
-        int dStep = cosY >= 0f ? 1 : -1;
-
-        int hStart = sinY >= 0f ? 0 : 23;
-        int hEnd = sinY >= 0f ? 24 : -1;
-        int hStep = sinY >= 0f ? 1 : -1;
-
-        float halfW = 0.39f;
-        Point? tooltipAnchor = null;
-        int tipDay = -1, tipHour = -1;
-
-        for (int d = dStart; d != dEnd; d += dStep)
-        {
-            var hrs = days[d].Hours;
-            for (int h = hStart; h != hEnd; h += hStep)
+            if (CurrentMode == ActivityTerrainViewMode.Perspective)
             {
-                if (h >= hrs.Count) continue;
-                int idx = d * 24 + h;
-                float norm = _barNorm[idx];
-                float barH = MathF.Max(0.03f, norm);
+                _camera.MotionLevel = EffectiveMotionLevel;
+                _camera.EndDrag(new ShowpieceVector(_velX, _velY));
+                SyncResetButton();
+                StartOrInvalidate();
+            }
+            return;
+        }
 
-                bool isHovered = d == _hoveredDay && h == _hoveredHour;
-                bool isSelected = d == selDay && h == selHour;
-                bool dimOthers = hasFocus && !isSelected && !isHovered;
+        var local = ToLocal(e.Position);
+        int hit = HitTestBar(local);
+        if (hit >= 0)
+        {
+            var cell = ActivityTerrainCell.FromIndex(hit);
+            SelectCell(cell.Day, cell.Hour, flyTo: true);
+        }
+        else if (_focused is not null)
+        {
+            ShowWeek();
+        }
+    }
 
-                float wx = h - 11.5f;
-                float wz = d - 3f;
+    private void OnStagePointerLeave(PointerEvent e)
+    {
+        if (_dragging) return;
+        if (_highlighted != _focused)
+        {
+            _highlighted = _focused;
+            RetargetHighlight();
+        }
+    }
 
-                var b0 = Project(wx - halfW, wz - halfW, 0f);
-                var b1 = Project(wx + halfW, wz - halfW, 0f);
-                var b2 = Project(wx + halfW, wz + halfW, 0f);
-                var b3 = Project(wx - halfW, wz + halfW, 0f);
+    private void OnStageWheel(WheelEvent e)
+    {
+        bool hasZoomMod = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        if (!hasZoomMod) return;
+        e.PreventDefault();
+        _camera.MotionLevel = EffectiveMotionLevel;
+        _camera.ZoomBy(ShowpieceWheel.ZoomFactorFromWebDelta(e.DeltaY, ActivityTerrainMath.PinchSensitivity));
+        SyncResetButton();
+        StartOrInvalidate();
+    }
 
-                var t0 = Project(wx - halfW, wz - halfW, barH);
-                var t1 = Project(wx + halfW, wz - halfW, barH);
-                var t2 = Project(wx + halfW, wz + halfW, barH);
-                var t3 = Project(wx - halfW, wz + halfW, barH);
+    private void OnStageKeyDown(KeyEvent e)
+    {
+        bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
+        switch (e.Key)
+        {
+            case "Escape":
+                if (_focused is not null) ShowWeek();
+                else if (!_camera.IsAtRest) ResetView();
+                e.PreventDefault();
+                break;
+            case "0":
+            case "Home":
+                ResetView();
+                e.PreventDefault();
+                break;
+            case "+":
+            case "=":
+                _camera.MotionLevel = EffectiveMotionLevel;
+                _camera.ZoomBy(ActivityTerrainMath.KeyZoomFactor);
+                SyncResetButton();
+                StartOrInvalidate();
+                e.PreventDefault();
+                break;
+            case "-":
+            case "_":
+                _camera.MotionLevel = EffectiveMotionLevel;
+                _camera.ZoomBy(1.0 / ActivityTerrainMath.KeyZoomFactor);
+                SyncResetButton();
+                StartOrInvalidate();
+                e.PreventDefault();
+                break;
+            case "ArrowLeft":
+                if (shift) { _camera.StepYaw(-ActivityTerrainMath.Radians(ActivityTerrainMath.KeyYawStepDegrees)); SyncResetButton(); StartOrInvalidate(); }
+                else MoveSelection(0, -1);
+                e.PreventDefault();
+                break;
+            case "ArrowRight":
+                if (shift) { _camera.StepYaw(ActivityTerrainMath.Radians(ActivityTerrainMath.KeyYawStepDegrees)); SyncResetButton(); StartOrInvalidate(); }
+                else MoveSelection(0, 1);
+                e.PreventDefault();
+                break;
+            case "ArrowUp":
+                if (shift) { _camera.StepPitch(ActivityTerrainMath.Radians(ActivityTerrainMath.KeyPitchStepDegrees)); SyncResetButton(); StartOrInvalidate(); }
+                else MoveSelection(-1, 0);
+                e.PreventDefault();
+                break;
+            case "ArrowDown":
+                if (shift) { _camera.StepPitch(-ActivityTerrainMath.Radians(ActivityTerrainMath.KeyPitchStepDegrees)); SyncResetButton(); StartOrInvalidate(); }
+                else MoveSelection(1, 0);
+                e.PreventDefault();
+                break;
+            case "Enter":
+            case " ":
+                if (_highlighted is { IsValid: true } hl) SelectCell(hl.Day, hl.Hour, flyTo: true);
+                e.PreventDefault();
+                break;
+        }
+    }
 
-                var center = new Point((t0.X + t1.X + t2.X + t3.X) * 0.25f, (t0.Y + t1.Y + t2.Y + t3.Y) * 0.25f);
-                _hitTopCenter[idx] = center;
-                _hitRadius[idx] = MathF.Max(9f, baseScale * 0.65f);
+    private void MoveSelection(int dDay, int dHour)
+    {
+        var cur = _highlighted ?? new ActivityTerrainCell(2, 12);
+        var next = new ActivityTerrainCell(Math.Clamp(cur.Day + dDay, 0, 6), Math.Clamp(cur.Hour + dHour, 0, 23));
+        _highlighted = next;
+        RetargetHighlight();
+    }
 
-                Color baseCol = BarColorForIntensity(norm, tokens);
-                if (isSelected || isHovered)
+    // ---- Build ----
+
+    protected override Node Build()
+    {
+        BuildCount++;
+        var (_, activeMetric) = ResolveActiveData();
+        string expectedKey = $"{activeMetric?.Id ?? "custom"}:{_dataVersion}:{Days?.Count ?? 0}";
+        if (!_dataInitialized || !string.Equals(_loadedDataKey, expectedKey, StringComparison.Ordinal))
+        {
+            LoadActiveMetric(animate: false, intro: false);
+        }
+
+        string activeView = _viewMode.Value;
+        string activeMetricId = _metricId.Value;
+        var tokens = ArcThemeManager.PeekTokens();
+
+        // Legend 6 swatches in OKLab
+        var low = ActivityTerrainMath.LowColor(tokens);
+        var high = ActivityTerrainOklab.FromColor(ActivityTerrainMath.ToneColor(tokens, _activeTone));
+        var swatches = new NodeList();
+        for (int s = 0; s < 6; s++)
+        {
+            var c = low.Mix(high, s / 5.0).ToColor();
+            int cr = (int)MathF.Round(Math.Clamp(c.R, 0f, 1f) * 255f);
+            int cg = (int)MathF.Round(Math.Clamp(c.G, 0f, 1f) * 255f);
+            int cb = (int)MathF.Round(Math.Clamp(c.B, 0f, 1f) * 255f);
+            swatches.Add(new Div
+            {
+                Class = "w-[18px] h-2 rounded-[2px]",
+                Style = $"background-color: rgb({cr}, {cg}, {cb});",
+            });
+        }
+
+        // Toolbar
+        var toolbarChildren = new NodeList();
+        if (Days is null or { Count: 0 })
+        {
+            var metrics = Metrics is { Count: > 0 } ? Metrics : DefaultMetrics;
+            if (metrics.Count > 1)
+            {
+                var opts = metrics.Select(m => new SegmentedOption(m.Id, m.Label)).ToArray();
+                toolbarChildren.Add(new SegmentedControl
                 {
-                    baseCol = Oklch.MixOklab(baseCol, tokens.Accent, 0.35);
-                }
-                double alpha = dimOthers ? 0.42 : (0.86 + 0.14 * norm);
-
-                Color topCol = ArcColor.WithOpacity(Oklch.MixOklab(baseCol, Color.White, 0.16), alpha);
-                Color frontCol = ArcColor.WithOpacity(Oklch.MixOklab(baseCol, Color.Black, 0.18), alpha);
-                Color sideCol = ArcColor.WithOpacity(Oklch.MixOklab(baseCol, Color.Black, 0.32), alpha);
-
-                if (heightScale > 1.5f)
-                {
-                    // Front face (+z) or back face (-z) depending on yaw
-                    if (cosY >= 0f)
-                        ShowpieceCanvasText.FillQuad(dc, b3, b2, t2, t3, frontCol);
-                    else
-                        ShowpieceCanvasText.FillQuad(dc, b0, b1, t1, t0, frontCol);
-
-                    // Visible side face (+x or -x)
-                    if (sinY >= 0f)
-                        ShowpieceCanvasText.FillQuad(dc, b1, b2, t2, t1, sideCol);
-                    else
-                        ShowpieceCanvasText.FillQuad(dc, b0, b3, t3, t0, sideCol);
-                }
-
-                // Top cap with crisp highlight outline on hovered/selected bar
-                Color? stroke = isSelected
-                    ? tokens.Foreground
-                    : (isHovered ? tokens.Accent : ArcColor.WithOpacity(tokens.Surface, 0.35));
-                float strokeW = isSelected ? 1.7f : (isHovered ? 1.4f : 0.55f);
-                ShowpieceCanvasText.FillQuad(dc, t0, t1, t2, t3, topCol, stroke, strokeW);
-
-                if (isHovered || (isSelected && _hoveredDay < 0))
-                {
-                    tooltipAnchor = center;
-                    tipDay = d;
-                    tipHour = h;
-                }
+                    Options = opts,
+                    Value = activeMetricId,
+                    OnValueChange = SetMetric,
+                });
             }
         }
-
-        // Draw floating tooltip for hovered (or focused) bar
-        if (tooltipAnchor is { } anchor && tipDay >= 0 && tipHour >= 0 && tipHour < days[tipDay].Hours.Count)
+        toolbarChildren.Add(new SegmentedControl
         {
-            double val = days[tipDay].Hours[tipHour];
-            double pct = _maxValue > 0 ? (val / _maxValue) * 100.0 : 0;
-            _text.DrawTooltipCard(
-                dc,
-                te,
-                bounds,
-                anchor,
-                string.Format(CultureInfo.InvariantCulture, "{0} · {1:00}:00", days[tipDay].Day, tipHour),
-                string.Format(CultureInfo.InvariantCulture, "{0:N0} {1} · {2:0}% of peak", val, _lastUnit, pct),
-                tokens.Accent,
-                tokens,
-                _hoveredDay >= 0 ? "Hover" : "Focus");
-        }
+            Options = s_viewOptions,
+            Value = activeView,
+            OnValueChange = SetViewMode,
+        });
 
-        // Compact legend ramp in top-right of stage
-        DrawIntensityLegend(dc, te, bounds, tokens);
-    }
-
-    private void PaintFlatHeatmap(
-        DrawingContext dc,
-        TextEngine? te,
-        Rect bounds,
-        IReadOnlyList<ActivityDaySeries> days,
-        int dayCount,
-        int selDay,
-        int selHour,
-        bool hasFocus,
-        ArcDesignTokens tokens)
-    {
-        float padL = 44f;
-        float padR = 18f;
-        float padT = 36f;
-        float padB = 34f;
-        float gridW = MathF.Max(40f, bounds.Width - padL - padR);
-        float gridH = MathF.Max(40f, bounds.Height - padT - padB);
-        float cellW = gridW / 24f;
-        float cellH = gridH / Math.Max(1, dayCount);
-
-        Point? tipAnchor = null;
-        int tipD = -1, tipH = -1;
-
-        for (int d = 0; d < dayCount; d++)
+        _paintDelegate ??= PaintSurface;
+        var surface = new DrawingSurface(_paintDelegate)
         {
-            float ry = bounds.Top + padT + d * cellH;
-            _text.Draw(dc, te, days[d].Day, new Point(bounds.Left + padL - 8f, ry + cellH * 0.5f), tokens.TextSecondary, 10.5f, FontWeight.Medium, alignX: 1f, alignY: 0.5f);
+            Ref = _surfaceRef,
+            ClipToBounds = true,
+            Class = "w-full h-full block cursor-grab select-none outline-none",
+            OnPointerDown = OnStagePointerDown,
+            OnPointerMove = OnStagePointerMove,
+            OnPointerUp = OnStagePointerUp,
+            OnPointerLeave = OnStagePointerLeave,
+            OnWheel = OnStageWheel,
+            OnKeyDown = OnStageKeyDown,
+        };
+        surface.Attributes["tabindex"] = "0";
 
-            var hrs = days[d].Hours;
-            for (int h = 0; h < 24 && h < hrs.Count; h++)
+        var resetBtn = new UIButton
+        {
+            BindClass = () => _showReset.Value
+                ? "absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-border bg-surface text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground shadow-sm cursor-pointer transition-colors"
+                : "hidden",
+            OnClick = _ => ResetView(),
+            Children = [new UIText("↺ Reset view")],
+        };
+        resetBtn.Attributes["type"] = "button";
+        var plotChildren = new NodeList { surface, resetBtn };
+
+        // Peak hour buttons (Top 3 — BindClass eliminates DOM Build() when selecting any of the 168 bars!)
+        var peakNodes = new NodeList();
+        for (int pIdx = 0; pIdx < _summary.Peaks.Length; pIdx++)
+        {
+            int peakSlot = pIdx;
+            var (d, h, val) = _summary.Peaks[pIdx];
+            int cd = d, ch = h;
+            var btn = new UIButton
             {
-                int idx = d * 24 + h;
-                float rx = bounds.Left + padL + h * cellW;
-                var cellRect = new Rect(rx + 1.5f, ry + 1.5f, MathF.Max(4f, cellW - 3f), MathF.Max(4f, cellH - 3f));
-                _hitFlatRect[idx] = cellRect;
+                BindClass = () => _focusedPeakIndex.Value == peakSlot
+                    ? "w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-surface-muted text-[13px] text-foreground cursor-pointer transition-colors"
+                    : "w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-surface-muted text-[13px] text-foreground cursor-pointer transition-colors",
+                OnClick = _ => SelectCell(cd, ch, flyTo: true),
+                Children =
+                [
+                    new UIText($"{s_dayAbbrs[cd]} {ch:00}:00") { Class = "text-[13px] text-foreground" },
+                    new UIText(ShowpieceFormat.Grouped(val)) { Class = "text-[13px] text-secondary tabular-nums" },
+                ],
+            };
+            btn.Attributes["type"] = "button";
+            peakNodes.Add(btn);
+        }
 
-                bool isHov = d == _hoveredDay && h == _hoveredHour;
-                bool isSel = d == selDay && h == selHour;
-                bool dim = hasFocus && !isSel && !isHov;
+        // Delta badge
+        Node deltaNode;
+        if (_summary.DeltaFraction is { } delta)
+        {
+            bool good = delta == 0 || (delta > 0 ? _activeHigherIsBetter : !_activeHigherIsBetter);
+            string arrow = delta >= 0 ? "↗" : "↘";
+            string toneCls = delta == 0 ? "text-muted" : good ? "text-success" : "text-danger";
+            deltaNode = new Div
+            {
+                Class = "flex items-center gap-1.5 mt-1 text-xs",
+                Children =
+                [
+                    new UIText($"{arrow} {ShowpieceFormat.Percent(delta, 1, signed: true)}") { Class = $"font-medium tabular-nums {toneCls}" },
+                    new UIText("vs last week") { Class = "text-muted" },
+                ],
+            };
+        }
+        else
+        {
+            deltaNode = new UIText("7 × 24 hourly grid") { Class = "mt-1 text-xs text-muted" };
+        }
 
-                float norm = _barNorm[idx];
-                Color fill = ArcColor.WithOpacity(BarColorForIntensity(norm, tokens), dim ? 0.35 : (0.18 + norm * 0.82));
-                dc.FillRoundRect(new RoundRect(cellRect, 4f), fill);
-
-                if (isSel || isHov)
+        var statsGrid = new Div
+        {
+            Class = CompactLayout
+                ? "grid grid-cols-1 gap-4 pt-4 border-t border-border"
+                : "grid grid-cols-3 gap-5 pt-4 border-t border-border",
+            Children =
+            [
+                // Block 1: Total
+                new Div
                 {
-                    dc.StrokeRoundRect(new RoundRect(cellRect, 4f), isSel ? tokens.Foreground : tokens.Accent, new Stroke(isSel ? 1.8f : 1.4f));
-                    tipAnchor = new Point(cellRect.Left + cellRect.Width * 0.5f, cellRect.Top);
-                    tipD = d;
-                    tipH = h;
-                }
-            }
-        }
+                    Class = "flex flex-col",
+                    Children =
+                    [
+                        new UIText($"{_activeMetricLabel} this week") { Class = "text-[13px] text-secondary" },
+                        new UIText(ShowpieceFormat.Grouped(_summary.Total)) { Class = "text-[28px] leading-[32px] font-medium tracking-tight text-foreground tabular-nums mt-0.5" },
+                        deltaNode,
+                    ],
+                },
+                // Block 2: Peak hours
+                new Div
+                {
+                    Class = "flex flex-col",
+                    Children =
+                    [
+                        new UIText("Peak hours") { Class = "text-[13px] text-secondary mb-1" },
+                        new Div { Class = "flex flex-col gap-0.5 -mx-2", Children = peakNodes },
+                    ],
+                },
+                // Block 3: Busiest day
+                new Div
+                {
+                    Class = "flex flex-col",
+                    Children =
+                    [
+                        new UIText("Busiest day") { Class = "text-[13px] text-secondary" },
+                        new UIText(s_dayNames[_summary.BusiestDay]) { Class = "text-[16px] leading-[22px] font-medium text-foreground mt-1" },
+                        new UIText($"{ShowpieceFormat.Grouped(_summary.DayTotals[_summary.BusiestDay])} {_activeUnit}, {ShowpieceFormat.Percent(_summary.WorkingHoursShare)} in working hours")
+                        {
+                            Class = "text-xs text-muted tabular-nums mt-1",
+                        },
+                    ],
+                },
+            ],
+        };
 
-        for (int h = 0; h < 24; h += 3)
+        var root = new Div
         {
-            float hx = bounds.Left + padL + (h + 0.5f) * cellW;
-            _text.Draw(dc, te, h.ToString("00", CultureInfo.InvariantCulture) + ":00", new Point(hx, bounds.Bottom - 16f), tokens.TextMuted, 9.5f, FontWeight.Normal, tabular: true, alignX: 0.5f, alignY: 0.5f);
-        }
-
-        DrawIntensityLegend(dc, te, bounds, tokens);
-
-        if (tipAnchor is { } anchor && tipD >= 0 && tipH >= 0 && tipH < days[tipD].Hours.Count)
-        {
-            double val = days[tipD].Hours[tipH];
-            double pct = _maxValue > 0 ? (val / _maxValue) * 100.0 : 0;
-            _text.DrawTooltipCard(
-                dc, te, bounds, anchor,
-                string.Format(CultureInfo.InvariantCulture, "{0} · {1:00}:00", days[tipD].Day, tipH),
-                string.Format(CultureInfo.InvariantCulture, "{0:N0} {1} · {2:0}% of peak", val, _lastUnit, pct),
-                tokens.Accent, tokens);
-        }
+            Class = BlockParts.Cn("rounded-2xl border border-border bg-surface p-5 flex flex-col gap-4", Class),
+            Children =
+            [
+                // Header
+                new Div
+                {
+                    Class = "flex flex-col gap-0.5",
+                    Children =
+                    [
+                        new UIText(Title) { Class = "text-[16px] leading-[18px] font-medium tracking-tight text-foreground" },
+                        new UIText(Subtitle) { Class = "text-[13px] leading-[18px] text-secondary" },
+                    ],
+                },
+                // Toolbar
+                new Div
+                {
+                    Class = "flex flex-wrap items-center justify-between gap-3",
+                    Children = toolbarChildren,
+                },
+                // Stage + Legend
+                new Div
+                {
+                    Class = "flex flex-col gap-3",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = CompactLayout
+                                ? "relative w-full h-[280px] rounded-xl overflow-hidden bg-surface"
+                                : "relative w-full h-[320px] rounded-xl overflow-hidden bg-surface",
+                            Children = plotChildren,
+                        },
+                        new Div
+                        {
+                            Class = "flex flex-wrap items-center justify-between gap-2 text-xs text-muted",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "flex items-center gap-2",
+                                    Children =
+                                    [
+                                        new UIText("Fewer") { Class = "text-xs text-muted" },
+                                        new Div { Class = "flex items-center gap-0.5", Children = swatches },
+                                        new UIText("More") { Class = "text-xs text-muted" },
+                                    ],
+                                },
+                                new UIText("Drag to orbit · Click a bar to fly in · ⌘/Ctrl + scroll to zoom") { Class = "text-xs text-muted" },
+                            ],
+                        },
+                    ],
+                },
+                // Summary stats
+                statsGrid,
+            ],
+        };
+        root.Attributes["data-slot"] = "arc-block-activity-terrain";
+        ShowpieceHelpers.ApplyRest(root, Rest);
+        return root;
     }
 
-    private void DrawIntensityLegend(DrawingContext dc, TextEngine? te, Rect bounds, ArcDesignTokens tokens)
-    {
-        float x = bounds.Right - 146f;
-        float y = bounds.Top + 12f;
-        _text.Draw(dc, te, "Low", new Point(x, y + 5f), tokens.TextMuted, 9.5f, FontWeight.Normal, alignY: 0.5f);
-        for (int i = 0; i < 6; i++)
-        {
-            float t = i / 5f;
-            var sw = new Rect(x + 24f + i * 13f, y + 1f, 10f, 8f);
-            dc.FillRoundRect(new RoundRect(sw, 2f), BarColorForIntensity(t, tokens));
-        }
-        _text.Draw(dc, te, "Peak", new Point(x + 106f, y + 5f), tokens.TextMuted, 9.5f, FontWeight.Normal, alignY: 0.5f);
-    }
+    public static IReadOnlyList<ActivityTerrainMetric> DefaultMetrics { get; } = ActivityTerrainMath.CreateSeededMetrics();
+    public static IReadOnlyList<ActivityDaySeries> DefaultDays { get; } = DefaultMetrics[0].Days;
 
-    private static Color BarColorForIntensity(float norm, ArcDesignTokens tokens)
-    {
-        float t = Math.Clamp(norm, 0f, 1f);
-        // Cool-to-warm ramp built only from series hues (the mono theme's accent is near-black)
-        Color low = Oklch.MixOklab(tokens.SurfaceMuted, tokens.Series1, 0.30);
-        Color deep = Oklch.MixOklab(tokens.Series1, tokens.Series2, 0.45);
-        if (t < 0.55f)
-        {
-            return Oklch.MixOklab(low, tokens.Series1, t / 0.55f);
-        }
-        if (t < 0.80f)
-        {
-            return Oklch.MixOklab(tokens.Series1, deep, (t - 0.55f) / 0.25f);
-        }
-        return Oklch.MixOklab(deep, tokens.Series3, (t - 0.80f) / 0.20f);
-    }
-
-    private void InvalidateSurface()
-    {
-        _paintVersion++;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-    }
-
-    private static readonly ActivityDaySeries[] DefaultDays =
-    [
-        new("Mon", [18, 14, 12, 11, 14, 24, 42, 68, 92, 108, 118, 112, 98, 116, 124, 114, 96, 74, 54, 42, 34, 28, 22, 18]),
-        new("Tue", [16, 12, 10, 10, 16, 28, 48, 76, 104, 122, 134, 128, 110, 132, 140, 126, 104, 82, 60, 46, 36, 30, 24, 18]),
-        new("Wed", [20, 14, 12, 12, 18, 30, 52, 82, 110, 130, 138, 132, 118, 138, 144, 130, 108, 86, 62, 48, 38, 30, 24, 20]),
-        new("Thu", [22, 16, 14, 14, 18, 32, 56, 86, 116, 136, 142, 136, 122, 142, 148, 134, 112, 88, 66, 52, 40, 32, 26, 20]),
-        new("Fri", [18, 14, 12, 10, 14, 26, 46, 72, 98, 116, 124, 118, 102, 112, 118, 102, 84, 62, 44, 34, 28, 22, 18, 16]),
-        new("Sat", [14, 10, 8, 8, 8, 12, 18, 28, 42, 56, 66, 72, 68, 64, 60, 56, 50, 44, 38, 32, 28, 24, 20, 16]),
-        new("Sun", [12, 10, 8, 6, 8, 10, 16, 24, 36, 48, 58, 64, 62, 58, 56, 52, 46, 42, 38, 34, 28, 24, 18, 14]),
-    ];
-
-    private static readonly ActivityDaySeries[] ActiveUsersDays =
-    [
-        new("Mon", [210, 165, 130, 118, 142, 260, 480, 790, 1120, 1340, 1410, 1290, 1180, 1360, 1440, 1310, 1080, 820, 610, 490, 390, 310, 250, 220]),
-        new("Tue", [195, 150, 120, 110, 155, 290, 520, 860, 1240, 1490, 1580, 1460, 1290, 1520, 1610, 1430, 1190, 910, 680, 540, 430, 340, 270, 210]),
-        new("Wed", [215, 160, 130, 122, 168, 310, 560, 920, 1310, 1540, 1640, 1520, 1360, 1590, 1690, 1490, 1240, 960, 710, 560, 450, 355, 285, 225]),
-        new("Thu", [230, 175, 140, 128, 174, 325, 590, 940, 1340, 1560, 1620, 1510, 1380, 1580, 1640, 1460, 1210, 930, 700, 550, 440, 345, 280, 220]),
-        new("Fri", [205, 155, 125, 114, 148, 270, 490, 810, 1150, 1340, 1390, 1280, 1120, 1220, 1260, 1080, 860, 640, 490, 390, 330, 275, 230, 195]),
-        new("Sat", [165, 130, 105, 92, 96, 135, 210, 340, 520, 690, 810, 860, 830, 790, 760, 710, 650, 590, 520, 460, 410, 355, 290, 220]),
-        new("Sun", [150, 118, 96, 84, 88, 120, 190, 310, 460, 620, 740, 790, 770, 740, 720, 680, 620, 560, 510, 465, 415, 350, 275, 200]),
-    ];
-
-    private static readonly ActivityDaySeries[] DeploysDays =
-    [
-        new("Mon", [2, 1, 1, 0, 1, 3, 8, 16, 28, 42, 48, 36, 24, 44, 52, 46, 34, 18, 9, 6, 4, 3, 2, 1]),
-        new("Tue", [2, 1, 0, 1, 2, 4, 10, 22, 38, 56, 64, 48, 30, 54, 66, 58, 40, 22, 11, 7, 5, 3, 2, 1]),
-        new("Wed", [3, 2, 1, 1, 2, 5, 12, 24, 42, 62, 72, 54, 34, 60, 74, 64, 44, 24, 12, 8, 5, 4, 2, 2]),
-        new("Thu", [2, 1, 1, 1, 2, 4, 11, 22, 39, 58, 66, 50, 32, 56, 68, 56, 38, 20, 10, 6, 4, 3, 2, 1]),
-        new("Fri", [2, 1, 1, 0, 1, 3, 7, 14, 24, 34, 38, 28, 18, 22, 20, 14, 8, 4, 2, 1, 1, 1, 1, 0]),
-        new("Sat", [1, 0, 0, 0, 0, 1, 2, 3, 5, 7, 8, 6, 5, 6, 5, 4, 3, 2, 2, 1, 1, 1, 0, 0]),
-        new("Sun", [0, 0, 0, 0, 0, 1, 1, 2, 4, 5, 6, 6, 5, 4, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0]),
-    ];
-
-    private static readonly ActivityTerrainMetric[] DefaultMetrics =
-    [
-        new("requests", "API requests", "k req/hr", DefaultDays),
-        new("users", "Active users", "sessions/hr", ActiveUsersDays),
-        new("deploys", "Deployments", "deploys/hr", DeploysDays),
-    ];
+    /// <summary>Creates a deterministic seeded 3-metric week (Visits, Builds, Incidents).</summary>
+    public static IReadOnlyList<ActivityTerrainMetric> CreateSeededMetrics(uint seed = 20260302) =>
+        ActivityTerrainMath.CreateSeededMetrics(seed);
 }

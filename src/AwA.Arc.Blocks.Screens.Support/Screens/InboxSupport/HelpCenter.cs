@@ -325,9 +325,27 @@ public sealed partial class HelpCenter : Component
     private bool _themeSubscribed;
     private bool _readyFired;
 
-    // ---- Cached TextLayouts (theme-independent: shaped with Color.Black, painted with runtime Paint) ----
+    // ---- Cached TextLayouts & theme/stats caches (zero per-paint allocations or LINQ/date parsing) ----
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
+    private bool _canvasColorsInitialized;
+    private bool _canvasColorsDark;
+    private Color _cachedReviewColor;
+    private Color _cachedDraftColor;
+
+    private int _publishedCount;
+    private int _draftCount;
+    private int _inReviewCount;
+    private int _reviewedThisQuarterCount;
+    private int _openFeedbackCount;
+    private string _pubCountStr = "0";
+    private string _dueCountStr = "0";
+    private string _revCountStr = "0";
+    private string _draftCountStr = "0";
+    private string _sparkDefaultLabel = "14d views \u00b7 0";
+    private string _sparkHoverLabel = "";
+    private string _sparkRightBadge = "No votes";
+    private int? _sparkHelpfulPct;
 
     // ---- Diagnostics (for fidelity & perf tests) ----
     internal int BuildCount { get; private set; }
@@ -338,6 +356,7 @@ public sealed partial class HelpCenter : Component
     public HelpCenter()
     {
         for (int i = 0; i < _categories.Count; i++) _categoryMap[_categories[i].Id] = _categories[i];
+        RecomputeCachedStats();
 
         _paintDelegate = PaintAnalyticsCanvas;
         _measureDelegate = MeasureAnalyticsCanvas;
@@ -395,12 +414,69 @@ public sealed partial class HelpCenter : Component
     public IReadOnlyList<HelpCenterMissedSearch> MissedSearches => _missedSearches;
     public IReadOnlyList<HelpCenterFeedbackItem> FeedbackItems => _feedback;
 
-    public int PublishedCount => _articles.Count(static a => a.Status == HelpCenterArticleStatus.Published);
-    public int DraftCount => _articles.Count(static a => a.Status == HelpCenterArticleStatus.Draft);
-    public int InReviewCount => _articles.Count(static a => a.Status == HelpCenterArticleStatus.Review);
-    public int ReviewedThisQuarterCount => _articles.Count(static a => a.Status == HelpCenterArticleStatus.Published && IsReviewedThisQuarter(a));
-    public int UnreviewedLiveCount => PublishedCount - ReviewedThisQuarterCount;
-    public int OpenFeedbackCount => _feedback.Count(static f => !f.Resolved);
+    public int PublishedCount => _publishedCount;
+    public int DraftCount => _draftCount;
+    public int InReviewCount => _inReviewCount;
+    public int ReviewedThisQuarterCount => _reviewedThisQuarterCount;
+    public int UnreviewedLiveCount => _publishedCount - _reviewedThisQuarterCount;
+    public int OpenFeedbackCount => _openFeedbackCount;
+
+    private void RecomputeCachedStats()
+    {
+        int pub = 0, draft = 0, rev = 0, reviewedQ = 0;
+        for (int i = 0; i < _articles.Count; i++)
+        {
+            var a = _articles[i];
+            switch (a.Status)
+            {
+                case HelpCenterArticleStatus.Published:
+                    pub++;
+                    if (IsReviewedThisQuarter(a)) reviewedQ++;
+                    break;
+                case HelpCenterArticleStatus.Draft:
+                    draft++;
+                    break;
+                case HelpCenterArticleStatus.Review:
+                    rev++;
+                    break;
+            }
+        }
+        int openFb = 0;
+        for (int i = 0; i < _feedback.Count; i++)
+        {
+            if (!_feedback[i].Resolved) openFb++;
+        }
+
+        _publishedCount = pub;
+        _draftCount = draft;
+        _inReviewCount = rev;
+        _reviewedThisQuarterCount = reviewedQ;
+        _openFeedbackCount = openFb;
+
+        int due = pub - reviewedQ;
+        _pubCountStr = pub.ToString(CultureInfo.InvariantCulture);
+        _dueCountStr = due.ToString(CultureInfo.InvariantCulture);
+        _revCountStr = rev.ToString(CultureInfo.InvariantCulture);
+        _draftCountStr = draft.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void RefreshSelectedArticleSparkLabels()
+    {
+        var sel = SelectedArticle;
+        _sparkDefaultLabel = "14d views \u00b7 " + FormatCompactViews(sel.Views);
+        _sparkHelpfulPct = ComputeHelpfulnessPercent(sel);
+        _sparkRightBadge = _sparkHelpfulPct.HasValue
+            ? _sparkHelpfulPct.Value.ToString(CultureInfo.InvariantCulture) + "% helpful"
+            : "No votes";
+        UpdateSparkHoverLabel();
+    }
+
+    private void UpdateSparkHoverLabel()
+    {
+        _sparkHoverLabel = _hoveredSparkIndex >= 0 && _hoveredSparkIndex < SparklineDays
+            ? "Day " + (_hoveredSparkIndex + 1).ToString(CultureInfo.InvariantCulture) + ": " + _sparkRawValues[_hoveredSparkIndex].ToString("N0", CultureInfo.InvariantCulture) + " views"
+            : "";
+    }
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
@@ -1039,6 +1115,8 @@ public sealed partial class HelpCenter : Component
 
         _siteFeedbackStage[articleId] = "thanks";
         _siteFeedbackDraft.Remove(articleId);
+        RecomputeCachedStats();
+        RefreshSelectedArticleSparkLabels();
         OnFeedback?.Invoke(articleId, helpful, string.IsNullOrEmpty(trimmed) ? null : trimmed);
 
         BumpSidebar();
@@ -1114,6 +1192,7 @@ public sealed partial class HelpCenter : Component
         var snapshot = _feedback[idx];
         var updated = snapshot with { Resolved = !snapshot.Resolved };
         _feedback[idx] = updated;
+        RecomputeCachedStats();
 
         BumpSidebar();
         BumpHeader();
@@ -1128,6 +1207,7 @@ public sealed partial class HelpCenter : Component
             {
                 int i = _feedback.FindIndex(f => string.Equals(f.Id, snapshot.Id, StringComparison.Ordinal));
                 if (i >= 0) _feedback[i] = snapshot;
+                RecomputeCachedStats();
                 BumpSidebar();
                 BumpHeader();
                 BumpWorkspace();
@@ -1311,7 +1391,7 @@ public sealed partial class HelpCenter : Component
         return BlockParts.Style(
             root,
             "arc-screen-help-center",
-            "relative flex flex-col w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
+            "@container relative flex flex-col w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
             Class,
             Rest);
     }
@@ -1340,10 +1420,11 @@ public sealed partial class HelpCenter : Component
 
     private void UpdateCanvasTargets(bool snapImmediately)
     {
+        RecomputeCachedStats();
         int total = Math.Max(1, _articles.Count);
-        int pub = PublishedCount;
-        int rev = InReviewCount;
-        int draft = DraftCount;
+        int pub = _publishedCount;
+        int rev = _inReviewCount;
+        int draft = _draftCount;
         int unrev = UnreviewedLiveCount;
         int pubReviewed = Math.Max(0, pub - unrev);
 
@@ -1354,6 +1435,7 @@ public sealed partial class HelpCenter : Component
 
         var sel = SelectedArticle;
         _sparkRawValues = ComputeDailyViewSparkline(sel.Id, sel.Views);
+        RefreshSelectedArticleSparkLabels();
         int maxVal = 1;
         for (int i = 0; i < SparklineDays; i++)
         {
@@ -1432,7 +1514,7 @@ public sealed partial class HelpCenter : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1501,6 +1583,13 @@ public sealed partial class HelpCenter : Component
         bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
 
         EnsureTextEngine(engine);
+        if (!_canvasColorsInitialized || _canvasColorsDark != isDark)
+        {
+            _canvasColorsInitialized = true;
+            _canvasColorsDark = isDark;
+            _cachedReviewColor = ResolveToneColor("sky", isDark);
+            _cachedDraftColor = isDark ? Oklch.ToColor(0.62, 0.015, 250) : Oklch.ToColor(0.56, 0.015, 250);
+        }
         _segmentHits.Clear();
         _sparkHits.Clear();
 
@@ -1511,27 +1600,25 @@ public sealed partial class HelpCenter : Component
         dc.Save();
         dc.FillRect(bounds, tokens.Surface);
 
-        bool showSpark = w >= 540f;
-        float padX = 16f;
-        float sparkWidth = showSpark ? 216f : 0f;
-        float leftWidth = MathF.Max(160f, w - padX * 2f - (showSpark ? sparkWidth + 16f : 0f));
+        bool showSpark = w >= 660f;
+        float padX = w >= 520f ? 16f : 12f;
+        float sparkWidth = showSpark ? (w >= 860f ? 216f : 176f) : 0f;
+        float leftWidth = MathF.Max(120f, w - padX * 2f - (showSpark ? sparkWidth + 16f : 0f));
 
         Color cPub = tokens.Success;
         Color cDue = tokens.Warning;
-        Color cReview = ResolveToneColor("sky", isDark);
-        Color cDraft = isDark ? Oklch.ToColor(0.62, 0.015, 250) : Oklch.ToColor(0.56, 0.015, 250);
+        Color cReview = _cachedReviewColor;
+        Color cDraft = _cachedDraftColor;
 
-        int pubCount = PublishedCount;
         int dueCount = UnreviewedLiveCount;
-        int revCount = InReviewCount;
-        int draftCount = DraftCount;
+        bool isArticlesPage = ActivePage == "articles";
 
-        ReadOnlySpan<(string Key, string Label, int Count, Color Col, double Frac, bool Active)> segs =
+        ReadOnlySpan<(string Key, string Label, string CountStr, int Count, Color Col, double Frac, bool Active)> segs =
         [
-            ("published", "Published", pubCount, cPub, _animFractions[0], ActivePage == "articles" && _statusFilter == "published" && !_onlyUnreviewed),
-            ("unreviewed", "Due review", dueCount, cDue, _animFractions[1], ActivePage == "articles" && _onlyUnreviewed),
-            ("review", "In review", revCount, cReview, _animFractions[2], ActivePage == "articles" && _statusFilter == "review"),
-            ("draft", "Drafts", draftCount, cDraft, _animFractions[3], ActivePage == "articles" && _statusFilter == "draft"),
+            ("published", "Published", _pubCountStr, _publishedCount, cPub, _animFractions[0], isArticlesPage && _statusFilter == "published" && !_onlyUnreviewed),
+            ("unreviewed", "Due review", _dueCountStr, dueCount, cDue, _animFractions[1], isArticlesPage && _onlyUnreviewed),
+            ("review", "In review", _revCountStr, _inReviewCount, cReview, _animFractions[2], isArticlesPage && _statusFilter == "review"),
+            ("draft", "Drafts", _draftCountStr, _draftCount, cDraft, _animFractions[3], isArticlesPage && _statusFilter == "draft"),
         ];
 
         var paintFg = new Paint(tokens.Foreground);
@@ -1541,8 +1628,8 @@ public sealed partial class HelpCenter : Component
         // 1. Top row: 4 clickable health chips
         float chipY = bounds.Top + 8f;
         float chipH = 26f;
-        float chipGap = 6f;
-        float chipW = MathF.Max(64f, (leftWidth - chipGap * 3f) / 4f);
+        float chipGap = w >= 520f ? 6f : 4f;
+        float chipW = MathF.Max(48f, (leftWidth - chipGap * 3f) / 4f);
 
         for (int i = 0; i < 4; i++)
         {
@@ -1566,27 +1653,24 @@ public sealed partial class HelpCenter : Component
                 }
             }
 
-            dc.FillCircle(new Point(cx + 9f, chipY + chipH * 0.5f), 3f, seg.Col);
+            dc.FillCircle(new Point(cx + 8f, chipY + chipH * 0.5f), 3f, seg.Col);
 
-            string cntStr = seg.Count.ToString(CultureInfo.InvariantCulture);
-            float tx = cx + 17f;
-            float avail = chipW - 22f;
-            if (avail > 50f)
+            float tx = cx + 15f;
+            float rightPad = 6f;
+            float avail = chipW - (15f + rightPad);
+            var valLayout = GetCachedText(engine, seg.CountStr, 11.5f, FontWeight.SemiBold, tabular: true, maxWidth: MathF.Max(14f, avail), ellipsis: false);
+            float vx = cx + chipW - rightPad - valLayout.Width;
+            float lblAvail = vx - tx - 4f;
+
+            if (lblAvail >= 24f)
             {
-                var lblLayout = GetCachedText(engine, seg.Label, 11.5f, seg.Active ? FontWeight.SemiBold : FontWeight.Medium, tabular: false, maxWidth: avail * 0.68f, ellipsis: true);
+                var lblLayout = GetCachedText(engine, seg.Label, 11.5f, seg.Active ? FontWeight.SemiBold : FontWeight.Medium, tabular: false, maxWidth: lblAvail, ellipsis: true);
                 lblLayout.Paint(dc, new Point(tx, chipY + (chipH - lblLayout.Height) * 0.5f), seg.Active ? paintFg : paintSec);
-
-                var valLayout = GetCachedText(engine, cntStr, 11.5f, FontWeight.SemiBold, tabular: true, maxWidth: avail * 0.35f, ellipsis: false);
-                float vx = cx + chipW - 7f - valLayout.Width;
-                if (vx > tx + lblLayout.Width + 2f)
-                {
-                    valLayout.Paint(dc, new Point(vx, chipY + (chipH - valLayout.Height) * 0.5f),
-                        new Paint(seg.Active || (seg.Key == "unreviewed" && seg.Count > 0) ? seg.Col : tokens.Foreground));
-                }
+                valLayout.Paint(dc, new Point(vx, chipY + (chipH - valLayout.Height) * 0.5f),
+                    seg.Active || (seg.Key == "unreviewed" && seg.Count > 0) ? new Paint(seg.Col) : paintFg);
             }
-            else if (avail > 16f)
+            else if (avail > 14f)
             {
-                var valLayout = GetCachedText(engine, cntStr, 11f, FontWeight.SemiBold, tabular: true, maxWidth: avail, ellipsis: true);
                 valLayout.Paint(dc, new Point(tx, chipY + (chipH - valLayout.Height) * 0.5f), paintFg);
             }
 
@@ -1647,20 +1731,18 @@ public sealed partial class HelpCenter : Component
 
             float sx = divX + 10f;
             float sw = sparkWidth - 10f;
-            var sel = SelectedArticle;
-            int? helpfulPct = ComputeHelpfulnessPercent(sel);
 
             string leftLabel = _hoveredSparkIndex >= 0 && _hoveredSparkIndex < SparklineDays
-                ? "Day " + (_hoveredSparkIndex + 1).ToString(CultureInfo.InvariantCulture) + ": " + _sparkRawValues[_hoveredSparkIndex].ToString("N0", CultureInfo.InvariantCulture) + " views"
-                : "14d views \u00b7 " + FormatCompactViews(sel.Views);
-            var hdr = GetCachedText(engine, leftLabel, 10.5f, FontWeight.Medium, tabular: true, maxWidth: sw - 58f, ellipsis: true);
+                ? _sparkHoverLabel
+                : _sparkDefaultLabel;
+            var pctLbl = GetCachedText(engine, _sparkRightBadge, 10.5f, FontWeight.SemiBold, tabular: true, maxWidth: 72f, ellipsis: false);
+            float hdrMaxW = MathF.Max(36f, sw - pctLbl.Width - 6f);
+            var hdr = GetCachedText(engine, leftLabel, 10.5f, FontWeight.Medium, tabular: true, maxWidth: hdrMaxW, ellipsis: true);
             hdr.Paint(dc, new Point(sx, bounds.Top + 8f), _hoveredSparkIndex >= 0 ? paintFg : paintMuted);
 
-            string rightBadge = helpfulPct.HasValue ? helpfulPct.Value.ToString(CultureInfo.InvariantCulture) + "% helpful" : "No votes";
-            Color badgeColor = helpfulPct.HasValue
-                ? (helpfulPct.Value < 85 ? tokens.Warning : tokens.Success)
+            Color badgeColor = _sparkHelpfulPct.HasValue
+                ? (_sparkHelpfulPct.Value < 85 ? tokens.Warning : tokens.Success)
                 : tokens.TextMuted;
-            var pctLbl = GetCachedText(engine, rightBadge, 10.5f, FontWeight.SemiBold, tabular: true, maxWidth: 68f, ellipsis: false);
             pctLbl.Paint(dc, new Point(sx + sw - pctLbl.Width, bounds.Top + 8f), new Paint(badgeColor));
 
             // 14 vertical bars
@@ -1739,6 +1821,7 @@ public sealed partial class HelpCenter : Component
         {
             _hoveredSegmentKey = segHit;
             _hoveredSparkIndex = sparkHit;
+            UpdateSparkHoverLabel();
             InvalidateSurfacePaint();
         }
     }
@@ -1749,6 +1832,7 @@ public sealed partial class HelpCenter : Component
         {
             _hoveredSegmentKey = null;
             _hoveredSparkIndex = -1;
+            _sparkHoverLabel = "";
             InvalidateSurfacePaint();
         }
     }
@@ -2034,6 +2118,7 @@ public sealed partial class HelpCenter : Component
 
     private void RefreshAllViews(bool animateCanvas)
     {
+        RecomputeCachedStats();
         BumpSidebar();
         BumpHeader();
         BumpWorkspace();
@@ -2077,8 +2162,8 @@ public sealed partial class HelpCenter : Component
         float maxWidth,
         bool ellipsis)
     {
-        int widthBucket = (int)MathF.Floor(maxWidth / 4f) * 4;
-        var key = new TextCacheKey(text, widthBucket, (int)(fontSize * 10f), weight.GetHashCode(), tabular, ellipsis);
+        int widthBucket = Math.Max(14, (int)MathF.Floor(maxWidth / 4f) * 4);
+        var key = new TextCacheKey(text, widthBucket, (int)MathF.Round(fontSize * 10f), weight, tabular, ellipsis);
         if (_textCache.TryGetValue(key, out var cached)) return cached;
         if (_textCache.Count > 512) _textCache.Clear();
 
@@ -2096,7 +2181,7 @@ public sealed partial class HelpCenter : Component
             WhiteSpace = ellipsis ? WhiteSpace.NoWrap : WhiteSpace.Normal,
             Ellipsis = ellipsis ? "\u2026" : null,
         };
-        var layout = engine.CreateLayout(text, para, MathF.Max(14f, maxWidth));
+        var layout = engine.CreateLayout(text, para, widthBucket);
         _textCache[key] = layout;
         return layout;
     }
@@ -2691,7 +2776,7 @@ public sealed partial class HelpCenter : Component
     private readonly record struct ArticleGroup(HelpCenterCategory Category, List<HelpCenterArticle> Items);
     private readonly record struct SegmentHit(string Key, Rect Rect);
     private readonly record struct SparkHit(int DayIndex, Rect Rect);
-    private readonly record struct TextCacheKey(string Text, int WidthBucket, int SizeTenths, int WeightHash, bool Tabular, bool Ellipsis);
+    private readonly record struct TextCacheKey(string Text, int WidthBucket, int SizeTenths, FontWeight Weight, bool Tabular, bool Ellipsis);
     private sealed record ToastData(string Message, Action? UndoAction = null);
 
     // ----------------------------------------------------------------- Isolated Leaf 1: Left Sidebar
@@ -2923,7 +3008,7 @@ public sealed partial class HelpCenter : Component
 
             var aside = new Div
             {
-                Class = "hidden md:flex w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised/50 min-w-0 min-h-0",
+                Class = "hidden @[820px]:flex! w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised/50 min-w-0 min-h-0 overflow-hidden",
                 Children = [wsWrap, scrollBody, footer],
             };
             aside.Attributes["data-slot"] = "arc-hc-sidebar";
@@ -3004,10 +3089,10 @@ public sealed partial class HelpCenter : Component
             var owner = Owner;
             string page = owner.ActivePage;
 
-            // Narrow viewport quick page switcher (md:hidden on block wrapper with no competing flex class)
+            // Narrow container quick page switcher (@[820px]:hidden on block wrapper with no competing flex class)
             var narrowNav = new Div
             {
-                Class = "md:hidden border-b border-border-subtle shrink-0",
+                Class = "@[820px]:hidden! border-b border-border-subtle shrink-0 overflow-hidden",
                 Children =
                 [
                     new Div
@@ -3116,7 +3201,7 @@ public sealed partial class HelpCenter : Component
                 var insightsBtn = new UIButton
                 {
                     Class = BlockParts.Cn(
-                        "hidden lg:inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium cursor-pointer transition-colors",
+                        "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium cursor-pointer transition-colors",
                         owner._insightsOpen ? "border-border bg-surface-muted text-foreground" : "border-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
                     OnClick = _ => owner.SetInsightsPanelOpen(!owner._insightsOpen),
                     Children =
@@ -3127,7 +3212,7 @@ public sealed partial class HelpCenter : Component
                 };
                 insightsBtn.Attributes["type"] = "button";
                 insightsBtn.Attributes["data-slot"] = "arc-hc-insights-toggle";
-                rightActions.Add(insightsBtn);
+                rightActions.Add(new Div { Class = "hidden @[1060px]:flex! shrink-0", Children = [insightsBtn] });
 
                 var newBtn = new UIButton
                 {
@@ -3232,7 +3317,7 @@ public sealed partial class HelpCenter : Component
             };
             var segmented = new Div
             {
-                Class = "inline-flex items-center gap-0.5 rounded-[9px] border border-border bg-surface-muted/60 p-0.5 shrink-0",
+                Class = "inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[9px] border border-border bg-surface-muted/60 p-0.5 shrink-0",
                 Children = segChildren,
             };
 
@@ -3271,7 +3356,7 @@ public sealed partial class HelpCenter : Component
                 Ref = owner._searchInputRef,
                 Value = owner._searchQuery,
                 Placeholder = "Search articles",
-                Class = "h-full w-full min-w-0 flex-1 border-0 bg-transparent text-xs text-foreground placeholder:text-muted outline-none",
+                Class = "h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-foreground placeholder:text-muted outline-none",
                 OnInput = e => owner.SetSearchQuery(e.Value),
             };
             searchInput.Attributes["data-slot"] = "arc-hc-search";
@@ -3306,7 +3391,7 @@ public sealed partial class HelpCenter : Component
 
             var searchWrap = new Div
             {
-                Class = "ml-auto flex h-8 w-[180px] sm:w-[220px] min-w-[120px] items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 focus-within:border-border-strong",
+                Class = "flex flex-1 min-w-[140px] max-w-[240px] @[760px]:ml-auto! h-8 items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 overflow-hidden focus-within:border-border-strong",
                 Children = searchBoxChildren,
             };
             rowChildren.Add(searchWrap);
@@ -3319,7 +3404,7 @@ public sealed partial class HelpCenter : Component
                 Children =
                 [
                     BlockParts.Glyph(ArcIcons.ArrowUpDown, "size-3.5 text-muted"),
-                    new Span { Class = "hidden sm:inline", Children = [new UIText(GetSortLabel(owner._sortBy))] },
+                    new Span { Class = "hidden @[560px]:inline!", Children = [new UIText(GetSortLabel(owner._sortBy))] },
                 ],
             };
             sortBtn.Attributes["type"] = "button";
@@ -3329,7 +3414,7 @@ public sealed partial class HelpCenter : Component
 
             return new Div
             {
-                Class = "flex flex-wrap items-center gap-2 px-4 pb-2.5",
+                Class = "flex flex-wrap items-center gap-2 px-4 pb-2.5 min-w-0 overflow-hidden",
                 Children = rowChildren,
             };
         }
@@ -3569,7 +3654,7 @@ public sealed partial class HelpCenter : Component
             {
                 Class = isOverlay
                     ? "absolute inset-0 z-20 flex flex-col min-w-0 min-h-0 bg-surface overflow-y-auto px-2.5 py-2.5"
-                    : "hidden md:flex w-[288px] shrink-0 flex-col min-w-0 min-h-0 border-r border-border-subtle bg-surface overflow-y-auto px-2 py-2",
+                    : "hidden @[640px]:flex! w-[244px] @[1160px]:w-[276px]! shrink-0 flex-col min-w-0 min-h-0 border-r border-border-subtle bg-surface overflow-y-auto px-2 py-2",
                 Children = listBodyChildren,
             };
             listPane.Attributes["data-slot"] = isOverlay ? "arc-hc-narrow-list" : "arc-hc-article-list";
@@ -3740,7 +3825,7 @@ public sealed partial class HelpCenter : Component
             // Reader Top Action Bar
             var barChildren = new NodeList();
 
-            // Narrow-only list drawer toggle (wrapped in md:hidden block to avoid competing flex specificity)
+            // Narrow-only list drawer toggle (wrapped in @[640px]:hidden block to avoid competing flex specificity)
             var listToggleBtn = new UIButton
             {
                 Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
@@ -3750,18 +3835,18 @@ public sealed partial class HelpCenter : Component
             listToggleBtn.Attributes["type"] = "button";
             listToggleBtn.Attributes["aria-label"] = "Browse articles";
             listToggleBtn.Attributes["data-slot"] = "arc-hc-narrow-list-toggle";
-            barChildren.Add(new Div { Class = "md:hidden shrink-0", Children = [listToggleBtn] });
+            barChildren.Add(new Div { Class = "@[640px]:hidden! shrink-0", Children = [listToggleBtn] });
 
             var crumbBtn = new UIButton
             {
-                Class = "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-[7px] px-2 text-xs text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                Class = "inline-flex h-6 min-w-0 shrink items-center gap-1.5 rounded-[7px] px-1.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer overflow-hidden",
                 OnClick = _ => owner.Navigate("col:" + cat.Id),
                 Children = [CategoryIconSpan(cat, "size-3.5"), new Span { Class = "truncate", Children = [new UIText(cat.Name)] }],
             };
             crumbBtn.Attributes["type"] = "button";
             crumbBtn.Attributes["data-slot"] = "arc-hc-reader-category";
             barChildren.Add(crumbBtn);
-            barChildren.Add(StatusPill(article.Status));
+            barChildren.Add(new Div { Class = "hidden @[520px]:block! shrink-0", Children = [StatusPill(article.Status)] });
             barChildren.Add(new Div { Class = "flex-1 min-w-1" });
 
             var copyBtn = new UIButton
@@ -3775,7 +3860,7 @@ public sealed partial class HelpCenter : Component
             copyBtn.Attributes["data-slot"] = "arc-hc-copy-link";
             barChildren.Add(copyBtn);
 
-            // Narrow/tablet insights drawer toggle (wrapped in lg:hidden block)
+            // Narrow/tablet insights drawer toggle (wrapped in @[1060px]:hidden block)
             var narrowInsightsBtn = new UIButton
             {
                 Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
@@ -3785,15 +3870,20 @@ public sealed partial class HelpCenter : Component
             narrowInsightsBtn.Attributes["type"] = "button";
             narrowInsightsBtn.Attributes["aria-label"] = "Article insights";
             narrowInsightsBtn.Attributes["data-slot"] = "arc-hc-narrow-insights-toggle";
-            barChildren.Add(new Div { Class = "lg:hidden shrink-0", Children = [narrowInsightsBtn] });
+            barChildren.Add(new Div { Class = "@[1060px]:hidden! shrink-0", Children = [narrowInsightsBtn] });
 
             var previewBtn = new UIButton
             {
-                Class = "inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer shrink-0",
+                Class = "inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-border bg-surface px-2 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer shrink-0",
                 OnClick = _ => owner.PreviewArticle(article.Id),
-                Children = [BlockParts.Glyph(ArcIcons.Eye, "size-3.5"), new UIText("Preview")],
+                Children =
+                [
+                    BlockParts.Glyph(ArcIcons.Eye, "size-3.5 shrink-0"),
+                    new Span { Class = "hidden @[560px]:inline!", Children = [new UIText("Preview")] },
+                ],
             };
             previewBtn.Attributes["type"] = "button";
+            previewBtn.Attributes["aria-label"] = "Preview";
             previewBtn.Attributes["data-slot"] = "arc-hc-preview";
             barChildren.Add(previewBtn);
 
@@ -3801,7 +3891,7 @@ public sealed partial class HelpCenter : Component
             var pubBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "inline-flex h-7 min-w-[78px] items-center justify-center rounded-[7px] px-2.5 text-xs font-medium cursor-pointer shrink-0",
+                    "inline-flex h-7 min-w-[68px] items-center justify-center rounded-[7px] px-2 text-xs font-medium cursor-pointer shrink-0",
                     isPublished ? "border border-border bg-surface text-foreground hover:bg-surface-muted" : "bg-accent text-accent-foreground hover:opacity-95"),
                 OnClick = _ => owner.PublishArticle(article.Id, !isPublished),
                 Children = [new UIText(isPublished ? "Unpublish" : "Publish")],
@@ -3812,7 +3902,7 @@ public sealed partial class HelpCenter : Component
 
             var readerBar = new Div
             {
-                Class = "flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle px-3.5",
+                Class = "flex h-11 shrink-0 items-center gap-1.5 border-b border-border-subtle px-3 min-w-0 overflow-hidden",
                 Children = barChildren,
             };
 
@@ -4396,7 +4486,7 @@ public sealed partial class HelpCenter : Component
                 }
                 layoutChildren.Add(new Div
                 {
-                    Class = "hidden lg:flex w-[196px] shrink-0 flex-col gap-2 pt-8",
+                    Class = "hidden @[920px]:flex! w-[196px] shrink-0 flex-col gap-2 pt-8",
                     Children =
                     [
                         new Span { Class = "text-xs font-medium text-secondary", Children = [new UIText("On this page")] },
@@ -4634,7 +4724,7 @@ public sealed partial class HelpCenter : Component
                         new Span { Class = "w-12 shrink-0 text-right text-xs tabular-nums text-secondary", Children = [new UIText(scaled.ToString("N0", CultureInfo.InvariantCulture))] },
                         new Div
                         {
-                            Class = "hidden sm:block h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-muted",
+                            Class = "hidden @[520px]:block! h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-muted",
                             Children = [new Div { Class = "h-full rounded-full bg-accent/75", Style = "width: " + barPct.ToString(CultureInfo.InvariantCulture) + "%;" }],
                         },
                         new Span
@@ -4767,7 +4857,7 @@ public sealed partial class HelpCenter : Component
 
             var asideCard = new Div
             {
-                Class = "w-full lg:w-[276px] lg:shrink-0 flex flex-col gap-2.5 rounded-[12px] border border-border bg-surface-raised p-4",
+                Class = "w-full @[920px]:w-[276px]! @[920px]:shrink-0! flex flex-col gap-2.5 rounded-[12px] border border-border bg-surface-raised p-4",
                 Children =
                 [
                     new Span { Class = "text-[13px] font-medium text-foreground", Children = [new UIText("Open by article")] },
@@ -4910,8 +5000,15 @@ public sealed partial class HelpCenter : Component
 
             var panel = new Div
             {
-                Class = "hidden lg:flex w-[276px] shrink-0 flex-col border-l border-border-subtle bg-surface-raised/40 min-w-0 min-h-0 overflow-y-auto",
-                Children = [BuildInsightsBody(owner, isOverlay: false)],
+                Class = "hidden @[1060px]:flex! w-[276px] shrink-0 flex-col border-l border-border-subtle bg-surface-raised/40 min-w-0 min-h-0 overflow-hidden",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex flex-1 min-h-0 flex-col overflow-y-auto min-w-0",
+                        Children = [BuildInsightsBody(owner, isOverlay: false)],
+                    },
+                ],
             };
             panel.Attributes["data-slot"] = "arc-hc-insights-panel";
             return panel;
@@ -4984,7 +5081,7 @@ public sealed partial class HelpCenter : Component
             int? pct = ComputeHelpfulnessPercent(article);
             var statsBody = new Div
             {
-                Class = "flex flex-row gap-4",
+                Class = "flex flex-row gap-4 min-w-0",
                 Children =
                 [
                     new Div
@@ -4992,9 +5089,9 @@ public sealed partial class HelpCenter : Component
                         Class = "flex flex-1 min-w-0 flex-col gap-1",
                         Children =
                         [
-                            new Span { Class = "text-[11px] text-muted", Children = [new UIText("Views")] },
-                            new Span { Class = "text-[18px] font-semibold tracking-tight text-foreground tabular-nums", Children = [new UIText(article.Views.ToString("N0", CultureInfo.InvariantCulture))] },
-                            new Span { Class = "text-[11px] text-muted", Children = [new UIText(article.Views > 0 ? "Last 30 days" : "Not on the help site yet")] },
+                            new Span { Class = "text-[11px] leading-normal text-muted", Children = [new UIText("Views")] },
+                            new Span { Class = "text-[18px] font-semibold tracking-tight leading-tight text-foreground tabular-nums", Children = [new UIText(article.Views.ToString("N0", CultureInfo.InvariantCulture))] },
+                            new Span { Class = "text-[11px] leading-normal text-muted", Children = [new UIText(article.Views > 0 ? "Last 30 days" : "Not on the help site yet")] },
                         ],
                     },
                     new Div
@@ -5002,8 +5099,8 @@ public sealed partial class HelpCenter : Component
                         Class = "flex flex-1 min-w-0 flex-col gap-1",
                         Children =
                         [
-                            new Span { Class = "text-[11px] text-muted", Children = [new UIText("Helpful")] },
-                            new Span { Class = "text-[18px] font-semibold tracking-tight text-foreground tabular-nums", Children = [new UIText(pct.HasValue ? pct.Value.ToString(CultureInfo.InvariantCulture) + "%" : "No votes")] },
+                            new Span { Class = "text-[11px] leading-normal text-muted", Children = [new UIText("Helpful")] },
+                            new Span { Class = "text-[18px] font-semibold tracking-tight leading-tight text-foreground tabular-nums", Children = [new UIText(pct.HasValue ? pct.Value.ToString(CultureInfo.InvariantCulture) + "%" : "No votes")] },
                             new Div
                             {
                                 Class = BlockParts.Cn("h-1 w-full overflow-hidden rounded-full my-0.5", pct.HasValue ? "bg-danger/30" : "bg-surface-muted"),
@@ -5069,7 +5166,7 @@ public sealed partial class HelpCenter : Component
             var visCustomers = VisibilityBtn(owner, article, HelpCenterVisibility.Customers, "Customers");
             var visSeg = new Div
             {
-                Class = "flex flex-1 items-center gap-0.5 rounded-[8px] border border-border bg-surface-muted/60 p-0.5",
+                Class = "flex flex-1 min-w-0 items-center gap-0.5 rounded-[8px] border border-border bg-surface-muted/60 p-0.5 overflow-hidden",
                 Children = [visEveryone, visCustomers],
             };
 
@@ -5164,7 +5261,7 @@ public sealed partial class HelpCenter : Component
 
             sections.Add(PanelSection("Reader comments (" + openComments.Count.ToString(CultureInfo.InvariantCulture) + ")", new Div { Class = "flex flex-col gap-2", Children = fbNodes }, isLast: true));
 
-            return new Div { Class = "flex flex-col pb-4", Children = sections };
+            return new Div { Class = "flex flex-col shrink-0 min-w-0 pb-4", Children = sections };
         }
 
         private static UIButton VisibilityBtn(HelpCenter owner, HelpCenterArticle article, HelpCenterVisibility vis, string label)
@@ -5173,7 +5270,7 @@ public sealed partial class HelpCenter : Component
             var btn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "flex-1 h-6 rounded-[6px] text-[11.5px] cursor-pointer text-center",
+                    "flex-1 min-w-0 h-6 rounded-[6px] px-1.5 text-[11px] cursor-pointer text-center truncate",
                     active ? "bg-surface font-medium text-foreground shadow-resting" : "text-secondary hover:text-foreground"),
                 OnClick = _ => owner.UpdateArticle(article.Id, visibility: vis),
                 Children = [new UIText(label)],
@@ -5185,20 +5282,20 @@ public sealed partial class HelpCenter : Component
 
         private static Div DetailRow(string label, Node control) => new()
         {
-            Class = "flex items-center gap-2.5 min-h-[26px]",
+            Class = "flex items-center gap-2 min-h-[26px] min-w-0",
             Children =
             [
-                new Span { Class = "w-[68px] shrink-0 text-muted", Children = [new UIText(label)] },
-                new Div { Class = "flex flex-1 min-w-0 items-center", Children = [control] },
+                new Span { Class = "w-[58px] shrink-0 text-muted", Children = [new UIText(label)] },
+                new Div { Class = "flex flex-1 min-w-0 items-center overflow-hidden", Children = [control] },
             ],
         };
 
         private static Div PanelSection(string title, Node body, bool isLast = false) => new()
         {
-            Class = BlockParts.Cn("flex flex-col gap-2.5 px-4 py-3.5", isLast ? "" : "border-b border-border-subtle"),
+            Class = BlockParts.Cn("flex flex-col shrink-0 gap-2.5 px-4 py-3.5 min-w-0", isLast ? "" : "border-b border-border-subtle"),
             Children =
             [
-                new Span { Class = "text-xs font-medium text-secondary", Children = [new UIText(title)] },
+                new Span { Class = "text-xs font-medium leading-normal text-secondary", Children = [new UIText(title)] },
                 body,
             ],
         };
@@ -5226,10 +5323,23 @@ public sealed partial class HelpCenter : Component
 
             if (owner._narrowInsightsOpen)
             {
+                overlays.Add(new Div
+                {
+                    Class = "absolute inset-0 z-20 bg-scrim/25",
+                    OnClick = _ => owner.SetNarrowInsightsOpen(false),
+                });
+
                 var drawer = new Div
                 {
-                    Class = "absolute top-0 right-0 bottom-0 z-30 flex w-[320px] max-w-full flex-col border-l border-border bg-surface shadow-floating overflow-y-auto",
-                    Children = [InsightsPanelLeaf.BuildInsightsBody(owner, isOverlay: true)],
+                    Class = "absolute top-0 right-0 bottom-0 z-30 flex w-[320px] max-w-full flex-col border-l border-border bg-surface shadow-floating min-w-0 overflow-hidden",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-1 min-h-0 flex-col overflow-y-auto min-w-0",
+                            Children = [InsightsPanelLeaf.BuildInsightsBody(owner, isOverlay: true)],
+                        },
+                    ],
                 };
                 drawer.Attributes["data-slot"] = "arc-hc-narrow-insights";
                 overlays.Add(drawer);

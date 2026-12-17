@@ -76,6 +76,16 @@ public sealed partial class WalletStack : Component
 
         public bool FocusVisible;
         public WalletStackPose LastPose;
+
+        // Cached last-committed DOM state to avoid redundant CSS parsing & style invalidations.
+        public string? LastSlotTransform;
+        public string? LastSlotOpacity;
+        public string? LastSlotPointerEvents;
+        public string? LastViewTransform;
+        public double LastPaintedTiltX = double.NaN;
+        public double LastPaintedTiltY = double.NaN;
+        public double LastPaintedLight = double.NaN;
+        public float GlassBackdropHeight = float.PositiveInfinity;
     }
 
     private readonly Ref<Element> _rootRef = new();
@@ -171,6 +181,16 @@ public sealed partial class WalletStack : Component
 
     private WalletStackGeometry _geometry = new(WalletStackGeometry.DefaultWalletWidth);
     private IDisposable? _animTimer;
+    private TimeSpan? _lastTickTime;
+
+    // Last-committed DOM overrides to skip no-op style/attribute updates during 60fps animation.
+    private string? _lastDetailTransform;
+    private string? _lastDetailOpacity;
+    private string? _lastDetailVisibility;
+    private string? _lastDetailPointerEvents;
+    private bool? _lastRootOpen;
+    private bool? _lastRootFanned;
+    private int _lastRootPosition = int.MinValue;
 
     /// <summary>The heading above the stack, also its accessible name.</summary>
     public string Label { get; set; } = WalletStackSamples.Label;
@@ -373,6 +393,20 @@ public sealed partial class WalletStack : Component
         }
 
         // Build card slots in back-to-front order so index 0 renders and hit-tests on top!
+        // First compute all poses so Glass cards can trim their backdrop read to the visible exposed strip.
+        for (int i = 0; i < cards.Count; i++)
+        {
+            int tuckRank = WalletStackLayout.TuckRank(i, _raised, _previousRaised);
+            _slots[i].LastPose = WalletStackLayout.Pose(i, cards.Count, _geometry, _position, _fan, _slots[i].Lift, openAmt, _slots[i].Raise, tuckRank);
+        }
+        for (int i = 0; i < cards.Count; i++)
+        {
+            if (cards[i].Material == WalletStackMaterial.Glass)
+            {
+                _slots[i].GlassBackdropHeight = ComputeGlassBackdropHeight(i);
+            }
+        }
+
         var stageChildren = new NodeList(cards.Count + 1) { detailWrap };
         int front = FrontIndex;
         for (int i = cards.Count - 1; i >= 0; i--)
@@ -380,9 +414,7 @@ public sealed partial class WalletStack : Component
             int idx = i;
             var card = cards[idx];
             var slotState = _slots[idx];
-            int tuckRank = WalletStackLayout.TuckRank(idx, _raised, _previousRaised);
-            var pose = WalletStackLayout.Pose(idx, cards.Count, _geometry, _position, _fan, slotState.Lift, openAmt, slotState.Raise, tuckRank);
-            slotState.LastPose = pose;
+            var pose = slotState.LastPose;
 
             // Soft drop shadow surface (bleeds around card box so 34px/60px blur never clips)
             var shadowSurface = new DrawingSurface(ctx =>
@@ -399,11 +431,14 @@ public sealed partial class WalletStack : Component
             };
             shadowSurface.Attributes["aria-hidden"] = "true";
 
-            // Card face surface (12px bleed for contact shadow & 2px focus ring; AlwaysRepaint for Glass backdrop)
+            // Card face surface (12px bleed for contact shadow & 2px focus ring).
             var faceSurface = new DrawingSurface(ctx =>
             {
                 var currentTokens = ArcThemeManager.PeekTokens();
                 var cardLocal = new Rect(12f, 12f, cardWidth, cardHeight);
+                slotState.LastPaintedTiltX = slotState.TiltX;
+                slotState.LastPaintedTiltY = slotState.TiltY;
+                slotState.LastPaintedLight = slotState.Light;
                 WalletStackCardPainter.PaintCardFace(
                     ctx.DrawingContext,
                     cardLocal,
@@ -416,12 +451,12 @@ public sealed partial class WalletStack : Component
                     slotState.TiltY,
                     slotState.Light,
                     slotState.FocusVisible,
-                    currentTokens.FocusRing);
+                    currentTokens.FocusRing,
+                    card.Material == WalletStackMaterial.Glass ? slotState.GlassBackdropHeight : float.PositiveInfinity);
             })
             {
                 Ref = slotState.FaceSurfaceRef,
                 ClipToBounds = false,
-                AlwaysRepaint = card.Material == WalletStackMaterial.Glass,
                 Class = "pointer-events-none absolute block",
                 Style = "left: -12px; top: -12px; right: -12px; bottom: -12px;",
             };
@@ -1760,6 +1795,7 @@ public sealed partial class WalletStack : Component
         {
             return;
         }
+        _lastTickTime = Root.Clock.Now;
         ScheduleTick();
     }
 
@@ -1773,10 +1809,24 @@ public sealed partial class WalletStack : Component
         _animTimer = null;
         if (!IsMounted)
         {
+            _lastTickTime = null;
             return;
         }
 
-        const double dt = 1.0 / 60.0;
+        double dt = 1.0 / 60.0;
+        if (Root?.Clock is { } clock)
+        {
+            var now = clock.Now;
+            if (_lastTickTime is { } prev)
+            {
+                double elapsed = (now - prev).TotalSeconds;
+                if (elapsed > 0.0)
+                {
+                    dt = Math.Clamp(elapsed, 1.0 / 240.0, 0.05);
+                }
+            }
+            _lastTickTime = now;
+        }
         var motion = ResolveMotionLevel(subscribe: false);
         bool full = motion == ArcMotionLevel.Full;
         bool active = false;
@@ -1848,7 +1898,15 @@ public sealed partial class WalletStack : Component
                     ApplyCardTransform(s);
                     if (tiltMoved)
                     {
-                        InvalidateCardFace(i);
+                        bool settled = s.TiltX == s.TiltTargetX && s.TiltY == s.TiltTargetY && s.Light == s.LightTarget;
+                        if (settled
+                            || double.IsNaN(s.LastPaintedLight)
+                            || Math.Abs(s.TiltX - s.LastPaintedTiltX) >= 0.002
+                            || Math.Abs(s.TiltY - s.LastPaintedTiltY) >= 0.002
+                            || Math.Abs(s.Light - s.LastPaintedLight) >= 0.003)
+                        {
+                            InvalidateCardFace(i);
+                        }
                     }
                 }
             }
@@ -1978,6 +2036,10 @@ public sealed partial class WalletStack : Component
         {
             ScheduleTick();
         }
+        else
+        {
+            _lastTickTime = null;
+        }
     }
 
     private static bool StepScalar(ref double value, ref double velocity, double target, double dt, double posEps = 0.001, double velEps = 0.005)
@@ -2050,27 +2112,57 @@ public sealed partial class WalletStack : Component
         for (int i = 0; i < _slots.Count && i < count; i++)
         {
             var slot = _slots[i];
+            var prevPose = slot.LastPose;
             int tuckRank = WalletStackLayout.TuckRank(i, _raised, _previousRaised);
             var pose = WalletStackLayout.Pose(i, count, _geometry, _position, _fan, slot.Lift, openAmt, slot.Raise, tuckRank);
-            bool shadowChanged = Math.Abs(slot.LastPose.Shadow - pose.Shadow) > 1e-4;
+            bool shadowChanged = Math.Abs(prevPose.Shadow - pose.Shadow) > 1e-3;
+            bool poseChanged = Math.Abs(prevPose.Y - pose.Y) > 1e-3
+                || Math.Abs(prevPose.Scale - pose.Scale) > 1e-4
+                || Math.Abs(prevPose.Opacity - pose.Opacity) > 1e-3
+                || slot.LastSlotTransform is null;
             slot.LastPose = pose;
 
-            if (slot.SlotRef.Current is { } el)
+            if (poseChanged && slot.SlotRef.Current is { } el)
             {
-                el.SetStyleOverride("transform", FormattableString.Invariant($"translateY({pose.Y:0.###}px) scale({pose.Scale:0.####})"));
+                string transform = FormattableString.Invariant($"translateY({pose.Y:0.##}px) scale({pose.Scale:0.####})");
                 double opacity = Math.Clamp(pose.Opacity, 0.0, 1.0);
-                el.SetStyleOverride("opacity", opacity < 0.999 ? FormattableString.Invariant($"{opacity:0.###}") : null);
-                el.SetStyleOverride("pointer-events", opacity > 0.01 ? "auto" : "none");
+                string? opacityStr = opacity < 0.999 ? FormattableString.Invariant($"{opacity:0.###}") : null;
+                string pe = opacity > 0.01 ? "auto" : "none";
+
+                if (!string.Equals(slot.LastSlotTransform, transform, StringComparison.Ordinal))
+                {
+                    slot.LastSlotTransform = transform;
+                    el.SetStyleOverride("transform", transform);
+                }
+                if (!string.Equals(slot.LastSlotOpacity, opacityStr, StringComparison.Ordinal))
+                {
+                    slot.LastSlotOpacity = opacityStr;
+                    el.SetStyleOverride("opacity", opacityStr);
+                }
+                if (!string.Equals(slot.LastSlotPointerEvents, pe, StringComparison.Ordinal))
+                {
+                    slot.LastSlotPointerEvents = pe;
+                    el.SetStyleOverride("pointer-events", pe);
+                }
             }
 
             if (shadowChanged && slot.ShadowSurfaceRef.Current is DrawingSurfaceElement shadowEl)
             {
                 shadowEl.InvalidatePaint();
             }
+        }
 
+        // Update Glass visible-strip backdrop height only when it crosses a 24px bucket boundary.
+        for (int i = 0; i < _slots.Count && i < count; i++)
+        {
             if (_activeCards[i].Material == WalletStackMaterial.Glass)
             {
-                InvalidateCardFace(i);
+                float nextH = ComputeGlassBackdropHeight(i);
+                if (MathF.Abs(_slots[i].GlassBackdropHeight - nextH) >= 1f)
+                {
+                    _slots[i].GlassBackdropHeight = nextH;
+                    InvalidateCardFace(i);
+                }
             }
         }
 
@@ -2079,17 +2171,53 @@ public sealed partial class WalletStack : Component
         bool detailVisible = openAmt > 0.001 || _open is not null;
         if (_detailWrapRef.Current is { } detailEl)
         {
-            detailEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({detailOff:0.##}px)"));
-            detailEl.SetStyleOverride("opacity", FormattableString.Invariant($"{detailOp:0.###}"));
-            detailEl.SetStyleOverride("visibility", detailVisible ? "visible" : "hidden");
-            detailEl.SetStyleOverride("pointer-events", detailOp > 0.99 ? "auto" : "none");
+            string dTransform = FormattableString.Invariant($"translateY({detailOff:0.##}px)");
+            string dOpacity = FormattableString.Invariant($"{detailOp:0.###}");
+            string dVis = detailVisible ? "visible" : "hidden";
+            string dPe = detailOp > 0.99 ? "auto" : "none";
+
+            if (!string.Equals(_lastDetailTransform, dTransform, StringComparison.Ordinal))
+            {
+                _lastDetailTransform = dTransform;
+                detailEl.SetStyleOverride("transform", dTransform);
+            }
+            if (!string.Equals(_lastDetailOpacity, dOpacity, StringComparison.Ordinal))
+            {
+                _lastDetailOpacity = dOpacity;
+                detailEl.SetStyleOverride("opacity", dOpacity);
+            }
+            if (!string.Equals(_lastDetailVisibility, dVis, StringComparison.Ordinal))
+            {
+                _lastDetailVisibility = dVis;
+                detailEl.SetStyleOverride("visibility", dVis);
+            }
+            if (!string.Equals(_lastDetailPointerEvents, dPe, StringComparison.Ordinal))
+            {
+                _lastDetailPointerEvents = dPe;
+                detailEl.SetStyleOverride("pointer-events", dPe);
+            }
         }
 
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetAttributeOverride("data-open", _open is not null ? "true" : "false");
-            rootEl.SetAttributeOverride("data-fanned", _fan > 0.5 ? "true" : "false");
-            rootEl.SetAttributeOverride("data-position", FrontIndex.ToString(CultureInfo.InvariantCulture));
+            bool isOpen = _open is not null;
+            bool isFanned = _fan > 0.5;
+            int frontIdx = FrontIndex;
+            if (_lastRootOpen != isOpen)
+            {
+                _lastRootOpen = isOpen;
+                rootEl.SetAttributeOverride("data-open", isOpen ? "true" : "false");
+            }
+            if (_lastRootFanned != isFanned)
+            {
+                _lastRootFanned = isFanned;
+                rootEl.SetAttributeOverride("data-fanned", isFanned ? "true" : "false");
+            }
+            if (_lastRootPosition != frontIdx)
+            {
+                _lastRootPosition = frontIdx;
+                rootEl.SetAttributeOverride("data-position", frontIdx.ToString(CultureInfo.InvariantCulture));
+            }
         }
     }
 
@@ -2097,7 +2225,12 @@ public sealed partial class WalletStack : Component
     {
         if (slot.ViewRef.Current is { } viewEl)
         {
-            viewEl.SetStyleOverride("transform", FormatCardViewTransform(slot));
+            string? transform = FormatCardViewTransform(slot);
+            if (!string.Equals(slot.LastViewTransform, transform, StringComparison.Ordinal))
+            {
+                slot.LastViewTransform = transform;
+                viewEl.SetStyleOverride("transform", transform);
+            }
         }
     }
 
@@ -2165,6 +2298,55 @@ public sealed partial class WalletStack : Component
             rootEl.SetAttributeOverride("data-open", _open is not null ? "true" : "false");
             rootEl.SetAttributeOverride("data-position", front.ToString(CultureInfo.InvariantCulture));
         }
+    }
+
+    private float ComputeGlassBackdropHeight(int index)
+    {
+        if (index < 0 || index >= _slots.Count)
+        {
+            return (float)_geometry.CardHeight;
+        }
+        var myPose = _slots[index].LastPose;
+        double cardH = _geometry.CardHeight;
+        double myScale = Math.Max(0.1, myPose.Scale);
+        double myBottom = myPose.Y + cardH * myScale;
+        double stageClipBottom = _geometry.StageHeight - WalletStackGeometry.Inset;
+
+        double visibleBottomY = Math.Min(myBottom, stageClipBottom + 8.0);
+        for (int j = 0; j < index && j < _slots.Count && j < _activeCards.Count; j++)
+        {
+            if (_activeCards[j].Material == WalletStackMaterial.Glass)
+            {
+                continue;
+            }
+            var frontPose = _slots[j].LastPose;
+            if (frontPose.Opacity < 0.999)
+            {
+                continue;
+            }
+            if (frontPose.Scale < myScale - 0.001)
+            {
+                continue;
+            }
+            double frontBottom = frontPose.Y + cardH * frontPose.Scale;
+            if (frontPose.Y > myPose.Y && frontBottom >= Math.Min(myBottom, stageClipBottom) - 1.0)
+            {
+                visibleBottomY = Math.Min(visibleBottomY, frontPose.Y + 14.0 * myScale);
+            }
+        }
+
+        double localVisible = (visibleBottomY - myPose.Y) / myScale;
+        if (localVisible >= cardH - 16.0)
+        {
+            return (float)cardH;
+        }
+        if (localVisible <= 0.5)
+        {
+            return 0f;
+        }
+        // Quantize upward to 24px buckets so animations rarely need to re-record the Glass surface.
+        double bucketed = Math.Ceiling(localVisible / 24.0) * 24.0;
+        return (float)Math.Min(cardH, bucketed);
     }
 
     private void InvalidateCardFace(int index)

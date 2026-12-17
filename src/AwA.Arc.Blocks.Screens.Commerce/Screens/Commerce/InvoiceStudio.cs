@@ -235,6 +235,7 @@ public sealed partial class InvoiceStudio : Component
     private bool _showLineErrors;
     private bool _sendDialogOpen;
     private bool _detailsOpen = true;
+    private bool _narrowSidebarOpen;
     private bool _narrowListOpen;
     private bool _narrowDetailsOpen;
     private string _saveState = "saved"; // "saved", "invalid"
@@ -243,6 +244,11 @@ public sealed partial class InvoiceStudio : Component
     private ToastData? _toast;
     private int _nextIdSeq = 100;
     private string _lastExportedCsv = "";
+
+    // ---- Cached aggregates & select options (zero per-paint / per-build allocations) ----
+    private readonly SelectOption[] _clientSelectOptions;
+    private SummaryMetrics _cachedSummary;
+    private bool _summaryDirty = true;
 
     // ---- Retained DrawingSurface hit-test & 60Hz spring state ----
     private readonly List<SegmentHit> _segmentHits = new(8);
@@ -271,7 +277,12 @@ public sealed partial class InvoiceStudio : Component
 
     public InvoiceStudio()
     {
-        for (int i = 0; i < _clients.Count; i++) _clientMap[_clients[i].Id] = _clients[i];
+        _clientSelectOptions = new SelectOption[_clients.Count];
+        for (int i = 0; i < _clients.Count; i++)
+        {
+            _clientMap[_clients[i].Id] = _clients[i];
+            _clientSelectOptions[i] = new SelectOption(_clients[i].Id, _clients[i].Name);
+        }
 
         _paintDelegate = PaintCashflowCanvas;
         _measureDelegate = MeasureCashflowCanvas;
@@ -421,6 +432,7 @@ public sealed partial class InvoiceStudio : Component
         if (string.Equals(_activeView, view, StringComparison.Ordinal)) return;
 
         _activeView = view;
+        _narrowSidebarOpen = false;
         _narrowListOpen = false;
         UpdateHeaderBindings();
         BumpSidebar();
@@ -490,6 +502,14 @@ public sealed partial class InvoiceStudio : Component
         if (_narrowListOpen == open) return;
         _narrowListOpen = open;
         BumpList();
+    }
+
+    /// <summary>Toggles the narrow-viewport navigation sidebar drawer.</summary>
+    public void SetNarrowSidebarOpen(bool open)
+    {
+        if (_narrowSidebarOpen == open) return;
+        _narrowSidebarOpen = open;
+        BumpSidebar();
     }
 
     /// <summary>Creates a new blank draft invoice, or duplicates <paramref name="template"/> if provided.</summary>
@@ -994,6 +1014,14 @@ public sealed partial class InvoiceStudio : Component
         {
             Owner = this,
             Version = _sidebarVersion,
+            OverlayOnly = false,
+        };
+
+        var narrowSidebarOverlayLeaf = new SidebarLeaf
+        {
+            Owner = this,
+            Version = _sidebarVersion,
+            OverlayOnly = true,
         };
 
         // 2. Top Header Bar with UIText.Bind live view title/meta + Export & New Invoice actions
@@ -1049,13 +1077,13 @@ public sealed partial class InvoiceStudio : Component
 
         var mainColumn = new Div
         {
-            Class = "flex flex-1 flex-col min-w-0 min-h-0 bg-surface",
+            Class = "flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-surface",
             Children = [topBar, cashflowSurface, workspaceSplit],
         };
 
         var shellRow = new Div
         {
-            Class = "flex flex-row w-full flex-1 min-w-0 min-h-0",
+            Class = "flex flex-row w-full flex-1 min-w-0 min-h-0 overflow-hidden",
             Children = [sidebarLeaf, mainColumn],
         };
 
@@ -1086,22 +1114,32 @@ public sealed partial class InvoiceStudio : Component
         {
             TabIndex = 0,
             OnKeyDown = _rootKeyDownDelegate,
-            Children = [shellRow, sendDialogLeaf, toastLeaf, announcer],
+            Children = [shellRow, narrowSidebarOverlayLeaf, sendDialogLeaf, toastLeaf, announcer],
         };
 
         return BlockParts.Style(
             root,
             "arc-screen-invoice-studio",
-            "relative flex flex-col w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
+            "@container relative flex flex-col w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
             Class,
             Rest);
     }
 
     private Div BuildTopBar()
     {
+        var menuBtn = new UIButton
+        {
+            Class = "inline-flex @[860px]:hidden! size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors",
+            OnClick = _ => SetNarrowSidebarOpen(!_narrowSidebarOpen),
+            Children = [BlockParts.Glyph(ArcIcons.Menu, "size-4")],
+        };
+        menuBtn.Attributes["type"] = "button";
+        menuBtn.Attributes["aria-label"] = "Open navigation";
+        menuBtn.Attributes["data-slot"] = "arc-invoice-menu-btn";
+
         var crumbBtn = new UIButton
         {
-            Class = "inline-flex items-center text-[11px] font-medium text-muted hover:text-foreground cursor-pointer leading-none",
+            Class = "inline-flex items-center text-[11px] font-medium text-muted hover:text-foreground cursor-pointer leading-none truncate",
             OnClick = _ => SetView("all"),
             Children = [UIText.Bind(() => _headerBreadcrumb.Value)],
         };
@@ -1110,7 +1148,7 @@ public sealed partial class InvoiceStudio : Component
 
         var titleRow = new Div
         {
-            Class = "flex items-baseline gap-2.5 min-w-0",
+            Class = "flex items-baseline gap-2 min-w-0",
             Children =
             [
                 new Span
@@ -1120,7 +1158,7 @@ public sealed partial class InvoiceStudio : Component
                 },
                 new Span
                 {
-                    Class = "text-xs text-muted tabular-nums whitespace-nowrap",
+                    Class = "hidden @[460px]:inline! text-xs text-muted tabular-nums whitespace-nowrap shrink-0",
                     Children = [UIText.Bind(() => _headerMeta.Value)],
                 },
             ],
@@ -1128,18 +1166,26 @@ public sealed partial class InvoiceStudio : Component
 
         var leftGroup = new Div
         {
-            Class = "flex flex-col gap-0.5 min-w-0",
-            Children = [crumbBtn, titleRow],
+            Class = "flex flex-1 items-center gap-2 min-w-0",
+            Children =
+            [
+                menuBtn,
+                new Div
+                {
+                    Class = "flex flex-1 flex-col gap-0.5 min-w-0",
+                    Children = [crumbBtn, titleRow],
+                },
+            ],
         };
 
         var exportBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors",
+            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-transparent px-2 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors shrink-0",
             OnClick = _ => ExportCsv(),
             Children =
             [
-                BlockParts.Glyph(ArcIcons.Download, "size-3.5"),
-                new Span { Class = "hidden sm:inline", Children = [new UIText("Export")] },
+                BlockParts.Glyph(ArcIcons.Download, "size-3.5 shrink-0"),
+                new Span { Class = "hidden @[520px]:inline! whitespace-nowrap", Children = [new UIText("Export")] },
             ],
         };
         exportBtn.Attributes["type"] = "button";
@@ -1148,12 +1194,13 @@ public sealed partial class InvoiceStudio : Component
 
         var newBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-accent px-3 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity",
+            Class = "inline-flex h-8 items-center gap-1 rounded-[8px] bg-accent px-2.5 @[460px]:px-3! text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity whitespace-nowrap shrink-0",
             OnClick = _ => CreateNewInvoice(),
             Children =
             [
-                BlockParts.Glyph(ArcIcons.Plus, "size-3.5"),
-                new UIText("New invoice"),
+                BlockParts.Glyph(ArcIcons.Plus, "size-3.5 shrink-0"),
+                new Span { Class = "whitespace-nowrap", Children = [new UIText("New")] },
+                new Span { Class = "hidden @[460px]:inline! whitespace-nowrap", Children = [new UIText("invoice")] },
             ],
         };
         newBtn.Attributes["type"] = "button";
@@ -1167,7 +1214,7 @@ public sealed partial class InvoiceStudio : Component
 
         var bar = new Div
         {
-            Class = "flex items-center justify-between gap-3 border-b border-border-subtle bg-surface px-4 py-2.5 shrink-0",
+            Class = "flex items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-3.5 py-2.5 shrink-0 min-w-0 overflow-hidden",
             Children = [leftGroup, rightActions],
         };
         bar.Attributes["data-slot"] = "arc-invoice-topbar";
@@ -1283,10 +1330,10 @@ public sealed partial class InvoiceStudio : Component
             return;
         }
 
-        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        double rawDt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        double dt = rawDt <= 0.0 ? 0.016 : Math.Clamp(rawDt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1358,9 +1405,9 @@ public sealed partial class InvoiceStudio : Component
         dc.FillRect(bounds, tokens.Surface);
 
         var summary = ComputeSummary();
-        bool showSparkline = w >= 540f;
-        float padX = 16f;
-        float sparkWidth = showSparkline ? 176f : 0f;
+        bool showSparkline = w >= 680f;
+        float padX = w < 480f ? 10f : 16f;
+        float sparkWidth = showSparkline ? (w >= 820f ? 176f : 152f) : 0f;
         float leftWidth = MathF.Max(160f, w - padX * 2f - (showSparkline ? sparkWidth + 16f : 0f));
 
         Color cOverdue = tokens.Danger;
@@ -1380,11 +1427,15 @@ public sealed partial class InvoiceStudio : Component
         var paintSec = new Paint(tokens.TextSecondary);
         var paintMuted = new Paint(tokens.TextMuted);
 
-        // 1. Top row: 4 clickable metric chips
+        // 1. Top row: 4 clickable metric chips (never clips "Overdue" to "Overd..." or drops amounts!)
         float chipY = bounds.Top + 8f;
         float chipH = 26f;
-        float chipGap = 6f;
-        float chipW = MathF.Max(68f, (leftWidth - chipGap * 3f) / 4f);
+        float chipGap = w < 480f ? 4f : 6f;
+        float chipW = MathF.Max(56f, (leftWidth - chipGap * 3f) / 4f);
+        float chipFontSize = chipW < 116f ? 10.5f : 11.5f;
+        float dotInset = chipW < 104f ? 6f : 9f;
+        float textInset = chipW < 104f ? 12f : 17f;
+        float rightInset = chipW < 104f ? 5f : 7f;
 
         for (int i = 0; i < 4; i++)
         {
@@ -1411,27 +1462,31 @@ public sealed partial class InvoiceStudio : Component
             }
 
             // Status color dot
-            dc.FillCircle(new Point(cx + 9f, chipY + chipH * 0.5f), 3f, seg.Col);
+            dc.FillCircle(new Point(cx + dotInset, chipY + chipH * 0.5f), 2.75f, seg.Col);
 
-            // Label + Amount
+            // Label + Amount: measure compact amount first so label uses exact remaining width
             string amtStr = FormatCompactCurrency(seg.Amount);
-            float tx = cx + 17f;
-            float avail = chipW - 22f;
-            if (avail > 58f)
+            float tx = cx + textInset;
+            float avail = chipW - textInset - rightInset;
+            if (avail >= 52f)
             {
-                var lblLayout = GetCachedText(engine, seg.Label, 11.5f, active ? FontWeight.SemiBold : FontWeight.Medium, tabular: false, maxWidth: avail * 0.55f, ellipsis: true);
-                lblLayout.Paint(dc, new Point(tx, chipY + (chipH - lblLayout.Height) * 0.5f), active ? paintFg : paintSec);
-
-                var valLayout = GetCachedText(engine, amtStr, 11.5f, FontWeight.SemiBold, tabular: true, maxWidth: avail * 0.55f, ellipsis: false);
-                float vx = cx + chipW - 7f - valLayout.Width;
-                if (vx > tx + lblLayout.Width + 3f)
+                var valLayout = GetCachedText(engine, amtStr, chipFontSize, FontWeight.SemiBold, tabular: true, maxWidth: MathF.Max(28f, avail * 0.52f), ellipsis: false);
+                float labelMaxW = avail - valLayout.Width - 4f;
+                if (labelMaxW >= 26f)
                 {
-                    valLayout.Paint(dc, new Point(vx, chipY + (chipH - valLayout.Height) * 0.5f), new Paint(active || seg.Key == "overdue" && seg.Amount > 0 ? seg.Col : tokens.Foreground));
+                    var lblLayout = GetCachedText(engine, seg.Label, chipFontSize, active ? FontWeight.SemiBold : FontWeight.Medium, tabular: false, maxWidth: labelMaxW, ellipsis: true);
+                    lblLayout.Paint(dc, new Point(tx, chipY + (chipH - lblLayout.Height) * 0.5f), active ? paintFg : paintSec);
+                    float vx = cx + chipW - rightInset - valLayout.Width;
+                    valLayout.Paint(dc, new Point(vx, chipY + (chipH - valLayout.Height) * 0.5f), new Paint(active || (seg.Key == "overdue" && seg.Amount > 0) ? seg.Col : tokens.Foreground));
+                }
+                else
+                {
+                    valLayout.Paint(dc, new Point(tx, chipY + (chipH - valLayout.Height) * 0.5f), paintFg);
                 }
             }
-            else if (avail > 20f)
+            else if (avail > 18f)
             {
-                var valLayout = GetCachedText(engine, amtStr, 11f, FontWeight.SemiBold, tabular: true, maxWidth: avail, ellipsis: true);
+                var valLayout = GetCachedText(engine, amtStr, 10.5f, FontWeight.SemiBold, tabular: true, maxWidth: avail, ellipsis: true);
                 valLayout.Paint(dc, new Point(tx, chipY + (chipH - valLayout.Height) * 0.5f), paintFg);
             }
 
@@ -1519,7 +1574,7 @@ public sealed partial class InvoiceStudio : Component
             ];
 
             float stepX = (sw - 28f) / 2f;
-            var pts = new Point[3];
+            Span<Point> pts = stackalloc Point[3];
             for (int i = 0; i < 3; i++)
             {
                 float px = sx + 14f + i * stepX;
@@ -1640,6 +1695,12 @@ public sealed partial class InvoiceStudio : Component
                 SetNarrowListOpen(false);
                 return;
             }
+            if (_narrowSidebarOpen)
+            {
+                e.PreventDefault();
+                SetNarrowSidebarOpen(false);
+                return;
+            }
             if (_toast is not null)
             {
                 e.PreventDefault();
@@ -1707,6 +1768,7 @@ public sealed partial class InvoiceStudio : Component
 
     private void RefreshAfterInvoiceMutation(bool animateCanvas)
     {
+        _summaryDirty = true;
         UpdateHeaderBindings();
         BumpSidebar();
         BumpList();
@@ -1736,6 +1798,8 @@ public sealed partial class InvoiceStudio : Component
 
     private SummaryMetrics ComputeSummary()
     {
+        if (!_summaryDirty) return _cachedSummary;
+
         double open = 0, overdue = 0, drafts = 0, paidAll = 0;
         double collectedSep = 0, collectedOct = 0, collectedNov = 0;
         int draftCount = 0, openCount = 0, overdueCount = 0, paidCount = 0, novPayments = 0;
@@ -1782,7 +1846,9 @@ public sealed partial class InvoiceStudio : Component
             }
         }
 
-        return new SummaryMetrics(open, overdue, drafts, paidAll, collectedSep, collectedOct, collectedNov, draftCount, openCount, overdueCount, paidCount, novPayments);
+        _cachedSummary = new SummaryMetrics(open, overdue, drafts, paidAll, collectedSep, collectedOct, collectedNov, draftCount, openCount, overdueCount, paidCount, novPayments);
+        _summaryDirty = false;
+        return _cachedSummary;
     }
 
     private List<ClientBalanceRow> ComputeClientBalances()
@@ -1852,12 +1918,14 @@ public sealed partial class InvoiceStudio : Component
             if (tokens.Length > 0)
             {
                 var client = GetClient(inv.ClientId);
-                string hay = (inv.Number + " " + client.Name + " " + client.Contact + " " + FormatCurrency(ComputeTotals(inv).Total) + " "
-                    + string.Join(' ', inv.Items.Select(x => x.Description))).ToLowerInvariant();
+                var sb = new StringBuilder(128);
+                sb.Append(inv.Number).Append(' ').Append(client.Name).Append(' ').Append(client.Contact).Append(' ').Append(FormatCurrency(ComputeTotals(inv).Total));
+                for (int it = 0; it < inv.Items.Count; it++) sb.Append(' ').Append(inv.Items[it].Description);
+                string hay = sb.ToString();
                 bool ok = true;
                 for (int t = 0; t < tokens.Length; t++)
                 {
-                    if (!hay.Contains(tokens[t], StringComparison.Ordinal))
+                    if (!hay.Contains(tokens[t], StringComparison.OrdinalIgnoreCase))
                     {
                         ok = false;
                         break;
@@ -1873,7 +1941,11 @@ public sealed partial class InvoiceStudio : Component
         for (int g = 0; g < s_groupOrder.Length; g++)
         {
             var st = s_groupOrder[g];
-            var rows = filtered.Where(inv => ComputeState(inv, _today) == st).ToList();
+            var rows = new List<InvoiceRecord>();
+            for (int f = 0; f < filtered.Count; f++)
+            {
+                if (ComputeState(filtered[f], _today) == st) rows.Add(filtered[f]);
+            }
             if (rows.Count == 0) continue;
 
             rows.Sort((a, b) => st switch
@@ -2337,31 +2409,51 @@ public sealed partial class InvoiceStudio : Component
     {
         public InvoiceStudio Owner { get; set; } = null!;
         public State<int> Version { get; set; } = null!;
+        public bool OverlayOnly { get; set; }
 
         protected override Node Build()
         {
             _ = Version.Value;
             var owner = Owner;
+            if (OverlayOnly && !owner._narrowSidebarOpen)
+            {
+                return new Fragment();
+            }
+
             var summary = owner.ComputeSummary();
             var clientBalances = owner.ComputeClientBalances();
 
             // 1. Workspace Header
+            var wsChildren = new NodeList
+            {
+                BrandMarkBadge(owner.SenderName, "violet", 24),
+                new Div
+                {
+                    Class = "flex min-w-0 flex-1 flex-col",
+                    Children =
+                    [
+                        new Span { Class = "text-[13px] font-semibold text-foreground truncate leading-tight", Children = [new UIText(owner.SenderName)] },
+                        new Span { Class = "text-[11px] text-muted leading-tight", Children = [new UIText("Billing in USD")] },
+                    ],
+                },
+            };
+            if (OverlayOnly)
+            {
+                var closeNavBtn = new UIButton
+                {
+                    Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    OnClick = _ => owner.SetNarrowSidebarOpen(false),
+                    Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+                };
+                closeNavBtn.Attributes["type"] = "button";
+                closeNavBtn.Attributes["aria-label"] = "Close navigation";
+                wsChildren.Add(closeNavBtn);
+            }
+
             var workspace = new Div
             {
                 Class = "flex items-center gap-2.5 border-b border-border-subtle px-3 py-2.5 shrink-0",
-                Children =
-                [
-                    BrandMarkBadge(owner.SenderName, "violet", 24),
-                    new Div
-                    {
-                        Class = "flex min-w-0 flex-1 flex-col",
-                        Children =
-                        [
-                            new Span { Class = "text-[13px] font-semibold text-foreground truncate leading-tight", Children = [new UIText(owner.SenderName)] },
-                            new Span { Class = "text-[11px] text-muted leading-tight", Children = [new UIText("Billing in USD")] },
-                        ],
-                    },
-                ],
+                Children = wsChildren,
             };
 
             // 2. Navigation items
@@ -2382,15 +2474,14 @@ public sealed partial class InvoiceStudio : Component
             double outstanding = summary.Open + summary.Overdue;
             var outstandingParts = new NodeList
             {
-                new UIText("outstanding"),
+                new Span { Class = "whitespace-nowrap", Children = [new UIText("outstanding")] },
             };
             if (summary.Overdue > 0)
             {
-                outstandingParts.Add(new UIText(", "));
                 outstandingParts.Add(new Span
                 {
-                    Class = "text-danger font-medium tabular-nums",
-                    Children = [new UIText(FormatCompactCurrency(summary.Overdue) + " overdue")],
+                    Class = "text-danger font-medium tabular-nums whitespace-nowrap",
+                    Children = [new UIText("\u00b7 " + FormatCompactCurrency(summary.Overdue) + " overdue")],
                 });
             }
 
@@ -2455,7 +2546,7 @@ public sealed partial class InvoiceStudio : Component
                         Children =
                         [
                             new Span { Class = "text-[14px] font-semibold tracking-tight text-foreground tabular-nums", Children = [new UIText(FormatCurrency(outstanding))] },
-                            new Span { Class = "text-[11px] text-muted leading-snug", Children = outstandingParts },
+                            new Div { Class = "flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px] text-muted leading-snug", Children = outstandingParts },
                         ],
                     },
                     new Div { Class = "flex flex-col gap-0.5", Children = ledgerRows },
@@ -2530,13 +2621,31 @@ public sealed partial class InvoiceStudio : Component
                 Children = [navList, receivablesSection],
             };
 
-            var aside = new Div
+            if (!OverlayOnly)
             {
-                Class = "hidden lg:flex w-[212px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised/50 min-w-0 min-h-0",
+                var aside = new Div
+                {
+                    Class = "hidden @[860px]:flex! w-[212px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised/50 min-w-0 min-h-0 overflow-hidden",
+                    Children = [workspace, scrollBody, footer],
+                };
+                aside.Attributes["data-slot"] = "arc-invoice-sidebar";
+                return aside;
+            }
+
+            var drawer = new Div
+            {
+                Class = "absolute top-0 left-0 bottom-0 flex w-[240px] max-w-[calc(100%-48px)] flex-col border-r border-border bg-surface-raised shadow-floating overflow-hidden",
+                OnPointerDown = e => e.StopPropagation(),
                 Children = [workspace, scrollBody, footer],
             };
-            aside.Attributes["data-slot"] = "arc-invoice-sidebar";
-            return aside;
+            drawer.Attributes["data-slot"] = "arc-invoice-sidebar-overlay";
+
+            return new Div
+            {
+                Class = "@[860px]:hidden! absolute inset-0 z-30 bg-scrim",
+                OnPointerDown = _ => owner.SetNarrowSidebarOpen(false),
+                Children = [drawer],
+            };
         }
 
         private static UIButton NavButton(InvoiceStudio owner, string id, string label, SvgDocument icon, int count, bool dangerCount = false)
@@ -2631,7 +2740,7 @@ public sealed partial class InvoiceStudio : Component
             {
                 var closeListBtn = new UIButton
                 {
-                    Class = "inline-flex h-8 shrink-0 items-center justify-center rounded-[8px] border border-border px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer md:hidden",
+                    Class = "inline-flex h-8 shrink-0 items-center justify-center rounded-[8px] border border-border px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer @[640px]:hidden!",
                     OnClick = _ => owner.SetNarrowListOpen(false),
                     Children = [new UIText("Done")],
                 };
@@ -2776,7 +2885,7 @@ public sealed partial class InvoiceStudio : Component
 
             string paneClass = owner._narrowListOpen
                 ? "absolute inset-0 z-20 flex flex-col bg-surface min-w-0 min-h-0"
-                : "hidden md:flex w-[252px] shrink-0 flex-col border-r border-border-subtle bg-surface min-w-0 min-h-0";
+                : "hidden @[640px]:flex! w-[236px] @[1120px]:w-[252px]! shrink-0 flex-col border-r border-border-subtle bg-surface min-w-0 min-h-0 overflow-hidden";
 
             var pane = new Div
             {
@@ -2811,7 +2920,7 @@ public sealed partial class InvoiceStudio : Component
 
             var mobileListBtn = new UIButton
             {
-                Class = "inline-flex md:hidden size-7 shrink-0 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                Class = "inline-flex @[640px]:hidden! size-7 shrink-0 items-center justify-center rounded-[7px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
                 OnClick = _ => owner.SetNarrowListOpen(true),
                 Children = [BlockParts.Glyph(ArcIcons.ArrowLeft, "size-4")],
             };
@@ -2841,7 +2950,7 @@ public sealed partial class InvoiceStudio : Component
                 bool invalid = owner._saveState == "invalid";
                 leftBar.Add(new Span
                 {
-                    Class = BlockParts.Cn("hidden sm:inline-flex items-center gap-1 text-xs truncate", invalid ? "text-danger font-medium" : "text-muted"),
+                    Class = BlockParts.Cn("hidden @[540px]:inline-flex! items-center gap-1 text-xs truncate", invalid ? "text-danger font-medium" : "text-muted"),
                     Children =
                     [
                         invalid ? BlockParts.Glyph(ArcIcons.CircleAlert, "size-3 shrink-0") : BlockParts.Glyph(ArcIcons.Check, "size-3 shrink-0"),
@@ -2918,7 +3027,7 @@ public sealed partial class InvoiceStudio : Component
                     Children =
                     [
                         BlockParts.Glyph(reminded ? ArcIcons.Check : s_iconBellRing, "size-3.5"),
-                        new Span { Class = "hidden sm:inline", Children = [new UIText(reminded ? "Reminder sent" : "Send reminder")] },
+                        new Span { Class = "hidden @[560px]:inline!", Children = [new UIText(reminded ? "Reminder sent" : "Send reminder")] },
                     ],
                 };
                 remindBtn.Attributes["type"] = "button";
@@ -2931,12 +3040,13 @@ public sealed partial class InvoiceStudio : Component
             {
                 var sendBtn = new UIButton
                 {
-                    Class = "inline-flex h-7 items-center gap-1.5 rounded-[7px] bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity",
+                    Class = "inline-flex h-7 items-center gap-1 rounded-[7px] bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity whitespace-nowrap",
                     OnClick = _ => owner.OpenSendDialog(),
                     Children =
                     [
-                        BlockParts.Glyph(ArcIcons.Send, "size-3.5"),
-                        new UIText("Send invoice"),
+                        BlockParts.Glyph(ArcIcons.Send, "size-3.5 shrink-0"),
+                        new Span { Class = "whitespace-nowrap", Children = [new UIText("Send")] },
+                        new Span { Class = "hidden @[460px]:inline! whitespace-nowrap", Children = [new UIText("invoice")] },
                     ],
                 };
                 sendBtn.Attributes["type"] = "button";
@@ -2947,12 +3057,13 @@ public sealed partial class InvoiceStudio : Component
             {
                 var recordBtn = new UIButton
                 {
-                    Class = "inline-flex h-7 items-center gap-1.5 rounded-[7px] bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity",
+                    Class = "inline-flex h-7 items-center gap-1 rounded-[7px] bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-95 cursor-pointer transition-opacity whitespace-nowrap",
                     OnClick = _ => owner.RecordPayment(),
                     Children =
                     [
-                        BlockParts.Glyph(s_iconWallet, "size-3.5"),
-                        new UIText("Record payment"),
+                        BlockParts.Glyph(s_iconWallet, "size-3.5 shrink-0"),
+                        new Span { Class = "whitespace-nowrap", Children = [new UIText("Record")] },
+                        new Span { Class = "hidden @[460px]:inline! whitespace-nowrap", Children = [new UIText("payment")] },
                     ],
                 };
                 recordBtn.Attributes["type"] = "button";
@@ -2964,7 +3075,7 @@ public sealed partial class InvoiceStudio : Component
             var detailsBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "hidden lg:inline-flex size-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors",
+                    "hidden @[1040px]:inline-flex! size-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors",
                     owner._detailsOpen ? "bg-surface-muted text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
                 OnClick = _ => owner.SetDetailsPanelOpen(!owner._detailsOpen),
                 Children = [BlockParts.Glyph(ArcIcons.PanelRight, "size-3.5")],
@@ -2977,7 +3088,7 @@ public sealed partial class InvoiceStudio : Component
             var narrowDetailsBtn = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "inline-flex lg:hidden size-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors",
+                    "inline-flex @[1040px]:hidden! size-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors",
                     owner._narrowDetailsOpen ? "bg-surface-muted text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
                 OnClick = _ => owner.SetNarrowDetailsOpen(!owner._narrowDetailsOpen),
                 Children = [BlockParts.Glyph(ArcIcons.PanelRight, "size-3.5")],
@@ -2989,11 +3100,11 @@ public sealed partial class InvoiceStudio : Component
 
             var docBar = new Div
             {
-                Class = "flex flex-wrap min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-1.5",
+                Class = "flex flex-wrap min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-1.5 min-w-0 overflow-hidden",
                 Children =
                 [
                     new Div { Class = "flex items-center gap-2 min-w-0", Children = leftBar },
-                    new Div { Class = "flex items-center gap-1 shrink-0", Children = rightBar },
+                    new Div { Class = "flex flex-wrap items-center gap-1 min-w-0", Children = rightBar },
                 ],
             };
             docBar.Attributes["data-slot"] = "arc-invoice-docbar";
@@ -3236,7 +3347,7 @@ public sealed partial class InvoiceStudio : Component
 
             var docPane = new Div
             {
-                Class = "flex flex-1 flex-col min-w-0 min-h-0 bg-surface-muted/45",
+                Class = "flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-surface-muted/45",
                 Children = [docBar, docScroll],
             };
             docPane.Attributes["data-slot"] = "arc-invoice-doc";
@@ -3436,7 +3547,7 @@ public sealed partial class InvoiceStudio : Component
 
             var closeNarrowBtn = new UIButton
             {
-                Class = "inline-flex lg:hidden size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                Class = "inline-flex @[1040px]:hidden! size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
                 OnClick = _ => owner.SetNarrowDetailsOpen(false),
                 Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
             };
@@ -3464,12 +3575,11 @@ public sealed partial class InvoiceStudio : Component
             // 2. Client selector (draft) or static card (sent/paid)
             if (isDraft)
             {
-                var clientOpts = owner._clients.Select(c => new SelectOption(c.Id, c.Name)).ToArray();
                 sections.Add(DetailSection(
                     "Client",
                     new Select
                     {
-                        Options = clientOpts,
+                        Options = owner._clientSelectOptions,
                         Value = client.Id,
                         ValueChanged = owner.UpdateClient,
                         Size = ControlSize.Small,
@@ -3707,7 +3817,7 @@ public sealed partial class InvoiceStudio : Component
 
             string panelClass = owner._narrowDetailsOpen
                 ? "absolute top-0 right-0 bottom-0 z-20 flex w-[300px] max-w-full flex-col border-l border-border bg-surface shadow-floating overflow-y-auto"
-                : "hidden lg:flex w-[268px] shrink-0 flex-col border-l border-border-subtle bg-surface overflow-y-auto min-w-0 min-h-0";
+                : "hidden @[1040px]:flex! w-[268px] shrink-0 flex-col border-l border-border-subtle bg-surface overflow-y-auto min-w-0 min-h-0";
 
             var aside = new Div
             {

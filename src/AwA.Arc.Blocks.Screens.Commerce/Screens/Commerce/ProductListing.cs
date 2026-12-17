@@ -193,6 +193,7 @@ public sealed partial class ProductListing : Component
     private readonly State<string> _headerMeta = new("14 products");
     private readonly State<string> _announcement = new("");
 
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
 
     // ---- Cached delegates (allocated once in ctor) ----
@@ -274,9 +275,13 @@ public sealed partial class ProductListing : Component
     private bool _initialized;
     private bool _readyFired;
 
-    // ---- Cached TextLayouts ----
+    // ---- Cached TextLayouts & Reusable Paint Helpers (zero per-frame PathBuilder/Stroke allocations) ----
     private TextEngine? _lastTextEngine;
-    private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
+    private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
+    private readonly PathBuilder _pathBuilder = new();
+    private float _cachedArtW = -1f;
+    private Stroke _cachedArtFrameStroke = s_stroke15;
+    private Stroke _cachedArtThinStroke = s_stroke1;
 
     public ProductListing()
     {
@@ -983,7 +988,14 @@ public sealed partial class ProductListing : Component
 
     public void ToggleSidebar()
     {
-        if (_lastSurfaceW < 640f)
+        float containerW = _lastSurfaceW;
+        if (_rootRef.Current is { } rootEl)
+        {
+            var r = rootEl.BoundingRect;
+            if (!r.IsFinite) r = rootEl.GetBoundingClientRect();
+            if (r.IsFinite && r.Width > 0f) containerW = r.Width;
+        }
+        if (containerW < 840f)
         {
             _sidebarOpenNarrow = !_sidebarOpenNarrow;
         }
@@ -1112,7 +1124,8 @@ public sealed partial class ProductListing : Component
         BuildCount++;
         EnsureInitialized();
 
-        var sidebar = new SidebarLeaf { Owner = this, Version = _sidebarVersion };
+        var sidebar = new SidebarLeaf { Owner = this, Version = _sidebarVersion, OverlayOnly = false };
+        var narrowSidebarOverlay = new SidebarLeaf { Owner = this, Version = _sidebarVersion, OverlayOnly = true };
 
         var toggleSidebarBtn = new UIButton
         {
@@ -1134,12 +1147,12 @@ public sealed partial class ProductListing : Component
 
         var exportBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring shrink-0",
             OnClick = _ => ExportCsv(),
             Children =
             [
-                BlockParts.Glyph(ArcIcons.Download, "size-3.5"),
-                new Span { Class = "hidden sm:inline whitespace-nowrap", Children = [new UIText("Export")] },
+                BlockParts.Glyph(ArcIcons.Download, "size-3.5 shrink-0"),
+                new Span { Class = "hidden @[540px]:inline! whitespace-nowrap", Children = [new UIText("Export")] },
             ],
         };
         exportBtn.Attributes["type"] = "button";
@@ -1148,12 +1161,12 @@ public sealed partial class ProductListing : Component
 
         var addBtn = new UIButton
         {
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-foreground bg-foreground px-3 text-xs font-medium text-background hover:opacity-90 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-foreground bg-foreground px-2.5 @[460px]:px-3! text-xs font-medium text-background hover:opacity-90 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring shrink-0",
             OnClick = _ => AddProduct(),
             Children =
             [
-                BlockParts.Glyph(ArcIcons.Plus, "size-3.5"),
-                new Span { Class = "hidden sm:inline whitespace-nowrap", Children = [new UIText("Add product")] },
+                BlockParts.Glyph(ArcIcons.Plus, "size-3.5 shrink-0"),
+                new Span { Class = "hidden @[460px]:inline! whitespace-nowrap", Children = [new UIText("Add product")] },
             ],
         };
         addBtn.Attributes["type"] = "button";
@@ -1172,7 +1185,7 @@ public sealed partial class ProductListing : Component
 
         var header = new Div
         {
-            Class = "flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-2.5 min-w-0 shrink-0 bg-surface",
+            Class = "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-subtle px-3.5 py-2.5 min-w-0 shrink-0 overflow-hidden bg-surface",
             Children =
             [
                 new Div
@@ -1197,11 +1210,11 @@ public sealed partial class ProductListing : Component
                                 },
                                 new Div
                                 {
-                                    Class = "flex items-baseline gap-2.5 min-w-0",
+                                    Class = "flex items-baseline gap-2 min-w-0",
                                     Children =
                                     [
-                                        new Span { Class = "text-[15px] font-semibold tracking-tight text-foreground truncate", Children = [UIText.Bind(() => _headerTitle.Value)] },
-                                        new Span { Class = "text-xs text-muted tabular-nums shrink-0", Children = [UIText.Bind(() => _headerMeta.Value)] },
+                                        new Span { Class = "text-[15px] font-semibold tracking-tight text-foreground shrink-0 whitespace-nowrap", Children = [UIText.Bind(() => _headerTitle.Value)] },
+                                        new Span { Class = "hidden @[400px]:inline! text-xs text-muted tabular-nums shrink-0 whitespace-nowrap", Children = [UIText.Bind(() => _headerMeta.Value)] },
                                     ],
                                 },
                             ],
@@ -1210,7 +1223,7 @@ public sealed partial class ProductListing : Component
                 },
                 new Div
                 {
-                    Class = "flex items-center gap-2 shrink-0",
+                    Class = "flex items-center gap-1.5 shrink-0",
                     Children = [exportBtn, addBtn, inspectorToggleBtn],
                 },
             ],
@@ -1273,13 +1286,14 @@ public sealed partial class ProductListing : Component
 
         var root = new Div
         {
-            Children = [sidebar, mainColumn, inspectorDrawer, announcer],
+            Ref = _rootRef,
+            Children = [sidebar, mainColumn, narrowSidebarOverlay, inspectorDrawer, announcer],
         };
 
         return BlockParts.Style(
             root,
             "arc-screen-product-listing",
-            "relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "@container relative flex w-full h-[760px] min-w-0 flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -1518,10 +1532,10 @@ public sealed partial class ProductListing : Component
             return;
         }
 
-        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        double rawDt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        double dt = rawDt <= 0.0 ? 0.016 : Math.Clamp(rawDt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1713,7 +1727,7 @@ public sealed partial class ProductListing : Component
         float padX = w < 520f ? 12f : SurfacePadX - 4f;
         float innerW = MathF.Max(120f, w - padX * 2f);
 
-        int cols = w < 560f ? 2 : Math.Max(2, (int)MathF.Floor((innerW + GridGap) / 184f));
+        int cols = w < 540f ? 2 : Math.Max(2, (int)MathF.Floor((innerW + GridGap) / 210f));
         cols = Math.Min(cols, 5);
         _lastGridCols = cols;
 
@@ -2035,7 +2049,7 @@ public sealed partial class ProductListing : Component
         if (active)
         {
             float cx = textX + tl.Width + 7f;
-            var pb = new PathBuilder();
+            var pb = _pathBuilder.Clear();
             if (ascending)
             {
                 pb.MoveTo(cx - 3f, centerY + 1.5f).LineTo(cx, centerY - 2f).LineTo(cx + 3f, centerY + 1.5f);
@@ -2189,7 +2203,7 @@ public sealed partial class ProductListing : Component
 
     // ----------------------------------------------------------------- Vector Glyphs & Studio Product Artwork
 
-    private static void PaintCheckbox(DrawingContext dc, ArcDesignTokens tokens, bool isDark, Rect rect, bool isChecked, bool isMixed, bool isHover)
+    private void PaintCheckbox(DrawingContext dc, ArcDesignTokens tokens, bool isDark, Rect rect, bool isChecked, bool isMixed, bool isHover)
     {
         var rr = new RoundRect(rect, 5f);
         if (isChecked || isMixed)
@@ -2201,7 +2215,7 @@ public sealed partial class ProductListing : Component
             }
             else
             {
-                var check = new PathBuilder()
+                var check = _pathBuilder.Clear()
                     .MoveTo(rect.X + 4.2f, rect.Center.Y + 0.3f)
                     .LineTo(rect.X + 7.4f, rect.Bottom - 4.8f)
                     .LineTo(rect.Right - 4.2f, rect.Y + 4.8f)
@@ -2244,7 +2258,7 @@ public sealed partial class ProductListing : Component
 
         Color iconCol = st == "out" ? tokens.Danger : st == "low" ? tokens.Warning : tokens.TextMuted;
         // Compact isometric box glyph
-        var hex = new PathBuilder()
+        var hex = _pathBuilder.Clear()
             .MoveTo(startX + 6.5f, cy - 5.2f)
             .LineTo(startX + 11.5f, cy - 2.6f)
             .LineTo(startX + 11.5f, cy + 2.8f)
@@ -2274,15 +2288,15 @@ public sealed partial class ProductListing : Component
         float cx = x + 6f;
         if (string.Equals(status, "active", StringComparison.Ordinal))
         {
-            var c = new PathBuilder().AddCircle(new Point(cx, cy), 5.2f).ToPath();
+            var c = _pathBuilder.Clear().AddCircle(new Point(cx, cy), 5.2f).ToPath();
             dc.StrokePath(c, tokens.Success, s_stroke125);
-            var chk = new PathBuilder().MoveTo(cx - 2.4f, cy + 0.2f).LineTo(cx - 0.5f, cy + 2.1f).LineTo(cx + 2.6f, cy - 1.8f).ToPath();
+            var chk = _pathBuilder.Clear().MoveTo(cx - 2.4f, cy + 0.2f).LineTo(cx - 0.5f, cy + 2.1f).LineTo(cx + 2.6f, cy - 1.8f).ToPath();
             dc.StrokePath(chk, tokens.Success, s_stroke125);
         }
         else if (string.Equals(status, "draft", StringComparison.Ordinal))
         {
             Color info = isDark ? s_infoDark : s_infoLight;
-            var c = new PathBuilder().AddCircle(new Point(cx, cy), 5.2f).ToPath();
+            var c = _pathBuilder.Clear().AddCircle(new Point(cx, cy), 5.2f).ToPath();
             dc.StrokePath(c, info, s_dashedStroke);
         }
         else
@@ -2323,28 +2337,28 @@ public sealed partial class ProductListing : Component
             string ch = channels[i];
             if (string.Equals(ch, "online", StringComparison.Ordinal))
             {
-                var c = new PathBuilder().AddCircle(new Point(cx, cy), 5f).ToPath();
+                var c = _pathBuilder.Clear().AddCircle(new Point(cx, cy), 5f).ToPath();
                 dc.StrokePath(c, tokens.TextSecondary, s_stroke125);
-                var mer = new PathBuilder().AddEllipse(new Rect(cx - 2.2f, cy - 5f, 4.4f, 10f)).ToPath();
+                var mer = _pathBuilder.Clear().AddEllipse(new Rect(cx - 2.2f, cy - 5f, 4.4f, 10f)).ToPath();
                 dc.StrokePath(mer, tokens.TextSecondary, s_stroke1);
                 dc.DrawLine(new Point(cx - 4.8f, cy), new Point(cx + 4.8f, cy), tokens.TextSecondary, s_stroke1);
             }
             else if (string.Equals(ch, "instagram", StringComparison.Ordinal))
             {
                 dc.StrokeRoundRect(new RoundRect(new Rect(cx - 5f, cy - 5f, 10f, 10f), 2.8f), s_instagramColor, s_stroke125);
-                var lens = new PathBuilder().AddCircle(new Point(cx, cy), 2.3f).ToPath();
+                var lens = _pathBuilder.Clear().AddCircle(new Point(cx, cy), 2.3f).ToPath();
                 dc.StrokePath(lens, s_instagramColor, s_stroke125);
                 dc.FillCircle(new Point(cx + 2.8f, cy - 2.8f), 0.8f, s_instagramColor);
             }
             else if (string.Equals(ch, "tiktok", StringComparison.Ordinal))
             {
-                var note = new PathBuilder()
+                var note = _pathBuilder.Clear()
                     .MoveTo(cx + 1.2f, cy - 4.5f)
                     .LineTo(cx + 1.2f, cy + 2.4f)
                     .AddArc(new Point(cx - 1.3f, cy + 2.4f), 2.5f, 2.5f, 0f, MathF.PI * 1.45f, connect: true)
                     .ToPath();
                 dc.StrokePath(note, tokens.Foreground, s_stroke15);
-                var flag = new PathBuilder()
+                var flag = _pathBuilder.Clear()
                     .MoveTo(cx + 1.2f, cy - 4.2f)
                     .QuadTo(new Point(cx + 2.4f, cy - 1.5f), new Point(cx + 4.6f, cy - 1.5f))
                     .ToPath();
@@ -2352,14 +2366,14 @@ public sealed partial class ProductListing : Component
             }
             else if (string.Equals(ch, "amazon", StringComparison.Ordinal))
             {
-                var smile = new PathBuilder()
+                var smile = _pathBuilder.Clear()
                     .MoveTo(cx - 4.6f, cy + 1.5f)
                     .QuadTo(new Point(cx, cy + 5.2f), new Point(cx + 4.6f, cy + 1.2f))
                     .ToPath();
                 dc.StrokePath(smile, s_amazonColor, s_stroke15);
                 dc.DrawLine(new Point(cx + 2.8f, cy + 0.6f), new Point(cx + 5f, cy + 1.2f), s_amazonColor, s_stroke125);
                 dc.DrawLine(new Point(cx + 4.2f, cy + 3.4f), new Point(cx + 5f, cy + 1.2f), s_amazonColor, s_stroke125);
-                var aArch = new PathBuilder()
+                var aArch = _pathBuilder.Clear()
                     .MoveTo(cx - 2.2f, cy - 0.8f)
                     .QuadTo(new Point(cx, cy - 4.8f), new Point(cx + 2.2f, cy - 0.8f))
                     .ToPath();
@@ -2391,7 +2405,7 @@ public sealed partial class ProductListing : Component
     /// Renders bespoke Scandinavian studio vector product photography directly onto the <see cref="DrawingContext"/>
     /// for each of the 14 Oakmere SKUs (crisp at both 180px grid cards and 36px list thumbnails).
     /// </summary>
-    private static void PaintProductArtwork(
+    private void PaintProductArtwork(
         DrawingContext dc,
         ArcDesignTokens tokens,
         bool isDark,
@@ -2439,12 +2453,12 @@ public sealed partial class ProductListing : Component
         dc.FillRect(new Rect(x, y + h * 0.68f, w, h * 0.32f), studioFloor);
         if (w >= 64f)
         {
-            var glow = new PathBuilder().AddEllipse(new Rect(x + w * 0.12f, y - h * 0.08f, w * 0.76f, h * 0.62f)).ToPath();
+            var glow = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.12f, y - h * 0.08f, w * 0.76f, h * 0.62f)).ToPath();
             dc.FillPath(glow, ArcColor.WithOpacity(studioWall, isDark ? 0.45 : 0.65));
         }
 
         // Ground contact shadow ellipse
-        var shadow = new PathBuilder().AddEllipse(new Rect(x + w * 0.20f, y + h * 0.72f, w * 0.60f, h * 0.12f)).ToPath();
+        var shadow = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.20f, y + h * 0.72f, w * 0.60f, h * 0.12f)).ToPath();
         dc.FillPath(shadow, ArcColor.WithOpacity(Color.Black, isDark ? 0.32 : 0.11));
 
         Color oak = Color.FromRgb(0xB8, 0x93, 0x67);
@@ -2456,9 +2470,15 @@ public sealed partial class ProductListing : Component
         Color clay = ArcColor.LerpOklab(Color.FromRgb(0xB5, 0x6A, 0x4C), swatch, 0.45);
         Color stone = ArcColor.LerpOklab(Color.FromRgb(0xE8, 0xE2, 0xD6), swatch, 0.42);
         Color glass = isDark ? Color.FromRgb(0xC6, 0xD4, 0xDC) : Color.FromRgb(0x9C, 0xB4, 0xC2);
-        float sw = MathF.Max(1.2f, w * 0.022f);
-        var frameStroke = new Stroke(sw, StrokeCap.Round, StrokeJoin.Round);
-        var thinStroke = new Stroke(MathF.Max(0.8f, w * 0.012f), StrokeCap.Round, StrokeJoin.Round);
+        float quantW = MathF.Round(w);
+        if (quantW != _cachedArtW)
+        {
+            _cachedArtW = quantW;
+            _cachedArtFrameStroke = new Stroke(MathF.Max(1.2f, w * 0.022f), StrokeCap.Round, StrokeJoin.Round);
+            _cachedArtThinStroke = new Stroke(MathF.Max(0.8f, w * 0.012f), StrokeCap.Round, StrokeJoin.Round);
+        }
+        var frameStroke = _cachedArtFrameStroke;
+        var thinStroke = _cachedArtThinStroke;
 
         switch (artKind)
         {
@@ -2488,10 +2508,10 @@ public sealed partial class ProductListing : Component
             case "table-lamp":
             {
                 // Warm glow halo
-                var halo = new PathBuilder().AddEllipse(new Rect(x + w * 0.22f, y + h * 0.44f, w * 0.56f, h * 0.18f)).ToPath();
+                var halo = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.22f, y + h * 0.44f, w * 0.56f, h * 0.18f)).ToPath();
                 dc.FillPath(halo, ArcColor.WithOpacity(Color.FromRgb(0xF6, 0xD2, 0x8B), isDark ? 0.34 : 0.42));
                 // Base stem
-                var stem = new PathBuilder()
+                var stem = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.44f, y + h * 0.50f)
                     .LineTo(x + w * 0.56f, y + h * 0.50f)
                     .LineTo(x + w * 0.61f, y + h * 0.76f)
@@ -2500,7 +2520,7 @@ public sealed partial class ProductListing : Component
                     .ToPath();
                 dc.FillPath(stem, ArcColor.LerpOklab(stone, Color.FromRgb(0xD5, 0xCE, 0xC2), 0.35));
                 // Opal mushroom dome
-                var dome = new PathBuilder()
+                var dome = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.23f, y + h * 0.51f)
                     .AddArc(new Point(x + w * 0.50f, y + h * 0.51f), w * 0.27f, h * 0.26f, MathF.PI, MathF.PI, connect: true)
                     .Close()
@@ -2534,7 +2554,7 @@ public sealed partial class ProductListing : Component
             case "glass-carafe":
             {
                 // Ribbed carafe silhouette
-                var body = new PathBuilder()
+                var body = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.40f, y + h * 0.22f)
                     .LineTo(x + w * 0.54f, y + h * 0.22f)
                     .CubicTo(new Point(x + w * 0.54f, y + h * 0.38f), new Point(x + w * 0.62f, y + h * 0.44f), new Point(x + w * 0.62f, y + h * 0.74f))
@@ -2582,7 +2602,7 @@ public sealed partial class ProductListing : Component
                 Color darkBowl = Color.FromRgb(0x3B, 0x3A, 0x38);
                 Color lightBowl = Color.FromRgb(0xEC, 0xE7, 0xDE);
                 // Bottom bowl
-                var b1 = new PathBuilder()
+                var b1 = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.20f, y + h * 0.56f)
                     .LineTo(x + w * 0.80f, y + h * 0.56f)
                     .CubicTo(new Point(x + w * 0.78f, y + h * 0.77f), new Point(x + w * 0.22f, y + h * 0.77f), new Point(x + w * 0.20f, y + h * 0.56f))
@@ -2590,7 +2610,7 @@ public sealed partial class ProductListing : Component
                     .ToPath();
                 dc.FillPath(b1, darkBowl);
                 // Top nested bowl
-                var b2 = new PathBuilder()
+                var b2 = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.24f, y + h * 0.40f)
                     .LineTo(x + w * 0.76f, y + h * 0.40f)
                     .CubicTo(new Point(x + w * 0.74f, y + h * 0.59f), new Point(x + w * 0.26f, y + h * 0.59f), new Point(x + w * 0.24f, y + h * 0.40f))
@@ -2603,7 +2623,7 @@ public sealed partial class ProductListing : Component
             case "ceramic-lamp":
             {
                 // Sculptural arch ceramic base
-                var arch = new PathBuilder()
+                var arch = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.34f, y + h * 0.76f)
                     .LineTo(x + w * 0.34f, y + h * 0.57f)
                     .AddArc(new Point(x + w * 0.50f, y + h * 0.57f), w * 0.16f, h * 0.14f, MathF.PI, MathF.PI, connect: true)
@@ -2612,7 +2632,7 @@ public sealed partial class ProductListing : Component
                     .ToPath();
                 dc.FillPath(arch, clay);
                 // Inner arch cutout
-                var cut = new PathBuilder()
+                var cut = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.44f, y + h * 0.76f)
                     .LineTo(x + w * 0.44f, y + h * 0.63f)
                     .AddArc(new Point(x + w * 0.50f, y + h * 0.63f), w * 0.06f, h * 0.06f, MathF.PI, MathF.PI, connect: true)
@@ -2621,7 +2641,7 @@ public sealed partial class ProductListing : Component
                     .ToPath();
                 dc.FillPath(cut, studioFloor);
                 // Tapered linen drum shade
-                var shade = new PathBuilder()
+                var shade = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.30f, y + h * 0.23f)
                     .LineTo(x + w * 0.70f, y + h * 0.23f)
                     .LineTo(x + w * 0.75f, y + h * 0.48f)
@@ -2672,7 +2692,7 @@ public sealed partial class ProductListing : Component
                 // Warm inner bulb glow
                 dc.FillCircle(new Point(x + w * 0.50f, y + h * 0.54f), w * 0.09f, Color.FromRgb(0xFB, 0xDF, 0x9C));
                 // Woven rattan bell dome
-                var dome = new PathBuilder()
+                var dome = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.22f, y + h * 0.56f)
                     .AddArc(new Point(x + w * 0.50f, y + h * 0.56f), w * 0.28f, h * 0.29f, MathF.PI, MathF.PI, connect: true)
                     .Close()
@@ -2707,10 +2727,10 @@ public sealed partial class ProductListing : Component
             {
                 // Pedestal base
                 dc.FillRoundRect(new RoundRect(new Rect(x + w * 0.43f, y + h * 0.48f, w * 0.14f, h * 0.26f), w * 0.03f), oakDark);
-                var foot = new PathBuilder().AddEllipse(new Rect(x + w * 0.34f, y + h * 0.70f, w * 0.32f, h * 0.08f)).ToPath();
+                var foot = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.34f, y + h * 0.70f, w * 0.32f, h * 0.08f)).ToPath();
                 dc.FillPath(foot, oakDark);
                 // Round white oak tabletop perspective ellipse
-                var top = new PathBuilder().AddEllipse(new Rect(x + w * 0.15f, y + h * 0.34f, w * 0.70f, h * 0.20f)).ToPath();
+                var top = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.15f, y + h * 0.34f, w * 0.70f, h * 0.20f)).ToPath();
                 dc.FillPath(top, oak);
                 dc.StrokePath(top, oakDark, thinStroke);
                 break;
@@ -2733,7 +2753,7 @@ public sealed partial class ProductListing : Component
             }
             default: // "wine-carafe"
             {
-                var decanter = new PathBuilder()
+                var decanter = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.44f, y + h * 0.22f)
                     .LineTo(x + w * 0.56f, y + h * 0.22f)
                     .CubicTo(new Point(x + w * 0.56f, y + h * 0.40f), new Point(x + w * 0.68f, y + h * 0.52f), new Point(x + w * 0.65f, y + h * 0.75f))
@@ -2742,7 +2762,7 @@ public sealed partial class ProductListing : Component
                     .Close()
                     .ToPath();
                 dc.FillPath(decanter, ArcColor.WithOpacity(glass, 0.34));
-                var wine = new PathBuilder()
+                var wine = _pathBuilder.Clear()
                     .MoveTo(x + w * 0.36f, y + h * 0.58f)
                     .LineTo(x + w * 0.64f, y + h * 0.58f)
                     .LineTo(x + w * 0.65f, y + h * 0.74f)
@@ -2882,10 +2902,12 @@ public sealed partial class ProductListing : Component
 
         if (_activeDrag is { IsDropping: false } drag)
         {
-            drag.CurrentY = pt.Y - drag.GrabOffsetY;
+            float nextY = pt.Y - drag.GrabOffsetY;
             float bodyStartY = SurfacePadTop + ListHeaderH + 4f;
-            float relY = drag.CurrentY + _scrollY - bodyStartY + ListRowH * 0.5f;
+            float relY = nextY + _scrollY - bodyStartY + ListRowH * 0.5f;
             int targetIdx = Math.Clamp((int)MathF.Floor(relY / ListRowH), 0, Math.Max(0, _visibleProducts.Count - 1));
+            if (MathF.Abs(nextY - drag.CurrentY) < 0.25f && targetIdx == drag.TargetIndex) return;
+            drag.CurrentY = nextY;
             drag.TargetIndex = targetIdx;
             InvalidateSurfacePaint();
             return;
@@ -3048,6 +3070,13 @@ public sealed partial class ProductListing : Component
             {
                 e.PreventDefault();
                 ClearSelection();
+                return;
+            }
+            if (_sidebarOpenNarrow)
+            {
+                e.PreventDefault();
+                _sidebarOpenNarrow = false;
+                _sidebarVersion.Value = _sidebarVersion.Peek() + 1;
                 return;
             }
             if (_inspectorOpen)
@@ -3371,13 +3400,18 @@ public sealed partial class ProductListing : Component
     {
         public ProductListing Owner { get; set; } = null!;
         public State<int> Version { get; set; } = null!;
+        public bool OverlayOnly { get; set; }
 
         protected override Node Build()
         {
             _ = Version.Value;
             var o = Owner;
 
-            if (o._sidebarCollapsedDesktop && !o._sidebarOpenNarrow)
+            if (OverlayOnly && !o._sidebarOpenNarrow)
+            {
+                return new Fragment();
+            }
+            if (!OverlayOnly && o._sidebarCollapsedDesktop)
             {
                 return new Div { Class = "hidden" };
             }
@@ -3601,17 +3635,35 @@ public sealed partial class ProductListing : Component
                 Children = footerChildren,
             };
 
-            string containerClass = o._sidebarOpenNarrow
-                ? "absolute top-0 left-0 bottom-0 z-30 flex w-[224px] shrink-0 flex-col border-r border-border bg-surface-raised shadow-floating"
-                : "hidden md:flex w-[224px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35";
-
-            var aside = new Div
+            if (!OverlayOnly)
             {
-                Class = containerClass,
+                var aside = new Div
+                {
+                    Class = "hidden @[840px]:flex! w-[224px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35 min-h-0 overflow-hidden",
+                    Children = [wsHeader, navBody, footer],
+                };
+                aside.Attributes["data-slot"] = "arc-plp-sidebar";
+                return aside;
+            }
+
+            var drawer = new Div
+            {
+                Class = "absolute top-0 left-0 bottom-0 flex w-[240px] max-w-[calc(100%-48px)] shrink-0 flex-col border-r border-border bg-surface-raised shadow-floating overflow-hidden",
+                OnPointerDown = e => e.StopPropagation(),
                 Children = [wsHeader, navBody, footer],
             };
-            aside.Attributes["data-slot"] = "arc-plp-sidebar";
-            return aside;
+            drawer.Attributes["data-slot"] = "arc-plp-sidebar-overlay";
+
+            return new Div
+            {
+                Class = "@[840px]:hidden! absolute inset-0 z-30 bg-scrim",
+                OnPointerDown = _ =>
+                {
+                    o._sidebarOpenNarrow = false;
+                    o._sidebarVersion.Value = o._sidebarVersion.Peek() + 1;
+                },
+                Children = [drawer],
+            };
         }
 
         private static UIButton BuildNavRow(string id, string label, SvgDocument icon, int count, bool active, Action onClick)
@@ -4115,7 +4167,7 @@ public sealed partial class ProductListing : Component
                 Children =
                 [
                     BlockParts.Glyph(icon, "size-3.5 text-secondary"),
-                    new Span { Class = "hidden sm:inline whitespace-nowrap", Children = [new UIText(label)] },
+                    new Span { Class = "hidden @[520px]:inline! whitespace-nowrap", Children = [new UIText(label)] },
                 ],
             };
             btn.Attributes["type"] = "button";

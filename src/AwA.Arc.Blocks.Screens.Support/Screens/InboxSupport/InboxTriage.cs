@@ -136,6 +136,33 @@ public sealed partial class InboxTriage : Component
     private static readonly Stroke s_dashedNobody = new(1.35f, StrokeCap.Round, StrokeJoin.Round, 4f, [2.4f, 2.2f], 0f);
     private static readonly Stroke s_focusStroke = new(2f);
 
+    // Pre-built origin-centered vector paths (zero per-paint PathBuilder allocations)
+    private static readonly VectorPath s_checkPath = new PathBuilder()
+        .MoveTo(-4.2f, 0.3f)
+        .LineTo(-1.2f, 3.3f)
+        .LineTo(4.4f, -3.2f)
+        .ToPath();
+    private static readonly VectorPath s_nobodyCirclePath = new PathBuilder().AddCircle(Point.Zero, 6.5f).ToPath();
+    private static readonly VectorPath s_emailFlapPath = new PathBuilder()
+        .MoveTo(-5f, -3.2f)
+        .LineTo(0f, 0.6f)
+        .LineTo(5f, -3.2f)
+        .ToPath();
+    private static readonly VectorPath s_chatBubblePath = new PathBuilder().AddCircle(new Point(0f, -0.3f), 5f).ToPath();
+    private static readonly VectorPath s_githubCirclePath = new PathBuilder().AddCircle(Point.Zero, 5.2f).ToPath();
+    private static readonly VectorPath s_clockCirclePath = new PathBuilder().AddCircle(Point.Zero, 4.6f).ToPath();
+    private static readonly VectorPath s_checkCircleTickPath = new PathBuilder()
+        .MoveTo(-2.2f, 0.1f)
+        .LineTo(-0.5f, 1.8f)
+        .LineTo(2.5f, -1.7f)
+        .ToPath();
+    private static readonly VectorPath s_emptyCirclePath = new PathBuilder().AddCircle(Point.Zero, 11f).ToPath();
+    private static readonly VectorPath s_emptyCheckPath = new PathBuilder()
+        .MoveTo(-4.5f, 0f)
+        .LineTo(-1.2f, 3.2f)
+        .LineTo(5f, -3.2f)
+        .ToPath();
+
     // Custom vector SVGs matching official Lucide / brand icons not in ArcIcons.g.cs
     private static readonly SvgDocument s_iconStickyNote = ParseStrokeSvg(
         "M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z M15 3v5a1 1 0 0 0 1 1h5");
@@ -247,6 +274,7 @@ public sealed partial class InboxTriage : Component
     private readonly State<string> _headerMeta = new("12 open");
     private readonly State<string> _announcement = new("");
 
+    private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
     private readonly Ref<Element> _splitRef = new();
 
@@ -267,6 +295,9 @@ public sealed partial class InboxTriage : Component
     private List<InboxConversation> _conversations = [];
     private List<InboxConversation> _queueConversations = [];
     private List<InboxConversation> _visibleConversations = [];
+    private readonly List<string> _visiblePreviews = [];
+    private readonly List<string> _visibleStatusMeta = [];
+    private readonly Dictionary<int, string> _slaTextCache = new();
     private readonly Dictionary<string, InboxCustomer> _customerById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InboxAgent> _agentById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InboxTag> _tagById = new(StringComparer.Ordinal);
@@ -320,7 +351,9 @@ public sealed partial class InboxTriage : Component
     // ---- TextLayout & avatar caches ----
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
-    private readonly Dictionary<string, AvatarPalette> _avatarPalettes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AvatarPalette> _customerAvatarPalettes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AvatarPalette> _agentAvatarPalettes = new(StringComparer.Ordinal);
+    private Color _urgentRoseColor;
     private bool _avatarPaletteDark;
     private bool _avatarPaletteValid;
 
@@ -906,6 +939,11 @@ public sealed partial class InboxTriage : Component
         if (IsNarrowSidebarViewport())
         {
             _sidebarOpenNarrow = !_sidebarOpenNarrow;
+            if (_sidebarOpenNarrow && _contextOpenOverlay)
+            {
+                _contextOpenOverlay = false;
+                BumpContext();
+            }
         }
         else
         {
@@ -914,25 +952,36 @@ public sealed partial class InboxTriage : Component
         BumpSidebar();
     }
 
-    private float GetSplitWidth()
+    private float GetContainerWidth()
     {
+        if (_rootRef.Current is { } rootEl)
+        {
+            var r = rootEl.BoundingRect;
+            if (!r.IsFinite || r.Width <= 0f) r = rootEl.GetBoundingClientRect();
+            if (r.IsFinite && r.Width > 0f) return r.Width;
+        }
         if (_splitRef.Current is { } el)
         {
             var r = el.BoundingRect;
             if (!r.IsFinite || r.Width <= 0f) r = el.GetBoundingClientRect();
             if (r.IsFinite && r.Width > 0f) return r.Width;
         }
-        return 1024f;
+        return 1280f;
     }
 
-    private bool IsNarrowSplitViewport() => GetSplitWidth() < 680f;
-    private bool IsNarrowSidebarViewport() => GetSplitWidth() < 780f;
+    private bool IsNarrowSplitViewport() => GetContainerWidth() < 700f;
+    private bool IsNarrowSidebarViewport() => GetContainerWidth() < 920f;
 
     public void ToggleContextOverlay(bool? open = null)
     {
         bool next = open ?? !_contextOpenOverlay;
         if (next == _contextOpenOverlay) return;
         _contextOpenOverlay = next;
+        if (next && _sidebarOpenNarrow)
+        {
+            _sidebarOpenNarrow = false;
+            BumpSidebar();
+        }
         BumpContext();
     }
 
@@ -1090,7 +1139,11 @@ public sealed partial class InboxTriage : Component
                 new Div
                 {
                     Class = "flex items-center gap-1 shrink-0",
-                    Children = [shortcutsBtn, contextToggleBtn],
+                    Children =
+                    [
+                        shortcutsBtn,
+                        new Div { Class = "@[1160px]:hidden! shrink-0", Children = [contextToggleBtn] },
+                    ],
                 },
             ],
         };
@@ -1123,8 +1176,7 @@ public sealed partial class InboxTriage : Component
 
         var queuePane = new Div
         {
-            Class = "relative flex min-w-0 min-h-0 flex-col border-r border-border-subtle bg-surface overflow-hidden",
-            Style = "flex: 1 1 300px;",
+            Class = "relative flex flex-1 @[700px]:flex-none! @[700px]:w-[272px]! @[1280px]:w-[296px]! min-w-0 min-h-0 flex-col @[700px]:border-r! border-border-subtle bg-surface overflow-hidden",
             Children = [listToolbar, listFilter, listSurface, toastLeaf],
         };
         queuePane.Attributes["data-slot"] = "arc-inbox-queue-pane";
@@ -1160,13 +1212,14 @@ public sealed partial class InboxTriage : Component
 
         var root = new Div
         {
+            Ref = _rootRef,
             Children = [sidebar, mainColumn, announcer],
         };
 
         return BlockParts.Style(
             root,
             "arc-screen-inbox-triage",
-            "relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "@container relative flex w-full h-[760px] min-w-0 flex-row overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -1245,6 +1298,44 @@ public sealed partial class InboxTriage : Component
 
         _queueConversations = inQueue;
         _visibleConversations = visible;
+
+        _visiblePreviews.Clear();
+        _visibleStatusMeta.Clear();
+        for (int i = 0; i < visible.Count; i++)
+        {
+            var c = visible[i];
+            _visiblePreviews.Add(BuildPreviewLine(c));
+            _visibleStatusMeta.Add(BuildStatusMetaText(c));
+        }
+    }
+
+    private string BuildStatusMetaText(InboxConversation conv)
+    {
+        if (string.Equals(conv.Status, "snoozed", StringComparison.Ordinal))
+        {
+            return string.Equals(conv.SnoozedUntil, "Reply", StringComparison.Ordinal)
+                ? "Until they reply"
+                : "Until " + (conv.SnoozedUntil ?? "tomorrow");
+        }
+        if (string.Equals(conv.Status, "resolved", StringComparison.Ordinal))
+        {
+            return "Resolved " + (string.Equals(conv.ResolvedAt, "Just now", StringComparison.OrdinalIgnoreCase) ? "just now" : (conv.ResolvedAt ?? ""));
+        }
+        if (conv.SlaMinutes is { } sla)
+        {
+            return GetCachedSlaText(sla);
+        }
+        return "";
+    }
+
+    private string GetCachedSlaText(int minutes)
+    {
+        if (!_slaTextCache.TryGetValue(minutes, out var label))
+        {
+            label = FormatSlaText(minutes);
+            _slaTextCache[minutes] = label;
+        }
+        return label;
     }
 
     private bool MatchesSearch(InboxConversation c, string query)
@@ -1569,7 +1660,7 @@ public sealed partial class InboxTriage : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1676,7 +1767,7 @@ public sealed partial class InboxTriage : Component
         Color checkedBg = ArcColor.WithOpacity(tokens.Accent, isDark ? 0.14 : 0.085);
 
         bool selectingMode = CountVisibleSelected() > 0;
-        float rowW = MathF.Max(120f, w - RowPadX * 2f);
+        float rowW = MathF.Max(1f, w - RowPadX * 2f);
 
         dc.Save();
         dc.ClipRect(bounds, antiAlias: false);
@@ -1731,7 +1822,7 @@ public sealed partial class InboxTriage : Component
             }
 
             PaintConversationRow(
-                dc, engine, tokens, isDark, conv, rowDraw,
+                dc, engine, tokens, isDark, conv, i, rowDraw,
                 isActive, isHovered, isChecked, selectingMode,
                 paintFg, paintSec, paintMuted, paintAccent, paintDanger, paintWarning);
         }
@@ -1754,6 +1845,7 @@ public sealed partial class InboxTriage : Component
         ArcDesignTokens tokens,
         bool isDark,
         InboxConversation conv,
+        int visibleIndex,
         Rect rect,
         bool isActive,
         bool isHovered,
@@ -1782,12 +1874,10 @@ public sealed partial class InboxTriage : Component
             if (isChecked)
             {
                 dc.FillRoundRect(cbRr, tokens.ControlOn);
-                var checkPath = new PathBuilder()
-                    .MoveTo(faceCx - 4.2f, faceCy + 0.3f)
-                    .LineTo(faceCx - 1.2f, faceCy + 3.3f)
-                    .LineTo(faceCx + 4.4f, faceCy - 3.2f)
-                    .ToPath();
-                dc.StrokePath(checkPath, tokens.ControlGlyph, s_stroke175);
+                dc.Save();
+                dc.Translate(faceCx, faceCy);
+                dc.StrokePath(s_checkPath, tokens.ControlGlyph, s_stroke175);
+                dc.Restore();
             }
             else
             {
@@ -1797,12 +1887,12 @@ public sealed partial class InboxTriage : Component
         }
         else if (cust is not null)
         {
-            PaintMiniAvatar(dc, engine, "c-" + cust.Id, cust.Name, faceCx, faceCy, radius: 14f);
+            PaintMiniAvatar(dc, engine, _customerAvatarPalettes, cust.Id, cust.Name, faceCx, faceCy, radius: 14f);
         }
 
         float mainX = rect.X + padX + 28f + 12f;
         float mainRight = rect.Right - padX;
-        float mainW = MathF.Max(80f, mainRight - mainX);
+        float mainW = MathF.Max(1f, mainRight - mainX);
         float y = rect.Y + padY;
 
         // 1. Top row: Name + Company + right-aligned Time
@@ -1811,7 +1901,7 @@ public sealed partial class InboxTriage : Component
         timeLayout.Paint(dc, new Point(timeX, y + 1f), conv.Unread ? paintAccent : paintMuted);
 
         string custName = cust?.Name ?? conv.CustomerId;
-        float nameMaxW = MathF.Max(60f, (timeX - mainX - 6f) * 0.62f);
+        float nameMaxW = MathF.Max(24f, (timeX - mainX - 6f) * 0.62f);
         var nameLayout = GetCachedText(engine, custName, 13f, conv.Unread ? FontWeight.SemiBold : FontWeight.Medium, nameMaxW, 1, tabular: false);
         nameLayout.Paint(dc, new Point(mainX, y), paintFg);
 
@@ -1831,8 +1921,8 @@ public sealed partial class InboxTriage : Component
 
         y += 18f;
 
-        // 3. Message preview line
-        string preview = BuildPreviewLine(conv);
+        // 3. Message preview line (precomputed in RecomputeVisible — zero per-paint string allocation)
+        string preview = visibleIndex < _visiblePreviews.Count ? _visiblePreviews[visibleIndex] : "";
         var prevLayout = GetCachedText(engine, preview, 12f, FontWeight.Normal, mainW, 1, tabular: false);
         prevLayout.Paint(dc, new Point(mainX, y), paintMuted);
 
@@ -1842,44 +1932,43 @@ public sealed partial class InboxTriage : Component
         float metaCy = y + 10f;
         float mx = mainX;
 
-        PaintPriorityGlyph(dc, tokens, isDark, conv.Priority, mx + 7f, metaCy);
+        PaintPriorityGlyph(dc, tokens, _urgentRoseColor, conv.Priority, mx + 7f, metaCy);
         mx += 20f;
 
         PaintChannelGlyph(dc, tokens.TextMuted, conv.Channel, mx + 7f, metaCy);
         mx += 20f;
 
         float ownerReserve = mainRight - 24f;
+        string statusMeta = visibleIndex < _visibleStatusMeta.Count ? _visibleStatusMeta[visibleIndex] : "";
         if (string.Equals(conv.Status, "snoozed", StringComparison.Ordinal))
         {
-            string snoozeText = string.Equals(conv.SnoozedUntil, "Reply", StringComparison.Ordinal)
-                ? "Until they reply"
-                : "Until " + (conv.SnoozedUntil ?? "tomorrow");
             PaintClockMini(dc, tokens.TextMuted, mx + 5.5f, metaCy);
-            var stLayout = GetCachedText(engine, snoozeText, 11.5f, FontWeight.Normal, MathF.Max(40f, ownerReserve - mx - 16f), 1, tabular: false);
+            var stLayout = GetCachedText(engine, statusMeta, 11.5f, FontWeight.Normal, MathF.Max(20f, ownerReserve - mx - 16f), 1, tabular: false);
             stLayout.Paint(dc, new Point(mx + 14f, metaCy - stLayout.Height * 0.5f), paintMuted);
         }
         else if (string.Equals(conv.Status, "resolved", StringComparison.Ordinal))
         {
-            string resText = "Resolved " + (string.Equals(conv.ResolvedAt, "Just now", StringComparison.OrdinalIgnoreCase) ? "just now" : (conv.ResolvedAt ?? ""));
             PaintCheckCircleMini(dc, tokens.TextMuted, mx + 5.5f, metaCy);
-            var rsLayout = GetCachedText(engine, resText, 11.5f, FontWeight.Normal, MathF.Max(40f, ownerReserve - mx - 16f), 1, tabular: false);
+            var rsLayout = GetCachedText(engine, statusMeta, 11.5f, FontWeight.Normal, MathF.Max(20f, ownerReserve - mx - 16f), 1, tabular: false);
             rsLayout.Paint(dc, new Point(mx + 14f, metaCy - rsLayout.Height * 0.5f), paintMuted);
         }
         else if (conv.SlaMinutes is { } sla)
         {
-            PaintSlaPill(dc, engine, tokens, isDark, sla, mx, metaCy, MathF.Max(40f, ownerReserve - mx), paintMuted, paintWarning, paintDanger);
+            PaintSlaPill(dc, engine, tokens, isDark, sla, statusMeta, mx, metaCy, MathF.Max(24f, ownerReserve - mx), paintMuted, paintWarning, paintDanger);
         }
 
         // Right-aligned owner 18px avatar or dashed circle
         float ownerCx = mainRight - 9f;
         if (owner is not null)
         {
-            PaintMiniAvatar(dc, engine, "a-" + owner.Id, owner.Name, ownerCx, metaCy, radius: 9f);
+            PaintMiniAvatar(dc, engine, _agentAvatarPalettes, owner.Id, owner.Name, ownerCx, metaCy, radius: 9f);
         }
         else
         {
-            var dashedCircle = new PathBuilder().AddCircle(new Point(ownerCx, metaCy), 6.5f).ToPath();
-            dc.StrokePath(dashedCircle, tokens.TextMuted, s_dashedNobody);
+            dc.Save();
+            dc.Translate(ownerCx, metaCy);
+            dc.StrokePath(s_nobodyCirclePath, tokens.TextMuted, s_dashedNobody);
+            dc.Restore();
         }
     }
 
@@ -1889,6 +1978,7 @@ public sealed partial class InboxTriage : Component
         ArcDesignTokens tokens,
         bool isDark,
         int minutes,
+        string label,
         float x,
         float cy,
         float maxW,
@@ -1896,7 +1986,6 @@ public sealed partial class InboxTriage : Component
         Paint paintWarning,
         Paint paintDanger)
     {
-        string label = FormatSlaText(minutes);
         Color bg;
         Color fgColor;
         Paint fgPaint;
@@ -1919,7 +2008,7 @@ public sealed partial class InboxTriage : Component
             fgPaint = paintMuted;
         }
 
-        var txtLayout = GetCachedText(engine, label, 11f, FontWeight.Medium, MathF.Max(32f, maxW - 22f), 1, tabular: true);
+        var txtLayout = GetCachedText(engine, label, 11f, FontWeight.Medium, MathF.Max(20f, maxW - 22f), 1, tabular: true);
         float pillW = MathF.Min(maxW, 18f + txtLayout.Width + 7f);
         float pillH = 20f;
         var pillRect = new Rect(x, cy - pillH * 0.5f, pillW, pillH);
@@ -1939,15 +2028,12 @@ public sealed partial class InboxTriage : Component
         float cx = bounds.Center.X;
         float cy = bounds.Center.Y - 12f;
 
-        // Circle-check emblem
-        var circle = new PathBuilder().AddCircle(new Point(cx, cy - 34f), 11f).ToPath();
-        dc.StrokePath(circle, tokens.TextMuted, s_stroke15);
-        var check = new PathBuilder()
-            .MoveTo(cx - 4.5f, cy - 34f)
-            .LineTo(cx - 1.2f, cy - 30.8f)
-            .LineTo(cx + 5f, cy - 37.2f)
-            .ToPath();
-        dc.StrokePath(check, tokens.TextMuted, s_stroke15);
+        // Circle-check emblem (cached static paths)
+        dc.Save();
+        dc.Translate(cx, cy - 34f);
+        dc.StrokePath(s_emptyCirclePath, tokens.TextMuted, s_stroke15);
+        dc.StrokePath(s_emptyCheckPath, tokens.TextMuted, s_stroke15);
+        dc.Restore();
 
         bool hasSearch = !string.IsNullOrWhiteSpace(_searchQuery);
         bool hasFilter = !string.Equals(_activeFilter, "all", StringComparison.Ordinal);
@@ -1991,12 +2077,20 @@ public sealed partial class InboxTriage : Component
         }
     }
 
-    private void PaintMiniAvatar(DrawingContext dc, TextEngine engine, string cacheKey, string name, float cx, float cy, float radius)
+    private void PaintMiniAvatar(
+        DrawingContext dc,
+        TextEngine engine,
+        Dictionary<string, AvatarPalette> cache,
+        string cacheKey,
+        string name,
+        float cx,
+        float cy,
+        float radius)
     {
-        if (!_avatarPalettes.TryGetValue(cacheKey, out var pal))
+        if (!cache.TryGetValue(cacheKey, out var pal))
         {
             pal = BuildAvatarPalette(name, _avatarPaletteDark);
-            _avatarPalettes[cacheKey] = pal;
+            cache[cacheKey] = pal;
         }
         dc.FillCircle(new Point(cx, cy), radius, pal.Bg);
         float fontSize = radius >= 13f ? 10.5f : 8f;
@@ -2004,12 +2098,11 @@ public sealed partial class InboxTriage : Component
         initialsLayout.Paint(dc, new Point(cx - initialsLayout.Width * 0.5f, cy - initialsLayout.Height * 0.5f), pal.FgPaint);
     }
 
-    private static void PaintPriorityGlyph(DrawingContext dc, ArcDesignTokens tokens, bool isDark, string priority, float cx, float cy)
+    private static void PaintPriorityGlyph(DrawingContext dc, ArcDesignTokens tokens, Color urgentRose, string priority, float cx, float cy)
     {
         if (string.Equals(priority, "urgent", StringComparison.Ordinal))
         {
-            Color danger = ResolveToneColor("rose", isDark);
-            dc.FillRoundRect(new RoundRect(new Rect(cx - 6f, cy - 6f, 12f, 12f), 3f), danger);
+            dc.FillRoundRect(new RoundRect(new Rect(cx - 6f, cy - 6f, 12f, 12f), 3f), urgentRose);
             dc.DrawLine(new Point(cx, cy - 3.2f), new Point(cx, cy + 0.6f), tokens.Surface, s_stroke175);
             dc.FillCircle(new Point(cx, cy + 3.1f), 0.95f, tokens.Surface);
             return;
@@ -2039,20 +2132,18 @@ public sealed partial class InboxTriage : Component
             {
                 var box = new RoundRect(new Rect(cx - 5.5f, cy - 4f, 11f, 8f), 1.5f);
                 dc.StrokeRoundRect(box, color, s_stroke125);
-                var flap = new PathBuilder()
-                    .MoveTo(cx - 5f, cy - 3.2f)
-                    .LineTo(cx, cy + 0.6f)
-                    .LineTo(cx + 5f, cy - 3.2f)
-                    .ToPath();
-                dc.StrokePath(flap, color, s_stroke125);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(s_emailFlapPath, color, s_stroke125);
+                dc.Restore();
                 break;
             }
             case "chat":
             {
-                var bubble = new PathBuilder()
-                    .AddCircle(new Point(cx, cy - 0.3f), 5f)
-                    .ToPath();
-                dc.StrokePath(bubble, color, s_stroke125);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(s_chatBubblePath, color, s_stroke125);
+                dc.Restore();
                 dc.DrawLine(new Point(cx - 2.8f, cy + 3.8f), new Point(cx - 5.2f, cy + 5.2f), color, s_stroke125);
                 break;
             }
@@ -2064,8 +2155,10 @@ public sealed partial class InboxTriage : Component
             }
             default: // github
             {
-                var circle = new PathBuilder().AddCircle(new Point(cx, cy), 5.2f).ToPath();
-                dc.StrokePath(circle, color, s_stroke125);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(s_githubCirclePath, color, s_stroke125);
+                dc.Restore();
                 dc.FillCircle(new Point(cx, cy + 0.8f), 2.1f, color);
                 break;
             }
@@ -2074,22 +2167,21 @@ public sealed partial class InboxTriage : Component
 
     private static void PaintClockMini(DrawingContext dc, Color color, float cx, float cy)
     {
-        var circle = new PathBuilder().AddCircle(new Point(cx, cy), 4.6f).ToPath();
-        dc.StrokePath(circle, color, s_stroke125);
+        dc.Save();
+        dc.Translate(cx, cy);
+        dc.StrokePath(s_clockCirclePath, color, s_stroke125);
+        dc.Restore();
         dc.DrawLine(new Point(cx, cy - 2.3f), new Point(cx, cy), color, s_stroke125);
         dc.DrawLine(new Point(cx, cy), new Point(cx + 2.2f, cy), color, s_stroke125);
     }
 
     private static void PaintCheckCircleMini(DrawingContext dc, Color color, float cx, float cy)
     {
-        var circle = new PathBuilder().AddCircle(new Point(cx, cy), 4.6f).ToPath();
-        dc.StrokePath(circle, color, s_stroke125);
-        var tick = new PathBuilder()
-            .MoveTo(cx - 2.2f, cy + 0.1f)
-            .LineTo(cx - 0.5f, cy + 1.8f)
-            .LineTo(cx + 2.5f, cy - 1.7f)
-            .ToPath();
-        dc.StrokePath(tick, color, s_stroke125);
+        dc.Save();
+        dc.Translate(cx, cy);
+        dc.StrokePath(s_clockCirclePath, color, s_stroke125);
+        dc.StrokePath(s_checkCircleTickPath, color, s_stroke125);
+        dc.Restore();
     }
 
     // ----------------------------------------------------------------- Pointer, Wheel & Keyboard Handlers
@@ -2364,7 +2456,9 @@ public sealed partial class InboxTriage : Component
         if (_avatarPaletteValid && _avatarPaletteDark == isDark) return;
         _avatarPaletteValid = true;
         _avatarPaletteDark = isDark;
-        _avatarPalettes.Clear();
+        _customerAvatarPalettes.Clear();
+        _agentAvatarPalettes.Clear();
+        _urgentRoseColor = ResolveToneColor("rose", isDark);
     }
 
     private TextLayout GetCachedText(
@@ -2961,8 +3055,8 @@ public sealed partial class InboxTriage : Component
             var footer = new Div { Class = "shrink-0", Children = footerChildren };
 
             string asideClass = o._sidebarOpenNarrow
-                ? "absolute top-0 left-0 bottom-0 z-30 flex w-[216px] shrink-0 flex-col border-r border-border bg-surface shadow-floating"
-                : "hidden lg:flex w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35";
+                ? "absolute top-0 left-0 bottom-0 z-30 flex w-[216px] max-w-[85%] shrink-0 flex-col border-r border-border bg-surface shadow-floating min-w-0 overflow-hidden"
+                : "hidden @[920px]:flex! w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-muted/35 min-w-0 overflow-hidden";
 
             var aside = new Div
             {
@@ -2970,6 +3064,19 @@ public sealed partial class InboxTriage : Component
                 Children = [wsHeader, navScroll, footer],
             };
             aside.Attributes["data-slot"] = "arc-inbox-sidebar";
+            if (o._sidebarOpenNarrow)
+            {
+                var scrim = new Div
+                {
+                    Class = "absolute inset-0 z-20 bg-scrim/25 @[920px]:hidden!",
+                    OnClick = _ =>
+                    {
+                        o._sidebarOpenNarrow = false;
+                        o.BumpSidebar();
+                    },
+                };
+                return new Fragment { Children = [scrim, aside] };
+            }
             return aside;
         }
 
@@ -3143,7 +3250,7 @@ public sealed partial class InboxTriage : Component
             {
                 new Div
                 {
-                    Class = "flex h-[52px] items-center gap-2 px-3",
+                    Class = "flex h-[52px] items-center gap-2 px-3 min-w-0 overflow-hidden",
                     Children = [searchInput, sortTrigger],
                 },
             };
@@ -3252,13 +3359,13 @@ public sealed partial class InboxTriage : Component
                 var btn = new UIButton
                 {
                     Class = BlockParts.Cn(
-                        "flex flex-1 h-7 items-center justify-center gap-1.5 rounded-[8px] px-2 text-xs font-medium cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        "flex flex-1 min-w-0 h-7 items-center justify-center gap-1 rounded-[8px] px-1.5 text-xs font-medium cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring overflow-hidden",
                         active ? "bg-surface text-foreground shadow-resting" : "text-muted hover:text-foreground"),
                     OnClick = _ => o.SetFilter(tid),
                     Children =
                     [
-                        new Span { Children = [new UIText(tab.Label)] },
-                        new Span { Class = "text-[11px] text-muted tabular-nums", Children = [new UIText(tab.Count.ToString(CultureInfo.InvariantCulture))] },
+                        new Span { Class = "truncate", Children = [new UIText(tab.Label)] },
+                        new Span { Class = "text-[11px] text-muted tabular-nums shrink-0", Children = [new UIText(tab.Count.ToString(CultureInfo.InvariantCulture))] },
                     ],
                 };
                 btn.Attributes["type"] = "button";
@@ -3298,16 +3405,14 @@ public sealed partial class InboxTriage : Component
             InboxCustomer? cust = conv is not null && o._customerById.TryGetValue(conv.CustomerId, out var cFound) ? cFound : null;
 
             string paneClass = o._narrowThreadOpen
-                ? "absolute inset-0 z-10 flex min-w-0 min-h-0 flex-col bg-surface"
-                : "hidden md:flex min-w-0 min-h-0 flex-col bg-surface";
-            string? paneStyle = o._narrowThreadOpen ? null : "flex: 1.45 1 420px;";
+                ? "absolute inset-0 z-10 flex min-w-0 min-h-0 flex-col bg-surface overflow-hidden"
+                : "hidden @[700px]:flex! flex-1 min-w-0 min-h-0 flex-col bg-surface overflow-hidden";
 
             if (conv is null || cust is null)
             {
                 var empty = new Div
                 {
                     Class = paneClass + " items-center justify-center p-8 text-center gap-1.5",
-                    Style = paneStyle,
                     Children =
                     [
                         BlockParts.Glyph(ArcIcons.Inbox, "size-5 text-muted"),
@@ -3372,16 +3477,16 @@ public sealed partial class InboxTriage : Component
             var assignTrigger = new UIButton
             {
                 Class = BlockParts.Cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium cursor-pointer",
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border px-2 text-xs font-medium cursor-pointer",
                     assignOpen ? "border-border-strong bg-surface-muted text-foreground" : "border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
                 OnClick = _ => o.ToggleMenu("assign"),
                 Children =
                 [
                     assignee is not null
-                        ? new Avatar { Name = assignee.Name, Size = ControlSize.Small, Class = "size-[18px] text-[8px]" }
-                        : BlockParts.Glyph(s_iconCircleDashed, "size-3.5"),
-                    new Span { Children = [new UIText(assignLabel)] },
-                    BlockParts.Glyph(ArcIcons.ChevronDown, "size-3 text-muted"),
+                        ? new Avatar { Name = assignee.Name, Size = ControlSize.Small, Class = "size-[18px] text-[8px] shrink-0" }
+                        : BlockParts.Glyph(s_iconCircleDashed, "size-3.5 shrink-0"),
+                    new Span { Class = "whitespace-nowrap", Children = [new UIText(assignLabel)] },
+                    BlockParts.Glyph(ArcIcons.ChevronDown, "size-3 text-muted shrink-0"),
                 ],
             };
             assignTrigger.Attributes["type"] = "button";
@@ -3395,13 +3500,13 @@ public sealed partial class InboxTriage : Component
                 var snoozeTrigger = new UIButton
                 {
                     Class = BlockParts.Cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium cursor-pointer",
+                        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border px-2 text-xs font-medium cursor-pointer",
                         snoozeOpen ? "border-border-strong bg-surface-muted text-foreground" : "border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
                     OnClick = _ => o.ToggleMenu("snooze"),
                     Children =
                     [
-                        BlockParts.Glyph(ArcIcons.Clock3, "size-3.5"),
-                        new Span { Children = [new UIText("Snooze")] },
+                        BlockParts.Glyph(ArcIcons.Clock3, "size-3.5 shrink-0"),
+                        new Span { Class = "whitespace-nowrap", Children = [new UIText("Snooze")] },
                     ],
                 };
                 snoozeTrigger.Attributes["type"] = "button";
@@ -3410,12 +3515,12 @@ public sealed partial class InboxTriage : Component
 
                 var resolveBtn = new UIButton
                 {
-                    Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-foreground px-3 text-xs font-medium text-background hover:opacity-90 cursor-pointer",
+                    Class = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-foreground px-2.5 text-xs font-medium text-background hover:opacity-90 cursor-pointer",
                     OnClick = _ => o.ResolveConversations([convId]),
                     Children =
                     [
-                        BlockParts.Glyph(ArcIcons.Check, "size-3.5"),
-                        new Span { Children = [new UIText("Resolve")] },
+                        BlockParts.Glyph(ArcIcons.Check, "size-3.5 shrink-0"),
+                        new Span { Class = "whitespace-nowrap", Children = [new UIText("Resolve")] },
                     ],
                 };
                 resolveBtn.Attributes["type"] = "button";
@@ -3426,12 +3531,12 @@ public sealed partial class InboxTriage : Component
             {
                 var reopenBtn = new UIButton
                 {
-                    Class = "inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
+                    Class = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
                     OnClick = _ => o.ReopenConversations([convId]),
                     Children =
                     [
-                        BlockParts.Glyph(ArcIcons.Inbox, "size-3.5"),
-                        new Span { Children = [new UIText("Reopen")] },
+                        BlockParts.Glyph(ArcIcons.Inbox, "size-3.5 shrink-0"),
+                        new Span { Class = "whitespace-nowrap", Children = [new UIText("Reopen")] },
                     ],
                 };
                 reopenBtn.Attributes["type"] = "button";
@@ -3443,12 +3548,12 @@ public sealed partial class InboxTriage : Component
             {
                 new Div
                 {
-                    Class = "flex h-[52px] items-center justify-between gap-2 px-4",
+                    Class = "flex h-[52px] items-center justify-between gap-2 px-3 min-w-0 overflow-hidden",
                     Children =
                     [
                         new Div
                         {
-                            Class = "flex items-center gap-1",
+                            Class = "flex items-center gap-1 min-w-0 shrink-0",
                             Children =
                             [
                                 backBtn,
@@ -3456,12 +3561,12 @@ public sealed partial class InboxTriage : Component
                                 nextBtn,
                                 new Span
                                 {
-                                    Class = "ml-1.5 text-xs text-muted tabular-nums whitespace-nowrap",
+                                    Class = "hidden @[1320px]:inline! ml-1 text-xs text-muted tabular-nums whitespace-nowrap",
                                     Children = [new UIText(string.Concat((visIdx + 1).ToString(CultureInfo.InvariantCulture), " of ", visTotal.ToString(CultureInfo.InvariantCulture)))],
                                 },
                             ],
                         },
-                        new Div { Class = "flex items-center gap-1.5", Children = actionNodes },
+                        new Div { Class = "flex items-center gap-1.5 min-w-0 shrink-0", Children = actionNodes },
                     ],
                 },
             };
@@ -3803,11 +3908,11 @@ public sealed partial class InboxTriage : Component
 
             composerChildren.Add(new Div
             {
-                Class = "flex items-center gap-2 px-2 pb-2",
+                Class = "flex items-center gap-2 px-2 pb-2 min-w-0",
                 Children =
                 [
                     savedTrigger,
-                    new Div { Class = "ml-auto hidden sm:inline-flex", Children = [new Kbd { Text = "\u2318\u21B5" }] },
+                    new Div { Class = "ml-auto hidden @[560px]:block! shrink-0", Children = [new Kbd { Text = "\u2318\u21B5" }] },
                     sendBtn,
                 ],
             });
@@ -3815,8 +3920,8 @@ public sealed partial class InboxTriage : Component
             var composer = new Div
             {
                 Class = noteMode
-                    ? "shrink-0 mx-4 mb-3 rounded-[16px] border border-warning/40 bg-warning-subtle/30 shadow-resting"
-                    : "shrink-0 mx-4 mb-3 rounded-[16px] border border-border bg-surface shadow-resting",
+                    ? "shrink-0 mx-4 mb-3 rounded-[16px] border border-warning/40 bg-warning-subtle/30 shadow-resting min-w-0 overflow-hidden"
+                    : "shrink-0 mx-4 mb-3 rounded-[16px] border border-border bg-surface shadow-resting min-w-0 overflow-hidden",
                 Children = composerChildren,
             };
             composer.Attributes["data-slot"] = "arc-inbox-composer";
@@ -3825,7 +3930,6 @@ public sealed partial class InboxTriage : Component
             var thread = new Div
             {
                 Class = paneClass,
-                Style = paneStyle,
                 Children = [toolbar, threadScroll, composer],
             };
             thread.Attributes["data-slot"] = "arc-inbox-thread";
@@ -3864,8 +3968,8 @@ public sealed partial class InboxTriage : Component
             InboxCustomer? cust = conv is not null && o._customerById.TryGetValue(conv.CustomerId, out var cFound) ? cFound : null;
 
             string panelClass = o._contextOpenOverlay
-                ? "absolute top-0 right-0 bottom-0 z-20 flex w-[304px] max-w-full flex-col border-l border-border bg-surface shadow-floating overflow-hidden"
-                : "hidden lg:flex w-[280px] shrink-0 flex-col border-l border-border-subtle bg-surface overflow-hidden";
+                ? "absolute top-0 right-0 bottom-0 z-20 flex w-[304px] max-w-full flex-col border-l border-border bg-surface shadow-floating min-w-0 overflow-hidden"
+                : "hidden @[1160px]:flex! w-[272px] shrink-0 flex-col border-l border-border-subtle bg-surface min-w-0 overflow-hidden";
 
             if (conv is null || cust is null)
             {
@@ -4298,8 +4402,8 @@ public sealed partial class InboxTriage : Component
 
             panelChildren.Add(new Div
             {
-                Class = "flex flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 min-h-0",
-                Children = scrollChildren,
+                Class = "flex flex-1 flex-col overflow-y-auto px-3.5 py-3 min-h-0 min-w-0",
+                Children = [new Div { Class = "flex flex-col shrink-0 gap-2.5 min-w-0", Children = scrollChildren }],
             });
 
             var aside = new Div
@@ -4308,6 +4412,15 @@ public sealed partial class InboxTriage : Component
                 Children = panelChildren,
             };
             aside.Attributes["data-slot"] = "arc-inbox-context";
+            if (o._contextOpenOverlay)
+            {
+                var scrim = new Div
+                {
+                    Class = "absolute inset-0 z-10 bg-scrim/25",
+                    OnClick = _ => o.ToggleContextOverlay(false),
+                };
+                return new Fragment { Children = [scrim, aside] };
+            }
             return aside;
         }
 

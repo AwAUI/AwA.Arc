@@ -65,7 +65,8 @@ internal static class WalletStackCardPainter
         double tiltY,
         double lightOpacity,
         bool isFocusVisible,
-        Color focusColor)
+        Color focusColor,
+        float glassVisibleHeight = float.PositiveInfinity)
     {
         if (rect.Width < 1f || rect.Height < 1f)
         {
@@ -77,83 +78,109 @@ internal static class WalletStackCardPainter
         float corner = (float)g.CornerRadius;
         var shape = new RoundRect(rect, corner);
 
-        // Contact shadow every card keeps (1px blur 1 + 3px blur 8 spread -3).
-        Color contact = WalletStackMaterialStyle.ContactShadowColor(isDark);
-        dc.DrawBoxShadow(shape, new BoxShadow(0f, 1f, 1f, 0f, contact));
-        dc.DrawBoxShadow(shape, new BoxShadow(0f, 3f, 8f, -3f, contact));
+        // Contact shadow every card keeps (pre-baked 4-strip hollow shadow, skips 85% transparent interior).
+        if (WalletStackBaker.GetContactShadow(rect.Width, rect.Height, isDark) is { } contactShadow)
+        {
+            WalletStackBaker.DrawHollowShadow(dc, rect.TopLeft, in contactShadow, 1f);
+        }
 
         dc.Save();
         dc.ClipRoundRect(shape);
 
-        // Real frosted backdrop for Glass cards (CSS backdrop-filter: blur(24px) saturate(1.4)).
-        if (style.Kind == WalletStackMaterial.Glass)
+        // Real frosted backdrop for Glass cards (CSS backdrop-filter: blur(24px) saturate(1.4)),
+        // trimmed vertically to the exposed strip above any opaque card in front.
+        if (style.Kind == WalletStackMaterial.Glass && glassVisibleHeight > 0.5f)
         {
-            dc.DrawBackdrop(shape, s_glassBackdropFilter, 1f);
-        }
-
-        // Material base gradients.
-        style.PaintBase(dc, rect);
-
-        // Optional artwork scaled to cover the card under the finish.
-        if (card.Artwork is { IsDisposed: false } artwork && artwork.Width > 0 && artwork.Height > 0)
-        {
-            DrawCoverImage(dc, artwork, rect);
-        }
-
-        // Procedural value noise (brushed metal or isotropic grain).
-        float effScale = float.IsFinite(scale) && scale > 0.25f ? MathF.Min(scale, 2.5f) : 1f;
-        int noiseW = Math.Max(2, (int)MathF.Ceiling(rect.Width * effScale));
-        int noiseH = Math.Max(2, (int)MathF.Ceiling(rect.Height * effScale));
-        if (WalletStackTextures.GetNoise(noiseW, noiseH, effScale, style.NoiseKind, style.NoiseFrequency, style.NoiseOpacity, style.NoiseSeed) is { } noise)
-        {
-            if (style.NoiseBlend == BlendMode.SrcOver)
+            if (glassVisibleHeight < rect.Height - 1f)
             {
-                dc.DrawImage(noise, rect, ImageSampling.Linear, 1f);
+                var visRect = new Rect(rect.Left, rect.Top, rect.Width, MathF.Max(corner, glassVisibleHeight));
+                var visShape = new RoundRect(visRect, corner, corner, 0f, 0f);
+                dc.DrawBackdrop(visShape, s_glassBackdropFilter, 1f);
             }
             else
             {
-                dc.PushLayer(new LayerOptions(1f, style.NoiseBlend, rect));
-                dc.DrawImage(noise, rect, ImageSampling.Linear, 1f);
-                dc.PopLayer();
+                dc.DrawBackdrop(shape, s_glassBackdropFilter, 1f);
             }
         }
 
-        // Engraved guilloche rosette for Black card.
-        if (style.Kind == WalletStackMaterial.Black)
-        {
-            float fit = MathF.Max(rect.Width / 856f, rect.Height / 540f);
-            float ox = rect.Left + (rect.Width - 856f * fit) * 0.5f;
-            float oy = rect.Top + (rect.Height - 540f * fit) * 0.5f;
-            dc.Save();
-            dc.Transform(Matrix3x2.CreateScale(fit, fit) * Matrix3x2.CreateTranslation(ox, oy));
-            dc.StrokePath(WalletStackTextures.Guilloche, Oklch.ToColor(0.8, 0.03, 250, 0.20), s_guillocheStroke);
-            dc.Restore();
-        }
-
-        // Static reflection sweep bands.
-        style.PaintSweep(dc, rect);
-
-        // Typography, EMV chip, contactless arcs, embossed card number, holder, expiry, and network mark.
-        PaintCardContent(dc, rect, g, style, engine, card, labels);
-
-        // Bevelled edge lips (inset 0-blur shadows) + 0.5px inner hairline.
-        if (!style.EdgeTop.IsTransparent)
-        {
-            dc.DrawBoxShadow(shape, new BoxShadow(0f, 1f, 0f, 0f, style.EdgeTop, inset: true));
-        }
-        if (!style.EdgeBottom.IsTransparent)
-        {
-            dc.DrawBoxShadow(shape, new BoxShadow(0f, -1f, 0f, 0f, style.EdgeBottom, inset: true));
-        }
-        dc.DrawBoxShadow(shape, new BoxShadow(1f, 0f, 0f, 0f, Oklch.ToColor(1, 0, 0, 0.12), inset: true));
-        dc.DrawBoxShadow(shape, new BoxShadow(-1f, 0f, 0f, 0f, Oklch.ToColor(0, 0, 0, 0.06), inset: true));
-
-        var hairline = new RoundRect(rect.Inflate(-0.25f), MathF.Max(0f, corner - 0.25f));
-        dc.StrokeRoundRect(hairline, style.EdgeLine, s_edgeHairlineStroke);
-
-        // Pointer-tracked specular light (2W×2H radial farthest-corner, blended Overlay/Screen/SoftLight).
         float lightAlpha = (float)Math.Clamp(lightOpacity, 0.0, 1.0);
-        if (lightAlpha > 0.005f)
+        bool hasArtwork = card.Artwork is { IsDisposed: false } artwork && artwork.Width > 0 && artwork.Height > 0;
+        bool bakeRestLight = !hasArtwork
+            && Math.Abs(tiltX) < 0.002
+            && Math.Abs(tiltY) < 0.002
+            && Math.Abs(lightAlpha - WalletStackLayout.RestLight) < 0.005;
+
+        if (!hasArtwork && WalletStackBaker.GetCardSurface(rect.Width, rect.Height, scale, style, card.Tint, bakeRestLight) is { } bakedSurface)
+        {
+            // Single pre-baked HiDPI texture: base gradients, noise (with exact Overlay/SrcOver blend),
+            // Black 14-ring guilloche rosette, reflection sweeps, bevelled edge lips, inner hairline,
+            // and (when unhovered) the resting specular light.
+            dc.DrawImage(bakedSurface, rect, ImageSampling.Linear, 1f);
+        }
+        else
+        {
+            // Fallback for custom card artwork: base -> artwork -> noise -> guilloche -> sweep -> bevels.
+            style.PaintBase(dc, rect);
+            if (hasArtwork)
+            {
+                DrawCoverImage(dc, card.Artwork!, rect);
+            }
+
+            float effScale = float.IsFinite(scale) && scale > 0.25f ? MathF.Min(scale, 2.5f) : 1f;
+            int noiseW = Math.Max(2, (int)MathF.Ceiling(rect.Width * effScale));
+            int noiseH = Math.Max(2, (int)MathF.Ceiling(rect.Height * effScale));
+            if (WalletStackTextures.GetNoise(noiseW, noiseH, effScale, style.NoiseKind, style.NoiseFrequency, style.NoiseOpacity, style.NoiseSeed) is { } noise)
+            {
+                if (style.NoiseBlend == BlendMode.SrcOver)
+                {
+                    dc.DrawImage(noise, rect, ImageSampling.Linear, 1f);
+                }
+                else
+                {
+                    dc.PushLayer(new LayerOptions(1f, style.NoiseBlend, rect));
+                    dc.DrawImage(noise, rect, ImageSampling.Linear, 1f);
+                    dc.PopLayer();
+                }
+            }
+
+            if (style.Kind == WalletStackMaterial.Black)
+            {
+                float fit = MathF.Max(rect.Width / 856f, rect.Height / 540f);
+                float ox = rect.Left + (rect.Width - 856f * fit) * 0.5f;
+                float oy = rect.Top + (rect.Height - 540f * fit) * 0.5f;
+                dc.Save();
+                dc.Transform(Matrix3x2.CreateScale(fit, fit) * Matrix3x2.CreateTranslation(ox, oy));
+                dc.StrokePath(WalletStackTextures.Guilloche, Oklch.ToColor(0.8, 0.03, 250, 0.20), s_guillocheStroke);
+                dc.Restore();
+            }
+
+            style.PaintSweep(dc, rect);
+        }
+
+        // Typography, pre-baked EMV chip, pre-baked contactless arcs, embossed card number, holder, expiry, and network mark.
+        PaintCardContent(dc, rect, scale, g, style, engine, card, labels);
+
+        if (hasArtwork)
+        {
+            // Bevelled edge lips (inset 0-blur shadows) + 0.5px inner hairline for artwork cards.
+            if (!style.EdgeTop.IsTransparent)
+            {
+                dc.DrawBoxShadow(shape, new BoxShadow(0f, 1f, 0f, 0f, style.EdgeTop, inset: true));
+            }
+            if (!style.EdgeBottom.IsTransparent)
+            {
+                dc.DrawBoxShadow(shape, new BoxShadow(0f, -1f, 0f, 0f, style.EdgeBottom, inset: true));
+            }
+            dc.DrawBoxShadow(shape, new BoxShadow(1f, 0f, 0f, 0f, Oklch.ToColor(1, 0, 0, 0.12), inset: true));
+            dc.DrawBoxShadow(shape, new BoxShadow(-1f, 0f, 0f, 0f, Oklch.ToColor(0, 0, 0, 0.06), inset: true));
+
+            var hairline = new RoundRect(rect.Inflate(-0.25f), MathF.Max(0f, corner - 0.25f));
+            dc.StrokeRoundRect(hairline, style.EdgeLine, s_edgeHairlineStroke);
+        }
+
+        // Pointer-tracked specular light (only drawn live when actively hovering/tilting or using custom artwork;
+        // unhovered cards already have the resting specular baked into their surface bitmap!).
+        if (!bakeRestLight && lightAlpha > 0.005f)
         {
             float cx = rect.Left + rect.Width * (0.5f + 0.5f * (float)tiltX);
             float cy = rect.Top + rect.Height * (0.5f + 0.5f * (float)tiltY);
@@ -162,13 +189,14 @@ internal static class WalletStackCardPainter
                 new Point(cx, cy),
                 radius,
                 [
-                    new GradientStop(0.00f, Oklch.ToColor(1, 0, 0, style.LightStops.Center)),
-                    new GradientStop(0.18f, Oklch.ToColor(1, 0, 0, style.LightStops.Mid)),
+                    new GradientStop(0.00f, Oklch.ToColor(1, 0, 0, style.LightStops.Center * lightAlpha)),
+                    new GradientStop(0.18f, Oklch.ToColor(1, 0, 0, style.LightStops.Mid * lightAlpha)),
                     new GradientStop(0.36f, Oklch.ToColor(1, 0, 0, 0.0)),
                 ]);
-            dc.PushLayer(new LayerOptions(lightAlpha, style.LightBlend, rect));
-            dc.FillRect(rect, new Paint(lightBrush));
-            dc.PopLayer();
+            BlendMode lightBlend = style.Kind == WalletStackMaterial.Black && style.LightBlend == BlendMode.Screen
+                ? BlendMode.SrcOver
+                : style.LightBlend;
+            dc.FillRect(rect, new Paint(lightBrush, lightBlend));
         }
 
         dc.Restore();
@@ -182,7 +210,8 @@ internal static class WalletStackCardPainter
     }
 
     /// <summary>
-    /// Paints the card slot's soft drop shadow (two blurred layers around the inset ShadowBody, scaled by <paramref name="shadowOpacity"/>).
+    /// Paints the card slot's soft drop shadow using a pre-baked two-layer blurred shadow bitmap
+    /// scaled by <paramref name="shadowOpacity"/> (zero per-frame Gaussian blurs or BoxShadow cache misses).
     /// </summary>
     public static void PaintSlotShadow(DrawingContext dc, Rect cardRect, double shadowOpacity, bool isDark)
     {
@@ -192,19 +221,10 @@ internal static class WalletStackCardPainter
             return;
         }
 
-        float q = cardRect.Width / 100f;
-        var body = new Rect(
-            cardRect.Left + 5f * q,
-            cardRect.Top + 5.04f * q,
-            MathF.Max(1f, cardRect.Width - 10f * q),
-            MathF.Max(1f, cardRect.Height - 5.04f * q));
-        var radii = new Size(body.Width * 0.12f, body.Height * 0.12f);
-        var shape = new RoundRect(body, radii, radii, radii, radii);
-
-        Color baseShadow = WalletStackMaterialStyle.SoftShadowColor(isDark);
-        Color scaled = ArcSpecialParts.WithAlpha(baseShadow, baseShadow.A * alpha);
-        dc.DrawBoxShadow(shape, new BoxShadow(0f, 18f, 34f, -8f, scaled));
-        dc.DrawBoxShadow(shape, new BoxShadow(0f, 30f, 60f, -20f, scaled));
+        if (WalletStackBaker.GetSoftShadow(cardRect.Width, cardRect.Height, isDark) is { } bakedShadow)
+        {
+            WalletStackBaker.DrawHollowShadow(dc, cardRect.TopLeft, in bakedShadow, alpha);
+        }
     }
 
     /// <summary>
@@ -374,6 +394,7 @@ internal static class WalletStackCardPainter
     private static void PaintCardContent(
         DrawingContext dc,
         Rect rect,
+        float scale,
         in WalletStackGeometry g,
         WalletStackMaterialStyle style,
         TextEngine engine,
@@ -405,11 +426,11 @@ internal static class WalletStackCardPainter
             prod.Paint(dc, new Point(x0 + w - 7f * q - prod.Width, y0 + LineTop(7.6f * q, prodSize, prod)), mutedPaint);
         }
 
-        // EMV chip (8.5cqw, 21.5cqw, 13.6cqw × 13.6*0.76cqw).
-        DrawChip(dc, new Rect(x0 + 8.5f * q, y0 + 21.5f * q, 13.6f * q, 13.6f * q * 0.76f), style.GoldChip);
+        // EMV chip (8.5cqw, 21.5cqw, 13.6cqw × 13.6*0.76cqw) from pre-baked HiDPI bitmap.
+        DrawChip(dc, new Rect(x0 + 8.5f * q, y0 + 21.5f * q, 13.6f * q, 13.6f * q * 0.76f), style.GoldChip, scale);
 
-        // Contactless mark (25.5cqw, 23.4cqw, 6.6cqw square).
-        DrawContactless(dc, new Rect(x0 + 25.5f * q, y0 + 23.4f * q, 6.6f * q, 6.6f * q), muted);
+        // Contactless mark (25.5cqw, 23.4cqw, 6.6cqw square) from pre-baked HiDPI bitmap.
+        DrawContactless(dc, new Rect(x0 + 25.5f * q, y0 + 23.4f * q, 6.6f * q, 6.6f * q), muted, scale);
 
         // Embossed card number: three masked groups + last four digits.
         var embossLight = new Paint(style.EmbossLight);
@@ -501,9 +522,18 @@ internal static class WalletStackCardPainter
         return new LinearGradientBrush(start, end, stops);
     }
 
-    // EMV chip in a 50×38 design box: metallic plate, reverse-gradient centre pad, 8 contact lines, top gloss, outline.
-    private static void DrawChip(DrawingContext dc, Rect box, bool gold)
+    // EMV chip in a 50×38 design box rendered from a cached HiDPI bitmap (eliminates BoxShadow + 3 gradients + 8 lines per frame).
+    private static void DrawChip(DrawingContext dc, Rect box, bool gold, float scale)
     {
+        if (WalletStackBaker.GetChip(gold, scale) is { } chipBitmap)
+        {
+            float unit = box.Width / 50f;
+            float bleed = WalletStackBaker.ChipBleedDesign * unit;
+            var dest = new Rect(box.Left - bleed, box.Top - bleed, box.Width + 2f * bleed, box.Height + 2f * bleed);
+            dc.DrawImage(chipBitmap, dest, ImageSampling.Linear, 1f);
+            return;
+        }
+
         float s = box.Width / 50f;
         dc.Save();
         dc.Transform(Matrix3x2.CreateScale(s, s) * Matrix3x2.CreateTranslation(box.Left, box.Top));
@@ -541,8 +571,13 @@ internal static class WalletStackCardPainter
         dc.Restore();
     }
 
-    private static void DrawContactless(DrawingContext dc, Rect box, Color ink)
+    private static void DrawContactless(DrawingContext dc, Rect box, Color ink, float scale)
     {
+        if (WalletStackBaker.GetContactless(ink, scale) is { } bmp)
+        {
+            dc.DrawImage(bmp, box, ImageSampling.Linear, 1f);
+            return;
+        }
         float s = box.Width / 24f;
         dc.Save();
         dc.Transform(Matrix3x2.CreateScale(s, s) * Matrix3x2.CreateTranslation(box.Left, box.Top));

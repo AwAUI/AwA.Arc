@@ -1,7 +1,10 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using AwA.Arc.Blocks;
+using AwA.Arc.Motion;
 using AwAUI.UI;
+using UIButton = AwAUI.UI.Button;
+using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Gallery.Catalog;
 
@@ -9,64 +12,87 @@ public static partial class ComponentDemoRegistry
 {
     private static void RegisterShowpiecesPages(Dictionary<string, ComponentPageSpec> map)
     {
-        var showpiecesGroup = BlockCatalog.AllGroups.First(g => g.Code == "Showpieces");
-        BlockInfo InfoOf(string slug) => BlockCatalog.AllBlocks.First(b => b.Slug == slug);
-
         // 1. ActivityTerrain
         map["activity-terrain"] = new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Activity terrain",
-                    "Interactive 7×24 hourly 3D activity terrain with 3 selectable metrics, drag-to-orbit with inertia, click-to-fly peak hours, and smooth spring flattening into a 2D heatmap.",
-                    _ => new BlockGroupShowcase
+                    "A week of hourly visits, builds, and incidents in 3D pinhole perspective: drag to orbit with inertia, hover any hour for crosshair bands, X-ray outline, axis pills, and a 24-hour histogram card, click a bar to fly in, or press flat into a top-view heat map.",
+                    _ => new ActivityTerrain
                     {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("activity-terrain")],
+                        PlayIntro = true,
                     },
                     """
                     using AwA.Arc.Blocks;
 
                     new ActivityTerrain
                     {
-                        Title = "Activity terrain",
-                        Subtitle = "Drag to orbit, click a peak to fly in, or flatten into a 2D heatmap.",
-                        OnReady = terrain => terrain.SetOrbit(-32),
+                        PlayIntro = true,
                     };
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom dataset · Support ticket bursts",
-                    "Pass your own 7×24 ActivityDaySeries list to visualize any weekly operational rhythm.",
+                    "Heat map",
+                    "Start directly in Top view to compare the full 7×24 week as a flat, high-contrast heat map; switch back to Perspective at any time.",
                     _ => new ActivityTerrain
                     {
-                        Title = "Support queue load",
-                        Subtitle = "Custom 7×24 hourly inbound ticket dataset across global shifts.",
-                        Days =
-                        [
-                            new("Mon", [8, 6, 5, 6, 12, 22, 38, 56, 74, 88, 92, 84, 72, 86, 94, 82, 66, 48, 34, 24, 18, 14, 12, 9]),
-                            new("Tue", [7, 6, 5, 5, 11, 20, 34, 52, 68, 82, 86, 78, 68, 80, 88, 76, 60, 44, 30, 22, 16, 12, 10, 8]),
-                            new("Wed", [9, 7, 6, 6, 14, 26, 44, 64, 84, 98, 104, 96, 82, 94, 102, 88, 70, 50, 36, 26, 18, 14, 11, 9]),
-                            new("Thu", [8, 6, 5, 6, 12, 22, 40, 58, 76, 90, 96, 88, 76, 88, 92, 80, 64, 46, 32, 22, 16, 12, 10, 8]),
-                            new("Fri", [7, 5, 4, 5, 10, 18, 32, 48, 64, 76, 80, 74, 62, 68, 70, 58, 46, 32, 22, 16, 12, 10, 8, 6]),
-                            new("Sat", [5, 4, 3, 3, 4, 6, 10, 16, 24, 32, 38, 40, 36, 34, 32, 28, 24, 20, 16, 14, 12, 10, 8, 6]),
-                            new("Sun", [4, 3, 3, 2, 3, 5, 8, 14, 20, 28, 32, 34, 32, 30, 28, 24, 22, 18, 16, 14, 12, 10, 8, 5]),
-                        ],
+                        Title = "Weekly heat map",
+                        Subtitle = "Top-down 7×24 view with flat bars and condensed day labels.",
+                        InitialViewMode = "top",
                     },
                     """
                     new ActivityTerrain
                     {
-                        Title = "Support queue load",
-                        Days = mySevenByTwentyFourSeries,
+                        InitialViewMode = "top",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Incidents",
+                    "Danger tone with HigherIsBetter = false so rising incident counts turn red in both the terrain scale and the week-over-week delta.",
+                    _ => new ActivityTerrain
+                    {
+                        Title = "Incident spikes",
+                        Subtitle = "Wednesday afternoon outage spike highlighted in Danger tone.",
+                        InitialMetricId = "incidents",
+                    },
+                    """
+                    new ActivityTerrain
+                    {
+                        InitialMetricId = "incidents",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Live data",
+                    "Swap the 7×24 dataset on the fly and watch all 168 bars morph in a diagonal wave across height and OKLab color.",
+                    _ => new ActivityTerrainLiveDemo(),
+                    """
+                    terrain.Metrics = nextWeekMetrics;
+                    terrain.RefreshData();
+                    """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Under 560px the toolbar stacks, the rest yaw shifts to 50°, and the summary blocks stack cleanly.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new ActivityTerrain { CompactLayout = true }],
+                    },
+                    """
+                    new ActivityTerrain
+                    {
+                        CompactLayout = true,
                     };
                     """),
             ],
             [
-                new("Metrics", "IReadOnlyList<ActivityTerrainMetric>", "DefaultMetrics (3)", "Selectable 7×24 weekly metrics with spring bar morphing."),
-                new("Days", "IReadOnlyList<ActivityDaySeries>?", "null", "Optional custom 7×24 hourly dataset overriding built-in metrics."),
-                new("SetViewMode(mode)", "method", "\"3d\" | \"heatmap\"", "Smoothly springs between 3D extruded terrain and top-down 2D heatmap."),
-                new("SelectCell(day, hour, flyTo)", "method", "flyTo = true", "Highlights an hour and flies the 3D camera into that bar."),
-                new("SetOrbit(degrees)", "method", "-80..80", "Smoothly springs the horizontal camera azimuth."),
-                new("MotionLevel", "ArcMotionLevel?", "Theme default", "Full springs & inertia, or instant snap when Reduced/Off."),
+                new("Metrics", "IReadOnlyList<ActivityTerrainMetric>", "DefaultMetrics (3)", "Visits, Builds, and Incidents (7×24 weekly metrics with OKLab tone & HigherIsBetter)."),
+                new("Days", "IReadOnlyList<ActivityDaySeries>?", "null", "Optional single custom 7×24 dataset."),
+                new("InitialViewMode", "string", "\"perspective\"", "Starting camera mode: \"perspective\" or \"top\"."),
+                new("InitialMetricId", "string?", "first metric", "Initial metric key selected on mount."),
+                new("PlayIntro", "bool", "false", "Plays the official 3D swoop-in & diagonal bar rise intro on mount."),
+                new("SetViewMode(mode)", "method", "\"perspective\" | \"top\"", "Springs camera and bar heights between 3D terrain and top-down heat map."),
+                new("SelectCell(day, hour, flyTo)", "method", "flyTo = true", "Lifts a bar and flies the pinhole camera target into it (zoom ≥ 1.5×)."),
+                new("ResetView()", "method", "—", "Springs yaw, pitch, zoom, and target back to the rest pose."),
             ]);
 
         // 2. RevenueGlobe
@@ -74,56 +100,96 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Revenue globe",
-                    "Natural Earth 1:110m Fibonacci-dotted 3D globe with live payment arcs flying to San Francisco HQ, geodesic launch & arrival rings, 24-hour UTC replay timeline, and interactive region & city drilldowns.",
-                    _ => new BlockGroupShowcase
+                    "Natural Earth 1:110m Fibonacci-dotted orthographic globe with 40 global cities streaming lifted 4-tier great-circle payment arcs into Denver HQ, geodesic launch & arrival rings, back-and-forth idle drift, region forecast cards, and top cities synced with globe rings.",
+                    _ => new RevenueGlobe
                     {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("revenue-globe")],
+                        AutoDrift = true,
                     },
                     """
                     using AwA.Arc.Blocks;
 
                     new RevenueGlobe
                     {
-                        Title = "Global live revenue globe",
-                        OnReady = globe => globe.SelectCity("Tokyo"),
+                        AutoDrift = true,
                     };
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom cities · Enterprise EMEA & APAC corridor",
-                    "Provide custom RevenueCityFlow coordinates and daily volume to focus on specific markets.",
+                    "Playback & replay",
+                    "24-hour UTC timeline replay running at 1500× speed with continuous payment arcs, arrival rings, and cumulative regional forecasts.",
                     _ => new RevenueGlobe
                     {
-                        Title = "EMEA & APAC settlement corridor",
-                        Subtitle = "Custom city streams across Europe and Asia-Pacific settling into HQ.",
-                        Cities =
-                        [
-                            new("Zurich", "EMEA", 47.37, 8.54, 142_600, 24.0),
-                            new("Amsterdam", "EMEA", 52.37, 4.90, 118_400, 19.8),
-                            new("Dublin", "EMEA", 53.35, -6.26, 94_200, 15.8),
-                            new("Tokyo", "APAC", 35.68, 139.69, 128_900, 21.6),
-                            new("Singapore", "APAC", 1.35, 103.82, 112_300, 18.8),
-                        ],
+                        Title = "24-hour UTC replay",
+                        Subtitle = "Replaying a full day of global orders from midnight to midnight UTC.",
+                        AutoPlay = true,
+                        InitialHour = 2.0,
                     },
                     """
                     new RevenueGlobe
                     {
-                        Title = "EMEA & APAC settlement corridor",
-                        Cities =
-                        [
-                            new("Zurich", "EMEA", 47.37, 8.54, 142_600, 24.0),
-                            new("Tokyo", "APAC", 35.68, 139.69, 128_900, 21.6),
-                        ],
+                        AutoPlay = true,
+                        InitialHour = 2.0,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Selection & region focus",
+                    "Selecting a region flies along a great circle to its revenue-weighted centroid, dims other regions, and labels the top three cities with haloed rings.",
+                    _ => new RevenueGlobe
+                    {
+                        Title = "EMEA focus",
+                        Subtitle = "Great-circle focus on EMEA cities with haloed top-3 city labels.",
+                        InitialSelectedRegion = "EMEA",
+                    },
+                    """
+                    new RevenueGlobe
+                    {
+                        InitialSelectedRegion = "EMEA",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Live feed",
+                    "Push live orders directly into the globe via AddPayment(city, amount) to launch arcs and increment today's totals.",
+                    _ => new RevenueGlobeLiveFeedDemo(),
+                    """
+                    globe.AddPayment("Tokyo", 480);
+                    """),
+                new ComponentDemoSection(
+                    "Reduced motion",
+                    "Under Reduced motion, drift and flying arcs give way to calm static still arcs.",
+                    _ => new RevenueGlobe
+                    {
+                        Title = "Reduced motion snapshot",
+                        Subtitle = "Static full arcs with no drift or animated heads.",
+                        MotionLevel = ArcMotionLevel.Reduced,
+                    },
+                    """
+                    new RevenueGlobe
+                    {
+                        MotionLevel = ArcMotionLevel.Reduced,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Stacks the globe and regional breakdown vertically for narrow viewports.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new RevenueGlobe { CompactLayout = true }],
+                    },
+                    """
+                    new RevenueGlobe
+                    {
+                        CompactLayout = true,
                     };
                     """),
             ],
             [
-                new("Cities", "IReadOnlyList<RevenueCityFlow>", "DefaultCities (12)", "Origin cities with lat/lon coordinates, region, and daily USD revenue."),
-                new("SelectCity(cityName)", "method", "string?", "Flies the globe camera to a city and launches a glowing payment arc."),
-                new("SelectRegion(region)", "method", "\"All\" | \"Americas\" | \"EMEA\" | \"APAC\"", "Filters active flows and rotates the globe to the region centroid."),
-                new("TogglePlayback()", "method", "—", "Starts or pauses the 24-hour UTC payment stream replay."),
-                new("SetHour(hour)", "method", "0..24", "Scrubs the UTC timeline clock and cumulative metrics."),
+                new("Cities", "IReadOnlyList<RevenueCityFlow>", "DefaultCities (41)", "Global cities with coordinates, region, and daily volume."),
+                new("AutoDrift", "bool", "false", "Enables idle ±43° back-and-forth yaw drift (4°/s) and ambient payment arcs."),
+                new("AutoPlay", "bool", "false", "Starts 24-hour UTC replay automatically."),
+                new("SelectCity(cityName)", "method", "string?", "Flies along a great circle to the city and launches a payment arc."),
+                new("SelectRegion(region)", "method", "\"All\" | \"Americas\" | \"EMEA\" | \"APAC\"", "Flies to the region centroid and labels its top 3 cities."),
+                new("AddPayment(city, amount)", "method", "string, double", "Launches a live payment arc and updates revenue totals."),
             ]);
 
         // 3. CustomerGalaxy
@@ -131,55 +197,117 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Customer galaxy",
-                    "480-account luminous 3-arm spiral galaxy sized by ARR and colored by health, spiraling on 60Hz springs into labeled Plan, Region, or Health clusters with cluster fly-in and synced totals.",
-                    _ => new BlockGroupShowcase
+                    "2,400 accounts (~$6M MRR) arranged in a tilted 2-armed spiral disc rotating at 0.028 rad/s (slowing on hover) that morphs on staggered wander + clockwise swirl springs into sunflower-packed Plan, Region, Health, and Industry clusters.",
+                    _ => new CustomerGalaxy
                     {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("customer-galaxy")],
+                        AutoRotate = true,
                     },
                     """
                     using AwA.Arc.Blocks;
 
                     new CustomerGalaxy
                     {
-                        Title = "Customer ARR galaxy",
-                        OnReady = g => g.SetGroupMode("health"),
+                        AutoRotate = true,
                     };
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom portfolio · Top strategic accounts",
-                    "Bind a smaller named strategic book while keeping spring clustering, pan/zoom, and health filtering.",
+                    "Clusters",
+                    "Grouped by Plan with non-overlapping sunflower discs and floating two-line cluster headers.",
                     _ => new CustomerGalaxy
                     {
-                        Title = "Strategic accounts watch",
-                        Subtitle = "Focused executive view of top enterprise renewals and risk cohorts.",
+                        Title = "Accounts by plan",
+                        Subtitle = "Solo, Team, Business, and Corporate accounts packed by MRR.",
+                        InitialGroupMode = "plan",
+                        AutoRotate = true,
+                    },
+                    """
+                    new CustomerGalaxy
+                    {
+                        InitialGroupMode = "plan",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Focused cluster",
+                    "Zoomed smoothly into a single cluster while siblings dim to 16% and totals update to match.",
+                    _ => new CustomerGalaxy
+                    {
+                        Title = "Focused region · Meridian",
+                        Subtitle = "Click Show all or another region row to switch focus.",
+                        InitialGroupMode = "region",
+                        InitialFocusCluster = "Meridian",
+                    },
+                    """
+                    new CustomerGalaxy
+                    {
+                        InitialGroupMode = "region",
+                        InitialFocusCluster = "Meridian",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Side panel",
+                    "Places the totals, breakdown, and largest accounts beside the galaxy stage.",
+                    _ => new CustomerGalaxy
+                    {
+                        Title = "Executive portfolio view",
+                        Subtitle = "Side-by-side stage and live account breakdown.",
+                        SidePanel = true,
+                        AutoRotate = true,
+                    },
+                    """
+                    new CustomerGalaxy
+                    {
+                        SidePanel = true,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Your data · Strategic accounts",
+                    "Pass any custom GalaxyCustomer collection while keeping spiral packing, swirl morphing, and pan/zoom.",
+                    _ => new CustomerGalaxy
+                    {
+                        Title = "Strategic renewals",
+                        Subtitle = "Focused executive book of top enterprise accounts.",
                         Customers =
                         [
-                            new("s1", "Orbital Health", "Enterprise", "Healthy", 480_000, 620, 0.3, 0.28),
-                            new("s2", "Aether Bank", "Enterprise", "Healthy", 410_000, 540, 1.5, 0.34),
-                            new("s3", "Kinetix Freight", "Enterprise", "Watch", 320_000, 410, 2.7, 0.50),
-                            new("s4", "Boreal Energy", "Enterprise", "At Risk", 295_000, 360, 4.1, 0.72),
-                            new("s5", "Halcyon Bio", "Mid-Market", "Healthy", 185_000, 220, 5.2, 0.46),
-                            new("s6", "Summit Retail", "Mid-Market", "Watch", 140_000, 175, 0.9, 0.64),
-                            new("s7", "Prism Media", "Growth", "Healthy", 92_000, 110, 3.3, 0.68),
-                            new("s8", "Alder Systems", "Growth", "At Risk", 74_000, 88, 4.9, 0.84),
+                            new("s1", "Orbital Health", "Corporate", "Growing", 480_000, 620, 0, 0, "Aurora", "Biotech", "Ada Abernathy", "Second team onboarded"),
+                            new("s2", "Aether Bank", "Corporate", "Steady", 410_000, 540, 0, 0, "Meridian", "Banking", "Bruno Castellan", "Quarterly review done"),
+                            new("s3", "Kinetix Freight", "Corporate", "Cooling", 320_000, 410, 0, 0, "Harbor", "Shipping", "Celia Dunmore", "Fewer active seats"),
+                            new("s4", "Boreal Energy", "Corporate", "At risk", 295_000, 360, 0, 0, "Highlands", "Analytics", "Dario Eastbrook", "Renewal in 12 days"),
+                            new("s5", "Halcyon Bio", "Business", "Growing", 185_000, 220, 0, 0, "Aurora", "Biotech", "Elin Fairholm", "Upgrade call booked"),
+                            new("s6", "Summit Retail", "Business", "Cooling", 140_000, 175, 0, 0, "Meridian", "Commerce", "Farah Greaves", "Champion changed roles"),
+                            new("s7", "Prism Media", "Team", "Steady", 92_000, 110, 0, 0, "Harbor", "Gaming", "Gideon Hollins", "Renewal on track"),
+                            new("s8", "Alder Systems", "Team", "At risk", 74_000, 88, 0, 0, "Aurora", "Analytics", "Hana Ingram", "Open escalation"),
                         ],
                     },
                     """
                     new CustomerGalaxy
                     {
-                        Title = "Strategic accounts watch",
+                        Title = "Strategic renewals",
                         Customers = strategicAccounts,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Responsive single-column stacking below 620px.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new CustomerGalaxy { CompactLayout = true }],
+                    },
+                    """
+                    new CustomerGalaxy
+                    {
+                        CompactLayout = true,
                     };
                     """),
             ],
             [
-                new("Customers", "IReadOnlyList<GalaxyCustomer>", "DefaultCustomers (480)", "Accounts with Tier, HealthBand, ArrUsd, Seats, and spiral coordinates."),
-                new("SetGroupMode(mode)", "method", "\"galaxy\" | \"tier\" | \"region\" | \"health\"", "Spring-morphs every star between the spiral galaxy and labeled clusters."),
-                new("FlyToCluster(name, index)", "method", "—", "Smoothly zooms and pans the camera into a cluster."),
-                new("SelectCustomer(id)", "method", "string", "Highlights an account on canvas and updates the KPI readout."),
-                new("ResetView()", "method", "—", "Smoothly resets pan and zoom to 1.0× fit-all."),
+                new("Customers", "IReadOnlyList<GalaxyCustomer>", "DefaultCustomers (2,400)", "Seeded 2,400-account dataset (~$6M MRR)."),
+                new("InitialGroupMode", "string", "\"all\"", "\"all\", \"plan\", \"region\", \"health\", or \"industry\"."),
+                new("AutoRotate", "bool", "false", "Enables gentle 0.028 rad/s rotation that pauses smoothly when hovering."),
+                new("SidePanel", "bool", "false", "Places totals and breakdown in a side column beside the stage."),
+                new("SetGroupMode(mode)", "method", "string", "Triggers staggered wander + clockwise swirl spring morph into clusters."),
+                new("FlyToCluster(name)", "method", "string", "Flies camera to a cluster and dims siblings."),
             ]);
 
         // 4. SemanticZoom
@@ -187,47 +315,71 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Semantic zoom",
-                    "Continuous infinite-zoom canvas map revealing Organization → Teams → Projects → Tasks & People with LOD crossfading, click-to-fly camera springs, breadcrumbs, guided tour, and synchronized minimap.",
-                    _ => new BlockGroupShowcase
-                    {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("semantic-zoom")],
-                    },
+                    "Harbor Line Transit (5 teams, 22 projects, ~150 tasks): continuous 1×–53× zoom with van Wijk flights, multi-scale dot grid, 9 smoothed LOD layers, clickable task checklists at deep zoom, guided tour, breadcrumbs, and live minimap.",
+                    _ => new SemanticZoom(),
                     """
                     using AwA.Arc.Blocks;
 
-                    new SemanticZoom
-                    {
-                        Title = "Semantic organization zoom",
-                        OnReady = map => map.FlyToTeam("platform"),
-                    };
+                    new SemanticZoom();
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom hierarchy · Release launch map",
-                    "Pass custom SemanticTeam trees to map any release train, portfolio, or architecture hierarchy.",
+                    "Guided tour",
+                    "Runs the 7-stop automated van Wijk camera tour from Operations down to individual task checklists and back out; any pan or click hands control back immediately.",
+                    _ => new SemanticZoom
+                    {
+                        Title = "Harbor Line Transit · Guided tour",
+                        Subtitle = "Automated 7-stop van Wijk flight across teams, projects, and tasks.",
+                        AutoStartTour = true,
+                    },
+                    """
+                    new SemanticZoom
+                    {
+                        AutoStartTour = true,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Side panel",
+                    "Syncs a side inspector listing the current scope's children or interactive task checklist.",
+                    _ => new SemanticZoom
+                    {
+                        Title = "Harbor Line Transit · Inspector",
+                        Subtitle = "Click any team, project, or task on canvas or in the side panel.",
+                        SidePanel = true,
+                    },
+                    """
+                    new SemanticZoom
+                    {
+                        SidePanel = true,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Your data · Release launch map",
+                    "Pass any SemanticTeam hierarchy to map release trains, engineering portfolios, or architecture trees.",
                     _ => new SemanticZoom
                     {
                         Title = "v3.0 Launch readiness map",
-                        Subtitle = "Zoom from release tracks down to launch blockers and owners.",
+                        Subtitle = "Zoom from release tracks down to launch blockers and checklists.",
                         Teams =
                         [
-                            new("web", "Web & Docs", "Marketing site, interactive docs, and changelog.", 8, 42, 0,
+                            new("web", "Web & Docs", "Marketing site, interactive docs, and changelog.", 8, 82, 0,
                             [
                                 new("p-site", "Launch Microsite", "Clara V.", 90,
                                 [
                                     new("lt1", "Interactive hero canvas", "Clara V.", "Done", 5),
                                     new("lt2", "Pricing FAQ audit", "Theo M.", "In Review", 3),
-                                ]),
-                            ]),
-                            new("infra", "Cloud Infra", "Edge routing, multi-region failover, and telemetry.", 10, 56, 3,
+                                    new("lt5", "Changelog video cut", "Nina P.", "In Progress", 3),
+                                ], "Public launch microsite and interactive showcase."),
+                            ], "Clara V."),
+                            new("infra", "Cloud Infra", "Edge routing, multi-region failover, and telemetry.", 10, 68, 2,
                             [
                                 new("p-edge", "Global Edge Cutover", "Kenji S.", 74,
                                 [
                                     new("lt3", "EU-West read replicas", "Kenji S.", "Done", 8),
                                     new("lt4", "Load-test 120k rps", "Sonia R.", "In Progress", 8),
-                                ]),
-                            ]),
+                                    new("lt6", "Failover runbook drill", "Devon L.", "Blocked", 5),
+                                ], "Zero-downtime global edge network cutover."),
+                            ], "Kenji S."),
                         ],
                     },
                     """
@@ -237,12 +389,29 @@ public static partial class ComponentDemoRegistry
                         Teams = launchTeams,
                     };
                     """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Compact framing for smaller screens with responsive stage height.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new SemanticZoom { CompactLayout = true }],
+                    },
+                    """
+                    new SemanticZoom
+                    {
+                        CompactLayout = true,
+                    };
+                    """),
             ],
             [
-                new("Teams", "IReadOnlyList<SemanticTeam>", "DefaultTeams (3)", "Hierarchical teams → projects → tasks & assignees rendered on the map."),
-                new("FlyToTeam(teamId)", "method", "string", "Smoothly flies the camera into a team territory (Level 2)."),
-                new("FlyToProject(teamId, projectId)", "method", "string, string", "Flies deeper into a project so individual tasks & people fade in (Level 3)."),
-                new("FitAll()", "method", "—", "Returns camera to the full organization overview (Level 1)."),
+                new("Teams", "IReadOnlyList<SemanticTeam>", "DefaultTeams (5)", "Harbor Line Transit: 5 teams, 22 projects, ~150 tasks."),
+                new("AutoStartTour", "bool", "false", "Starts the 7-stop guided van Wijk tour automatically."),
+                new("SidePanel", "bool", "false", "Displays a synced scope & checklist inspector beside the map."),
+                new("FlyToTeam(teamId)", "method", "string", "Flies along a van Wijk curve into a team territory."),
+                new("FlyToProject(teamId, projectId)", "method", "string, string", "Flies into a project card so task tiles and titles crossfade in."),
+                new("ToggleTour()", "method", "—", "Starts or stops the guided camera tour."),
+                new("FitAll()", "method", "—", "Flies back to the full organization overview."),
             ]);
 
         // 5. LayoutMorph
@@ -250,53 +419,86 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Layout morph",
-                    "24 curated cards flying on staggered 60Hz springs across Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with drag-to-spin physics and an open-card detail view.",
-                    _ => new BlockGroupShowcase
-                    {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("layout-morph")],
-                    },
+                    "The Harbor Lane spring edit (24 cards: 14 desk pieces and 10 designers) gliding on staggered 3D perspective springs with flight lift & banking tilt across Grid, Masonry, List, Stack, Carousel, and 3D Helix—complete with drag-to-spin physics and open-to-detail sheet morphing.",
+                    _ => new LayoutMorph(),
                     """
                     using AwA.Arc.Blocks;
 
-                    new LayoutMorph
-                    {
-                        Title = "Multi-layout gallery morph",
-                        OnReady = morph => morph.SetMode("helix"),
-                    };
+                    new LayoutMorph();
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom collection · Design tokens & primitives",
-                    "Reuse LayoutMorph with any MorphCardItem set for product catalogs, team rosters, or media galleries.",
+                    "Catalogue · Carousel",
+                    "The 14 desk pieces starting in the 3D cylindrical Carousel view—drag or scroll to spin and snap with velocity.",
                     _ => new LayoutMorph
                     {
-                        Title = "Arc design system modules",
-                        Subtitle = "Switch between Grid, Masonry, List, Fan, Carousel, and 3D Helix.",
-                        Items =
-                        [
-                            new("d1", "OKLCH Color", "Foundations", "38 tokens", "Perceptually uniform light & dark palettes.", 0),
-                            new("d2", "Spring Motion", "Physics", "120 Hz", "Velocity-preserving interruptible springs.", 1),
-                            new("d3", "Glass Surfaces", "Materials", "Backdrop", "Real-time GPU Gaussian blur & specular rims.", 2),
-                            new("d4", "Data Charts", "Analytics", "14 charts", "Zero-alloc retained canvas visualizations.", 3),
-                            new("d5", "Mobile Kit", "Touch", "36 controls", "44px touch targets, sheets, and wheel pickers.", 4),
-                            new("d6", "AOT Runtime", "Engine", "0 reflect", "Native AOT safe trimming across all packages.", 5),
-                            new("d7", "Command Bar", "Navigation", "⌘K", "Fuzzy search palette with keyboard roving focus.", 0),
-                            new("d8", "Docked Tabs", "Chrome", "Magnetic", "Spring-gliding active pills and dock magnification.", 1),
-                        ],
+                        Title = "Spring desk catalogue",
+                        Subtitle = "14 pieces on a 3D ring. Drag to spin or click a piece to open its detail sheet.",
+                        Items = LayoutMorph.CreatePieces(),
+                        InitialMode = "carousel",
                     },
                     """
                     new LayoutMorph
                     {
-                        Title = "Arc design system modules",
-                        Items = designModules,
+                        Items = pieces,
+                        InitialMode = "carousel",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Team · Stack fan",
+                    "The 10 designers fanned in a curved Stack deck—hover any card to pull it up and forward along its rotated axes.",
+                    _ => new LayoutMorph
+                    {
+                        Title = "Meet the designers",
+                        Subtitle = "Hover a card in the fan to lift it, or click to inspect their bio.",
+                        Items = LayoutMorph.CreateDesigners(),
+                        InitialMode = "stack",
+                    },
+                    """
+                    new LayoutMorph
+                    {
+                        Items = designers,
+                        InitialMode = "stack",
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Helix & flat framing",
+                    "Unframed (Framed = false) starting in the 3D vertical Helix spiral (10 cards per turn, −0.24 rad camera tilt).",
+                    _ => new LayoutMorph
+                    {
+                        Title = "3D Helix · Unframed",
+                        Subtitle = "Drag horizontally or vertically to spin along the 3D spiral.",
+                        InitialMode = "helix",
+                        Framed = false,
+                    },
+                    """
+                    new LayoutMorph
+                    {
+                        InitialMode = "helix",
+                        Framed = false,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Adapts card counts, padding, and stacked detail sheet geometry below 720px / 520px.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new LayoutMorph { CompactLayout = true }],
+                    },
+                    """
+                    new LayoutMorph
+                    {
+                        CompactLayout = true,
                     };
                     """),
             ],
             [
-                new("Items", "IReadOnlyList<MorphCardItem>", "DefaultItems (24)", "Cards rendered with procedural artwork, category, metric, and detail."),
-                new("SetMode(mode)", "method", "\"grid\" | \"masonry\" | \"list\" | \"fan\" | \"carousel\" | \"helix\"", "Triggers staggered 60Hz spring flight to the target spatial layout."),
-                new("SelectCardById(id, openDetail)", "method", "openDetail = false", "Selects a card and optionally opens its expanded detail view."),
+                new("Items", "IReadOnlyList<MorphCardItem>", "DefaultItems (24)", "Harbor Lane spring edit (14 desk pieces + 10 designers)."),
+                new("InitialMode", "string", "\"grid\"", "\"grid\", \"masonry\", \"list\", \"stack\", \"carousel\", or \"helix\"."),
+                new("Framed", "bool", "true", "Renders with or without the outer card border frame."),
+                new("SetMode(mode)", "method", "string", "Triggers distance-staggered 3D spring flight with arc lift & bank tilt."),
+                new("SelectCardById(id, openDetail)", "method", "string, bool", "Focuses a card and optionally morphs it open into its detail sheet."),
             ]);
 
         // 6. ExplodedView
@@ -304,29 +506,38 @@ public static partial class ComponentDemoRegistry
             [
                 new ComponentDemoSection(
                     "Exploded view",
-                    "Live 5-layer Tally phone screen built in 3D perspective: layers tip back, separate with flat-space callout labels & leader lines, take turns in focus across 7 story stops, and reassemble into one calm surface.",
-                    _ => new BlockGroupShowcase
-                    {
-                        Group = showpiecesGroup,
-                        Blocks = [InfoOf("exploded-view")],
-                    },
+                    "Stride Ledger 5-layer mobile screen (Base, Grid, Data, Controls, Overlay) projected through 3D perspective (2400px, rotateX 60°, rotateZ −40°, 136px layer gap) on an overdamped ScrollFollow spring (k=330, c=60) with animated bottom-up callouts and 7 story stops.",
+                    _ => new ExplodedView(),
                     """
                     using AwA.Arc.Blocks;
 
-                    new ExplodedView
-                    {
-                        Title = "Built in layers",
-                        OnStopChange = stop => Console.WriteLine($"Stop {stop}"),
-                    };
+                    new ExplodedView();
                     """,
                     IsHero: true),
                 new ComponentDemoSection(
-                    "Custom stack · Platform architecture layers",
-                    "Supply custom ExplodedLayer metadata to explain system architecture, design tokens, or hardware strata.",
+                    "Slider progress",
+                    "Scrub continuous 0–100% progress with quick stop presets to see tilt lead separation on open and separation lead tilt on close.",
+                    _ => new ExplodedView
+                    {
+                        Title = "Continuous progress control",
+                        Subtitle = "Scrub or jump across 0–100% to inspect how tilt, spread, and callout leaders choreograph.",
+                        ShowSlider = true,
+                        InitialStop = 0,
+                    },
+                    """
+                    new ExplodedView
+                    {
+                        ShowSlider = true,
+                        InitialStop = 0,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Custom layers · Architecture stack",
+                    "Supply your own ExplodedLayer strata to explain software runtimes, token systems, or hardware stacks.",
                     _ => new ExplodedView
                     {
                         Title = "Runtime architecture stack",
-                        Subtitle = "Inspect how AwA.Arc composes native graphics, springs, signals, and storage.",
+                        Subtitle = "Inspect how AwA.Arc composes storage, transport, state, springs, and UI surfaces.",
                         Layers =
                         [
                             new("storage", "Storage & Cache", "Indexed local store", "WAL-backed snapshots, offline sync queue, and deterministic replay logs.", 0),
@@ -343,13 +554,142 @@ public static partial class ComponentDemoRegistry
                         Layers = architectureLayers,
                     };
                     """),
+                new ComponentDemoSection(
+                    "Reduced motion",
+                    "Discretizes the pose: flat at the two end stops and fully separated at every layer stop with no intermediate motion.",
+                    _ => new ExplodedView
+                    {
+                        Title = "Reduced motion stops",
+                        Subtitle = "Instant discrete transitions between assembled and exploded stops.",
+                        MotionLevel = ArcMotionLevel.Reduced,
+                    },
+                    """
+                    new ExplodedView
+                    {
+                        MotionLevel = ArcMotionLevel.Reduced,
+                    };
+                    """),
+                new ComponentDemoSection(
+                    "Narrow container",
+                    "Tall composition (rotateX 62°, rotateZ −20°, 150px gap) with stacked story stops below the stage.",
+                    _ => new Div
+                    {
+                        Class = "max-w-[440px] mx-auto w-full",
+                        Children = [new ExplodedView { CompactLayout = true }],
+                    },
+                    """
+                    new ExplodedView
+                    {
+                        CompactLayout = true,
+                    };
+                    """),
             ],
             [
-                new("Layers", "IReadOnlyList<ExplodedLayer>", "DefaultLayers (5)", "Five layers bottom-to-top: Surface, Layout Grid, Content, Controls, Floating."),
-                new("SetStop(stop)", "method", "0..6", "Steps through 0 (Assembled), 1–5 (each layer in focus), and 6 (Reassembled)."),
-                new("SetExplodePercent(percent)", "method", "0..100", "Smoothly springs the 3D tilt and layer separation depth."),
-                new("SelectLayer(id)", "method", "string", "Focuses a layer and auto-expands to 75% if currently collapsed."),
-                new("OnStopChange", "Action<int>?", "null", "Callback fired whenever the focused story stop changes."),
+                new("Layers", "IReadOnlyList<ExplodedLayer>", "DefaultLayers (5)", "Stride Ledger: Base, Grid, Data, Controls, Overlay."),
+                new("InitialStop", "int", "3", "Starting story stop (0 Assembled, 1..5 layer focus, 6 Reassembled)."),
+                new("ShowSlider", "bool", "false", "Shows continuous 0–100% progress bar and quick percentage presets."),
+                new("SetStop(stop)", "method", "0..6", "Springs progress smoothly to the selected story stop."),
+                new("SetExplodePercent(percent)", "method", "0..100", "Springs continuous 0..100% explosion progress on ScrollFollow."),
+                new("SelectLayer(id)", "method", "string", "Focuses a layer and expands if currently collapsed."),
             ]);
+    }
+
+    private sealed partial class ActivityTerrainLiveDemo : Component
+    {
+        private readonly State<uint> _seed = new(20260302);
+        private ActivityTerrain? _terrain;
+
+        protected override Node Build()
+        {
+            uint seed = _seed.Value;
+            var metrics = ActivityTerrain.CreateSeededMetrics(seed);
+            var nextBtn = new UIButton
+            {
+                Class = "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-foreground cursor-pointer",
+                OnClick = _ =>
+                {
+                    uint next = _seed.Peek() + 7;
+                    _seed.Value = next;
+                    if (_terrain is not null)
+                    {
+                        _terrain.Metrics = ActivityTerrain.CreateSeededMetrics(next);
+                        _terrain.RefreshData();
+                    }
+                },
+                Children = [new UIText("↻ Load next week (wave morph)")],
+            };
+            nextBtn.Attributes["type"] = "button";
+
+            return new Div
+            {
+                Class = "flex flex-col gap-3",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center justify-between gap-2",
+                        Children =
+                        [
+                            new UIText($"Week seed #{seed}") { Class = "text-xs text-muted tabular-nums" },
+                            nextBtn,
+                        ],
+                    },
+                    new ActivityTerrain
+                    {
+                        Title = "Live weekly feed",
+                        Subtitle = "Click Load next week to watch every bar morph on a diagonal wave.",
+                        Metrics = metrics,
+                        OnReady = t => _terrain = t,
+                    },
+                ],
+            };
+        }
+    }
+
+    private sealed partial class RevenueGlobeLiveFeedDemo : Component
+    {
+        private static readonly string[] s_feedCities = ["Tokyo", "Zurich", "Boston", "Osaka", "Copenhagen", "Rio de Janeiro", "Delhi", "Perth"];
+        private int _cursor;
+        private RevenueGlobe? _globe;
+
+        protected override Node Build()
+        {
+            var sendBtn = new UIButton
+            {
+                Class = "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-foreground cursor-pointer",
+                OnClick = _ =>
+                {
+                    string city = s_feedCities[_cursor++ % s_feedCities.Length];
+                    double amt = 180 + (_cursor * 137 % 920);
+                    _globe?.AddPayment(city, amt);
+                },
+                Children = [new UIText("⚡ Send live payment arc")],
+            };
+            sendBtn.Attributes["type"] = "button";
+
+            return new Div
+            {
+                Class = "flex flex-col gap-3",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center justify-between gap-2",
+                        Children =
+                        [
+                            new UIText("Inject individual orders to fire live payment arcs to Denver HQ.") { Class = "text-xs text-muted" },
+                            sendBtn,
+                        ],
+                    },
+                    new RevenueGlobe
+                    {
+                        Title = "Live order stream",
+                        Subtitle = "Each order launches a lifted 4-tier great-circle arc and HQ arrival ring.",
+                        AutoDrift = true,
+                        OnReady = g => _globe = g,
+                    },
+                ],
+            };
+        }
     }
 }

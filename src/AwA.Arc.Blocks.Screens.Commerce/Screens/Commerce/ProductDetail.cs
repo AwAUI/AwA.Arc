@@ -197,6 +197,17 @@ public sealed partial class ProductDetail : Component
         new("mobile", "Mobile"),
     ];
 
+    private static readonly SegmentedOption[] s_reviewSortOptions =
+    [
+        new("helpful", "Helpful"),
+        new("newest", "Newest"),
+        new("highest", "Top"),
+    ];
+
+    private static readonly SvgDocument[] s_perkIcons = [ArcIcons.Package, ArcIcons.RotateCcw, ArcIcons.ShieldCheck];
+    private static readonly Dictionary<string, SvgDocument> s_sparklineCache = new(StringComparer.Ordinal);
+    private static readonly SvgDocument s_emptySparkline = SvgDocument.Parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 28\"></svg>");
+
     private static readonly (string Id, string Label)[] s_productTabs =
     [
         ("overview", "Overview"),
@@ -549,6 +560,17 @@ public sealed partial class ProductDetail : Component
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
     private readonly PathBuilder _pathBuilder = new();
 
+    // ---- Paint & Query Caches (zero per-frame LINQ / array / Stroke allocations) ----
+    private AnalyticsSeriesData? _cachedAnalyticsSeries;
+    private int _cachedAnalyticsDays;
+    private string? _cachedAnalyticsMetric;
+    private double _cachedAnalyticsAvgPrice;
+    private string? _cachedSfImagesFinishId;
+    private List<ProductPhotoSpec>? _cachedSfImagesSource;
+    private IReadOnlyList<ProductPhotoSpec>? _cachedSfImages;
+    private float _cachedSheenWidth = -1f;
+    private Stroke _cachedSheenStroke = s_medStroke;
+
     // ---- Diagnostics (for fidelity & perf tests) ----
     internal int BuildCount { get; private set; }
     internal int PaintCount { get; private set; }
@@ -629,11 +651,51 @@ public sealed partial class ProductDetail : Component
     public int? ReviewStarFilter => _reviewStarFilter;
     public string ReviewSort => _reviewSort;
     public string? ToastMessage => _toastMessage;
-    public int TotalOnHand => _variantKeys.Sum(GetOnHand);
-    public int TotalCommitted => _variantKeys.Sum(GetCommitted);
+    public int TotalOnHand
+    {
+        get
+        {
+            int sum = 0;
+            for (int i = 0; i < _variantKeys.Count; i++) sum += GetOnHand(_variantKeys[i]);
+            return sum;
+        }
+    }
+
+    public int TotalCommitted
+    {
+        get
+        {
+            int sum = 0;
+            for (int i = 0; i < _variantKeys.Count; i++) sum += GetCommitted(_variantKeys[i]);
+            return sum;
+        }
+    }
+
     public int TotalAvailable => TotalOnHand - TotalCommitted;
-    public int TotalIncoming => _transferReceived ? 0 : DefaultTransfer.Items.Values.Sum();
-    public int LowOrOutVariantCount => _variantKeys.Count(k => !string.Equals(GetStockLevel(k), "in", StringComparison.Ordinal));
+
+    public int TotalIncoming
+    {
+        get
+        {
+            if (_transferReceived) return 0;
+            int sum = 0;
+            foreach (var kv in DefaultTransfer.Items) sum += kv.Value;
+            return sum;
+        }
+    }
+
+    public int LowOrOutVariantCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _variantKeys.Count; i++)
+            {
+                if (!string.Equals(GetStockLevel(_variantKeys[i]), "in", StringComparison.Ordinal)) count++;
+            }
+            return count;
+        }
+    }
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
@@ -1499,7 +1561,7 @@ public sealed partial class ProductDetail : Component
 
         var centerColumn = new Div
         {
-            Class = "flex flex-1 flex-col min-w-0 min-h-0 bg-background",
+            Class = "flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-background",
             Children = [headerLeaf, mainLeaf],
         };
 
@@ -1575,7 +1637,7 @@ public sealed partial class ProductDetail : Component
         return BlockParts.Style(
             root,
             "arc-screen-product-detail",
-            "relative flex flex-row w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
+            "@container relative flex flex-row w-full h-[760px] min-w-0 overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting outline-none",
             Class,
             Rest);
     }
@@ -1765,10 +1827,10 @@ public sealed partial class ProductDetail : Component
             return;
         }
 
-        double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
+        double rawDt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        double dt = rawDt <= 0.0 ? 0.016 : Math.Clamp(rawDt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1889,9 +1951,12 @@ public sealed partial class ProductDetail : Component
     private void HandleOverviewGalleryPointerMove(PointerEvent e)
     {
         if (!TryToLocal(_gallerySurfaceRef.Current, e.Position, out var pt, out var rect)) return;
+        float nx = Math.Clamp(pt.X / MathF.Max(1f, rect.Width), 0f, 1f);
+        float ny = Math.Clamp(pt.Y / MathF.Max(1f, rect.Height), 0f, 1f);
+        if (_overviewHovered && MathF.Abs(nx - _overviewLightX) < 0.002f && MathF.Abs(ny - _overviewLightY) < 0.002f) return;
         _overviewHovered = true;
-        _overviewLightX = Math.Clamp(pt.X / MathF.Max(1f, rect.Width), 0f, 1f);
-        _overviewLightY = Math.Clamp(pt.Y / MathF.Max(1f, rect.Height), 0f, 1f);
+        _overviewLightX = nx;
+        _overviewLightY = ny;
         (_gallerySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
@@ -2194,14 +2259,24 @@ public sealed partial class ProductDetail : Component
     private void HandleStorefrontPointerMove(PointerEvent e)
     {
         if (!TryToLocal(_storefrontSurfaceRef.Current, e.Position, out var pt, out var rect)) return;
-        _storefrontHovered = true;
-        _storefrontLightX = Math.Clamp(pt.X / MathF.Max(1f, rect.Width), 0f, 1f);
-        _storefrontLightY = Math.Clamp(pt.Y / MathF.Max(1f, rect.Height), 0f, 1f);
+        float nx = Math.Clamp(pt.X / MathF.Max(1f, rect.Width), 0f, 1f);
+        float ny = Math.Clamp(pt.Y / MathF.Max(1f, rect.Height), 0f, 1f);
 
-        if (_carouselDragging && e.PointerId == _carouselDragPointerId)
+        bool draggingThis = _carouselDragging && e.PointerId == _carouselDragPointerId;
+        if (draggingThis)
         {
-            _carouselDragOffsetPx = pt.X - _carouselDragStartX;
+            float nextOffset = pt.X - _carouselDragStartX;
+            if (MathF.Abs(nextOffset - _carouselDragOffsetPx) < 0.25f) return;
+            _carouselDragOffsetPx = nextOffset;
         }
+        else if (_storefrontHovered && MathF.Abs(nx - _storefrontLightX) < 0.002f && MathF.Abs(ny - _storefrontLightY) < 0.002f)
+        {
+            return;
+        }
+
+        _storefrontHovered = true;
+        _storefrontLightX = nx;
+        _storefrontLightY = ny;
         (_storefrontSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
@@ -2465,7 +2540,13 @@ public sealed partial class ProductDetail : Component
                 new Point(cx - 8f * s, archTopY + 10f * s),
                 new Point(cx - 4f * s, archTopY + 14f * s))
             .ToPath();
-        dc.StrokePath(sheenPath, ArcColor.WithOpacity(glazeSpec, 0.42), new Stroke(MathF.Max(1.8f, 3.2f * s), StrokeCap.Round));
+        float sheenW = MathF.Round(MathF.Max(1.8f, 3.2f * s) * 4f) * 0.25f;
+        if (sheenW != _cachedSheenWidth)
+        {
+            _cachedSheenWidth = sheenW;
+            _cachedSheenStroke = new Stroke(sheenW, StrokeCap.Round);
+        }
+        dc.StrokePath(sheenPath, ArcColor.WithOpacity(glazeSpec, 0.42), _cachedSheenStroke);
 
         // Inner negative-space arch portal (cutout showing warm backdrop & inner rim depth)
         float innerW = archW * 0.42f;
@@ -2801,13 +2882,36 @@ public sealed partial class ProductDetail : Component
         if (!string.Equals(_draft.Name, _saved.Name, StringComparison.Ordinal)) n++;
         if (!string.Equals(_draft.Summary, _saved.Summary, StringComparison.Ordinal)) n++;
         if (!string.Equals(_draft.Status, _saved.Status, StringComparison.Ordinal)) n++;
-        if (!_draft.Tags.SequenceEqual(_saved.Tags, StringComparer.Ordinal)) n++;
 
-        var dc = _draft.Channels.OrderBy(c => c, StringComparer.Ordinal);
-        var sc = _saved.Channels.OrderBy(c => c, StringComparer.Ordinal);
-        if (!dc.SequenceEqual(sc, StringComparer.Ordinal)) n++;
+        bool tagsSame = _draft.Tags.Count == _saved.Tags.Count;
+        if (tagsSame)
+        {
+            for (int i = 0; i < _draft.Tags.Count; i++)
+            {
+                if (!string.Equals(_draft.Tags[i], _saved.Tags[i], StringComparison.Ordinal)) { tagsSame = false; break; }
+            }
+        }
+        if (!tagsSame) n++;
 
-        if (!_draft.Images.Select(p => p.Id).SequenceEqual(_saved.Images.Select(p => p.Id), StringComparer.Ordinal)) n++;
+        bool channelsSame = _draft.Channels.Count == _saved.Channels.Count;
+        if (channelsSame)
+        {
+            for (int i = 0; i < _draft.Channels.Count; i++)
+            {
+                if (!_saved.Channels.Contains(_draft.Channels[i], StringComparer.Ordinal)) { channelsSame = false; break; }
+            }
+        }
+        if (!channelsSame) n++;
+
+        bool imgsSame = _draft.Images.Count == _saved.Images.Count;
+        if (imgsSame)
+        {
+            for (int i = 0; i < _draft.Images.Count; i++)
+            {
+                if (!string.Equals(_draft.Images[i].Id, _saved.Images[i].Id, StringComparison.Ordinal)) { imgsSame = false; break; }
+            }
+        }
+        if (!imgsSame) n++;
 
         for (int i = 0; i < _variantKeys.Count; i++)
         {
@@ -2837,10 +2941,18 @@ public sealed partial class ProductDetail : Component
     private AnalyticsSeriesData ComputeAnalyticsSeries()
     {
         int u = _analyticsRangeDays;
+        double avgPrice = ComputeWeightedAveragePrice();
+        if (_cachedAnalyticsSeries is not null
+            && _cachedAnalyticsDays == u
+            && string.Equals(_cachedAnalyticsMetric, _analyticsMetric, StringComparison.Ordinal)
+            && Math.Abs(_cachedAnalyticsAvgPrice - avgPrice) < 0.0001)
+        {
+            return _cachedAnalyticsSeries;
+        }
+
         int total = DefaultDailyUnits.Count;
         int start = Math.Max(0, total - u);
         int len = total - start;
-        double avgPrice = ComputeWeightedAveragePrice();
 
         var values = new double[len];
         var labels = new string[len];
@@ -2876,36 +2988,88 @@ public sealed partial class ProductDetail : Component
         double aov = orders > 0 ? Math.Round(revenue / orders, MidpointRounding.AwayFromZero) : 0.0;
         string rangeLabel = FormatAnalyticsDay(start, total) + " to " + FormatAnalyticsDay(total - 1, total);
 
-        return new AnalyticsSeriesData(values, labels, revenue, orders, sumUnits, conv, aov, trendPct, rangeLabel);
+        var result = new AnalyticsSeriesData(values, labels, revenue, orders, sumUnits, conv, aov, trendPct, rangeLabel);
+        _cachedAnalyticsSeries = result;
+        _cachedAnalyticsDays = u;
+        _cachedAnalyticsMetric = _analyticsMetric;
+        _cachedAnalyticsAvgPrice = avgPrice;
+        return result;
     }
 
     private IReadOnlyList<ProductPhotoSpec> GetStorefrontImages(string finishId)
     {
+        if (_cachedSfImages is not null
+            && ReferenceEquals(_cachedSfImagesSource, _draft.Images)
+            && string.Equals(_cachedSfImagesFinishId, finishId, StringComparison.Ordinal))
+        {
+            return _cachedSfImages;
+        }
+
         var fin = GetFinishSpec(finishId);
-        var filtered = _draft.Images.Where(img => fin.Images.Any(fi => string.Equals(fi.Id, img.Id, StringComparison.Ordinal))).ToList();
-        return filtered.Count > 0 ? filtered : fin.Images;
+        List<ProductPhotoSpec>? filtered = null;
+        for (int i = 0; i < _draft.Images.Count; i++)
+        {
+            var img = _draft.Images[i];
+            for (int j = 0; j < fin.Images.Count; j++)
+            {
+                if (string.Equals(fin.Images[j].Id, img.Id, StringComparison.Ordinal))
+                {
+                    filtered ??= new List<ProductPhotoSpec>(fin.Images.Count);
+                    filtered.Add(img);
+                    break;
+                }
+            }
+        }
+
+        IReadOnlyList<ProductPhotoSpec> result = filtered is { Count: > 0 } ? filtered : fin.Images;
+        _cachedSfImagesFinishId = finishId;
+        _cachedSfImagesSource = _draft.Images;
+        _cachedSfImages = result;
+        return result;
     }
 
     private ProductPhotoSpec GetVariantImage(string variantKey)
     {
-        string finishId = variantKey.Split(':')[0];
+        int sep = variantKey.IndexOf(':');
+        string finishId = sep > 0 ? variantKey[..sep] : variantKey;
         var fin = GetFinishSpec(finishId);
         if (fin.Images.Count > 0)
         {
-            var matchFirst = _draft.Images.FirstOrDefault(i => string.Equals(i.Id, fin.Images[0].Id, StringComparison.Ordinal));
-            if (matchFirst is not null) return matchFirst;
-            var matchAny = _draft.Images.FirstOrDefault(i => fin.Images.Any(fi => string.Equals(fi.Id, i.Id, StringComparison.Ordinal)));
-            if (matchAny is not null) return matchAny;
+            string firstId = fin.Images[0].Id;
+            for (int i = 0; i < _draft.Images.Count; i++)
+            {
+                if (string.Equals(_draft.Images[i].Id, firstId, StringComparison.Ordinal)) return _draft.Images[i];
+            }
+            for (int i = 0; i < _draft.Images.Count; i++)
+            {
+                string id = _draft.Images[i].Id;
+                for (int j = 0; j < fin.Images.Count; j++)
+                {
+                    if (string.Equals(fin.Images[j].Id, id, StringComparison.Ordinal)) return _draft.Images[i];
+                }
+            }
             return fin.Images[0];
         }
         return _draft.Images[0];
     }
 
     private static ProductFinishSpec GetFinishSpec(string finishId)
-        => DefaultFinishes.FirstOrDefault(f => string.Equals(f.Id, finishId, StringComparison.Ordinal)) ?? DefaultFinishes[0];
+    {
+        for (int i = 0; i < DefaultFinishes.Count; i++)
+        {
+            if (string.Equals(DefaultFinishes[i].Id, finishId, StringComparison.Ordinal)) return DefaultFinishes[i];
+        }
+        return DefaultFinishes[0];
+    }
 
     private static ProductSizeSpec GetSizeSpec(string sizeId)
-        => DefaultSizes.FirstOrDefault(s => string.Equals(s.Id, sizeId, StringComparison.Ordinal)) ?? DefaultSizes[0];
+    {
+        for (int i = 0; i < DefaultSizes.Count; i++)
+        {
+            if (string.Equals(DefaultSizes[i].Id, sizeId, StringComparison.Ordinal)) return DefaultSizes[i];
+        }
+        return DefaultSizes[0];
+    }
 
     private static string ResolveFinishForPhoto(string photoId, string fallbackFinishId)
     {
@@ -3194,9 +3358,24 @@ public sealed partial class ProductDetail : Component
         };
     }
 
+    private static SvgDocument GetCachedVariantSparklineSvg(string variantKey, double share)
+    {
+        if (s_sparklineCache.TryGetValue(variantKey, out var cached)) return cached;
+
+        int start = Math.Max(0, DefaultDailyUnits.Count - 30);
+        int count = DefaultDailyUnits.Count - start;
+        if (count <= 0) return s_emptySparkline;
+
+        var values = new double[count];
+        for (int i = 0; i < count; i++) values[i] = DefaultDailyUnits[start + i] * share;
+        var doc = BuildSparklineSvg(values);
+        s_sparklineCache[variantKey] = doc;
+        return doc;
+    }
+
     private static SvgDocument BuildSparklineSvg(IReadOnlyList<double> values)
     {
-        if (values.Count == 0) return SvgDocument.Parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 28\"></svg>");
+        if (values.Count == 0) return s_emptySparkline;
         double max = 1.0;
         for (int i = 0; i < values.Count; i++)
         {
@@ -3315,7 +3494,7 @@ public sealed partial class ProductDetail : Component
             {
                 var aside = new Div
                 {
-                    Class = "hidden lg:flex w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised min-h-0 overflow-hidden",
+                    Class = "hidden @[820px]:flex! w-[216px] shrink-0 flex-col border-r border-border-subtle bg-surface-raised min-h-0 overflow-hidden",
                     Children = [content],
                 };
                 aside.Attributes["data-slot"] = "arc-pd-sidebar";
@@ -3332,7 +3511,7 @@ public sealed partial class ProductDetail : Component
 
             return new Div
             {
-                Class = "lg:hidden absolute inset-0 z-30 bg-scrim",
+                Class = "@[820px]:hidden! absolute inset-0 z-30 bg-scrim",
                 OnPointerDown = _ => owner.SetNarrowSidebarOpen(false),
                 Children = [drawer],
             };
@@ -3590,7 +3769,7 @@ public sealed partial class ProductDetail : Component
             // Narrow menu trigger
             var menuBtn = new UIButton
             {
-                Class = "inline-flex lg:hidden size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                Class = "inline-flex @[820px]:hidden! size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
                 OnClick = _ => owner.SetNarrowSidebarOpen(!owner._narrowSidebarOpen),
                 Children = [BlockParts.Glyph(ArcIcons.Menu, "size-4")],
             };
@@ -3640,7 +3819,7 @@ public sealed partial class ProductDetail : Component
                             onProduct
                                 ? new Span
                                 {
-                                    Class = BlockParts.Cn("hidden sm:inline text-xs whitespace-nowrap", dirty > 0 ? "text-secondary font-medium" : "text-muted"),
+                                    Class = BlockParts.Cn("hidden @[560px]:inline! text-xs whitespace-nowrap", dirty > 0 ? "text-secondary font-medium" : "text-muted"),
                                     Children = [new UIText(metaText)],
                                 }
                                 : new Fragment(),
@@ -3661,7 +3840,7 @@ public sealed partial class ProductDetail : Component
                         Children =
                         [
                             BlockParts.Glyph(ArcIcons.RotateCcw, "size-3.5"),
-                            new Span { Class = "hidden sm:inline", Children = [new UIText("Discard")] },
+                            new Span { Class = "hidden @[500px]:inline!", Children = [new UIText("Discard")] },
                         ],
                     };
                     discardBtn.Attributes["type"] = "button";
@@ -3677,7 +3856,7 @@ public sealed partial class ProductDetail : Component
                     Children =
                     [
                         BlockParts.Glyph(ArcIcons.Eye, "size-3.5 text-secondary"),
-                        new Span { Class = "hidden sm:inline", Children = [new UIText("Preview")] },
+                        new Span { Class = "hidden @[460px]:inline!", Children = [new UIText("Preview")] },
                     ],
                 };
                 previewBtn.Attributes["type"] = "button";
@@ -3691,7 +3870,7 @@ public sealed partial class ProductDetail : Component
                 {
                     Disabled = !canSave && !justSaved,
                     Class = BlockParts.Cn(
-                        "inline-flex h-8 min-w-[76px] items-center justify-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-opacity disabled:opacity-45 disabled:cursor-default",
+                        "inline-flex h-8 min-w-[60px] @[460px]:min-w-[76px]! items-center justify-center gap-1.5 rounded-[8px] px-2.5 @[460px]:px-3! text-xs font-medium cursor-pointer transition-opacity disabled:opacity-45 disabled:cursor-default",
                         "bg-accent text-accent-foreground hover:opacity-95"),
                     OnClick = _ => owner.SaveChanges(),
                     Children =
@@ -3707,7 +3886,7 @@ public sealed partial class ProductDetail : Component
                 // Narrow Variant inspector toggle button
                 var variantToggle = new UIButton
                 {
-                    Class = "inline-flex lg:hidden size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    Class = "inline-flex @[1060px]:hidden! size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
                     OnClick = _ => owner.SetNarrowVariantOpen(!owner._narrowVariantOpen),
                     Children = [BlockParts.Glyph(ArcIcons.PanelRight, "size-4")],
                 };
@@ -3719,7 +3898,7 @@ public sealed partial class ProductDetail : Component
 
             var topRow = new Div
             {
-                Class = "flex items-center gap-3 px-4 pt-3 pb-2.5",
+                Class = "flex items-center gap-2.5 px-3.5 pt-3 pb-2.5 min-w-0 overflow-hidden",
                 Children =
                 [
                     menuBtn,
@@ -3757,14 +3936,14 @@ public sealed partial class ProductDetail : Component
 
                 headerChildren.Add(new Div
                 {
-                    Class = "flex items-center gap-1 px-4 border-t border-border-subtle/50 overflow-x-auto",
+                    Class = "flex items-center gap-1 px-3.5 border-t border-border-subtle/50 overflow-x-auto min-w-0",
                     Children = tabButtons,
                 });
             }
 
             var header = new Div
             {
-                Class = "flex flex-col border-b border-border-subtle bg-surface shrink-0",
+                Class = "flex flex-col border-b border-border-subtle bg-surface shrink-0 min-w-0 overflow-hidden",
                 Children = headerChildren,
             };
             header.Attributes["data-slot"] = "arc-pd-header";
@@ -3985,7 +4164,7 @@ public sealed partial class ProductDetail : Component
 
             var mediaCol = new Div
             {
-                Class = "flex w-[248px] max-w-full shrink-0 flex-col gap-2.5",
+                Class = "flex w-full @[560px]:w-[248px]! max-w-full shrink-0 flex-col gap-2.5 min-w-0",
                 Children =
                 [
                     stageWrap,
@@ -4079,7 +4258,7 @@ public sealed partial class ProductDetail : Component
 
             var detailsCol = new Div
             {
-                Class = "flex flex-1 min-w-[240px] flex-col gap-1.5",
+                Class = "flex flex-1 min-w-0 @[560px]:min-w-[240px]! flex-col gap-1.5",
                 Children =
                 [
                     new Div
@@ -4155,7 +4334,7 @@ public sealed partial class ProductDetail : Component
 
             var heroRow = new Div
             {
-                Class = "flex flex-wrap items-start gap-4 rounded-[12px] border border-border bg-surface p-3",
+                Class = "flex flex-col @[560px]:flex-row! items-start gap-4 rounded-[12px] border border-border bg-surface p-3 min-w-0 overflow-hidden",
                 Children = [mediaCol, detailsCol],
             };
 
@@ -4241,7 +4420,7 @@ public sealed partial class ProductDetail : Component
                         [
                             new Div
                             {
-                                Class = "flex flex-1 min-w-[130px] items-center gap-2.5",
+                                Class = "flex flex-1 min-w-0 items-center gap-2.5",
                                 Children =
                                 [
                                     BuildThumbVisual(owner.GetVariantImage(key).Id, v.FinishId, 32, 8),
@@ -4258,7 +4437,7 @@ public sealed partial class ProductDetail : Component
                             },
                             new Div
                             {
-                                Class = "flex w-[76px] shrink-0 items-baseline gap-1.5 text-[13px] text-foreground tabular-nums",
+                                Class = "flex w-[64px] @[520px]:w-[76px]! shrink-0 items-baseline gap-1.5 text-[13px] text-foreground tabular-nums",
                                 Children =
                                 [
                                     new UIText(FormatMoney(v.Price)),
@@ -4269,7 +4448,7 @@ public sealed partial class ProductDetail : Component
                             },
                             new Div
                             {
-                                Class = "hidden sm:flex w-[112px] shrink-0 items-center gap-2",
+                                Class = "hidden @[520px]:flex! w-[112px] shrink-0 items-center gap-2",
                                 Children =
                                 [
                                     new Span
@@ -4295,12 +4474,12 @@ public sealed partial class ProductDetail : Component
                             },
                             new Span
                             {
-                                Class = "hidden md:inline w-[58px] shrink-0 text-right text-xs text-secondary tabular-nums",
+                                Class = "hidden @[640px]:inline! w-[58px] shrink-0 text-right text-xs text-secondary tabular-nums",
                                 Children = [new UIText(sold30.ToString(CultureInfo.InvariantCulture))],
                             },
                             new Div
                             {
-                                Class = "flex w-[104px] shrink-0 items-center justify-end gap-1.5 text-xs text-secondary",
+                                Class = "flex w-[92px] @[520px]:w-[104px]! shrink-0 items-center justify-end gap-1.5 text-xs text-secondary",
                                 Children =
                                 [
                                     BlockParts.Glyph(StockLevelIcon(level, v.Track), BlockParts.Cn("size-3.5 shrink-0", StockLevelIconClass(level, v.Track))),
@@ -4367,11 +4546,11 @@ public sealed partial class ProductDetail : Component
                         Class = "flex items-center gap-3 border-y border-border-subtle px-4 py-1.5 text-[11.5px] text-muted",
                         Children =
                         [
-                            new Span { Class = "flex-1 min-w-[130px]", Children = [new UIText("Variant")] },
-                            new Span { Class = "w-[76px] shrink-0", Children = [new UIText("Price")] },
-                            new Span { Class = "hidden sm:inline w-[112px] shrink-0", Children = [new UIText("Available")] },
-                            new Span { Class = "hidden md:inline w-[58px] shrink-0 text-right", Children = [new UIText("Sold, 30d")] },
-                            new Span { Class = "w-[104px] shrink-0 text-right", Children = [new UIText("Status")] },
+                            new Span { Class = "flex-1 min-w-0", Children = [new UIText("Variant")] },
+                            new Span { Class = "w-[64px] @[520px]:w-[76px]! shrink-0", Children = [new UIText("Price")] },
+                            new Span { Class = "hidden @[520px]:inline! w-[112px] shrink-0", Children = [new UIText("Available")] },
+                            new Span { Class = "hidden @[640px]:inline! w-[58px] shrink-0 text-right", Children = [new UIText("Sold, 30d")] },
+                            new Span { Class = "w-[92px] @[520px]:w-[104px]! shrink-0 text-right", Children = [new UIText("Status")] },
                         ],
                     },
                     new Div { Class = "flex flex-col p-1", Children = rows },
@@ -4528,19 +4707,19 @@ public sealed partial class ProductDetail : Component
                     [
                         new Div
                         {
-                            Class = "flex flex-1 min-w-[120px] items-center gap-2.5",
+                            Class = "flex flex-1 min-w-0 items-center gap-2.5",
                             Children =
                             [
                                 BuildThumbVisual(owner.GetVariantImage(key).Id, v.FinishId, 28, 7),
                                 new Span { Class = "text-[13px] font-medium text-foreground truncate", Children = [new UIText(owner.GetVariantDisplayName(key))] },
                             ],
                         },
-                        new Span { Class = "w-[74px] shrink-0 text-right text-xs text-foreground tabular-nums", Children = [new UIText(porto.ToString(CultureInfo.InvariantCulture))] },
-                        new Span { Class = "w-[86px] shrink-0 text-right text-xs text-foreground tabular-nums", Children = [new UIText(brooklyn.ToString(CultureInfo.InvariantCulture))] },
-                        new Span { Class = "hidden sm:inline w-[72px] shrink-0 text-right text-xs text-muted tabular-nums", Children = [new UIText(comm.ToString(CultureInfo.InvariantCulture))] },
+                        new Span { Class = "hidden @[480px]:inline! w-[74px] shrink-0 text-right text-xs text-foreground tabular-nums", Children = [new UIText(porto.ToString(CultureInfo.InvariantCulture))] },
+                        new Span { Class = "w-[64px] @[480px]:w-[86px]! shrink-0 text-right text-xs text-foreground tabular-nums", Children = [new UIText(brooklyn.ToString(CultureInfo.InvariantCulture))] },
+                        new Span { Class = "hidden @[560px]:inline! w-[72px] shrink-0 text-right text-xs text-muted tabular-nums", Children = [new UIText(comm.ToString(CultureInfo.InvariantCulture))] },
                         new Div
                         {
-                            Class = "flex w-[72px] shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums",
+                            Class = "flex w-[64px] @[480px]:w-[72px]! shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums",
                             Children =
                             [
                                 BlockParts.Glyph(StockLevelIcon(level, v.Track), BlockParts.Cn("size-3.5", StockLevelIconClass(level, v.Track))),
@@ -4573,11 +4752,11 @@ public sealed partial class ProductDetail : Component
                         Class = "flex items-center gap-3 border-y border-border-subtle px-4 py-1.5 text-[11.5px] text-muted",
                         Children =
                         [
-                            new Span { Class = "flex-1 min-w-[120px]", Children = [new UIText("Variant")] },
-                            new Span { Class = "w-[74px] shrink-0 text-right", Children = [new UIText("Porto studio")] },
-                            new Span { Class = "w-[86px] shrink-0 text-right", Children = [new UIText("Brooklyn")] },
-                            new Span { Class = "hidden sm:inline w-[72px] shrink-0 text-right", Children = [new UIText("Committed")] },
-                            new Span { Class = "w-[72px] shrink-0 text-right", Children = [new UIText("Available")] },
+                            new Span { Class = "flex-1 min-w-0", Children = [new UIText("Variant")] },
+                            new Span { Class = "hidden @[480px]:inline! w-[74px] shrink-0 text-right", Children = [new UIText("Porto studio")] },
+                            new Span { Class = "w-[64px] @[480px]:w-[86px]! shrink-0 text-right", Children = [new UIText("Brooklyn")] },
+                            new Span { Class = "hidden @[560px]:inline! w-[72px] shrink-0 text-right", Children = [new UIText("Committed")] },
+                            new Span { Class = "w-[64px] @[480px]:w-[72px]! shrink-0 text-right", Children = [new UIText("Available")] },
                         ],
                     },
                     new Div { Class = "flex flex-col p-1", Children = stockRows },
@@ -4778,7 +4957,7 @@ public sealed partial class ProductDetail : Component
 
             var sourcesCard = new Div
             {
-                Class = "flex flex-1 min-w-[260px] flex-col overflow-hidden rounded-[12px] border border-border bg-surface",
+                Class = "flex flex-1 min-w-0 @[560px]:min-w-[260px]! flex-col overflow-hidden rounded-[12px] border border-border bg-surface",
                 Children =
                 [
                     new Div
@@ -4839,7 +5018,7 @@ public sealed partial class ProductDetail : Component
 
             var ordersCard = new Div
             {
-                Class = "flex flex-1 min-w-[260px] flex-col overflow-hidden rounded-[12px] border border-border bg-surface",
+                Class = "flex flex-1 min-w-0 @[560px]:min-w-[260px]! flex-col overflow-hidden rounded-[12px] border border-border bg-surface",
                 Children =
                 [
                     new Div
@@ -4946,10 +5125,10 @@ public sealed partial class ProductDetail : Component
                         Class = "flex items-center gap-1.5 min-w-0 text-xs text-muted",
                         Children =
                         [
-                            new Span { Class = "hidden sm:inline", Children = [new UIText(owner.Brand)] },
-                            new Span { Class = "hidden sm:inline", Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")] },
-                            new Span { Class = "hidden sm:inline", Children = [new UIText(DefaultCollection)] },
-                            new Span { Class = "hidden sm:inline", Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")] },
+                            new Span { Class = "hidden @[520px]:inline!", Children = [new UIText(owner.Brand)] },
+                            new Span { Class = "hidden @[520px]:inline!", Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")] },
+                            new Span { Class = "hidden @[520px]:inline!", Children = [new UIText(DefaultCollection)] },
+                            new Span { Class = "hidden @[520px]:inline!", Children = [BlockParts.Glyph(ArcIcons.ChevronRight, "size-3.5")] },
                             new Span { Class = "truncate text-foreground font-medium", Children = [new UIText(prodName)] },
                         ],
                     },
@@ -5025,7 +5204,7 @@ public sealed partial class ProductDetail : Component
 
             var mediaPane = new Div
             {
-                Class = mobile ? "flex w-full flex-col gap-3" : "flex flex-1 min-w-[280px] flex-col gap-3",
+                Class = mobile ? "flex w-full flex-col gap-3 min-w-0" : "flex flex-1 min-w-0 @[620px]:min-w-[280px]! flex-col gap-3",
                 Children =
                 [
                     new Div { Class = "relative w-full", Children = [sfSurface, zoomBtn] },
@@ -5210,7 +5389,6 @@ public sealed partial class ProductDetail : Component
             }
 
             // Shipping & warranty perks
-            SvgDocument[] perkIcons = [ArcIcons.Package, ArcIcons.RotateCcw, ArcIcons.ShieldCheck];
             var shippingItems = new NodeList();
             for (int i = 0; i < DefaultShipping.Count; i++)
             {
@@ -5220,7 +5398,7 @@ public sealed partial class ProductDetail : Component
                     Class = "flex items-start gap-2.5 text-[12.5px]",
                     Children =
                     [
-                        BlockParts.Glyph(perkIcons[i % perkIcons.Length], "size-4 text-secondary mt-0.5 shrink-0"),
+                        BlockParts.Glyph(s_perkIcons[i % s_perkIcons.Length], "size-4 text-secondary mt-0.5 shrink-0"),
                         new Div
                         {
                             Class = "flex flex-wrap gap-x-2",
@@ -5363,7 +5541,7 @@ public sealed partial class ProductDetail : Component
 
             var infoPane = new Div
             {
-                Class = mobile ? "flex w-full flex-col gap-5" : "flex flex-1 min-w-[280px] flex-col gap-5",
+                Class = mobile ? "flex w-full flex-col gap-5 min-w-0" : "flex flex-1 min-w-0 @[620px]:min-w-[280px]! flex-col gap-5",
                 Children =
                 [
                     // Title + Wishlist + Share + Price + Rating + Summary
@@ -5489,7 +5667,7 @@ public sealed partial class ProductDetail : Component
                                     },
                                     new SegmentedControl
                                     {
-                                        Options = [new("helpful", "Helpful"), new("newest", "Newest"), new("highest", "Top")],
+                                        Options = s_reviewSortOptions,
                                         Value = owner._reviewSort,
                                         ValueChanged = owner.SetReviewSort,
                                         Size = ControlSize.Small,
@@ -5514,7 +5692,9 @@ public sealed partial class ProductDetail : Component
             frameChildren.Add(pdpTop);
             frameChildren.Add(new Div
             {
-                Class = mobile ? "flex flex-col gap-6 px-4 pb-8" : "flex flex-wrap items-start gap-8 px-5 pb-10",
+                Class = mobile
+                    ? "flex flex-col gap-6 px-4 pb-8 min-w-0"
+                    : "flex flex-col @[620px]:flex-row! items-start gap-6 @[620px]:gap-8! px-4 @[620px]:px-5! pb-10 min-w-0",
                 Children = [mediaPane, infoPane],
             });
 
@@ -5559,7 +5739,7 @@ public sealed partial class ProductDetail : Component
             {
                 var panel = new Div
                 {
-                    Class = "hidden lg:flex w-[296px] shrink-0 flex-col border-l border-border-subtle bg-surface min-h-0 overflow-hidden",
+                    Class = "hidden @[1060px]:flex! w-[296px] shrink-0 flex-col border-l border-border-subtle bg-surface min-h-0 overflow-hidden",
                     Children = [inner],
                 };
                 panel.Attributes["data-slot"] = "arc-pd-variant-panel";
@@ -5576,7 +5756,7 @@ public sealed partial class ProductDetail : Component
 
             return new Div
             {
-                Class = "lg:hidden absolute inset-0 z-30 bg-scrim",
+                Class = "@[1060px]:hidden! absolute inset-0 z-30 bg-scrim",
                 OnPointerDown = _ => owner.SetNarrowVariantOpen(false),
                 Children = [sheet],
             };
@@ -5593,10 +5773,11 @@ public sealed partial class ProductDetail : Component
             int profit = v.Price - v.Cost;
             int marginPct = v.Price > 0 ? (int)Math.Round(profit / (double)v.Price * 100.0, MidpointRounding.AwayFromZero) : 0;
 
-            int totalSold30 = Math.Max(1, s_defaultSold30.Values.Sum());
+            int totalSold30 = 0;
+            foreach (var kv in s_defaultSold30) totalSold30 += kv.Value;
+            if (totalSold30 < 1) totalSold30 = 1;
             int vSold = s_defaultSold30.TryGetValue(key, out int s30) ? s30 : 0;
             double share = vSold / (double)totalSold30;
-            var sparkValues = DefaultDailyUnits.Skip(Math.Max(0, DefaultDailyUnits.Count - 30)).Select(u => u * share).ToList();
 
             var prevBtn = new UIButton
             {
@@ -5888,7 +6069,7 @@ public sealed partial class ProductDetail : Component
                             new Div
                             {
                                 Class = "h-10 w-full",
-                                Children = [new Svg { Document = BuildSparklineSvg(sparkValues), Class = "w-full h-full" }],
+                                Children = [new Svg { Document = GetCachedVariantSparklineSvg(key, share), Class = "w-full h-full" }],
                             },
                             new Span
                             {

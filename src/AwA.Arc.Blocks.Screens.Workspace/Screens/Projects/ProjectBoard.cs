@@ -117,6 +117,53 @@ public sealed partial class ProjectBoard : Component
     private static readonly string[] s_weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     private static readonly string[] s_shortWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     private static readonly string[] s_newProjectTones = ["green", "orchid", "rose", "sky"];
+    private static readonly string[] s_myTaskScopes = ["all", "week"];
+    private static readonly string[] s_myTaskScopeLabels = ["All", "This week"];
+    private static readonly string[] s_projTaskScopes = ["all", "mine", "week"];
+    private static readonly string[] s_projTaskScopeLabels = ["All", "Mine", "This week"];
+    private static readonly string[] s_activityFilters = ["all", "comments", "updates", "work"];
+    private static readonly string[] s_activityFilterLabels = ["All", "Comments", "Updates", "Code & design"];
+    private static readonly string[] s_smallInts = BuildSmallIntStrings(128);
+    private static readonly string[] s_smallPcts = BuildSmallPctStrings(101);
+
+    private static readonly Color s_reviewColorDark = Oklch.ToColor(0.72, 0.14, 242.0);
+    private static readonly Color s_reviewColorLight = Oklch.ToColor(0.54, 0.14, 242.0);
+    private static readonly Color s_toneTealDark = Oklch.ToColor(0.72, 0.14, 178.0);
+    private static readonly Color s_toneTealLight = Oklch.ToColor(0.54, 0.15, 178.0);
+    private static readonly Color s_toneVioletDark = Oklch.ToColor(0.72, 0.14, 285.0);
+    private static readonly Color s_toneVioletLight = Oklch.ToColor(0.54, 0.15, 285.0);
+    private static readonly Color s_toneSkyDark = Oklch.ToColor(0.72, 0.14, 232.0);
+    private static readonly Color s_toneSkyLight = Oklch.ToColor(0.54, 0.15, 232.0);
+    private static readonly Color s_toneAmberDark = Oklch.ToColor(0.72, 0.14, 72.0);
+    private static readonly Color s_toneAmberLight = Oklch.ToColor(0.54, 0.15, 72.0);
+    private static readonly Color s_toneGreenDark = Oklch.ToColor(0.72, 0.14, 150.0);
+    private static readonly Color s_toneGreenLight = Oklch.ToColor(0.54, 0.15, 150.0);
+    private static readonly Color s_toneOrchidDark = Oklch.ToColor(0.72, 0.14, 318.0);
+    private static readonly Color s_toneOrchidLight = Oklch.ToColor(0.54, 0.15, 318.0);
+    private static readonly Color s_toneRoseDark = Oklch.ToColor(0.72, 0.14, 12.0);
+    private static readonly Color s_toneRoseLight = Oklch.ToColor(0.54, 0.15, 12.0);
+    private static readonly Color s_toneDefaultDark = Oklch.ToColor(0.72, 0.14, 240.0);
+    private static readonly Color s_toneDefaultLight = Oklch.ToColor(0.54, 0.15, 240.0);
+
+    private static string[] BuildSmallIntStrings(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = i.ToString(CultureInfo.InvariantCulture);
+        return arr;
+    }
+
+    private static string[] BuildSmallPctStrings(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = i.ToString(CultureInfo.InvariantCulture) + "%";
+        return arr;
+    }
+
+    private static string IntStr(int n)
+        => (uint)n < (uint)s_smallInts.Length ? s_smallInts[n] : n.ToString(CultureInfo.InvariantCulture);
+
+    private static string PctStr(int n)
+        => (uint)n < (uint)s_smallPcts.Length ? s_smallPcts[n] : n.ToString(CultureInfo.InvariantCulture) + "%";
 
     private const float WideBreakpoint = 680f;
     private const float CompactBreakpoint = 520f;
@@ -143,6 +190,7 @@ public sealed partial class ProjectBoard : Component
     // Isolated reactive states (NEVER read inside ProjectBoard.Build() -> 0 root rebuilds!)
     private readonly State<int> _chromeVersion = new(0);
     private readonly State<int> _panelVersion = new(0);
+    private readonly State<int> _overlayVersion = new(0);
     private readonly State<string> _openTasksCountText = new("12");
     private readonly State<string> _myTasksCountText = new("5");
     private readonly State<string> _inboxCountText = new("3");
@@ -192,6 +240,8 @@ public sealed partial class ProjectBoard : Component
     private string? _selectedTaskId;
     private string? _copiedLinkKey;
     private bool _shareCopied;
+    private bool _compactSidebarOpen;
+    private bool _compactDetailsOpen;
     private int _localEventSeq;
 
     // 60Hz animated KPI stat springs
@@ -201,8 +251,9 @@ public sealed partial class ProjectBoard : Component
     private double _statDueWeek, _statDueWeekVel, _statDueWeekTarget;
     private double _statDaysLeft, _statDaysLeftVel, _statDaysLeftTarget;
 
-    // Pointer hover, keyboard focus, and drag-to-reorder state (zero VDOM rebuilds)
-    private string? _hoveredHitKey;
+    // Pointer hover, keyboard focus, and drag-to-reorder state (zero VDOM rebuilds, zero string concat!)
+    private HitKind _hoveredHitKind;
+    private string? _hoveredHitId;
     private string? _focusedTaskId;
     private bool _surfaceFocused;
 
@@ -235,8 +286,17 @@ public sealed partial class ProjectBoard : Component
     private bool _readyFired;
     private float _lastMeasuredHeight = -1f;
 
-    // Cached text layouts & reusable path builder
+    // Cached text layouts, reusable path builder, and zero-alloc paint scratch buffers
     private readonly PathBuilder _pathBuilder = new();
+    private readonly List<ProjectBoardMilestone> _scratchMilestones = new();
+    private readonly List<ProjectBoardTask> _scratchProjectTasks = new();
+    private readonly List<ProjectBoardTask> _scratchViewTasks = new();
+    private readonly List<ProjectBoardTask> _scratchStageTasks = new();
+    private readonly List<ProjectBoardActivity> _scratchActivities = new();
+    private readonly Dictionary<string, int> _commentCountCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MilestoneStats> _milestoneStatsCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _shortDateCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _shortWeekdayCache = new(StringComparer.Ordinal);
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
     private readonly Dictionary<string, AvatarColors> _avatarColorCache = new(StringComparer.Ordinal);
@@ -315,12 +375,15 @@ public sealed partial class ProjectBoard : Component
         _selectedTaskId = null;
         _shareCopied = false;
         _copiedLinkKey = null;
+        _compactSidebarOpen = false;
+        _compactDetailsOpen = false;
 
         bool animate = EffectiveMotionLevel == ArcMotionLevel.Full;
         RecomputeTargets(animate);
         SyncCounts();
         BumpChrome();
         BumpPanel();
+        BumpOverlay();
         _announcement.Value = "Switched to project " + proj.Name;
         TriggerRender(animate, layoutChanged: true);
     }
@@ -335,9 +398,18 @@ public sealed partial class ProjectBoard : Component
             "home" => "projects",
             _ => "overview",
         };
-        if (string.Equals(_activeView, normalized, StringComparison.Ordinal)) return;
+        if (string.Equals(_activeView, normalized, StringComparison.Ordinal))
+        {
+            if (_compactSidebarOpen)
+            {
+                _compactSidebarOpen = false;
+                BumpOverlay();
+            }
+            return;
+        }
 
         _activeView = normalized;
+        _compactSidebarOpen = false;
         if (normalized == "tasks")
         {
             // Official Tasks view starts with Done collapsed
@@ -359,6 +431,7 @@ public sealed partial class ProjectBoard : Component
         RecomputeTargets(animate);
         BumpChrome();
         BumpPanel();
+        BumpOverlay();
         _announcement.Value = "Showing " + normalized + " view";
         TriggerRender(animate, layoutChanged: true);
     }
@@ -569,6 +642,11 @@ public sealed partial class ProjectBoard : Component
         if (FindTask(taskId) is null) return;
         _selectedTaskId = taskId;
         _focusedTaskId = taskId;
+        if (_compactDetailsOpen)
+        {
+            _compactDetailsOpen = false;
+            BumpOverlay();
+        }
         BumpPanel();
         InvalidateSurfacePaint();
     }
@@ -663,6 +741,7 @@ public sealed partial class ProjectBoard : Component
         if (task is null) return;
 
         AddLocalActivity(task.ProjectId, "comment", "commented on", taskId: task.Id, body: trimmed);
+        RebuildCommentCounts();
         BumpPanel();
         InvalidateSurfacePaint();
         _announcement.Value = "Comment added to " + task.Id;
@@ -901,7 +980,7 @@ public sealed partial class ProjectBoard : Component
 
         var centerCol = new Div
         {
-            Class = "flex flex-1 min-w-0 flex-col bg-background",
+            Class = "flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-background",
             Children =
             [
                 new HeaderLeaf { Owner = this, ChromeVersion = _chromeVersion, OpenTasksCountText = _openTasksCountText },
@@ -932,6 +1011,15 @@ public sealed partial class ProjectBoard : Component
                 },
                 centerCol,
                 new RightPanelLeaf { Owner = this, PanelVersion = _panelVersion },
+                new CompactOverlayLeaf
+                {
+                    Owner = this,
+                    OverlayVersion = _overlayVersion,
+                    ChromeVersion = _chromeVersion,
+                    PanelVersion = _panelVersion,
+                    MyTasksCountText = _myTasksCountText,
+                    InboxCountText = _inboxCountText,
+                },
                 announcer,
             ],
         };
@@ -939,7 +1027,7 @@ public sealed partial class ProjectBoard : Component
         return BlockParts.Style(
             root,
             "arc-screen-project-board",
-            "relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-background text-foreground",
+            "@container relative flex w-full h-[760px] flex-row overflow-hidden rounded-[16px] border border-border bg-background text-foreground",
             Class,
             Rest);
     }
@@ -977,6 +1065,20 @@ public sealed partial class ProjectBoard : Component
 
         RecomputeTargets(animate: false);
         SyncCounts();
+        RebuildCommentCounts();
+    }
+
+    private void RebuildCommentCounts()
+    {
+        _commentCountCache.Clear();
+        for (int i = 0; i < _activity.Count; i++)
+        {
+            var a = _activity[i];
+            if (a.TaskId is not null && string.Equals(a.Kind, "comment", StringComparison.Ordinal))
+            {
+                _commentCountCache[a.TaskId] = _commentCountCache.GetValueOrDefault(a.TaskId) + 1;
+            }
+        }
     }
 
     private void RecomputeTargets(bool animate)
@@ -1023,11 +1125,13 @@ public sealed partial class ProjectBoard : Component
             _statDaysLeftVel = 0;
         }
 
-        // Milestone fill & selection targets
+        // Milestone fill & selection targets + cached MilestoneStats
+        _milestoneStatsCache.Clear();
         for (int i = 0; i < _milestones.Count; i++)
         {
             var ms = _milestones[i];
-            var stats = ComputeMilestoneStats(ms.Id);
+            var stats = ComputeMilestoneStatsUncached(ms.Id);
+            _milestoneStatsCache[ms.Id] = stats;
             _milestoneShareTarget[ms.Id] = stats.Share;
             double selTarget = string.Equals(_selectedMilestoneId, ms.Id, StringComparison.Ordinal) ? 1.0 : 0.0;
             if (!animate || !_milestoneShareCur.ContainsKey(ms.Id))
@@ -1098,6 +1202,7 @@ public sealed partial class ProjectBoard : Component
 
     private void BumpChrome() => _chromeVersion.Value = _chromeVersion.Peek() + 1;
     private void BumpPanel() => _panelVersion.Value = _panelVersion.Peek() + 1;
+    private void BumpOverlay() => _overlayVersion.Value = _overlayVersion.Peek() + 1;
 
     private void TriggerRender(bool animate, bool layoutChanged)
     {
@@ -1135,7 +1240,7 @@ public sealed partial class ProjectBoard : Component
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        if (dt <= 0.0005 || dt > 0.05) dt = 0.016;
+        dt = Math.Clamp(dt, 1.0 / 240.0, 0.05);
 
         FrameTickCount++;
         bool anyMoving = false;
@@ -1244,28 +1349,43 @@ public sealed partial class ProjectBoard : Component
         return new Size(w, MathF.Max(560f, h));
     }
 
+    private static int ComputeStatsCols(float contentW)
+        => contentW >= 600f ? 4 : (contentW >= 300f ? 2 : 1);
+
+    private static int ComputeMilestoneCols(float contentW, int count)
+        => count <= 0 ? 1
+        : contentW >= 680f ? Math.Min(count, 5)
+        : contentW >= 480f ? Math.Min(count, 3)
+        : contentW >= 260f ? Math.Min(count, 2)
+        : 1;
+
     private float EstimateContentHeight(float width)
     {
         bool wide = width >= WideBreakpoint;
-        float padY = wide ? 24f : 16f;
+        float padX = width <= CompactBreakpoint ? 16f : 28f;
+        float padY = width <= CompactBreakpoint ? 16f : 24f;
+        float contentW = MathF.Min(960f, MathF.Max(160f, width - padX * 2f));
         float y = padY;
 
         if (_activeView == "overview")
         {
             y += wide ? 116f : 138f; // Project hero + summary + props
-            y += wide ? 114f : 196f; // 4 stat cards (4x1 wide, 2x2 narrow)
+            int statCols = ComputeStatsCols(contentW);
+            int statRows = (4 + statCols - 1) / statCols;
+            y += statRows * (statCols == 4 ? 104f : 92f) + 12f;
             y += 28f; // section gap
 
             // Milestone track
-            var msList = GetProjectMilestones(_activeProjectId);
+            FillProjectMilestones(_activeProjectId, _scratchMilestones);
             y += 32f; // section head
-            int msCols = wide ? Math.Min(Math.Max(1, msList.Count), 5) : 2;
-            int msRows = msList.Count > 0 ? (msList.Count + msCols - 1) / msCols : 1;
+            int msCols = ComputeMilestoneCols(contentW, _scratchMilestones.Count);
+            int msRows = _scratchMilestones.Count > 0 ? (_scratchMilestones.Count + msCols - 1) / msCols : 1;
             y += msRows * 74f + 26f;
 
             // Filtered stage-grouped task list
             y += 34f; // section head
-            y += EstimateTaskGroupsHeight(GetOverviewTasks());
+            FillOverviewTasks(_scratchViewTasks);
+            y += EstimateTaskGroupsHeight(_scratchViewTasks);
             y += 26f;
 
             // Compact recent activity feed
@@ -1275,31 +1395,32 @@ public sealed partial class ProjectBoard : Component
         else if (_activeView is "tasks" or "my-tasks")
         {
             y += wide ? 48f : 86f; // filter toolbar
-            y += EstimateTaskGroupsHeight(GetTasksViewItems());
+            FillTasksViewItems(_scratchViewTasks);
+            y += EstimateTaskGroupsHeight(_scratchViewTasks);
             y += 42f; // keyboard hint
         }
         else if (_activeView is "activity" or "inbox")
         {
             y += 48f; // filter bar
-            var items = GetActivityViewItems();
+            FillActivityViewItems(_scratchActivities);
             string? lastDay = null;
-            for (int i = 0; i < items.Count; i++)
+            for (int i = 0; i < _scratchActivities.Count; i++)
             {
-                if (!string.Equals(lastDay, items[i].Day, StringComparison.Ordinal))
+                if (!string.Equals(lastDay, _scratchActivities[i].Day, StringComparison.Ordinal))
                 {
-                    lastDay = items[i].Day;
+                    lastDay = _scratchActivities[i].Day;
                     y += 30f;
                 }
-                y += string.IsNullOrEmpty(items[i].Body) ? ActivityRowBaseH : ActivityRowBaseH + 34f;
+                y += string.IsNullOrEmpty(_scratchActivities[i].Body) ? ActivityRowBaseH : ActivityRowBaseH + 34f;
             }
-            if (items.Count == 0) y += 84f;
+            if (_scratchActivities.Count == 0) y += 84f;
         }
         else // "projects"
         {
             y += 78f; // greeting
             y += 32f + _projects.Count * ProjectRowH + 28f; // projects table
-            int dueCount = GetMyDueThisWeekTasks().Count;
-            y += 32f + Math.Max(1, dueCount) * TaskRowH + 24f;
+            FillMyDueThisWeekTasks(_scratchViewTasks);
+            y += 32f + Math.Max(1, _scratchViewTasks.Count) * TaskRowH + 24f;
         }
 
         return MathF.Ceiling(y + padY);
@@ -1404,8 +1525,10 @@ public sealed partial class ProjectBoard : Component
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
         var proj = FindProject(_activeProjectId) ?? _projects[0];
-        var projTasks = GetProjectTasks(proj.Id);
-        var projMilestones = GetProjectMilestones(proj.Id);
+        FillProjectTasks(proj.Id, _scratchProjectTasks);
+        FillProjectMilestones(proj.Id, _scratchMilestones);
+        var projTasks = _scratchProjectTasks;
+        var projMilestones = _scratchMilestones;
         Color toneColor = ResolveToneColor(proj.Tone, isDark);
 
         // 1. Project Hero: Icon + Title
@@ -1442,7 +1565,8 @@ public sealed partial class ProjectBoard : Component
         y += 26f;
 
         // 4. Collapsible Stage-Grouped Task List (filtered by selected milestone & person)
-        var filteredTasks = GetOverviewTasks();
+        FillOverviewTasks(_scratchViewTasks);
+        var filteredTasks = _scratchViewTasks;
         int openFiltered = 0;
         for (int i = 0; i < filteredTasks.Count; i++)
         {
@@ -1454,7 +1578,7 @@ public sealed partial class ProjectBoard : Component
         {
             taskHeading += " \u00B7 " + PersonName(_personFilterId);
         }
-        string taskMeta = openFiltered.ToString(CultureInfo.InvariantCulture) + " open";
+        string taskMeta = IntStr(openFiltered) + " open";
         y = PaintSectionHead(dc, engine, tokens, bounds, x, y, w, taskHeading, taskMeta, "All tasks \u2192", "goto-tasks", paintFg, paintMuted);
 
         if (filteredTasks.Count == 0)
@@ -1468,7 +1592,8 @@ public sealed partial class ProjectBoard : Component
         y += 22f;
 
         // 5. Recent Activity Feed (latest 4 events in this project)
-        var recent = new List<ProjectBoardActivity>(4);
+        var recent = _scratchActivities;
+        recent.Clear();
         for (int i = 0; i < _activity.Count && recent.Count < 4; i++)
         {
             if (string.Equals(_activity[i].ProjectId, proj.Id, StringComparison.Ordinal))
@@ -1476,7 +1601,7 @@ public sealed partial class ProjectBoard : Component
                 recent.Add(_activity[i]);
             }
         }
-        y = PaintSectionHead(dc, engine, tokens, bounds, x, y, w, "Recent activity", recent.Count.ToString(CultureInfo.InvariantCulture), "All activity \u2192", "goto-activity", paintFg, paintMuted);
+        y = PaintSectionHead(dc, engine, tokens, bounds, x, y, w, "Recent activity", IntStr(recent.Count), "All activity \u2192", "goto-activity", paintFg, paintMuted);
         for (int i = 0; i < recent.Count; i++)
         {
             y = PaintActivityRow(dc, engine, tokens, isDark, bounds, recent[i], x, y, w, wide, showProject: false, compact: true, paintFg, paintSec, paintMuted);
@@ -1522,7 +1647,7 @@ public sealed partial class ProjectBoard : Component
         cx += leadTag.Width + 16f;
 
         // Date range
-        string rangeStr = FormatShortDate(proj.StartDate) + " to " + FormatShortDate(proj.EndDate);
+        string rangeStr = GetCachedShortDate(proj.StartDate) + " to " + GetCachedShortDate(proj.EndDate);
         var dateLayout = GetText(engine, rangeStr, 12.5f, FontWeight.Normal, true, 160f, 1, true);
         if (cx + dateLayout.Width > x + w)
         {
@@ -1568,11 +1693,13 @@ public sealed partial class ProjectBoard : Component
         float x, float y, float w, bool wide,
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
-        int cols = wide ? 4 : 2;
-        int rows = wide ? 1 : 2;
+        int cols = ComputeStatsCols(w);
+        int rows = (4 + cols - 1) / cols;
         float cellW = w / cols;
-        float cellH = wide ? 104f : 92f;
+        float cellH = cols == 4 ? 104f : 92f;
         float totalH = rows * cellH;
+        float cardPad = cellW < 172f ? 12f : 16f;
+        float valFontSize = cellW < 172f ? 21f : 24f;
 
         var box = new Rect(x, y, w, totalH);
         dc.FillRoundRect(new RoundRect(box, 16f), tokens.Surface);
@@ -1584,9 +1711,9 @@ public sealed partial class ProjectBoard : Component
             float dx = x + c * cellW;
             dc.FillRect(new Rect(dx, y + 1f, 1f, totalH - 2f), tokens.BorderSubtle);
         }
-        if (rows == 2)
+        for (int r = 1; r < rows; r++)
         {
-            dc.FillRect(new Rect(x + 1f, y + cellH, w - 2f, 1f), tokens.BorderSubtle);
+            dc.FillRect(new Rect(x + 1f, y + r * cellH, w - 2f, 1f), tokens.BorderSubtle);
         }
 
         int inProgressOrReview = 0;
@@ -1603,20 +1730,22 @@ public sealed partial class ProjectBoard : Component
 
         // Card 0: Complete % + Animated Circular Progress Ring + Progress Bar
         {
-            float cx = x + 16f;
-            float cy = y + 14f;
-            float innerW = cellW - 32f;
+            float bx = x;
+            float by = y;
+            float cx = bx + cardPad;
+            float cy = by + 14f;
+            float innerW = MathF.Max(48f, cellW - cardPad * 2f);
 
             var lbl = GetText(engine, "Complete", 12f, FontWeight.Normal, false, innerW, 1, true);
             lbl.Paint(dc, new Point(cx, cy), paintMuted);
 
-            string pctStr = ((int)Math.Round(_statCompletePct)).ToString(CultureInfo.InvariantCulture) + "%";
-            var val = GetText(engine, pctStr, wide ? 24f : 21f, FontWeight.Medium, true, innerW - 40f, 1, true);
+            float ringR = cellW < 172f ? 13f : 16f;
+            string pctStr = PctStr((int)Math.Round(_statCompletePct));
+            var val = GetText(engine, pctStr, valFontSize, FontWeight.Medium, true, MathF.Max(36f, innerW - ringR * 2f - 8f), 1, true);
             val.Paint(dc, new Point(cx, cy + 20f), paintFg);
 
             // Animated circular progress ring on the right side of card 0
-            float ringR = wide ? 16f : 14f;
-            var ringCenter = new Point(x + cellW - 18f - ringR, y + 36f);
+            var ringCenter = new Point(bx + cellW - cardPad - ringR, by + 36f);
             Color trackColor = ArcColor.WithOpacity(tokens.Foreground, isDark ? 0.14 : 0.09);
             dc.StrokePath(CirclePath(ringCenter, ringR), trackColor, s_ringStroke);
             double clampedShare = Math.Clamp(_statCompleteShare, 0.0, 1.0);
@@ -1627,7 +1756,7 @@ public sealed partial class ProjectBoard : Component
             }
 
             // Bottom horizontal progress bar
-            float barY = y + cellH - 18f;
+            float barY = by + cellH - 18f;
             var barTrack = new Rect(cx, barY, innerW, 4f);
             dc.FillRoundRect(new RoundRect(barTrack, 2f), trackColor);
             float fillW = MathF.Max(0f, (float)clampedShare * innerW);
@@ -1639,28 +1768,28 @@ public sealed partial class ProjectBoard : Component
 
         // Card 1: Open tasks
         {
-            float bx = x + cellW;
-            float by = y;
-            float cx = bx + 16f;
-            float innerW = cellW - 32f;
+            float bx = x + (1 % cols) * cellW;
+            float by = y + (1 / cols) * cellH;
+            float cx = bx + cardPad;
+            float innerW = MathF.Max(48f, cellW - cardPad * 2f);
             GetText(engine, "Open tasks", 12f, FontWeight.Normal, false, innerW, 1, true).Paint(dc, new Point(cx, by + 14f), paintMuted);
-            string openStr = ((int)Math.Round(_statOpenCount)).ToString(CultureInfo.InvariantCulture);
-            GetText(engine, openStr, wide ? 24f : 21f, FontWeight.Medium, true, innerW, 1, true).Paint(dc, new Point(cx, by + 34f), paintFg);
-            string note = inProgressOrReview.ToString(CultureInfo.InvariantCulture) + " in progress or review";
+            string openStr = IntStr((int)Math.Round(_statOpenCount));
+            GetText(engine, openStr, valFontSize, FontWeight.Medium, true, innerW, 1, true).Paint(dc, new Point(cx, by + 34f), paintFg);
+            string note = IntStr(inProgressOrReview) + " in progress or review";
             GetText(engine, note, 11.5f, FontWeight.Normal, true, innerW, 1, true).Paint(dc, new Point(cx, by + cellH - 24f), paintMuted);
         }
 
         // Card 2: Due this week
         {
-            float bx = wide ? x + cellW * 2f : x;
-            float by = wide ? y : y + cellH;
-            float cx = bx + 16f;
-            float innerW = cellW - 32f;
+            float bx = x + (2 % cols) * cellW;
+            float by = y + (2 / cols) * cellH;
+            float cx = bx + cardPad;
+            float innerW = MathF.Max(48f, cellW - cardPad * 2f);
             GetText(engine, "Due this week", 12f, FontWeight.Normal, false, innerW, 1, true).Paint(dc, new Point(cx, by + 14f), paintMuted);
-            string dueStr = ((int)Math.Round(_statDueWeek)).ToString(CultureInfo.InvariantCulture);
-            GetText(engine, dueStr, wide ? 24f : 21f, FontWeight.Medium, true, innerW, 1, true).Paint(dc, new Point(cx, by + 34f), paintFg);
+            string dueStr = IntStr((int)Math.Round(_statDueWeek));
+            GetText(engine, dueStr, valFontSize, FontWeight.Medium, true, innerW, 1, true).Paint(dc, new Point(cx, by + 34f), paintFg);
             string note = overdue > 0
-                ? overdue.ToString(CultureInfo.InvariantCulture) + " overdue"
+                ? IntStr(overdue) + " overdue"
                 : "Nothing overdue";
             var notePaint = overdue > 0 ? new Paint(tokens.Danger) : paintMuted;
             GetText(engine, note, 11.5f, FontWeight.Normal, true, innerW, 1, true).Paint(dc, new Point(cx, by + cellH - 24f), notePaint);
@@ -1668,17 +1797,17 @@ public sealed partial class ProjectBoard : Component
 
         // Card 3: Until launch
         {
-            float bx = wide ? x + cellW * 3f : x + cellW;
-            float by = wide ? y : y + cellH;
-            float cx = bx + 16f;
-            float innerW = cellW - 32f;
+            float bx = x + (3 % cols) * cellW;
+            float by = y + (3 / cols) * cellH;
+            float cx = bx + cardPad;
+            float innerW = MathF.Max(48f, cellW - cardPad * 2f);
             GetText(engine, "Until launch", 12f, FontWeight.Normal, false, innerW, 1, true).Paint(dc, new Point(cx, by + 14f), paintMuted);
-            string daysStr = ((int)Math.Round(_statDaysLeft)).ToString(CultureInfo.InvariantCulture);
-            var daysVal = GetText(engine, daysStr, wide ? 24f : 21f, FontWeight.Medium, true, innerW - 36f, 1, true);
+            string daysStr = IntStr((int)Math.Round(_statDaysLeft));
+            var daysVal = GetText(engine, daysStr, valFontSize, FontWeight.Medium, true, MathF.Max(36f, innerW - 36f), 1, true);
             daysVal.Paint(dc, new Point(cx, by + 34f), paintFg);
             var unit = GetText(engine, "days", 13f, FontWeight.Normal, false, 44f, 1, true);
             unit.Paint(dc, new Point(cx + daysVal.Width + 6f, by + 34f + daysVal.Height - unit.Height - 2f), paintSec);
-            string targetDate = FormatShortWeekday(proj.EndDate) + ", " + FormatShortDate(proj.EndDate);
+            string targetDate = GetCachedShortWeekday(proj.EndDate) + ", " + GetCachedShortDate(proj.EndDate);
             GetText(engine, targetDate, 11.5f, FontWeight.Normal, true, innerW, 1, true).Paint(dc, new Point(cx, by + cellH - 24f), paintMuted);
         }
 
@@ -1695,7 +1824,7 @@ public sealed partial class ProjectBoard : Component
             return PaintEmptyBox(dc, engine, tokens, x, y, w, "No milestones yet. Group tasks into milestones to track dates.", paintMuted);
         }
 
-        int cols = wide ? Math.Min(milestones.Count, 5) : 2;
+        int cols = ComputeMilestoneCols(w, milestones.Count);
         const float gap = 6f;
         float cardW = (w - gap * (cols - 1)) / cols;
         const float cardH = 68f;
@@ -1717,7 +1846,7 @@ public sealed partial class ProjectBoard : Component
             var stats = ComputeMilestoneStats(ms.Id);
             double fillShare = Math.Clamp(_milestoneShareCur.GetValueOrDefault(ms.Id, stats.Share), 0.0, 1.0);
             double selMix = Math.Clamp(_milestoneSelCur.GetValueOrDefault(ms.Id, 0.0), 0.0, 1.0);
-            bool isHovered = string.Equals(_hoveredHitKey, "ms:" + ms.Id, StringComparison.Ordinal);
+            bool isHovered = _hoveredHitKind == HitKind.Milestone && string.Equals(_hoveredHitId, ms.Id, StringComparison.Ordinal);
 
             // Card background (smooth spring selection highlight)
             if (selMix > 0.01)
@@ -1753,8 +1882,8 @@ public sealed partial class ProjectBoard : Component
             // Due date + fraction / completion
             string rightMeta = stats.Complete
                 ? "Done"
-                : string.Format(CultureInfo.InvariantCulture, "{0}/{1}", stats.Done, stats.Total);
-            string metaStr = FormatShortDate(ms.Date) + " \u00B7 " + rightMeta;
+                : string.Concat(IntStr(stats.Done), "/", IntStr(stats.Total));
+            string metaStr = GetCachedShortDate(ms.Date) + " \u00B7 " + rightMeta;
             var metaLayout = GetText(engine, metaStr, 11.5f, FontWeight.Normal, true, barW, 1, true);
             metaLayout.Paint(dc, new Point(barX, cy + 43f), stats.Complete ? new Paint(tokens.Success) : paintMuted);
 
@@ -1774,7 +1903,8 @@ public sealed partial class ProjectBoard : Component
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
         bool isMyTasks = _activeView == "my-tasks";
-        var tasks = GetTasksViewItems();
+        FillTasksViewItems(_scratchViewTasks);
+        var tasks = _scratchViewTasks;
         int openCount = 0;
         for (int i = 0; i < tasks.Count; i++)
         {
@@ -1786,8 +1916,8 @@ public sealed partial class ProjectBoard : Component
         float rowH = 30f;
 
         // Scope filter pills
-        string[] scopes = isMyTasks ? ["all", "week"] : ["all", "mine", "week"];
-        string[] scopeLabels = isMyTasks ? ["All", "This week"] : ["All", "Mine", "This week"];
+        string[] scopes = isMyTasks ? s_myTaskScopes : s_projTaskScopes;
+        string[] scopeLabels = isMyTasks ? s_myTaskScopeLabels : s_projTaskScopeLabels;
         for (int i = 0; i < scopes.Length; i++)
         {
             bool active = string.Equals(_taskScope, scopes[i], StringComparison.Ordinal);
@@ -1875,13 +2005,14 @@ public sealed partial class ProjectBoard : Component
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
         bool isInbox = _activeView == "inbox";
-        var items = GetActivityViewItems();
+        FillActivityViewItems(_scratchActivities);
+        var items = _scratchActivities;
 
         if (!isInbox)
         {
             float cx = x;
-            string[] filters = ["all", "comments", "updates", "work"];
-            string[] labels = ["All", "Comments", "Updates", "Code & design"];
+            string[] filters = s_activityFilters;
+            string[] labels = s_activityFilterLabels;
             for (int i = 0; i < filters.Length; i++)
             {
                 bool active = string.Equals(_activityFilter, filters[i], StringComparison.Ordinal);
@@ -1934,7 +2065,8 @@ public sealed partial class ProjectBoard : Component
         Rect bounds, float x, float y, float w, bool wide,
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
-        var dueTasks = GetMyDueThisWeekTasks();
+        FillMyDueThisWeekTasks(_scratchViewTasks);
+        var dueTasks = _scratchViewTasks;
         bool anyOverdue = false;
         for (int i = 0; i < dueTasks.Count; i++)
         {
@@ -1971,7 +2103,7 @@ public sealed partial class ProjectBoard : Component
                 dc.FillRect(new Rect(x, y, w, 1f), tokens.BorderSubtle);
             }
             var rowRect = new Rect(x - 8f, y + 1f, w + 16f, ProjectRowH - 2f);
-            bool hovered = string.Equals(_hoveredHitKey, "proj:" + proj.Id, StringComparison.Ordinal);
+            bool hovered = _hoveredHitKind == HitKind.ProjectRow && string.Equals(_hoveredHitId, proj.Id, StringComparison.Ordinal);
             if (hovered)
             {
                 dc.FillRoundRect(new RoundRect(rowRect, 10f), hoverBg);
@@ -2003,7 +2135,7 @@ public sealed partial class ProjectBoard : Component
                     Color fillCol = ResolveStatusColor(proj.Status, tokens);
                     dc.FillRoundRect(new RoundRect(new Rect(progX, cy - 2f, (float)share * progBarW, 4f), 2f), fillCol);
                 }
-                string pctStr = ((int)Math.Round(share * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
+                string pctStr = PctStr((int)Math.Round(share * 100.0));
                 var pctLbl = GetText(engine, pctStr, 12f, FontWeight.Normal, true, 36f, 1, true);
                 pctLbl.Paint(dc, new Point(progX + progBarW + 10f, cy - pctLbl.Height * 0.5f), paintSec);
 
@@ -2015,7 +2147,7 @@ public sealed partial class ProjectBoard : Component
                 float nextX = x + w * 0.81f;
                 var nextMs = FindNextOpenMilestone(proj.Id);
                 string nextText = nextMs is not null
-                    ? nextMs.Name + " \u00B7 " + FormatShortDate(nextMs.Date)
+                    ? nextMs.Name + " \u00B7 " + GetCachedShortDate(nextMs.Date)
                     : "All milestones done";
                 var nextLbl = GetText(engine, nextText, 12f, FontWeight.Normal, true, MathF.Max(40f, x + w - nextX), 1, true);
                 nextLbl.Paint(dc, new Point(nextX, cy - nextLbl.Height * 0.5f), paintMuted);
@@ -2063,7 +2195,8 @@ public sealed partial class ProjectBoard : Component
         for (int s = 0; s < StageDisplayOrder.Count; s++)
         {
             string stage = StageDisplayOrder[s];
-            var stageTasks = new List<ProjectBoardTask>();
+            var stageTasks = _scratchStageTasks;
+            stageTasks.Clear();
             for (int i = 0; i < tasks.Count; i++)
             {
                 if (string.Equals(tasks[i].Stage, stage, StringComparison.Ordinal))
@@ -2078,7 +2211,7 @@ public sealed partial class ProjectBoard : Component
 
             // Collapsible Stage Header
             var hdrRect = new Rect(x - 6f, y, w + 12f, StageHeaderH);
-            bool hdrHover = string.Equals(_hoveredHitKey, "stage:" + stage, StringComparison.Ordinal);
+            bool hdrHover = _hoveredHitKind == HitKind.StageHeader && string.Equals(_hoveredHitId, stage, StringComparison.Ordinal);
             if (hdrHover)
             {
                 dc.FillRoundRect(new RoundRect(hdrRect, 7f), ArcColor.WithOpacity(tokens.Foreground, isDark ? 0.05 : 0.04));
@@ -2091,7 +2224,7 @@ public sealed partial class ProjectBoard : Component
             var stLbl = GetText(engine, stage, 12.5f, FontWeight.Medium, false, 140f, 1, true);
             stLbl.Paint(dc, new Point(x + 35f, hcy - stLbl.Height * 0.5f), paintSec);
 
-            var cntLbl = GetText(engine, stageTasks.Count.ToString(CultureInfo.InvariantCulture), 12f, FontWeight.Normal, true, 40f, 1, true);
+            var cntLbl = GetText(engine, IntStr(stageTasks.Count), 12f, FontWeight.Normal, true, 40f, 1, true);
             cntLbl.Paint(dc, new Point(x + 41f + stLbl.Width, hcy - cntLbl.Height * 0.5f), paintMuted);
 
             _stageHeaderHits.Add(new StageHeaderHit(
@@ -2124,9 +2257,8 @@ public sealed partial class ProjectBoard : Component
         Paint paintFg, Paint paintSec, Paint paintMuted)
     {
         bool isSelected = string.Equals(_selectedTaskId, task.Id, StringComparison.Ordinal);
-        bool isHovered = string.Equals(_hoveredHitKey, "task:" + task.Id, StringComparison.Ordinal)
-            || string.Equals(_hoveredHitKey, "stagebtn:" + task.Id, StringComparison.Ordinal)
-            || string.Equals(_hoveredHitKey, "grip:" + task.Id, StringComparison.Ordinal);
+        bool isHovered = (_hoveredHitKind is HitKind.Task or HitKind.StageBtn or HitKind.Grip)
+            && string.Equals(_hoveredHitId, task.Id, StringComparison.Ordinal);
         bool isFocused = _surfaceFocused && string.Equals(_focusedTaskId, task.Id, StringComparison.Ordinal);
         bool isDraggingThis = _dragActive && string.Equals(_dragTaskId, task.Id, StringComparison.Ordinal);
         bool isDone = string.Equals(task.Stage, "Done", StringComparison.Ordinal);
@@ -2177,7 +2309,7 @@ public sealed partial class ProjectBoard : Component
 
         // Due date (48px tabular)
         bool overdue = IsOverdue(task);
-        var dueLbl = GetText(engine, FormatShortDate(task.DueDate), 12f, FontWeight.Normal, true, 54f, 1, true);
+        var dueLbl = GetText(engine, GetCachedShortDate(task.DueDate), 12f, FontWeight.Normal, true, 54f, 1, true);
         Color dueColor = overdue ? tokens.Danger : tokens.TextMuted;
         dueLbl.Paint(dc, new Point(rightCursor - dueLbl.Width, cy - dueLbl.Height * 0.5f), new Paint(ArcColor.WithOpacity(dueColor, rowOpacity)));
         rightCursor -= 56f;
@@ -2191,7 +2323,7 @@ public sealed partial class ProjectBoard : Component
             int comments = CountComments(task.Id);
             if (comments > 0)
             {
-                var cLbl = GetText(engine, comments.ToString(CultureInfo.InvariantCulture), 11.5f, FontWeight.Normal, true, 24f, 1, true);
+                var cLbl = GetText(engine, IntStr(comments), 11.5f, FontWeight.Normal, true, 24f, 1, true);
                 cLbl.Paint(dc, new Point(rightCursor - cLbl.Width, cy - cLbl.Height * 0.5f), new Paint(ArcColor.WithOpacity(tokens.TextMuted, rowOpacity)));
                 // Tiny comment bubble glyph
                 PaintCommentGlyph(dc, rightCursor - cLbl.Width - 11f, cy, ArcColor.WithOpacity(tokens.TextMuted, rowOpacity));
@@ -2272,7 +2404,7 @@ public sealed partial class ProjectBoard : Component
     {
         bool unread = item.ForMe && !item.Read;
         bool clickable = item.TaskId is not null;
-        bool hovered = clickable && string.Equals(_hoveredHitKey, "actrow:" + item.Id, StringComparison.Ordinal);
+        bool hovered = clickable && _hoveredHitKind == HitKind.ActivityRow && string.Equals(_hoveredHitId, item.Id, StringComparison.Ordinal);
 
         string who = string.Equals(item.ActorId, CurrentUserId, StringComparison.Ordinal) ? "You" : PersonName(item.ActorId);
         string targetText = item.TaskId is not null ? (FindTask(item.TaskId)?.Title ?? item.TaskId) : (item.Target ?? "");
@@ -2390,20 +2522,14 @@ public sealed partial class ProjectBoard : Component
         Paint paintFg, Paint paintMuted)
     {
         float cy = y + 12f;
-        var titleLbl = GetText(engine, title, 14f, FontWeight.Medium, false, w - 140f, 1, true);
-        titleLbl.Paint(dc, new Point(x, cy - titleLbl.Height * 0.5f), paintFg);
-
-        if (!string.IsNullOrEmpty(meta))
-        {
-            var metaLbl = GetText(engine, meta, 12f, FontWeight.Normal, true, 120f, 1, true);
-            metaLbl.Paint(dc, new Point(x + titleLbl.Width + 8f, cy - metaLbl.Height * 0.5f), paintMuted);
-        }
+        float rightReserve = 0f;
 
         if (!string.IsNullOrEmpty(actionLabel) && actionKey is not null)
         {
             var actLbl = GetText(engine, actionLabel, 12.5f, FontWeight.Medium, false, 110f, 1, true);
             var actRect = new Rect(x + w - actLbl.Width - 12f, y, actLbl.Width + 12f, 24f);
-            bool hovered = string.Equals(_hoveredHitKey, "chip:" + actionKey, StringComparison.Ordinal);
+            rightReserve = actRect.Width + 8f;
+            bool hovered = _hoveredHitKind == HitKind.Chip && string.Equals(_hoveredHitId, actionKey, StringComparison.Ordinal);
             if (hovered)
             {
                 dc.FillRoundRect(new RoundRect(actRect, 7f), ArcColor.WithOpacity(tokens.Foreground, 0.05));
@@ -2412,6 +2538,21 @@ public sealed partial class ProjectBoard : Component
             _chipHits.Add(new ActionChipHit(
                 new Rect(actRect.X - bounds.Left, actRect.Y - bounds.Top, actRect.Width, actRect.Height),
                 actionKey));
+        }
+
+        float titleMaxW = MathF.Max(60f, w - rightReserve - (string.IsNullOrEmpty(meta) ? 4f : 72f));
+        var titleLbl = GetText(engine, title, 14f, FontWeight.Medium, false, titleMaxW, 1, true);
+        titleLbl.Paint(dc, new Point(x, cy - titleLbl.Height * 0.5f), paintFg);
+
+        if (!string.IsNullOrEmpty(meta))
+        {
+            float metaX = x + titleLbl.Width + 8f;
+            float metaAvail = (x + w - rightReserve) - metaX;
+            if (metaAvail >= 24f)
+            {
+                var metaLbl = GetText(engine, meta, 12f, FontWeight.Normal, true, MathF.Min(120f, metaAvail), 1, true);
+                metaLbl.Paint(dc, new Point(metaX, cy - metaLbl.Height * 0.5f), paintMuted);
+            }
         }
 
         return y + 30f;
@@ -2484,7 +2625,7 @@ public sealed partial class ProjectBoard : Component
         Color col = stage switch
         {
             "In progress" => tokens.Warning,
-            "Review" => Oklch.ToColor(isDark ? 0.72 : 0.54, 0.14, 242.0),
+            "Review" => isDark ? s_reviewColorDark : s_reviewColorLight,
             _ => tokens.TextMuted,
         };
         Color strokeCol = ArcColor.WithOpacity(col, opacity);
@@ -2625,10 +2766,11 @@ public sealed partial class ProjectBoard : Component
             return;
         }
 
-        string? hitKey = HitTestKey(pt, out string cursor);
-        if (!string.Equals(hitKey, _hoveredHitKey, StringComparison.Ordinal))
+        HitTest(pt, out var hitKind, out string? hitId, out string cursor);
+        if (hitKind != _hoveredHitKind || !string.Equals(hitId, _hoveredHitId, StringComparison.Ordinal))
         {
-            _hoveredHitKey = hitKey;
+            _hoveredHitKind = hitKind;
+            _hoveredHitId = hitId;
             _surfaceRef.Current?.SetStyleOverride("cursor", cursor);
             InvalidateSurfacePaint();
         }
@@ -2637,9 +2779,10 @@ public sealed partial class ProjectBoard : Component
     private void HandlePointerLeave()
     {
         if (_dragActive) return;
-        if (_hoveredHitKey is not null)
+        if (_hoveredHitKind != HitKind.None)
         {
-            _hoveredHitKey = null;
+            _hoveredHitKind = HitKind.None;
+            _hoveredHitId = null;
             _surfaceRef.Current?.SetStyleOverride("cursor", "default");
             InvalidateSurfacePaint();
         }
@@ -2949,38 +3092,39 @@ public sealed partial class ProjectBoard : Component
         return true;
     }
 
-    private string? HitTestKey(Point pt, out string cursor)
+    private void HitTest(Point pt, out HitKind kind, out string? id, out string cursor)
     {
         for (int i = 0; i < _taskRowHits.Count; i++)
         {
             var hit = _taskRowHits[i];
-            if (hit.GripBounds.Width > 0 && hit.GripBounds.Contains(pt)) { cursor = "grab"; return "grip:" + hit.TaskId; }
-            if (hit.StageButtonBounds.Contains(pt)) { cursor = "pointer"; return "stagebtn:" + hit.TaskId; }
-            if (hit.RowBounds.Contains(pt)) { cursor = "pointer"; return "task:" + hit.TaskId; }
+            if (hit.GripBounds.Width > 0 && hit.GripBounds.Contains(pt)) { kind = HitKind.Grip; id = hit.TaskId; cursor = "grab"; return; }
+            if (hit.StageButtonBounds.Contains(pt)) { kind = HitKind.StageBtn; id = hit.TaskId; cursor = "pointer"; return; }
+            if (hit.RowBounds.Contains(pt)) { kind = HitKind.Task; id = hit.TaskId; cursor = "pointer"; return; }
         }
         for (int i = 0; i < _milestoneHits.Count; i++)
         {
-            if (_milestoneHits[i].Bounds.Contains(pt)) { cursor = "pointer"; return "ms:" + _milestoneHits[i].MilestoneId; }
+            if (_milestoneHits[i].Bounds.Contains(pt)) { kind = HitKind.Milestone; id = _milestoneHits[i].MilestoneId; cursor = "pointer"; return; }
         }
         for (int i = 0; i < _stageHeaderHits.Count; i++)
         {
-            if (_stageHeaderHits[i].Bounds.Contains(pt)) { cursor = "pointer"; return "stage:" + _stageHeaderHits[i].Stage; }
+            if (_stageHeaderHits[i].Bounds.Contains(pt)) { kind = HitKind.StageHeader; id = _stageHeaderHits[i].Stage; cursor = "pointer"; return; }
         }
-        if (_hasStatusPillRect && _statusPillRect.Contains(pt)) { cursor = "pointer"; return "status-pill"; }
+        if (_hasStatusPillRect && _statusPillRect.Contains(pt)) { kind = HitKind.StatusPill; id = null; cursor = "pointer"; return; }
         for (int i = 0; i < _chipHits.Count; i++)
         {
-            if (_chipHits[i].Bounds.Contains(pt)) { cursor = "pointer"; return "chip:" + _chipHits[i].ActionKey; }
+            if (_chipHits[i].Bounds.Contains(pt)) { kind = HitKind.Chip; id = _chipHits[i].ActionKey; cursor = "pointer"; return; }
         }
         for (int i = 0; i < _activityRowHits.Count; i++)
         {
-            if (_activityRowHits[i].Bounds.Contains(pt)) { cursor = "pointer"; return "actrow:" + _activityRowHits[i].ActivityId; }
+            if (_activityRowHits[i].Bounds.Contains(pt)) { kind = HitKind.ActivityRow; id = _activityRowHits[i].ActivityId; cursor = "pointer"; return; }
         }
         for (int i = 0; i < _projectRowHits.Count; i++)
         {
-            if (_projectRowHits[i].Bounds.Contains(pt)) { cursor = "pointer"; return "proj:" + _projectRowHits[i].ProjectId; }
+            if (_projectRowHits[i].Bounds.Contains(pt)) { kind = HitKind.ProjectRow; id = _projectRowHits[i].ProjectId; cursor = "pointer"; return; }
         }
+        kind = HitKind.None;
+        id = null;
         cursor = "default";
-        return null;
     }
 
     private void InvalidateSurfacePaint() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
@@ -3093,25 +3237,37 @@ public sealed partial class ProjectBoard : Component
         return -1;
     }
 
+    private void FillProjectMilestones(string projectId, List<ProjectBoardMilestone> list)
+    {
+        list.Clear();
+        for (int i = 0; i < _milestones.Count; i++)
+            if (string.Equals(_milestones[i].ProjectId, projectId, StringComparison.Ordinal)) list.Add(_milestones[i]);
+    }
+
     private List<ProjectBoardMilestone> GetProjectMilestones(string projectId)
     {
         var list = new List<ProjectBoardMilestone>();
-        for (int i = 0; i < _milestones.Count; i++)
-            if (string.Equals(_milestones[i].ProjectId, projectId, StringComparison.Ordinal)) list.Add(_milestones[i]);
+        FillProjectMilestones(projectId, list);
         return list;
+    }
+
+    private void FillProjectTasks(string projectId, List<ProjectBoardTask> list)
+    {
+        list.Clear();
+        for (int i = 0; i < _tasks.Count; i++)
+            if (string.Equals(_tasks[i].ProjectId, projectId, StringComparison.Ordinal)) list.Add(_tasks[i]);
     }
 
     private List<ProjectBoardTask> GetProjectTasks(string projectId)
     {
         var list = new List<ProjectBoardTask>();
-        for (int i = 0; i < _tasks.Count; i++)
-            if (string.Equals(_tasks[i].ProjectId, projectId, StringComparison.Ordinal)) list.Add(_tasks[i]);
+        FillProjectTasks(projectId, list);
         return list;
     }
 
-    private List<ProjectBoardTask> GetOverviewTasks()
+    private void FillOverviewTasks(List<ProjectBoardTask> list)
     {
-        var list = new List<ProjectBoardTask>();
+        list.Clear();
         for (int i = 0; i < _tasks.Count; i++)
         {
             var t = _tasks[i];
@@ -3120,13 +3276,12 @@ public sealed partial class ProjectBoard : Component
             if (_personFilterId is not null && !string.Equals(t.AssigneeId, _personFilterId, StringComparison.Ordinal)) continue;
             list.Add(t);
         }
-        return list;
     }
 
-    private List<ProjectBoardTask> GetTasksViewItems()
+    private void FillTasksViewItems(List<ProjectBoardTask> list)
     {
         bool myTasks = _activeView == "my-tasks";
-        var list = new List<ProjectBoardTask>();
+        list.Clear();
         for (int i = 0; i < _tasks.Count; i++)
         {
             var t = _tasks[i];
@@ -3145,13 +3300,12 @@ public sealed partial class ProjectBoard : Component
             }
             list.Add(t);
         }
-        return list;
     }
 
-    private List<ProjectBoardActivity> GetActivityViewItems()
+    private void FillActivityViewItems(List<ProjectBoardActivity> list)
     {
         bool inbox = _activeView == "inbox";
-        var list = new List<ProjectBoardActivity>();
+        list.Clear();
         for (int i = 0; i < _activity.Count; i++)
         {
             var a = _activity[i];
@@ -3170,12 +3324,11 @@ public sealed partial class ProjectBoard : Component
             };
             if (match) list.Add(a);
         }
-        return list;
     }
 
-    private List<ProjectBoardTask> GetMyDueThisWeekTasks()
+    private void FillMyDueThisWeekTasks(List<ProjectBoardTask> list)
     {
-        var list = new List<ProjectBoardTask>();
+        list.Clear();
         for (int i = 0; i < _tasks.Count; i++)
         {
             var t = _tasks[i];
@@ -3185,7 +3338,6 @@ public sealed partial class ProjectBoard : Component
             }
         }
         list.Sort(static (a, b) => string.CompareOrdinal(a.DueDate, b.DueDate));
-        return list;
     }
 
     private int CountProjectActivity(string projectId)
@@ -3197,12 +3349,7 @@ public sealed partial class ProjectBoard : Component
     }
 
     private int CountComments(string taskId)
-    {
-        int count = 0;
-        for (int i = 0; i < _activity.Count; i++)
-            if (string.Equals(_activity[i].TaskId, taskId, StringComparison.Ordinal) && _activity[i].Kind == "comment") count++;
-        return count;
-    }
+        => _commentCountCache.GetValueOrDefault(taskId);
 
     private List<ProjectBoardActivity> GetTaskComments(string taskId)
     {
@@ -3218,6 +3365,9 @@ public sealed partial class ProjectBoard : Component
     }
 
     private MilestoneStats ComputeMilestoneStats(string milestoneId)
+        => _milestoneStatsCache.TryGetValue(milestoneId, out var cached) ? cached : ComputeMilestoneStatsUncached(milestoneId);
+
+    private MilestoneStats ComputeMilestoneStatsUncached(string milestoneId)
     {
         int total = 0, done = 0;
         for (int i = 0; i < _tasks.Count; i++)
@@ -3306,8 +3456,24 @@ public sealed partial class ProjectBoard : Component
         return s_months[d.Month - 1] + " " + d.Day.ToString(CultureInfo.InvariantCulture);
     }
 
+    private string GetCachedShortDate(string iso)
+    {
+        if (_shortDateCache.TryGetValue(iso, out string? cached)) return cached;
+        string formatted = FormatShortDate(iso);
+        _shortDateCache[iso] = formatted;
+        return formatted;
+    }
+
     private static string FormatShortWeekday(string iso)
         => s_shortWeekdays[(int)ParseIsoDate(iso).DayOfWeek];
+
+    private string GetCachedShortWeekday(string iso)
+    {
+        if (_shortWeekdayCache.TryGetValue(iso, out string? cached)) return cached;
+        string formatted = FormatShortWeekday(iso);
+        _shortWeekdayCache[iso] = formatted;
+        return formatted;
+    }
 
     private static string FormatDayHeading(string iso)
     {
@@ -3353,23 +3519,17 @@ public sealed partial class ProjectBoard : Component
         _ => ArcIcons.Folder,
     };
 
-    private static Color ResolveToneColor(string tone, bool isDark)
+    private static Color ResolveToneColor(string tone, bool isDark) => tone switch
     {
-        double l = isDark ? 0.72 : 0.54;
-        double c = isDark ? 0.14 : 0.15;
-        double h = tone switch
-        {
-            "teal" => 178.0,
-            "violet" => 285.0,
-            "sky" => 232.0,
-            "amber" => 72.0,
-            "green" => 150.0,
-            "orchid" => 318.0,
-            "rose" => 12.0,
-            _ => 240.0,
-        };
-        return Oklch.ToColor(l, c, h);
-    }
+        "teal" => isDark ? s_toneTealDark : s_toneTealLight,
+        "violet" => isDark ? s_toneVioletDark : s_toneVioletLight,
+        "sky" => isDark ? s_toneSkyDark : s_toneSkyLight,
+        "amber" => isDark ? s_toneAmberDark : s_toneAmberLight,
+        "green" => isDark ? s_toneGreenDark : s_toneGreenLight,
+        "orchid" => isDark ? s_toneOrchidDark : s_toneOrchidLight,
+        "rose" => isDark ? s_toneRoseDark : s_toneRoseLight,
+        _ => isDark ? s_toneDefaultDark : s_toneDefaultLight,
+    };
 
     private static double ComputeDeterministicHue(string input)
     {
@@ -3395,13 +3555,49 @@ public sealed partial class ProjectBoard : Component
         protected override Node Build()
         {
             _ = ChromeVersion.Value;
-            var o = Owner;
+            var aside = new Div
+            {
+                Class = "hidden @[840px]:flex! w-[228px] shrink-0 flex-col border-r border-border bg-surface",
+                Children = BuildSidebarSections(Owner, MyTasksCountText, InboxCountText, onClose: null),
+            };
+            aside.Attributes["data-slot"] = "arc-project-sidebar";
+            return aside;
+        }
 
+        public static NodeList BuildSidebarSections(
+            ProjectBoard o,
+            State<string> myTasksCountText,
+            State<string> inboxCountText,
+            Action? onClose)
+        {
             var brandMark = new Div
             {
                 Class = "flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-warning/15 text-warning font-semibold text-xs",
                 Children = [new UIText("T")],
             };
+
+            var headActions = new NodeList
+            {
+                new UIButton
+                {
+                    Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    AriaLabel = "New project",
+                    OnClick = _ => o.CreateNewProject(),
+                    Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5")],
+                },
+            };
+            if (onClose is not null)
+            {
+                var closeBtn = new UIButton
+                {
+                    Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    AriaLabel = "Close sidebar",
+                    OnClick = _ => onClose(),
+                    Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+                };
+                closeBtn.Attributes["type"] = "button";
+                headActions.Add(closeBtn);
+            }
 
             var brandHead = new Div
             {
@@ -3425,13 +3621,7 @@ public sealed partial class ProjectBoard : Component
                             },
                         ],
                     },
-                    new UIButton
-                    {
-                        Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
-                        AriaLabel = "New project",
-                        OnClick = _ => o.CreateNewProject(),
-                        Children = [BlockParts.Glyph(ArcIcons.Plus, "size-3.5")],
-                    },
+                    new Div { Class = "flex items-center gap-1 shrink-0", Children = headActions },
                 ],
             };
 
@@ -3441,8 +3631,8 @@ public sealed partial class ProjectBoard : Component
                 Children =
                 [
                     BuildNavButton("Home", ArcIcons.House, o._activeView == "projects", () => o.SetView("projects"), null),
-                    BuildNavButton("My tasks", ArcIcons.ListChecks, o._activeView == "my-tasks", () => o.SetView("my-tasks"), UIText.Bind(() => MyTasksCountText.Value)),
-                    BuildNavButton("Inbox", ArcIcons.Inbox, o._activeView == "inbox", () => o.SetView("inbox"), UIText.Bind(() => InboxCountText.Value)),
+                    BuildNavButton("My tasks", ArcIcons.ListChecks, o._activeView == "my-tasks", () => o.SetView("my-tasks"), UIText.Bind(() => myTasksCountText.Value)),
+                    BuildNavButton("Inbox", ArcIcons.Inbox, o._activeView == "inbox", () => o.SetView("inbox"), UIText.Bind(() => inboxCountText.Value)),
                 ],
             };
 
@@ -3539,13 +3729,7 @@ public sealed partial class ProjectBoard : Component
                 ],
             };
 
-            var aside = new Div
-            {
-                Class = "hidden md:flex w-[228px] shrink-0 flex-col border-r border-border bg-surface",
-                Children = [brandHead, navList, projSection, footer],
-            };
-            aside.Attributes["data-slot"] = "arc-project-sidebar";
-            return aside;
+            return [brandHead, navList, projSection, footer];
         }
 
         private static UIButton BuildNavButton(string label, SvgDocument icon, bool active, Action onClick, Node? countNode)
@@ -3591,7 +3775,25 @@ public sealed partial class ProjectBoard : Component
             var o = Owner;
             var proj = o.FindProject(o._activeProjectId) ?? o._projects[0];
 
-            var crumbChildren = new NodeList();
+            var sidebarToggleBtn = new UIButton
+            {
+                Class = "inline-flex size-8 items-center justify-center rounded-[8px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                AriaLabel = "Toggle projects sidebar",
+                OnClick = _ =>
+                {
+                    o._compactSidebarOpen = !o._compactSidebarOpen;
+                    o._compactDetailsOpen = false;
+                    o.BumpOverlay();
+                },
+                Children = [BlockParts.Glyph(ArcIcons.PanelLeft, "size-4")],
+            };
+            sidebarToggleBtn.Attributes["type"] = "button";
+            sidebarToggleBtn.Attributes["data-slot"] = "arc-project-sidebar-toggle";
+
+            var crumbChildren = new NodeList
+            {
+                new Div { Class = "@[840px]:hidden! shrink-0", Children = [sidebarToggleBtn] },
+            };
             if (o._activeView is "overview" or "tasks" or "activity")
             {
                 var projCrumb = new UIButton
@@ -3667,6 +3869,21 @@ public sealed partial class ProjectBoard : Component
                 ],
             };
 
+            var detailsToggleBtn = new UIButton
+            {
+                Class = "inline-flex size-8 items-center justify-center rounded-[8px] border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                AriaLabel = "Toggle project details",
+                OnClick = _ =>
+                {
+                    o._compactDetailsOpen = !o._compactDetailsOpen;
+                    o._compactSidebarOpen = false;
+                    o.BumpOverlay();
+                },
+                Children = [BlockParts.Glyph(ArcIcons.PanelRight, "size-4")],
+            };
+            detailsToggleBtn.Attributes["type"] = "button";
+            detailsToggleBtn.Attributes["data-slot"] = "arc-project-details-toggle";
+
             var teamItems = new List<(string Name, string? Src)>(proj.TeamIds.Count);
             for (int i = 0; i < proj.TeamIds.Count; i++)
             {
@@ -3674,7 +3891,7 @@ public sealed partial class ProjectBoard : Component
             }
             var teamGroup = new Div
             {
-                Class = "hidden xl:inline-flex items-center mr-1",
+                Class = "hidden @[1180px]:inline-flex! items-center mr-1",
                 Children =
                 [
                     new AvatarGroup
@@ -3688,18 +3905,28 @@ public sealed partial class ProjectBoard : Component
 
             var topRow = new Div
             {
-                Class = "flex items-center justify-between gap-3 px-4 md:px-6 pt-3 pb-2 flex-wrap",
+                Class = "flex items-center justify-between gap-2 px-4 @[840px]:px-6! pt-3 pb-2 flex-wrap min-w-0 overflow-hidden",
                 Children =
                 [
                     new Div { Class = "flex items-center gap-1.5 min-w-0 flex-wrap", Children = crumbChildren },
-                    new Div { Class = "flex items-center gap-2 shrink-0", Children = [teamGroup, shareBtn, newTaskBtn] },
+                    new Div
+                    {
+                        Class = "flex items-center gap-1.5 shrink-0 flex-wrap",
+                        Children =
+                        [
+                            teamGroup,
+                            new Div { Class = "@[1080px]:hidden! shrink-0", Children = [detailsToggleBtn] },
+                            shareBtn,
+                            newTaskBtn,
+                        ],
+                    },
                 ],
             };
 
             // Official View Tabs: Overview, Tasks (with live count), Activity, Projects
             var tabsRow = new Div
             {
-                Class = "flex items-center gap-1 px-4 md:px-6 pb-2.5 overflow-x-auto",
+                Class = "flex items-center gap-1 px-4 @[840px]:px-6! pb-2.5 overflow-x-auto min-w-0",
                 Role = Role.TabList,
                 AriaLabel = "Project views",
                 Children =
@@ -3713,7 +3940,7 @@ public sealed partial class ProjectBoard : Component
 
             var header = new Div
             {
-                Class = "flex flex-col border-b border-border bg-surface shrink-0",
+                Class = "flex flex-col border-b border-border bg-surface shrink-0 min-w-0 overflow-hidden",
                 Children = [topRow, tabsRow],
             };
             header.Attributes["data-slot"] = "arc-project-header";
@@ -4079,7 +4306,18 @@ public sealed partial class ProjectBoard : Component
             return drawer;
         }
 
-        private Div BuildProjectDetailsPanel(ProjectBoard o)
+        private static Div BuildProjectDetailsPanel(ProjectBoard o)
+        {
+            var panel = new Div
+            {
+                Class = "hidden @[1080px]:flex! w-[288px] shrink-0 flex-col overflow-y-auto border-l border-border bg-surface p-4",
+                Children = BuildProjectDetailsSections(o),
+            };
+            panel.Attributes["data-slot"] = "arc-project-details-panel";
+            return panel;
+        }
+
+        public static NodeList BuildProjectDetailsSections(ProjectBoard o)
         {
             var proj = o.FindProject(o._activeProjectId) ?? o._projects[0];
             var projTasks = o.GetProjectTasks(proj.Id);
@@ -4249,13 +4487,7 @@ public sealed partial class ProjectBoard : Component
                 });
             }
 
-            var panel = new Div
-            {
-                Class = "hidden lg:flex w-[288px] shrink-0 flex-col overflow-y-auto border-l border-border bg-surface p-4",
-                Children = sections,
-            };
-            panel.Attributes["data-slot"] = "arc-project-details-panel";
-            return panel;
+            return sections;
         }
 
         private static Div BuildFieldRow(string label, NodeList options) => new()
@@ -4283,7 +4515,112 @@ public sealed partial class ProjectBoard : Component
         }
     }
 
+    /// <summary>Compact container slide-over drawer overlay for Projects sidebar (&lt;840px) and Team/Links panel (&lt;1080px).</summary>
+    private sealed partial class CompactOverlayLeaf : Component
+    {
+        public ProjectBoard Owner { get; set; } = null!;
+        public State<int> OverlayVersion { get; set; } = null!;
+        public State<int> ChromeVersion { get; set; } = null!;
+        public State<int> PanelVersion { get; set; } = null!;
+        public State<string> MyTasksCountText { get; set; } = null!;
+        public State<string> InboxCountText { get; set; } = null!;
+
+        protected override Node Build()
+        {
+            _ = OverlayVersion.Value;
+            var o = Owner;
+            if (!o._compactSidebarOpen && !o._compactDetailsOpen)
+            {
+                return new Div { Class = "hidden" };
+            }
+
+            if (o._compactSidebarOpen)
+            {
+                _ = ChromeVersion.Value;
+                var drawer = new Div
+                {
+                    Class = "flex w-[244px] max-w-[85%] h-full shrink-0 flex-col border-r border-border bg-surface shadow-floating",
+                    OnClick = e => e.StopPropagation(),
+                    Children = SidebarLeaf.BuildSidebarSections(o, MyTasksCountText, InboxCountText, onClose: () =>
+                    {
+                        o._compactSidebarOpen = false;
+                        o.BumpOverlay();
+                    }),
+                };
+                return new Div
+                {
+                    Class = "absolute inset-0 z-30 flex bg-scrim/40 @[840px]:hidden!",
+                    OnClick = _ =>
+                    {
+                        o._compactSidebarOpen = false;
+                        o.BumpOverlay();
+                    },
+                    Children = [drawer],
+                };
+            }
+
+            _ = PanelVersion.Value;
+            var closeBtn = new UIButton
+            {
+                Class = "inline-flex size-7 items-center justify-center rounded-[7px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                AriaLabel = "Close project details",
+                OnClick = _ =>
+                {
+                    o._compactDetailsOpen = false;
+                    o.BumpOverlay();
+                },
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-3.5")],
+            };
+            closeBtn.Attributes["type"] = "button";
+
+            var bodyNodes = new NodeList
+            {
+                new Div
+                {
+                    Class = "flex items-center justify-between pb-3 mb-2 border-b border-border-subtle",
+                    Children =
+                    [
+                        new Span { Class = "text-xs font-semibold text-foreground", Children = [new UIText("Project details")] },
+                        closeBtn,
+                    ],
+                },
+            };
+            bodyNodes.AddRange(RightPanelLeaf.BuildProjectDetailsSections(o));
+
+            var detailsDrawer = new Div
+            {
+                Class = "flex w-[288px] max-w-[85%] h-full shrink-0 flex-col overflow-y-auto border-l border-border bg-surface p-4 shadow-floating",
+                OnClick = e => e.StopPropagation(),
+                Children = bodyNodes,
+            };
+            return new Div
+            {
+                Class = "absolute inset-0 z-30 flex justify-end bg-scrim/40 @[1080px]:hidden!",
+                OnClick = _ =>
+                {
+                    o._compactDetailsOpen = false;
+                    o.BumpOverlay();
+                },
+                Children = [detailsDrawer],
+            };
+        }
+    }
+
     // ----------------------------------------------------------------- Internal Value Types
+
+    private enum HitKind : byte
+    {
+        None = 0,
+        Task,
+        StageBtn,
+        Grip,
+        Milestone,
+        StageHeader,
+        StatusPill,
+        Chip,
+        ActivityRow,
+        ProjectRow,
+    }
 
     private readonly record struct MilestoneStats(int Total, int Done, int Open, double Share, bool Complete);
     private readonly record struct MilestoneHit(Rect Bounds, string MilestoneId);

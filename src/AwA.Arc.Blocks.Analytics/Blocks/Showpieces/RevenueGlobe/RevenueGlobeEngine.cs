@@ -1,17 +1,21 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
-using AwAUI.UI;
+using AwAUI.Graphics.Text;
+using AwAUI.Text;
 
 namespace AwA.Arc.Blocks;
 
 /// <summary>
-/// Retained <see cref="DrawingSurface"/> 3D orthographic globe renderer &amp; physics engine for
-/// <see cref="RevenueGlobe"/>: Natural Earth 1:110m Fibonacci dot lattice, 3D great-circle Slerp
-/// lifted payment arcs, launch &amp; arrival geodesic rings, drag-to-orbit with inertia, smooth
-/// fly-to camera, and city hit-testing — with 0 per-frame DOM rebuilds.
+/// Faithful 3D orthographic globe renderer &amp; physics engine matching official <c>uiarc.dev/components/blocks/revenue-globe</c>:
+/// Natural Earth 1:110m Fibonacci dot lattice (8 depth buckets for land circles &amp; sea squares),
+/// <see cref="ShowpieceOrbitCamera"/> with great-circle Slerp flights, ±65° pitch rubber-banding &amp; home tilt return (22°),
+/// ×0.987 release inertia, optional idle back-and-forth yaw drift (±43° at 4°/s), ground shadow arcs + 4-tier lifted
+/// payment arcs with 350ms hold &amp; 435ms tail chase, geodesic launch &amp; HQ arrival rings, still arcs under reduced motion,
+/// and hover/selection/region-top-3 rings + haloed labels.
 /// </summary>
 internal sealed class RevenueGlobeEngine
 {
@@ -22,22 +26,21 @@ internal sealed class RevenueGlobeEngine
         public GlobeVec3 TangentU;
         public GlobeVec3 TangentV;
         public float[] LiftedArc = new float[RevenueGlobeMath.ArcPoints * 3];
+        public float[] GroundArc = new float[RevenueGlobeMath.ArcPoints * 3];
         public double Theta;
         public double FlightDuration;
         public double DayUsd;
-        public double HourUsd;
-        public Point LastScreenPt;
-        public float LastDepth;
-        public bool Visible;
+        public double LiveBonusUsd;
+        public bool IsHq;
     }
 
     private struct FlightArc
     {
         public int CityIndex;
         public double Age;
-        public double FlightDuration;
+        public double Duration;
         public double Weight;
-        public bool ArrivalEmitted;
+        public bool Landed;
     }
 
     private struct SurfaceRing
@@ -47,704 +50,871 @@ internal sealed class RevenueGlobeEngine
         public GlobeVec3 V;
         public double Age;
         public double Duration;
-        public double MaxAngle;
-        public bool IsHq;
+        public double Angle;
+        public bool Arrival;
     }
 
-    private readonly PathBuilder _arcPath = new();
-    private readonly PathBuilder _ringPath = new();
+    private const int MaxArcs = 64;
+    private const int MaxRings = 40;
+    private const int RingSegments = 20;
+
+    private static readonly double[] s_ringCos = BuildRingTrig(cos: true);
+    private static readonly double[] s_ringSin = BuildRingTrig(cos: false);
+    private static readonly Stroke[] s_arcStrokes = BuildArcStrokes();
+
+    private static double[] BuildRingTrig(bool cos)
+    {
+        var arr = new double[RingSegments + 1];
+        for (int j = 0; j <= RingSegments; j++)
+        {
+            double phi = j * 2.0 * Math.PI / RingSegments;
+            arr[j] = cos ? Math.Cos(phi) : Math.Sin(phi);
+        }
+        return arr;
+    }
+
+    private static Stroke[] BuildArcStrokes()
+    {
+        var arr = new Stroke[17]; // widths 1.0 .. 2.6 in 0.1 steps
+        for (int i = 0; i < arr.Length; i++)
+            arr[i] = new Stroke(1.0f + i * 0.1f, StrokeCap.Round, StrokeJoin.Round);
+        return arr;
+    }
+
+    private static Stroke QuantizedArcStroke(float width)
+    {
+        int idx = Math.Clamp((int)MathF.Round((width - 1.0f) * 10f), 0, s_arcStrokes.Length - 1);
+        return s_arcStrokes[idx];
+    }
+
+    private readonly ShowpieceOrbitCamera _camera;
     private readonly ShowpieceCanvasText _text = new();
     private readonly List<CityCache> _cities = new();
-    private readonly List<FlightArc> _flights = new(24);
-    private readonly List<SurfaceRing> _rings = new(24);
+    private readonly Dictionary<string, int[]> _top3ByRegion = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Point[][] _landPts = CreatePointBuckets();
+    private readonly int[] _landCounts = new int[RevenueGlobeMath.Buckets];
+    private readonly Rect[][] _oceanRects = CreateRectBuckets();
+    private readonly int[] _oceanCounts = new int[RevenueGlobeMath.Buckets];
+    private CircleInstance[] _cityDots = new CircleInstance[64];
+    private readonly FlightArc[] _arcs = new FlightArc[MaxArcs];
+    private int _arcCount;
 
-    // Camera state (radians): yaw = longitude facing viewer, pitch = latitude facing viewer
-    private double _camLonRad = -55.0 * Math.PI / 180.0;
-    private double _camLatRad = 24.0 * Math.PI / 180.0;
-    private double _velLon;
-    private double _velLat;
-    private double? _flyTargetLon;
-    private double? _flyTargetLat;
+    // Retained static globe base (disc + outline + 14,850 Fibonacci dots + city dots) when camera is stationary
+    private DisplayList? _baseCache;
+    private double _baseCacheLon = double.NaN, _baseCacheLat = double.NaN, _baseCacheZoom = double.NaN;
+    private float _baseCacheW, _baseCacheH;
+    private string _baseCacheRegion = "";
+    private int _baseCacheProgBucket = -1;
+    private Color _baseCacheFg, _baseCacheBorder;
+    private int _dataVersion;
+    private int _baseCacheDataVer = -1;
+
+    // Cached hover tooltip string (0 string allocs per frame while hovering)
+    private string? _tipCity;
+    private int _tipRevBucket = -1;
+    private string _tipSub = "";
+    private string _tipBadge = "";
+
+    private static Point[][] CreatePointBuckets()
+    {
+        var arr = new Point[RevenueGlobeMath.Buckets][];
+        for (int i = 0; i < arr.Length; i++) arr[i] = new Point[1024];
+        return arr;
+    }
+
+    private static Rect[][] CreateRectBuckets()
+    {
+        var arr = new Rect[RevenueGlobeMath.Buckets][];
+        for (int i = 0; i < arr.Length; i++) arr[i] = new Rect[256];
+        return arr;
+    }
+    private readonly SurfaceRing[] _rings = new SurfaceRing[MaxRings];
+    private int _ringCount;
+    private readonly Point[] _run = new Point[RevenueGlobeMath.ArcPoints + 2];
+    private readonly Point[] _ringPts = new Point[RingSegments + 1];
+
+    private GlobeVec3 _hqUnit = GlobeVec3.FromLatLonDeg(39.74, -104.99);
+    private GlobeVec3 _hqU;
+    private GlobeVec3 _hqV;
+    private string _hqName = "Denver";
+    private double _homeTilt = ShowpieceProjection.Radians(22);
 
     private bool _dragging;
     private Point _lastPointer;
+    private double _velX;
+    private double _velY;
+    private DateTime _lastMoveUtc;
     private double _spawnAccum;
     private int _nextSpawnCursor;
-    private double _maxCityDayUsd = 1.0;
-
-    private GlobeVec3 _hqUnit = GlobeVec3.FromLatLonDeg(37.7749, -122.4194);
-    private GlobeVec3 _hqU;
-    private GlobeVec3 _hqV;
+    private double _maxCityUsd = 1.0;
+    private double _progress = 14.5 / 24.0;
     private Rect _lastBounds;
 
     public string? HoveredCity { get; private set; }
+    public string? ListHoveredCity { get; set; }
     public string? SelectedCity { get; set; }
+    public string ActiveRegion { get; set; } = "All";
+    public bool IsReplaying { get; set; }
     public bool IsDragging => _dragging;
-    public double CameraLonDeg => _camLonRad * 180.0 / Math.PI;
-    public double CameraLatDeg => _camLatRad * 180.0 / Math.PI;
+    public double CameraLonDeg => _camera.Yaw * 180.0 / Math.PI;
+    public double CameraLatDeg => _camera.Pitch * 180.0 / Math.PI;
+    public ArcMotionLevel MotionLevel { get => _camera.MotionLevel; set => _camera.MotionLevel = value; }
+
+    public bool EnableIdleDrift
+    {
+        get => _camera.IsDriftEnabled;
+        set => _camera.IsDriftEnabled = value && SelectedCity is null && ActiveRegion == "All";
+    }
 
     public bool HasActiveMotion =>
-        _dragging
-        || _flyTargetLon.HasValue
-        || Math.Abs(_velLon) > 0.002
-        || Math.Abs(_velLat) > 0.002
-        || _flights.Count > 0
-        || _rings.Count > 0;
+        _dragging || _camera.IsMoving || _arcCount > 0 || _ringCount > 0;
 
     public RevenueGlobeEngine()
     {
         (_hqU, _hqV) = RevenueGlobeMath.Tangents(_hqUnit);
+        _camera = new ShowpieceOrbitCamera
+        {
+            PitchMin = ShowpieceProjection.Radians(-65),
+            PitchMax = ShowpieceProjection.Radians(65),
+            PitchRubberBandDimension = ShowpieceProjection.Radians(25),
+            PitchRubberBandFactor = 0.77,
+            PitchReturnSpring = ShowpieceSprings.PitchHome,
+            InertiaTimeConstant = ShowpieceInertia.TimeConstantFromFrameFactor(ShowpieceInertia.GlobeFrameFactor),
+            ZoomMin = 0.5,
+            ZoomMax = 3.0,
+            IsDriftEnabled = false,
+            DriftCenter = ShowpieceProjection.Radians(-104.99 + 40.0),
+            DriftHalfRange = ShowpieceProjection.Radians(43),
+            DriftSpeed = ShowpieceProjection.Radians(4),
+            DriftTimeConstant = 1.4,
+            DriftHandoffSpeed = ShowpieceProjection.Radians(10),
+        };
+        _camera.JumpTo(new ShowpieceOrbitPose { Yaw = ShowpieceProjection.Radians(-64.99), Pitch = _homeTilt, Zoom = 1 });
+        _camera.PitchRest = _homeTilt;
     }
 
-    public void SetHeadquarters(double latDeg, double lonDeg)
+    public void SetHeadquarters(string name, double latDeg, double lonDeg)
     {
+        if (string.Equals(_hqName, name, StringComparison.Ordinal)) return;
+        _hqName = name;
         _hqUnit = GlobeVec3.FromLatLonDeg(latDeg, lonDeg);
         (_hqU, _hqV) = RevenueGlobeMath.Tangents(_hqUnit);
+        _camera.DriftCenter = ShowpieceProjection.Radians(lonDeg + 40.0);
+        RebuildArcs();
     }
 
-    public void SyncCities(ReadOnlySpan<(RevenueCityFlow City, double DayUsd, double HourUsd)> totals)
+    public void SetData(IReadOnlyList<RevenueCityFlow> allCities, double progress, string activeRegion)
     {
-        bool geometryDirty = _cities.Count != totals.Length;
-        if (!geometryDirty)
+        _progress = Math.Clamp(progress, 0.0, 1.0);
+        ActiveRegion = activeRegion;
+
+        bool dirty = _cities.Count != allCities.Count;
+        if (!dirty)
         {
-            for (int i = 0; i < totals.Length; i++)
+            for (int i = 0; i < allCities.Count; i++)
             {
-                var prev = _cities[i].Flow;
-                var next = totals[i].City;
-                if (!string.Equals(prev.City, next.City, StringComparison.Ordinal)
-                    || Math.Abs(prev.LatDeg - next.LatDeg) > 1e-4
-                    || Math.Abs(prev.LonDeg - next.LonDeg) > 1e-4)
+                if (!string.Equals(_cities[i].Flow.City, allCities[i].City, StringComparison.Ordinal))
                 {
-                    geometryDirty = true;
+                    dirty = true;
                     break;
                 }
             }
         }
 
-        double maxDay = 1.0;
-        if (geometryDirty)
+        if (dirty)
         {
             _cities.Clear();
-            _flights.Clear();
-            for (int i = 0; i < totals.Length; i++)
+            _arcCount = 0;
+            _ringCount = 0;
+            for (int i = 0; i < allCities.Count; i++)
             {
-                var flow = totals[i].City;
+                var flow = allCities[i];
                 var unit = GlobeVec3.FromLatLonDeg(flow.LatDeg, flow.LonDeg);
                 var (u, v) = RevenueGlobeMath.Tangents(unit);
+                bool isHq = string.Equals(flow.City, _hqName, StringComparison.OrdinalIgnoreCase);
                 var cache = new CityCache
                 {
                     Flow = flow,
                     Unit = unit,
                     TangentU = u,
                     TangentV = v,
-                    DayUsd = totals[i].DayUsd,
-                    HourUsd = totals[i].HourUsd,
+                    DayUsd = flow.DayUsd,
+                    IsHq = isHq,
                 };
-                RevenueGlobeMath.BuildArc(unit, _hqUnit, cache.LiftedArc, out cache.Theta);
-                cache.FlightDuration = RevenueGlobeMath.FlightDuration(cache.Theta);
+                if (!isHq)
+                {
+                    RevenueGlobeMath.BuildArc(unit, _hqUnit, cache.LiftedArc, cache.GroundArc, out cache.Theta);
+                    cache.FlightDuration = RevenueGlobeMath.FlightDuration(cache.Theta);
+                }
                 _cities.Add(cache);
-                if (cache.DayUsd > maxDay) maxDay = cache.DayUsd;
             }
         }
         else
         {
-            for (int i = 0; i < totals.Length; i++)
+            for (int i = 0; i < allCities.Count; i++)
             {
-                _cities[i].Flow = totals[i].City;
-                _cities[i].DayUsd = totals[i].DayUsd;
-                _cities[i].HourUsd = totals[i].HourUsd;
-                if (totals[i].DayUsd > maxDay) maxDay = totals[i].DayUsd;
+                _cities[i].Flow = allCities[i];
+                _cities[i].DayUsd = allCities[i].DayUsd;
             }
         }
 
-        _maxCityDayUsd = maxDay;
+        double maxUsd = 1.0;
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            double v = _cities[i].DayUsd * _progress + _cities[i].LiveBonusUsd;
+            if (v > maxUsd) maxUsd = v;
+        }
+        _maxCityUsd = maxUsd;
+
+        if (dirty || _top3ByRegion.Count == 0)
+        {
+            RebuildRegionTop3();
+            _dataVersion++;
+        }
     }
 
-    public void FlyToLatLon(double latDeg, double lonDeg, bool animate)
+    private void RebuildRegionTop3()
     {
-        double targetLat = Math.Clamp(latDeg * Math.PI / 180.0, -1.1, 1.1);
-        double targetLon = NormalizeAngle(lonDeg * Math.PI / 180.0);
-        if (!animate)
+        _top3ByRegion.Clear();
+        var grouped = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _cities.Count; i++)
         {
-            _camLatRad = targetLat;
-            _camLonRad = targetLon;
-            _flyTargetLat = null;
-            _flyTargetLon = null;
-            _velLat = 0;
-            _velLon = 0;
+            if (_cities[i].IsHq) continue;
+            string reg = _cities[i].Flow.Region;
+            if (!grouped.TryGetValue(reg, out var list))
+            {
+                list = [];
+                grouped[reg] = list;
+            }
+            list.Add(i);
+        }
+        foreach (var (reg, list) in grouped)
+        {
+            list.Sort((a, b) => _cities[b].DayUsd.CompareTo(_cities[a].DayUsd));
+            int take = Math.Min(3, list.Count);
+            var top = new int[take];
+            for (int k = 0; k < take; k++) top[k] = list[k];
+            _top3ByRegion[reg] = top;
+        }
+    }
+
+    private int FindCityIndex(string cityName)
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            if (string.Equals(_cities[i].Flow.City, cityName, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+        return -1;
+    }
+
+    private void RebuildArcs()
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            var c = _cities[i];
+            c.IsHq = string.Equals(c.Flow.City, _hqName, StringComparison.OrdinalIgnoreCase);
+            if (!c.IsHq)
+            {
+                RevenueGlobeMath.BuildArc(c.Unit, _hqUnit, c.LiftedArc, c.GroundArc, out c.Theta);
+                c.FlightDuration = RevenueGlobeMath.FlightDuration(c.Theta);
+            }
+        }
+    }
+
+    public void FlyToCity(string cityName, bool instant = false)
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            if (string.Equals(_cities[i].Flow.City, cityName, StringComparison.OrdinalIgnoreCase))
+            {
+                FlyToUnit(_cities[i].Unit, zoom: 1.24, instant);
+                return;
+            }
+        }
+    }
+
+    public void FlyToRegion(string region, bool instant = false)
+    {
+        if (region == "All")
+        {
+            ReleaseSelection();
             return;
         }
-        _flyTargetLat = targetLat;
-        _flyTargetLon = targetLon;
-        _velLat = 0;
-        _velLon = 0;
-    }
-
-    public void FlyToActiveCentroid(bool animate)
-    {
-        if (_cities.Count == 0) return;
         Span<GlobeVec3> pts = stackalloc GlobeVec3[Math.Min(_cities.Count, 64)];
         Span<double> weights = stackalloc double[pts.Length];
-        for (int i = 0; i < pts.Length; i++)
+        int count = 0;
+        for (int i = 0; i < _cities.Count && count < pts.Length; i++)
         {
-            pts[i] = _cities[i].Unit;
-            weights[i] = _cities[i].DayUsd;
+            if (string.Equals(_cities[i].Flow.Region, region, StringComparison.OrdinalIgnoreCase))
+            {
+                pts[count] = _cities[i].Unit;
+                weights[count] = Math.Max(1.0, _cities[i].DayUsd);
+                count++;
+            }
         }
-        if (RevenueGlobeMath.Centroid(pts, weights) is { } c)
+        if (count > 0 && RevenueGlobeMath.Centroid(pts[..count], weights[..count]) is { } centroid)
         {
-            var (latRad, lonRad) = RevenueGlobeMath.ToLatLon(c);
-            FlyToLatLon(latRad * 180.0 / Math.PI, lonRad * 180.0 / Math.PI, animate);
+            FlyToUnit(centroid, zoom: 1.15, instant);
         }
+    }
+
+    public void ReleaseSelection()
+    {
+        _camera.AnimateTo(new ShowpieceOrbitPose { Zoom = 1.0 }, ShowpieceSprings.ZoomClear);
+        _camera.PitchRest = _homeTilt;
+    }
+
+    private void FlyToUnit(GlobeVec3 unit, double zoom, bool instant)
+    {
+        var (lat, lon) = RevenueGlobeMath.ToLatLon(unit);
+        double yaw = _camera.Yaw;
+        double targetLon = yaw + ShowpieceProjection.WrapAngle(lon - yaw);
+        _camera.IsDriftEnabled = false;
+        _camera.PitchRest = null;
+        if (instant || MotionLevel != ArcMotionLevel.Full)
+        {
+            _camera.JumpTo(new ShowpieceOrbitPose { Yaw = targetLon, Pitch = lat, Zoom = zoom });
+            return;
+        }
+        _camera.FlyAlong(new RevenueGlobeFlightPath(yaw, _camera.Pitch, _camera.Zoom, targetLon, lat, zoom), ShowpieceSprings.GlobeFly);
+    }
+
+    public void LaunchPulseForCity(string cityName, double amount = 320.0)
+    {
+        for (int i = 0; i < _cities.Count; i++)
+        {
+            if (string.Equals(_cities[i].Flow.City, cityName, StringComparison.OrdinalIgnoreCase))
+            {
+                _cities[i].LiveBonusUsd += amount;
+                SpawnArc(i, amount);
+                return;
+            }
+        }
+    }
+
+    public void SpawnArc(int cityIndex, double amount)
+    {
+        if ((uint)cityIndex >= (uint)_cities.Count || _cities[cityIndex].IsHq) return;
+        if (_arcCount == MaxArcs)
+        {
+            LandArc(ref _arcs[0]);
+            Array.Copy(_arcs, 1, _arcs, 0, _arcCount - 1);
+            _arcCount--;
+        }
+        _arcs[_arcCount++] = new FlightArc
+        {
+            CityIndex = cityIndex,
+            Age = 0,
+            Duration = _cities[cityIndex].FlightDuration,
+            Weight = RevenueGlobeMath.ArcWeight(amount),
+            Landed = false,
+        };
+        var c = _cities[cityIndex];
+        AddRing(c.Unit, c.TangentU, c.TangentV, RevenueGlobeMath.LaunchRingDuration, RevenueGlobeMath.LaunchRingRadius, arrival: false);
+    }
+
+    private void AddRing(GlobeVec3 center, GlobeVec3 u, GlobeVec3 v, double duration, double angle, bool arrival)
+    {
+        if (_ringCount == MaxRings)
+        {
+            Array.Copy(_rings, 1, _rings, 0, _ringCount - 1);
+            _ringCount--;
+        }
+        _rings[_ringCount++] = new SurfaceRing { Center = center, U = u, V = v, Duration = duration, Angle = angle, Arrival = arrival };
+    }
+
+    private void LandArc(ref FlightArc arc)
+    {
+        if (arc.Landed) return;
+        arc.Landed = true;
+        AddRing(_hqUnit, _hqU, _hqV,
+            IsReplaying ? RevenueGlobeMath.ReplayArrivalRingDuration : RevenueGlobeMath.ArrivalRingDuration,
+            RevenueGlobeMath.ArrivalRingRadius, arrival: true);
+    }
+
+    public void Impulse(double yawDegPerSec, double pitchDegPerSec = 0)
+    {
+        _camera.Impulse(ShowpieceProjection.Radians(yawDegPerSec), ShowpieceProjection.Radians(pitchDegPerSec));
+    }
+
+    public bool Tick(double dt, bool spawnStream)
+    {
+        bool moving = _camera.Advance(dt);
+
+        if (spawnStream && MotionLevel == ArcMotionLevel.Full && _cities.Count > 1)
+        {
+            _spawnAccum += dt;
+            double interval = IsReplaying ? 0.14 : 0.45;
+            while (_spawnAccum >= interval)
+            {
+                _spawnAccum -= interval;
+                for (int tries = 0; tries < _cities.Count; tries++)
+                {
+                    int idx = _nextSpawnCursor++ % _cities.Count;
+                    var c = _cities[idx];
+                    if (c.IsHq) continue;
+                    if (ActiveRegion != "All" && !string.Equals(c.Flow.Region, ActiveRegion, StringComparison.OrdinalIgnoreCase)) continue;
+                    double amt = 45 + (idx * 73 % 380);
+                    SpawnArc(idx, amt);
+                    break;
+                }
+            }
+        }
+
+        int write = 0;
+        for (int i = 0; i < _arcCount; i++)
+        {
+            ref var arc = ref _arcs[i];
+            arc.Age += dt;
+            if (!arc.Landed && arc.Age >= arc.Duration) LandArc(ref arc);
+            RevenueGlobeMath.ArcSpan(arc.Age, arc.Duration, out double tail, out double head, out _, out bool flying);
+            if (flying || head - tail > 2.0) _arcs[write++] = arc;
+        }
+        _arcCount = write;
+
+        write = 0;
+        for (int i = 0; i < _ringCount; i++)
+        {
+            ref var r = ref _rings[i];
+            r.Age += dt;
+            if (r.Age < r.Duration) _rings[write++] = r;
+        }
+        _ringCount = write;
+
+        return moving || _arcCount > 0 || _ringCount > 0 || spawnStream;
+    }
+
+    // ---- Drag & Hit-testing ----
+
+    private ShowpieceSphereView CurrentView(Rect bounds)
+    {
+        double baseR = RevenueGlobeMath.RadiusFactor * Math.Min(bounds.Width, bounds.Height);
+        var center = new ShowpiecePoint(bounds.Left + bounds.Width * 0.5, bounds.Top + bounds.Height * 0.5);
+        return _camera.GetSphereView(center, baseR);
+    }
+
+    private void UpdateDragScale()
+    {
+        double r = Math.Max(1.0, RevenueGlobeMath.RadiusFactor * Math.Min(_lastBounds.Width, _lastBounds.Height) * _camera.Zoom);
+        _camera.YawPerPixel = -1.0 / r;
+        _camera.PitchPerPixel = 1.0 / r;
     }
 
     public void BeginDrag(Point p)
     {
         _dragging = true;
         _lastPointer = p;
-        _flyTargetLon = null;
-        _flyTargetLat = null;
-        _velLon = 0;
-        _velLat = 0;
+        _velX = 0;
+        _velY = 0;
+        _lastMoveUtc = DateTime.UtcNow;
+        UpdateDragScale();
+        _camera.BeginDrag();
     }
 
-    public void MoveDrag(Point p)
+    public void DragTo(Point p)
     {
         if (!_dragging) return;
-        float dx = p.X - _lastPointer.X;
-        float dy = p.Y - _lastPointer.Y;
+        double dx = p.X - _lastPointer.X;
+        double dy = p.Y - _lastPointer.Y;
+        var now = DateTime.UtcNow;
+        double dt = Math.Max(0.004, (now - _lastMoveUtc).TotalSeconds);
+        _lastMoveUtc = now;
         _lastPointer = p;
-
-        float r = MathF.Max(80f, MathF.Min(_lastBounds.Width, _lastBounds.Height) * (float)RevenueGlobeMath.RadiusFactor);
-        double dLon = -(dx / r) * 1.15;
-        double dLat = (dy / r) * 1.15;
-
-        _camLonRad = NormalizeAngle(_camLonRad + dLon);
-        _camLatRad = Math.Clamp(_camLatRad + dLat, -1.12, 1.12);
-        _velLon = dLon * 45.0;
-        _velLat = dLat * 45.0;
+        _velX = _velX * 0.4 + (dx / dt) * 0.6;
+        _velY = _velY * 0.4 + (dy / dt) * 0.6;
+        UpdateDragScale();
+        _camera.DragBy(new ShowpieceVector(dx, dy));
     }
 
     public void EndDrag()
     {
+        if (!_dragging) return;
         _dragging = false;
+        UpdateDragScale();
+        _camera.EndDrag(new ShowpieceVector(_velX, _velY));
     }
 
-    public string? HitTestCity(Point localPoint)
+    public string? HitTestCity(Point localPos)
     {
-        double bestDistSq = double.MaxValue;
+        if (_lastBounds.Width <= 1 || _cities.Count == 0) return null;
+        var view = CurrentView(_lastBounds);
+        double scale = view.Radius / RevenueGlobeMath.ReferenceRadius;
         string? best = null;
-        double maxR = Math.Max(1.0, _maxCityDayUsd);
-        float radius = MathF.Min(_lastBounds.Width, _lastBounds.Height) * (float)RevenueGlobeMath.RadiusFactor;
-        double scale = radius > 1f ? radius / RevenueGlobeMath.ReferenceRadius : 1.0;
-
+        double bestDist = double.MaxValue;
         for (int i = 0; i < _cities.Count; i++)
         {
-            var c = _cities[i];
-            if (!c.Visible) continue;
-            double dx = localPoint.X - c.LastScreenPt.X;
-            double dy = localPoint.Y - c.LastScreenPt.Y;
-            double distSq = dx * dx + dy * dy;
-            double hitR = RevenueGlobeMath.CityDotRadius(c.DayUsd, maxR) * scale + RevenueGlobeMath.HitSlop;
-            if (distSq <= hitR * hitR && distSq < bestDistSq)
+            double depth = view.Project(_cities[i].Unit.ToShowpieceVec3(), out var sp);
+            if (depth <= 0) continue;
+            double rev = _cities[i].DayUsd * _progress + _cities[i].LiveBonusUsd;
+            double rad = RevenueGlobeMath.CityDotRadius(rev, _maxCityUsd) * scale;
+            double d = ShowpieceHelpers.Hypot(sp.X - localPos.X, sp.Y - localPos.Y);
+            if (d < RevenueGlobeMath.HitSlop + rad && d < bestDist)
             {
-                bestDistSq = distSq;
-                best = c.Flow.City;
+                bestDist = d;
+                best = _cities[i].Flow.City;
             }
         }
+        HoveredCity = best;
         return best;
     }
 
-    public bool UpdateHover(Point localPoint)
+    public void ClearHover() => HoveredCity = null;
+
+    // ---- Painting ----
+
+    public void Paint(DrawingContext dc, TextEngine? textEngine, Rect bounds, ArcDesignTokens tokens)
     {
-        string? hit = HitTestCity(localPoint);
-        if (string.Equals(hit, HoveredCity, StringComparison.Ordinal))
+        _lastBounds = bounds;
+        if (bounds.Width <= 1f || bounds.Height <= 1f) return;
+
+        var view = CurrentView(bounds);
+        double r = view.Radius;
+        double scale = r / RevenueGlobeMath.ReferenceRadius;
+        var center = view.Center.ToPoint();
+
+        _text.BeginFrame();
+
+        // 1-3. Globe disc + 14,850 Natural Earth Fibonacci dots (FillCircles -> Metal CircleRun / FillRects) + city dots.
+        // When camera is stationary (e.g. live arcs or hover without drift), replay the retained DisplayList in O(1)!
+        bool cameraMoving = _dragging || _camera.IsMoving;
+        int progBucket = (int)Math.Round(_progress * 48.0);
+        if (!cameraMoving
+            && _baseCache is not null
+            && _baseCacheLon == _camera.Yaw && _baseCacheLat == _camera.Pitch && _baseCacheZoom == _camera.Zoom
+            && _baseCacheW == bounds.Width && _baseCacheH == bounds.Height
+            && _baseCacheProgBucket == progBucket
+            && _baseCacheDataVer == _dataVersion
+            && string.Equals(_baseCacheRegion, ActiveRegion, StringComparison.Ordinal)
+            && _baseCacheFg == tokens.Foreground && _baseCacheBorder == tokens.Border)
         {
-            return false;
+            dc.DrawDisplayList(_baseCache);
         }
-        HoveredCity = hit;
-        return true;
-    }
-
-    public void LaunchSamplePayment(int cityIndex)
-    {
-        if ((uint)cityIndex >= (uint)_cities.Count) return;
-        var city = _cities[cityIndex];
-        if (_flights.Count >= 18) _flights.RemoveAt(0);
-        _flights.Add(new FlightArc
+        else if (!cameraMoving)
         {
-            CityIndex = cityIndex,
-            Age = 0,
-            FlightDuration = city.FlightDuration,
-            Weight = RevenueGlobeMath.ArcWeight(city.HourUsd / 12.0),
-            ArrivalEmitted = false,
-        });
-
-        if (_rings.Count >= 20) _rings.RemoveAt(0);
-        _rings.Add(new SurfaceRing
-        {
-            Center = city.Unit,
-            U = city.TangentU,
-            V = city.TangentV,
-            Age = 0,
-            Duration = RevenueGlobeMath.LaunchRingDuration,
-            MaxAngle = RevenueGlobeMath.LaunchRingRadius,
-            IsHq = false,
-        });
-    }
-
-    // ---- Component-facing adapters (data sync, pointer routing, per-city focus) ----
-
-    private Point _pointerDownAt;
-    private bool _pointerMoved;
-
-    /// <summary>Syncs the visible cities with their revenue accumulated up to <paramref name="dayProgress"/> (0..1).</summary>
-    public void SetData(IReadOnlyList<RevenueCityFlow> visible, double dayProgress)
-    {
-        double progress = Math.Clamp(dayProgress, 0.0, 1.0);
-        var totals = new (RevenueCityFlow City, double DayUsd, double HourUsd)[visible.Count];
-        for (int i = 0; i < totals.Length; i++)
-        {
-            var c = visible[i];
-            totals[i] = (c, c.DayUsd * progress, c.DayUsd / 24.0);
-        }
-        SyncCities(totals);
-    }
-
-    public void PointerDown(Point p)
-    {
-        _pointerDownAt = p;
-        _pointerMoved = false;
-        BeginDrag(p);
-    }
-
-    /// <summary>Routes a move to drag rotation or hover hit-testing; returns true when a repaint is needed.</summary>
-    public bool PointerMove(Point p)
-    {
-        if (_dragging)
-        {
-            float dx = p.X - _pointerDownAt.X, dy = p.Y - _pointerDownAt.Y;
-            if (dx * dx + dy * dy > 16f) _pointerMoved = true;
-            MoveDrag(p);
-            return true;
-        }
-        return UpdateHover(p);
-    }
-
-    /// <summary>Ends a drag; returns the clicked city when the pointer did not travel (a tap), otherwise null.</summary>
-    public string? PointerUp(Point p)
-    {
-        bool wasDragging = _dragging;
-        EndDrag();
-        return wasDragging && !_pointerMoved ? HitTestCity(p) : null;
-    }
-
-    public bool NeedsAnimation(bool playing) => playing || HasActiveMotion;
-
-    public void FlyToCity(string cityName, bool instant)
-    {
-        for (int i = 0; i < _cities.Count; i++)
-        {
-            var f = _cities[i].Flow;
-            if (string.Equals(f.City, cityName, StringComparison.Ordinal))
-            {
-                FlyToLatLon(f.LatDeg, f.LonDeg, animate: !instant);
-                return;
-            }
-        }
-    }
-
-    public void LaunchPulseForCity(string cityName)
-    {
-        for (int i = 0; i < _cities.Count; i++)
-        {
-            if (string.Equals(_cities[i].Flow.City, cityName, StringComparison.Ordinal))
-            {
-                LaunchSamplePayment(i);
-                return;
-            }
-        }
-    }
-
-    public bool Step(double dt, bool playing, ArcMotionLevel motion)
-    {
-        dt = Math.Clamp(dt, 0.001, 0.05);
-        bool moving = false;
-
-        // 1. Camera fly-to or inertia or gentle playback rotation
-        if (_flyTargetLon is { } tLon && _flyTargetLat is { } tLat)
-        {
-            double diffLon = NormalizeAngle(tLon - _camLonRad);
-            double diffLat = tLat - _camLatRad;
-            double k = 1.0 - Math.Exp(-7.5 * dt);
-            _camLonRad = NormalizeAngle(_camLonRad + diffLon * k);
-            _camLatRad += diffLat * k;
-            if (Math.Abs(diffLon) < 0.003 && Math.Abs(diffLat) < 0.003)
-            {
-                _camLonRad = tLon;
-                _camLatRad = tLat;
-                _flyTargetLon = null;
-                _flyTargetLat = null;
-            }
-            else
-            {
-                moving = true;
-            }
-        }
-        else if (!_dragging)
-        {
-            if (Math.Abs(_velLon) > 0.002 || Math.Abs(_velLat) > 0.002)
-            {
-                _camLonRad = NormalizeAngle(_camLonRad + _velLon * dt);
-                _camLatRad = Math.Clamp(_camLatRad + _velLat * dt, -1.12, 1.12);
-                double decay = Math.Exp(-6.0 * dt);
-                _velLon *= decay;
-                _velLat *= decay;
-                if (Math.Abs(_velLon) <= 0.002) _velLon = 0;
-                if (Math.Abs(_velLat) <= 0.002) _velLat = 0;
-                moving = _velLon != 0 || _velLat != 0;
-            }
-            else if (playing && motion == ArcMotionLevel.Full)
-            {
-                _camLonRad = NormalizeAngle(_camLonRad + 0.14 * dt);
-                moving = true;
-            }
-        }
-
-        // 2. Spawn live payment arcs while playing (under Full motion)
-        if (playing && motion == ArcMotionLevel.Full && _cities.Count > 0)
-        {
-            _spawnAccum += dt;
-            if (_spawnAccum >= 0.34)
-            {
-                _spawnAccum = 0;
-                LaunchSamplePayment(_nextSpawnCursor % _cities.Count);
-                _nextSpawnCursor++;
-            }
-            moving = true;
-        }
-
-        // 3. Advance flights & emit arrival rings at HQ
-        for (int i = _flights.Count - 1; i >= 0; i--)
-        {
-            var f = _flights[i];
-            f.Age += dt;
-            if (!f.ArrivalEmitted && f.Age >= f.FlightDuration)
-            {
-                f.ArrivalEmitted = true;
-                if (_rings.Count >= 20) _rings.RemoveAt(0);
-                _rings.Add(new SurfaceRing
-                {
-                    Center = _hqUnit,
-                    U = _hqU,
-                    V = _hqV,
-                    Age = 0,
-                    Duration = playing ? RevenueGlobeMath.ReplayArrivalRingDuration : RevenueGlobeMath.ArrivalRingDuration,
-                    MaxAngle = RevenueGlobeMath.ArrivalRingRadius,
-                    IsHq = true,
-                });
-            }
-            if (f.Age >= f.FlightDuration + RevenueGlobeMath.ArcHold + RevenueGlobeMath.ArcTail)
-            {
-                _flights.RemoveAt(i);
-            }
-            else
-            {
-                _flights[i] = f;
-                moving = true;
-            }
-        }
-
-        // 4. Advance launch/arrival rings
-        for (int i = _rings.Count - 1; i >= 0; i--)
-        {
-            var r = _rings[i];
-            r.Age += dt;
-            if (r.Age >= r.Duration)
-            {
-                _rings.RemoveAt(i);
-            }
-            else
-            {
-                _rings[i] = r;
-                moving = true;
-            }
-        }
-
-        return moving;
-    }
-
-    public void Paint(DrawingSurfacePaintContext ctx, RevenueGlobeLand land, ArcMotionLevel motion, bool playing)
-    {
-        var box = ctx.ContentBox;
-        _lastBounds = box;
-        if (box.Width <= 4f || box.Height <= 4f) return;
-
-        var dc = ctx.DrawingContext;
-        var te = ctx.TextEngine;
-        var tokens = ArcThemeManager.PeekTokens();
-
-        float cx = box.Left + box.Width * 0.5f;
-        float cy = box.Top + box.Height * 0.5f;
-        float radius = MathF.Min(box.Width, box.Height) * (float)RevenueGlobeMath.RadiusFactor;
-        if (radius <= 8f) return;
-        float scale = radius / (float)RevenueGlobeMath.ReferenceRadius;
-
-        // Precompute camera orthonormal basis (right, up, forward)
-        float cosLon = (float)Math.Cos(_camLonRad);
-        float sinLon = (float)Math.Sin(_camLonRad);
-        float cosLat = (float)Math.Cos(_camLatRad);
-        float sinLat = (float)Math.Sin(_camLatRad);
-
-        // forward points from center to viewer at (_camLatRad, _camLonRad)
-        float fx = cosLat * cosLon, fy = cosLat * sinLon, fz = sinLat;
-        // right points east
-        float rx = -sinLon, ry = cosLon;
-        // up = forward x right (points north-projected)
-        float ux = -sinLat * cosLon, uy = -sinLat * sinLon, uz = cosLat;
-
-        // 1. Subtle atmospheric halo + globe sphere disc + rim (independent VectorPath via ToPath!)
-        dc.FillCircle(new Point(cx, cy), radius + 10f * scale, ArcColor.WithOpacity(tokens.Accent, 0.045));
-        dc.FillCircle(new Point(cx, cy), radius, ArcColor.WithOpacity(tokens.SurfaceMuted, 0.62));
-        dc.FillCircle(new Point(cx - radius * 0.16f, cy - radius * 0.16f), radius * 0.72f, ArcColor.WithOpacity(tokens.Surface, 0.34));
-        _ringPath.Clear();
-        _ringPath.AddCircle(new Point(cx, cy), radius);
-        dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(tokens.BorderStrong, 0.65), new Stroke(1.25f));
-
-        // 2. Ocean Fibonacci lattice dots (8 depth buckets, front-side only)
-        var ocean = land.OceanRaw;
-        float sqSize = (float)RevenueGlobeMath.OceanSquareSize * scale;
-        float halfSq = sqSize * 0.5f;
-        for (int i = 0; i < ocean.Length; i += 3)
-        {
-            float px = ocean[i], py = ocean[i + 1], pz = ocean[i + 2];
-            float depth = px * fx + py * fy + pz * fz;
-            if (depth <= 0.02f) continue;
-
-            float sx = cx + (px * rx + py * ry) * radius;
-            float sy = cy - (px * ux + py * uy + pz * uz) * radius;
-            int bucket = RevenueGlobeMath.Bucket(depth);
-            double alpha = RevenueGlobeMath.OceanDotAlpha(bucket);
-            dc.FillRect(new Rect(sx - halfSq, sy - halfSq, sqSize, sqSize), ArcColor.WithOpacity(tokens.BorderStrong, alpha));
-        }
-
-        // 3. Natural Earth 1:110m Land Fibonacci lattice dots (8 depth buckets, front-side only)
-        var landPts = land.LandRaw;
-        for (int i = 0; i < landPts.Length; i += 3)
-        {
-            float px = landPts[i], py = landPts[i + 1], pz = landPts[i + 2];
-            float depth = px * fx + py * fy + pz * fz;
-            if (depth <= 0.01f) continue;
-
-            float sx = cx + (px * rx + py * ry) * radius;
-            float sy = cy - (px * ux + py * uy + pz * uz) * radius;
-            int bucket = RevenueGlobeMath.Bucket(depth);
-            float dotR = (float)RevenueGlobeMath.LandDotRadius(bucket) * scale;
-            double alpha = RevenueGlobeMath.LandDotAlpha(bucket);
-            dc.FillCircle(new Point(sx, sy), dotR, ArcColor.WithOpacity(tokens.Foreground, alpha));
-        }
-
-        // 4. Geodesic launch & arrival rings
-        for (int i = 0; i < _rings.Count; i++)
-        {
-            var ring = _rings[i];
-            double t = Math.Clamp(ring.Age / ring.Duration, 0, 1);
-            double ang = ring.MaxAngle * RevenueGlobeMath.EaseOutExpo(t);
-            double fade = RevenueGlobeMath.RingFade(t);
-            if (fade <= 0.01) continue;
-
-            double cosA = Math.Cos(ang);
-            double sinA = Math.Sin(ang);
-            Color baseCol = ring.IsHq ? tokens.Success : tokens.Accent;
-
-            _ringPath.Clear();
-            bool started = false;
-            const int segs = 24;
-            for (int s = 0; s <= segs; s++)
-            {
-                double phi = (s / (double)segs) * Math.Tau;
-                double cPhi = Math.Cos(phi), sPhi = Math.Sin(phi);
-                float gx = (float)(ring.Center.X * cosA + (ring.U.X * cPhi + ring.V.X * sPhi) * sinA);
-                float gy = (float)(ring.Center.Y * cosA + (ring.U.Y * cPhi + ring.V.Y * sPhi) * sinA);
-                float gz = (float)(ring.Center.Z * cosA + (ring.U.Z * cPhi + ring.V.Z * sPhi) * sinA);
-                float d = gx * fx + gy * fy + gz * fz;
-                if (d < -0.05f) { started = false; continue; }
-
-                var pt = new Point(cx + (gx * rx + gy * ry) * radius, cy - (gx * ux + gy * uy + gz * uz) * radius);
-                if (!started) { _ringPath.MoveTo(pt); started = true; }
-                else _ringPath.LineTo(pt);
-            }
-            if (started)
-            {
-                dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(baseCol, fade * 0.85), new Stroke(1.35f * scale, StrokeCap.Round));
-            }
-        }
-
-        // 5. Payment arcs: still arcs when idle/reduced motion, animated flight arcs when active
-        Color arcBase = tokens.Series1;
-        Color pulseCol = tokens.Accent;
-        if (_flights.Count > 0 && motion == ArcMotionLevel.Full)
-        {
-            // Subtle ambient guide arcs + active glowing flights
-            for (int i = 0; i < _cities.Count; i++)
-            {
-                bool isFocus = string.Equals(_cities[i].Flow.City, SelectedCity, StringComparison.Ordinal)
-                    || string.Equals(_cities[i].Flow.City, HoveredCity, StringComparison.Ordinal);
-                DrawGreatCircleArc(dc, _cities[i].LiftedArc, 0.0, 1.0, cx, cy, radius,
-                    fx, fy, fz, rx, ry, ux, uy, uz,
-                    arcBase, isFocus ? 0.45 : 0.16, isFocus ? 1.8f : 1.0f);
-            }
-
-            for (int i = 0; i < _flights.Count; i++)
-            {
-                var f = _flights[i];
-                if ((uint)f.CityIndex >= (uint)_cities.Count) continue;
-                var city = _cities[f.CityIndex];
-
-                double headT = RevenueGlobeMath.EaseInOut(Math.Clamp(f.Age / f.FlightDuration, 0, 1));
-                double tailStart = f.FlightDuration + RevenueGlobeMath.ArcHold;
-                double tailT = f.Age <= tailStart
-                    ? 0.0
-                    : RevenueGlobeMath.EaseInOut(Math.Clamp((f.Age - tailStart) / RevenueGlobeMath.ArcTail, 0, 1));
-
-                float width = (float)((1.0 + f.Weight) * scale);
-                DrawGreatCircleArc(dc, city.LiftedArc, tailT, headT, cx, cy, radius,
-                    fx, fy, fz, rx, ry, ux, uy, uz,
-                    pulseCol, RevenueGlobeMath.ArcAlpha, width);
-
-                // Glowing head bead
-                if (headT < 0.995)
-                {
-                    int idx = Math.Clamp((int)(headT * (RevenueGlobeMath.ArcPoints - 1)), 0, RevenueGlobeMath.ArcPoints - 1) * 3;
-                    float hx = city.LiftedArc[idx], hy = city.LiftedArc[idx + 1], hz = city.LiftedArc[idx + 2];
-                    float hd = hx * fx + hy * fy + hz * fz;
-                    double tierMul = RevenueGlobeMath.ArcTier(hd) * 0.25;
-                    var headPt = new Point(cx + (hx * rx + hy * ry) * radius, cy - (hx * ux + hy * uy + hz * uz) * radius);
-                    float headR = (float)((2.0 + 0.9 * f.Weight) * scale);
-                    dc.FillCircle(headPt, headR, ArcColor.WithOpacity(pulseCol, RevenueGlobeMath.ArcAlpha * tierMul));
-                }
-            }
+            using var baseDc = new DrawingContext(8192);
+            RecordGlobeBase(baseDc, in view, r, scale, center, tokens);
+            _baseCache = baseDc.Finish();
+            _baseCacheLon = _camera.Yaw;
+            _baseCacheLat = _camera.Pitch;
+            _baseCacheZoom = _camera.Zoom;
+            _baseCacheW = bounds.Width;
+            _baseCacheH = bounds.Height;
+            _baseCacheProgBucket = progBucket;
+            _baseCacheDataVer = _dataVersion;
+            _baseCacheRegion = ActiveRegion;
+            _baseCacheFg = tokens.Foreground;
+            _baseCacheBorder = tokens.Border;
+            dc.DrawDisplayList(_baseCache);
         }
         else
         {
-            // Still arcs (reduced/off motion or paused at rest)
-            for (int i = 0; i < _cities.Count; i++)
+            _baseCache = null;
+            RecordGlobeBase(dc, in view, r, scale, center, tokens);
+        }
+
+        // 4. Still arcs under Reduced/Off motion (top 6 cities)
+        if (MotionLevel != ArcMotionLevel.Full)
+        {
+            const double last = RevenueGlobeMath.ArcPoints - 1;
+            int drawn = 0;
+            for (int i = 0; i < _cities.Count && drawn < 6; i++)
             {
                 var c = _cities[i];
-                bool isFocus = string.Equals(c.Flow.City, SelectedCity, StringComparison.Ordinal)
-                    || string.Equals(c.Flow.City, HoveredCity, StringComparison.Ordinal);
-                double w = RevenueGlobeMath.ArcWeight(c.HourUsd / 12.0);
-                double alpha = isFocus ? RevenueGlobeMath.ArcAlpha : RevenueGlobeMath.StillArcAlpha;
-                float strokeW = (float)((isFocus ? RevenueGlobeMath.StillArcWidth + 0.6 : 1.0 + w) * scale);
-                DrawGreatCircleArc(dc, c.LiftedArc, 0.0, 1.0, cx, cy, radius,
-                    fx, fy, fz, rx, ry, ux, uy, uz,
-                    isFocus ? pulseCol : arcBase, alpha, strokeW);
+                if (c.IsHq) continue;
+                if (ActiveRegion != "All" && !string.Equals(c.Flow.Region, ActiveRegion, StringComparison.OrdinalIgnoreCase)) continue;
+                DrawPolyline(dc, view, c.LiftedArc, 0, last, tokens.Accent, RevenueGlobeMath.StillArcAlpha, (float)RevenueGlobeMath.StillArcWidth, ground: false, out _);
+                drawn++;
             }
         }
 
-        // 6. City nodes + hover/selection ring
-        double maxDay = Math.Max(1.0, _maxCityDayUsd);
-        for (int i = 0; i < _cities.Count; i++)
+        // 5. Flying payment arcs (ground shadow first, then 4-tier lifted arc + flying head)
+        for (int a = 0; a < _arcCount; a++)
+        {
+            ref readonly var arc = ref _arcs[a];
+            var c = _cities[arc.CityIndex];
+            RevenueGlobeMath.ArcSpan(arc.Age, arc.Duration, out double tail, out double head, out double fade, out bool flying);
+            double dim = CityDim(c.Flow.Region);
+            float width = (float)(1.0 + arc.Weight);
+
+            DrawPolyline(dc, view, c.GroundArc, tail, head, tokens.Foreground, (0.04 + 0.06 * arc.Weight) * fade * dim, 1f, ground: true, out _);
+            double headDepth = DrawPolyline(dc, view, c.LiftedArc, tail, head, tokens.Accent, RevenueGlobeMath.ArcAlpha * fade * dim, width, ground: false, out var headPt);
+            if (flying)
+            {
+                int tier = RevenueGlobeMath.ArcTier(headDepth);
+                float headR = (float)(2.0 + 0.9 * arc.Weight);
+                dc.FillCircle(headPt, headR, ArcColor.WithOpacity(tokens.Accent, RevenueGlobeMath.ArcAlpha * tier * 0.25 * dim));
+            }
+        }
+
+        // 6. Geodesic launch & HQ arrival rings
+        for (int k = 0; k < _ringCount; k++)
+        {
+            ref readonly var ring = ref _rings[k];
+            if (view.Project(ring.Center.ToShowpieceVec3(), out _) <= 0) continue;
+            double t = ring.Age / ring.Duration;
+            double angle = ring.Angle * RevenueGlobeMath.EaseOutExpo(t);
+            if (angle <= 1e-5) continue;
+            double alpha = (ring.Arrival ? 0.84 : 0.45) * RevenueGlobeMath.RingFade(t);
+            if (alpha <= 0.01) continue;
+
+            double cos = Math.Cos(angle);
+            double sin = Math.Sin(angle);
+            for (int j = 0; j <= RingSegments; j++)
+            {
+                var p = ring.Center * cos + ring.U * (s_ringCos[j] * sin) + ring.V * (s_ringSin[j] * sin);
+                view.Project(p.ToShowpieceVec3(), out var sp);
+                _ringPts[j] = sp.ToPoint();
+            }
+            var ringColor = ArcColor.WithOpacity(ring.Arrival ? tokens.Accent : tokens.Foreground, alpha);
+            dc.DrawPolyline(_ringPts.AsSpan(0, RingSegments + 1), ringColor, ring.Arrival ? ShowpieceCanvasText.StrokeRound14 : ShowpieceCanvasText.StrokeRound1);
+        }
+
+        // 7. HQ pin + haloed label
+        double hqDepth = view.Project(_hqUnit.ToShowpieceVec3(), out var hqPt);
+        if (hqDepth > 0)
+        {
+            double alpha = RevenueGlobeMath.HqAlpha(hqDepth);
+            dc.FillCircle(hqPt.ToPoint(), 5.2f, ArcColor.WithOpacity(tokens.Background, alpha));
+            dc.FillCircle(hqPt.ToPoint(), 3.6f, ArcColor.WithOpacity(tokens.Accent, alpha));
+            DrawHaloLabel(dc, textEngine, _hqName, new Point((float)hqPt.X + 10f, (float)hqPt.Y - 6f), tokens.TextSecondary, tokens.Background, alpha);
+        }
+
+        // 8. Region top-3 labels + selected / hovered city rings & tooltip card (zero per-frame LINQ)
+        if (ActiveRegion != "All" && _top3ByRegion.TryGetValue(ActiveRegion, out var top3))
+        {
+            for (int tIdx = 0; tIdx < top3.Length; tIdx++)
+            {
+                var c = _cities[top3[tIdx]];
+                double d = view.Project(c.Unit.ToShowpieceVec3(), out var p);
+                if (d <= 0) continue;
+                _text.StrokeCirclePooled(dc, p.ToPoint(), (float)RevenueGlobeMath.CityRingRadius,
+                    ArcColor.WithOpacity(tokens.Foreground, RevenueGlobeMath.CityRingAlpha(d)), ShowpieceCanvasText.Stroke125);
+                DrawHaloLabel(dc, textEngine, c.Flow.City, new Point((float)p.X + 11f, (float)p.Y - 6f),
+                    tokens.Foreground, tokens.Background, Math.Clamp(d * 1.2, 0, 1));
+            }
+        }
+
+        string? ringCity = SelectedCity ?? HoveredCity ?? ListHoveredCity;
+        if (!string.IsNullOrEmpty(ringCity))
+        {
+            int cityIdx = FindCityIndex(ringCity);
+            if (cityIdx >= 0)
+            {
+                var city = _cities[cityIdx];
+                double d = view.Project(city.Unit.ToShowpieceVec3(), out var p);
+                if (d > 0)
+                {
+                    _text.StrokeCirclePooled(dc, p.ToPoint(), (float)RevenueGlobeMath.CityRingRadius,
+                        ArcColor.WithOpacity(tokens.Foreground, RevenueGlobeMath.CityRingAlpha(d)), ShowpieceCanvasText.Stroke125);
+                    if (HoveredCity is not null && string.Equals(HoveredCity, city.Flow.City, StringComparison.OrdinalIgnoreCase))
+                    {
+                        double rev = city.DayUsd * _progress + city.LiveBonusUsd;
+                        int revBucket = (int)Math.Round(rev / 100.0);
+                        if (!string.Equals(_tipCity, city.Flow.City, StringComparison.Ordinal) || _tipRevBucket != revBucket)
+                        {
+                            _tipCity = city.Flow.City;
+                            _tipRevBucket = revBucket;
+                            _tipSub = $"{ShowpieceFormat.CompactCurrency(rev)} today · {city.Flow.Region}";
+                            _tipBadge = $"{city.Flow.SharePct:0.0}%";
+                        }
+                        _text.DrawTooltipCard(dc, textEngine, bounds, p.ToPoint(),
+                            city.Flow.City, _tipSub, tokens.Accent, tokens, _tipBadge);
+                    }
+                }
+            }
+        }
+    }
+
+    private double CityDim(string region) =>
+        ActiveRegion == "All" || string.Equals(region, ActiveRegion, StringComparison.OrdinalIgnoreCase) ? 1.0 : 0.2;
+
+    private double DrawPolyline(
+        DrawingContext dc,
+        in ShowpieceSphereView view,
+        float[] points,
+        double tail,
+        double head,
+        Color color,
+        double alpha,
+        float width,
+        bool ground,
+        out Point headPoint)
+    {
+        headPoint = default;
+        if (points.Length == 0 || head - tail <= 1e-6 || alpha <= 0.002) return 0;
+
+        int first = (int)Math.Floor(tail);
+        int lastIndex = (int)Math.Ceiling(head);
+        int count = 0;
+        int runTier = -1;
+        double headDepth = 0;
+
+        float cosLon = (float)Math.Cos(view.CenterLongitude);
+        float sinLon = (float)Math.Sin(view.CenterLongitude);
+        float cosLat = (float)Math.Cos(view.CenterLatitude);
+        float sinLat = (float)Math.Sin(view.CenterLatitude);
+        float cx = (float)view.Center.X;
+        float cy = (float)view.Center.Y;
+        float fr = (float)view.Radius;
+
+        for (int k = first; k <= lastIndex; k++)
+        {
+            double t = k == first ? tail : k == lastIndex ? head : k;
+            int i0 = Math.Min((int)Math.Floor(t), RevenueGlobeMath.ArcPoints - 1);
+            int i1 = Math.Min(i0 + 1, RevenueGlobeMath.ArcPoints - 1);
+            float f = (float)(t - i0);
+            int o0 = i0 * 3, o1 = i1 * 3;
+            float x = points[o0] + (points[o1] - points[o0]) * f;
+            float y = points[o0 + 1] + (points[o1 + 1] - points[o0 + 1]) * f;
+            float z = points[o0 + 2] + (points[o1 + 2] - points[o0 + 2]) * f;
+
+            float a = x * cosLon + y * sinLon;
+            float b = -x * sinLon + y * cosLon;
+            float up = z * cosLat - a * sinLat;
+            float depth = z * sinLat + a * cosLat;
+            var pt = new Point(cx + fr * b, cy - fr * up);
+            headDepth = depth;
+            headPoint = pt;
+            int tier = ground ? (depth > 0f ? 4 : 0) : RevenueGlobeMath.ArcTier(depth);
+            if (tier != runTier)
+            {
+                if (count > 0 && runTier > 0)
+                {
+                    _run[count++] = pt;
+                    StrokeRun(dc, count, color, alpha * runTier * 0.25, width);
+                }
+                count = 0;
+                runTier = tier;
+            }
+            _run[count++] = pt;
+        }
+        if (count > 0 && runTier > 0)
+        {
+            StrokeRun(dc, count, color, alpha * runTier * 0.25, width);
+        }
+        return headDepth;
+    }
+
+    private void RecordGlobeBase(DrawingContext dc, in ShowpieceSphereView view, double r, double scale, Point center, ArcDesignTokens tokens)
+    {
+        // 1. Subtle globe disc + Ring outline (QuadShape.Ring with hollow-strip skipping)
+        dc.FillCircle(center, (float)r, ArcColor.WithOpacity(tokens.Foreground, 0.03));
+        _text.StrokeCirclePooled(dc, center, (float)r, tokens.Border, ShowpieceCanvasText.Stroke1);
+
+        // 2. Natural Earth Fibonacci land dots (FillCircles -> Metal CircleRun / Software FillCircleBatch)
+        //    & ocean squares (FillRects -> GPU FillSolidRectRun / Software SIMD FillRectBatch) — ZERO PathOps!
+        Array.Clear(_landCounts);
+        Array.Clear(_oceanCounts);
+
+        Span<float> landRadii = stackalloc float[RevenueGlobeMath.Buckets];
+        for (int b = 0; b < RevenueGlobeMath.Buckets; b++)
+            landRadii[b] = (float)(RevenueGlobeMath.LandDotRadius(b) * scale);
+
+        float cosLon = (float)Math.Cos(view.CenterLongitude);
+        float sinLon = (float)Math.Sin(view.CenterLongitude);
+        float cosLat = (float)Math.Cos(view.CenterLatitude);
+        float sinLat = (float)Math.Sin(view.CenterLatitude);
+        float cx = (float)view.Center.X;
+        float cy = (float)view.Center.Y;
+        float fr = (float)r;
+
+        var land = RevenueGlobeLand.Default;
+        var landSpan = land.LandPoints.Span;
+        for (int i = 0; i < landSpan.Length; i += 3)
+        {
+            float ux = landSpan[i], uy = landSpan[i + 1], uz = landSpan[i + 2];
+            float a = ux * cosLon + uy * sinLon;
+            float depth = uz * sinLat + a * cosLat;
+            if (depth <= 0f) continue;
+
+            int b = (int)(depth * 8.4f);
+            if ((uint)b >= RevenueGlobeMath.Buckets) b = RevenueGlobeMath.Buckets - 1;
+
+            float bv = -ux * sinLon + uy * cosLon;
+            float up = uz * cosLat - a * sinLat;
+            var arr = _landPts[b];
+            int idx = _landCounts[b];
+            if (idx == arr.Length)
+            {
+                Array.Resize(ref arr, arr.Length * 2);
+                _landPts[b] = arr;
+            }
+            arr[idx] = new Point(cx + fr * bv, cy - fr * up);
+            _landCounts[b] = idx + 1;
+        }
+
+        var oceanSpan = land.OceanPoints.Span;
+        float sqSize = (float)(RevenueGlobeMath.OceanSquareSize * scale);
+        float halfSq = sqSize * 0.5f;
+        for (int i = 0; i < oceanSpan.Length; i += 3)
+        {
+            float ux = oceanSpan[i], uy = oceanSpan[i + 1], uz = oceanSpan[i + 2];
+            float a = ux * cosLon + uy * sinLon;
+            float depth = uz * sinLat + a * cosLat;
+            if (depth <= 0f) continue;
+
+            int b = (int)(depth * 8.4f);
+            if ((uint)b >= RevenueGlobeMath.Buckets) b = RevenueGlobeMath.Buckets - 1;
+
+            float bv = -ux * sinLon + uy * cosLon;
+            float up = uz * cosLat - a * sinLat;
+            var arr = _oceanRects[b];
+            int idx = _oceanCounts[b];
+            if (idx == arr.Length)
+            {
+                Array.Resize(ref arr, arr.Length * 2);
+                _oceanRects[b] = arr;
+            }
+            arr[idx] = new Rect(cx + fr * bv - halfSq, cy - fr * up - halfSq, sqSize, sqSize);
+            _oceanCounts[b] = idx + 1;
+        }
+
+        for (int b = 0; b < RevenueGlobeMath.Buckets; b++)
+        {
+            int cnt = _oceanCounts[b];
+            if (cnt > 0)
+                dc.FillRects(_oceanRects[b].AsSpan(0, cnt), ArcColor.WithOpacity(tokens.Foreground, RevenueGlobeMath.OceanDotAlpha(b)));
+        }
+        for (int b = 0; b < RevenueGlobeMath.Buckets; b++)
+        {
+            int cnt = _landCounts[b];
+            if (cnt > 0)
+                dc.FillCircles(_landPts[b].AsSpan(0, cnt), landRadii[b], ArcColor.WithOpacity(tokens.Foreground, RevenueGlobeMath.LandDotAlpha(b)));
+        }
+
+        // 3. City dots batched in a single FillCircles(CircleInstance) command
+        int cityCount = _cities.Count;
+        if (_cityDots.Length < cityCount) _cityDots = new CircleInstance[cityCount];
+        int emittedCities = 0;
+        for (int i = 0; i < cityCount; i++)
         {
             var c = _cities[i];
-            float px = (float)c.Unit.X, py = (float)c.Unit.Y, pz = (float)c.Unit.Z;
-            float depth = px * fx + py * fy + pz * fz;
-            c.LastDepth = depth;
-            c.Visible = depth > 0.02f;
-            var pt = new Point(cx + (px * rx + py * ry) * radius, cy - (px * ux + py * uy + pz * uz) * radius);
-            c.LastScreenPt = pt;
-            if (!c.Visible) continue;
-
-            float dotR = (float)RevenueGlobeMath.CityDotRadius(c.DayUsd, maxDay) * scale;
-            double alpha = RevenueGlobeMath.CityDotAlpha(depth);
-            bool isSelected = string.Equals(c.Flow.City, SelectedCity, StringComparison.Ordinal);
-            bool isHovered = string.Equals(c.Flow.City, HoveredCity, StringComparison.Ordinal);
-
-            dc.FillCircle(pt, dotR, ArcColor.WithOpacity(isSelected || isHovered ? pulseCol : arcBase, Math.Min(1.0, alpha + (isSelected ? 0.28 : 0.0))));
-
-            if (isSelected || isHovered)
-            {
-                float ringR = (float)RevenueGlobeMath.CityRingRadius * scale;
-                double ringA = RevenueGlobeMath.CityRingAlpha(depth);
-                _ringPath.Clear();
-                _ringPath.AddCircle(pt, ringR);
-                dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(pulseCol, ringA), new Stroke(1.6f * scale));
-            }
+            if (c.IsHq) continue;
+            double depth = view.Project(c.Unit.ToShowpieceVec3(), out var pt);
+            if (depth <= 0) continue;
+            double dim = CityDim(c.Flow.Region);
+            double rev = c.DayUsd * _progress + c.LiveBonusUsd;
+            float rad = (float)(RevenueGlobeMath.CityDotRadius(rev, _maxCityUsd) * scale);
+            _cityDots[emittedCities++] = new CircleInstance(pt.ToPoint(), rad, ArcColor.WithOpacity(tokens.Foreground, RevenueGlobeMath.CityDotAlpha(depth) * dim));
         }
-
-        // 7. HQ beacon (San Francisco) + crisp pill label
-        float hqx = (float)_hqUnit.X, hqy = (float)_hqUnit.Y, hqz = (float)_hqUnit.Z;
-        float hqDepth = hqx * fx + hqy * fy + hqz * fz;
-        if (hqDepth > -0.15f)
-        {
-            var hqPt = new Point(cx + (hqx * rx + hqy * ry) * radius, cy - (hqx * ux + hqy * uy + hqz * uz) * radius);
-            double hqA = RevenueGlobeMath.HqAlpha(Math.Max(0, hqDepth));
-            dc.FillCircle(hqPt, 9.5f * scale, ArcColor.WithOpacity(tokens.Success, hqA * 0.24));
-            _ringPath.Clear();
-            _ringPath.AddCircle(hqPt, 6.8f * scale);
-            dc.StrokePath(_ringPath.ToPath(), ArcColor.WithOpacity(tokens.Success, hqA * 0.65), new Stroke(1.1f * scale));
-            dc.FillCircle(hqPt, 3.8f * scale, ArcColor.WithOpacity(tokens.Success, hqA));
-            if (hqDepth > 0.15f)
-            {
-                _text.Draw(dc, te, "SF HQ", new Point(hqPt.X + 8f * scale, hqPt.Y - 1f), ArcColor.WithOpacity(tokens.Success, hqA), 9.5f, AwAUI.Graphics.Text.FontWeight.SemiBold, alignY: 0.5f);
-            }
-        }
-
-        // 8. Floating tooltip for hovered or selected city
-        string? tipCityName = HoveredCity ?? SelectedCity;
-        if (!string.IsNullOrEmpty(tipCityName))
-        {
-            for (int i = 0; i < _cities.Count; i++)
-            {
-                var c = _cities[i];
-                if (!c.Visible || !string.Equals(c.Flow.City, tipCityName, StringComparison.Ordinal)) continue;
-                _text.DrawTooltipCard(
-                    dc,
-                    te,
-                    box,
-                    c.LastScreenPt,
-                    c.Flow.City,
-                    string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} · {1} today", c.Flow.Region, BlockParts.FormatCurrency(c.DayUsd)),
-                    pulseCol,
-                    tokens,
-                    HoveredCity is not null ? "Live" : "Focus");
-                break;
-            }
-        }
+        if (emittedCities > 0)
+            dc.FillCircles(_cityDots.AsSpan(0, emittedCities));
     }
 
-    private void DrawGreatCircleArc(
-        DrawingContext dc, float[] lifted, double startT, double endT,
-        float cx, float cy, float radius,
-        float fx, float fy, float fz, float rx, float ry, float ux, float uy, float uz,
-        Color color, double baseAlpha, float strokeWidth)
+    private void StrokeRun(DrawingContext dc, int count, Color color, double alpha, float width)
     {
-        if (endT - startT <= 0.005) return;
-        int n = RevenueGlobeMath.ArcPoints;
-        int i0 = Math.Clamp((int)(startT * (n - 1)), 0, n - 1);
-        int i1 = Math.Clamp((int)Math.Ceiling(endT * (n - 1)), i0 + 1, n - 1);
-
-        _arcPath.Clear();
-        int midIdx = ((i0 + i1) >> 1) * 3;
-        float midDepth = lifted[midIdx] * fx + lifted[midIdx + 1] * fy + lifted[midIdx + 2] * fz;
-        double tierMul = RevenueGlobeMath.ArcTier(midDepth) * 0.25;
-
-        for (int i = i0; i <= i1; i++)
-        {
-            int o = i * 3;
-            float ax = lifted[o], ay = lifted[o + 1], az = lifted[o + 2];
-            var pt = new Point(cx + (ax * rx + ay * ry) * radius, cy - (ax * ux + ay * uy + az * uz) * radius);
-            if (i == i0) _arcPath.MoveTo(pt);
-            else _arcPath.LineTo(pt);
-        }
-
-        dc.StrokePath(_arcPath.ToPath(), ArcColor.WithOpacity(color, baseAlpha * tierMul), new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
+        if (count < 2 || alpha <= 0.003) return;
+        dc.DrawPolyline(_run.AsSpan(0, count), ArcColor.WithOpacity(color, alpha), QuantizedArcStroke(width));
     }
 
-    private static double NormalizeAngle(double rad)
+    private void DrawHaloLabel(DrawingContext dc, TextEngine? engine, string text, Point origin, Color fg, Color bg, double alpha)
     {
-        rad %= Math.Tau;
-        if (rad > Math.PI) rad -= Math.Tau;
-        else if (rad < -Math.PI) rad += Math.Tau;
-        return rad;
+        if (engine is null || alpha <= 0.02) return;
+        var layout = _text.Get(engine, text, 11.5f, FontWeight.Medium);
+        if (layout is null) return;
+        var pill = new Rect(origin.X - 3f, origin.Y - 1f, layout.Width + 6f, layout.Height + 2f);
+        dc.FillRoundRect(new RoundRect(pill, 4f), ArcColor.WithOpacity(bg, 0.78 * alpha));
+        layout.PaintDirect(dc, origin, new Paint(ArcColor.WithOpacity(fg, alpha)));
     }
 }
