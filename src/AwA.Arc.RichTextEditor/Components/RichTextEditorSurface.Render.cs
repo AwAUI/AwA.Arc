@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Graphics;
@@ -30,6 +31,10 @@ internal sealed partial class RichTextEditorSurface
         Color inlineCodeBorder = tokens.BorderSubtle;
 
         var rects = new List<Rect>(8);
+        var selectionBatch = new List<Rect>(16);
+        var findMatchBatch = new List<Rect>(16);
+        var findActiveBatch = new List<Rect>(4);
+        var inlineCodeBatch = new List<Rect>(8);
         var findMatches = Engine.FindMatches;
         int activeMatchIdx = Engine.ActiveMatchIndex;
         float contentBaseWidth = MathF.Max(160f, bounds.Width - SurfacePaddingLeft - SurfacePaddingRight);
@@ -117,12 +122,20 @@ internal sealed partial class RichTextEditorSurface
                     var (s, e) = codeRanges[c];
                     rects.Clear();
                     view.Layout.GetSelectionRects(new TextRange(s, e), rects);
+                    inlineCodeBatch.Clear();
                     for (int r = 0; r < rects.Count; r++)
                     {
                         var rr = rects[r];
                         var pill = new Rect(origin.X + rr.X - 3f, origin.Y + rr.Y + 1f, rr.Width + 6f, MathF.Max(12f, rr.Height - 2f));
-                        dc.FillRoundRect(new RoundRect(pill, 5f), inlineCodeBg);
-                        dc.StrokeRoundRect(new RoundRect(pill, 5f), inlineCodeBorder, new Stroke(1f));
+                        if (!pill.IsEmpty && pill.IsFinite) inlineCodeBatch.Add(pill);
+                    }
+                    if (inlineCodeBatch.Count > 0)
+                    {
+                        dc.FillRoundRects(CollectionsMarshal.AsSpan(inlineCodeBatch), 5f, inlineCodeBg);
+                        for (int r = 0; r < inlineCodeBatch.Count; r++)
+                        {
+                            dc.StrokeRoundRect(new RoundRect(inlineCodeBatch[r], 5f), inlineCodeBorder, new Stroke(1f));
+                        }
                     }
                 }
             }
@@ -130,20 +143,24 @@ internal sealed partial class RichTextEditorSurface
             // 4. Find matches
             if (findMatches.Count > 0)
             {
+                findMatchBatch.Clear();
+                findActiveBatch.Clear();
                 for (int m = 0; m < findMatches.Count; m++)
                 {
                     var match = findMatches[m];
                     if (match.BlockIndex != i) continue;
                     rects.Clear();
                     view.Layout.GetSelectionRects(new TextRange(match.Start, match.End), rects);
-                    Color fill = m == activeMatchIdx ? findActiveFill : findMatchFill;
+                    var target = m == activeMatchIdx ? findActiveBatch : findMatchBatch;
                     for (int r = 0; r < rects.Count; r++)
                     {
                         var rr = rects[r];
                         var mr = new Rect(origin.X + rr.X, origin.Y + rr.Y + 1f, MathF.Max(3f, rr.Width), MathF.Max(12f, rr.Height - 2f));
-                        dc.FillRoundRect(new RoundRect(mr, 3f), fill);
+                        if (!mr.IsEmpty && mr.IsFinite) target.Add(mr);
                     }
                 }
+                if (findMatchBatch.Count > 0) dc.FillRoundRects(CollectionsMarshal.AsSpan(findMatchBatch), 3f, findMatchFill);
+                if (findActiveBatch.Count > 0) dc.FillRoundRects(CollectionsMarshal.AsSpan(findActiveBatch), 3f, findActiveFill);
             }
 
             // 5. Text selection highlight
@@ -157,12 +174,14 @@ internal sealed partial class RichTextEditorSurface
                 {
                     rects.Clear();
                     view.Layout.GetSelectionRects(new TextRange(s0, s1), rects);
+                    selectionBatch.Clear();
                     for (int r = 0; r < rects.Count; r++)
                     {
                         var rr = rects[r];
                         var sr = new Rect(origin.X + rr.X, origin.Y + rr.Y, MathF.Max(3f, rr.Width), rr.Height);
-                        dc.FillRoundRect(new RoundRect(sr, 3f), selectionFill);
+                        if (!sr.IsEmpty && sr.IsFinite) selectionBatch.Add(sr);
                     }
+                    if (selectionBatch.Count > 0) dc.FillRoundRects(CollectionsMarshal.AsSpan(selectionBatch), 3f, selectionFill);
                 }
                 else if (selection.Start.BlockIndex < i && selection.End.BlockIndex > i)
                 {

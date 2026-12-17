@@ -25,8 +25,9 @@ internal sealed class NodeReader
 
     /// <summary>Returns the longest node at <paramref name="offset"/> that satisfies the predicate.</summary>
     /// <param name="offset">Must be greater than or equal to the last offset this method has been called with!</param>
+    /// <param name="state">Passed to <paramref name="predicate"/>, so callers need no capturing closure.</param>
     /// <param name="predicate">Whether a node may be reused.</param>
-    public AstNode? ReadLongestNodeAt(Length offset, Func<AstNode, bool> predicate)
+    public AstNode? ReadLongestNodeAt<TState>(Length offset, TState state, Func<AstNode, TState, bool> predicate)
     {
         if (LengthLessThan(offset, _lastOffset))
         {
@@ -82,7 +83,7 @@ internal sealed class NodeReader
             else
             {
                 // readerOffsetBeforeChange === curNodeOffset
-                if (predicate(curNode))
+                if (predicate(curNode, state))
                 {
                     NextNodeAfterCurrent();
                     return curNode;

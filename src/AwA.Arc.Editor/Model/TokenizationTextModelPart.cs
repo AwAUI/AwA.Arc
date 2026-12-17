@@ -145,6 +145,23 @@ internal sealed class TokenizationTextModelPart : IDisposable
         return _semanticTokens.AddSparseTokens(lineNumber, syntacticTokens);
     }
 
+    /// <summary>
+    /// The tokens <see cref="GetLineTokens"/> returns for a line, without reading its text. Returns false when the
+    /// line needs <see cref="GetLineTokens"/>: semantic tokens are present (they are merged into the syntax tokens),
+    /// or the backend or line length does not allow it.
+    /// </summary>
+    internal bool TryGetRawLineTokens(int lineNumber, out RawLineTokens tokens)
+    {
+        ValidateLineNumber(lineNumber);
+        if (!_semanticTokens.IsEmpty())
+        {
+            tokens = default;
+            return false;
+        }
+
+        return _tokens.TryGetRawLineTokens(lineNumber, out tokens);
+    }
+
     private void EmitModelTokensChangedEvent(ModelTokensChangedEvent e)
     {
         if (!_textModel.IsDisposing)

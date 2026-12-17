@@ -47,6 +47,22 @@ internal sealed class ContiguousTokensStore
         return new LineTokens(lineTokens, lineText, _languageIdCodec);
     }
 
+    /// <summary>
+    /// The tokens <see cref="GetTokens"/> would return for a line of <paramref name="lineLength"/> characters, without
+    /// its text: the stored array, or the single default token when the line has none.
+    /// </summary>
+    internal RawLineTokens GetRawTokens(string topLevelLanguageId, int lineIndex, int lineLength)
+    {
+        uint[]? rawLineTokens = lineIndex < Len ? _lineTokens[lineIndex] : null;
+        if (rawLineTokens is not null && !ReferenceEquals(rawLineTokens, ContiguousTokensEditing.EmptyLineTokens))
+        {
+            return new RawLineTokens(rawLineTokens, 0, lineLength, _languageIdCodec);
+        }
+
+        return new RawLineTokens(
+            null, GetDefaultMetadata(_languageIdCodec.EncodeLanguageId(topLevelLanguageId)), lineLength, _languageIdCodec);
+    }
+
     private static uint[] MassageTokens(LanguageId topLevelLanguageId, int lineTextLength, uint[]? tokens)
     {
         if (lineTextLength == 0)

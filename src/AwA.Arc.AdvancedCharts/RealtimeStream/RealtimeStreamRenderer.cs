@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -104,6 +105,8 @@ internal sealed class RealtimeStreamRenderer
     private float[] _splineX = new float[256];
     private float[] _splineY = new float[256];
     private float[] _splineM = new float[256];
+    private readonly List<Point> _polyScratch = new(256);
+    private readonly List<LineSegment> _lineScratch = new(16);
 
     private TextEngine? _lastTextEngine;
 
@@ -342,6 +345,8 @@ internal sealed class RealtimeStreamRenderer
 
         // 2. Horizontal gridlines & right-aligned value labels in left gutter
         float xs = (float)tokens.TypeXS;
+        _lineScratch.Clear();
+        bool gridVisible = float.IsFinite(rect.Left) && float.IsFinite(rect.Right) && !tokens.BorderSubtle.IsTransparent;
         for (int i = 0; i < _valueTicks.Count; i++)
         {
             var tick = _valueTicks[i];
@@ -351,12 +356,19 @@ internal sealed class RealtimeStreamRenderer
                 continue;
             }
             float snapped = MathF.Round(y) + 0.5f;
-            dc.DrawLine(new Point(rect.Left, snapped), new Point(rect.Right, snapped), tokens.BorderSubtle, s_gridStroke);
+            if (gridVisible && float.IsFinite(snapped))
+            {
+                _lineScratch.Add(new LineSegment(new Point(rect.Left, snapped), new Point(rect.Right, snapped)));
+            }
             if (textEngine is not null)
             {
                 var layout = GetLayout(textEngine, tick.Text, xs, FontWeight.Normal, tabular: true, display: false, float.PositiveInfinity);
                 layout.Paint(dc, new Point(rect.Left - 8f - layout.Width, y - layout.Height * 0.5f), new Paint(tokens.TextMuted));
             }
+        }
+        if (_lineScratch.Count > 0)
+        {
+            dc.DrawLines(CollectionsMarshal.AsSpan(_lineScratch), tokens.BorderSubtle, s_gridStroke);
         }
 
         // 3. Baseline & clock-aligned scrolling time labels
@@ -893,7 +905,8 @@ internal sealed class RealtimeStreamRenderer
         PathBuilder areaPb)
     {
         var start = new Point(0f, (float)(bottom - (buffer.ValueAt(first) - axisLow) * yScale));
-        linePb.MoveTo(start);
+        _polyScratch.Clear();
+        _polyScratch.Add(start);
         areaPb.MoveTo(0f, bottom);
         areaPb.LineTo(start);
         float lastX = start.X;
@@ -908,10 +921,14 @@ internal sealed class RealtimeStreamRenderer
                 continue;
             }
             var pt = new Point(px, py);
-            linePb.LineTo(pt);
+            _polyScratch.Add(pt);
             areaPb.LineTo(pt);
             lastX = px;
             lastY = py;
+        }
+        if (_polyScratch.Count >= 2)
+        {
+            linePb.AddPolyline(CollectionsMarshal.AsSpan(_polyScratch));
         }
         areaPb.LineTo(lastX, bottom);
         areaPb.Close();
@@ -930,7 +947,8 @@ internal sealed class RealtimeStreamRenderer
         PathBuilder areaPb)
     {
         var start = new Point(0f, (float)(bottom - (buffer.ValueAt(first) - axisLow) * yScale));
-        linePb.MoveTo(start);
+        _polyScratch.Clear();
+        _polyScratch.Add(start);
         areaPb.MoveTo(0f, bottom);
         areaPb.LineTo(start);
         float lastX = start.X;
@@ -959,7 +977,7 @@ internal sealed class RealtimeStreamRenderer
                 float px = (float)((buffer.TicksAt(maxIdx) - _geometryBase) * scale);
                 float py = (float)(bottom - ((minVal + maxVal) * 0.5 - axisLow) * yScale);
                 var pt = new Point(px, py);
-                linePb.LineTo(pt);
+                _polyScratch.Add(pt);
                 areaPb.LineTo(pt);
                 lastX = px;
             }
@@ -973,13 +991,13 @@ internal sealed class RealtimeStreamRenderer
                 var pt1 = new Point(
                     (float)((buffer.TicksAt(firstIdx) - _geometryBase) * scale),
                     (float)(bottom - (firstVal - axisLow) * yScale));
-                linePb.LineTo(pt1);
+                _polyScratch.Add(pt1);
                 areaPb.LineTo(pt1);
 
                 var pt2 = new Point(
                     (float)((buffer.TicksAt(secondIdx) - _geometryBase) * scale),
                     (float)(bottom - (secondVal - axisLow) * yScale));
-                linePb.LineTo(pt2);
+                _polyScratch.Add(pt2);
                 areaPb.LineTo(pt2);
                 lastX = pt2.X;
             }
@@ -990,9 +1008,13 @@ internal sealed class RealtimeStreamRenderer
             var endPt = new Point(
                 (float)((buffer.TicksAt(end) - _geometryBase) * scale),
                 (float)(bottom - (buffer.ValueAt(end) - axisLow) * yScale));
-            linePb.LineTo(endPt);
+            _polyScratch.Add(endPt);
             areaPb.LineTo(endPt);
             lastX = endPt.X;
+        }
+        if (_polyScratch.Count >= 2)
+        {
+            linePb.AddPolyline(CollectionsMarshal.AsSpan(_polyScratch));
         }
         areaPb.LineTo(lastX, bottom);
         areaPb.Close();
@@ -1018,12 +1040,15 @@ internal sealed class RealtimeStreamRenderer
             int last = Math.Min(buf.Count - 1, buf.UpperBound(state.HeadTicks));
             if (last <= first) continue;
 
-            var pb = new PathBuilder();
+            _polyScratch.Clear();
             long head = state.HeadTicks;
             float right = rect.Right;
             float x0 = (float)(right - (head - buf.TicksAt(first)) * scale);
             float y0 = (float)(bottom - (buf.ValueAt(first) - axisLow) * yScale);
-            pb.MoveTo(x0, y0);
+            if (float.IsFinite(x0) && float.IsFinite(y0))
+            {
+                _polyScratch.Add(new Point(x0, y0));
+            }
 
             int pointCount = last - first + 1;
             if (pointCount <= maxDirect || rect.Width < 2f)
@@ -1038,7 +1063,10 @@ internal sealed class RealtimeStreamRenderer
                     {
                         continue;
                     }
-                    pb.LineTo(xi, yi);
+                    if (float.IsFinite(xi) && float.IsFinite(yi))
+                    {
+                        _polyScratch.Add(new Point(xi, yi));
+                    }
                     lastX = xi;
                     lastY = yi;
                 }
@@ -1067,7 +1095,7 @@ internal sealed class RealtimeStreamRenderer
                     {
                         float px = (float)(right - (head - buf.TicksAt(maxIdx)) * scale);
                         float py = (float)(bottom - ((minVal + maxVal) * 0.5 - axisLow) * yScale);
-                        pb.LineTo(px, py);
+                        if (float.IsFinite(px) && float.IsFinite(py)) _polyScratch.Add(new Point(px, py));
                     }
                     else
                     {
@@ -1075,21 +1103,24 @@ internal sealed class RealtimeStreamRenderer
                         double firstVal = minIdx < maxIdx ? minVal : maxVal;
                         int secondIdx = minIdx < maxIdx ? maxIdx : minIdx;
                         double secondVal = minIdx < maxIdx ? maxVal : minVal;
-                        pb.LineTo(
-                            (float)(right - (head - buf.TicksAt(firstIdx)) * scale),
-                            (float)(bottom - (firstVal - axisLow) * yScale));
-                        pb.LineTo(
-                            (float)(right - (head - buf.TicksAt(secondIdx)) * scale),
-                            (float)(bottom - (secondVal - axisLow) * yScale));
+                        float px1 = (float)(right - (head - buf.TicksAt(firstIdx)) * scale);
+                        float py1 = (float)(bottom - (firstVal - axisLow) * yScale);
+                        if (float.IsFinite(px1) && float.IsFinite(py1)) _polyScratch.Add(new Point(px1, py1));
+                        float px2 = (float)(right - (head - buf.TicksAt(secondIdx)) * scale);
+                        float py2 = (float)(bottom - (secondVal - axisLow) * yScale);
+                        if (float.IsFinite(px2) && float.IsFinite(py2)) _polyScratch.Add(new Point(px2, py2));
                     }
                 }
-                pb.LineTo(
-                    (float)(right - (head - buf.TicksAt(last)) * scale),
-                    (float)(bottom - (buf.ValueAt(last) - axisLow) * yScale));
+                float pxLast = (float)(right - (head - buf.TicksAt(last)) * scale);
+                float pyLast = (float)(bottom - (buf.ValueAt(last) - axisLow) * yScale);
+                if (float.IsFinite(pxLast) && float.IsFinite(pyLast)) _polyScratch.Add(new Point(pxLast, pyLast));
             }
 
-            var stroke = extra.Dashed ? s_extraDashedStroke : s_extraSolidStroke;
-            dc.StrokePath(pb.ToPath(), AdvChartParts.WithAlpha(extra.Color, 0.78f), stroke);
+            if (_polyScratch.Count >= 2)
+            {
+                var stroke = extra.Dashed ? s_extraDashedStroke : s_extraSolidStroke;
+                dc.DrawPolyline(CollectionsMarshal.AsSpan(_polyScratch), AdvChartParts.WithAlpha(extra.Color, 0.78f), stroke);
+            }
         }
     }
 
@@ -1119,6 +1150,8 @@ internal sealed class RealtimeStreamRenderer
         long offset = state.OffsetTicks;
 
         long firstTick = (from + offset) / step * step - offset + step;
+        _lineScratch.Clear();
+        bool tickDrawable = float.IsFinite(baseline) && !state.Tokens.Border.IsTransparent;
         for (long t = firstTick; t <= head; t += step)
         {
             float x = (float)XOf(t, rect, head, window);
@@ -1136,7 +1169,10 @@ internal sealed class RealtimeStreamRenderer
             }
 
             float snappedX = MathF.Round(x) + 0.5f;
-            dc.DrawLine(new Point(snappedX, baseline), new Point(snappedX, baseline + 3f), state.Tokens.Border, s_axisStroke);
+            if (tickDrawable && float.IsFinite(snappedX))
+            {
+                _lineScratch.Add(new LineSegment(new Point(snappedX, baseline), new Point(snappedX, baseline + 3f)));
+            }
 
             if (layout is not null)
             {
@@ -1146,6 +1182,10 @@ internal sealed class RealtimeStreamRenderer
                     : state.Tokens.TextMuted;
                 layout.Paint(dc, new Point(x - half, y), new Paint(labelColor));
             }
+        }
+        if (_lineScratch.Count > 0)
+        {
+            dc.DrawLines(CollectionsMarshal.AsSpan(_lineScratch), state.Tokens.Border, s_axisStroke);
         }
     }
 

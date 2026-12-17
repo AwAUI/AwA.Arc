@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -38,6 +39,9 @@ internal sealed class ActivityHeatmapRenderer
     private int _lastGridTextKey = -1;
     private readonly List<(string Key, TextLayout Layout, int Column)> _months = new();
     private readonly TextLayout?[] _weekdays = new TextLayout?[7];
+    private readonly List<(Color Color, float Radius, List<Rect> Rects)> _cellFillBuckets = new(8);
+    private readonly List<List<Rect>> _rectPool = new(8);
+    private readonly List<(Rect InnerRect, Color BorderCol, float InnerRadius)> _cellBorderBatch = new(400);
 
     // Tooltip text cache (supports smooth vertical crossfade roll between adjacent cells)
     private TextEngine? _lastTipEngine;
@@ -245,6 +249,15 @@ internal sealed class ActivityHeatmapRenderer
                 int lastColumn = Math.Min(model.Weeks - 1, (int)Math.Ceiling((state.Scroll + width) / step) + 1);
                 double innerBorderBaseAlpha = tokens.IsDark ? 0.085 : 0.055;
 
+                for (int b = 0; b < _cellFillBuckets.Count; b++)
+                {
+                    var list = _cellFillBuckets[b].Rects;
+                    list.Clear();
+                    _rectPool.Add(list);
+                }
+                _cellFillBuckets.Clear();
+                _cellBorderBatch.Clear();
+
                 for (int column = firstColumn; column <= lastColumn; column++)
                 {
                     for (int row = 0; row < 7; row++)
@@ -276,9 +289,35 @@ internal sealed class ActivityHeatmapRenderer
                         float drawnRadius = (float)(drawnSize * 0.28);
 
                         var cellRect = new Rect((float)dx, (float)dy, (float)drawnSize, (float)drawnSize);
-                        var rr = new RoundRect(cellRect, drawnRadius);
+                        if (cellRect.IsEmpty || !cellRect.IsFinite) continue;
                         Color fill = opacity < 0.999 ? ArcColor.WithOpacity(color, opacity) : color;
-                        dc.FillRoundRect(rr, fill);
+                        if (fill.IsTransparent) continue;
+
+                        List<Rect>? bucketList = null;
+                        for (int b = 0; b < _cellFillBuckets.Count; b++)
+                        {
+                            var bucket = _cellFillBuckets[b];
+                            if (bucket.Color == fill && MathF.Abs(bucket.Radius - drawnRadius) <= 0.01f)
+                            {
+                                bucketList = bucket.Rects;
+                                break;
+                            }
+                        }
+                        if (bucketList is null)
+                        {
+                            if (_rectPool.Count > 0)
+                            {
+                                int lastIdx = _rectPool.Count - 1;
+                                bucketList = _rectPool[lastIdx];
+                                _rectPool.RemoveAt(lastIdx);
+                            }
+                            else
+                            {
+                                bucketList = new List<Rect>(64);
+                            }
+                            _cellFillBuckets.Add((fill, drawnRadius, bucketList));
+                        }
+                        bucketList.Add(cellRect);
 
                         // Subtle 0.75px inner border for crisp tactile cell separation (especially level 0)
                         if (drawnSize >= 6.0)
@@ -289,11 +328,24 @@ internal sealed class ActivityHeatmapRenderer
                                 cellRect.Top + inset,
                                 MathF.Max(1f, cellRect.Width - inset * 2f),
                                 MathF.Max(1f, cellRect.Height - inset * 2f));
-                            var innerRr = new RoundRect(innerRect, MathF.Max(0.5f, drawnRadius - inset));
                             Color borderCol = ArcColor.WithOpacity(tokens.Foreground, innerBorderBaseAlpha * opacity);
-                            dc.StrokeRoundRect(innerRr, borderCol, s_cellInnerStroke);
+                            _cellBorderBatch.Add((innerRect, borderCol, MathF.Max(0.5f, drawnRadius - inset)));
                         }
                     }
+                }
+
+                for (int b = 0; b < _cellFillBuckets.Count; b++)
+                {
+                    var (fill, radiusVal, rects) = _cellFillBuckets[b];
+                    if (rects.Count > 0)
+                    {
+                        dc.FillRoundRects(CollectionsMarshal.AsSpan(rects), radiusVal, fill);
+                    }
+                }
+                for (int b = 0; b < _cellBorderBatch.Count; b++)
+                {
+                    var item = _cellBorderBatch[b];
+                    dc.StrokeRoundRect(new RoundRect(item.InnerRect, item.InnerRadius), item.BorderCol, s_cellInnerStroke);
                 }
 
                 // Hover (mouse) and keyboard cursor: 1.5px outline 1px outside the square (exact TKCode.Arc)

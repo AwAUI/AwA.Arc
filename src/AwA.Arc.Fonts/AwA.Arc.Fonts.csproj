@@ -8,9 +8,9 @@
 
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Text" />
+    <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
 
   <ItemGroup>

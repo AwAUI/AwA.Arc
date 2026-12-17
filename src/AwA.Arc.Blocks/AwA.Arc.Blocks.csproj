@@ -10,6 +10,6 @@
     <ProjectReference Include="../AwA.Arc.Blocks.App/AwA.Arc.Blocks.App.csproj" />
     <ProjectReference Include="../AwA.Arc.Blocks.Marketing/AwA.Arc.Blocks.Marketing.csproj" />
     <ProjectReference Include="../AwA.Arc.Blocks.Screens/AwA.Arc.Blocks.Screens.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
 </Project>

@@ -44,18 +44,13 @@ gh variable set NUGET_USER --repo AwAUI/AwA.Arc --body "<你的 nuget.org 用户
 - Actions → **Publish NuGet** → Run workflow，填写 `version`；
 - 勾选 `dry_run` 只打包并上传 artifact，不推送。
 
-## AwAUI 依赖（重要）
+## AwAUI 依赖
 
-AwA.Arc 的所有项目通过 `$(AwAUIRoot)` 以**项目引用**方式依赖 AwAUI 源码，
-打包时 nupkg 里的 `AwAUI.*` 依赖版本取 AwAUI 仓库 `Directory.Build.props` 中登记的 `Version`。
+AwA.Arc 的所有库、示例与测试通过 NuGet `PackageReference` 引用 `AwAUI.*`，版本集中管理在 [`Directory.Packages.props`](../Directory.Packages.props) 中。
 
-CI 和发布流程默认使用 [`.github/awaui-ref`](awaui-ref) 中的 AwAUI 标签。升级时，先确认目标版本已发布到 nuget.org，再更新该文件，并在版本日志中记录依赖版本。
+升级 AwAUI 依赖时，先确认目标版本已发布到 nuget.org，再更新 [`Directory.Packages.props`](../Directory.Packages.props) 中的 `AwAUI.*` 版本号并验证构建与测试。
 
-手动触发时可用 `awaui_ref` 临时指定标签、分支或提交；留空沿用仓库固定的标签。建议先勾选 `dry_run` 核对生成包的依赖。
-
-版本号覆盖使用 `-p:ArcPackageVersion` 而不是 `-p:Version`：
-后者是全局 MSBuild 属性，会传播到 AwAUI 项目引用，把 nupkg 里 `AwAUI.*` 的依赖版本
-错误地改写为 AwA.Arc 的版本号（AwA.Arc 与 AwAUI 版本线相互独立）。
+版本号覆盖使用 `-p:ArcPackageVersion`（AwA.Arc 与 AwAUI 版本线相互独立）。
 
 ## 包清单
 

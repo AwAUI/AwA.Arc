@@ -241,10 +241,11 @@ internal sealed class FoldingController : ICodeEditorContribution
 
         for (var line = 1; line <= lineCount; line++)
         {
-            var text = model.GetLineContent(line);
-            if (string.IsNullOrWhiteSpace(text)) continue;
+            // A view of the line, not a copy: only indentation and the trimmed ends are needed.
+            var text = model.GetLineContentSpan(line);
+            var trimmed = text.Trim();
+            if (trimmed.IsEmpty) continue;
 
-            var trimmed = text.AsSpan().Trim();
             var indent = ComputeIndent(text, tabSize);
 
             // Allman-style opening brace on its own line attaches to the declaration header immediately above it.
@@ -368,7 +369,7 @@ internal sealed class FoldingController : ICodeEditorContribution
         return true;
     }
 
-    private static int ComputeIndent(string line, int tabSize)
+    private static int ComputeIndent(ReadOnlySpan<char> line, int tabSize)
     {
         var indent = 0;
         for (var i = 0; i < line.Length; i++)

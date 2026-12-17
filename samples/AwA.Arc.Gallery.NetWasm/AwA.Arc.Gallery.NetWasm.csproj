@@ -7,6 +7,7 @@
     - 生产发布：dotnet publish -c Release（产物位于 bin/Release/net10.0-netwasm/publish/）
   -->
   <PropertyGroup>
+    <AwAUIRoot Condition="'$(AwAUIRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../AwAUI'))/</AwAUIRoot>
     <TargetFramework>net10.0-netwasm</TargetFramework>
     <OutputType>JsModule</OutputType>
     <RootNamespace>AwA.Arc.Gallery.NetWasm</RootNamespace>
@@ -23,10 +24,10 @@
 
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" AdditionalProperties="ArcGalleryBundle=$(ArcGalleryBundle)" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Platform/AwAUI.Platform.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Render/AwAUI.Render.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Text/AwAUI.Text.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <PackageReference Include="AwAUI.Platform" />
+    <PackageReference Include="AwAUI.Render" />
+    <PackageReference Include="AwAUI.Text" />
+    <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
 
   <!-- 复用 AwAUI.Browser 与 AwAUI.Rhi.WebGL 的平台/WebGL2 源码（Interop 层由 Bridge/ 提供 NetWasm 适配） -->

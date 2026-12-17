@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -18,6 +20,10 @@ public sealed partial class WorkflowMinimap : Component
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly State<int> _revision = new(0);
+    [ThreadStatic]
+    private static List<LineSegment>? t_edgeBatch;
+    [ThreadStatic]
+    private static List<Rect>? t_nodeRectBatch;
 
     private WorkflowCanvas? _observed;
     private bool _dragging;
@@ -249,6 +255,8 @@ public sealed partial class WorkflowMinimap : Component
                 Color edgeColor = WorkflowParts.WithAlpha(tokens.BorderStrong, 0.55f);
                 var edgeStroke = new Stroke(1f);
                 var layoutDir = canvas.LayoutDirection;
+                var edgeBatch = t_edgeBatch ??= new List<LineSegment>(128);
+                edgeBatch.Clear();
                 for (int i = 0; i < graph.Edges.Count; i++)
                 {
                     var e = graph.Edges[i];
@@ -258,10 +266,17 @@ public sealed partial class WorkflowMinimap : Component
                     }
                     var p0 = m.ToMap(src.GetPortWorldPosition(e.SourcePortId, WorkflowPortDirection.Output, layoutDir));
                     var p1 = m.ToMap(tgt.GetPortWorldPosition(e.TargetPortId, WorkflowPortDirection.Input, layoutDir));
-                    dc.DrawLine(p0, p1, edgeColor, edgeStroke);
+                    edgeBatch.Add(new LineSegment(p0, p1));
+                }
+                if (edgeBatch.Count > 0)
+                {
+                    dc.DrawLines(CollectionsMarshal.AsSpan(edgeBatch), edgeColor, edgeStroke);
                 }
             }
 
+            var nodeRectBatch = t_nodeRectBatch ??= new List<Rect>(64);
+            nodeRectBatch.Clear();
+            Color batchFill = default;
             for (int i = 0; i < graph.Nodes.Count; i++)
             {
                 var node = graph.Nodes[i];
@@ -280,7 +295,17 @@ public sealed partial class WorkflowMinimap : Component
                         _ => WorkflowParts.WithAlpha(tokens.Foreground, tokens.IsDark ? 0.34f : 0.28f),
                     };
 
-                dc.FillRoundRect(new RoundRect(r, 2f), fill);
+                if (nodeRectBatch.Count > 0 && fill != batchFill)
+                {
+                    dc.FillRoundRects(CollectionsMarshal.AsSpan(nodeRectBatch), 2f, batchFill);
+                    nodeRectBatch.Clear();
+                }
+                batchFill = fill;
+                nodeRectBatch.Add(r);
+            }
+            if (nodeRectBatch.Count > 0)
+            {
+                dc.FillRoundRects(CollectionsMarshal.AsSpan(nodeRectBatch), 2f, batchFill);
             }
         }
 

@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
     <Description>A2UI 1.0 renderer for AwA.Arc: reads the agent-to-user interface message stream, keeps surfaces, components and data models, evaluates bindings and functions, and renders the basic catalog and the Arc catalog with AwA.Arc controls.</Description>
     <RootNamespace>AwA.Arc.A2UI</RootNamespace>
@@ -16,12 +15,12 @@
     <ProjectReference Include="../AwA.Arc.Tables/AwA.Arc.Tables.csproj" />
     <ProjectReference Include="../AwA.Arc.Extras/AwA.Arc.Extras.csproj" />
     <ProjectReference Include="../AwA.Arc.Markdown/AwA.Arc.Markdown.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Protocol/Schemas/*.json" LogicalName="AwA.Arc.A2UI.Schemas.%(Filename)%(Extension)" />
@@ -29,5 +28,4 @@
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/arc-a2ui.css" ClassName="ArcA2UITailwind" />
   </ItemGroup>
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

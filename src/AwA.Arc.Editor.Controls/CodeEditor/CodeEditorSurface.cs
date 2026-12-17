@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -122,6 +124,9 @@ internal sealed class CodeEditorSurface : IDisposable
     private readonly Dictionary<int, MinimapLineSegment[]> _minimapSegmentCache = new(256);
     private readonly List<MinimapLineSegment> _minimapScratchSegments = new(32);
     private readonly List<int> _minimapEvictScratch = new(128);
+    private readonly Dictionary<Color, List<Rect>> _minimapColorBatches = new(16);
+    private readonly List<List<Rect>> _minimapRectListPool = new(16);
+    private static readonly Stroke s_squigglyStroke = new(1.1f, StrokeCap.Round, StrokeJoin.Round);
     private int _minimapCacheVersion = -1;
     private int _minimapCacheLineCount = -1;
     private int _minimapCacheMaxCols = -1;
@@ -142,6 +147,22 @@ internal sealed class CodeEditorSurface : IDisposable
     private static ushort[]? t_asciiGlyphBuf;
     [ThreadStatic]
     private static Point[]? t_asciiPosBuf;
+    [ThreadStatic]
+    private static List<Rect>? t_indentNormalRects;
+    [ThreadStatic]
+    private static List<Rect>? t_indentActiveRects;
+    [ThreadStatic]
+    private static List<Rect>? t_selectionRects;
+    [ThreadStatic]
+    private static List<Rect>? t_overviewErrorRects;
+    [ThreadStatic]
+    private static List<Rect>? t_overviewWarnRects;
+    [ThreadStatic]
+    private static List<Rect>? t_overviewInfoRects;
+    [ThreadStatic]
+    private static List<Point>? t_wsDotPoints;
+    [ThreadStatic]
+    private static List<Rect>? t_wsTabRects;
 
     private UIRoot? _root;
     private Element? _viewportEl;
@@ -1195,6 +1216,10 @@ internal sealed class CodeEditorSurface : IDisposable
                 }
                 var guides = _indentGuidesCache;
                 var active = _activeGuideCache;
+                var normalRects = t_indentNormalRects ??= new List<Rect>(64);
+                var activeRects = t_indentActiveRects ??= new List<Rect>(16);
+                normalRects.Clear();
+                activeRects.Clear();
                 for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
                 {
                     var idx = line - vp.StartLineNumber;
@@ -1203,14 +1228,24 @@ internal sealed class CodeEditorSurface : IDisposable
                     if (level <= 0) continue;
                     var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
                     var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
+                    var fh = (float)h;
+                    if (!(fh > 0f) || !float.IsFinite(fh)) continue;
+                    var fy = (float)y;
+                    if (!float.IsFinite(fy)) continue;
                     for (var g = 1; g <= level; g++)
                     {
                         var x = _gutterWidth + (g - 1) * indentStep - scrollLeft + 0.5;
                         if (x < _gutterWidth || x > _gutterWidth + _contentWidth) continue;
+                        var fx = (float)x;
+                        if (!float.IsFinite(fx)) continue;
                         var isActive = active.Indent == g && line >= active.StartLineNumber && line <= active.EndLineNumber;
-                        dc.FillRect(new Rect((float)x, (float)y, 1f, (float)h), isActive ? _palette.ActiveIndentGuide : _palette.IndentGuide);
+                        var rect = new Rect(fx, fy, 1f, fh);
+                        if (isActive) activeRects.Add(rect);
+                        else normalRects.Add(rect);
                     }
                 }
+                if (normalRects.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(normalRects), _palette.IndentGuide);
+                if (activeRects.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(activeRects), _palette.ActiveIndentGuide);
             }
 
             // 4. Custom ViewZone backgrounds/draw callbacks
@@ -1257,6 +1292,8 @@ internal sealed class CodeEditorSurface : IDisposable
         dc.ClipRect(new Rect((float)_gutterWidth, 0, (float)_contentWidth, size.Height));
         try
         {
+            var selRects = t_selectionRects ??= new List<Rect>(32);
+            selRects.Clear();
             for (var s = 0; s < selections.Count; s++)
             {
                 var sel = selections[s];
@@ -1275,9 +1312,11 @@ internal sealed class CodeEditorSurface : IDisposable
                     if (x2 <= x1) continue;
                     var y = vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop;
                     var h = vm.ViewLayout.GetLineHeightForLineNumber(line);
-                    dc.FillRoundRect(new RoundRect(new Rect((float)x1, (float)y, (float)(x2 - x1), (float)h), 2f), selColor);
+                    var rect = new Rect((float)x1, (float)y, (float)(x2 - x1), (float)h);
+                    if (!rect.IsEmpty && rect.IsFinite) selRects.Add(rect);
                 }
             }
+            if (selRects.Count > 0) dc.FillRoundRects(CollectionsMarshal.AsSpan(selRects), 2f, selColor);
         }
         finally
         {
@@ -1433,17 +1472,22 @@ internal sealed class CodeEditorSurface : IDisposable
                                 DrawSquiggly(dc, x1, x2, y, color);
                                 break;
                             case DecorationUnderlineKind.Dotted:
-                                for (var dx = x1; dx < MathF.Min(x2, x1 + 14f); dx += 4f)
+                            {
+                                Span<Rect> dots = stackalloc Rect[4];
+                                int count = 0;
+                                float limit = MathF.Min(x2, x1 + 14f);
+                                for (var dx = x1; dx < limit && count < dots.Length; dx += 4f)
                                 {
-                                    dc.FillRect(new Rect(dx, y - 1f, 2f, 2f), color);
+                                    dots[count++] = new Rect(dx, y - 1f, 2f, 2f);
                                 }
+                                if (count > 0) dc.FillRects(dots[..count], color);
                                 break;
+                            }
                             case DecorationUnderlineKind.Dashed:
-                                for (var dx = x1; dx < x2; dx += 6f)
-                                {
-                                    dc.FillRect(new Rect(dx, y, MathF.Min(3.5f, x2 - dx), 1f), color);
-                                }
+                            {
+                                DrawDashedUnderline(dc, x1, x2, y, color);
                                 break;
+                            }
                             default:
                                 dc.FillRect(new Rect(x1, y, x2 - x1, 1f), color);
                                 break;
@@ -1986,6 +2030,17 @@ internal sealed class CodeEditorSurface : IDisposable
         var tokenAlpha = renderCharacters ? 0.80f : 0.64f;
         var barH = MathF.Max(1f, (float)(pxPerLine * (renderCharacters ? 0.68 : 0.78)));
         var maxRight = left + (float)_minimapWidth - 2f;
+        bool nonOverlappingRows = barH <= pxPerLine + 0.001;
+        if (nonOverlappingRows)
+        {
+            foreach (var list in _minimapColorBatches.Values)
+            {
+                list.Clear();
+                _minimapRectListPool.Add(list);
+            }
+            _minimapColorBatches.Clear();
+        }
+
         for (var line = startLine; line <= endLine; line++)
         {
             if (!_minimapSegmentCache.TryGetValue(line, out var segments))
@@ -2009,7 +2064,41 @@ internal sealed class CodeEditorSurface : IDisposable
                 if (bx >= maxRight) break;
                 var bw = MathF.Max(1.4f, (seg.EndCol - seg.StartCol) * charW);
                 if (bx + bw > maxRight) bw = MathF.Max(1f, maxRight - bx);
-                dc.FillRect(new Rect(bx, y, bw, barH), CodeEditorPalette.WithAlpha(seg.Color, tokenAlpha));
+                var rect = new Rect(bx, y, bw, barH);
+                var color = CodeEditorPalette.WithAlpha(seg.Color, tokenAlpha);
+                if (nonOverlappingRows)
+                {
+                    if (!_minimapColorBatches.TryGetValue(color, out var list))
+                    {
+                        if (_minimapRectListPool.Count > 0)
+                        {
+                            int last = _minimapRectListPool.Count - 1;
+                            list = _minimapRectListPool[last];
+                            _minimapRectListPool.RemoveAt(last);
+                        }
+                        else
+                        {
+                            list = new List<Rect>(64);
+                        }
+                        _minimapColorBatches[color] = list;
+                    }
+                    list.Add(rect);
+                }
+                else
+                {
+                    dc.FillRect(rect, color);
+                }
+            }
+        }
+
+        if (nonOverlappingRows)
+        {
+            foreach (var (color, list) in _minimapColorBatches)
+            {
+                if (list.Count > 0)
+                {
+                    dc.FillRects(CollectionsMarshal.AsSpan(list), color);
+                }
             }
         }
 
@@ -2071,17 +2160,31 @@ internal sealed class CodeEditorSurface : IDisposable
 
         // Cached markers for current model (refreshed only on MarkerService.MarkerChanged)
         EnsureMarkersCached();
-        for (var i = 0; i < _cachedMarkers.Count; i++)
+        float markerWidth = (float)_overviewWidth - 4f;
+        if (markerWidth > 0f)
         {
-            var marker = _cachedMarkers[i];
-            var y = (float)((marker.StartLineNumber - 1) / (double)lineCount * size.Height);
-            var color = marker.Severity switch
+            var errRects = t_overviewErrorRects ??= new List<Rect>(16);
+            var warnRects = t_overviewWarnRects ??= new List<Rect>(16);
+            var infoRects = t_overviewInfoRects ??= new List<Rect>(16);
+            errRects.Clear();
+            warnRects.Clear();
+            infoRects.Clear();
+            for (var i = 0; i < _cachedMarkers.Count; i++)
             {
-                MarkerSeverity.Error => _palette.Error,
-                MarkerSeverity.Warning => _palette.Warning,
-                _ => _palette.Info,
-            };
-            dc.FillRect(new Rect(left + 2f, y, (float)_overviewWidth - 4f, 3f), color);
+                var marker = _cachedMarkers[i];
+                var y = (float)((marker.StartLineNumber - 1) / (double)lineCount * size.Height);
+                if (!float.IsFinite(y)) continue;
+                var rect = new Rect(left + 2f, y, markerWidth, 3f);
+                switch (marker.Severity)
+                {
+                    case MarkerSeverity.Error: errRects.Add(rect); break;
+                    case MarkerSeverity.Warning: warnRects.Add(rect); break;
+                    default: infoRects.Add(rect); break;
+                }
+            }
+            if (infoRects.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(infoRects), _palette.Info);
+            if (warnRects.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(warnRects), _palette.Warning);
+            if (errRects.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(errRects), _palette.Error);
         }
 
         // Active cursor tick
@@ -2209,6 +2312,10 @@ internal sealed class CodeEditorSurface : IDisposable
         var isTrailingMode = string.Equals(mode, "trailing", StringComparison.Ordinal);
         var isBoundaryMode = string.Equals(mode, "boundary", StringComparison.Ordinal);
         var selections = isSelectionMode ? vm.GetSelections() : null;
+        var wsDots = t_wsDotPoints ??= new List<Point>(128);
+        var wsTabs = t_wsTabRects ??= new List<Rect>(32);
+        wsDots.Clear();
+        wsTabs.Clear();
 
         for (var line = vp.StartLineNumber; line <= vp.EndLineNumber; line++)
         {
@@ -2219,6 +2326,7 @@ internal sealed class CodeEditorSurface : IDisposable
             var y = (float)(vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop);
             var h = (float)vm.ViewLayout.GetLineHeightForLineNumber(line);
             var cy = y + h * 0.5f;
+            if (!float.IsFinite(cy)) continue;
 
             var lastNonWs = content.Length - 1;
             while (lastNonWs >= 0 && content[lastNonWs] is ' ' or '\t') lastNonWs--;
@@ -2258,15 +2366,19 @@ internal sealed class CodeEditorSurface : IDisposable
 
                 if (ch == ' ')
                 {
-                    dc.FillCircle(new Point((x1 + x2) * 0.5f, cy), 1.1f, dotColor);
+                    var pt = new Point((x1 + x2) * 0.5f, cy);
+                    if (float.IsFinite(pt.X)) wsDots.Add(pt);
                 }
                 else
                 {
                     var arrowRight = MathF.Max(x1 + 3f, x2 - 2f);
-                    dc.FillRect(new Rect(x1 + 2f, cy - 0.5f, MathF.Max(2f, arrowRight - x1 - 2f), 1f), dotColor);
+                    var tabRect = new Rect(x1 + 2f, cy - 0.5f, MathF.Max(2f, arrowRight - x1 - 2f), 1f);
+                    if (!tabRect.IsEmpty && tabRect.IsFinite) wsTabs.Add(tabRect);
                 }
             }
         }
+        if (wsDots.Count > 0) dc.FillCircles(CollectionsMarshal.AsSpan(wsDots), 1.1f, dotColor);
+        if (wsTabs.Count > 0) dc.FillRects(CollectionsMarshal.AsSpan(wsTabs), dotColor);
     }
 
     private void DrawSimpleMonoText(DrawingContext dc, string text, double x, double y, Color color, bool italic = false)
@@ -2337,19 +2449,52 @@ internal sealed class CodeEditorSurface : IDisposable
         layout.Paint(dc, new Point((float)x, (float)(y + Math.Max(0, (_metrics.LineHeight - layout.Height) * 0.5))));
     }
 
+    private static void DrawDashedUnderline(DrawingContext dc, float x1, float x2, float y, Color color)
+    {
+        if (!(x2 > x1) || !float.IsFinite(x1) || !float.IsFinite(x2) || !float.IsFinite(y)) return;
+        int maxCount = (int)MathF.Ceiling((x2 - x1) / 6f) + 1;
+        Rect[]? rented = maxCount > 64 ? ArrayPool<Rect>.Shared.Rent(maxCount) : null;
+        Span<Rect> dashes = rented is not null ? rented.AsSpan(0, maxCount) : stackalloc Rect[64];
+        try
+        {
+            int count = 0;
+            for (var dx = x1; dx < x2 && count < dashes.Length; dx += 6f)
+            {
+                float w = MathF.Min(3.5f, x2 - dx);
+                if (w > 0f) dashes[count++] = new Rect(dx, y, w, 1f);
+            }
+            if (count > 0) dc.FillRects(dashes[..count], color);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<Rect>.Shared.Return(rented);
+        }
+    }
+
     private static void DrawSquiggly(DrawingContext dc, float x1, float x2, float y, Color color)
     {
-        var pb = new PathBuilder();
         const float step = 3f;
         const float amp = 1.6f;
-        pb.MoveTo(new Point(x1, y));
-        var up = true;
-        for (var x = x1 + step; x <= x2 + step; x += step)
+        if (!(x2 > x1) || !float.IsFinite(x1) || !float.IsFinite(x2) || !float.IsFinite(y)) return;
+        int maxPoints = (int)MathF.Ceiling((x2 - x1) / step) + 3;
+        Point[]? rented = maxPoints > 128 ? ArrayPool<Point>.Shared.Rent(maxPoints) : null;
+        Span<Point> points = rented is not null ? rented.AsSpan(0, maxPoints) : stackalloc Point[128];
+        try
         {
-            pb.LineTo(new Point(MathF.Min(x, x2), y + (up ? -amp : amp)));
-            up = !up;
+            points[0] = new Point(x1, y);
+            int count = 1;
+            var up = true;
+            for (var x = x1 + step; x <= x2 + step && count < points.Length; x += step)
+            {
+                points[count++] = new Point(MathF.Min(x, x2), y + (up ? -amp : amp));
+                up = !up;
+            }
+            if (count >= 2) dc.DrawPolyline(points[..count], color, s_squigglyStroke);
         }
-        dc.StrokePath(pb.ToPath(), color, new Stroke(1.1f, StrokeCap.Round, StrokeJoin.Round));
+        finally
+        {
+            if (rented is not null) ArrayPool<Point>.Shared.Return(rented);
+        }
     }
 
     // ---- Hit Testing & Pointer / Wheel / Keyboard Input ----

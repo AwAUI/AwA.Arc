@@ -1020,12 +1020,13 @@ internal sealed class ColorPickerController : ICodeEditorContribution
             var lines = new string[scanCount];
             for (var i = 0; i < scanCount; i++)
             {
-                var text = model.GetLineContent(i + 1);
+                // Test a view of the line and copy only the lines that can contain a color.
+                var text = model.GetLineContentSpan(i + 1);
                 if (text.Contains('#')
                     || text.Contains("rgb", StringComparison.OrdinalIgnoreCase)
                     || text.Contains("hsl", StringComparison.OrdinalIgnoreCase))
                 {
-                    lines[i] = text;
+                    lines[i] = text.ToString();
                     hasCandidates = true;
                 }
                 else
@@ -1532,6 +1533,23 @@ internal sealed class UnicodeHighlighterController : ICodeEditorContribution
         var lines = Math.Min(model.GetLineCount(), 4000);
         for (var ln = 1; ln <= lines; ln++)
         {
+            if (model.GetLineLength(ln) < TextModel.SegmentedLineThreshold)
+            {
+                // Ordinary lines: search a view of the line instead of copying it into a string.
+                var span = model.GetLineContentSpan(ln);
+                int start = 0;
+                while (start < span.Length)
+                {
+                    int next = span[start..].IndexOfAny(s_suspiciousChars);
+                    if (next < 0) break;
+                    int idx = start + next;
+                    decs.Add(new ModelDeltaDecoration(new TextRange(ln, idx + 1, ln, idx + 2), opts));
+                    count++;
+                    start = idx + 1;
+                }
+                continue;
+            }
+
             var source = model.GetLineSource(ln);
             int before = count;
             for (int pos = 0; pos < source.Length;)

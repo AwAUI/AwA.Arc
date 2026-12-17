@@ -1,6 +1,8 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -39,6 +41,20 @@ public sealed partial class TerminalView : Component
     private static List<ushort>? t_glyphScratch;
     [ThreadStatic]
     private static List<Point>? t_posScratch;
+    [ThreadStatic]
+    private static List<Rect>? t_rectScratch;
+    [ThreadStatic]
+    private static List<LineSegment>? t_lineScratch;
+    [ThreadStatic]
+    private static List<TerminalRowCache.CachedRow>? t_cachedRowsScratch;
+    [ThreadStatic]
+    private static Dictionary<Color, List<Rect>>? t_bgBatchScratch;
+    [ThreadStatic]
+    private static List<List<Rect>>? t_bgPoolScratch;
+    [ThreadStatic]
+    private static List<LineSegment>? t_customLinesScratch;
+    [ThreadStatic]
+    private static List<Rect>? t_customRectsScratch;
 
     internal struct TerminalRenderStats
     {
@@ -498,8 +514,18 @@ public sealed partial class TerminalView : Component
 
         var glyphs = t_glyphScratch ??= new List<ushort>(128);
         var positions = t_posScratch ??= new List<Point>(128);
+        var cachedRows = t_cachedRowsScratch ??= new List<TerminalRowCache.CachedRow>(64);
+        var bgBatches = t_bgBatchScratch ??= new Dictionary<Color, List<Rect>>(16);
+        var bgPool = t_bgPoolScratch ??= new List<List<Rect>>(16);
+        cachedRows.Clear();
+        foreach (var list in bgBatches.Values)
+        {
+            list.Clear();
+            bgPool.Add(list);
+        }
+        bgBatches.Clear();
 
-        // 1. Background runs + glyph pass
+        // 0. Collect cached rows and batch non-overlapping custom background runs by color
         for (int r = 0; r < frame.Rows.Length; r++)
         {
             float rowY = oy + r * ch;
@@ -507,16 +533,54 @@ public sealed partial class TerminalView : Component
 
             var row = frame.Rows[r];
             var cached = rowCache.GetOrBuild(row, palette, boldIsBright, minContrast);
+            cachedRows.Add(cached);
+
+            if (!(ch > 0f) || !(cw > 0f)) continue;
+            foreach (var run in cached.Runs)
+            {
+                if (!run.HasCustomBackground || run.SpanCols <= 0) continue;
+                float runX = ox + run.StartCol * cw;
+                float runW = run.SpanCols * cw;
+                if (!(runW > 0f)) continue;
+                var bgColor = ToColor(run.Background);
+                if (bgColor.IsTransparent) continue;
+                if (!bgBatches.TryGetValue(bgColor, out var bgList))
+                {
+                    if (bgPool.Count > 0)
+                    {
+                        int last = bgPool.Count - 1;
+                        bgList = bgPool[last];
+                        bgPool.RemoveAt(last);
+                    }
+                    else
+                    {
+                        bgList = new List<Rect>(32);
+                    }
+                    bgBatches[bgColor] = bgList;
+                }
+                bgList.Add(new Rect(runX, rowY, runW, ch));
+            }
+        }
+
+        foreach (var (bgColor, bgList) in bgBatches)
+        {
+            if (bgList.Count > 0)
+            {
+                dc.FillRects(CollectionsMarshal.AsSpan(bgList), bgColor);
+            }
+        }
+
+        // 1. Decorations + glyph pass
+        for (int r = 0; r < cachedRows.Count; r++)
+        {
+            float rowY = oy + r * ch;
+            var row = frame.Rows[r];
+            var cached = cachedRows[r];
 
             foreach (var run in cached.Runs)
             {
                 float runX = ox + run.StartCol * cw;
                 float runW = run.SpanCols * cw;
-
-                if (run.HasCustomBackground)
-                {
-                    dc.FillRect(new Rect(runX, rowY, runW, ch), ToColor(run.Background));
-                }
 
                 // Decorations: underline / strikethrough / overline
                 if (run.Underline != UnderlineStyle.None)
@@ -556,6 +620,10 @@ public sealed partial class TerminalView : Component
                 glyphs.Clear();
                 positions.Clear();
                 int batchStartCol = -1;
+                var customLines = t_customLinesScratch ??= new List<LineSegment>(32);
+                var customRects = t_customRectsScratch ??= new List<Rect>(32);
+                customLines.Clear();
+                customRects.Clear();
 
                 int endCol = Math.Min(row.Cells.Length, run.StartCol + run.SpanCols);
                 for (int c = run.StartCol; c < endCol; c++)
@@ -570,7 +638,8 @@ public sealed partial class TerminalView : Component
                     var cellRect = new Rect(ox + c * cw, rowY, cellW, ch);
 
                     if (customGlyphs && TerminalUnicode.IsBoxOrBlockGlyph(cp) &&
-                        TerminalBuiltInGlyphs.TryDrawCustomGlyph(dc, cp, cellRect, fg, metrics.StrokeThickness))
+                        (TerminalBuiltInGlyphs.TryAppendCustomGlyph(cp, cellRect, customLines, customRects) ||
+                         TerminalBuiltInGlyphs.TryDrawCustomGlyph(dc, cp, cellRect, fg, metrics.StrokeThickness)))
                     {
                         FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
                         continue;
@@ -608,48 +677,76 @@ public sealed partial class TerminalView : Component
                 }
 
                 FlushAsciiBatch(dc, runFace, textMetrics, glyphs, positions, ref batchStartCol, ox, cw, rowY + metrics.Baseline, fg, ref stats);
+                if (!fg.IsTransparent)
+                {
+                    if (customRects.Count > 0)
+                    {
+                        dc.FillRects(CollectionsMarshal.AsSpan(customRects), fg);
+                    }
+                    if (customLines.Count > 0)
+                    {
+                        dc.DrawLines(CollectionsMarshal.AsSpan(customLines), fg, new Stroke(MathF.Max(1f, metrics.StrokeThickness)));
+                    }
+                }
             }
         }
 
         // 2. Search highlights
         if (frame.Search is { } search)
         {
-            var matchColor = new Color(0.95f, 0.78f, 0.22f, 0.32f);
+            var rectBatch = t_rectScratch ??= new List<Rect>(64);
+            rectBatch.Clear();
             foreach (var span in search.Matches)
             {
-                var rect = new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, (span.EndColumn - span.StartColumn + 1) * cw, ch);
-                dc.FillRect(rect, matchColor);
+                float rw = (span.EndColumn - span.StartColumn + 1) * cw;
+                if (rw > 0f && ch > 0f)
+                    rectBatch.Add(new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, rw, ch));
             }
+            if (rectBatch.Count > 0)
+                dc.FillRects(CollectionsMarshal.AsSpan(rectBatch), new Color(0.95f, 0.78f, 0.22f, 0.32f));
 
-            var activeColor = new Color(0.98f, 0.52f, 0.16f, 0.55f);
+            rectBatch.Clear();
             foreach (var span in search.Selected)
             {
-                var rect = new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, (span.EndColumn - span.StartColumn + 1) * cw, ch);
-                dc.FillRect(rect, activeColor);
+                float rw = (span.EndColumn - span.StartColumn + 1) * cw;
+                if (rw > 0f && ch > 0f)
+                    rectBatch.Add(new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, rw, ch));
             }
+            if (rectBatch.Count > 0)
+                dc.FillRects(CollectionsMarshal.AsSpan(rectBatch), new Color(0.98f, 0.52f, 0.16f, 0.55f));
         }
 
         // 3. Selection overlay
         if (frame.Selection.Length > 0)
         {
-            var selColor = ToColor(palette.SelectionBackground, 0.38f);
+            var rectBatch = t_rectScratch ??= new List<Rect>(64);
+            rectBatch.Clear();
             foreach (var span in frame.Selection)
             {
-                var rect = new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, (span.EndColumn - span.StartColumn + 1) * cw, ch);
-                dc.FillRect(rect, selColor);
+                float rw = (span.EndColumn - span.StartColumn + 1) * cw;
+                if (rw > 0f && ch > 0f)
+                    rectBatch.Add(new Rect(ox + span.StartColumn * cw, oy + span.Row * ch, rw, ch));
             }
+            if (rectBatch.Count > 0)
+                dc.FillRects(CollectionsMarshal.AsSpan(rectBatch), ToColor(palette.SelectionBackground, 0.38f));
         }
 
         // 4. Hovered link underlines
         if (hoveredLink is { Count: > 0 })
         {
+            var lineBatch = t_lineScratch ??= new List<LineSegment>(16);
+            lineBatch.Clear();
             var linkColor = linkForeground ?? ToColor(palette.Colors[12]);
             foreach (var span in hoveredLink)
             {
                 float lx = ox + span.StartColumn * cw;
                 float lw = (span.EndColumn - span.StartColumn + 1) * cw;
-                dc.DrawLine(new Point(lx, oy + span.Row * ch + metrics.UnderlineY), new Point(lx + lw, oy + span.Row * ch + metrics.UnderlineY), linkColor, new Stroke(metrics.StrokeThickness));
+                float ly = oy + span.Row * ch + metrics.UnderlineY;
+                if (lw > 0f)
+                    lineBatch.Add(new LineSegment(new Point(lx, ly), new Point(lx + lw, ly)));
             }
+            if (lineBatch.Count > 0)
+                dc.DrawLines(CollectionsMarshal.AsSpan(lineBatch), linkColor, new Stroke(metrics.StrokeThickness));
         }
 
         // 5. Cursor
@@ -880,37 +977,88 @@ public sealed partial class TerminalView : Component
 
     private static void DrawUnderline(DrawingContext dc, float x, float y, float width, UnderlineStyle style, Color color, float thickness)
     {
+        if (!(width > 0f) || !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width)) return;
         var stroke = new Stroke(thickness);
         switch (style)
         {
             case UnderlineStyle.Double:
-                dc.DrawLine(new Point(x, y - 1f), new Point(x + width, y - 1f), color, stroke);
-                dc.DrawLine(new Point(x, y + 1.5f), new Point(x + width, y + 1.5f), color, stroke);
+            {
+                Span<LineSegment> segs =
+                [
+                    new LineSegment(new Point(x, y - 1f), new Point(x + width, y - 1f)),
+                    new LineSegment(new Point(x, y + 1.5f), new Point(x + width, y + 1.5f)),
+                ];
+                dc.DrawLines(segs, color, stroke);
                 break;
+            }
             case UnderlineStyle.Curly:
             {
-                float step = 3f;
-                for (float px = x; px < x + width; px += step)
+                const float step = 3f;
+                int maxPoints = (int)MathF.Ceiling(width / step) + 2;
+                Point[]? rented = maxPoints > 128 ? ArrayPool<Point>.Shared.Rent(maxPoints) : null;
+                Span<Point> points = rented is not null ? rented.AsSpan(0, maxPoints) : stackalloc Point[128];
+                try
                 {
-                    float next = MathF.Min(x + width, px + step);
-                    float y0 = ((int)((px - x) / step) % 2 == 0) ? y - 1.2f : y + 1.2f;
-                    float y1 = ((int)((px - x) / step) % 2 == 0) ? y + 1.2f : y - 1.2f;
-                    dc.DrawLine(new Point(px, y0), new Point(next, y1), color, stroke);
+                    points[0] = new Point(x, y - 1.2f);
+                    int count = 1;
+                    bool down = true;
+                    float endX = x + width;
+                    for (float px = x + step; px < endX + step && count < points.Length; px += step)
+                    {
+                        points[count++] = new Point(MathF.Min(endX, px), down ? y + 1.2f : y - 1.2f);
+                        down = !down;
+                    }
+                    if (count >= 2) dc.DrawPolyline(points[..count], color, stroke);
+                }
+                finally
+                {
+                    if (rented is not null) ArrayPool<Point>.Shared.Return(rented);
                 }
                 break;
             }
             case UnderlineStyle.Dotted:
-                for (float px = x; px < x + width; px += 3f)
+            {
+                int maxDots = (int)MathF.Ceiling(width / 3f) + 1;
+                Rect[]? rented = maxDots > 64 ? ArrayPool<Rect>.Shared.Rent(maxDots) : null;
+                Span<Rect> dots = rented is not null ? rented.AsSpan(0, maxDots) : stackalloc Rect[64];
+                try
                 {
-                    dc.FillRect(new Rect(px, y - 0.5f, 1.5f, thickness), color);
+                    int count = 0;
+                    float endX = x + width;
+                    for (float px = x; px < endX && count < dots.Length; px += 3f)
+                    {
+                        dots[count++] = new Rect(px, y - 0.5f, 1.5f, thickness);
+                    }
+                    if (count > 0) dc.FillRects(dots[..count], color);
+                }
+                finally
+                {
+                    if (rented is not null) ArrayPool<Rect>.Shared.Return(rented);
                 }
                 break;
+            }
             case UnderlineStyle.Dashed:
-                for (float px = x; px < x + width; px += 6f)
+            {
+                int maxDashes = (int)MathF.Ceiling(width / 6f) + 1;
+                LineSegment[]? rented = maxDashes > 64 ? ArrayPool<LineSegment>.Shared.Rent(maxDashes) : null;
+                Span<LineSegment> dashes = rented is not null ? rented.AsSpan(0, maxDashes) : stackalloc LineSegment[64];
+                try
                 {
-                    dc.DrawLine(new Point(px, y), new Point(MathF.Min(x + width, px + 3.5f), y), color, stroke);
+                    int count = 0;
+                    float endX = x + width;
+                    for (float px = x; px < endX && count < dashes.Length; px += 6f)
+                    {
+                        float next = MathF.Min(endX, px + 3.5f);
+                        if (next > px) dashes[count++] = new LineSegment(new Point(px, y), new Point(next, y));
+                    }
+                    if (count > 0) dc.DrawLines(dashes[..count], color, stroke);
+                }
+                finally
+                {
+                    if (rented is not null) ArrayPool<LineSegment>.Shared.Return(rented);
                 }
                 break;
+            }
             default:
                 dc.DrawLine(new Point(x, y), new Point(x + width, y), color, stroke);
                 break;

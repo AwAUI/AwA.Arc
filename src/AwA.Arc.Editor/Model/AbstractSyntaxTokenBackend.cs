@@ -204,6 +204,16 @@ internal abstract class AbstractSyntaxTokenBackend : IDisposable
 
     public abstract LineTokens GetLineTokens(int lineNumber);
 
+    /// <summary>
+    /// The tokens <see cref="GetLineTokens"/> returns, without reading the line text. Backends that cannot provide
+    /// them cheaply return false and callers use <see cref="GetLineTokens"/>.
+    /// </summary>
+    public virtual bool TryGetRawLineTokens(int lineNumber, out RawLineTokens tokens)
+    {
+        tokens = default;
+        return false;
+    }
+
     public abstract StandardTokenType GetTokenTypeIfInsertingCharacter(int lineNumber, int column, string character);
 
     public abstract IReadOnlyList<LineTokens>? TokenizeLinesAt(int lineNumber, IReadOnlyList<string> lines);

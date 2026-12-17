@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
@@ -724,6 +725,10 @@ internal sealed class BeeswarmRenderer
         }
 
         BeeswarmDotVisual? activeVisual = null;
+        var dotBatch = t_dotBatch ??= new List<CircleInstance>(256);
+        var separatorBatch = t_separatorBatch ??= new List<(Point Center, float Radius)>(256);
+        dotBatch.Clear();
+        separatorBatch.Clear();
 
         for (int i = 0; i < dots.Count; i++)
         {
@@ -803,9 +808,22 @@ internal sealed class BeeswarmRenderer
             var center = new Point(ox + (float)dot.X, oy + (float)dot.Y);
             float r = (float)dot.R;
 
-            dc.FillCircle(center, r, fill);
-            if (r >= 3.2f && q >= 0.85)
+            if (r > 0f && float.IsFinite(r) && !fill.IsTransparent && float.IsFinite(center.X) && float.IsFinite(center.Y))
             {
+                dotBatch.Add(new CircleInstance(center, r, fill));
+                if (r >= 3.2f && q >= 0.85)
+                {
+                    separatorBatch.Add((center, r));
+                }
+            }
+        }
+
+        if (dotBatch.Count > 0)
+        {
+            dc.FillCircles(CollectionsMarshal.AsSpan(dotBatch));
+            for (int i = 0; i < separatorBatch.Count; i++)
+            {
+                var (center, r) = separatorBatch[i];
                 StrokeCircle(dc, center, r, separatorColor, s_dotSeparatorStroke);
             }
         }
@@ -827,6 +845,11 @@ internal sealed class BeeswarmRenderer
             StrokeCircle(dc, center, r, tokens.Surface, s_activeInnerStroke);
         }
     }
+
+    [ThreadStatic]
+    private static List<CircleInstance>? t_dotBatch;
+    [ThreadStatic]
+    private static List<(Point Center, float Radius)>? t_separatorBatch;
 
     private void DrawTooltip(DrawingContext dc, float ox, float oy, Point pos, double presence, ArcDesignTokens tokens)
     {

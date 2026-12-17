@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
     <Description>Touch-first mobile UI component library for AwA.Arc.</Description>
     <RootNamespace>AwA.Arc.Mobile</RootNamespace>
@@ -9,14 +8,14 @@
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Svg/AwAUI.Svg.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Platform/AwAUI.Platform.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Svg" />
+    <PackageReference Include="AwAUI.Platform" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/arc-mobile.css" ClassName="ArcMobileTailwind" />
@@ -24,5 +23,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="AwA.Arc.BlocksAndMobile.Tests" />
   </ItemGroup>
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -152,20 +153,8 @@ internal sealed class LineChartRenderer
     }
 
     /// <summary>Builds an open polyline <see cref="VectorPath"/> from <paramref name="points"/>.</summary>
-    public static VectorPath? BuildLinePath(ReadOnlySpan<Point> points)
-    {
-        if (points.Length < 2)
-        {
-            return null;
-        }
-        var pb = new PathBuilder();
-        pb.MoveTo(points[0]);
-        for (int i = 1; i < points.Length; i++)
-        {
-            pb.LineTo(points[i]);
-        }
-        return pb.ToPath();
-    }
+    public static VectorPath? BuildLinePath(ReadOnlySpan<Point> points) =>
+        points.Length < 2 ? null : new PathBuilder().AddPolyline(points).ToPath();
 
     /// <summary>Builds a closed area <see cref="VectorPath"/> beneath <paramref name="points"/> down to <paramref name="baselineY"/>.</summary>
     public static VectorPath? BuildAreaPath(ReadOnlySpan<Point> points, float baselineY)
@@ -323,6 +312,8 @@ internal sealed class LineChartRenderer
         var entries = state.Axis.Entries;
         float sizeXS = (float)(tokens.TypeXS > 0 ? tokens.TypeXS : 12.0);
         float labelX = ox + plotW + 10f;
+        Span<LineSegment> gridLines = stackalloc LineSegment[32];
+        int gridCount = 0;
 
         for (int i = 0; i < entries.Count; i++)
         {
@@ -338,8 +329,15 @@ internal sealed class LineChartRenderer
 
             if (state.ShowGrid && localY < plotH - 1.0f && localY >= -0.5f)
             {
-                Color gridColor = opacity >= 0.999 ? tokens.Border : Oklch.WithAlpha(tokens.Border, tokens.Border.A * opacity);
-                dc.DrawLine(new Point(ox, y), new Point(ox + plotW, y), gridColor, s_gridStroke);
+                if (opacity >= 0.999 && gridCount < gridLines.Length)
+                {
+                    gridLines[gridCount++] = new LineSegment(new Point(ox, y), new Point(ox + plotW, y));
+                }
+                else
+                {
+                    Color gridColor = opacity >= 0.999 ? tokens.Border : Oklch.WithAlpha(tokens.Border, tokens.Border.A * opacity);
+                    dc.DrawLine(new Point(ox, y), new Point(ox + plotW, y), gridColor, s_gridStroke);
+                }
             }
 
             if (state.ShowYAxis && localY >= -8.0f && localY <= plotH + 8.0f)
@@ -348,6 +346,11 @@ internal sealed class LineChartRenderer
                 Color labelColor = opacity >= 0.999 ? tokens.TextMuted : Oklch.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity);
                 layout.Paint(dc, new Point(MathF.Round(labelX), MathF.Round(y - layout.Height * 0.5f)), new Paint(labelColor));
             }
+        }
+
+        if (gridCount > 0)
+        {
+            dc.DrawLines(gridLines[..gridCount], tokens.Border, s_gridStroke);
         }
     }
 
@@ -480,12 +483,9 @@ internal sealed class LineChartRenderer
         if (showDots && item.VertexDots is { } dots && item.VertexDotCount > 0)
         {
             Color surfaceRing = alpha >= 0.999 ? tokens.Surface : Oklch.WithAlpha(tokens.Surface, tokens.Surface.A * alpha);
-            for (int i = 0; i < item.VertexDotCount; i++)
-            {
-                Point pt = dots[i];
-                dc.FillCircle(pt, 3.8f, surfaceRing);
-                dc.FillCircle(pt, 2.5f, strokeColor);
-            }
+            var span = dots.AsSpan(0, item.VertexDotCount);
+            dc.FillCircles(span, 3.8f, surfaceRing);
+            dc.FillCircles(span, 2.5f, strokeColor);
         }
     }
 

@@ -273,6 +273,20 @@ internal sealed class TokenizerSyntaxTokenBackend : AbstractSyntaxTokenBackend, 
         return _tokens.GetTokens(TextModel.GetLanguageId(), lineNumber - 1, lineText);
     }
 
+    public override bool TryGetRawLineTokens(int lineNumber, out RawLineTokens tokens)
+    {
+        int lineLength = TextModel.GetLineLength(lineNumber);
+        if (lineLength >= TextModel.SegmentedLineThreshold)
+        {
+            // Very long lines are read through snapshots (GetLineSource); keep them on the LineTokens path.
+            tokens = default;
+            return false;
+        }
+
+        tokens = _tokens.GetRawTokens(TextModel.GetLanguageId(), lineNumber - 1, lineLength);
+        return true;
+    }
+
     public override StandardTokenType GetTokenTypeIfInsertingCharacter(int lineNumber, int column, string character)
     {
         if (_tokenizer is null)

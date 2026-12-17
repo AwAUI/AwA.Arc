@@ -834,6 +834,7 @@ public sealed partial class Sparkline : Component
             ShowTooltip = ShowTooltip,
             ShowFocusRing = _showFocusRing && IsInteractive,
             LinePath = _linePath,
+            LinePoints = _points,
             AreaPath = _areaPath,
             TipPoint = tip,
             RevealProgress = progress,

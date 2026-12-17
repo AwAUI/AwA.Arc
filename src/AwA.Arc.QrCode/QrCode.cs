@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwA.Arc.Qr;
 using AwAUI;
 using AwAUI.Graphics;
@@ -362,33 +364,55 @@ public sealed partial class QrCode : Component
 
         // Data & function modules (excluding finders)
         var cells = matrix.RawCells;
-        for (int y = 0; y < size; y++)
+        if (mod > 0f && float.IsFinite(mod))
         {
-            int row = y * size;
-            for (int x = 0; x < size; x++)
+            if (moduleShape == QrModuleShape.Dots)
             {
-                byte cell = cells[row + x];
-                if (!QrMatrix.IsDarkCell(cell) || QrMatrix.IsFinderCell(cell)) continue;
-                if (excavateCenter && x + 0.5f >= excMin && x + 0.5f <= excMax && y + 0.5f >= excMin && y + 0.5f <= excMax)
+                var centers = t_dotScratch ??= new List<Point>(size * size / 2);
+                centers.Clear();
+                float halfMod = mod * 0.5f;
+                for (int y = 0; y < size; y++)
                 {
-                    continue;
+                    int row = y * size;
+                    float cy = oy + (y + quiet) * mod + halfMod;
+                    for (int x = 0; x < size; x++)
+                    {
+                        byte cell = cells[row + x];
+                        if (!QrMatrix.IsDarkCell(cell) || QrMatrix.IsFinderCell(cell)) continue;
+                        if (excavateCenter && x + 0.5f >= excMin && x + 0.5f <= excMax && y + 0.5f >= excMin && y + 0.5f <= excMax)
+                            continue;
+                        centers.Add(new Point(ox + (x + quiet) * mod + halfMod, cy));
+                    }
                 }
-
-                float px = ox + (x + quiet) * mod;
-                float py = oy + (y + quiet) * mod;
-                switch (moduleShape)
+                if (centers.Count > 0)
+                    dc.FillCircles(CollectionsMarshal.AsSpan(centers), mod * 0.43f, fg);
+            }
+            else
+            {
+                var rects = t_rectScratch ??= new List<Rect>(size * size / 2);
+                rects.Clear();
+                float pad = moduleShape == QrModuleShape.Rounded ? mod * 0.05f : 0f;
+                float rectSize = moduleShape == QrModuleShape.Rounded ? mod - pad * 2f : mod + 0.25f;
+                for (int y = 0; y < size; y++)
                 {
-                    case QrModuleShape.Dots:
-                        dc.FillCircle(new Point(px + mod * 0.5f, py + mod * 0.5f), mod * 0.43f, fg);
-                        break;
-                    case QrModuleShape.Rounded:
-                        float pad = mod * 0.05f;
-                        dc.FillRoundRect(new RoundRect(new Rect(px + pad, py + pad, mod - pad * 2f, mod - pad * 2f), mod * 0.28f), fg);
-                        break;
-                    default:
-                        // Slight +0.25px overlap eliminates hairline gaps at fractional DPI scales
-                        dc.FillRect(new Rect(px, py, mod + 0.25f, mod + 0.25f), fg);
-                        break;
+                    int row = y * size;
+                    float py = oy + (y + quiet) * mod + pad;
+                    for (int x = 0; x < size; x++)
+                    {
+                        byte cell = cells[row + x];
+                        if (!QrMatrix.IsDarkCell(cell) || QrMatrix.IsFinderCell(cell)) continue;
+                        if (excavateCenter && x + 0.5f >= excMin && x + 0.5f <= excMax && y + 0.5f >= excMin && y + 0.5f <= excMax)
+                            continue;
+                        rects.Add(new Rect(ox + (x + quiet) * mod + pad, py, rectSize, rectSize));
+                    }
+                }
+                if (rects.Count > 0)
+                {
+                    var span = CollectionsMarshal.AsSpan(rects);
+                    if (moduleShape == QrModuleShape.Rounded)
+                        dc.FillRoundRects(span, mod * 0.28f, fg);
+                    else
+                        dc.FillRects(span, fg);
                 }
             }
         }
@@ -427,4 +451,10 @@ public sealed partial class QrCode : Component
                 break;
         }
     }
+
+    [ThreadStatic]
+    private static List<Point>? t_dotScratch;
+
+    [ThreadStatic]
+    private static List<Rect>? t_rectScratch;
 }

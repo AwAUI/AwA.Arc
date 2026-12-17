@@ -21,6 +21,11 @@ internal sealed class TextModelTokenizerSource(TextModel textModel) : ITokenizer
     public int GetLineLength(int lineNumber) => textModel.GetLineLength(lineNumber);
 
     public LineTokens GetLineTokens(int lineNumber) => textModel.Tokenization.GetLineTokens(lineNumber);
+
+    public bool TryGetRawLineTokens(int lineNumber, out RawLineTokens tokens) =>
+        textModel.Tokenization.TryGetRawLineTokens(lineNumber, out tokens);
+
+    public ReadOnlySpan<char> GetLineContentSpan(int lineNumber) => textModel.GetLineContentSpan(lineNumber);
 }
 
 /// <summary>The bracket pairs of a model as an incrementally updated AST.</summary>

@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
   <PropertyGroup>
     <Description>Arc Special AI voice, vision, and multimodal components (DictationButton, SpeechPlayer, ImageGeneration, ImageReveal, SketchToImage, DesignToCode).</Description>
     <RootNamespace>AwA.Arc.Special.Ai</RootNamespace>
@@ -10,12 +9,12 @@
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
     <ProjectReference Include="../AwA.Arc.Special.Core/AwA.Arc.Special.Core.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Controls/AwAUI.Controls.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Tailwind/AwAUI.Tailwind.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Graphics/AwAUI.Graphics.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/AwAUI.Markup.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="AwA.Arc.Special.Ai" />
@@ -24,5 +23,4 @@
   <ItemGroup>
     <AwAUITailwindStylesheet Include="Styles/arc-special-ai-multimodal.css" ClassName="ArcSpecialAiMultimodalTailwind" />
   </ItemGroup>
-  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.targets" />
 </Project>

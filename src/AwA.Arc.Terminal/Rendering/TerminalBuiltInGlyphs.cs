@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
 
@@ -10,6 +11,80 @@ namespace AwA.Arc.Terminal;
 /// </summary>
 internal static class TerminalBuiltInGlyphs
 {
+    public static bool TryAppendCustomGlyph(uint cp, Rect cell, List<LineSegment> lines, List<Rect> solidRects)
+    {
+        float x = cell.Left;
+        float y = cell.Top;
+        float w = cell.Width;
+        float h = cell.Height;
+        if (!cell.IsFinite || w <= 0f || h <= 0f) return false;
+        float cx = x + w * 0.5f;
+        float cy = y + h * 0.5f;
+
+        switch (cp)
+        {
+            case 0x2500: // ─
+                lines.Add(new LineSegment(new Point(x, cy), new Point(x + w, cy)));
+                return true;
+            case 0x2502: // │
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, y + h)));
+                return true;
+            case 0x250C: // ┌
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(x + w, cy)));
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(cx, y + h)));
+                return true;
+            case 0x2510: // ┐
+                lines.Add(new LineSegment(new Point(x, cy), new Point(cx, cy)));
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(cx, y + h)));
+                return true;
+            case 0x2514: // └
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, cy)));
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(x + w, cy)));
+                return true;
+            case 0x2518: // ┘
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, cy)));
+                lines.Add(new LineSegment(new Point(x, cy), new Point(cx, cy)));
+                return true;
+            case 0x251C: // ├
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, y + h)));
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(x + w, cy)));
+                return true;
+            case 0x2524: // ┤
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, y + h)));
+                lines.Add(new LineSegment(new Point(x, cy), new Point(cx, cy)));
+                return true;
+            case 0x252C: // ┬
+                lines.Add(new LineSegment(new Point(x, cy), new Point(x + w, cy)));
+                lines.Add(new LineSegment(new Point(cx, cy), new Point(cx, y + h)));
+                return true;
+            case 0x2534: // ┴
+                lines.Add(new LineSegment(new Point(x, cy), new Point(x + w, cy)));
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, cy)));
+                return true;
+            case 0x253C: // ┼
+                lines.Add(new LineSegment(new Point(x, cy), new Point(x + w, cy)));
+                lines.Add(new LineSegment(new Point(cx, y), new Point(cx, y + h)));
+                return true;
+            case 0x2580: // ▀
+                solidRects.Add(new Rect(x, y, w, h * 0.5f));
+                return true;
+            case 0x2584: // ▄
+                solidRects.Add(new Rect(x, y + h * 0.5f, w, h * 0.5f));
+                return true;
+            case 0x2588: // █
+                solidRects.Add(cell);
+                return true;
+            case 0x258C: // ▌
+                solidRects.Add(new Rect(x, y, w * 0.5f, h));
+                return true;
+            case 0x2590: // ▐
+                solidRects.Add(new Rect(x + w * 0.5f, y, w * 0.5f, h));
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public static bool TryDrawCustomGlyph(DrawingContext dc, uint cp, Rect cell, Color color, float strokeWidth)
     {
         float x = cell.Left;

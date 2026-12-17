@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Numerics;
 using AwAUI;
@@ -627,10 +628,23 @@ internal sealed class RadarChartRenderer
             dc.StrokePath(_ringPaths[i], i == _ringPaths.Count - 1 ? outerColor : innerColor, s_gridStroke);
         }
 
-        for (int i = 0; i < axisCount; i++)
+        if (axisCount > 0)
         {
-            var end = new Point((float)(center.X + state.UnitX[i] * radius), (float)(center.Y + state.UnitY[i] * radius));
-            dc.DrawLine(center, end, innerColor, s_gridStroke);
+            LineSegment[]? rented = axisCount > 64 ? ArrayPool<LineSegment>.Shared.Rent(axisCount) : null;
+            Span<LineSegment> spokes = rented is not null ? rented.AsSpan(0, axisCount) : stackalloc LineSegment[64];
+            try
+            {
+                for (int i = 0; i < axisCount; i++)
+                {
+                    var end = new Point((float)(center.X + state.UnitX[i] * radius), (float)(center.Y + state.UnitY[i] * radius));
+                    spokes[i] = new LineSegment(center, end);
+                }
+                dc.DrawLines(spokes[..axisCount], innerColor, s_gridStroke);
+            }
+            finally
+            {
+                if (rented is not null) ArrayPool<LineSegment>.Shared.Return(rented);
+            }
         }
     }
 
@@ -726,9 +740,9 @@ internal sealed class RadarChartRenderer
         // Crisp subtle vertex dots on polygon corners
         float dotRadius = isForward ? 3f : 2.25f;
         var pts = shape.ScreenPoints;
-        for (int i = 0; i < pts.Length; i++)
+        if (pts.Length > 0)
         {
-            dc.FillCircle(pts[i], dotRadius, hue);
+            dc.FillCircles(pts, dotRadius, hue);
         }
 
         if (useLayer)

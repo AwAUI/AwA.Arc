@@ -25,11 +25,6 @@ on:
         description: "Package version, e.g. 0.1.0 or 0.2.0-preview.1"
         required: true
         type: string
-      awaui_ref:
-        description: "AwAUI git ref to build against (tag/branch/sha; empty = .github/awaui-ref)"
-        required: false
-        default: ""
-        type: string
       dry_run:
         description: "Only pack and upload the artifacts; do not push to nuget.org"
         required: false
@@ -50,23 +45,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-
-      # AwA.Arc 的所有项目通过 $(AwAUIRoot) 引用 AwAUI 源码（与 ci.yml 相同）。
-      # 依赖版本取 AwAUI 仓库 Directory.Build.props 里登记的 Version，
-      # 默认与 CI 共用 .github/awaui-ref 中已发布的标签，手动运行时可覆盖。
-      - name: Clone AwAUI to ../AwAUI
-        shell: bash
-        env:
-          AWAUI_REF: ${{ inputs.awaui_ref }}
-        run: |
-          set -euo pipefail
-          rm -rf ../AwAUI
-          if [ -n "$AWAUI_REF" ]; then
-            git clone https://github.com/AwAUI/AwAUI.git ../AwAUI
-            git -C ../AwAUI checkout "$AWAUI_REF"
-          else
-            git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
-          fi
 
       - uses: actions/setup-dotnet@v6
         with:

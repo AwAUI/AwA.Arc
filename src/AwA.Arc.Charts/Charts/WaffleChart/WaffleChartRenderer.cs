@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -40,6 +41,7 @@ internal sealed class WaffleChartRenderer
 
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
+    private readonly List<Rect> _flatCellBatch = new(128);
 
     // Cached tooltip layouts (rebuilt only when copy/theme changes)
     private string? _tipCachedLabel;
@@ -120,6 +122,9 @@ internal sealed class WaffleChartRenderer
             Rect? cursorRect = null;
             var cells = engine.Cells;
             var tracks = engine.Tracks;
+            _flatCellBatch.Clear();
+            Color batchColor = default;
+            float batchRadius = 0f;
 
             for (int id = 0; id < cells.Length; id++)
             {
@@ -172,6 +177,11 @@ internal sealed class WaffleChartRenderer
 
                 if (pose.Frame > 0.01)
                 {
+                    if (_flatCellBatch.Count > 0)
+                    {
+                        dc.FillRoundRects(CollectionsMarshal.AsSpan(_flatCellBatch), batchRadius, batchColor);
+                        _flatCellBatch.Clear();
+                    }
                     // Framed cell: overlapping fill + surface ring uses a layer push when translucent so they blend cleanly
                     bool pushLayer = opacity < 0.995;
                     if (pushLayer)
@@ -207,8 +217,21 @@ internal sealed class WaffleChartRenderer
                 {
                     // Flat square or round disc: fold opacity directly into color (zero layer pushes!)
                     Color finalFill = opacity < 0.995 ? WaffleChartMath.WithAlpha(drawColor, opacity) : drawColor;
-                    dc.FillRoundRect(new RoundRect(scaled, radius), finalFill);
+                    if (_flatCellBatch.Count > 0 && (finalFill != batchColor || MathF.Abs(radius - batchRadius) > 0.001f))
+                    {
+                        dc.FillRoundRects(CollectionsMarshal.AsSpan(_flatCellBatch), batchRadius, batchColor);
+                        _flatCellBatch.Clear();
+                    }
+                    batchColor = finalFill;
+                    batchRadius = radius;
+                    _flatCellBatch.Add(scaled);
                 }
+            }
+
+            if (_flatCellBatch.Count > 0)
+            {
+                dc.FillRoundRects(CollectionsMarshal.AsSpan(_flatCellBatch), batchRadius, batchColor);
+                _flatCellBatch.Clear();
             }
 
             // Cursor highlight ring on hovered / keyboard-focused cell (1:1 TKCode.Arc)

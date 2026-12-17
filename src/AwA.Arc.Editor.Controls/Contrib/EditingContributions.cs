@@ -1778,8 +1778,9 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
         var opts = new ModelDecorationOptions("link") { ClassName = LinkClass };
         for (var ln = 1; ln <= limit; ln++)
         {
+            // Copy only lines that can contain a link.
+            if (!model.GetLineContentSpan(ln).Contains("http", StringComparison.Ordinal)) continue;
             var line = model.GetLineContent(ln);
-            if (!line.Contains("http", StringComparison.Ordinal)) continue;
             foreach (Match m in UrlRegex().Matches(line))
             {
                 var range = new TextRange(ln, m.Index + 1, ln, m.Index + m.Length + 1);

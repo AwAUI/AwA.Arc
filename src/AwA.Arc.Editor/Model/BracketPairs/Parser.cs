@@ -116,19 +116,24 @@ internal sealed class Parser
             var maxCacheableLength = _positionMapper.GetDistanceToNextChange(_tokenizer.Offset);
             if (maxCacheableLength is null || !LengthIsZero(maxCacheableLength.Value))
             {
-                var cachedNode = _oldNodeReader.ReadLongestNodeAt(_positionMapper.GetOffsetBeforeChange(_tokenizer.Offset), curNode =>
-                {
-                    // The edit could extend the ending token, thus we cannot re-use nodes that touch the edit.
-                    // If there is no edit anymore, we can re-use the node in any case.
-                    if (maxCacheableLength is { } max && !LengthLessThan(curNode.Length, max))
+                // Static predicate with explicit state: a capturing lambda here allocated a closure on every call
+                // (it captures a parameter, so even calls without an old tree paid for it).
+                var cachedNode = _oldNodeReader.ReadLongestNodeAt(
+                    _positionMapper.GetOffsetBeforeChange(_tokenizer.Offset),
+                    (MaxCacheableLength: maxCacheableLength, OpenedBracketIds: openedBracketIds),
+                    static (curNode, state) =>
                     {
-                        // Either the node contains edited text or touches edited text.
-                        // In the latter case, brackets might have been extended (`end` -> `ending`), so even touching nodes cannot be reused.
-                        return false;
-                    }
+                        // The edit could extend the ending token, thus we cannot re-use nodes that touch the edit.
+                        // If there is no edit anymore, we can re-use the node in any case.
+                        if (state.MaxCacheableLength is { } max && !LengthLessThan(curNode.Length, max))
+                        {
+                            // Either the node contains edited text or touches edited text.
+                            // In the latter case, brackets might have been extended (`end` -> `ending`), so even touching nodes cannot be reused.
+                            return false;
+                        }
 
-                    return curNode.CanBeReused(openedBracketIds);
-                });
+                        return curNode.CanBeReused(state.OpenedBracketIds);
+                    });
 
                 if (cachedNode is not null)
                 {

@@ -22,7 +22,9 @@ internal static class IndentationGuesser
         var linesIndentedWithTabsCount = 0; // lines with at least one tab in the indentation
         var linesIndentedWithSpacesCount = 0; // lines with only spaces in the indentation
 
-        var previousLineText = string.Empty; // the latest line that had non-whitespace characters
+        // The latest line that had non-whitespace characters. Lines are read as views of the buffer (its storage never
+        // changes, so a view stays valid), not copied into strings.
+        ReadOnlySpan<char> previousLineText = default;
         var previousLineIndentation = 0; // the index of its first non-whitespace character
 
         Span<int> spacesDiffCount = stackalloc int[MaxAllowedTabSizeGuess + 1]; // tab size scores
@@ -30,7 +32,7 @@ internal static class IndentationGuesser
 
         for (var lineNumber = 1; lineNumber <= linesCount; lineNumber++)
         {
-            var currentLineText = source.GetLineContent(lineNumber);
+            var currentLineText = source.GetLineContentSpan(lineNumber);
             var currentLineLength = currentLineText.Length;
 
             var currentLineHasContent = false;
@@ -136,7 +138,7 @@ internal static class IndentationGuesser
     }
 
     /// <summary>Computes the difference in spaces between the indentation of two lines.</summary>
-    private static void SpacesDiff(string a, int aLength, string b, int bLength, out int spacesDiff, out bool looksLikeAlignment)
+    private static void SpacesDiff(ReadOnlySpan<char> a, int aLength, ReadOnlySpan<char> b, int bLength, out int spacesDiff, out bool looksLikeAlignment)
     {
         spacesDiff = 0;
         looksLikeAlignment = false;

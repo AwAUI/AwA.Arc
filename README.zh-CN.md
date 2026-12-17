@@ -221,17 +221,11 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## 构建、测试与运行桌面画廊
 
-构建需要 **.NET 11 SDK**（版本见 [`global.json`](global.json)），并在相邻目录 `../AwAUI` 检出 [AwAUI](https://github.com/AwAUI/AwAUI) 仓库（也可通过 `-p:AwAUIRoot=/path/to/AwAUI/` 指定自定义路径）：
+构建需要 **.NET 11 SDK**（版本见 [`global.json`](global.json)），全部 `AwAUI.*` 依赖通过 NuGet 自动还原（版本集中管理在 [`Directory.Packages.props`](Directory.Packages.props)）：
 
 ```bash
-# 如尚未检出 AwAUI，将其浅克隆至相邻目录
-git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
-
 # 构建完整解决方案（61 个库 + 1 个工具 + 2 个画廊项目 + 7 个测试套件）
 dotnet build AwA.Arc.slnx
-
-# 或通过 MSBuild 属性覆盖 AwAUI 路径
-dotnet build AwA.Arc.slnx -p:AwAUIRoot=/path/to/AwAUI/
 
 # 运行全部 7 个测试套件（557+ 测试）
 dotnet test AwA.Arc.slnx

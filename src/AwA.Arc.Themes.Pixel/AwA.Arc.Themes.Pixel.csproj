@@ -6,6 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <ProjectReference Include="../AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
-    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.UI/AwAUI.UI.csproj" />
+    <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
 </Project>

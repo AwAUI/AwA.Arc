@@ -56,6 +56,7 @@ internal sealed class SparklineRenderer
         public required bool ShowTooltip { get; init; }
         public required bool ShowFocusRing { get; init; }
         public required VectorPath? LinePath { get; init; }
+        public ReadOnlyMemory<Point> LinePoints { get; init; }
         public required VectorPath? AreaPath { get; init; }
         public required Point TipPoint { get; init; }
         public required double RevealProgress { get; init; }
@@ -84,17 +85,8 @@ internal sealed class SparklineRenderer
     }
 
     /// <summary>Builds a plot-local open polyline <see cref="VectorPath"/> from <paramref name="points"/>.</summary>
-    public static VectorPath? BuildLinePath(ReadOnlySpan<Point> points)
-    {
-        if (points.Length < 2) return null;
-        var pb = new PathBuilder();
-        pb.MoveTo(points[0]);
-        for (int i = 1; i < points.Length; i++)
-        {
-            pb.LineTo(points[i]);
-        }
-        return pb.ToPath();
-    }
+    public static VectorPath? BuildLinePath(ReadOnlySpan<Point> points) =>
+        points.Length < 2 ? null : new PathBuilder().AddPolyline(points).ToPath();
 
     /// <summary>Builds a plot-local closed area <see cref="VectorPath"/> from <paramref name="points"/> down to <paramref name="plotHeight"/>.</summary>
     public static VectorPath? BuildAreaPath(ReadOnlySpan<Point> points, float plotHeight)
@@ -189,17 +181,20 @@ internal sealed class SparklineRenderer
             }
 
             // 2d. Curve stroke: dimmed future trail + active lit stroke up to cursor/pen tip
-            if (state.HasData && state.LinePath is { } linePath)
+            if (state.HasData && (state.LinePath is not null || state.LinePoints.Length >= 2))
             {
                 Stroke lineStroke = GetLineStroke(state.StrokeWidth);
                 double trail = Math.Clamp(state.TrailOpacity, 0.0, 1.0);
+                var polySpan = state.LinePoints.Span;
+                bool usePolyline = polySpan.Length >= 2;
                 if (trail > 0.001)
                 {
                     float trailLeft = cx + (float)SparklineMath.Cap;
                     dc.Save();
                     dc.ClipRect(new Rect(trailLeft, -16f, MathF.Max(0f, w + 32f - trailLeft), h + 32f), antiAlias: true);
                     Color trailColor = trail >= 0.999 ? tokens.BorderStrong : Oklch.WithAlpha(tokens.BorderStrong, tokens.BorderStrong.A * trail);
-                    dc.StrokePath(linePath, trailColor, lineStroke);
+                    if (usePolyline) dc.DrawPolyline(polySpan, trailColor, lineStroke);
+                    else dc.StrokePath(state.LinePath!, trailColor, lineStroke);
                     dc.Restore();
                 }
 
@@ -211,7 +206,8 @@ internal sealed class SparklineRenderer
 
                     dc.Save();
                     dc.ClipRect(new Rect(-16f, -16f, MathF.Max(0f, right + 16f), h + 32f), antiAlias: true);
-                    dc.StrokePath(linePath, state.ToneColor, lineStroke);
+                    if (usePolyline) dc.DrawPolyline(polySpan, state.ToneColor, lineStroke);
+                    else dc.StrokePath(state.LinePath!, state.ToneColor, lineStroke);
                     dc.Restore();
 
                     // Round pen-tip cap while drawing so the clip edge reads as a drawn pen stroke (1:1 TKCode.Arc)

@@ -221,17 +221,11 @@ Teams migrating from **TKCode.Arc** can reference the dedicated [**TKCode.Arc â†
 
 ## Build, Test & Run the Gallery
 
-Building requires the **.NET 11 SDK** (pinned in [`global.json`](global.json)) and a sibling checkout of [AwAUI](https://github.com/AwAUI/AwAUI) at `../AwAUI` (overrideable via `-p:AwAUIRoot=/path/to/AwAUI/`):
+Building requires the **.NET 11 SDK** (pinned in [`global.json`](global.json)); all `AwAUI.*` dependencies are restored from NuGet (versions pinned in [`Directory.Packages.props`](Directory.Packages.props)):
 
 ```bash
-# Clone AwAUI alongside AwA.Arc (if not already present)
-git clone --depth 1 --branch "$(cat .github/awaui-ref)" https://github.com/AwAUI/AwAUI.git ../AwAUI
-
 # Build the entire solution (61 libraries + 1 tool + 2 gallery projects + 7 test suites)
 dotnet build AwA.Arc.slnx
-
-# Or specify a custom AwAUI checkout path
-dotnet build AwA.Arc.slnx -p:AwAUIRoot=/path/to/AwAUI/
 
 # Run all 7 test suites (557+ tests)
 dotnet test AwA.Arc.slnx

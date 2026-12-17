@@ -276,8 +276,15 @@ internal sealed class SlopeChartRenderer
                 // 2. Pixel-snapped vertical period rails
                 float railX0 = (float)(Math.Round(x0) + 0.5);
                 float railX1 = (float)(Math.Round(x1) + 0.5);
-                dc.DrawLine(new Point(railX0, (float)head), new Point(railX0, (float)(head + plot)), tokens.Border, s_axisStroke);
-                dc.DrawLine(new Point(railX1, (float)head), new Point(railX1, (float)(head + plot)), tokens.Border, s_axisStroke);
+                if (plot > 0 && !tokens.Border.IsTransparent && float.IsFinite(railX0) && float.IsFinite(railX1))
+                {
+                    Span<LineSegment> rails =
+                    [
+                        new LineSegment(new Point(railX0, (float)head), new Point(railX0, (float)(head + plot))),
+                        new LineSegment(new Point(railX1, (float)head), new Point(railX1, (float)(head + plot))),
+                    ];
+                    dc.DrawLines(rails, tokens.Border, s_axisStroke);
+                }
 
                 // 3. Slope lines, leaders, endpoint dots, delta pill, and side labels (active drawn last!)
                 var drawOrder = state.DrawOrder;
@@ -416,13 +423,14 @@ internal sealed class SlopeChartRenderer
         if (dy > 1.5)
         {
             // Crisp 3-segment elbow connector when label is collision-displaced
-            var p0 = new Point((float)(railX + dir * 1.0), (float)dotY);
-            var p1 = new Point((float)(railX + dir * 2.5), (float)dotY);
-            var p2 = new Point((float)(railX + dir * 6.0), (float)labelY);
-            var p3 = new Point((float)(railX + dir * 8.0), (float)labelY);
-            dc.DrawLine(p0, p1, color, s_leaderStroke);
-            dc.DrawLine(p1, p2, color, s_leaderStroke);
-            dc.DrawLine(p2, p3, color, s_leaderStroke);
+            Span<Point> elbow =
+            [
+                new Point((float)(railX + dir * 1.0), (float)dotY),
+                new Point((float)(railX + dir * 2.5), (float)dotY),
+                new Point((float)(railX + dir * 6.0), (float)labelY),
+                new Point((float)(railX + dir * 8.0), (float)labelY),
+            ];
+            dc.DrawPolyline(elbow, color, s_leaderStroke);
         }
         else
         {

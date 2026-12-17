@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -31,6 +32,10 @@ public sealed partial class WorkflowCanvas : Component
     private readonly Dictionary<string, Ref<Element>> _edgeLabelRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Element> _dragNodeElements = new(StringComparer.Ordinal);
     private readonly PathBuilder _labelPathBuilder = new();
+    [ThreadStatic]
+    private static List<Point>? t_gridDotBatch;
+    [ThreadStatic]
+    private static List<LineSegment>? t_gridLineBatch;
     private readonly State<int> _revision = new(0);
     private Action<DrawingSurfacePaintContext>? _paintGridDelegate;
     private Action<DrawingSurfacePaintContext>? _paintEdgesDelegate;
@@ -847,12 +852,19 @@ public sealed partial class WorkflowCanvas : Component
         {
             float dotRadius = Math.Clamp((float)(1.15 * Math.Sqrt(zoom)), 0.9f, 2.2f);
             Color dotColor = WorkflowParts.WithAlpha(tokens.BorderStrong, tokens.IsDark ? 0.45f : 0.55f);
+            var gridDotBatch = t_gridDotBatch ??= new List<Point>(512);
+            gridDotBatch.Clear();
             for (double y = startY; y <= bounds.Height; y += step)
             {
+                float py = oy + (float)y;
                 for (double x = startX; x <= bounds.Width; x += step)
                 {
-                    dc.FillCircle(new Point(ox + (float)x, oy + (float)y), dotRadius, dotColor);
+                    gridDotBatch.Add(new Point(ox + (float)x, py));
                 }
+            }
+            if (gridDotBatch.Count > 0)
+            {
+                dc.FillCircles(CollectionsMarshal.AsSpan(gridDotBatch), dotRadius, dotColor);
             }
             return;
         }
@@ -860,15 +872,21 @@ public sealed partial class WorkflowCanvas : Component
         // Lines
         Color lineColor = WorkflowParts.WithAlpha(tokens.BorderSubtle, tokens.IsDark ? 0.55f : 0.7f);
         var stroke = new Stroke(1f);
+        var gridLineBatch = t_gridLineBatch ??= new List<LineSegment>(128);
+        gridLineBatch.Clear();
         for (double x = startX; x <= bounds.Width; x += step)
         {
             float sx = ox + (float)x;
-            dc.DrawLine(new Point(sx, oy), new Point(sx, oy + bounds.Height), lineColor, stroke);
+            gridLineBatch.Add(new LineSegment(new Point(sx, oy), new Point(sx, oy + bounds.Height)));
         }
         for (double y = startY; y <= bounds.Height; y += step)
         {
             float sy = oy + (float)y;
-            dc.DrawLine(new Point(ox, sy), new Point(ox + bounds.Width, sy), lineColor, stroke);
+            gridLineBatch.Add(new LineSegment(new Point(ox, sy), new Point(ox + bounds.Width, sy)));
+        }
+        if (gridLineBatch.Count > 0)
+        {
+            dc.DrawLines(CollectionsMarshal.AsSpan(gridLineBatch), lineColor, stroke);
         }
     }
 

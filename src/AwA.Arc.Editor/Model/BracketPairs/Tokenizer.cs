@@ -109,6 +109,12 @@ internal interface ITokenizerSource
     int GetLineLength(int lineNumber);
 
     LineTokens GetLineTokens(int lineNumber);
+
+    /// <summary>The tokens of <see cref="GetLineTokens"/> without the line text; false to use <see cref="GetLineTokens"/>.</summary>
+    bool TryGetRawLineTokens(int lineNumber, out RawLineTokens tokens);
+
+    /// <summary>The text of a line, as a view of the buffer where possible.</summary>
+    ReadOnlySpan<char> GetLineContentSpan(int lineNumber);
 }
 
 internal sealed class TextBufferTokenizer : ITokenizer
@@ -184,7 +190,13 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
 
     private int _lineIdx;
     private int _lineCharOffset;
-    private LineTokens? _lineTokens;
+    // The current line's tokens. Most lines are read as a RawLineTokens view of the stored token array and their
+    // text is only looked at (as a span) where a token can contain brackets; lines that need the full LineTokens
+    // (semantic tokens, very long lines) keep its text source in _lineSource.
+    private bool _hasLineTokens;
+    private RawLineTokens _lineTokens;
+    private bool _hasLineSource;
+    private LineTextSource _lineSource;
     private int _lineTokenOffset;
     private LanguageId _cachedLanguageId = LanguageId.Null;
     private BracketTokens? _cachedBracketTokens;
@@ -198,16 +210,16 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
         if (lineIdx == _lineIdx)
         {
             _lineCharOffset = column;
-            if (_lineTokens is not null)
+            if (_hasLineTokens)
             {
-                _lineTokenOffset = _lineCharOffset == 0 ? 0 : _lineTokens!.FindTokenIndexAtOffset(_lineCharOffset);
+                _lineTokenOffset = _lineCharOffset == 0 ? 0 : _lineTokens.FindTokenIndexAtOffset(_lineCharOffset);
             }
         }
         else
         {
             _lineIdx = lineIdx;
             _lineCharOffset = column;
-            _lineTokens = null;
+            ClearLineTokens();
         }
 
         _peekedToken = null;
@@ -229,9 +241,9 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
             return null;
         }
 
-        if (_lineTokens is null)
+        if (!_hasLineTokens)
         {
-            _lineTokens = textModel.GetLineTokens(_lineIdx + 1);
+            LoadLineTokens();
             _lineTokenOffset = _lineCharOffset == 0 ? 0 : _lineTokens.FindTokenIndexAtOffset(_lineCharOffset);
         }
 
@@ -243,7 +255,7 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
         var lengthHeuristic = 0;
         while (true)
         {
-            var lineTokens = _lineTokens!;
+            var lineTokens = _lineTokens;
             var tokenCount = lineTokens.GetCount();
 
             Token? peekedBracketToken = null;
@@ -275,7 +287,7 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
                         _cachedBracketTokens = brackets;
                     }
 
-                    if (brackets.TryFindNextBracket(lineTokens.Source, _lineCharOffset, endOffset - _lineCharOffset, out var relativeIndex, out var foundToken))
+                    if (TryFindNextBracketInLine(brackets, _lineCharOffset, endOffset - _lineCharOffset, out var relativeIndex, out var foundToken))
                     {
                         peekedBracketToken = foundToken;
                         // Consume leading text of the token
@@ -317,12 +329,12 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
                 // reading another line. Character-based chunks drift after edits.
                 if (_lineIdx >= resumeLine)
                 {
-                    _lineTokens = null;
+                    ClearLineTokens();
                     _lineTokenOffset = 0;
                     _lineCharOffset = 0;
                     break;
                 }
-                _lineTokens = textModel.GetLineTokens(_lineIdx + 1);
+                LoadLineTokens();
                 _lineTokenOffset = 0;
                 _lineCharOffset = 0;
 
@@ -352,6 +364,57 @@ internal sealed class NonPeekableTextBufferTokenizer(ITokenizerSource textModel,
         var deltaLines = _lineIdx - startLineIdx;
         var colCount = deltaLines != 0 ? _lineCharOffset : _lineCharOffset - startLineCharOffset;
         return TextTokenCache.Get(deltaLines, colCount);
+    }
+
+    private void LoadLineTokens()
+    {
+        if (textModel.TryGetRawLineTokens(_lineIdx + 1, out _lineTokens))
+        {
+            _hasLineSource = false;
+            _lineSource = default;
+        }
+        else
+        {
+            var lineTokens = textModel.GetLineTokens(_lineIdx + 1);
+            _lineTokens = lineTokens.AsRaw();
+            _lineSource = lineTokens.Source;
+            _hasLineSource = true;
+        }
+
+        _hasLineTokens = true;
+    }
+
+    private void ClearLineTokens()
+    {
+        _hasLineTokens = false;
+        _lineTokens = default;
+        _hasLineSource = false;
+        _lineSource = default;
+    }
+
+    private bool TryFindNextBracketInLine(BracketTokens brackets, int start, int count, out int relativeIndex, out Token? token)
+    {
+        if (_hasLineSource)
+        {
+            return brackets.TryFindNextBracket(_lineSource, start, count, out relativeIndex, out token);
+        }
+
+        // Same search as over LineTextSource, on a view of the line instead of a copy of it.
+        var line = textModel.GetLineContentSpan(_lineIdx + 1);
+        relativeIndex = -1;
+        token = null;
+        if ((uint)start > (uint)line.Length)
+        {
+            return false;
+        }
+
+        count = Math.Min(count, line.Length - start);
+        if (count <= 0 || brackets.IsEmpty)
+        {
+            return false;
+        }
+
+        return brackets.TryFindNextBracket(line.Slice(start, count), out relativeIndex, out token);
     }
 }
 

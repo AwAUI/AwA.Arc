@@ -287,6 +287,9 @@ internal sealed class BarChartRenderer
         var ticks = axis.Entries;
         var gridStroke = state.DashedGrid ? s_gridDashedStroke : s_gridSolidStroke;
         Color gridBase = state.DashedGrid ? tokens.Border : tokens.BorderSubtle;
+        Span<LineSegment> gridLines = stackalloc LineSegment[32];
+        int gridCount = 0;
+
         for (int i = 0; i < ticks.Length; i++)
         {
             ref readonly var entry = ref ticks[i];
@@ -296,8 +299,15 @@ internal sealed class BarChartRenderer
             float y = MathF.Round((float)axis.MapVertical(entry.Value, layout.Top, layout.Bottom)) + 0.5f;
             if (state.ShowGrid && y < layout.Bottom - 1f && y >= layout.Top - 1f)
             {
-                Color lineCol = opacity >= 0.999 ? gridBase : Oklch.WithAlpha(gridBase, gridBase.A * opacity);
-                dc.DrawLine(new Point(layout.Left, y), new Point(layout.Right, y), lineCol, gridStroke);
+                if (opacity >= 0.999 && gridCount < gridLines.Length)
+                {
+                    gridLines[gridCount++] = new LineSegment(new Point(layout.Left, y), new Point(layout.Right, y));
+                }
+                else
+                {
+                    Color lineCol = opacity >= 0.999 ? gridBase : Oklch.WithAlpha(gridBase, gridBase.A * opacity);
+                    dc.DrawLine(new Point(layout.Left, y), new Point(layout.Right, y), lineCol, gridStroke);
+                }
             }
 
             if (state.ShowYAxis && y >= layout.Top - 8f && y <= layout.Bottom + 8f)
@@ -313,6 +323,11 @@ internal sealed class BarChartRenderer
                     tickText.Paint(dc, new Point(layout.GutterX, MathF.Round(y - tickText.Height * 0.5f)), new Paint(tc));
                 }
             }
+        }
+
+        if (gridCount > 0)
+        {
+            dc.DrawLines(gridLines[..gridCount], gridBase, gridStroke);
         }
 
         if (hasData)
@@ -694,6 +709,9 @@ internal sealed class BarChartRenderer
         var ticks = axis.Entries;
         var gridStroke = state.DashedGrid ? s_gridDashedStroke : s_gridSolidStroke;
         Color gridBase = state.DashedGrid ? tokens.Border : tokens.BorderSubtle;
+        Span<LineSegment> gridLines = stackalloc LineSegment[32];
+        int gridCount = 0;
+
         for (int i = 0; i < ticks.Length; i++)
         {
             ref readonly var entry = ref ticks[i];
@@ -703,8 +721,15 @@ internal sealed class BarChartRenderer
             float x = MathF.Round((float)axis.MapHorizontal(entry.Value, layout.Left, layout.Right)) + 0.5f;
             if (state.ShowGrid && x > layout.Left + 1f && x <= layout.Right + 1f)
             {
-                Color lineCol = opacity >= 0.999 ? gridBase : Oklch.WithAlpha(gridBase, gridBase.A * opacity);
-                dc.DrawLine(new Point(x, layout.Top), new Point(x, layout.Bottom), lineCol, gridStroke);
+                if (opacity >= 0.999 && gridCount < gridLines.Length)
+                {
+                    gridLines[gridCount++] = new LineSegment(new Point(x, layout.Top), new Point(x, layout.Bottom));
+                }
+                else
+                {
+                    Color lineCol = opacity >= 0.999 ? gridBase : Oklch.WithAlpha(gridBase, gridBase.A * opacity);
+                    dc.DrawLine(new Point(x, layout.Top), new Point(x, layout.Bottom), lineCol, gridStroke);
+                }
             }
 
             if (state.ShowYAxis && x >= layout.Left - 4f && x <= layout.Right + 4f)
@@ -714,6 +739,11 @@ internal sealed class BarChartRenderer
                 Color tc = opacity >= 0.999 ? tokens.TextMuted : Oklch.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity);
                 tickText.Paint(dc, new Point(MathF.Round(tx), MathF.Round(layout.Bottom + 5f)), new Paint(tc));
             }
+        }
+
+        if (gridCount > 0)
+        {
+            dc.DrawLines(gridLines[..gridCount], gridBase, gridStroke);
         }
 
         if (hasData)

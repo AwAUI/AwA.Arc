@@ -80,6 +80,9 @@ internal sealed class LineTokens : IViewLineTokens
 
     public ILanguageIdCodec LanguageIdCodec { get; }
 
+    /// <summary>These tokens as a <see cref="RawLineTokens"/> view (same boundaries and metadata).</summary>
+    internal RawLineTokens AsRaw() => new(_tokens, 0, _text.Length, LanguageIdCodec);
+
     public static LineTokens CreateEmpty(string lineContent, ILanguageIdCodec decoder)
     {
         var tokens = new uint[2];
