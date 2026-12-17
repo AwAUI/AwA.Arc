@@ -198,6 +198,7 @@ public sealed class DiffEditor : Component
 
     protected override void OnMount()
     {
+        ArcEditorControls.Register();
         _attached = true;
         _lastOrig = OriginalText ?? string.Empty;
         _lastMod = ModifiedText ?? string.Empty;

@@ -1900,6 +1900,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     protected override void OnMount()
     {
+        ArcEditorControls.Register();
         _attached = true;
         // Fresh component descriptions that are only used for reconciliation never subscribe.
         if (Document is not null)

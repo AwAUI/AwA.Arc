@@ -5,11 +5,20 @@
     <PackageId>AwAUI.Arc.Editor.Controls</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>Full Monaco-parity CodeEditor and DiffEditor controls for AwAUI: 5-layer self-drawn surface, ASCII GlyphRun fast path, IME, multi-cursor, folding, minimap, sticky scroll, find/replace, snippets, language feature overlays, and LSP integration.</Description>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\AwA.Arc.Primitives\AwA.Arc.Primitives.csproj" />
     <ProjectReference Include="..\AwA.Arc.Editor\AwA.Arc.Editor.csproj" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-editor.css" ClassName="ArcEditorControlsTailwind" />
   </ItemGroup>
 
   <ItemGroup>

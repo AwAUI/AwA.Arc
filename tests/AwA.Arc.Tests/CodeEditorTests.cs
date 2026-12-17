@@ -476,4 +476,39 @@ public sealed class CodeEditorTests
         Assert.True(surface.GetPrimaryCaretViewportX() > baseX);
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public void CodeEditor_FindAndReplaceInputs_RenderAtFullWidthWithEmbeddedTailwind()
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 960f, height: 420f);
+        host.Mount(new CodeEditor
+        {
+            Text = "alpha beta\nalpha gamma\nalpha delta\n",
+            LanguageId = "plaintext",
+            OnReady = e => editor = e,
+        });
+        Assert.NotNull(editor);
+
+        Assert.True(editor!.ShowFindReplace());
+        var find = editor.GetContribution<FindController>(FindController.Id);
+        Assert.NotNull(find);
+        find!.SetQuery("alpha");
+        host.Frame();
+
+        var editorRoot = host.FindBySlot("arc-code-editor");
+        Assert.NotNull(editorRoot);
+
+        var inputs = host.FindAll(e =>
+            string.Equals(e.GetAttribute("data-slot"), "arc-input", StringComparison.Ordinal)
+            && editorRoot!.IsInclusiveAncestorOf(e));
+        Assert.Equal(2, inputs.Count);
+
+        foreach (var inputWrapper in inputs)
+        {
+            var rect = inputWrapper.GetBoundingClientRect();
+            Assert.True(rect.Width >= 180f, $"Expected Find/Replace input width >= 180px (w-48 = 192px), got {rect.Width:F1}px");
+            Assert.True(rect.Height >= 22f, $"Expected Find/Replace input height >= 22px, got {rect.Height:F1}px");
+        }
+    }
 }
