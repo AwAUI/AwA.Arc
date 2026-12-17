@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Threading.Tasks;
@@ -57,6 +58,145 @@ internal interface ICodeSyntaxSession : IDisposable
     /// array as in the previous result.
     /// </summary>
     IReadOnlyList<ImmutableArray<CodeBlockSyntaxSpan>> Update(string code);
+}
+
+/// <summary>Projects a single line's raw syntax spans (in source coordinates) into a target token array.</summary>
+internal delegate ImmutableArray<TToken> SyntaxLineProjector<TToken>(ReadOnlySpan<CodeBlockSyntaxSpan> spans, int lineStart);
+
+/// <summary>
+/// Optional fast path on <see cref="ICodeSyntaxSession"/> that projects newly tokenized lines directly into a caller's
+/// <see cref="AppendOnlyLineBuffer{T}"/> without intermediate <see cref="CodeBlockSyntaxSpan"/> arrays or per-update
+/// O(lines) snapshot copies.
+/// </summary>
+internal interface IProjectedCodeSyntaxSession : ICodeSyntaxSession
+{
+    IReadOnlyList<ImmutableArray<TToken>> UpdateProjected<TToken>(
+        string code,
+        ref AppendOnlyLineBuffer<TToken> buffer,
+        SyntaxLineProjector<TToken> projectLine);
+}
+
+/// <summary>
+/// Immutable, thread-safe snapshot of a session's highlighted lines. Slots <c>0 .. committedCount - 1</c> live in an
+/// append-only backing array whose populated entries are never overwritten; the final (active) line lives directly on
+/// the snapshot so streaming appends are O(1) with zero prefix copying.
+/// </summary>
+internal sealed class AppendOnlyLineSnapshot<T> : IReadOnlyList<ImmutableArray<T>>
+{
+    private readonly ImmutableArray<T>[] _committed;
+    private readonly int _committedCount;
+    private readonly ImmutableArray<T> _lastLine;
+
+    public AppendOnlyLineSnapshot(ImmutableArray<T>[] committed, int committedCount, ImmutableArray<T> lastLine)
+    {
+        _committed = committed;
+        _committedCount = committedCount;
+        _lastLine = lastLine;
+    }
+
+    public int Count => _committedCount + 1;
+
+    public ImmutableArray<T> this[int index]
+    {
+        get
+        {
+            if ((uint)index < (uint)_committedCount)
+            {
+                return _committed[index];
+            }
+            if (index == _committedCount)
+            {
+                return _lastLine;
+            }
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+    }
+
+    public IEnumerator<ImmutableArray<T>> GetEnumerator()
+    {
+        for (var i = 0; i < _committedCount; i++)
+        {
+            yield return _committed[i];
+        }
+        yield return _lastLine;
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+/// <summary>
+/// Single-threaded append-only line storage owned by an incremental highlighting session. Populated slots in
+/// <see cref="_committed"/> are strictly write-once; growth and non-append edits allocate a new array so previously
+/// published <see cref="AppendOnlyLineSnapshot{T}"/> instances remain immutable and safe for concurrent UI reads.
+/// </summary>
+internal struct AppendOnlyLineBuffer<T>
+{
+    private ImmutableArray<T>[]? _committed;
+    private int _committedCount;
+    private ImmutableArray<T> _lastLine;
+    private bool _hasSnapshot;
+
+    public readonly int CommittedCount => _committedCount;
+
+    public readonly void CapturePrevious(out ImmutableArray<T>[]? committed, out int committedCount, out ImmutableArray<T> lastLine)
+    {
+        committed = _committed;
+        committedCount = _committedCount;
+        lastLine = _lastLine;
+    }
+
+    public static ImmutableArray<T> ReadLine(ImmutableArray<T>[]? committed, int committedCount, ImmutableArray<T> lastLine, int index)
+        => index < committedCount ? committed![index] : lastLine;
+
+    public void PrepareForUpdate(int keepCompleteLines)
+    {
+        if (_committed is null)
+        {
+            _committed = new ImmutableArray<T>[Math.Max(16, keepCompleteLines + 8)];
+            _committedCount = 0;
+            return;
+        }
+        if (keepCompleteLines < _committedCount)
+        {
+            var next = new ImmutableArray<T>[Math.Max(16, keepCompleteLines + 8)];
+            if (keepCompleteLines > 0)
+            {
+                Array.Copy(_committed, 0, next, 0, keepCompleteLines);
+            }
+            _committed = next;
+            _committedCount = keepCompleteLines;
+        }
+    }
+
+    public void CommitCompleteLine(ImmutableArray<T> line)
+    {
+        var committed = _committed!;
+        if (_committedCount == committed.Length)
+        {
+            var next = new ImmutableArray<T>[committed.Length * 2];
+            Array.Copy(committed, 0, next, 0, _committedCount);
+            committed = next;
+            _committed = committed;
+        }
+        committed[_committedCount++] = line;
+    }
+
+    public AppendOnlyLineSnapshot<T> CompleteSnapshot(ImmutableArray<T> lastLine)
+    {
+        _lastLine = lastLine;
+        _hasSnapshot = true;
+        return new AppendOnlyLineSnapshot<T>(_committed!, _committedCount, lastLine);
+    }
+
+    public void Reset()
+    {
+        _committed = null;
+        _committedCount = 0;
+        _lastLine = default;
+        _hasSnapshot = false;
+    }
+
+    public readonly bool HasSnapshot => _hasSnapshot;
 }
 
 /// <summary>

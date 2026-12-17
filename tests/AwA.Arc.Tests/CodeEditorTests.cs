@@ -417,4 +417,63 @@ public sealed class CodeEditorTests
 
         Assert.Empty(host.Diagnostics);
     }
+
+    [Fact]
+    public void CodeEditor_ImePreedit_OffsetsRenderedCaretAndCandidateRect()
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 640f, height: 240f);
+        host.Mount(new CodeEditor
+        {
+            Text = "",
+            LanguageId = "plaintext",
+            ShowLineNumbers = true,
+            ShowMinimap = false,
+            OnReady = e => editor = e,
+        });
+
+        Assert.NotNull(editor);
+        host.Frame();
+
+        var surface = editor!.Surface;
+        var baseX = surface.GetPrimaryCaretViewportX();
+        var baseImeRect = surface.TextInputClient.GetCaretRect();
+
+        // Start Chinese pinyin composition "di" with caret at end (offset 2)
+        surface.TextInputClient.SetComposition("di", AwAUI.Platform.TextInputRange.Caret(2));
+        host.Frame();
+
+        var expectedDiAdvance = surface.MeasurePreeditAdvance("di", 2);
+        Assert.True(expectedDiAdvance > 0, $"Expected positive preedit advance, got {expectedDiAdvance}");
+        Assert.Equal(baseX + expectedDiAdvance, surface.GetPrimaryCaretViewportX(), precision: 2);
+
+        var diImeRect = surface.TextInputClient.GetCaretRect();
+        Assert.Equal(baseImeRect.X + (float)expectedDiAdvance, diImeRect.X, precision: 2);
+
+        // Moving caret inside preedit ("d|i") places caret strictly between base and end
+        surface.TextInputClient.SetComposition("di", AwAUI.Platform.TextInputRange.Caret(1));
+        host.Frame();
+        var midX = surface.GetPrimaryCaretViewportX();
+        Assert.True(midX > baseX && midX < baseX + expectedDiAdvance,
+            $"Expected mid-preedit caret between {baseX:F1} and {baseX + expectedDiAdvance:F1}, got {midX:F1}");
+
+        // CJK preedit text also advances caret by measured width and paints cleanly
+        surface.TextInputClient.SetComposition("你好", AwAUI.Platform.TextInputRange.Caret(2));
+        host.Frame();
+        var cjkAdvance = surface.MeasurePreeditAdvance("你好", 2);
+        Assert.True(cjkAdvance > 0);
+        Assert.Equal(baseX + cjkAdvance, surface.GetPrimaryCaretViewportX(), precision: 2);
+        using (var bmp = host.RenderBitmap(Color.Black))
+        {
+            Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.Black) > 0);
+        }
+
+        // Committing clears preedit and advances document caret past committed text
+        surface.TextInputClient.Commit("地");
+        host.Frame();
+        Assert.False(surface.TextInputClient.IsComposing);
+        Assert.Equal("地", editor.Model.GetValue());
+        Assert.True(surface.GetPrimaryCaretViewportX() > baseX);
+        Assert.Empty(host.Diagnostics);
+    }
 }

@@ -888,11 +888,63 @@ internal sealed class CodeEditorSurface : IDisposable
         return _gutterWidth + shaped.GetX(viewColumn) - vm.ViewLayout.GetCurrentScrollLeft();
     }
 
+    internal double MeasurePreeditAdvance(string text, int charCount)
+    {
+        if (string.IsNullOrEmpty(text) || charCount <= 0) return 0;
+        var count = Math.Clamp(charCount, 0, text.Length);
+        if (_metrics.SupportsFastPath)
+        {
+            var allAscii = true;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c < ' ' || c > '~') { allAscii = false; break; }
+            }
+            if (allAscii) return count * _metrics.CharWidth;
+        }
+
+        var lineHeight = AwAUI.Text.LineHeight.Pixels((float)_metrics.LineHeight);
+        var style = new TextStyle
+        {
+            FontFamilies = _metrics.FontFamilies,
+            FontSize = (float)_metrics.FontSize,
+            LineHeight = lineHeight,
+            Color = _palette.Foreground,
+        };
+        var pb = new ParagraphBuilder(new ParagraphStyle
+        {
+            TextStyle = style,
+            TextAlign = TextAlign.Left,
+            LineHeight = lineHeight,
+            WhiteSpace = WhiteSpace.Pre,
+        }, _metrics.Engine);
+        pb.PushStyle(style);
+        pb.AddText(text);
+        pb.Pop();
+        var layout = pb.Build();
+        layout.Layout(float.PositiveInfinity);
+        return count >= text.Length
+            ? layout.MaxIntrinsicWidth
+            : layout.GetCaretRect(new AwAUI.Text.TextPosition(count)).X;
+    }
+
+    internal double GetPrimaryCaretViewportX()
+    {
+        if (_editor.ViewModel is not { } vm) return _gutterWidth;
+        var pos = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(vm.GetPosition());
+        var x = GetX(pos.LineNumber, pos.Column);
+        if (_textInputClient.IsComposing)
+        {
+            x += MeasurePreeditAdvance(_textInputClient.PreeditText, _textInputClient.PreeditSelection.End);
+        }
+        return x;
+    }
+
     public Rect GetImeCaretRect(string preedit, int preeditCaret)
     {
         if (_editor.ViewModel is not { } vm) return default;
         var pos = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(vm.GetPosition());
-        var x = GetX(pos.LineNumber, pos.Column) + Math.Max(0, preeditCaret) * _metrics.CharWidth;
+        var x = GetX(pos.LineNumber, pos.Column) + MeasurePreeditAdvance(preedit, preeditCaret);
         var y = GetY(pos.LineNumber);
         var hostRect = _viewportEl?.GetBoundingClientRect() ?? default;
         return new Rect((float)(hostRect.X + x), (float)(hostRect.Y + y), 2f, (float)_metrics.LineHeight);
@@ -1420,18 +1472,31 @@ internal sealed class CodeEditorSurface : IDisposable
         dc.ClipRect(new Rect((float)_gutterWidth, 0, (float)_contentWidth, size.Height));
         try
         {
+            double preeditCaretOffset = 0;
             // Active IME Preedit box at primary cursor
             if (_textInputClient.IsComposing && selections.Count > 0)
             {
+                var pre = _textInputClient.PreeditText;
+                preeditCaretOffset = MeasurePreeditAdvance(pre, _textInputClient.PreeditSelection.End);
                 var pPos = vm.CoordinatesConverter.ConvertModelPositionToViewPosition(selections[0].Position);
                 if (pPos.LineNumber >= vp.StartLineNumber && pPos.LineNumber <= vp.EndLineNumber)
                 {
                     var px = GetX(pPos.LineNumber, pPos.Column);
                     var py = GetY(pPos.LineNumber);
-                    var pre = _textInputClient.PreeditText;
-                    var preW = Math.Max(pre.Length * _metrics.CharWidth * 1.4, _metrics.CharWidth * 2);
+                    var preW = Math.Max(MeasurePreeditAdvance(pre, pre.Length), _metrics.CharWidth);
                     var bgRect = new Rect((float)px, (float)py, (float)preW, (float)_metrics.LineHeight);
                     dc.FillRect(bgRect, _palette.Background);
+                    if (_textInputClient.PreeditSelection.Start != _textInputClient.PreeditSelection.End)
+                    {
+                        var selStart = Math.Min(_textInputClient.PreeditSelection.Start, _textInputClient.PreeditSelection.End);
+                        var selEnd = Math.Max(_textInputClient.PreeditSelection.Start, _textInputClient.PreeditSelection.End);
+                        var sx = px + MeasurePreeditAdvance(pre, selStart);
+                        var ex = px + MeasurePreeditAdvance(pre, selEnd);
+                        if (ex > sx)
+                        {
+                            dc.FillRect(new Rect((float)sx, (float)py, (float)(ex - sx), (float)_metrics.LineHeight), _palette.SelectionBackground);
+                        }
+                    }
                     DrawSimpleMonoText(dc, pre, px, py, _palette.Foreground);
                     dc.FillRect(new Rect((float)px, (float)(py + _metrics.LineHeight - 2), (float)preW, 1.5f), _palette.CursorColor);
                 }
@@ -1464,6 +1529,11 @@ internal sealed class CodeEditorSurface : IDisposable
                     if (viewPos.LineNumber < vp.StartLineNumber || viewPos.LineNumber > vp.EndLineNumber) continue;
                     x = (float)GetX(viewPos.LineNumber, viewPos.Column);
                     y = (float)GetY(viewPos.LineNumber);
+                }
+
+                if (i == 0 && preeditCaretOffset > 0)
+                {
+                    x += (float)preeditCaretOffset;
                 }
 
                 var scaledH = MathF.Max(1f, h * _cursorHeightScale);

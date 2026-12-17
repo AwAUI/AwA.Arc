@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using StreamMark.Core.Highlighting;
 
 namespace AwA.Arc;
@@ -65,14 +66,35 @@ public sealed class MarkdownCodeHighlighter : ISyntaxHighlighter
         public void Dispose() { }
     }
 
-    private sealed class SessionAdapter(ICodeSyntaxSession inner, uint[] palette) : IHighlightSession
+    private sealed class SessionAdapter : IHighlightSession
     {
+        private readonly ICodeSyntaxSession _inner;
+        private readonly IProjectedCodeSyntaxSession? _projectedInner;
+        private readonly uint[] _palette;
+        private readonly SyntaxLineProjector<HighlightToken>? _projector;
+        private AppendOnlyLineBuffer<HighlightToken> _buffer;
         private IReadOnlyList<ImmutableArray<CodeBlockSyntaxSpan>>? _lastSource;
         private ImmutableArray<HighlightToken>[]? _lastTranslated;
 
+        public SessionAdapter(ICodeSyntaxSession inner, uint[] palette)
+        {
+            _inner = inner;
+            _palette = palette;
+            if (inner is IProjectedCodeSyntaxSession projected)
+            {
+                _projectedInner = projected;
+                _projector = ProjectLine;
+            }
+        }
+
         public IReadOnlyList<ImmutableArray<HighlightToken>> Update(string code)
         {
-            var raw = inner.Update(code);
+            if (_projectedInner is not null)
+            {
+                return _projectedInner.UpdateProjected(code, ref _buffer, _projector!);
+            }
+
+            var raw = _inner.Update(code);
             if (ReferenceEquals(raw, _lastSource) && _lastTranslated is not null)
             {
                 return _lastTranslated;
@@ -93,20 +115,38 @@ public sealed class MarkdownCodeHighlighter : ISyntaxHighlighter
                     translated[i] = ImmutableArray<HighlightToken>.Empty;
                     continue;
                 }
-                var builder = ImmutableArray.CreateBuilder<HighlightToken>(spans.Length);
-                foreach (var s in spans)
-                {
-                    var fg = (int)s.Kind < palette.Length ? palette[(int)s.Kind] : 0u;
-                    var fontStyle = s.Kind == CodeBlockSyntaxKind.Comment ? HighlightFontStyle.Italic : HighlightFontStyle.None;
-                    builder.Add(new HighlightToken(s.Start, s.Length, fg, fontStyle));
-                }
-                translated[i] = builder.MoveToImmutable();
+                translated[i] = ProjectLine(spans.AsSpan(), lineStart: 0);
             }
             _lastSource = raw;
             _lastTranslated = translated;
             return translated;
         }
 
-        public void Dispose() => inner.Dispose();
+        private ImmutableArray<HighlightToken> ProjectLine(ReadOnlySpan<CodeBlockSyntaxSpan> spans, int lineStart)
+        {
+            if (spans.IsEmpty)
+            {
+                return ImmutableArray<HighlightToken>.Empty;
+            }
+            var palette = _palette;
+            var array = new HighlightToken[spans.Length];
+            for (var i = 0; i < spans.Length; i++)
+            {
+                var s = spans[i];
+                var kindIndex = (int)s.Kind;
+                var fg = (uint)kindIndex < (uint)palette.Length ? palette[kindIndex] : 0u;
+                var fontStyle = s.Kind == CodeBlockSyntaxKind.Comment ? HighlightFontStyle.Italic : HighlightFontStyle.None;
+                array[i] = new HighlightToken(s.Start - lineStart, s.Length, fg, fontStyle);
+            }
+            return ImmutableCollectionsMarshal.AsImmutableArray(array);
+        }
+
+        public void Dispose()
+        {
+            _buffer.Reset();
+            _lastSource = null;
+            _lastTranslated = null;
+            _inner.Dispose();
+        }
     }
 }

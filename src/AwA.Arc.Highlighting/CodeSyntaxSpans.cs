@@ -118,7 +118,6 @@ internal static class CodeSyntaxSpans
             Add(output, start, end - start, kind);
             return;
         }
-        var span = code.AsSpan(start, end - start);
         var runStart = start;
         var p = start;
         while (p < end)

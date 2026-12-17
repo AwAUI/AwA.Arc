@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using AwA.Arc.Editor.Languages;
 using AwA.Arc.Editor.Languages.BuiltIn;
 using AwA.Arc.Editor.Standalone;
@@ -328,13 +329,17 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
     /// from the first changed line, and stops as soon as a line in the unchanged tail ends in the state it ended in
     /// before. Lines that are not tokenized again keep their span arrays.
     /// </summary>
-    internal sealed class Session(string? languageId, CodeBlockLanguageFamily family) : ICodeSyntaxSession
+    internal sealed class Session(string? languageId, CodeBlockLanguageFamily family) : IProjectedCodeSyntaxSession
     {
+        private static readonly SyntaxLineProjector<CodeBlockSyntaxSpan> s_spanProjector = ProjectSpans;
+
         private readonly List<CodeBlockSyntaxSpan> _scratch = new();
         private ITokenizationSupport? _tokenizer;
         private bool _tokenizerResolved = languageId is null;
-        private List<LineInfo> _lines = [];
-        private ImmutableArray<CodeBlockSyntaxSpan>[]? _result;
+        private List<LineState> _lines = [];
+        private AppendOnlyLineBuffer<CodeBlockSyntaxSpan> _spanBuffer;
+        private IReadOnlyList<ImmutableArray<CodeBlockSyntaxSpan>>? _spanResult;
+        private object? _projectedResult;
         private string _code = string.Empty;
 
         /// <summary>The number of lines tokenized so far (tests: an append does not tokenize earlier lines again).</summary>
@@ -343,10 +348,37 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
         public IReadOnlyList<ImmutableArray<CodeBlockSyntaxSpan>> Update(string code)
         {
             code ??= string.Empty;
-            if (_result is not null && string.Equals(code, _code, StringComparison.Ordinal))
+            if (_spanResult is not null && string.Equals(code, _code, StringComparison.Ordinal))
             {
-                return _result;
+                return _spanResult;
             }
+            var snapshot = UpdateCore(code, ref _spanBuffer, s_spanProjector);
+            _spanResult = snapshot;
+            return snapshot;
+        }
+
+        public IReadOnlyList<ImmutableArray<TToken>> UpdateProjected<TToken>(
+            string code,
+            ref AppendOnlyLineBuffer<TToken> buffer,
+            SyntaxLineProjector<TToken> projectLine)
+        {
+            code ??= string.Empty;
+            if (buffer.HasSnapshot
+                && _projectedResult is IReadOnlyList<ImmutableArray<TToken>> cached
+                && string.Equals(code, _code, StringComparison.Ordinal))
+            {
+                return cached;
+            }
+            var snapshot = UpdateCore(code, ref buffer, projectLine);
+            _projectedResult = snapshot;
+            return snapshot;
+        }
+
+        private AppendOnlyLineSnapshot<TToken> UpdateCore<TToken>(
+            string code,
+            ref AppendOnlyLineBuffer<TToken> buffer,
+            SyntaxLineProjector<TToken> projectLine)
+        {
             if (!_tokenizerResolved)
             {
                 _tokenizerResolved = true;
@@ -372,7 +404,16 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
 
             var pureAppend = prefix == old.Length;
             var oldLines = _lines;
-            List<LineInfo> lines;
+            ImmutableArray<TToken>[]? oldCommitted = null;
+            var oldCommittedCount = 0;
+            ImmutableArray<TToken> oldLastLine = default;
+            if (!pureAppend && buffer.HasSnapshot)
+            {
+                buffer.CapturePrevious(out oldCommitted, out oldCommittedCount, out oldLastLine);
+            }
+            buffer.PrepareForUpdate(keep);
+
+            List<LineState> lines;
             var suffix = 0;
             if (pureAppend)
             {
@@ -381,7 +422,7 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
             }
             else
             {
-                lines = new List<LineInfo>(Math.Max(16, oldLines.Count + 8));
+                lines = new List<LineState>(Math.Max(16, oldLines.Count + 8));
                 for (var i = 0; i < keep; i++)
                 {
                     lines.Add(oldLines[i]);
@@ -393,20 +434,36 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
                 }
             }
 
-            Tokenize(code, lines, keep, pureAppend ? null : oldLines, code.Length - old.Length, code.Length - suffix);
+            var snapshot = Tokenize(
+                code,
+                lines,
+                keep,
+                pureAppend ? null : oldLines,
+                oldCommitted,
+                oldCommittedCount,
+                oldLastLine,
+                code.Length - old.Length,
+                code.Length - suffix,
+                ref buffer,
+                projectLine);
+
             _code = code;
             _lines = lines;
-
-            var result = new ImmutableArray<CodeBlockSyntaxSpan>[lines.Count];
-            for (var i = 0; i < result.Length; i++)
-            {
-                result[i] = lines[i].Spans;
-            }
-            _result = result;
-            return result;
+            return snapshot;
         }
 
-        private void Tokenize(string code, List<LineInfo> lines, int keep, List<LineInfo>? oldLines, int delta, int suffixStart)
+        private AppendOnlyLineSnapshot<TToken> Tokenize<TToken>(
+            string code,
+            List<LineState> lines,
+            int keep,
+            List<LineState>? oldLines,
+            ImmutableArray<TToken>[]? oldCommitted,
+            int oldCommittedCount,
+            ImmutableArray<TToken> oldLastLine,
+            int delta,
+            int suffixStart,
+            ref AppendOnlyLineBuffer<TToken> buffer,
+            SyntaxLineProjector<TToken> projectLine)
         {
             var position = keep == 0 ? 0 : lines[keep - 1].Newline + 1;
             var state = keep == 0 ? _tokenizer?.GetInitialState() : lines[keep - 1].EndState;
@@ -414,18 +471,22 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
             {
                 var newline = code.IndexOf('\n', position);
                 var end = newline < 0 ? code.Length : newline;
-                var (spans, endState) = TokenizeLine(code, position, end, newline >= 0, state);
-                lines.Add(new LineInfo(newline, spans, endState));
+                var endState = TokenizeLineIntoScratch(code, position, end, newline >= 0, state);
+                var projected = _scratch.Count == 0
+                    ? ImmutableArray<TToken>.Empty
+                    : projectLine(CollectionsMarshal.AsSpan(_scratch), position);
+                lines.Add(new LineState(newline, endState));
                 if (newline < 0)
                 {
-                    return;
+                    return buffer.CompleteSnapshot(projected);
                 }
+                buffer.CommitCompleteLine(projected);
                 state = endState;
                 position = newline + 1;
 
                 // Once the '\n' is in the common suffix, the rest of the text is the old text; if the state is the old
                 // one too, so are all the following lines.
-                if (oldLines is not null && newline >= suffixStart)
+                if (oldLines is not null && oldCommitted is not null && newline >= suffixStart)
                 {
                     var match = FindLineByNewline(oldLines, newline - delta);
                     if (match >= 0 && SameState(endState, oldLines[match].EndState))
@@ -433,9 +494,15 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
                         for (var k = match + 1; k < oldLines.Count; k++)
                         {
                             var o = oldLines[k];
+                            var reused = AppendOnlyLineBuffer<TToken>.ReadLine(oldCommitted, oldCommittedCount, oldLastLine, k);
                             lines.Add(o with { Newline = o.Newline < 0 ? -1 : o.Newline + delta });
+                            if (o.Newline < 0)
+                            {
+                                return buffer.CompleteSnapshot(reused);
+                            }
+                            buffer.CommitCompleteLine(reused);
                         }
-                        return;
+                        return buffer.CompleteSnapshot(ImmutableArray<TToken>.Empty);
                     }
                 }
             }
@@ -443,7 +510,7 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
 
         private static bool SameState(IState? a, IState? b) => a is null ? b is null : b is not null && a.Equals(b);
 
-        private (ImmutableArray<CodeBlockSyntaxSpan> Spans, IState? EndState) TokenizeLine(string code, int start, int end, bool hasEol, IState? state)
+        private IState? TokenizeLineIntoScratch(string code, int start, int end, bool hasEol, IState? state)
         {
             var contentEnd = end > start && code[end - 1] == '\r' ? end - 1 : end;
             var length = contentEnd - start;
@@ -451,11 +518,11 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
             if (family == CodeBlockLanguageFamily.Diff)
             {
                 CodeSyntaxSpans.AppendDiffLine(code, start, contentEnd, _scratch);
-                return (ToLineSpans(start), null);
+                return null;
             }
             if (_tokenizer is null || state is null || length == 0 || length > MaxLineLength)
             {
-                return (ImmutableArray<CodeBlockSyntaxSpan>.Empty, state);
+                return state;
             }
 
             EncodedTokenizationResult result;
@@ -466,7 +533,7 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
             catch (Exception)
             {
                 // A rule that times out or throws leaves the line plain and the state as it was.
-                return (ImmutableArray<CodeBlockSyntaxSpan>.Empty, state);
+                return state;
             }
             TokenizedLineCount++;
 
@@ -508,7 +575,22 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
                 }
                 CodeSyntaxSpans.EmitRun(code, tokenStart, tokenEnd, kind, _scratch);
             }
-            return (ToLineSpans(start), result.EndState);
+            return result.EndState;
+        }
+
+        private static ImmutableArray<CodeBlockSyntaxSpan> ProjectSpans(ReadOnlySpan<CodeBlockSyntaxSpan> spans, int lineStart)
+        {
+            if (spans.IsEmpty)
+            {
+                return ImmutableArray<CodeBlockSyntaxSpan>.Empty;
+            }
+            var array = new CodeBlockSyntaxSpan[spans.Length];
+            for (var i = 0; i < spans.Length; i++)
+            {
+                var span = spans[i];
+                array[i] = new CodeBlockSyntaxSpan(span.Start - lineStart, span.Length, span.Kind);
+            }
+            return ImmutableCollectionsMarshal.AsImmutableArray(array);
         }
 
         private CodeBlockSyntaxKind KindOf(TokenRole role, uint metadata, string code, int tokenEnd, int lineEnd)
@@ -590,21 +672,7 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
             return lineEnd;
         }
 
-        private ImmutableArray<CodeBlockSyntaxSpan> ToLineSpans(int lineStart)
-        {
-            if (_scratch.Count == 0)
-            {
-                return ImmutableArray<CodeBlockSyntaxSpan>.Empty;
-            }
-            var builder = ImmutableArray.CreateBuilder<CodeBlockSyntaxSpan>(_scratch.Count);
-            foreach (var span in _scratch)
-            {
-                builder.Add(span with { Start = span.Start - lineStart });
-            }
-            return builder.MoveToImmutable();
-        }
-
-        private static int FindLineByNewline(List<LineInfo> lines, int newline)
+        private static int FindLineByNewline(List<LineState> lines, int newline)
         {
             int lo = 0, hi = lines.Count - 1;
             while (lo <= hi)
@@ -630,14 +698,15 @@ internal sealed class MonarchCodeHighlighter : ICodeSyntaxHighlighter
         public void Dispose()
         {
             _lines = [];
-            _result = null;
+            _spanBuffer.Reset();
+            _spanResult = null;
+            _projectedResult = null;
             _code = string.Empty;
             _tokenizer = null;
         }
 
         /// <param name="Newline">The offset of the '\n' that ends the line; -1 for the last line.</param>
-        /// <param name="Spans">The line's role spans (offsets from the line start).</param>
         /// <param name="EndState">The tokenizer state at the end of the line (null without a tokenizer).</param>
-        private readonly record struct LineInfo(int Newline, ImmutableArray<CodeBlockSyntaxSpan> Spans, IState? EndState);
+        private readonly record struct LineState(int Newline, IState? EndState);
     }
 }

@@ -236,6 +236,29 @@ public sealed class MarkdownPluginsAndChatTests
         Assert.Equal(5, lines2.Count);
         Assert.Equal(lines1[0], lines2[0]);
         Assert.Contains(lines2[4], t => t.Foreground != 0 && t.Style.HasFlag(HighlightFontStyle.Italic));
+
+        // Mid-document edit must preserve earlier snapshots immutably and reuse unchanged suffix tokens
+        var lines3 = session.Update("public class Bar\n{\n    public int Bar => 42;\n}\n// trailing comment");
+        Assert.Equal(5, lines3.Count);
+        Assert.Equal(lines2[4], lines3[4]);
+        Assert.Equal(4, lines1.Count);
+        Assert.Equal(5, lines2.Count);
+
+        // Appending past initial committed buffer capacity (16 lines) preserves prior snapshots
+        var sb = new System.Text.StringBuilder("var x0 = 0;");
+        var snapshots = new System.Collections.Generic.List<(int Count, System.Collections.Immutable.ImmutableArray<HighlightToken> Last)>();
+        for (var i = 1; i <= 24; i++)
+        {
+            sb.Append('\n').Append("var x").Append(i).Append(" = ").Append(i).Append(';');
+            var snap = session.Update(sb.ToString());
+            snapshots.Add((snap.Count, snap[^1]));
+            Assert.Equal(i + 1, snap.Count);
+        }
+        for (var i = 0; i < snapshots.Count; i++)
+        {
+            Assert.Equal(i + 2, snapshots[i].Count);
+            Assert.NotEmpty(snapshots[i].Last);
+        }
     }
 
     [Fact]
