@@ -2,6 +2,29 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.14] - 2026-12-18
+
+### 性能优化
+
+- **`CodeEditor` 滚动手感与渲染管线深度优化**：
+  - **触控板 / 滚轮输入响应重构**：`CodeEditorSurface.HandleWheel` 区分精确触控板/手势相位（`IsPrecise` / `ScrollPhase` / `MomentumPhase`）与离散鼠标滚轮，精确输入改用 `ScrollType.Immediate` 1:1 跟手响应并处理 `ScrollPhase.MayBegin` 立即刹停动画；离散滚轮平滑滚动改为基于 `GetFutureViewport()` 累加，不再吞掉连续滚轮位移。
+  - **Retina 物理像素级亚像素视觉滚动**：累积亚像素残余并按 `paint.Scale` 对齐至物理设备像素（2x Retina 下 0.5pt = 1 物理像素），同步渲染、命中测试与滚动条坐标，并在跨边界时扩展首尾 1 行防止裁切。
+  - **原生刷新率动画同步**：`CodeEditor.ScheduleAnimationFrame` 对齐 `UIHost.FrameCompleted` + `RequestFrame()`（随显示器 60Hz / 120Hz ProMotion 同步），消除硬编码 16ms 定时器引起的异步拍频抖动。
+  - **Minimap `DisplayList` 缓存与滚动图层裁剪**：`RenderMinimap` 将语法色条与诊断标记带缓存至 `_minimapContentDisplayList`，纵向滚动跳过 `OverviewRuler` 重绘，并仅在可见行范围变化时重算 `UpdateMaxLineWidth`。
+
+### 新增与完善
+
+- **`AwA.Arc.Editor.Controls` 内嵌样式表与查找面板修复（`940b328`）**：内嵌 `arc-editor.css` Tailwind 样式表并修复查找输入框折叠问题。
+- **Showpieces、Headers/Footers、Screens 与 WalletStack 视觉与交互打磨**：重构 `ActivityTerrain`、`CustomerGalaxy`、`ExplodedView`、`LayoutMorph`、`RevenueGlobe`、`SemanticZoom` 共享相机/弹簧/投影与惯性引擎；完善 `SiteHeader` / `SiteFooter` / `CtaSection` / `FooterMarquee` / `NewsletterSignup`、电商/支持/工作区页面模板及 `WalletStack` 离线烘焙材质效果，同步更新 Gallery 示例与 `HeadersFootersFidelityTests`。
+
+### 依赖
+
+- 全部 `AwAUI.*` 框架包由 `0.2.22` 升级至 `0.2.25`（包含字形缓存快速桶扩容、延后交换链获取、Metal 默认三缓冲、胶囊描边展平缓存及 DirectWrite `gasp` 表修复）。
+
+### 测试与验证
+
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误；`AwA.Arc.Tests`（`CodeEditor*` 24 项，含新增的精确触控板、Retina 亚像素与 Minimap 缓存像素一致性回归测试）及 `AwA.Arc.BlocksAndMobile.Tests`（`HeadersFootersFidelityTests` 5 项）全部通过。
+
 ## [0.1.13] - 2026-12-17
 
 ### 性能优化
