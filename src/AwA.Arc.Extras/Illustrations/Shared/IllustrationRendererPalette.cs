@@ -35,9 +35,11 @@ internal sealed class IllustrationRendererPalette
     private readonly record struct TextCacheKey(
         string Text,
         int SizeTenths,
-        bool Medium,
+        int Weight,
         bool Mono,
-        int MaxWidth);
+        bool Tabular,
+        int MaxWidth,
+        int MaxLines);
 
     private readonly record struct IconCacheKey(
         SvgDocument Icon,
@@ -157,6 +159,26 @@ internal sealed class IllustrationRendererPalette
         bool medium = false,
         bool mono = false,
         double maxWidth = double.PositiveInfinity)
+        => GetTextSized(
+            engine,
+            text,
+            small ? SmallSize : TextSize,
+            medium ? FontWeight.Medium : FontWeight.Normal,
+            mono: mono,
+            tabular: mono,
+            maxWidth: maxWidth,
+            maxLines: 1);
+
+    /// <summary>Returns a cached <see cref="TextLayout"/> with explicit size, weight, tabular figures, and line limit.</summary>
+    public TextLayout? GetTextSized(
+        TextEngine? engine,
+        string text,
+        float fontSize,
+        FontWeight? weight = null,
+        bool mono = false,
+        bool tabular = false,
+        double maxWidth = double.PositiveInfinity,
+        int maxLines = 1)
     {
         if (engine is null || string.IsNullOrEmpty(text))
         {
@@ -168,10 +190,10 @@ internal sealed class IllustrationRendererPalette
             _texts.Clear();
         }
 
-        float size = small ? SmallSize : TextSize;
-        int sizeTenths = (int)MathF.Round(size * 10f);
+        var resolvedWeight = weight ?? FontWeight.Normal;
+        int sizeTenths = (int)MathF.Round(fontSize * 10f);
         int widthKey = double.IsFinite(maxWidth) ? Math.Max(1, (int)Math.Floor(maxWidth)) : 0;
-        var key = new TextCacheKey(text, sizeTenths, medium, mono, widthKey);
+        var key = new TextCacheKey(text, sizeTenths, resolvedWeight.Value, mono, tabular, widthKey, maxLines);
 
         if (_texts.TryGetValue(key, out var layout))
         {
@@ -186,17 +208,17 @@ internal sealed class IllustrationRendererPalette
         var style = new TextStyle
         {
             FontFamilies = mono ? s_monoFonts : s_bodyFonts,
-            FontSize = size,
-            FontWeight = medium ? FontWeight.Medium : FontWeight.Normal,
+            FontSize = fontSize,
+            FontWeight = resolvedWeight,
             Color = Color.Black,
-            Features = mono ? s_tabularFeatures : Array.Empty<FontFeature>(),
+            Features = (mono || tabular) ? s_tabularFeatures : Array.Empty<FontFeature>(),
         };
 
         var para = new ParagraphStyle
         {
             TextStyle = style,
-            MaxLines = 1,
-            Ellipsis = widthKey > 0 ? ParagraphStyle.HorizontalEllipsis : null,
+            MaxLines = maxLines,
+            Ellipsis = (widthKey > 0 && maxLines == 1) ? ParagraphStyle.HorizontalEllipsis : null,
         };
 
         float limit = widthKey > 0 ? widthKey : float.PositiveInfinity;
@@ -219,6 +241,45 @@ internal sealed class IllustrationRendererPalette
         }
         Color color = opacity >= 0.995 ? ColorOf(ink) : Tint(ink, opacity);
         layout.Paint(dc, origin, new Paint(color));
+    }
+
+    /// <summary>Draws cached text at <paramref name="origin"/> using an explicit RGBA color.</summary>
+    public static void DrawTextColor(DrawingContext dc, TextLayout? layout, Point origin, Color color)
+    {
+        if (layout is null || color.A == 0)
+        {
+            return;
+        }
+        layout.Paint(dc, origin, new Paint(color));
+    }
+
+    /// <summary>Draws a 24×24 <see cref="SvgDocument"/> into <paramref name="target"/> using an explicit RGBA color.</summary>
+    public void DrawIconColor(DrawingContext dc, SvgDocument icon, Rect target, Color color)
+    {
+        if (color.A == 0 || target.Width <= 0.5f || target.Height <= 0.5f)
+        {
+            return;
+        }
+
+        int sizeTenths = (int)MathF.Round(target.Width * 10f);
+        var key = new IconCacheKey(icon, color, sizeTenths);
+
+        if (!_icons.TryGetValue(key, out var list))
+        {
+            if (_icons.Count > IconCacheLimit)
+            {
+                _icons.Clear();
+            }
+            list = icon.ToDisplayList(
+                new Rect(0f, 0f, target.Width, target.Height),
+                new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
+            _icons[key] = list;
+        }
+
+        dc.Save();
+        dc.Translate(target.X, target.Y);
+        dc.DrawDisplayList(list);
+        dc.Restore();
     }
 
     /// <summary>

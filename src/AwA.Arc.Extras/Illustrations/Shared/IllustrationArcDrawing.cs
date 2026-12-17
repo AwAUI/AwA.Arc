@@ -1,0 +1,745 @@
+using System;
+using System.Collections.Generic;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Svg;
+using AwAUI.Text;
+
+namespace AwA.Arc;
+
+/// <summary>
+/// Built-in crisp vector brand marks rendered natively via <see cref="DrawingContext"/>
+/// without external assets (100% NativeAOT &amp; NetWasm safe).
+/// </summary>
+public enum IllustrationBrandMark
+{
+    None,
+    AppWindow,
+    Supabase,
+    Stripe,
+    Warehouse,
+    Dashboard,
+    Slack,
+    Mastercard,
+    Bank,
+    Store,
+    NfcTap,
+    Cloudflare,
+    GitHub,
+    Notion,
+    Linear,
+    Database,
+    Webhook,
+    Server,
+}
+
+/// <summary>
+/// Arc-length parameterized cubic Bézier lookup table for constant-velocity motion and exact
+/// partial path trails along smooth curves.
+/// </summary>
+internal sealed class CubicCurveLut
+{
+    private const int Samples = 64;
+    private readonly Point[] _pts = new Point[Samples + 1];
+    private readonly float[] _cum = new float[Samples + 1];
+
+    public Point Start => _pts[0];
+    public Point End => _pts[Samples];
+    public float TotalLength => _cum[Samples];
+
+    public CubicCurveLut(Point p0, Point p1, Point p2, Point p3)
+    {
+        float len = 0f;
+        _pts[0] = p0;
+        _cum[0] = 0f;
+        for (int i = 1; i <= Samples; i++)
+        {
+            float t = i / (float)Samples;
+            float u = 1f - t;
+            float b0 = u * u * u;
+            float b1 = 3f * u * u * t;
+            float b2 = 3f * u * t * t;
+            float b3 = t * t * t;
+            var pt = new Point(
+                b0 * p0.X + b1 * p1.X + b2 * p2.X + b3 * p3.X,
+                b0 * p0.Y + b1 * p1.Y + b2 * p2.Y + b3 * p3.Y);
+            float dx = pt.X - _pts[i - 1].X;
+            float dy = pt.Y - _pts[i - 1].Y;
+            len += MathF.Sqrt(dx * dx + dy * dy);
+            _pts[i] = pt;
+            _cum[i] = len;
+        }
+    }
+
+    public Point SampleByFraction(float fraction)
+    {
+        float f = Math.Clamp(fraction, 0f, 1f);
+        float target = f * _cum[Samples];
+        int lo = 0;
+        int hi = Samples;
+        while (lo + 1 < hi)
+        {
+            int mid = (lo + hi) >> 1;
+            if (_cum[mid] < target) lo = mid;
+            else hi = mid;
+        }
+        float seg = _cum[hi] - _cum[lo];
+        float local = seg > 1e-4f ? (target - _cum[lo]) / seg : 0f;
+        return new Point(
+            _pts[lo].X + (_pts[hi].X - _pts[lo].X) * local,
+            _pts[lo].Y + (_pts[hi].Y - _pts[lo].Y) * local);
+    }
+
+    public VectorPath BuildFullPath()
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(_pts[0]);
+        for (int i = 1; i <= Samples; i++)
+        {
+            pb.LineTo(_pts[i]);
+        }
+        return pb.ToPath();
+    }
+
+    public void DrawSubTrail(DrawingContext dc, float startFrac, float endFrac, Color color, float thickness)
+    {
+        float a = Math.Clamp(startFrac, 0f, 1f);
+        float b = Math.Clamp(endFrac, 0f, 1f);
+        if (b - a <= 0.002f || color.A == 0) return;
+
+        const int steps = 14;
+        var pb = new PathBuilder();
+        pb.MoveTo(SampleByFraction(a));
+        for (int i = 1; i <= steps; i++)
+        {
+            float f = a + (b - a) * (i / (float)steps);
+            pb.LineTo(SampleByFraction(f));
+        }
+        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
+    }
+}
+
+/// <summary>
+/// Shared official Arc visual drawing primitives for 2D cards, 2.5D isometric stages,
+/// brand icons, status pills, hover detail tags, and interactive scrubber bars.
+/// </summary>
+internal static class IllustrationArcDrawing
+{
+    public static float Hypot(float dx, float dy) => MathF.Sqrt(dx * dx + dy * dy);
+
+    public static void StrokeCircle(this DrawingContext dc, Point center, float radius, Color color, Stroke stroke)
+    {
+        if (radius <= 0f || color.A == 0) return;
+        var rect = new Rect(center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
+        dc.StrokeRoundRect(new RoundRect(rect, radius), color, stroke);
+    }
+
+    public static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+
+    public static double Clamp01(double v) => v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v;
+
+    public static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+    public static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    public static float EaseOutCubic(float t)
+    {
+        float u = 1f - Clamp01(t);
+        return 1f - u * u * u;
+    }
+
+    public static float EaseInOutCubic(float t)
+    {
+        float x = Clamp01(t);
+        return x < 0.5f ? 4f * x * x * x : 1f - MathF.Pow(-2f * x + 2f, 3f) * 0.5f;
+    }
+
+    public static float EaseInOutQuad(float t)
+    {
+        float x = Clamp01(t);
+        return x < 0.5f ? 2f * x * x : 1f - MathF.Pow(-2f * x + 2f, 2f) * 0.5f;
+    }
+
+    /// <summary>Critically damped spring integration step (smooth rate/hover easing).</summary>
+    public static void StepCriticallyDampedSpring(ref double value, ref double velocity, double target, double omega, double dt)
+    {
+        double f = 1.0 + 2.0 * dt * omega;
+        double oo = omega * omega;
+        double hoo = dt * oo;
+        double hhoo = dt * hoo;
+        double detInv = 1.0 / (f + hhoo);
+        double detX = f * value + dt * velocity + hhoo * target;
+        double detV = velocity + hoo * (target - value);
+        value = detX * detInv;
+        velocity = detV * detInv;
+    }
+
+    public static Color BlendColor(Color a, Color b, float t)
+    {
+        float k = Clamp01(t);
+        return new Color(
+            a.R + (b.R - a.R) * k,
+            a.G + (b.G - a.G) * k,
+            a.B + (b.B - a.B) * k,
+            a.A + (b.A - a.A) * k);
+    }
+
+    public static Color ScaleAlpha(Color c, float alpha)
+        => new(c.R, c.G, c.B, c.A * Clamp01(alpha));
+
+    /// <summary>Draws a crisp vector brand mark or Lucide icon centered inside <paramref name="box"/>.</summary>
+    public static void DrawBrandMark(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        IllustrationBrandMark mark,
+        Rect box,
+        Color fallbackInk,
+        float opacity = 1f)
+    {
+        if (opacity <= 0.01f || mark == IllustrationBrandMark.None) return;
+
+        float cx = box.Center.X;
+        float cy = box.Center.Y;
+        float s = MathF.Min(box.Width, box.Height);
+
+        switch (mark)
+        {
+            case IllustrationBrandMark.AppWindow:
+                pal.DrawIconColor(dc, IllustrationGlyphs.AppWindow, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Warehouse:
+                pal.DrawIconColor(dc, IllustrationGlyphs.Warehouse, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Dashboard:
+                pal.DrawIconColor(dc, IllustrationGlyphs.LayoutDashboard, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Bank:
+                pal.DrawIconColor(dc, IllustrationGlyphs.Landmark, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Store:
+                pal.DrawIconColor(dc, IllustrationGlyphs.Store, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.NfcTap:
+                pal.DrawIconColor(dc, IllustrationGlyphs.NfcTap, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Database:
+                pal.DrawIconColor(dc, IllustrationGlyphs.Database, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Webhook:
+                pal.DrawIconColor(dc, IllustrationGlyphs.Webhook, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Server:
+                pal.DrawIconColor(dc, ArcIcons.Server, box, ScaleAlpha(fallbackInk, opacity));
+                return;
+
+            case IllustrationBrandMark.Supabase:
+            {
+                // Official Supabase green dual-tone lightning bolt
+                Color top = ScaleAlpha(Color.FromRgb(62, 207, 142), opacity);
+                Color bot = ScaleAlpha(Color.FromRgb(36, 180, 126), opacity);
+                var p1 = new PathBuilder();
+                p1.MoveTo(new Point(cx + s * 0.04f, cy - s * 0.44f));
+                p1.LineTo(new Point(cx - s * 0.36f, cy + s * 0.06f));
+                p1.LineTo(new Point(cx + s * 0.04f, cy + s * 0.06f));
+                p1.Close();
+                dc.FillPath(p1.ToPath(), top);
+
+                var p2 = new PathBuilder();
+                p2.MoveTo(new Point(cx - s * 0.04f, cy + s * 0.44f));
+                p2.LineTo(new Point(cx + s * 0.36f, cy - s * 0.06f));
+                p2.LineTo(new Point(cx - s * 0.04f, cy - s * 0.06f));
+                p2.Close();
+                dc.FillPath(p2.ToPath(), bot);
+                return;
+            }
+
+            case IllustrationBrandMark.Stripe:
+            {
+                // Clean bold Stripe "S" glyph in indigo (#635BFF)
+                Color indigo = ScaleAlpha(Color.FromRgb(99, 91, 255), opacity);
+                var pb = new PathBuilder();
+                pb.MoveTo(new Point(cx + s * 0.28f, cy - s * 0.25f));
+                pb.CubicTo(
+                    new Point(cx + s * 0.16f, cy - s * 0.37f),
+                    new Point(cx - s * 0.26f, cy - s * 0.38f),
+                    new Point(cx - s * 0.26f, cy - s * 0.14f));
+                pb.CubicTo(
+                    new Point(cx - s * 0.26f, cy + s * 0.06f),
+                    new Point(cx + s * 0.24f, cy - s * 0.02f),
+                    new Point(cx + s * 0.24f, cy + s * 0.17f));
+                pb.CubicTo(
+                    new Point(cx + s * 0.24f, cy + s * 0.37f),
+                    new Point(cx - s * 0.16f, cy + s * 0.38f),
+                    new Point(cx - s * 0.29f, cy + s * 0.25f));
+                dc.StrokePath(pb.ToPath(), indigo, new Stroke(s * 0.21f, StrokeCap.Round, StrokeJoin.Round));
+                return;
+            }
+
+            case IllustrationBrandMark.Slack:
+            {
+                // 4-color Slack petals (#36C5F0, #2EB67D, #ECB22E, #E01E5A)
+                float u = s * 0.15f;
+                float r = u * 0.9f;
+                Color blue = ScaleAlpha(Color.FromRgb(54, 197, 240), opacity);
+                Color green = ScaleAlpha(Color.FromRgb(46, 182, 125), opacity);
+                Color yellow = ScaleAlpha(Color.FromRgb(236, 178, 46), opacity);
+                Color red = ScaleAlpha(Color.FromRgb(224, 30, 90), opacity);
+
+                // Top-left blue bar + dot
+                dc.FillRoundRect(new RoundRect(new Rect(cx - u * 2.4f, cy - u * 1.15f, u * 1.9f, u * 0.85f), r), blue);
+                dc.FillCircle(new Point(cx - u * 0.95f, cy - u * 1.95f), u * 0.45f, blue);
+                // Top-right green bar + dot
+                dc.FillRoundRect(new RoundRect(new Rect(cx + u * 0.3f, cy - u * 2.4f, u * 0.85f, u * 1.9f), r), green);
+                dc.FillCircle(new Point(cx + u * 1.95f, cy - u * 0.95f), u * 0.45f, green);
+                // Bottom-right yellow bar + dot
+                dc.FillRoundRect(new RoundRect(new Rect(cx + u * 0.5f, cy + u * 0.3f, u * 1.9f, u * 0.85f), r), yellow);
+                dc.FillCircle(new Point(cx + u * 0.95f, cy + u * 1.95f), u * 0.45f, yellow);
+                // Bottom-left red bar + dot
+                dc.FillRoundRect(new RoundRect(new Rect(cx - u * 1.15f, cy + u * 0.5f, u * 0.85f, u * 1.9f), r), red);
+                dc.FillCircle(new Point(cx - u * 1.95f, cy + u * 0.95f), u * 0.45f, red);
+                return;
+            }
+
+            case IllustrationBrandMark.Mastercard:
+            {
+                float r = s * 0.31f;
+                float dx = r * 0.62f;
+                Color red = ScaleAlpha(Color.FromRgb(235, 0, 27), opacity);
+                Color amber = ScaleAlpha(Color.FromRgb(247, 158, 27), opacity);
+                Color orange = ScaleAlpha(Color.FromRgb(255, 95, 0), opacity);
+                dc.FillCircle(new Point(cx - dx, cy), r, red);
+                dc.FillCircle(new Point(cx + dx, cy), r, amber);
+                // Overlap lens tint
+                dc.FillRoundRect(new RoundRect(new Rect(cx - r * 0.36f, cy - r * 0.72f, r * 0.72f, r * 1.44f), r * 0.36f), orange);
+                return;
+            }
+
+            case IllustrationBrandMark.Cloudflare:
+            {
+                // Orange cloud icon for global load balancer
+                Color orange = ScaleAlpha(Color.FromRgb(243, 128, 32), opacity);
+                Color lightOrange = ScaleAlpha(Color.FromRgb(250, 173, 63), opacity);
+                dc.FillRoundRect(new RoundRect(new Rect(cx - s * 0.44f, cy - s * 0.02f, s * 0.72f, s * 0.28f), s * 0.14f), orange);
+                dc.FillCircle(new Point(cx - s * 0.14f, cy - s * 0.04f), s * 0.22f, orange);
+                dc.FillCircle(new Point(cx + s * 0.12f, cy + s * 0.02f), s * 0.17f, orange);
+                dc.FillRoundRect(new RoundRect(new Rect(cx + s * 0.14f, cy + s * 0.04f, s * 0.32f, s * 0.20f), s * 0.10f), lightOrange);
+                return;
+            }
+
+            case IllustrationBrandMark.GitHub:
+            {
+                Color ink = ScaleAlpha(fallbackInk, opacity);
+                float r = s * 0.44f;
+                dc.FillCircle(new Point(cx, cy), r, ink);
+                // Simple crisp cat silhouette cutout in surface color
+                Color hole = pal.ColorOf(IllustrationInk.Surface);
+                dc.FillCircle(new Point(cx, cy - r * 0.06f), r * 0.42f, hole);
+                dc.FillRoundRect(new RoundRect(new Rect(cx - r * 0.24f, cy + r * 0.22f, r * 0.48f, r * 0.72f), r * 0.2f), hole);
+                // Ears
+                var ears = new PathBuilder();
+                ears.MoveTo(new Point(cx - r * 0.34f, cy - r * 0.22f));
+                ears.LineTo(new Point(cx - r * 0.38f, cy - r * 0.52f));
+                ears.LineTo(new Point(cx - r * 0.12f, cy - r * 0.36f));
+                ears.Close();
+                ears.MoveTo(new Point(cx + r * 0.34f, cy - r * 0.22f));
+                ears.LineTo(new Point(cx + r * 0.38f, cy - r * 0.52f));
+                ears.LineTo(new Point(cx + r * 0.12f, cy - r * 0.36f));
+                ears.Close();
+                dc.FillPath(ears.ToPath(), hole);
+                return;
+            }
+
+            case IllustrationBrandMark.Notion:
+            {
+                Color ink = ScaleAlpha(fallbackInk, opacity);
+                var rr = new RoundRect(new Rect(cx - s * 0.38f, cy - s * 0.38f, s * 0.76f, s * 0.76f), s * 0.16f);
+                dc.StrokeRoundRect(rr, ink, new Stroke(1.4f));
+                var n = new PathBuilder();
+                n.MoveTo(new Point(cx - s * 0.17f, cy + s * 0.19f));
+                n.LineTo(new Point(cx - s * 0.17f, cy - s * 0.19f));
+                n.LineTo(new Point(cx + s * 0.17f, cy + s * 0.19f));
+                n.LineTo(new Point(cx + s * 0.17f, cy - s * 0.19f));
+                dc.StrokePath(n.ToPath(), ink, new Stroke(1.6f, StrokeCap.Round, StrokeJoin.Round));
+                return;
+            }
+
+            case IllustrationBrandMark.Linear:
+            {
+                Color purple = ScaleAlpha(Color.FromRgb(94, 106, 210), opacity);
+                dc.FillCircle(new Point(cx, cy), s * 0.42f, purple);
+                var cut = new PathBuilder();
+                cut.MoveTo(new Point(cx - s * 0.32f, cy + s * 0.05f));
+                cut.LineTo(new Point(cx - s * 0.05f, cy + s * 0.32f));
+                dc.StrokePath(cut.ToPath(), pal.ColorOf(IllustrationInk.Surface), new Stroke(1.6f, StrokeCap.Round));
+                return;
+            }
+        }
+    }
+
+    /// <summary>Draws an isometric extruded diamond slab (used in MultiRegionFailover and VectorSearch).</summary>
+    public static void DrawIsoSlab(
+        DrawingContext dc,
+        Point top,
+        Point right,
+        Point bottom,
+        Point left,
+        float thickness,
+        Color topFill,
+        Color leftFill,
+        Color rightFill,
+        Color edgeStroke,
+        float strokeWidth = 1f)
+    {
+        var down = new Point(0f, thickness);
+        Point rBot = new(right.X, right.Y + down.Y);
+        Point bBot = new(bottom.X, bottom.Y + down.Y);
+        Point lBot = new(left.X, left.Y + down.Y);
+
+        // Left vertical face
+        var leftFace = new PathBuilder();
+        leftFace.MoveTo(left);
+        leftFace.LineTo(bottom);
+        leftFace.LineTo(bBot);
+        leftFace.LineTo(lBot);
+        leftFace.Close();
+        var lfPath = leftFace.ToPath();
+        dc.FillPath(lfPath, leftFill);
+
+        // Right vertical face
+        var rightFace = new PathBuilder();
+        rightFace.MoveTo(bottom);
+        rightFace.LineTo(right);
+        rightFace.LineTo(rBot);
+        rightFace.LineTo(bBot);
+        rightFace.Close();
+        var rfPath = rightFace.ToPath();
+        dc.FillPath(rfPath, rightFill);
+
+        // Top face
+        var topFace = new PathBuilder();
+        topFace.MoveTo(top);
+        topFace.LineTo(right);
+        topFace.LineTo(bottom);
+        topFace.LineTo(left);
+        topFace.Close();
+        var tfPath = topFace.ToPath();
+        dc.FillPath(tfPath, topFill);
+
+        var st = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
+        dc.StrokePath(lfPath, edgeStroke, st);
+        dc.StrokePath(rfPath, edgeStroke, st);
+        dc.StrokePath(tfPath, edgeStroke, st);
+    }
+
+    /// <summary>Draws an isometric 3D server cube centered at top-center <paramref name="topCenter"/>.</summary>
+    public static void DrawIsoCube(
+        DrawingContext dc,
+        Point topCenter,
+        float halfW,
+        float halfH,
+        float height,
+        Color topFill,
+        Color leftFill,
+        Color rightFill,
+        Color stroke,
+        float strokeWidth = 1f)
+    {
+        Point top = new(topCenter.X, topCenter.Y - halfH);
+        Point right = new(topCenter.X + halfW, topCenter.Y);
+        Point bottom = new(topCenter.X, topCenter.Y + halfH);
+        Point left = new(topCenter.X - halfW, topCenter.Y);
+        DrawIsoSlab(dc, top, right, bottom, left, height, topFill, leftFill, rightFill, stroke, strokeWidth);
+    }
+
+    /// <summary>Draws a crisp dashed or solid ellipse using polyline segments (works at any rotation/tilt).</summary>
+    public static void DrawEllipseOutline(
+        DrawingContext dc,
+        Point center,
+        float rx,
+        float ry,
+        Color strokeColor,
+        float strokeWidth,
+        bool dashed = false,
+        float dashLen = 4f,
+        float gapLen = 4f,
+        float phaseOffset = 0f,
+        Color? fillColor = null)
+    {
+        const int segs = 56;
+        var pb = new PathBuilder();
+        for (int i = 0; i <= segs; i++)
+        {
+            float a = (i / (float)segs) * MathF.Tau;
+            var pt = new Point(center.X + MathF.Cos(a) * rx, center.Y + MathF.Sin(a) * ry);
+            if (i == 0) pb.MoveTo(pt);
+            else pb.LineTo(pt);
+        }
+        pb.Close();
+        var path = pb.ToPath();
+
+        if (fillColor is { A: > 0 } fc)
+        {
+            dc.FillPath(path, fc);
+        }
+
+        if (strokeColor.A > 0)
+        {
+            if (dashed)
+            {
+                var st = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round, 4f, [dashLen, gapLen], phaseOffset);
+                dc.StrokePath(path, strokeColor, st);
+            }
+            else
+            {
+                dc.StrokePath(path, strokeColor, new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
+            }
+        }
+    }
+
+    /// <summary>Draws an elliptical arc from <paramref name="startRad"/> spanning <paramref name="sweepRad"/>.</summary>
+    public static void DrawEllipticalArc(
+        DrawingContext dc,
+        Point center,
+        float rx,
+        float ry,
+        float startRad,
+        float sweepRad,
+        Color color,
+        float thickness)
+    {
+        if (MathF.Abs(sweepRad) < 0.01f || color.A == 0) return;
+        int steps = Math.Max(8, (int)MathF.Ceiling(MathF.Abs(sweepRad) * 14f));
+        var pb = new PathBuilder();
+        for (int i = 0; i <= steps; i++)
+        {
+            float a = startRad + sweepRad * (i / (float)steps);
+            var pt = new Point(center.X + MathF.Cos(a) * rx, center.Y + MathF.Sin(a) * ry);
+            if (i == 0) pb.MoveTo(pt);
+            else pb.LineTo(pt);
+        }
+        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
+    }
+
+    /// <summary>Draws an official Arc status pill chip with optional filled/hollow indicator dot.</summary>
+    public static Rect DrawStatusPill(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Point center,
+        string text,
+        Color dotColor,
+        bool hollowDot,
+        Color fillColor,
+        Color borderColor,
+        Color textColor,
+        float fontSize = 11.5f,
+        bool mono = false,
+        bool showDot = true,
+        float opacity = 1f)
+    {
+        if (opacity <= 0.01f) return default;
+        var layout = pal.GetTextSized(textEngine, text, fontSize, FontWeight.Medium, mono: mono, tabular: true);
+        float tw = layout?.Width ?? (text.Length * fontSize * 0.56f);
+        float th = layout?.Height ?? (fontSize * 1.25f);
+        float dotGap = showDot ? 13f : 0f;
+        float w = tw + dotGap + 20f;
+        float h = MathF.Max(24f, th + 9f);
+        var rect = new Rect(center.X - w * 0.5f, center.Y - h * 0.5f, w, h);
+        var rr = new RoundRect(rect, h * 0.5f);
+
+        dc.FillRoundRect(rr, ScaleAlpha(fillColor, opacity));
+        if (borderColor.A > 0)
+        {
+            dc.StrokeRoundRect(rr, ScaleAlpha(borderColor, opacity), new Stroke(1f));
+        }
+
+        float contentX = rect.X + 10f;
+        if (showDot)
+        {
+            var dotCenter = new Point(contentX + 3.5f, rect.Center.Y);
+            if (hollowDot)
+            {
+                dc.StrokeCircle(dotCenter, 3f, ScaleAlpha(dotColor, opacity), new Stroke(1.4f));
+            }
+            else
+            {
+                dc.FillCircle(dotCenter, 3f, ScaleAlpha(dotColor, opacity));
+            }
+            contentX += dotGap;
+        }
+
+        if (layout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(
+                dc,
+                layout,
+                new Point(contentX, rect.Center.Y - layout.Height * 0.5f),
+                ScaleAlpha(textColor, opacity));
+        }
+
+        return rect;
+    }
+
+    /// <summary>Draws a floating crisp hover detail tag centered horizontally at <paramref name="anchor"/>.</summary>
+    public static void DrawHoverTag(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Point anchor,
+        string text,
+        float stageWidth,
+        bool above = true,
+        float opacity = 1f)
+    {
+        if (string.IsNullOrEmpty(text) || opacity <= 0.02f) return;
+
+        var layout = pal.GetTextSized(textEngine, text, 11.5f, FontWeight.Medium, maxWidth: 320.0);
+        float tw = layout?.Width ?? (text.Length * 6.5f);
+        float th = layout?.Height ?? 14f;
+        float w = tw + 20f;
+        float h = th + 10f;
+        float x = Math.Clamp(anchor.X - w * 0.5f, 8f, MathF.Max(8f, stageWidth - w - 8f));
+        float y = above ? anchor.Y - h - 8f : anchor.Y + 8f;
+        if (y < 4f) y = anchor.Y + 8f;
+
+        var rect = new Rect(x, y, w, h);
+        var rr = new RoundRect(rect, 8f);
+        dc.DrawBoxShadow(rr, pal.RestingShadow);
+        dc.FillRoundRect(rr, ScaleAlpha(pal.ColorOf(IllustrationInk.Raised), opacity));
+        dc.StrokeRoundRect(rr, ScaleAlpha(pal.ColorOf(IllustrationInk.StrongLine), opacity), new Stroke(1f));
+        if (layout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(
+                dc,
+                layout,
+                new Point(rect.X + 10f, rect.Center.Y - layout.Height * 0.5f),
+                ScaleAlpha(pal.ColorOf(IllustrationInk.Foreground), opacity));
+        }
+    }
+
+    /// <summary>Draws the official Arc circular Play/Pause button (34px diameter).</summary>
+    public static void DrawPlayPauseButton(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        Rect bounds,
+        bool isPlaying,
+        bool isHovered)
+    {
+        var center = bounds.Center;
+        float r = MathF.Min(bounds.Width, bounds.Height) * 0.5f;
+        Color fill = isHovered ? pal.ColorOf(IllustrationInk.SurfaceMuted) : pal.ColorOf(IllustrationInk.Surface);
+        Color stroke = isHovered ? pal.ColorOf(IllustrationInk.StrongLine) : pal.ColorOf(IllustrationInk.Line);
+        Color glyph = pal.ColorOf(IllustrationInk.Secondary);
+
+        dc.FillCircle(center, r, fill);
+        dc.StrokeCircle(center, r, stroke, new Stroke(1f));
+
+        if (isPlaying)
+        {
+            // Two crisp pause bars
+            float bw = 2.4f;
+            float bh = 10.5f;
+            dc.FillRoundRect(new RoundRect(new Rect(center.X - 4.2f, center.Y - bh * 0.5f, bw, bh), 1f), glyph);
+            dc.FillRoundRect(new RoundRect(new Rect(center.X + 1.8f, center.Y - bh * 0.5f, bw, bh), 1f), glyph);
+        }
+        else
+        {
+            // Crisp play triangle
+            var tri = new PathBuilder();
+            tri.MoveTo(new Point(center.X - 3.2f, center.Y - 5.2f));
+            tri.LineTo(new Point(center.X + 5.4f, center.Y));
+            tri.LineTo(new Point(center.X - 3.2f, center.Y + 5.2f));
+            tri.Close();
+            dc.FillPath(tri.ToPath(), glyph);
+        }
+    }
+
+    /// <summary>
+    /// Draws an official Arc horizontal step scrubber bar (Play/Pause button + N clickable progress tracks)
+    /// and populates hit rectangles into <paramref name="playBtnOut"/> and <paramref name="stepRectsOut"/>.
+    /// </summary>
+    public static void DrawStepScrubber(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Rect barRect,
+        ReadOnlySpan<string> labels,
+        int activeStep,
+        float activeStepProgress,
+        bool isPlaying,
+        Color accentColor,
+        bool labelAboveBar,
+        bool hidePlayButton,
+        int hoveredIndex,
+        bool playBtnHovered,
+        out Rect playBtnOut,
+        Rect[] stepRectsOut)
+    {
+        float btnSize = 34f;
+        float gap = 14f;
+        float tracksStartX = barRect.X;
+        if (!hidePlayButton)
+        {
+            playBtnOut = new Rect(barRect.X, barRect.Center.Y - btnSize * 0.5f, btnSize, btnSize);
+            DrawPlayPauseButton(dc, pal, playBtnOut, isPlaying, playBtnHovered);
+            tracksStartX = playBtnOut.Right + gap;
+        }
+        else
+        {
+            playBtnOut = default;
+        }
+
+        int n = labels.Length;
+        if (n <= 0) return;
+
+        float segGap = 10f;
+        float availW = MathF.Max(60f, barRect.Right - tracksStartX);
+        float segW = (availW - segGap * (n - 1)) / n;
+        Color trackBg = pal.ColorOf(IllustrationInk.Line);
+        Color activeInk = pal.ColorOf(IllustrationInk.Foreground);
+        Color mutedInk = pal.ColorOf(IllustrationInk.Muted);
+
+        for (int i = 0; i < n; i++)
+        {
+            float sx = tracksStartX + i * (segW + segGap);
+            var hitRect = new Rect(sx, barRect.Y, segW, barRect.Height);
+            if (i < stepRectsOut.Length) stepRectsOut[i] = hitRect;
+
+            float lineY = labelAboveBar ? barRect.Bottom - 6f : barRect.Y + 8f;
+            float labelY = labelAboveBar ? barRect.Y + 4f : barRect.Y + 18f;
+
+            // Background track
+            dc.FillRoundRect(new RoundRect(new Rect(sx, lineY, segW, 2.5f), 1.25f), trackBg);
+
+            // Progress fill
+            float fillFrac = i < activeStep ? 1f : i == activeStep ? Clamp01(activeStepProgress) : 0f;
+            if (fillFrac > 0.005f)
+            {
+                dc.FillRoundRect(new RoundRect(new Rect(sx, lineY, segW * fillFrac, 2.5f), 1.25f), accentColor);
+            }
+
+            bool isActive = i == activeStep;
+            bool isHov = i == hoveredIndex;
+            var lbl = pal.GetTextSized(
+                textEngine,
+                labels[i],
+                12f,
+                isActive ? FontWeight.SemiBold : FontWeight.Normal,
+                maxWidth: segW);
+            if (lbl is not null)
+            {
+                Color ink = isActive || isHov ? activeInk : mutedInk;
+                IllustrationRendererPalette.DrawTextColor(dc, lbl, new Point(sx, labelY), ink);
+            }
+        }
+    }
+}

@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Platform;
+using AwAUI.Text;
 using AwAUI.UI;
-using UIButton = AwAUI.UI.Button;
 
 namespace AwA.Arc;
 
@@ -20,680 +23,1167 @@ public enum RegionHealth
 public sealed class MultiRegionFailoverLabels
 {
     public string Users { get; init; } = "Users";
-    public string UsersDetail { get; init; } = "worldwide";
+    public string UsersDetail { get; init; } = "Worldwide";
+    public string UsersHover { get; init; } = "Every request goes to one hostname";
     public string Balancer { get; init; } = "Load balancer";
-    public string BalancerDetail { get; init; } = "health checks";
-    public string App { get; init; } = "App";
-    public string AppDetail { get; init; } = "3 instances";
-    public string Database { get; init; } = "Database";
-    public string Primary { get; init; } = "primary";
-    public string Replica { get; init; } = "replica";
-    public string CatchingUp { get; init; } = "catching up";
-    public string Unavailable { get; init; } = "unavailable";
-    public string Healthy { get; init; } = "healthy";
-    public string Degraded { get; init; } = "degraded";
-    public string Down { get; init; } = "down";
-    public string Recovering { get; init; } = "recovering";
-    public string FailingOver { get; init; } = "Failing over";
-    public string Promoted { get; init; } = "Promoted";
-    public Func<string, string> ServedBy { get; init; } = static region => $"→ {region}";
-    public Func<double, string> FailoverTime { get; init; } = static seconds => $"failover in {seconds:0.0} s";
-    public Func<string, string> Steady { get; init; } = static region => $"Traffic is served from {region}; data replicates to the standby regions";
-    public Func<string, string> Failing { get; init; } = static region => $"{region} fails its health checks";
-    public Func<string, string> Shifted { get; init; } = static region => $"The load balancer shifts traffic to {region}";
-    public Func<string, string> PromotedStep { get; init; } = static region => $"The {region} database is promoted to primary";
-    public Func<string, string> Recovered { get; init; } = static region => $"{region} recovers and catches up as a replica";
-    public Func<string, string> Failback { get; init; } = static region => $"Planned failback to {region}";
-    public string Summary { get; init; } = "A global load balancer serves users from a healthy region and fails over to a standby region, whose database is promoted, when the primary region goes down";
+    public string BalancerDetail { get; init; } = "api.acme.dev";
+    public string BalancerHover { get; init; } = "Checks each region and sets its share of traffic";
+    public string PrimaryHover { get; init; } = "Six instances in Virginia";
+    public string SecondaryHover { get; init; } = "Six instances in Ireland, ready to take it all";
+    public string Healthy { get; init; } = "Healthy";
+    public string NoErrors { get; init; } = "No errors";
+    public string OutOfRotation { get; init; } = "Out of rotation";
+    public string Recovering { get; init; } = "Recovering";
+    public string StepBalanced { get; init; } = "Balanced";
+    public string StepDegrade { get; init; } = "Degrade";
+    public string StepFailOver { get; init; } = "Fail over";
+    public string StepOneRegion { get; init; } = "One region";
+    public string StepRecover { get; init; } = "Recover";
+    public string StepRebalance { get; init; } = "Rebalance";
+    public Func<string, string, string> BalancedCaption { get; init; } = static (p, s) => $"The load balancer splits traffic evenly between {p} and {s}, and both regions pass their health checks.";
+    public Func<string, string> DegradeCaption { get; init; } = static p => $"Instances in {p} fail one by one, errors spike, and three consecutive health checks fail.";
+    public Func<string, string, string> FailOverCaption { get; init; } = static (p, s) => $"The balancer takes {p} out of rotation and shifts traffic smoothly to {s}.";
+    public Func<string, string> OneRegionCaption { get; init; } = static s => $"{s} carries 100% of traffic with zero errors while probes keep checking the downed region.";
+    public Func<string, string> RecoverCaption { get; init; } = static p => $"{p} recovers and passes three consecutive 200 OK health checks.";
+    public Func<string, string, string> RebalanceCaption { get; init; } = static (p, s) => $"Slow-start warms {p} back up until traffic is split evenly between {p} and {s} again.";
+    public string Summary { get; init; } = "A global load balancer detects three failed health checks, shifts traffic smoothly to the healthy region, and rebalances once it recovers.";
 }
 
 /// <summary>
-/// An animated multi-region deployment matching official <c>TKCode.Arc.MultiRegionFailover</c> 1:1:
-/// a global load balancer routes users to the active region while its primary database replicates to
-/// standby regions. Failing a region degrades health checks, shifts traffic, promotes a standby database,
-/// and supports recovery catch-up and planned failback. Click any region frame or use <see cref="FailRegion"/> /
-/// <see cref="RecoverRegion"/> to drive drills interactively.
+/// Official Arc animated Multi-Region Failover illustration on a layered 2.5D isometric stage:
+/// worldwide users stream requests along parabolic 3D arcs with floor shadows through a global
+/// load balancer (circular weight dial + split bar) to two six-instance isometric region platforms.
+/// The primary degrades, fails three <c>GET /healthz</c> checks, traffic shifts smoothly to the
+/// healthy region, then recovers with <c>200 OK</c> checks and ramps back to an even 50/50 split.
+/// Includes an interactive 6-step scrubber bar and full manual <see cref="FailRegion"/> / <see cref="RecoverRegion"/> drill API.
 /// </summary>
 public sealed partial class MultiRegionFailover : Illustration
 {
-    /// <summary>The regions shown when <see cref="Regions"/> is not set.</summary>
-    public static readonly IReadOnlyList<string> DefaultRegions = ["us-east-1", "eu-west-1", "ap-southeast-1"];
+    /// <summary>Default region codes shown when <see cref="Regions"/> is not set.</summary>
+    public static readonly IReadOnlyList<string> DefaultRegions = ["us-east-1", "eu-west-1"];
 
-    private const double SceneW = 844.0;
-    private const double SceneH = 356.0;
-    private const double ReplicationHop = 0.7;
+    private const float LogicalW = 960f;
+    private const float LogicalH = 616f;
+    private const double CycleDuration = 21.0;
+    private const double StageDuration = 3.5; // 6 * 3.5 = 21.0s
+    private const int RequestPoolSize = 15;
 
-    private sealed class Region(
-        string name,
-        IllustrationGroup group,
-        IllustrationNode app,
-        IllustrationNode db,
-        IllustrationEdge fromBalancer,
-        IllustrationEdge appToDb)
-    {
-        public string Name { get; } = name;
-        public IllustrationGroup Group { get; } = group;
-        public IllustrationNode App { get; } = app;
-        public IllustrationNode Db { get; } = db;
-        public IllustrationEdge FromBalancer { get; } = fromBalancer;
-        public IllustrationEdge AppToDb { get; } = appToDb;
-        public RegionHealth Health { get; set; }
-    }
-
-    private readonly Ref<Element> _simBtnSurfaceRef = new();
-    private Action<DrawingSurfacePaintContext>? _paintSimBtnDelegate;
+    // 2.5D Isometric anchor points
+    private static readonly Point UsersCenter = new(146f, 256f);
+    private static readonly Point BalancerCenter = new(412f, 260f);
+    private static readonly Point PrimaryCenter = new(746f, 180f);
+    private static readonly Point SecondaryCenter = new(746f, 352f);
 
     private MultiRegionFailoverLabels _labels = new();
-    private IReadOnlyList<string>? _lastRegionsRef;
-    private int _lastRegionsCount = -1;
-    private bool _lastIsAutomatic = true;
-    private MultiRegionFailoverLabels? _lastLabelsRef;
+    private string _hostname = "api.acme.dev";
+    private double _requestsPerSecond = 12_000.0;
+    private double _latencyMs = 38.0;
+    private bool _controls = true;
 
-    private readonly List<Region> _regions = new();
-    private readonly List<IllustrationEdge> _links = new();
-    private IllustrationNode _users = null!;
-    private IllustrationNode _balancer = null!;
-    private IllustrationEdge _toBalancer = null!;
-    private IllustrationLabel _served = null!;
-    private IllustrationLabel _failover = null!;
-    private int _primary;
-    private int _traffic;
-    private double _trafficClock;
-    private double _replicationClock;
-    private double _failingSince = double.NaN;
-    private int _requests;
+    // Clock & state
+    private double _cycleTime;
+    private double _rateScale = 1.0;
+    private double _rateVel;
+    private int _activeStep;
+    private int _primary = 0;
+    private int _traffic = 0;
+    private int _manualTargetStep = -1;
+    private double _manualElapsed;
+    private readonly RegionHealth[] _regionHealth = [RegionHealth.Healthy, RegionHealth.Healthy, RegionHealth.Healthy];
 
-    /// <summary>The regions (2 or 3 names); defaults to us-east-1, eu-west-1 and ap-southeast-1.</summary>
+    // Interactive scrubber & hover state
+    private Rect _playBtnRect;
+    private readonly Rect[] _stepRects = new Rect[6];
+    private int _hoveredPlatform = -1; // 0=users, 1=balancer, 2=primary, 3=secondary
+    private int _hoveredScrubberStep = -1;
+    private bool _playBtnHovered;
+
+    // Derived stage metrics updated every frame (zero allocation)
+    private double _primaryWeight = 0.5;
+    private int _downCubeCount;
+    private int _failedChecks;
+    private int _passedChecks;
+    private double _errorFraction;
+    private double _warmupFraction;
+
+    /// <summary>Hostname served by the global load balancer (default <c>"api.acme.dev"</c>).</summary>
+    public string Hostname
+    {
+        get => _hostname;
+        set => _hostname = string.IsNullOrWhiteSpace(value) ? "api.acme.dev" : value;
+    }
+
+    /// <summary>Total requests per second emitted by worldwide users (default 12,000).</summary>
+    public double RequestsPerSecond
+    {
+        get => _requestsPerSecond;
+        set => _requestsPerSecond = double.IsFinite(value) ? Math.Clamp(value, 500.0, 500_000.0) : 12_000.0;
+    }
+
+    /// <summary>Baseline p50 latency in ms of the primary region at 50/50 split (default 38 ms).</summary>
+    public double LatencyMs
+    {
+        get => _latencyMs;
+        set => _latencyMs = double.IsFinite(value) ? Math.Clamp(value, 5.0, 500.0) : 38.0;
+    }
+
+    /// <summary>Region codes (2 or 3 items; defaults to <c>us-east-1</c>, <c>eu-west-1</c>).</summary>
     public IReadOnlyList<string>? Regions { get; set; }
 
-    /// <summary>Plays the failure and recovery story automatically (default true); false waits for interactive drills.</summary>
+    /// <summary>Optional display name for the primary region (defaults to friendly name derived from region code, e.g. <c>"US East"</c>).</summary>
+    public string? PrimaryRegionLabel { get; set; }
+
+    /// <summary>Optional display name for the secondary region (defaults to friendly name derived from region code, e.g. <c>"EU West"</c>).</summary>
+    public string? SecondaryRegionLabel { get; set; }
+
+    /// <summary>When true (default), loops automatically through all 6 failover stages; when false, stays balanced until <see cref="FailRegion"/> or step click.</summary>
     public bool IsAutomatic { get; set; } = true;
 
-    /// <summary>Node titles, badges and caption text of the diagram.</summary>
+    /// <summary>Shows the 6-step scrubber bar and Pause button below the stage (default true).</summary>
+    public bool Controls
+    {
+        get => _controls;
+        set => _controls = value;
+    }
+
+    /// <summary>All visible strings (override for localization).</summary>
     public MultiRegionFailoverLabels Labels
     {
         get => _labels;
         set => _labels = value ?? new MultiRegionFailoverLabels();
     }
 
-    /// <summary>Invoked with the newly promoted primary region name when another region's database becomes primary.</summary>
-    public Action<string>? PrimaryRegionChanged { get; set; }
-
-    /// <summary>Raised with the 0-based region index when another region's database becomes the primary.</summary>
-    public event EventHandler<int>? PrimaryRegionIndexChanged;
-
-    /// <summary>The 0-based index of the region whose database is currently primary.</summary>
+    /// <summary>Index of the current primary region serving majority traffic (0-based).</summary>
     public int PrimaryRegion => _primary;
 
-    /// <summary>The 0-based index of the region the load balancer currently serves traffic from.</summary>
+    /// <summary>Index of the region receiving active traffic (0-based).</summary>
     public int TrafficRegion => _traffic;
 
-    /// <summary>Returns the current health state of region <paramref name="index"/>.</summary>
-    public RegionHealth GetRegionHealth(int index)
-        => index >= 0 && index < _regions.Count ? _regions[index].Health : RegionHealth.Healthy;
+    /// <summary>Current primary region code.</summary>
+    public string ActivePrimaryName => GetRegionCode(_primary);
 
+    /// <summary>Raised when a standby region takes over primary traffic.</summary>
+    public event EventHandler<int>? PrimaryRegionIndexChanged;
+
+    /// <summary>Callback invoked with the promoted region code.</summary>
+    public Action<string>? PrimaryRegionChanged { get; set; }
+
+    /// <summary>Number of steps in the failover story (6: Balanced, Degrade, Fail over, One region, Recover, Rebalance).</summary>
     public override int StepCount => 6;
 
-    protected override string SlotName => "arc-illustration-failover";
-
-    protected override string DefaultAccessibleLabel => "Multi-region failover illustration";
-
+    protected override string SlotName => "arc-illustration-multi-region";
+    protected override string DefaultAccessibleLabel => "Animated 2.5D multi-region failover illustration showing health checks, failover, recovery, and rebalance";
     protected override string EffectiveTitle => Title ?? "Multi-region failover";
-
-    protected override bool HasDynamicBadge => true;
-
-    protected override string? DynamicBadgeText
+    internal override bool UseOfficialArcMode => true;
+    internal override double SceneWidth => LogicalW;
+    internal override double SceneHeight => LogicalH;
+    internal override int OfficialPacketCount => IsPoster ? 6 : RequestPoolSize;
+    internal override string? OfficialHoveredId => _hoveredPlatform switch
     {
-        get
-        {
-            if (!string.IsNullOrEmpty(Badge)) return Badge;
-            var regions = EffectiveRegions;
-            int idx = Math.Clamp(_primary, 0, regions.Count - 1);
-            return "Primary: " + regions[idx];
-        }
+        0 => "users",
+        1 => "balancer",
+        2 => "primary",
+        3 => "secondary",
+        _ => null,
+    };
+
+    private IReadOnlyList<string> EffectiveRegions => Regions is { Count: >= 2 } r ? r : DefaultRegions;
+
+    private string GetRegionCode(int index)
+    {
+        var list = EffectiveRegions;
+        return (uint)index < (uint)list.Count ? list[index] : DefaultRegions[0];
     }
 
-    internal override bool UsesSceneGraph => true;
-
-    internal override double SceneWidth => SceneW;
-
-    internal override double SceneHeight => SceneH;
-
-    private IReadOnlyList<string> EffectiveRegions
+    private string GetRegionDisplayName(int index)
     {
-        get
-        {
-            var regions = Regions is { Count: >= 2 } list ? list : DefaultRegions;
-            if (regions.Count <= 3) return regions;
-            return [regions[0], regions[1], regions[2]];
-        }
+        if (index == 0 && !string.IsNullOrEmpty(PrimaryRegionLabel)) return PrimaryRegionLabel!;
+        if (index == 1 && !string.IsNullOrEmpty(SecondaryRegionLabel)) return SecondaryRegionLabel!;
+        string code = GetRegionCode(index);
+        if (code.StartsWith("us-east", StringComparison.OrdinalIgnoreCase)) return "US East";
+        if (code.StartsWith("us-west", StringComparison.OrdinalIgnoreCase)) return "US West";
+        if (code.StartsWith("eu-west", StringComparison.OrdinalIgnoreCase)) return "EU West";
+        if (code.StartsWith("eu-central", StringComparison.OrdinalIgnoreCase)) return "EU Central";
+        if (code.StartsWith("ap-southeast", StringComparison.OrdinalIgnoreCase)) return "AP Southeast";
+        if (code.StartsWith("ap-northeast", StringComparison.OrdinalIgnoreCase)) return "AP Northeast";
+        return code;
     }
 
-    protected override void SyncSubclassProps()
+    /// <summary>Returns the current health of region <paramref name="regionIndex"/>.</summary>
+    public RegionHealth GetRegionHealth(int regionIndex)
+        => (uint)regionIndex < (uint)_regionHealth.Length ? _regionHealth[regionIndex] : RegionHealth.Healthy;
+
+    /// <summary>Jumps the stage directly to step <paramref name="stepIndex"/> (0–5).</summary>
+    public void GoToStep(int stepIndex)
     {
-        int count = Regions?.Count ?? -1;
-        bool needRebuild = _lastLabelsRef is not null
-            && (!ReferenceEquals(_lastRegionsRef, Regions)
-                || _lastRegionsCount != count
-                || _lastIsAutomatic != IsAutomatic
-                || !ReferenceEquals(_lastLabelsRef, _labels));
-
-        _lastRegionsRef = Regions;
-        _lastRegionsCount = count;
-        _lastIsAutomatic = IsAutomatic;
-        _lastLabelsRef = _labels;
-
-        if (needRebuild)
-        {
-            RebuildScene();
-        }
+        int clamped = Math.Clamp(stepIndex, 0, 5);
+        _cycleTime = clamped * StageDuration + (IsPoster ? StageDuration * 0.65 : 0.05);
+        _manualTargetStep = -1;
+        EvaluateStateFromClock(_cycleTime, notifyPromotion: true);
+        MarkStageDirty();
+        SyncExternalAttributes();
     }
 
-    protected override Node? BuildHeaderExtra()
+    /// <summary>Triggers a regional outage drill for <paramref name="regionIndex"/>.</summary>
+    public void FailRegion(int regionIndex)
     {
-        _paintSimBtnDelegate ??= PaintSimulateButton;
-        var labelSurface = new DrawingSurface(_paintSimBtnDelegate)
+        if (regionIndex < 0 || regionIndex >= EffectiveRegions.Count) return;
+        if (GetRegionHealth(regionIndex) is RegionHealth.Down or RegionHealth.Degraded) return;
+
+        if (regionIndex == 0)
         {
-            Ref = _simBtnSurfaceRef,
-            Width = 108f,
-            Height = 16f,
-            Class = "block pointer-events-none",
-            Style = "width: 108px; height: 16px;",
-        };
-
-        var btn = new UIButton
-        {
-            Class = "inline-flex h-7 items-center justify-center rounded-pill border border-border bg-surface px-2.5 text-[11px] font-medium hover:bg-surface-muted transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = _ => SimulateFailoverDrill(),
-            Children = [labelSurface],
-        };
-        btn.Attributes["type"] = "button";
-        btn.Attributes["aria-label"] = "Simulate primary region failover or recovery";
-        btn.Attributes["data-slot"] = "arc-failover-simulate";
-        return btn;
-    }
-
-    private void PaintSimulateButton(DrawingSurfacePaintContext ctx)
-    {
-        var dc = ctx.DrawingContext;
-        var box = ctx.ContentBox;
-        if (box.Width <= 1f || box.Height <= 1f) return;
-
-        var tokens = ArcThemeManager.PeekTokens();
-        RendererPalette.Capture(tokens, ctx.TextEngine);
-
-        var regions = EffectiveRegions;
-        bool primaryDown = _regions.Count > 0 && _regions[0].Health is RegionHealth.Down or RegionHealth.Degraded;
-        string text = primaryDown ? "Recover " + regions[0] : "Fail " + regions[0];
-        var ink = primaryDown ? IllustrationInk.Success : IllustrationInk.Danger;
-
-        var layout = RendererPalette.GetText(ctx.TextEngine, text, small: true, medium: true, mono: false, maxWidth: box.Width);
-        if (layout is not null)
-        {
-            RendererPalette.DrawText(
-                dc,
-                layout,
-                new Point(box.Center.X - layout.Width * 0.5f, box.Center.Y - layout.Height * 0.5f),
-                ink);
+            _regionHealth[0] = RegionHealth.Degraded;
+            _cycleTime = StageDuration + 0.1; // Enter Degrade
+            _manualTargetStep = 3; // Progress through Degrade -> Fail over -> One region
+            _manualElapsed = 0.0;
+            SetStepWithCaption(1);
+            EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
+            MarkStageDirty();
+            SyncExternalAttributes();
         }
-    }
-
-    private void InvalidateSimButton()
-        => (_simBtnSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-
-    internal override void BuildScene()
-    {
-        var labels = _labels;
-        var names = EffectiveRegions;
-        _regions.Clear();
-        _links.Clear();
-
-        const float w = 150f;
-        const float h = 52f;
-        _users = AddNode(new IllustrationNode("users", new Rect(14f, 20f, w, h), ArcIcons.Users, labels.Users, labels.UsersDetail));
-        _balancer = AddNode(new IllustrationNode("balancer", new Rect((float)(SceneW * 0.5 - 85.0), 20f, 170f, h), ArcIcons.Globe, labels.Balancer, labels.BalancerDetail));
-        _toBalancer = AddEdge(new IllustrationEdge(_users, _balancer, IllustrationEdge.Curve(_users.Right, _balancer.Left), curved: true));
-
-        _served = AddLabel(new IllustrationLabel(new Point(_balancer.Bounds.Right + 16f, _balancer.Center.Y - 16f), string.Empty, IllustrationInk.Secondary)
+        else if (regionIndex < _regionHealth.Length)
         {
-            IsMono = true,
-        });
-        _failover = AddLabel(new IllustrationLabel(new Point(_balancer.Bounds.Right + 16f, _balancer.Center.Y + 2f), string.Empty, IllustrationInk.Accent)
-        {
-            IsMono = true,
-        });
-
-        const float top = 104f;
-        const float gap = 16f;
-        float frameWidth = ((float)SceneW - 28f - gap * (names.Count - 1)) / names.Count;
-        for (int i = 0; i < names.Count; i++)
-        {
-            var frame = new Rect(14f + i * (frameWidth + gap), top, frameWidth, (float)SceneH - top - 12f);
-            var group = AddGroup(new IllustrationGroup(frame, names[i]));
-            var app = AddNode(new IllustrationNode($"app{i}", new Rect(frame.Center.X - w * 0.5f, frame.Y + 44f, w, h), ArcIcons.Server, labels.App, labels.AppDetail));
-            var db = AddNode(new IllustrationNode($"db{i}", new Rect(frame.Center.X - w * 0.5f, frame.Y + 134f, w, h), ArcIcons.Database, labels.Database, labels.Replica));
-            var fromBalancer = AddEdge(new IllustrationEdge(_balancer, app, IllustrationEdge.Curve(_balancer.Bottom, app.Top, vertical: true), curved: true));
-            var appToDb = AddEdge(new IllustrationEdge(app, db, IllustrationEdge.Curve(app.Bottom, db.Top, vertical: true), curved: true));
-            _regions.Add(new Region(names[i], group, app, db, fromBalancer, appToDb));
-        }
-
-        for (int i = 0; i < _regions.Count - 1; i++)
-        {
-            var a = _regions[i].Db;
-            var b = _regions[i + 1].Db;
-            _links.Add(AddEdge(new IllustrationEdge(a, b, IllustrationEdge.Curve(a.Right, b.Left), curved: true, dashed: true)));
-        }
-    }
-
-    internal override void BuildScript(IllustrationScript script)
-    {
-        script.At(0.0, () => SetStep(0, _labels.Steady(_regions[_traffic].Name)));
-        if (!IsAutomatic)
-        {
-            return;
-        }
-        script.At(3.0, () => FailRegion(0));
-        script.At(8.6, () => RecoverRegion(0));
-        script.At(11.8, () => FailBack(0));
-        script.At(14.4, static () => { });
-        script.Length = 14.4;
-    }
-
-    internal override void OnRestart()
-    {
-        _primary = 0;
-        _traffic = 0;
-        _trafficClock = 0.0;
-        _replicationClock = 0.0;
-        _failingSince = double.NaN;
-        _requests = 0;
-        for (int i = 0; i < _regions.Count; i++)
-        {
-            var region = _regions[i];
-            region.Health = RegionHealth.Healthy;
-            region.Group.Status = _labels.Healthy;
-            region.Db.Subtitle = i == _primary ? _labels.Primary : _labels.Replica;
-        }
-        for (int i = 0; i < _links.Count; i++)
-        {
-            _links[i].ActiveTone = IllustrationTone.Accent;
-            _links[i].Active.Jump(0.35);
-        }
-        ApplyTraffic(animate: false);
-        _failover.Text = string.Empty;
-        InvalidateBadgeSurface();
-        InvalidateSimButton();
-    }
-
-    internal override void ApplyPoster()
-    {
-        SetStep(0, _labels.Summary);
-        _toBalancer.Active.Jump(0.7);
-        Spawn(_toBalancer, 1.0, delay: -0.5);
-        if (_regions.Count > 0)
-        {
-            Spawn(_regions[0].FromBalancer, 1.0, delay: -0.5);
-            ShowBadge(_regions[0].Db, _labels.Primary, IllustrationTone.Success, ArcIcons.Check, below: true);
-        }
-        for (int i = 0; i < _links.Count; i++)
-        {
-            Spawn(_links[i], 1.0, delay: -0.5);
-        }
-    }
-
-    // ---- State Machine ------------------------------------------------------------------------
-
-    /// <summary>Takes region <paramref name="index"/> down: health checks fail, traffic shifts, and the next database is promoted.</summary>
-    public void FailRegion(int index)
-    {
-        if (index < 0 || index >= _regions.Count || _regions[index].Health is RegionHealth.Down or RegionHealth.Degraded)
-        {
-            return;
-        }
-        var region = _regions[index];
-        var labels = _labels;
-        region.Health = RegionHealth.Degraded;
-        region.Group.SetTone(IllustrationTone.Warning, Now);
-        region.Group.Status = labels.Degraded;
-        _failingSince = Now;
-        SetStep(1, labels.Failing(region.Name));
-        InvalidateSimButton();
-
-        Then(0.8, () =>
-        {
-            MarkRegionDown(index, animate: true);
-            if (_traffic != index && _primary != index)
+            // Failing a standby/replica marks it down without shifting primary away if another healthy region exists
+            _regionHealth[regionIndex] = RegionHealth.Down;
+            if (regionIndex == _primary)
             {
-                return;
-            }
-            int next = NextHealthy(index);
-            if (next < 0)
-            {
-                return;
-            }
-            ShowBadge(_balancer, labels.FailingOver, IllustrationTone.Accent, ArcIcons.RefreshCw, below: true);
-            Then(0.5, () =>
-            {
-                if (_traffic == index)
+                int healthy = FindOtherHealthyRegion(regionIndex);
+                if (healthy >= 0)
                 {
-                    _traffic = next;
-                    ApplyTraffic(animate: true);
-                    _failover.Text = labels.FailoverTime(double.IsNaN(_failingSince) ? 0.0 : Now - _failingSince);
-                    SetStep(2, labels.Shifted(_regions[next].Name));
+                    PromotePrimary(healthy);
                 }
-                Then(0.7, () =>
-                {
-                    HideBadge(_balancer);
-                    if (_primary == index)
-                    {
-                        Promote(next, labels.Promoted);
-                        SetStep(3, labels.PromotedStep(_regions[next].Name));
-                    }
-                });
-            });
-        });
-        NotifySceneMutated();
-    }
-
-    /// <summary>Brings region <paramref name="index"/> back; it catches up as a replica of the current primary.</summary>
-    public void RecoverRegion(int index)
-    {
-        if (index < 0 || index >= _regions.Count || _regions[index].Health is RegionHealth.Healthy or RegionHealth.Recovering)
-        {
-            return;
-        }
-        var region = _regions[index];
-        var labels = _labels;
-        region.Health = RegionHealth.Recovering;
-        region.Group.SetTone(IllustrationTone.Warning, Now);
-        region.Group.Status = labels.Recovering;
-        region.Group.Alarm.Tween(0.0, Now, 0.4);
-        region.App.Muted.Tween(0.0, Now, 0.4);
-        region.Db.Muted.Tween(0.0, Now, 0.4);
-        region.Db.Subtitle = $"{labels.Replica} · {labels.CatchingUp}";
-        for (int i = 0; i < _links.Count; i++)
-        {
-            var link = _links[i];
-            if (ReferenceEquals(link.From, region.Db) || ReferenceEquals(link.To, region.Db))
-            {
-                link.Dim.Tween(0.0, Now, 0.4);
             }
-        }
-        SetStep(4, labels.Recovered(region.Name));
-        for (int k = 0; k < 5; k++)
-        {
-            Replicate(_primary, index, delay: k * 0.16, force: true);
-        }
-        Then(1.6, () =>
-        {
-            region.Health = RegionHealth.Healthy;
-            region.Group.SetTone(IllustrationTone.Success, Now);
-            region.Group.Status = labels.Healthy;
-            region.Db.Subtitle = index == _primary ? labels.Primary : labels.Replica;
-            InvalidateSimButton();
-            NotifySceneMutated();
-        });
-        InvalidateSimButton();
-        NotifySceneMutated();
-    }
-
-    /// <summary>Interactive header drill button: immediately fails over region 0 (promoting next healthy) or recovers it.</summary>
-    private void SimulateFailoverDrill()
-    {
-        if (_regions.Count == 0) return;
-        bool primaryDown = _regions[0].Health is RegionHealth.Down or RegionHealth.Degraded;
-        if (primaryDown)
-        {
-            RecoverRegion(0);
-            if (IsPoster || !IsAutomatic)
-            {
-                var r0 = _regions[0];
-                r0.Health = RegionHealth.Healthy;
-                r0.Group.SetTone(IllustrationTone.Success, Now);
-                r0.Group.Status = _labels.Healthy;
-                FailBack(0);
-            }
-            InvalidateSimButton();
-            NotifySceneMutated();
-            return;
-        }
-
-        // Immediate interactive drill: mark region 0 down, shift traffic, and promote next healthy synchronously.
-        CancelPending();
-        MarkRegionDown(0, animate: !IsPoster);
-        int next = NextHealthy(0);
-        if (next >= 0)
-        {
-            _traffic = next;
-            ApplyTraffic(animate: !IsPoster);
-            _failover.Text = _labels.FailoverTime(1.3);
-            Promote(next, _labels.Promoted);
-            SetStep(3, _labels.PromotedStep(_regions[next].Name));
-        }
-        InvalidateSimButton();
-        NotifySceneMutated();
-    }
-
-    private void MarkRegionDown(int index, bool animate)
-    {
-        var region = _regions[index];
-        var labels = _labels;
-        region.Health = RegionHealth.Down;
-        region.Group.SetTone(IllustrationTone.Danger, Now, animate);
-        region.Group.Status = labels.Down;
-        if (animate)
-        {
-            region.Group.Alarm.Tween(1.0, Now, 0.3);
-            region.App.Muted.Tween(1.0, Now, 0.3);
-            region.Db.Muted.Tween(1.0, Now, 0.3);
-        }
-        else
-        {
-            region.Group.Alarm.Jump(1.0);
-            region.App.Muted.Jump(1.0);
-            region.Db.Muted.Jump(1.0);
-        }
-        region.Db.Subtitle = labels.Unavailable;
-        HideBadge(region.Db);
-        DropPackets(region.FromBalancer);
-        DropPackets(region.AppToDb);
-        for (int i = 0; i < _links.Count; i++)
-        {
-            var link = _links[i];
-            if (ReferenceEquals(link.From, region.Db) || ReferenceEquals(link.To, region.Db))
-            {
-                DropPackets(link);
-                if (animate) link.Dim.Tween(1.0, Now, 0.3);
-                else link.Dim.Jump(1.0);
-            }
+            MarkStageDirty();
         }
     }
 
-    private void FailBack(int index)
+    /// <summary>Triggers recovery and slow-start rebalance for <paramref name="regionIndex"/>.</summary>
+    public void RecoverRegion(int regionIndex)
     {
-        if (index < 0 || index >= _regions.Count || _regions[index].Health != RegionHealth.Healthy)
+        if (regionIndex < 0 || regionIndex >= EffectiveRegions.Count) return;
+        if (GetRegionHealth(regionIndex) == RegionHealth.Healthy) return;
+
+        if (regionIndex == 0)
         {
-            return;
+            _regionHealth[0] = RegionHealth.Recovering;
+            _cycleTime = StageDuration * 4.0 + 0.1; // Enter Recover
+            _manualTargetStep = 5; // Recover -> Rebalance -> Healthy
+            _manualElapsed = 0.0;
+            SetStepWithCaption(4);
+            EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
+            MarkStageDirty();
+            SyncExternalAttributes();
         }
-        var labels = _labels;
-        SetStep(5, labels.Failback(_regions[index].Name));
-        _traffic = index;
-        ApplyTraffic(animate: !IsPoster);
-        _failover.Text = string.Empty;
-        if (_primary != index)
+        else if (regionIndex < _regionHealth.Length)
         {
-            Promote(index, labels.Primary);
+            _regionHealth[regionIndex] = RegionHealth.Healthy;
+            MarkStageDirty();
         }
     }
 
-    private void Promote(int index, string badge)
+    private int FindOtherHealthyRegion(int exclude)
     {
-        var labels = _labels;
-        if (_primary >= 0 && _primary < _regions.Count && _primary != index)
+        int count = Math.Min(EffectiveRegions.Count, _regionHealth.Length);
+        for (int i = 0; i < count; i++)
         {
-            var old = _regions[_primary];
-            old.Db.Subtitle = old.Health == RegionHealth.Down ? labels.Unavailable : labels.Replica;
-            HideBadge(old.Db);
-        }
-        _primary = index;
-        _regions[index].Db.Subtitle = labels.Primary;
-        _regions[index].Db.SetTone(IllustrationTone.Success, Now, !IsPoster);
-        ShowBadge(_regions[index].Db, badge, IllustrationTone.Success, ArcIcons.Check, below: true);
-        Then(1.6, () =>
-        {
-            for (int i = 0; i < _regions.Count; i++)
-            {
-                _regions[i].Db.SetTone(IllustrationTone.Neutral, Now);
-            }
-        });
-        InvalidateBadgeSurface();
-        PrimaryRegionChanged?.Invoke(_regions[index].Name);
-        PrimaryRegionIndexChanged?.Invoke(this, index);
-    }
-
-    private int NextHealthy(int from)
-    {
-        for (int step = 1; step < _regions.Count; step++)
-        {
-            int candidate = (from + step) % _regions.Count;
-            if (_regions[candidate].Health == RegionHealth.Healthy)
-            {
-                return candidate;
-            }
+            if (i != exclude && _regionHealth[i] == RegionHealth.Healthy) return i;
         }
         return -1;
     }
 
-    private void ApplyTraffic(bool animate)
+    internal override void OnOfficialRestart()
     {
-        for (int i = 0; i < _regions.Count; i++)
-        {
-            var edge = _regions[i].FromBalancer;
-            double target = i == _traffic ? 0.8 : 0.0;
-            double dim = _regions[i].Health == RegionHealth.Down ? 1.0 : 0.0;
-            if (animate)
-            {
-                edge.Active.Tween(target, Now, 0.4);
-                edge.Dim.Tween(dim, Now, 0.4);
-            }
-            else
-            {
-                edge.Active.Jump(target);
-                edge.Dim.Jump(dim);
-            }
-            _regions[i].AppToDb.Active.Jump(i == _traffic ? 0.5 : 0.0);
-        }
-        _toBalancer.Active.Jump(0.7);
-        _served.Text = _labels.ServedBy(_regions[_traffic].Name);
-    }
+        _rateScale = 1.0;
+        _rateVel = 0.0;
+        _primary = 0;
+        _traffic = 0;
+        _manualTargetStep = -1;
+        _manualElapsed = 0.0;
+        Array.Fill(_regionHealth, RegionHealth.Healthy);
 
-    private void Then(double seconds, Action action)
-    {
         if (IsPoster)
         {
-            action();
+            // Reduced motion shows settled failover frame (One region / shifting moment)
+            _cycleTime = StageDuration * 2.55;
+            EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
+            SetOfficialStep(2, _labels.Summary);
         }
         else
         {
-            After(seconds, action);
+            _cycleTime = 0.0;
+            EvaluateStateFromClock(0.0, notifyPromotion: false);
         }
     }
 
-    // ---- Traffic, Replication & Canvas Click Interaction --------------------------------------
-
-    internal override void OnSceneTick(double dt)
+    internal override void OnOfficialTick(double dt)
     {
-        _trafficClock += dt;
-        while (_trafficClock >= 0.3)
+        double targetRate = _hoveredPlatform >= 0 ? 0.35 : 1.0;
+        IllustrationArcDrawing.StepCriticallyDampedSpring(ref _rateScale, ref _rateVel, targetRate, omega: 9.0, dt: dt);
+        double scaledDt = dt * _rateScale;
+
+        if (!IsAutomatic)
         {
-            _trafficClock -= 0.3;
-            Spawn(_toBalancer, 0.6, tag: 1);
-        }
-        _replicationClock += dt;
-        if (_replicationClock >= 0.9)
-        {
-            _replicationClock -= 0.9;
-            for (int i = 0; i < _regions.Count; i++)
+            if (_manualTargetStep == 3)
             {
-                if (i != _primary && _regions[i].Health == RegionHealth.Healthy)
+                // Advance Degrade -> Fail over -> One region within ~2.4s so interactive drills feel snappy
+                _manualElapsed += dt;
+                double targetClock = StageDuration * 3.2;
+                _cycleTime = Math.Min(targetClock, _cycleTime + dt * 3.1);
+                EvaluateStateFromClock(_cycleTime, notifyPromotion: true);
+                if (_cycleTime >= targetClock - 0.01)
                 {
-                    Replicate(_primary, i, delay: 0.0, force: false);
+                    _manualTargetStep = -1;
                 }
             }
-        }
-    }
-
-    private void Replicate(int from, int to, double delay, bool force)
-    {
-        if (from == to || from < 0 || from >= _regions.Count || _regions[from].Health == RegionHealth.Down)
-        {
+            else if (_manualTargetStep == 5)
+            {
+                _manualElapsed += dt;
+                double targetClock = StageDuration * 5.95;
+                _cycleTime = Math.Min(targetClock, _cycleTime + dt * 3.5);
+                if (_cycleTime >= targetClock - 0.01)
+                {
+                    _cycleTime = 0.0;
+                    _manualTargetStep = -1;
+                    _regionHealth[0] = RegionHealth.Healthy;
+                }
+                EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
+            }
+            else
+            {
+                // Keep request stream alive while holding current stage weight/health
+                double baseStage = Math.Floor(_cycleTime / StageDuration) * StageDuration;
+                double within = ((_cycleTime - baseStage) + scaledDt) % StageDuration;
+                _cycleTime = baseStage + within;
+                EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
+            }
+            SetOfficialPhase((float)((_cycleTime % CycleDuration) / CycleDuration));
             return;
         }
-        int step = to > from ? 1 : -1;
-        int hop = 0;
-        for (int i = from; i != to; i += step)
+
+        _cycleTime = (_cycleTime + scaledDt) % CycleDuration;
+        EvaluateStateFromClock(_cycleTime, notifyPromotion: true);
+        SetOfficialPhase((float)(_cycleTime / CycleDuration));
+    }
+
+    private void EvaluateStateFromClock(double t, bool notifyPromotion)
+    {
+        double wrapped = ((t % CycleDuration) + CycleDuration) % CycleDuration;
+        int stage = Math.Clamp((int)(wrapped / StageDuration), 0, 5);
+        double p = (wrapped - stage * StageDuration) / StageDuration; // [0..1) inside current stage
+
+        _activeStep = stage;
+        switch (stage)
         {
-            int next = i + step;
-            if (!force && next != to && _regions[next].Health != RegionHealth.Healthy)
+            case 0: // Balanced
+                _primaryWeight = 0.5;
+                _downCubeCount = 0;
+                _failedChecks = 0;
+                _passedChecks = 0;
+                _errorFraction = 0.0;
+                _warmupFraction = 0.0;
+                _regionHealth[0] = RegionHealth.Healthy;
+                _regionHealth[1] = RegionHealth.Healthy;
+                if (notifyPromotion && _primary != 0 && IsAutomatic)
+                {
+                    PromotePrimary(0);
+                }
+                break;
+
+            case 1: // Degrade: instances fail 1..6, health checks fail 1/3 -> 2/3 -> 3/3
+                _primaryWeight = 0.5;
+                _downCubeCount = Math.Clamp((int)Math.Floor(p * 6.8) + 1, 1, 6);
+                _failedChecks = Math.Clamp((int)Math.Floor(p * 3.2) + 1, 1, 3);
+                _passedChecks = 0;
+                _errorFraction = (_downCubeCount / 6.0) * 0.5;
+                _warmupFraction = 0.0;
+                _regionHealth[0] = RegionHealth.Degraded;
+                break;
+
+            case 2: // Fail over: weight shifts smoothly 50% -> 0%
             {
-                return;
+                float ease = IllustrationArcDrawing.EaseInOutCubic((float)p);
+                _primaryWeight = 0.5 * (1.0 - ease);
+                _downCubeCount = 6;
+                _failedChecks = 3;
+                _passedChecks = 0;
+                _errorFraction = _primaryWeight;
+                _warmupFraction = 0.0;
+                _regionHealth[0] = RegionHealth.Down;
+                if (notifyPromotion && p > 0.35 && _primary != 1)
+                {
+                    PromotePrimary(1);
+                }
+                break;
             }
-            var link = _links[Math.Min(i, next)];
-            Spawn(link, ReplicationHop, IllustrationTone.Success, reverse: step < 0, delay: delay + hop * ReplicationHop);
-            hop++;
+
+            case 3: // One region: US East out of rotation, EU West serves 100%
+                _primaryWeight = 0.0;
+                _downCubeCount = 6;
+                _failedChecks = 3;
+                _passedChecks = 0;
+                _errorFraction = 0.0;
+                _warmupFraction = 0.0;
+                _regionHealth[0] = RegionHealth.Down;
+                if (notifyPromotion && _primary != 1)
+                {
+                    PromotePrimary(1);
+                }
+                break;
+
+            case 4: // Recover: cubes turn healthy again, 3 consecutive 200 OK probes pass
+                _primaryWeight = 0.0;
+                _downCubeCount = Math.Clamp(6 - (int)Math.Floor(p * 8.0), 0, 6);
+                _failedChecks = 0;
+                _passedChecks = Math.Clamp((int)Math.Floor(p * 3.2) + 1, 1, 3);
+                _errorFraction = 0.0;
+                _warmupFraction = 0.0;
+                _regionHealth[0] = RegionHealth.Recovering;
+                break;
+
+            case 5: // Rebalance: slow-start warmup 0% -> 100%, weight ramps 0% -> 50%
+            {
+                float ease = IllustrationArcDrawing.EaseInOutCubic((float)p);
+                _warmupFraction = ease;
+                _primaryWeight = 0.5 * ease;
+                _downCubeCount = 0;
+                _failedChecks = 0;
+                _passedChecks = 3;
+                _errorFraction = 0.0;
+                _regionHealth[0] = p > 0.85 ? RegionHealth.Healthy : RegionHealth.Recovering;
+                if (notifyPromotion && IsAutomatic && p > 0.7 && _primary != 0)
+                {
+                    PromotePrimary(0);
+                }
+                break;
+            }
+        }
+
+        if (!IsPoster)
+        {
+            SetStepWithCaption(stage);
         }
     }
 
-    internal override void OnPacketArrived(IllustrationEdge edge, int tag, IllustrationTone tone)
+    private void PromotePrimary(int newPrimary)
     {
-        if (ReferenceEquals(edge, _toBalancer))
+        if (newPrimary == _primary) return;
+        _primary = newPrimary;
+        _traffic = newPrimary;
+        string code = GetRegionCode(newPrimary);
+        PrimaryRegionIndexChanged?.Invoke(this, newPrimary);
+        PrimaryRegionChanged?.Invoke(code);
+    }
+
+    private void SetStepWithCaption(int stage)
+    {
+        string pName = GetRegionDisplayName(0);
+        string sName = GetRegionDisplayName(1);
+        string cap = stage switch
         {
-            var target = _regions[_traffic];
-            if (target.Health != RegionHealth.Down)
+            0 => _labels.BalancedCaption(pName, sName),
+            1 => _labels.DegradeCaption(pName),
+            2 => _labels.FailOverCaption(pName, sName),
+            3 => _labels.OneRegionCaption(sName),
+            4 => _labels.RecoverCaption(pName),
+            _ => _labels.RebalanceCaption(pName, sName),
+        };
+        SetOfficialStep(stage, cap);
+    }
+
+    internal override void OnOfficialHover(Point? scenePoint)
+    {
+        _hoveredPlatform = -1;
+        _hoveredScrubberStep = -1;
+        _playBtnHovered = false;
+        if (scenePoint is not { } pt) return;
+
+        if (_controls)
+        {
+            if (_playBtnRect.Width > 0 && _playBtnRect.Inflate(4f).Contains(pt))
             {
-                Spawn(target.FromBalancer, 0.7, tag: 2);
+                _playBtnHovered = true;
+                return;
             }
-        }
-        else if (tag == 2)
-        {
-            _requests++;
-            for (int i = 0; i < _regions.Count; i++)
+            for (int i = 0; i < _stepRects.Length; i++)
             {
-                var region = _regions[i];
-                if (ReferenceEquals(region.FromBalancer, edge) && region.Health != RegionHealth.Down && _requests % 2 == 0)
+                if (_stepRects[i].Width > 0 && _stepRects[i].Inflate(2f).Contains(pt))
                 {
-                    Spawn(region.AppToDb, 0.35);
+                    _hoveredScrubberStep = i;
+                    return;
                 }
             }
         }
+
+        if (PointInDiamond(pt, UsersCenter, 68f, 40f)) _hoveredPlatform = 0;
+        else if (PointInDiamond(pt, BalancerCenter, 74f, 46f)) _hoveredPlatform = 1;
+        else if (PointInDiamond(pt, PrimaryCenter, 112f, 66f)) _hoveredPlatform = 2;
+        else if (PointInDiamond(pt, SecondaryCenter, 112f, 66f)) _hoveredPlatform = 3;
     }
 
-    internal override bool IsScenePointInteractive(Point scenePoint, IllustrationNode? hitNode)
+    internal override bool IsOfficialPointInteractive(Point scenePoint)
     {
-        if (hitNode is not null) return true;
-        for (int i = 0; i < _regions.Count; i++)
+        if (_controls)
         {
-            if (_regions[i].Group.Bounds.Contains(scenePoint)) return true;
+            if (_playBtnRect.Width > 0 && _playBtnRect.Inflate(4f).Contains(scenePoint)) return true;
+            for (int i = 0; i < _stepRects.Length; i++)
+                if (_stepRects[i].Width > 0 && _stepRects[i].Inflate(2f).Contains(scenePoint)) return true;
+        }
+        return PointInDiamond(scenePoint, PrimaryCenter, 112f, 66f)
+            || PointInDiamond(scenePoint, SecondaryCenter, 112f, 66f)
+            || PointInDiamond(scenePoint, UsersCenter, 68f, 40f)
+            || PointInDiamond(scenePoint, BalancerCenter, 74f, 46f);
+    }
+
+    internal override void OnOfficialClick(Point scenePoint)
+    {
+        if (_controls)
+        {
+            if (_playBtnRect.Width > 0 && _playBtnRect.Inflate(4f).Contains(scenePoint))
+            {
+                TogglePlay();
+                return;
+            }
+            for (int i = 0; i < _stepRects.Length; i++)
+            {
+                if (_stepRects[i].Width > 0 && _stepRects[i].Inflate(2f).Contains(scenePoint))
+                {
+                    GoToStep(i);
+                    return;
+                }
+            }
+        }
+
+        // Clicking Primary platform toggles manual outage/recovery drill
+        if (PointInDiamond(scenePoint, PrimaryCenter, 112f, 66f))
+        {
+            if (GetRegionHealth(0) is RegionHealth.Down or RegionHealth.Degraded)
+                RecoverRegion(0);
+            else
+                FailRegion(0);
+        }
+    }
+
+    internal override bool OnOfficialKeyDown(KeyEvent e)
+    {
+        if (e.PhysicalKey == PhysicalKey.ArrowRight || e.Key == "ArrowRight")
+        {
+            GoToStep((_activeStep + 1) % 6);
+            e.PreventDefault();
+            return true;
+        }
+        if (e.PhysicalKey == PhysicalKey.ArrowLeft || e.Key == "ArrowLeft")
+        {
+            GoToStep((_activeStep + 5) % 6);
+            e.PreventDefault();
+            return true;
+        }
+        if (e.PhysicalKey == PhysicalKey.Home || e.Key == "Home")
+        {
+            GoToStep(0);
+            e.PreventDefault();
+            return true;
+        }
+        if (e.PhysicalKey == PhysicalKey.End || e.Key == "End")
+        {
+            GoToStep(5);
+            e.PreventDefault();
+            return true;
         }
         return false;
     }
 
-    internal override void OnSceneClick(Point scenePoint, IllustrationNode? hitNode)
+    private static bool PointInDiamond(Point p, Point center, float rx, float ry)
+        => MathF.Abs(p.X - center.X) / rx + MathF.Abs(p.Y - center.Y) / ry <= 1.05f;
+
+    internal override bool RenderOfficialArcStage(DrawingContext dc, TextEngine? textEngine, Rect box, double scale)
     {
-        for (int i = 0; i < _regions.Count; i++)
+        var pal = RendererPalette;
+        var tokens = ArcThemeManager.PeekTokens();
+        Color accent = ResolveAccent(tokens);
+        Color fg = pal.ColorOf(IllustrationInk.Foreground);
+        Color secondary = pal.ColorOf(IllustrationInk.Secondary);
+        Color muted = pal.ColorOf(IllustrationInk.Muted);
+        Color line = pal.ColorOf(IllustrationInk.Line);
+        Color strongLine = pal.ColorOf(IllustrationInk.StrongLine);
+        Color surface = pal.ColorOf(IllustrationInk.Surface);
+        Color surfaceMuted = pal.ColorOf(IllustrationInk.SurfaceMuted);
+        Color success = pal.ColorOf(IllustrationInk.Success);
+        Color warning = pal.ColorOf(IllustrationInk.Warning);
+        Color danger = pal.ColorOf(IllustrationInk.Danger);
+
+        Color slabTop = pal.IsDark ? IllustrationArcDrawing.BlendColor(surface, fg, 0.04f) : surface;
+        Color slabLeft = pal.IsDark ? IllustrationArcDrawing.BlendColor(surface, fg, 0.08f) : surfaceMuted;
+        Color slabRight = pal.IsDark ? IllustrationArcDrawing.BlendColor(surface, fg, 0.06f) : IllustrationArcDrawing.BlendColor(surfaceMuted, line, 0.45f);
+        Color slabStroke = strongLine;
+
+        // ---- 1. Dashed ground floor guide lines ----
+        var floorStroke = new Stroke(1f, StrokeCap.Round, StrokeJoin.Round, 4f, [3.5f, 4.5f]);
+        Color floorColor = IllustrationArcDrawing.ScaleAlpha(line, 0.85f);
+        Point usersFloor = new(UsersCenter.X + 44f, UsersCenter.Y + 12f);
+        Point lbFloorLeft = new(BalancerCenter.X - 58f, BalancerCenter.Y + 12f);
+        Point lbFloorRight = new(BalancerCenter.X + 58f, BalancerCenter.Y + 6f);
+        Point priFloor = new(PrimaryCenter.X - 88f, PrimaryCenter.Y + 30f);
+        Point secFloor = new(SecondaryCenter.X - 88f, SecondaryCenter.Y - 12f);
+        dc.DrawLine(usersFloor, lbFloorLeft, floorColor, floorStroke);
+        dc.DrawLine(lbFloorRight, priFloor, floorColor, floorStroke);
+        dc.DrawLine(lbFloorRight, secFloor, floorColor, floorStroke);
+
+        // ---- 2. Compute cube impact flashes from deterministic request stream ----
+        Span<float> priFlash = stackalloc float[6];
+        Span<float> secFlash = stackalloc float[6];
+        double streamT = IsPoster ? 1.25 : _cycleTime;
+        const double reqPeriod = 1.9;
+        const double leg1End = 0.48;
+
+        for (int i = 0; i < RequestPoolSize; i++)
         {
-            if (_regions[i].Group.Bounds.Contains(scenePoint))
+            double phase = ((streamT / reqPeriod) + (i / (double)RequestPoolSize)) % 1.0;
+            if (phase > 0.90)
             {
-                if (_regions[i].Health is RegionHealth.Down or RegionHealth.Degraded)
+                float flash = 1f - (float)((phase - 0.90) / 0.10);
+                bool toPrimary = RouteRequestToPrimary(i, streamT);
+                int cube = (i * 5 + 1) % 6;
+                if (toPrimary)
                 {
-                    RecoverRegion(i);
+                    if (flash > priFlash[cube]) priFlash[cube] = flash;
                 }
                 else
                 {
-                    FailRegion(i);
+                    if (flash > secFlash[cube]) secFlash[cube] = flash;
                 }
-                return;
             }
         }
+
+        // ---- 3. Draw 2.5D Isometric Platforms ----
+        // 3a. Users platform (left)
+        DrawUsersPlatform(dc, UsersCenter, slabTop, slabLeft, slabRight, slabStroke, fg, line, streamT);
+
+        // 3b. Load Balancer two-tier pedestal + circular weight dial (center)
+        DrawBalancerPlatform(dc, BalancerCenter, slabTop, slabLeft, slabRight, slabStroke, accent, fg, line, streamT);
+
+        // 3c. Primary Region platform (top right, 6 isometric cubes)
+        DrawRegionPlatform(
+            dc, PrimaryCenter, slabTop, slabLeft, slabRight, slabStroke,
+            fg, line, strongLine, danger,
+            downCount: _downCubeCount, flashes: priFlash, isHovered: _hoveredPlatform == 2);
+
+        // 3d. Secondary Region platform (bottom right, 6 isometric cubes)
+        DrawRegionPlatform(
+            dc, SecondaryCenter, slabTop, slabLeft, slabRight, slabStroke,
+            fg, line, strongLine, danger,
+            downCount: 0, flashes: secFlash, isHovered: _hoveredPlatform == 3);
+
+        // ---- 4. Parabolic 3D Route Arcs ----
+        Point arcUsersStart = new(UsersCenter.X + 26f, UsersCenter.Y - 12f);
+        Point arcLbIn = new(BalancerCenter.X - 24f, BalancerCenter.Y - 22f);
+        Point arcLbOut = new(BalancerCenter.X + 26f, BalancerCenter.Y - 20f);
+        Point arcPriEnd = new(PrimaryCenter.X - 58f, PrimaryCenter.Y - 6f);
+        Point arcSecEnd = new(SecondaryCenter.X - 52f, SecondaryCenter.Y - 14f);
+
+        Color routeActive = IllustrationArcDrawing.ScaleAlpha(fg, 0.72f);
+        Color routeFailing = IllustrationArcDrawing.ScaleAlpha(danger, 0.82f);
+        Color routeIdle = IllustrationArcDrawing.ScaleAlpha(strongLine, 0.48f);
+
+        // Users -> LB arc
+        DrawQuadArc(dc, arcUsersStart, new Point(282f, 178f), arcLbIn, routeActive, 1.3f);
+
+        // LB -> Primary arc (red during Degrade, faded when weight == 0, active when healthy/warming)
+        Color priRouteColor = _activeStep == 1 || (_activeStep == 2 && _primaryWeight > 0.1)
+            ? routeFailing
+            : _primaryWeight <= 0.01
+                ? routeIdle
+                : IllustrationArcDrawing.BlendColor(routeIdle, routeActive, (float)Math.Min(1.0, _primaryWeight * 2.0));
+        DrawQuadArc(dc, arcLbOut, new Point(564f, 166f), arcPriEnd, priRouteColor, _primaryWeight > 0.02 || _activeStep == 1 ? 1.35f : 1.0f);
+
+        // LB -> Secondary arc
+        DrawQuadArc(dc, arcLbOut, new Point(580f, 268f), arcSecEnd, routeActive, 1.35f);
+
+        // ---- 5. Request Dots + Sliding Floor Shadows ----
+        if (!IsPoster)
+        {
+            for (int i = 0; i < RequestPoolSize; i++)
+            {
+                double phase = ((streamT / reqPeriod) + (i / (double)RequestPoolSize)) % 1.0;
+                if (phase < leg1End)
+                {
+                    float u = IllustrationArcDrawing.EaseInOutQuad((float)(phase / leg1End));
+                    Point pt = EvalQuad(arcUsersStart, new Point(282f, 178f), arcLbIn, u);
+                    Point shadow = new(
+                        IllustrationArcDrawing.Lerp(usersFloor.X, lbFloorLeft.X, u),
+                        IllustrationArcDrawing.Lerp(usersFloor.Y, lbFloorLeft.Y, u));
+                    float lift = MathF.Sin(u * MathF.PI);
+                    dc.FillCircle(shadow, 2.6f - lift * 0.9f, IllustrationArcDrawing.ScaleAlpha(fg, 0.14f * (1f - lift * 0.4f)));
+                    dc.FillCircle(pt, 3.6f, surface);
+                    dc.FillCircle(pt, 2.7f, fg);
+                }
+                else
+                {
+                    float u = IllustrationArcDrawing.EaseInOutQuad((float)((phase - leg1End) / (1.0 - leg1End)));
+                    bool toPrimary = RouteRequestToPrimary(i, streamT);
+                    int cube = (i * 5 + 1) % 6;
+                    bool hitsDown = toPrimary && cube < _downCubeCount;
+
+                    Point ctrl = toPrimary ? new Point(564f, 166f) : new Point(580f, 268f);
+                    Point endPt = toPrimary ? arcPriEnd : arcSecEnd;
+                    Point floorEnd = toPrimary ? priFloor : secFloor;
+
+                    Point pt = EvalQuad(arcLbOut, ctrl, endPt, u);
+                    Point shadow = new(
+                        IllustrationArcDrawing.Lerp(lbFloorRight.X, floorEnd.X, u),
+                        IllustrationArcDrawing.Lerp(lbFloorRight.Y, floorEnd.Y, u));
+
+                    float alpha = u > 0.88f ? (1f - u) / 0.12f : 1f;
+                    Color dotColor = hitsDown && u > 0.55f ? danger : fg;
+                    float lift = MathF.Sin(u * MathF.PI);
+                    dc.FillCircle(shadow, 2.5f - lift * 0.8f, IllustrationArcDrawing.ScaleAlpha(fg, 0.12f * alpha));
+                    dc.FillCircle(pt, 3.6f, IllustrationArcDrawing.ScaleAlpha(surface, alpha));
+                    dc.FillCircle(pt, 2.7f, IllustrationArcDrawing.ScaleAlpha(dotColor, alpha));
+                }
+            }
+        }
+        else
+        {
+            // Poster static dots along active routes
+            Point p1 = EvalQuad(arcUsersStart, new Point(282f, 178f), arcLbIn, 0.45f);
+            Point p2 = EvalQuad(arcLbOut, new Point(580f, 268f), arcSecEnd, 0.42f);
+            Point p3 = EvalQuad(arcLbOut, new Point(580f, 268f), arcSecEnd, 0.74f);
+            dc.FillCircle(p1, 3.2f, fg);
+            dc.FillCircle(p2, 3.2f, fg);
+            dc.FillCircle(p3, 3.2f, fg);
+        }
+
+        // ---- 6. Moving Health Check Probe (GET /healthz or 200 OK) ----
+        if (_activeStep is 1 or 2 or 3 or 4)
+        {
+            double probeT = ((streamT * 0.65) % 1.0);
+            float pu = IsPoster ? 0.82f : (float)Math.Clamp(0.25 + probeT * 0.72, 0.25, 0.96);
+            Point probePt = EvalQuad(arcLbOut, new Point(564f, 166f), arcPriEnd, pu);
+            bool ok = _activeStep == 4;
+            string probeText = ok ? "200 OK" : "GET /healthz";
+            Color ringColor = ok ? success : fg;
+
+            dc.FillCircle(probePt, 4.4f, surface);
+            dc.StrokeCircle(probePt, 4.4f, ringColor, new Stroke(1.6f));
+            IllustrationArcDrawing.DrawStatusPill(
+                dc, pal, textEngine,
+                new Point(probePt.X - 6f, probePt.Y - 22f),
+                probeText,
+                ringColor,
+                hollowDot: false,
+                fillColor: surface,
+                borderColor: ok ? IllustrationArcDrawing.ScaleAlpha(success, 0.55f) : line,
+                textColor: fg,
+                fontSize: 11.5f,
+                mono: true,
+                showDot: false);
+        }
+
+        // ---- 7. Labels, Live Telemetry, Status Pills & Weight Split Bar ----
+        DrawLabelsAndTelemetry(dc, pal, textEngine, accent, fg, secondary, muted, line, surface, success, warning, danger, streamT);
+
+        // ---- 8. Bottom 6-Step Interactive Scrubber & Narration Caption ----
+        if (_controls)
+        {
+            ReadOnlySpan<string> stepLabels =
+            [
+                _labels.StepBalanced,
+                _labels.StepDegrade,
+                _labels.StepFailOver,
+                _labels.StepOneRegion,
+                _labels.StepRecover,
+                _labels.StepRebalance,
+            ];
+
+            double wrapped = ((_cycleTime % CycleDuration) + CycleDuration) % CycleDuration;
+            float stageProg = IsPoster ? 1f : (float)((wrapped - _activeStep * StageDuration) / StageDuration);
+
+            var barRect = new Rect(148f, 528f, 664f, 40f);
+            IllustrationArcDrawing.DrawStepScrubber(
+                dc, pal, textEngine, barRect, stepLabels,
+                activeStep: _activeStep,
+                activeStepProgress: stageProg,
+                isPlaying: CurrentlyPlaying,
+                accentColor: fg,
+                labelAboveBar: false,
+                hidePlayButton: false,
+                hoveredIndex: _hoveredScrubberStep,
+                playBtnHovered: _playBtnHovered,
+                playBtnOut: out _playBtnRect,
+                stepRectsOut: _stepRects);
+
+            if (IsCaptionVisible && !string.IsNullOrEmpty(CurrentCaption))
+            {
+                var capLayout = pal.GetTextSized(textEngine, CurrentCaption, 12f, FontWeight.Normal, maxWidth: 760.0);
+                if (capLayout is not null)
+                {
+                    IllustrationRendererPalette.DrawTextColor(
+                        dc, capLayout,
+                        new Point(LogicalW * 0.5f - capLayout.Width * 0.5f, 582f),
+                        muted);
+                }
+            }
+        }
+
+        // ---- 9. Hover Detail Tag ----
+        if (_hoveredPlatform >= 0)
+        {
+            (Point anchor, string tag, bool above) = _hoveredPlatform switch
+            {
+                0 => (new Point(UsersCenter.X, UsersCenter.Y - 38f), _labels.UsersHover, true),
+                1 => (new Point(BalancerCenter.X, BalancerCenter.Y - 46f), _labels.BalancerHover, true),
+                2 => (new Point(PrimaryCenter.X, PrimaryCenter.Y + 72f), _labels.PrimaryHover, false),
+                _ => (new Point(SecondaryCenter.X, SecondaryCenter.Y - 64f), _labels.SecondaryHover, true),
+            };
+            IllustrationArcDrawing.DrawHoverTag(dc, pal, textEngine, anchor, tag, LogicalW, above: above);
+        }
+
+        return true;
+    }
+
+    private bool RouteRequestToPrimary(int requestIndex, double streamT)
+    {
+        if (_primaryWeight <= 0.001) return false;
+        if (_primaryWeight >= 0.999) return true;
+        // Deterministic stratified routing proportional to _primaryWeight
+        double slot = ((requestIndex * 0.61803398875) + Math.Floor(streamT / 1.9) * 0.27) % 1.0;
+        return slot < _primaryWeight;
+    }
+
+    private static void DrawUsersPlatform(
+        DrawingContext dc,
+        Point c,
+        Color topFill,
+        Color leftFill,
+        Color rightFill,
+        Color stroke,
+        Color fg,
+        Color line,
+        double t)
+    {
+        const float rx = 56f;
+        const float ry = 31f;
+        IllustrationArcDrawing.DrawIsoSlab(
+            dc,
+            new Point(c.X, c.Y - ry),
+            new Point(c.X + rx, c.Y),
+            new Point(c.X, c.Y + ry),
+            new Point(c.X - rx, c.Y),
+            thickness: 11f,
+            topFill, leftFill, rightFill, stroke, 1f);
+
+        // 4 subtle isometric client dots on top face
+        ReadOnlySpan<Point> offsets =
+        [
+            new(0f, -12f),
+            new(-21f, 0f),
+            new(21f, 0f),
+            new(0f, 12f),
+        ];
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            var pt = new Point(c.X + offsets[i].X, c.Y + offsets[i].Y);
+            IllustrationArcDrawing.DrawEllipseOutline(dc, pt, 5.5f, 3.2f, line, 1f);
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(t * 3.2 + i * 1.6));
+            if (pulse > 0.62f)
+            {
+                float alpha = (pulse - 0.62f) / 0.38f;
+                dc.FillCircle(pt, 2.8f, IllustrationArcDrawing.ScaleAlpha(fg, alpha * 0.85f));
+            }
+        }
+    }
+
+    private void DrawBalancerPlatform(
+        DrawingContext dc,
+        Point c,
+        Color topFill,
+        Color leftFill,
+        Color rightFill,
+        Color stroke,
+        Color accent,
+        Color fg,
+        Color line,
+        double t)
+    {
+        // Outer base slab
+        IllustrationArcDrawing.DrawIsoSlab(
+            dc,
+            new Point(c.X, c.Y - 37f),
+            new Point(c.X + 66f, c.Y),
+            new Point(c.X, c.Y + 37f),
+            new Point(c.X - 66f, c.Y),
+            thickness: 12f,
+            topFill, leftFill, rightFill, stroke, 1f);
+
+        // Upper pedestal block
+        var topC = new Point(c.X, c.Y - 12f);
+        IllustrationArcDrawing.DrawIsoSlab(
+            dc,
+            new Point(topC.X, topC.Y - 23f),
+            new Point(topC.X + 41f, topC.Y),
+            new Point(topC.X, topC.Y + 23f),
+            new Point(topC.X - 41f, topC.Y),
+            thickness: 8f,
+            topFill, leftFill, rightFill, stroke, 1f);
+
+        // Circular weight dial on top (isometric ellipse)
+        float dialRx = 24f;
+        float dialRy = 13.5f;
+        IllustrationArcDrawing.DrawEllipseOutline(dc, topC, dialRx, dialRy, line, 2.5f);
+
+        float sweep = (float)(_primaryWeight * MathF.Tau);
+        if (sweep > 0.04f)
+        {
+            IllustrationArcDrawing.DrawEllipticalArc(dc, topC, dialRx, dialRy, -MathF.PI * 0.5f, sweep, fg, 2.6f);
+        }
+
+        // Tiny orbiting indicator inside dial
+        float angle = (float)(t * 1.4);
+        var orb = new Point(topC.X + MathF.Cos(angle) * 6.5f, topC.Y + MathF.Sin(angle) * 3.6f);
+        dc.FillCircle(orb, 2.6f, fg);
+    }
+
+    private static void DrawRegionPlatform(
+        DrawingContext dc,
+        Point c,
+        Color topFill,
+        Color leftFill,
+        Color rightFill,
+        Color stroke,
+        Color fg,
+        Color line,
+        Color strongLine,
+        Color danger,
+        int downCount,
+        ReadOnlySpan<float> flashes,
+        bool isHovered)
+    {
+        const float rx = 104f;
+        const float ry = 58f;
+        IllustrationArcDrawing.DrawIsoSlab(
+            dc,
+            new Point(c.X, c.Y - ry),
+            new Point(c.X + rx, c.Y),
+            new Point(c.X, c.Y + ry),
+            new Point(c.X - rx, c.Y),
+            thickness: 11f,
+            topFill, leftFill, rightFill,
+            isHovered ? fg : stroke,
+            isHovered ? 1.3f : 1f);
+
+        // 2x3 isometric grid of 6 server cubes (back-to-front painter's order!)
+        // u in {0, 1, 2} along top-left -> bottom-right; v in {0, 1} along top-right -> bottom-left
+        int idx = 0;
+        for (int row = 0; row < 2; row++)
+        {
+            for (int col = 0; col < 3; col++)
+            {
+                float du = (col - 1f) * 0.50f;
+                float dv = (row - 0.5f) * 0.62f;
+                float cx = c.X + (du - dv) * 56f;
+                float cy = c.Y + (du + dv) * 31f - 10f;
+
+                bool isDown = idx < downCount;
+                float flash = flashes[idx];
+
+                Color cTop, cLeft, cRight, cStroke;
+                if (isDown)
+                {
+                    cTop = IllustrationArcDrawing.BlendColor(topFill, danger, 0.14f);
+                    cLeft = IllustrationArcDrawing.BlendColor(leftFill, danger, 0.18f);
+                    cRight = IllustrationArcDrawing.BlendColor(rightFill, danger, 0.22f);
+                    cStroke = IllustrationArcDrawing.ScaleAlpha(danger, 0.85f);
+                }
+                else
+                {
+                    cTop = flash > 0.05f ? IllustrationArcDrawing.BlendColor(topFill, fg, flash * 0.34f) : topFill;
+                    cLeft = leftFill;
+                    cRight = rightFill;
+                    cStroke = flash > 0.05f ? IllustrationArcDrawing.BlendColor(strongLine, fg, flash * 0.6f) : strongLine;
+                }
+
+                IllustrationArcDrawing.DrawIsoCube(
+                    dc,
+                    new Point(cx, cy),
+                    halfW: 14.5f,
+                    halfH: 8.2f,
+                    height: 12f,
+                    cTop, cLeft, cRight, cStroke,
+                    strokeWidth: isDown ? 1.15f : 1f);
+                idx++;
+            }
+        }
+    }
+
+    private void DrawLabelsAndTelemetry(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Color accent,
+        Color fg,
+        Color secondary,
+        Color muted,
+        Color line,
+        Color surface,
+        Color success,
+        Color warning,
+        Color danger,
+        double streamT)
+    {
+        // Slight realistic jitter in total req/s (e.g. 11.8k – 12.2k)
+        double jitter = 1.0 + 0.015 * Math.Sin(streamT * 2.1);
+        double totalRps = _requestsPerSecond * jitter;
+        double priRps = totalRps * _primaryWeight;
+        double secRps = totalRps * (1.0 - _primaryWeight);
+        int priPct = (int)Math.Round(_primaryWeight * 100.0);
+        int secPct = 100 - priPct;
+
+        // ---- Users labels (below left slab) ----
+        DrawCenteredText(dc, pal, textEngine, _labels.Users, UsersCenter.X, UsersCenter.Y + 52f, 14f, FontWeight.SemiBold, fg);
+        DrawCenteredText(dc, pal, textEngine, _labels.UsersDetail, UsersCenter.X, UsersCenter.Y + 72f, 12.5f, FontWeight.Normal, muted);
+        IllustrationArcDrawing.DrawStatusPill(
+            dc, pal, textEngine,
+            new Point(UsersCenter.X, UsersCenter.Y + 104f),
+            FormatRps(totalRps),
+            fg, hollowDot: true, surface, line, secondary, fontSize: 11.5f);
+
+        // ---- Load Balancer labels + error pill + weight split bar (below center pedestal) ----
+        var lbTitle = pal.GetTextSized(textEngine, _labels.Balancer, 14f, FontWeight.SemiBold);
+        float lbTitleW = lbTitle?.Width ?? 92f;
+        float lbRowX = BalancerCenter.X - (lbTitleW + 20f) * 0.5f;
+        IllustrationArcDrawing.DrawBrandMark(
+            dc, pal, IllustrationBrandMark.Cloudflare,
+            new Rect(lbRowX, BalancerCenter.Y + 54f, 16f, 16f), fg);
+        if (lbTitle is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(dc, lbTitle, new Point(lbRowX + 20f, BalancerCenter.Y + 53f), fg);
+        }
+        DrawCenteredText(dc, pal, textEngine, _hostname, BalancerCenter.X, BalancerCenter.Y + 75f, 12.5f, FontWeight.Normal, muted, mono: true);
+
+        bool hasErrors = _errorFraction > 0.005;
+        string errText = hasErrors
+            ? string.Create(CultureInfo.InvariantCulture, $"Errors {_errorFraction * 100.0:0.0}%")
+            : _labels.NoErrors;
+        IllustrationArcDrawing.DrawStatusPill(
+            dc, pal, textEngine,
+            new Point(BalancerCenter.X, BalancerCenter.Y + 107f),
+            errText,
+            hasErrors ? danger : success,
+            hollowDot: false,
+            fillColor: hasErrors ? IllustrationArcDrawing.BlendColor(surface, danger, 0.06f) : surface,
+            borderColor: hasErrors ? IllustrationArcDrawing.ScaleAlpha(danger, 0.45f) : line,
+            textColor: fg,
+            fontSize: 11.5f);
+
+        // Weight split bar
+        float barW = 218f;
+        float barX = BalancerCenter.X - barW * 0.5f;
+        float barY = BalancerCenter.Y + 131f;
+        dc.FillRoundRect(new RoundRect(new Rect(barX, barY, barW, 4f), 2f), IllustrationArcDrawing.ScaleAlpha(muted, 0.45f));
+        if (_primaryWeight > 0.005)
+        {
+            dc.FillRoundRect(new RoundRect(new Rect(barX, barY, (float)(barW * _primaryWeight), 4f), 2f), fg);
+        }
+
+        string pName = GetRegionDisplayName(0);
+        string sName = GetRegionDisplayName(1);
+        var leftNameL = pal.GetTextSized(textEngine, pName + " ", 12f, FontWeight.Normal);
+        var leftPctL = pal.GetTextSized(textEngine, $"{priPct}%", 12f, FontWeight.SemiBold, tabular: true);
+        if (leftNameL is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(dc, leftNameL, new Point(barX, barY + 9f), muted);
+            if (leftPctL is not null)
+                IllustrationRendererPalette.DrawTextColor(dc, leftPctL, new Point(barX + leftNameL.Width, barY + 9f), fg);
+        }
+        var rightNameL = pal.GetTextSized(textEngine, sName + " ", 12f, FontWeight.Normal);
+        var rightPctL = pal.GetTextSized(textEngine, $"{secPct}%", 12f, FontWeight.SemiBold, tabular: true);
+        float rightTotalW = (rightNameL?.Width ?? 48f) + (rightPctL?.Width ?? 28f);
+        float rightX = barX + barW - rightTotalW;
+        if (rightNameL is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(dc, rightNameL, new Point(rightX, barY + 9f), muted);
+            if (rightPctL is not null)
+                IllustrationRendererPalette.DrawTextColor(dc, rightPctL, new Point(rightX + rightNameL.Width, barY + 9f), fg);
+        }
+
+        // ---- Primary Region labels (ABOVE top-right slab) ----
+        DrawCenteredText(dc, pal, textEngine, pName, PrimaryCenter.X, 34f, 14f, FontWeight.SemiBold, fg);
+        DrawCenteredText(dc, pal, textEngine, GetRegionCode(0), PrimaryCenter.X, 54f, 12.5f, FontWeight.Normal, muted, mono: true);
+
+        (string priPill, Color priDot, bool priHollow, Color priBorder, Color priFill) = _activeStep switch
+        {
+            0 => (_labels.Healthy, success, false, line, surface),
+            1 => ($"Failed checks {_failedChecks}/3", warning, true, line, surface),
+            2 or 3 => (_labels.OutOfRotation, danger, false, IllustrationArcDrawing.ScaleAlpha(danger, 0.45f), IllustrationArcDrawing.BlendColor(surface, danger, 0.05f)),
+            4 => (_labels.Recovering, fg, true, line, surface),
+            _ => ($"Warming up {(int)Math.Round(_warmupFraction * 100.0)}%", fg, true, line, surface),
+        };
+        IllustrationArcDrawing.DrawStatusPill(
+            dc, pal, textEngine,
+            new Point(PrimaryCenter.X, 86f),
+            priPill, priDot, priHollow, priFill, priBorder, fg, fontSize: 11.5f);
+
+        string priTelemetry = _activeStep switch
+        {
+            1 => $"{FormatRps(priRps)} · 100% errors",
+            2 or 3 or 4 when _primaryWeight < 0.01 => "0 req/s, no traffic",
+            _ => $"{FormatRps(priRps)} · p50 {(int)Math.Round(_latencyMs)} ms",
+        };
+        DrawCenteredText(dc, pal, textEngine, priTelemetry, PrimaryCenter.X, 108f, 12f, FontWeight.Normal, secondary, tabular: true);
+
+        // ---- Secondary Region labels (BELOW bottom-right slab) ----
+        float secBaseY = SecondaryCenter.Y + 68f;
+        DrawCenteredText(dc, pal, textEngine, sName, SecondaryCenter.X, secBaseY, 14f, FontWeight.SemiBold, fg);
+        DrawCenteredText(dc, pal, textEngine, GetRegionCode(1), SecondaryCenter.X, secBaseY + 20f, 12.5f, FontWeight.Normal, muted, mono: true);
+
+        string secPill = secPct > 55 ? $"Serving {secPct}%" : _labels.Healthy;
+        IllustrationArcDrawing.DrawStatusPill(
+            dc, pal, textEngine,
+            new Point(SecondaryCenter.X, secBaseY + 51f),
+            secPill, success, hollowDot: false, surface, line, fg, fontSize: 11.5f);
+
+        double secLatency = _latencyMs + 4.0 + Math.Max(0.0, (1.0 - _primaryWeight) - 0.5) * 22.0;
+        string secTelemetry = $"{FormatRps(secRps)} · p50 {(int)Math.Round(secLatency)} ms";
+        DrawCenteredText(dc, pal, textEngine, secTelemetry, SecondaryCenter.X, secBaseY + 72f, 12f, FontWeight.Normal, secondary, tabular: true);
+    }
+
+    private static string FormatRps(double rps)
+        => rps >= 1000.0
+            ? string.Create(CultureInfo.InvariantCulture, $"{rps / 1000.0:0.0}k req/s")
+            : string.Create(CultureInfo.InvariantCulture, $"{rps:0} req/s");
+
+    private static void DrawCenteredText(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? engine,
+        string text,
+        float cx,
+        float y,
+        float size,
+        FontWeight weight,
+        Color color,
+        bool mono = false,
+        bool tabular = false)
+    {
+        var layout = pal.GetTextSized(engine, text, size, weight, mono: mono, tabular: tabular);
+        if (layout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(dc, layout, new Point(cx - layout.Width * 0.5f, y), color);
+        }
+    }
+
+    private static Point EvalQuad(Point p0, Point p1, Point p2, float t)
+    {
+        float u = 1f - t;
+        return new Point(
+            u * u * p0.X + 2f * u * t * p1.X + t * t * p2.X,
+            u * u * p0.Y + 2f * u * t * p1.Y + t * t * p2.Y);
+    }
+
+    private static void DrawQuadArc(DrawingContext dc, Point p0, Point p1, Point p2, Color color, float thickness)
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(p0);
+        pb.QuadTo(p1, p2);
+        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
     }
 }

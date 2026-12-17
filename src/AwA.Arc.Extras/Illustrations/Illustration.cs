@@ -186,6 +186,12 @@ public partial class Illustration : Component
     /// <summary>Controlled playback state.</summary>
     public bool? IsPlaying { get; set; }
 
+    /// <summary>Official Arc alias for pausing playback (<c>paused</c>).</summary>
+    public bool? Paused { get; set; }
+
+    /// <summary>Optional custom accent color override (defaults to the active theme accent).</summary>
+    public Color? AccentColor { get; set; }
+
     /// <summary>Initial uncontrolled playback state (default true).</summary>
     public bool DefaultPlaying { get; set; } = true;
 
@@ -269,6 +275,10 @@ public partial class Illustration : Component
     {
         get
         {
+            if (UseOfficialArcMode)
+            {
+                return OfficialPacketCount;
+            }
             int count = 0;
             for (int i = 0; i < _packets.Length; i++)
             {
@@ -279,7 +289,7 @@ public partial class Illustration : Component
     }
 
     /// <summary>Current hovered node identifier, or null.</summary>
-    public string? HoveredNodeId => _hovered?.Id;
+    public string? HoveredNodeId => UseOfficialArcMode ? OfficialHoveredId : _hovered?.Id;
 
     // ---- Public Imperative Playback API -------------------------------------------------------
 
@@ -305,6 +315,18 @@ public partial class Illustration : Component
     /// <summary>Restarts the story from step 0 and resets counters and per-run state.</summary>
     public void Restart()
     {
+        if (UseOfficialArcMode)
+        {
+            _time = 0.0;
+            _scriptTime = 0.0;
+            _livePhase = 0f;
+            OnOfficialRestart();
+            InvalidateStage();
+            InvalidateCaptionSurface();
+            SyncLiveAttributes();
+            return;
+        }
+
         if (!UsesSceneGraph)
         {
             _livePhase = 0f;
@@ -342,6 +364,16 @@ public partial class Illustration : Component
     {
         if (seconds <= 0.0 || !double.IsFinite(seconds))
         {
+            return;
+        }
+
+        if (UseOfficialArcMode)
+        {
+            if (_poster) return;
+            _time += seconds;
+            OnOfficialTick(seconds);
+            InvalidateStage();
+            SyncLiveAttributes();
             return;
         }
 
@@ -417,24 +449,135 @@ public partial class Illustration : Component
             return;
         }
 
-        // Default clean architecture diagram with crisp cards, Bézier connectors, and glowing packet
+        // Default clean official-Arc minimalist pipeline (Sources → Transform Core → Destinations)
+        float w = bounds.Width;
+        float h = bounds.Height;
         float cy = bounds.Center.Y;
-        float x1 = bounds.X + bounds.Width * 0.2f;
-        float x2 = bounds.Center.X;
-        float x3 = bounds.X + bounds.Width * 0.8f;
+        float leftX = bounds.X + MathF.Max(24f, w * 0.07f);
+        float cardW = MathF.Min(126f, MathF.Max(78f, w * 0.21f));
+        float cardH = 42f;
+        float rightX = bounds.Right - MathF.Max(24f, w * 0.07f) - cardW;
+        float coreSize = MathF.Min(68f, MathF.Max(52f, h * 0.34f));
+        var coreRect = new Rect(bounds.Center.X - coreSize * 0.5f, cy - coreSize * 0.5f, coreSize, coreSize);
 
-        PaintConnector(dc, new Point(x1 + 36f, cy), new Point(x2 - 36f, cy), palette.BorderStrong);
-        PaintConnector(dc, new Point(x2 + 36f, cy), new Point(x3 - 36f, cy), palette.BorderStrong);
+        float spread = MathF.Min(56f, h * 0.28f);
+        float[] ys = [cy - spread, cy + spread];
+        var strokeLine = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round);
+        Color accent = AccentColor ?? palette.Accent;
 
-        float t1 = (phase * 2f) % 1f;
-        float px = phase < 0.5f ? Lerp(x1 + 36f, x2 - 36f, t1) : Lerp(x2 + 36f, x3 - 36f, t1);
-        dc.FillCircle(new Point(px, cy), 8f, Oklch.WithAlpha(palette.Accent, 0.18));
-        dc.FillCircle(new Point(px, cy), 4.5f, palette.Accent);
+        for (int i = 0; i < 2; i++)
+        {
+            float y = ys[i];
+            var p0 = new Point(leftX + cardW + 4f, y);
+            var p3 = new Point(coreRect.X - 3f, cy + (i == 0 ? -10f : 10f));
+            float dx = (p3.X - p0.X) * 0.52f;
+            var inLut = new CubicCurveLut(p0, new Point(p0.X + dx, p0.Y), new Point(p3.X - dx, p3.Y), p3);
+            dc.StrokePath(inLut.BuildFullPath(), palette.BorderStrong, strokeLine);
 
-        PaintNodeBox(dc, new Rect(x1 - 36f, cy - 22f, 72f, 44f), palette.Surface, palette.BorderStrong, highlighted: phase < 0.25f, palette.Accent);
-        PaintNodeBox(dc, new Rect(x2 - 36f, cy - 22f, 72f, 44f), palette.Surface, palette.BorderStrong, highlighted: phase is >= 0.25f and < 0.75f, palette.Accent);
-        PaintNodeBox(dc, new Rect(x3 - 36f, cy - 22f, 72f, 44f), palette.Surface, palette.BorderStrong, highlighted: phase >= 0.75f, palette.Success);
+            var q0 = new Point(coreRect.Right + 3f, cy + (i == 0 ? -10f : 10f));
+            var q3 = new Point(rightX - 4f, y);
+            float dx2 = (q3.X - q0.X) * 0.52f;
+            var outLut = new CubicCurveLut(q0, new Point(q0.X + dx2, q0.Y), new Point(q3.X - dx2, q3.Y), q3);
+            dc.StrokePath(outLut.BuildFullPath(), palette.BorderStrong, strokeLine);
+
+            // Moving raw hollow dot on in-path, solid accent square on out-path
+            float tIn = (phase + i * 0.5f) % 1f;
+            if (tIn < 0.5f)
+            {
+                float u = IllustrationArcDrawing.EaseInOutCubic(tIn * 2f);
+                inLut.DrawSubTrail(dc, MathF.Max(0f, u - 0.16f), u, Oklch.WithAlpha(palette.Ink, 0.55), 1.75f);
+                var pt = inLut.SampleByFraction(u);
+                dc.FillCircle(pt, 4.2f, palette.Surface);
+                dc.StrokeCircle(pt, 4.2f, palette.Ink, new Stroke(1.7f));
+            }
+            else
+            {
+                float u = IllustrationArcDrawing.EaseInOutCubic((tIn - 0.5f) * 2f);
+                outLut.DrawSubTrail(dc, MathF.Max(0f, u - 0.18f), u, Oklch.WithAlpha(accent, 0.72), 1.85f);
+                var pt = outLut.SampleByFraction(u);
+                dc.FillRoundRect(new RoundRect(new Rect(pt.X - 4.2f, pt.Y - 4.2f, 8.4f, 8.4f), 2f), accent);
+            }
+
+            // Source & destination rounded cards + ports
+            var srcRect = new Rect(leftX, y - cardH * 0.5f, cardW, cardH);
+            var dstRect = new Rect(rightX, y - cardH * 0.5f, cardW, cardH);
+            dc.FillRoundRect(new RoundRect(srcRect, 12f), palette.Surface);
+            dc.StrokeRoundRect(new RoundRect(srcRect, 12f), palette.BorderStrong, new Stroke(1f));
+            dc.FillCircle(p0, 3.2f, palette.Surface);
+            dc.StrokeCircle(p0, 3.2f, palette.BorderStrong, new Stroke(1.1f));
+
+            dc.FillRoundRect(new RoundRect(dstRect, 12f), palette.Surface);
+            dc.StrokeRoundRect(new RoundRect(dstRect, 12f), palette.BorderStrong, new Stroke(1f));
+            dc.FillCircle(q3, 3.2f, palette.Surface);
+            dc.StrokeCircle(q3, 3.2f, palette.BorderStrong, new Stroke(1.1f));
+
+            // Mini placeholder bars inside cards
+            dc.FillRoundRect(new RoundRect(new Rect(srcRect.X + 14f, srcRect.Y + 12f, cardW * 0.44f, 6f), 3f), palette.Ink);
+            dc.FillRoundRect(new RoundRect(new Rect(srcRect.X + 14f, srcRect.Y + 23f, cardW * 0.62f, 4.5f), 2.25f), palette.BorderStrong);
+            dc.FillRoundRect(new RoundRect(new Rect(dstRect.X + 14f, dstRect.Y + 12f, cardW * 0.48f, 6f), 3f), palette.Ink);
+            dc.FillRoundRect(new RoundRect(new Rect(dstRect.X + 14f, dstRect.Y + 23f, cardW * 0.58f, 4.5f), 2.25f), palette.BorderStrong);
+        }
+
+        // Central processing core with double ring & rotating dashed circle
+        dc.FillRoundRect(new RoundRect(coreRect, 16f), palette.Surface);
+        dc.StrokeRoundRect(new RoundRect(coreRect, 16f), palette.BorderStrong, new Stroke(1.25f));
+        dc.StrokeRoundRect(new RoundRect(coreRect.Inflate(-3f), 13.5f), palette.Border, new Stroke(1f));
+        IllustrationArcDrawing.DrawEllipseOutline(
+            dc,
+            coreRect.Center,
+            coreSize * 0.27f,
+            coreSize * 0.27f,
+            palette.Muted,
+            1.2f,
+            dashed: true,
+            dashLen: 3.5f,
+            gapLen: 4f,
+            phaseOffset: -phase * 48f);
+        dc.FillCircle(coreRect.Center, 4.5f, palette.Surface);
+        dc.StrokeCircle(coreRect.Center, 4.5f, palette.Secondary, new Stroke(2f));
     }
+
+    // ---- Official Arc Custom Stage Extension Points -------------------------------------------
+
+    internal virtual bool UseOfficialArcMode => false;
+
+    internal virtual bool ShowDottedBackdrop => !UseOfficialArcMode;
+
+    internal virtual int OfficialPacketCount => 0;
+
+    internal virtual string? OfficialHoveredId => null;
+
+    internal virtual void OnOfficialTick(double dt)
+    {
+    }
+
+    internal virtual void OnOfficialRestart()
+    {
+    }
+
+    internal virtual void OnOfficialHover(Point? scenePoint)
+    {
+    }
+
+    internal virtual void OnOfficialClick(Point scenePoint)
+    {
+    }
+
+    internal virtual bool OnOfficialKeyDown(KeyEvent e) => false;
+
+    internal virtual bool IsOfficialPointInteractive(Point scenePoint) => false;
+
+    internal virtual bool RenderOfficialArcStage(DrawingContext dc, TextEngine? textEngine, Rect box, double scale) => false;
+
+    protected Color ResolveAccent(ArcDesignTokens tokens) => AccentColor ?? tokens.Accent;
+
+    protected void SetOfficialStep(int step, string caption) => SetStep(step, caption);
+
+    protected void SetOfficialPhase(float phase) => _livePhase = Math.Clamp(phase, 0f, 1f);
+
+    protected void MarkStageDirty() => InvalidateStage();
+
+    protected void SyncExternalAttributes() => SyncLiveAttributes();
 
     // ---- Internal Scene Graph Extension Points for Official Subclasses ------------------------
 
@@ -693,13 +836,14 @@ public partial class Illustration : Component
         bool themeChanged = !ReferenceEquals(_lastTokens, tokens);
         _lastTokens = tokens;
 
-        // Sync controlled IsPlaying prop without State writes
-        if (IsPlaying.HasValue)
+        // Sync controlled IsPlaying / Paused props without State writes
+        bool? controlledPlaying = Paused.HasValue ? !Paused.Value : IsPlaying;
+        if (controlledPlaying.HasValue)
         {
-            if (_lastPropIsPlaying != IsPlaying)
+            if (_lastPropIsPlaying != controlledPlaying)
             {
-                _lastPropIsPlaying = IsPlaying;
-                _isPlaying = IsPlaying.Value;
+                _lastPropIsPlaying = controlledPlaying;
+                _isPlaying = controlledPlaying.Value;
                 _userToggledPlay = false;
             }
         }
@@ -722,7 +866,11 @@ public partial class Illustration : Component
             _initialized = true;
             _poster = shouldPoster;
             SyncSubclassProps();
-            if (UsesSceneGraph)
+            if (UseOfficialArcMode)
+            {
+                OnOfficialRestart();
+            }
+            else if (UsesSceneGraph)
             {
                 EnsureSceneBuilt();
                 Restart();
@@ -739,7 +887,11 @@ public partial class Illustration : Component
             if (motionChanged && shouldPoster != _poster)
             {
                 _poster = shouldPoster;
-                if (UsesSceneGraph)
+                if (UseOfficialArcMode)
+                {
+                    OnOfficialRestart();
+                }
+                else if (UsesSceneGraph)
                 {
                     Restart();
                 }
@@ -766,8 +918,64 @@ public partial class Illustration : Component
         _paintBadgeDelegate ??= PaintBadgeSurface;
         _stageBoxChangedDelegate ??= OnStageBoxChanged;
 
-        float targetW = UsesSceneGraph ? MathF.Max(320f, _canvasWidth > 0f ? _canvasWidth : (float)SceneWidth) : MathF.Max(260f, _canvasWidth);
+        float targetW = (UsesSceneGraph || UseOfficialArcMode) ? MathF.Max(320f, _canvasWidth > 0f ? _canvasWidth : (float)SceneWidth) : MathF.Max(260f, _canvasWidth);
         float targetH = ResolveStageHeight();
+
+        // Official Arc illustrations render cleanly inside a minimalist figure container without heavy chrome
+        if (UseOfficialArcMode)
+        {
+            var officialSurface = new DrawingSurface(_paintStageDelegate)
+            {
+                Ref = _canvasRef,
+                Width = targetW,
+                Height = targetH,
+                OnContentBoxChanged = _stageBoxChangedDelegate,
+                Class = "block w-full select-none",
+                Style = FormattableString.Invariant($"height: {targetH:0.##}px;"),
+                OnPointerMove = OnStagePointerMove,
+                OnPointerLeave = OnStagePointerLeave,
+                OnPointerDown = OnStagePointerDown,
+            };
+            officialSurface.Attributes["data-slot"] = SlotName + "-canvas";
+
+            var officialChildren = new NodeList(3) { officialSurface };
+            if (BuildFooterExtra(_livePhase) is { } officialExtra)
+            {
+                officialChildren.Add(officialExtra);
+            }
+            if (!string.IsNullOrEmpty(Caption) && IsCaptionVisible)
+            {
+                officialChildren.Add(new Div
+                {
+                    Class = "mt-2 text-center text-xs text-muted px-2",
+                    Children = [new UIText(Caption!)],
+                });
+            }
+
+            var officialRoot = new Div
+            {
+                Ref = _rootRef,
+                TabIndex = 0,
+                Role = Role.Region,
+                AriaLabel = Label ?? DefaultAccessibleLabel,
+                OnKeyDown = OnRootKeyDown,
+                Children = officialChildren,
+            };
+            officialRoot.Attributes["aria-description"] = CurrentCaption;
+            officialRoot.Attributes["data-playing"] = _isPlaying ? "true" : "false";
+            officialRoot.Attributes["data-poster"] = _poster ? "true" : "false";
+            officialRoot.Attributes["data-step"] = Math.Max(0, _step).ToString(CultureInfo.InvariantCulture);
+            officialRoot.Attributes["data-phase"] = _livePhase.ToString("0.###", CultureInfo.InvariantCulture);
+            officialRoot.Attributes["data-speed"] = Speed.ToString("0.##", CultureInfo.InvariantCulture);
+            officialRoot.Attributes["data-caption"] = CurrentCaption;
+
+            return ArcParts.Style(
+                officialRoot,
+                SlotName,
+                "flex w-full flex-col overflow-hidden rounded-surface bg-surface outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class,
+                Rest);
+        }
 
         // ---- Header ----
         var titleNodes = new NodeList(2)
@@ -968,6 +1176,10 @@ public partial class Illustration : Component
         {
             return MathF.Max(140f, _canvasHeight);
         }
+        if (UseOfficialArcMode)
+        {
+            return MathF.Max(180f, (float)SceneHeight);
+        }
         if (UsesSceneGraph)
         {
             return MathF.Max(180f, (float)SceneHeight + 24f);
@@ -989,7 +1201,12 @@ public partial class Illustration : Component
         if (shouldPoster != _poster || forceRestart)
         {
             _poster = shouldPoster;
-            if (UsesSceneGraph)
+            if (UseOfficialArcMode)
+            {
+                OnOfficialRestart();
+                InvalidateStage();
+            }
+            else if (UsesSceneGraph)
             {
                 EnsureSceneBuilt();
                 Restart();
@@ -1013,6 +1230,10 @@ public partial class Illustration : Component
         _userToggledPlay = true;
         UpdateClock();
         InvalidatePlayGlyphSurface();
+        if (UseOfficialArcMode)
+        {
+            InvalidateStage();
+        }
         SyncLiveAttributes();
         if (notify)
         {
@@ -1355,14 +1576,14 @@ public partial class Illustration : Component
 
     private void ComputeStageTransform(Rect box)
     {
-        if (!UsesSceneGraph || box.Width <= 1f || box.Height <= 1f)
+        if ((!UsesSceneGraph && !UseOfficialArcMode) || box.Width <= 1f || box.Height <= 1f)
         {
             _stageScale = 1.0;
             _stageOffset = new Vector2(box.X, box.Y);
             return;
         }
-        double padX = 16.0;
-        double padY = 12.0;
+        double padX = UseOfficialArcMode ? 8.0 : 16.0;
+        double padY = UseOfficialArcMode ? 6.0 : 12.0;
         double availW = Math.Max(1.0, box.Width - padX * 2.0);
         double availH = Math.Max(1.0, box.Height - padY * 2.0);
         double sw = SceneWidth;
@@ -1395,6 +1616,19 @@ public partial class Illustration : Component
 
     internal void SetHoverScenePoint(Point? scenePoint)
     {
+        if (UseOfficialArcMode)
+        {
+            OnOfficialHover(scenePoint);
+            bool officialInteractive = scenePoint is { } oPt && IsOfficialPointInteractive(oPt);
+            if (officialInteractive != _lastHitCursor)
+            {
+                _lastHitCursor = officialInteractive;
+                _canvasRef.Current?.SetStyleOverride("cursor", officialInteractive ? "pointer" : "default");
+            }
+            InvalidateStage();
+            return;
+        }
+
         if (!UsesSceneGraph) return;
         EnsureSceneBuilt();
 
@@ -1429,25 +1663,33 @@ public partial class Illustration : Component
 
     private void OnStagePointerMove(PointerEvent e)
     {
-        if (!UsesSceneGraph) return;
+        if (!UsesSceneGraph && !UseOfficialArcMode) return;
         var local = ToLocalCanvasPoint(e);
         SetHoverScenePoint(ToScenePoint(local));
     }
 
     private void OnStagePointerLeave(PointerEvent e)
     {
-        if (!UsesSceneGraph) return;
+        if (!UsesSceneGraph && !UseOfficialArcMode) return;
         SetHoverScenePoint(null);
     }
 
     private void OnStagePointerDown(PointerEvent e)
     {
+        if (UseOfficialArcMode)
+        {
+            var local = ToLocalCanvasPoint(e);
+            var scenePt = ToScenePoint(local);
+            OnOfficialClick(scenePt);
+            InvalidateStage();
+            return;
+        }
         if (!UsesSceneGraph) return;
         EnsureSceneBuilt();
-        var local = ToLocalCanvasPoint(e);
-        var scenePt = ToScenePoint(local);
-        var hit = HitTestNode(scenePt);
-        OnSceneClick(scenePt, hit);
+        var local2 = ToLocalCanvasPoint(e);
+        var scenePt2 = ToScenePoint(local2);
+        var hit = HitTestNode(scenePt2);
+        OnSceneClick(scenePt2, hit);
     }
 
     private Point ToLocalCanvasPoint(PointerEvent e)
@@ -1466,6 +1708,11 @@ public partial class Illustration : Component
     private void OnRootKeyDown(KeyEvent e)
     {
         if (e.DefaultPrevented) return;
+        if (UseOfficialArcMode && OnOfficialKeyDown(e))
+        {
+            InvalidateStage();
+            return;
+        }
         if (e.Key is " " or "Space" or "Enter" || e.PhysicalKey is PhysicalKey.Space or PhysicalKey.Enter)
         {
             TogglePlay();
@@ -1491,8 +1738,23 @@ public partial class Illustration : Component
         var tokens = ArcThemeManager.PeekTokens();
         bool paletteChanged = _rendererPalette.Capture(tokens, ctx.TextEngine);
 
+        if (UseOfficialArcMode)
+        {
+            ComputeStageTransform(box);
+            double oScale = _stageScale;
+            var oTransform = Matrix3x2.CreateScale((float)oScale) * Matrix3x2.CreateTranslation(_stageOffset.X, _stageOffset.Y);
+            dc.Save();
+            dc.Transform(oTransform);
+            RenderOfficialArcStage(dc, ctx.TextEngine, new Rect(0f, 0f, (float)SceneWidth, (float)SceneHeight), oScale);
+            dc.Restore();
+            return;
+        }
+
         // 1. Cached dotted frame backdrop (16px grid, 0.9px dots — single DisplayList replay!)
-        _rendererPalette.DrawDotGrid(dc, box);
+        if (ShowDottedBackdrop)
+        {
+            _rendererPalette.DrawDotGrid(dc, box);
+        }
 
         if (!UsesSceneGraph)
         {

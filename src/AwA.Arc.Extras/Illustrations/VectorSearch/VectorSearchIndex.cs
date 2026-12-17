@@ -8,7 +8,13 @@ namespace AwA.Arc;
 /// <param name="Title">What the results list shows.</param>
 /// <param name="Topic">The cluster it belongs to (labels the plot).</param>
 /// <param name="Keywords">Extra words that count toward its embedding but are not shown.</param>
-public sealed record VectorSearchDocument(string Title, string Topic, string? Keywords = null);
+public sealed record VectorSearchDocument(
+    string Title,
+    string Topic,
+    string? Keywords = null,
+    IllustrationBrandMark SourceMark = IllustrationBrandMark.GitHub,
+    double? PlaneX = null,
+    double? PlaneY = null);
 
 /// <summary>One result of a <see cref="VectorSearch"/> query.</summary>
 /// <param name="Document">The matching document.</param>
@@ -61,6 +67,29 @@ internal sealed class VectorSearchIndex
     public IReadOnlyList<VectorSearchDocument> Documents { get; }
 
     public double[][] Vectors { get; }
+
+    /// <summary>Projects a 256-dim embedding onto 16 signed display bars via deterministic random projection.</summary>
+    public static void Project16(double[] vector, double[] bars)
+    {
+        int len = Math.Min(16, bars.Length);
+        Array.Clear(bars, 0, len);
+        if (vector is null || vector.Length == 0) return;
+
+        for (int b = 0; b < len; b++)
+        {
+            double sum = 0.0;
+            uint h = (uint)(0x9E3779B9u * (b + 1));
+            for (int d = 0; d < vector.Length; d++)
+            {
+                h ^= h << 13;
+                h ^= h >> 17;
+                h ^= h << 5;
+                double sign = (h & 1u) == 0 ? 1.0 : -1.0;
+                sum += vector[d] * sign;
+            }
+            bars[b] = sum / Math.Sqrt(vector.Length * 0.25);
+        }
+    }
 
     /// <summary>Each document's 2D map coordinates (unscaled).</summary>
     public (double X, double Y)[] Positions { get; }

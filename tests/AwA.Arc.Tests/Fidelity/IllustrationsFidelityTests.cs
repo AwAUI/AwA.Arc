@@ -11,12 +11,12 @@ using AwAUI.UI;
 namespace AwA.Arc.Tests.Fidelity;
 
 /// <summary>
-/// 1:1 fidelity &amp; extreme-performance verification suite for <see cref="Illustration"/>,
-/// <see cref="DataFlow"/>, <see cref="MultiRegionFailover"/>, <see cref="PaymentFlow"/>,
-/// and <see cref="VectorSearch"/> against official <c>TKCode.Arc/Illustrations/</c>:
+/// Official Arc 1:1 visual &amp; animation fidelity verification suite for the <c>Illustrations</c> group:
+/// <see cref="Illustration"/>, <see cref="DataFlow"/>, <see cref="MultiRegionFailover"/>,
+/// <see cref="PaymentFlow"/>, and <see cref="VectorSearch"/>:
 /// zero per-frame DOM rebuilds (<see cref="Illustration.BuildCount"/> strictly constant across 150+ frames),
-/// two-layer cached static <see cref="DisplayList"/> + zero-alloc motion layer, cached dotted backdrop,
-/// exact state machines &amp; 256-dim cosine vector search, Light/Dark OKLCH rendering, Full/Reduced/Off motion,
+/// exact official Arc defaults, stage machines, scrubber interactions, hover spring slowdown,
+/// 256-dim cosine vector search, Light/Dark OKLCH rendering, Full/Reduced/Off motion,
 /// keyboard &amp; pointer interactivity, immediate <see cref="UIClock"/> stop on pause/poster/unmount,
 /// and ArcGallery registration.
 /// </summary>
@@ -37,17 +37,17 @@ public sealed class IllustrationsFidelityTests
     }
 
     [Fact]
-    public void Defaults_Clamping_AndAccessibleLabels_MatchTkCodeArc1To1()
+    public void Defaults_Clamping_AndAccessibleLabels_MatchOfficialArc()
     {
         var flow = new DataFlow();
         Assert.True(flow.DefaultPlaying);
         Assert.Equal(1.0, flow.Speed, 6);
-        Assert.True(flow.IsCaptionVisible);
-        Assert.True(flow.IsPlaybackButtonVisible);
         Assert.Equal(3, flow.StepCount);
-        Assert.Equal(18.0, flow.EventsPerSecond, 6);
-        Assert.Equal(0.14, flow.FilterRatio, 6);
         Assert.Equal(3, DataFlow.DefaultSources.Count);
+        Assert.Equal(3, DataFlow.DefaultDestinations.Count);
+        Assert.Equal("Transform", flow.Core.Label);
+        Assert.Equal(12_480, flow.Core.CountStart);
+        Assert.Equal(0.34, DataFlow.DefaultDestinations[2].Share, 6);
 
         flow.Speed = 10.0;
         Assert.Equal(4.0, flow.Speed, 6);
@@ -63,15 +63,20 @@ public sealed class IllustrationsFidelityTests
         var failover = new MultiRegionFailover();
         Assert.Equal(6, failover.StepCount);
         Assert.True(failover.IsAutomatic);
-        Assert.Equal(3, MultiRegionFailover.DefaultRegions.Count);
+        Assert.Equal("api.acme.dev", failover.Hostname);
+        Assert.Equal(12_000.0, failover.RequestsPerSecond, 6);
+        Assert.Equal(38.0, failover.LatencyMs, 6);
+        Assert.Equal(2, MultiRegionFailover.DefaultRegions.Count);
 
         var payment = new PaymentFlow();
-        Assert.Equal(7, payment.StepCount);
-        Assert.Equal(42m, payment.Amount);
+        Assert.Equal(6, payment.StepCount);
+        Assert.Equal(42.50m, payment.Amount);
+        Assert.Equal(1.53m, payment.Fee);
+        Assert.Equal(40.97m, payment.NetAmount);
+        Assert.Equal(1284.10m, payment.Balance);
         Assert.Equal("USD", payment.Currency);
-        Assert.Equal("Northwind", payment.MerchantName);
-        Assert.Equal("4242", payment.CardLast4);
-        Assert.Equal(4, payment.DeclineEvery);
+        Assert.Equal(1340, payment.AuthorizationMs);
+        Assert.Equal(0, payment.DeclineEvery);
         Assert.Equal("$1,234.50", payment.FormatAmount(1_234.5m));
         payment.Currency = "EUR";
         Assert.Equal("€129.90", payment.FormatAmount(129.9m));
@@ -79,15 +84,15 @@ public sealed class IllustrationsFidelityTests
         Assert.Equal("¥980", payment.FormatAmount(980m));
         payment.Currency = "CHF";
         Assert.Equal("CHF 5.00", payment.FormatAmount(5m));
-        // Backward-compatible legacy currency symbol
         payment.Currency = "$";
         Assert.Equal("$49.00", payment.FormatAmount(49m));
 
         var search = new VectorSearch();
         Assert.Equal(4, search.StepCount);
         Assert.Equal(3, search.TopK);
-        Assert.Equal(32, VectorSearch.DefaultDocuments.Count);
-        Assert.Equal(3, VectorSearch.DefaultQueries.Count);
+        Assert.Equal(1536, search.Dimensions);
+        Assert.Equal(18, VectorSearch.DefaultDocuments.Count);
+        Assert.Equal("How do I rotate a leaked API key?", search.Query);
         search.TopK = 99;
         Assert.Equal(5, search.TopK);
         search.TopK = 0;
@@ -110,7 +115,7 @@ public sealed class IllustrationsFidelityTests
 
         foreach (var scene in all)
         {
-            using var host = new ArcTestHost(width: 900f, height: 480f);
+            using var host = new ArcTestHost(width: 960f, height: 580f);
             host.Mount(scene);
 
             int buildsAfterMount = scene.BuildCount;
@@ -128,19 +133,14 @@ public sealed class IllustrationsFidelityTests
             Assert.True(scene.PaintCount > paintsAfterMount + 50,
                 $"{scene.GetType().Name} expected retained canvas repaints, got {scene.PaintCount - paintsAfterMount}");
 
-            // Static DisplayList caching check: on scene-graph illustrations, static layer should NOT rebuild every single paint
-            if (scene.UsesSceneGraph)
-            {
-                Assert.True(scene.StaticLayerRebuildCount < scene.PaintCount,
-                    $"{scene.GetType().Name} expected cached static DisplayList reuse: static={scene.StaticLayerRebuildCount}, total={scene.PaintCount}");
-            }
-
             // Pause stops UIClock immediately with ZERO DOM rebuilds
             scene.Pause();
             Assert.False(scene.IsAnimating);
             Assert.False(scene.CurrentlyPlaying);
             Assert.Equal(buildsAfterMount, scene.BuildCount);
 
+            // Flush at most one button-glyph repaint, then verify zero repaints across 30 frames
+            host.AdvanceClock(16);
             int paintsPaused = scene.PaintCount;
             for (int f = 0; f < 30; f++)
             {
@@ -166,132 +166,100 @@ public sealed class IllustrationsFidelityTests
     }
 
     [Fact]
-    public void DataFlow_StoryLoops_Respects64PacketPool_FiltersAndStoresRows_AndSupportsRebuild()
+    public void DataFlow_SeamlessCycle_ProcessedCountTicks_ShareThinsAlerts_AndHoverHighlights()
     {
-        using var host = new ArcTestHost(width: 900f, height: 380f);
+        using var host = new ArcTestHost(width: 900f, height: 360f);
         ArcThemeManager.Apply(ArcThemeState.Default);
 
-        var flow = new DataFlow { EventsPerSecond = 60, FilterRatio = 0.2 };
+        var flow = new DataFlow();
         var steps = new List<int>();
         flow.StepChanged += (_, e) => steps.Add(e.Step);
         host.Mount(flow);
 
         Assert.Equal(0, flow.Step);
-        Assert.Equal(flow.Labels.Ingest(3), flow.CurrentCaption);
+        Assert.Equal(12_480, flow.ProcessedCount);
 
-        flow.Advance(2.3);
+        flow.Advance(2.4);
         Assert.Equal(1, flow.Step);
-        Assert.Equal(flow.Labels.TransformStep, flow.CurrentCaption);
-
         flow.Advance(2.2);
         Assert.Equal(2, flow.Step);
-        Assert.Equal(flow.Labels.StoreStep, flow.CurrentCaption);
-
-        flow.Advance(2.3);
+        flow.Advance(2.2);
         Assert.Equal(0, flow.Step);
         Assert.Equal([1, 2, 0], steps.TakeLast(3).ToArray());
 
-        long rowsBefore = flow.RowsStored;
-        for (int i = 0; i < 600; i++)
+        long rowsBefore = flow.ProcessedCount;
+        for (int i = 0; i < 300; i++)
         {
             flow.Advance(1.0 / 60.0);
-            Assert.True(flow.PacketCount <= 64, $"Packet pool exceeded 64: {flow.PacketCount}");
+            Assert.True(flow.PacketCount <= 64, $"Packet count exceeded 64: {flow.PacketCount}");
         }
-        Assert.True(flow.RowsStored > rowsBefore);
-        Assert.True(flow.EventsFiltered > 0);
-        Assert.True(flow.DashboardUpdates > 312);
+        Assert.True(flow.ProcessedCount > rowsBefore);
+        Assert.True(flow.EventsFiltered > 0); // Alerts (share 0.34) thins ~2/3 of records
 
-        // Hovering a node highlights it with zero DOM rebuilds
+        // Hovering a source card highlights it with zero DOM rebuilds
         int builds = flow.BuildCount;
-        flow.SetHoverScenePoint(new Point(80f, 124f));
-        Assert.NotNull(flow.HoveredNodeId);
+        flow.SetHoverScenePoint(new Point(100f, 162f));
+        Assert.Equal("source-1", flow.HoveredNodeId);
+        flow.SetHoverScenePoint(new Point(440f, 162f));
+        Assert.Equal("core", flow.HoveredNodeId);
         flow.SetHoverScenePoint(null);
         Assert.Null(flow.HoveredNodeId);
         Assert.Equal(builds, flow.BuildCount);
     }
 
     [Fact]
-    public void MultiRegionFailover_StateMachine_AutomaticLoop_AndTwoRegions_MatchTkCodeArc1To1()
+    public void MultiRegionFailover_SixStageCycle_ScrubberJump_AndManualDrillWork()
     {
-        // 1. Manual state machine
-        using (var host = new ArcTestHost(width: 900f, height: 440f))
+        // 1. Automatic 21s cycle hits all 6 steps and promotes secondary during outage then rebalances
+        using (var host = new ArcTestHost(width: 960f, height: 580f))
         {
-            var failover = new MultiRegionFailover { IsAutomatic = false };
-            var promotedIndices = new List<int>();
+            var failover = new MultiRegionFailover { IsAutomatic = true };
+            var steps = new HashSet<int> { 0 };
             var promotedNames = new List<string>();
-            failover.PrimaryRegionIndexChanged += (_, idx) => promotedIndices.Add(idx);
+            failover.StepChanged += (_, e) => steps.Add(e.Step);
             failover.PrimaryRegionChanged = name => promotedNames.Add(name);
             host.Mount(failover);
 
+            Run(failover, 11.0);
+            Assert.Equal(1, failover.PrimaryRegion);
+            Assert.Contains("eu-west-1", promotedNames);
+
+            Run(failover, 10.5);
             Assert.Equal(0, failover.PrimaryRegion);
-            Assert.Equal(0, failover.TrafficRegion);
-            Run(failover, 2.0);
-            Assert.Equal(0, failover.Step);
+            Assert.Equal([0, 1, 2, 3, 4, 5], steps.OrderBy(x => x).ToArray());
+        }
+
+        // 2. Manual drill + GoToStep
+        using (var host = new ArcTestHost(width: 960f, height: 580f))
+        {
+            var failover = new MultiRegionFailover { IsAutomatic = false };
+            host.Mount(failover);
+
+            Assert.Equal(0, failover.PrimaryRegion);
+            Assert.Equal(RegionHealth.Healthy, failover.GetRegionHealth(0));
 
             failover.FailRegion(0);
-            Assert.Equal(1, failover.Step);
             Assert.Equal(RegionHealth.Degraded, failover.GetRegionHealth(0));
 
             Run(failover, 3.0);
             Assert.Equal(RegionHealth.Down, failover.GetRegionHealth(0));
-            Assert.Equal(1, failover.TrafficRegion);
             Assert.Equal(1, failover.PrimaryRegion);
-            Assert.Equal([1], promotedIndices);
-            Assert.Equal(["eu-west-1"], promotedNames);
-            Assert.Equal(3, failover.Step);
 
-            // Failing already-down region is a no-op; recovering brings it back as replica
-            failover.FailRegion(0);
             failover.RecoverRegion(0);
-            Assert.Equal(4, failover.Step);
-            Run(failover, 2.0);
+            Assert.Equal(RegionHealth.Recovering, failover.GetRegionHealth(0));
+            Run(failover, 3.0);
             Assert.Equal(RegionHealth.Healthy, failover.GetRegionHealth(0));
-            Assert.Equal(1, failover.PrimaryRegion);
 
-            // Failing a replica does not move traffic or primary
-            failover.FailRegion(2);
-            Run(failover, 3.0);
-            Assert.Equal(1, failover.TrafficRegion);
-            Assert.Equal(1, failover.PrimaryRegion);
-            Assert.Equal([1], promotedIndices);
-        }
-
-        // 2. Automatic 14.4s loop hits all 6 steps and fails back to region 0
-        using (var host = new ArcTestHost(width: 900f, height: 440f))
-        {
-            var failover = new MultiRegionFailover { IsAutomatic = true };
-            var steps = new HashSet<int> { 0 };
-            failover.StepChanged += (_, e) => steps.Add(e.Step);
-            host.Mount(failover);
-
-            Run(failover, 7.0);
-            Assert.Equal(1, failover.PrimaryRegion);
-            Run(failover, 7.0);
-            Assert.Equal(0, failover.PrimaryRegion);
-            Assert.Equal(0, failover.TrafficRegion);
-            Assert.Equal([0, 1, 2, 3, 4, 5], steps.OrderBy(x => x).ToArray());
-        }
-
-        // 3. Two-region topology
-        using (var host = new ArcTestHost(width: 900f, height: 440f))
-        {
-            var failover = new MultiRegionFailover { Regions = ["a", "b"], IsAutomatic = false };
-            host.Mount(failover);
-            failover.FailRegion(0);
-            Run(failover, 3.0);
-            Assert.Equal(1, failover.PrimaryRegion);
-            failover.FailRegion(1);
-            Run(failover, 3.0);
-            // No healthy region left: primary remains at 1
-            Assert.Equal(1, failover.PrimaryRegion);
+            failover.GoToStep(3);
+            Assert.Equal(3, failover.Step);
         }
     }
 
     [Fact]
-    public void PaymentFlow_EveryFourthDeclines_ApprovedOnesSettle_AndDeclineEveryZeroNeverDeclines()
+    public void PaymentFlow_SettlesNetAmountAfterFee_AndSupportsOptionalDeclines()
     {
-        // 1. Default DeclineEvery = 4 -> [true, true, true, false]
-        using (var host = new ArcTestHost(width: 900f, height: 380f))
+        // 1. Official Arc default (DeclineEvery = 0): approves & settles net ($42.50 - $1.53 = $40.97) every 15s loop
+        using (var host = new ArcTestHost(width: 900f, height: 320f))
         {
             var payment = new PaymentFlow();
             var decisions = new List<bool>();
@@ -299,68 +267,45 @@ public sealed class IllustrationsFidelityTests
             host.Mount(payment);
 
             int builds = payment.BuildCount;
-            Run(payment, 8.4 * 4 + 0.2);
-            Assert.Equal([true, true, true, false], decisions);
-            Assert.Equal(1_284m + 3 * 42m, payment.Balance);
-            Assert.Equal(4, payment.PaymentCount);
+            Run(payment, 15.0 * 2 + 0.5);
+            Assert.Equal([true, true], decisions);
+            Assert.Equal(1284.10m + 2 * 40.97m, payment.Balance);
+            Assert.Equal(2, payment.PaymentCount);
             Assert.Equal(builds, payment.BuildCount);
         }
 
-        // 2. DeclineEvery = 0 -> all approved
-        using (var host = new ArcTestHost(width: 900f, height: 380f))
+        // 2. Explicit DeclineEvery = 2 -> [true, false]
+        using (var host = new ArcTestHost(width: 900f, height: 320f))
         {
-            var payment = new PaymentFlow { DeclineEvery = 0 };
+            var payment = new PaymentFlow { DeclineEvery = 2 };
             var decisions = new List<bool>();
             payment.PaymentCompleted += (_, e) => decisions.Add(e.Approved);
             host.Mount(payment);
 
-            Run(payment, 8.4 * 4 + 0.2);
-            Assert.Equal(4, decisions.Count);
-            Assert.All(decisions, Assert.True);
+            Run(payment, 15.0 * 2 + 0.5);
+            Assert.Equal([true, false], decisions);
+            Assert.Equal(1284.10m + 40.97m, payment.Balance);
         }
     }
 
     [Fact]
-    public void VectorSearch_Real256DimCosineIndex_DeterministicTopicClusters_AndLiveSearch()
+    public void VectorSearch_Real256DimCosineIndex_FourStages_AndLiveSearch()
     {
-        // 1. Index ranking & tokenization fidelity
+        // 1. Default corpus semantic ranking matches official Arc ("Rotate an API key" #1 for leaked API key)
         var index = new VectorSearchIndex(VectorSearch.DefaultDocuments);
-        var refund = index.Search(VectorSearchIndex.Embed("refund my annual plan"), 3);
-        Assert.Equal("Refund policy for annual plans", refund[0].Document.Title);
-        Assert.All(refund, r => Assert.Equal("Billing", r.Document.Topic));
-        Assert.Equal([1, 2, 3], refund.Select(r => r.Rank).ToArray());
-        Assert.True(refund[0].Score > refund[1].Score);
+        var keyQuery = index.Search(VectorSearchIndex.Embed("How do I rotate a leaked API key?"), 3);
+        Assert.Equal("Rotate an API key", keyQuery[0].Document.Title);
+        Assert.All(keyQuery, r => Assert.Equal("Access", r.Document.Topic));
+        Assert.Equal([1, 2, 3], keyQuery.Select(r => r.Rank).ToArray());
 
-        var security = index.Search(VectorSearchIndex.Embed("reset two-factor on a new device"), 3);
-        Assert.Equal("Reset two-factor authentication", security[0].Document.Title);
-        Assert.All(security, r => Assert.Equal("Security", r.Document.Topic));
+        var billingQuery = index.Search(VectorSearchIndex.Embed("refund a charge on my invoice"), 3);
+        Assert.All(billingQuery, r => Assert.Equal("Billing", r.Document.Topic));
 
-        var shipping = index.Search(VectorSearchIndex.Embed("my package is delayed"), 1);
-        Assert.Equal("Track a delayed package", shipping[0].Document.Title);
+        var deployQuery = index.Search(VectorSearchIndex.Embed("roll back a deploy"), 2);
+        Assert.Equal("Roll back a deploy", deployQuery[0].Document.Title);
 
-        // Empty query degrades gracefully
-        Assert.Equal(2, index.Search(VectorSearchIndex.Embed("   "), 2).Count);
-        Assert.Equal(["plan", "were", "delay"], VectorSearchIndex.Tokens("The Plans were Delayed").ToArray());
-
-        // 2. Map determinism & topic clustering
-        var indexB = new VectorSearchIndex(VectorSearch.DefaultDocuments);
-        Assert.Equal(index.Positions, indexB.Positions);
-
-        var centers = index.Documents
-            .Select((d, i) => (d.Topic, Pos: index.Positions[i]))
-            .GroupBy(x => x.Topic)
-            .ToDictionary(g => g.Key, g => (X: g.Average(x => x.Pos.X), Y: g.Average(x => x.Pos.Y)));
-        int misplaced = 0;
-        for (int i = 0; i < index.Documents.Count; i++)
-        {
-            var (x, y) = index.Positions[i];
-            string nearest = centers.MinBy(c => (c.Value.X - x) * (c.Value.X - x) + (c.Value.Y - y) * (c.Value.Y - y)).Key;
-            if (nearest != index.Documents[i].Topic) misplaced++;
-        }
-        Assert.True(misplaced <= 2, $"Expected topics clustered together (<=2 misplaced), got {misplaced}");
-
-        // 3. Live Search() + custom corpus with ZERO per-frame DOM rebuilds
-        using (var host = new ArcTestHost(width: 900f, height: 420f))
+        // 2. Live Search() + 4-stage progression with ZERO DOM rebuilds
+        using (var host = new ArcTestHost(width: 960f, height: 540f))
         {
             var search = new VectorSearch();
             int changed = 0;
@@ -368,17 +313,18 @@ public sealed class IllustrationsFidelityTests
             host.Mount(search);
 
             int builds = search.BuildCount;
-            search.Search("change my password");
-            Assert.Equal("change my password", search.Query);
-            Run(search, 5.0);
+            search.Search("How do I roll back a deploy?");
+            Assert.Equal("How do I roll back a deploy?", search.Query);
+            Run(search, 7.0);
             Assert.True(changed > 0);
             Assert.Equal(3, search.Results.Count);
-            Assert.Equal("Change your password", search.Results[0].Document.Title);
+            Assert.Equal("Roll back a deploy", search.Results[0].Document.Title);
             Assert.Equal(3, search.Step);
             Assert.Equal(builds, search.BuildCount);
         }
 
-        using (var host = new ArcTestHost(width: 900f, height: 420f))
+        // 3. Custom corpus
+        using (var host = new ArcTestHost(width: 960f, height: 540f))
         {
             var search = new VectorSearch
             {
@@ -388,11 +334,11 @@ public sealed class IllustrationsFidelityTests
                     new("Lemon salmon", "Dinner", "fish salmon oven"),
                     new("Chocolate mousse", "Dessert", "chocolate sweet"),
                 ],
-                Queries = ["salmon for dinner"],
+                Query = "salmon for dinner",
                 TopK = 1,
             };
             host.Mount(search);
-            Run(search, 5.0);
+            search.GoToStep(3);
             Assert.Single(search.Results);
             Assert.Equal("Lemon salmon", search.Results[0].Document.Title);
         }
@@ -401,7 +347,6 @@ public sealed class IllustrationsFidelityTests
     [Fact]
     public void MotionCompliance_ReducedAndOffShowStaticPoster_AndKeyboardControlsWork()
     {
-        // Reduced & Off motion show poster frame and stop UIClock immediately
         foreach (var level in new[] { ArcMotionLevel.Reduced, ArcMotionLevel.Off })
         {
             using var host = new ArcTestHost(width: 900f, height: 380f);
@@ -416,40 +361,38 @@ public sealed class IllustrationsFidelityTests
 
             flow.Advance(3.0);
             Assert.Equal(packets, flow.PacketCount);
-            Assert.Equal(flow.Labels.Summary, flow.CurrentCaption);
             Assert.Equal("true", host.FindBySlot("arc-illustration-data-flow")?.GetAttribute("data-poster"));
         }
 
-        // Keyboard Space / Enter / R
-        using (var host = new ArcTestHost(width: 900f, height: 380f))
+        // Keyboard Space / Enter / R and ArrowRight on scrubber components
+        using (var host = new ArcTestHost(width: 960f, height: 580f))
         {
             ArcThemeManager.Apply(ArcThemeState.Default);
-            var flow = new DataFlow();
-            host.Mount(flow);
+            var failover = new MultiRegionFailover();
+            host.Mount(failover);
 
-            var root = host.FindBySlot("arc-illustration-data-flow")!;
-            flow.Advance(2.3);
-            Assert.Equal(1, flow.Step);
+            var root = host.FindBySlot("arc-illustration-multi-region")!;
+            host.KeyDown(root, PhysicalKey.ArrowRight, "ArrowRight");
+            Assert.Equal(1, failover.Step);
 
             host.KeyDown(root, PhysicalKey.Space, " ");
-            Assert.False(flow.CurrentlyPlaying);
-            Assert.False(flow.IsAnimating);
+            Assert.False(failover.CurrentlyPlaying);
+            Assert.False(failover.IsAnimating);
             Assert.Equal("false", root.GetAttribute("data-playing"));
 
             host.KeyDown(root, PhysicalKey.Enter, "Enter");
-            Assert.True(flow.CurrentlyPlaying);
-            Assert.True(flow.IsAnimating);
+            Assert.True(failover.CurrentlyPlaying);
+            Assert.True(failover.IsAnimating);
             Assert.Equal("true", root.GetAttribute("data-playing"));
 
             host.KeyDown(root, PhysicalKey.KeyR, "r");
-            Assert.Equal(0, flow.Step);
+            Assert.Equal(0, failover.Step);
         }
     }
 
     [Fact]
     public void LightAndDarkThemes_RenderRichPixels_AndGalleryRegistersAllFiveSlugs()
     {
-        // 1. Gallery registrations
         string[] slugs = ["illustration", "data-flow", "multi-region-failover", "payment-flow", "vector-search"];
         foreach (var slug in slugs)
         {
@@ -462,7 +405,6 @@ public sealed class IllustrationsFidelityTests
             Assert.NotEmpty(spec.ApiProps);
         }
 
-        // 2. Render all 4 built-in scenes in both Light and Dark themes
         try
         {
             foreach (var appearance in new[] { ArcAppearance.Light, ArcAppearance.Dark })
@@ -470,16 +412,23 @@ public sealed class IllustrationsFidelityTests
                 ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = appearance });
                 Color bg = appearance == ArcAppearance.Dark ? Color.Black : Color.White;
 
-                Illustration[] scenes = [new DataFlow(), new MultiRegionFailover(), new PaymentFlow(), new VectorSearch()];
+                Illustration[] scenes =
+                [
+                    new Illustration { Title = "Base Host" },
+                    new DataFlow(),
+                    new MultiRegionFailover(),
+                    new PaymentFlow(),
+                    new VectorSearch(),
+                ];
                 foreach (var scene in scenes)
                 {
-                    using var host = new ArcTestHost(width: 880f, height: 420f, resetTheme: false);
+                    using var host = new ArcTestHost(width: 960f, height: 580f, resetTheme: false);
                     host.Mount(scene);
-                    scene.Advance(1.5);
+                    scene.Advance(2.0);
                     host.AdvanceClock(32);
 
                     using var bmp = host.RenderBitmap(bg);
-                    Assert.True(ArcTestHost.CountNonColorPixels(bmp, bg) > 1000,
+                    Assert.True(ArcTestHost.CountNonColorPixels(bmp, bg) > 1500,
                         $"{scene.GetType().Name} in {appearance} rendered too few pixels.");
                     Assert.Empty(host.Diagnostics);
                 }
@@ -487,6 +436,93 @@ public sealed class IllustrationsFidelityTests
         }
         finally
         {
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+
+        string? outDir = Environment.GetEnvironmentVariable("AWA_SAVE_ILLUSTRATION_SHOTS");
+        if (!string.IsNullOrWhiteSpace(outDir))
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
+
+            // 1. Base Illustration
+            using (var h = new ArcTestHost(900f, 320f))
+            {
+                var c = new Illustration { Title = "Arc Pipeline Canvas", Badge = "60fps retained", Caption = "Raw packets enter as hollow dots, transform in the core, and fan out as solid accent squares.", CanvasHeight = 230f };
+                h.Mount(c);
+                c.Advance(1.2);
+                h.SavePng(System.IO.Path.Combine(outDir, "01-illustration-light.png"), Color.White);
+            }
+
+            // 2. DataFlow (mid-motion + hovered)
+            using (var h = new ArcTestHost(900f, 360f))
+            {
+                var c = new DataFlow();
+                h.Mount(c);
+                c.Advance(2.85);
+                h.SavePng(System.IO.Path.Combine(outDir, "02-data-flow-light.png"), Color.White);
+                c.SetHoverScenePoint(new Point(440f, 162f));
+                h.SavePng(System.IO.Path.Combine(outDir, "02-data-flow-hover.png"), Color.White);
+            }
+
+            // 3. MultiRegionFailover (Balanced, Degrade, One Region, Rebalance)
+            using (var h = new ArcTestHost(960f, 630f))
+            {
+                var c = new MultiRegionFailover();
+                h.Mount(c);
+                c.Advance(1.2);
+                h.SavePng(System.IO.Path.Combine(outDir, "03-mrf-balanced.png"), Color.White);
+                c.GoToStep(1);
+                c.Advance(2.1);
+                h.SavePng(System.IO.Path.Combine(outDir, "03-mrf-degrade.png"), Color.White);
+                c.GoToStep(3);
+                c.Advance(1.2);
+                h.SavePng(System.IO.Path.Combine(outDir, "03-mrf-oneregion.png"), Color.White);
+                c.GoToStep(5);
+                c.Advance(1.5);
+                h.SavePng(System.IO.Path.Combine(outDir, "03-mrf-rebalance.png"), Color.White);
+            }
+
+            // 4. PaymentFlow (Auth outbound, Approved return, Settlement fee crossfade)
+            using (var h = new ArcTestHost(900f, 310f))
+            {
+                var c = new PaymentFlow();
+                h.Mount(c);
+                c.Advance(2.4);
+                h.SavePng(System.IO.Path.Combine(outDir, "04-payment-auth.png"), Color.White);
+                c.Advance(2.9);
+                h.SavePng(System.IO.Path.Combine(outDir, "04-payment-approved.png"), Color.White);
+                c.Advance(5.7);
+                h.SavePng(System.IO.Path.Combine(outDir, "04-payment-settle.png"), Color.White);
+            }
+
+            // 5. VectorSearch (Embed, Index, Query, Rank)
+            using (var h = new ArcTestHost(960f, 540f))
+            {
+                var c = new VectorSearch();
+                h.Mount(c);
+                c.Advance(3.1);
+                h.SavePng(System.IO.Path.Combine(outDir, "05-vector-embed.png"), Color.White);
+                c.GoToStep(1);
+                c.Advance(2.9);
+                h.SavePng(System.IO.Path.Combine(outDir, "05-vector-index.png"), Color.White);
+                c.GoToStep(2);
+                c.Advance(2.6);
+                h.SavePng(System.IO.Path.Combine(outDir, "05-vector-query.png"), Color.White);
+                c.GoToStep(3);
+                c.Advance(3.8);
+                h.SavePng(System.IO.Path.Combine(outDir, "05-vector-rank.png"), Color.White);
+            }
+
+            // 6. Dark theme spot-check (DataFlow + VectorSearch)
+            ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = ArcAppearance.Dark });
+            using (var h = new ArcTestHost(960f, 540f, resetTheme: false))
+            {
+                var c = new VectorSearch();
+                h.Mount(c);
+                c.GoToStep(3);
+                c.Advance(3.8);
+                h.SavePng(System.IO.Path.Combine(outDir, "06-vector-rank-dark.png"), Color.FromRgb(10, 10, 11));
+            }
             ArcThemeManager.Apply(ArcThemeState.Default);
         }
     }

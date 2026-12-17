@@ -1453,6 +1453,26 @@ internal sealed class CodeEditorSurface : IDisposable
                         dc.StrokeRect(rect, st.Border.Resolve(_palette) ?? _palette.ColorDecoratorBorder, new Stroke(1f));
                     }
 
+                    // Highlight border above selection/text for active find match so selection never hides it.
+                    if (string.Equals(d.Options.ClassName, "arc-find-match-current", StringComparison.Ordinal)
+                        && !d.Options.IsWholeLine
+                        && st.Border.Resolve(_palette) is { } matchBorder)
+                    {
+                        var borderStroke = new Stroke((float)Math.Max(1, st.BorderThickness));
+                        for (var line = firstLine; line <= lastLine; line++)
+                        {
+                            var shaped = GetShapedLine(line, visibleRange);
+                            var sCol = line == r.StartLineNumber ? r.StartColumn : 1;
+                            var eCol = line == r.EndLineNumber ? r.EndColumn : vm.GetLineMaxColumn(line);
+                            var x1 = (float)(_gutterWidth + shaped.GetX(sCol) - scrollLeft);
+                            var x2 = (float)(_gutterWidth + shaped.GetX(eCol) - scrollLeft);
+                            if (x2 <= x1) continue;
+                            var y = (float)(vm.ViewLayout.GetVerticalOffsetForLineNumber(line) - scrollTop);
+                            var h = (float)vm.ViewLayout.GetLineHeightForLineNumber(line);
+                            dc.StrokeRect(new Rect(x1, y, x2 - x1, h), matchBorder, borderStroke);
+                        }
+                    }
+
                     if (st.Underline == DecorationUnderlineKind.None) continue;
                     var color = st.UnderlineBrush.Resolve(_palette) ?? _palette.Error;
 

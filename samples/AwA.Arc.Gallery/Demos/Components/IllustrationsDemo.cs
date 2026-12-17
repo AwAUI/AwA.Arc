@@ -12,9 +12,9 @@ using UIText = AwAUI.UI.Text;
 namespace AwA.Arc.Gallery.Demos.Components;
 
 /// <summary>
-/// Dedicated 1:1 ArcGallery showcases and interactive Playgrounds for <see cref="Illustration"/>,
-/// <see cref="DataFlow"/>, <see cref="MultiRegionFailover"/>, <see cref="PaymentFlow"/>,
-/// and <see cref="VectorSearch"/>, matching official <c>TKCode.Arc/Illustrations/</c>.
+/// Official Arc showcases and interactive Playgrounds for the <c>Illustrations</c> group:
+/// <see cref="Illustration"/>, <see cref="DataFlow"/>, <see cref="MultiRegionFailover"/>,
+/// <see cref="PaymentFlow"/>, and <see cref="VectorSearch"/>.
 /// </summary>
 public static partial class IllustrationsDemo
 {
@@ -44,29 +44,27 @@ public static partial class IllustrationsDemo
             ],
             (values, _) => new Illustration
             {
-                Title = "Edge Request Lifecycle",
-                Badge = "DrawingSurface",
-                Caption = "Packets travel from Edge PoP → API Gateway → Cache → Primary Store with zero per-frame DOM rebuilds.",
+                Title = "Custom Pipeline Illustration",
+                Badge = "60fps retained",
+                Caption = "Raw packets enter as hollow dots, transform in the core, and fan out as solid accent squares.",
                 DefaultPlaying = KnobBool(values, "DefaultPlaying", true),
                 ShowControls = KnobBool(values, "ShowControls", true),
                 IsCaptionVisible = KnobBool(values, "IsCaptionVisible", true),
                 Speed = KnobDouble(values, "Speed", 1.0),
-                CanvasHeight = 200f,
-                OnPaint = PaintEdgeLifecycle,
+                CanvasHeight = 230f,
             },
             values => string.Format(
                 CultureInfo.InvariantCulture,
                 """
                 @using AwA.Arc
 
-                <Illustration Title="Edge Request Lifecycle"
-                              Badge="DrawingSurface"
-                              Caption="Packets travel from Edge PoP → API Gateway → Cache → Primary Store."
+                <Illustration Title="Custom Pipeline Illustration"
+                              Badge="60fps retained"
+                              Caption="Raw packets enter as hollow dots, transform in the core, and fan out as solid accent squares."
                               DefaultPlaying="{0}"
                               ShowControls="{1}"
                               IsCaptionVisible="{2}"
-                              Speed="{3:0.#}"
-                              OnPaint="@PaintEdgeLifecycle" />
+                              Speed="{3:0.#}" />
                 """,
                 KnobBool(values, "DefaultPlaying", true) ? "true" : "false",
                 KnobBool(values, "ShowControls", true) ? "true" : "false",
@@ -77,13 +75,12 @@ public static partial class IllustrationsDemo
                 """
                 new Illustration
                 {{
-                    Title = "Edge Request Lifecycle",
-                    Badge = "DrawingSurface",
+                    Title = "Custom Pipeline Illustration",
+                    Badge = "60fps retained",
                     DefaultPlaying = {0},
                     ShowControls = {1},
                     IsCaptionVisible = {2},
                     Speed = {3:0.#},
-                    OnPaint = (dc, bounds, phase, palette) => DrawPipeline(dc, bounds, phase, palette),
                 }};
                 """,
                 KnobBool(values, "DefaultPlaying", true) ? "true" : "false",
@@ -94,13 +91,33 @@ public static partial class IllustrationsDemo
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Retained DrawingSurface diagram host",
-                    "Framed architecture diagram host with cached dotted backdrop, Play/Pause/Replay/Speed controls, keyboard shortcuts (Space/Enter/R), and custom OnPaint vector callback.",
+                    "Arc retained DrawingSurface host",
+                    "Frameless or titled animated illustration host backed by a zero-DOM-rebuild DrawingSurface, UIClock lifecycle, keyboard shortcuts (Space/Enter/R), and custom OnPaint vector callback.",
+                    _ => new Illustration
+                    {
+                        Title = "Arc Pipeline Canvas",
+                        Badge = "60fps retained",
+                        Caption = "Built-in Arc motion primitives: cubic paths, hollow-to-solid transforms, and theme-reactive OKLCH tokens.",
+                        CanvasHeight = 230f,
+                    },
+                    """
+                    new Illustration
+                    {
+                        Title = "Arc Pipeline Canvas",
+                        Badge = "60fps retained",
+                        Caption = "Built-in Arc motion primitives and theme-reactive OKLCH tokens.",
+                    };
+                    """,
+                    IsHero: true,
+                    Playground: playground),
+                new ComponentDemoSection(
+                    "Custom OnPaint scene",
+                    "Supply an OnPaint delegate to draw any bespoke architectural diagram with live phase [0..1) and active IllustrationPalette tokens.",
                     _ => new Illustration
                     {
                         Title = "Edge Request Lifecycle",
-                        Badge = "60fps retained",
-                        Caption = "Packets travel from Edge PoP → API Gateway → Redis Cache → Primary Store.",
+                        Badge = "Custom OnPaint",
+                        Caption = "Edge PoP → API Gateway → Redis Cache → Primary Store.",
                         CanvasHeight = 200f,
                         OnPaint = PaintEdgeLifecycle,
                     },
@@ -108,23 +125,20 @@ public static partial class IllustrationsDemo
                     new Illustration
                     {
                         Title = "Edge Request Lifecycle",
-                        Badge = "60fps retained",
-                        Caption = "Packets travel from Edge PoP → API Gateway → Redis Cache → Primary Store.",
+                        Badge = "Custom OnPaint",
                         OnPaint = (dc, bounds, phase, pal) => PaintEdgeLifecycle(dc, bounds, phase, pal),
                     };
-                    """,
-                    IsHero: true,
-                    Playground: playground),
+                    """),
                 new ComponentDemoSection(
                     "Reduced motion poster frame",
-                    "Under Reduced or Off motion, Illustration automatically renders a calm static poster frame and stops its animation clock immediately.",
+                    "Under Reduced or Off motion, Illustration immediately stops its clock and renders a calm static poster frame.",
                     _ => new Illustration
                     {
                         Title = "Static Topology Snapshot",
                         Badge = "Reduced motion",
                         Caption = "Zero active timers under Reduced or Off motion.",
                         MotionLevelOverride = ArcMotionLevel.Reduced,
-                        CanvasHeight = 180f,
+                        CanvasHeight = 200f,
                     },
                     """
                     new Illustration
@@ -135,14 +149,14 @@ public static partial class IllustrationsDemo
                     """),
             ],
             [
-                new("Title / Badge / Caption", "string?", "null", "Optional header title, badge pill, and caption override."),
-                new("Label", "string?", "Per-scene", "Accessible region name exposed to screen readers."),
-                new("IsPlaying / DefaultPlaying / Speed", "bool / double", "true / 1.0", "Playback control and speed multiplier (0.25–4)."),
-                new("IsCaptionVisible / IsPlaybackButtonVisible", "bool", "true", "Shows the bottom caption line and round Play/Pause button."),
-                new("OnPaint", "Action<DrawingContext, Rect, float, IllustrationPalette>?", "null", "Custom retained DrawingSurface paint delegate."),
-                new("StepChanged / OnStepChanged", "event / Action", "null", "Raised whenever the story advances to a new step."),
+                new("Title / Badge / Caption", "string?", "null", "Optional frame title, pill badge, and visible caption."),
+                new("Label", "string?", "Per-scene", "Accessible region description for screen readers."),
+                new("IsPlaying / Paused / Speed", "bool / double", "true / 1.0", "Playback control and speed multiplier (0.25–4)."),
+                new("AccentColor", "Color?", "Theme Accent", "Optional accent color override for animated trails and marks."),
+                new("OnPaint", "Action<DrawingContext, Rect, float, IllustrationPalette>?", "null", "Custom retained DrawingSurface paint callback."),
+                new("StepChanged / OnStepChanged", "event / Action", "null", "Raised whenever the illustration advances to a new stage."),
             ],
-            Guidance: "Use Illustration directly for bespoke technical architecture diagrams or one of the four built-in scenes (DataFlow, MultiRegionFailover, PaymentFlow, VectorSearch).");
+            Guidance: "Use Illustration directly for custom architectural diagrams, or pick one of the four official Arc scenes: DataFlow, MultiRegionFailover, PaymentFlow, or VectorSearch.");
     }
 
     // ---- 2. DataFlow --------------------------------------------------------------------------
@@ -152,95 +166,97 @@ public static partial class IllustrationsDemo
         var playground = new ComponentPlaygroundSpec(
             "DataFlow",
             [
-                new PlaygroundKnob("EventsPerSecond", PlaygroundKnobKind.Number, 18.0, Group: "Traffic", Min: 4.0, Max: 60.0, Step: 4.0),
-                new PlaygroundKnob("FilterRatio", PlaygroundKnobKind.Number, 0.14, Group: "Traffic", Min: 0.0, Max: 0.5, Step: 0.05),
                 new PlaygroundKnob("Speed", PlaygroundKnobKind.Number, 1.0, Group: "Playback", Min: 0.5, Max: 3.0, Step: 0.5),
+                new PlaygroundKnob("Paused", PlaygroundKnobKind.Switch, false, Group: "Playback"),
+                new PlaygroundKnob("AlertsShare", PlaygroundKnobKind.Number, 0.34, Group: "Routing", Min: 0.1, Max: 1.0, Step: 0.1),
             ],
-            (values, _) => new DataFlow
+            (values, _) =>
             {
-                EventsPerSecond = KnobDouble(values, "EventsPerSecond", 18.0),
-                FilterRatio = KnobDouble(values, "FilterRatio", 0.14),
-                Speed = KnobDouble(values, "Speed", 1.0),
+                double share = KnobDouble(values, "AlertsShare", 0.34);
+                return new DataFlow
+                {
+                    Speed = KnobDouble(values, "Speed", 1.0),
+                    Paused = KnobBool(values, "Paused", false),
+                    Destinations =
+                    [
+                        new("Warehouse", "Every record", "Stored in full for analysis", 1.0, IllustrationBrandMark.Warehouse),
+                        new("Dashboard", "Live metrics", "Rolled up into metrics each minute", 1.0, IllustrationBrandMark.Dashboard),
+                        new("Alerts", "Slack", "Only unusual records reach #data-alerts", share, IllustrationBrandMark.Slack),
+                    ],
+                };
             },
             values => string.Format(
                 CultureInfo.InvariantCulture,
                 """
                 @using AwA.Arc
 
-                <DataFlow EventsPerSecond="{0:0}"
-                          FilterRatio="{1:0.##}"
-                          Speed="{2:0.#}" />
+                <DataFlow Speed="{0:0.#}"
+                          Paused="{1}" />
                 """,
-                KnobDouble(values, "EventsPerSecond", 18.0),
-                KnobDouble(values, "FilterRatio", 0.14),
-                KnobDouble(values, "Speed", 1.0)),
+                KnobDouble(values, "Speed", 1.0),
+                KnobBool(values, "Paused", false) ? "true" : "false"),
             values => string.Format(
                 CultureInfo.InvariantCulture,
                 """
                 new DataFlow
                 {{
-                    EventsPerSecond = {0:0},
-                    FilterRatio = {1:0.##},
-                    Speed = {2:0.#},
+                    Speed = {0:0.#},
+                    Paused = {1},
                 }};
                 """,
-                KnobDouble(values, "EventsPerSecond", 18.0),
-                KnobDouble(values, "FilterRatio", 0.14),
-                KnobDouble(values, "Speed", 1.0)));
+                KnobDouble(values, "Speed", 1.0),
+                KnobBool(values, "Paused", false) ? "true" : "false"));
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Event ingestion & batch transform pipeline",
-                    "Events stream from Web app, Mobile, and Webhooks into a buffered event stream (live depth meter), pull into batch Transform (spinning busy ring + red filtered drops), and commit to Warehouse and live Dashboards. Hover any node to trace its edges or click a source to emit a burst.",
-                    _ => new DataFlowHeroShowcase(),
+                    "Sources → Transform core → Destinations",
+                    "Official Arc Data Flow: App, Database (Supabase), and Events (Stripe webhooks) emit hollow dots along curved paths into the Transform core (rotating dashed ring + ripple + live processed count), where they morph into solid accent squares and fan out to Warehouse, Dashboard, and Alerts (Slack, share: 0.34). Hover any node to slow the flow and highlight its path.",
+                    _ => new DataFlow(),
                     """
                     new DataFlow
                     {
-                        EventsPerSecond = 18,
-                        FilterRatio = 0.14,
+                        Sources = DataFlow.DefaultSources,
+                        Destinations = DataFlow.DefaultDestinations,
+                        Core = new DataFlowCore("Transform", CountLabel: "processed", CountStart: 12_480),
                     };
                     """,
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
-                    "Custom sources & reduced-motion poster",
-                    "Supply up to 4 custom domain sources and inspect the calm steady-state poster frame under Reduced motion.",
+                    "Custom pipeline & reduced-motion poster",
+                    "Configure domain Sources, Destinations (with per-destination Share thinning), and Core metadata. Reduced motion renders a still frame with raw dots on incoming paths and solid squares on outgoing paths.",
                     _ => new DataFlow
                     {
-                        Title = "Billing Telemetry Pipeline",
-                        EventsPerSecond = 12,
-                        FilterRatio = 0.08,
                         MotionLevelOverride = ArcMotionLevel.Reduced,
+                        Core = new DataFlowCore("Enrich", CountLabel: "events", CountStart: 48_210),
                         Sources =
                         [
-                            new("Checkout API", "Stripe webhooks"),
-                            new("Metering", "usage counters"),
-                            new("Invoicing", "ledger events"),
-                            new("Alerts", "threshold triggers"),
+                            new("Checkout", "Stripe", "Card charges and refunds", IllustrationBrandMark.Stripe),
+                            new("Postgres", "Supabase", "Row changes via CDC", IllustrationBrandMark.Supabase),
+                            new("Webhooks", "Partner API", "Signed HTTP deliveries", IllustrationBrandMark.Webhook),
+                        ],
+                        Destinations =
+                        [
+                            new("Warehouse", "Every record", "Stored in full", 1.0, IllustrationBrandMark.Warehouse),
+                            new("Metrics", "Live KPIs", "Minute rollups", 1.0, IllustrationBrandMark.Dashboard),
+                            new("Incidents", "Slack", "Anomalies only", 0.34, IllustrationBrandMark.Slack),
                         ],
                     },
                     """
                     new DataFlow
                     {
-                        Title = "Billing Telemetry Pipeline",
                         MotionLevelOverride = ArcMotionLevel.Reduced,
-                        Sources =
-                        [
-                            new("Checkout API", "Stripe webhooks"),
-                            new("Metering", "usage counters"),
-                            new("Invoicing", "ledger events"),
-                            new("Alerts", "threshold triggers"),
-                        ],
+                        Core = new DataFlowCore("Enrich", CountLabel: "events", CountStart: 48_210),
                     };
                     """),
             ],
             [
-                new("EventsPerSecond", "double", "18", "Upstream event ingestion rate (1–60 events/s)."),
-                new("FilterRatio", "double", "0.14", "Fraction of events filtered out red at the transform stage (0–0.5)."),
-                new("Sources", "IReadOnlyList<DataFlowSource>?", "DefaultSources (3)", "Up to 4 event producer nodes with Lucide glyphs."),
-                new("Labels", "DataFlowLabels", "Default", "All node titles, readouts, and step captions for localization."),
-                new("RowsStored / EventsFiltered", "long", "Live", "Counters updated as clean and filtered events complete."),
+                new("Sources", "IReadOnlyList<DataFlowSource>?", "App, Database, Events", "Left-column producers with label, meta, hover detail, and brand mark."),
+                new("Destinations", "IReadOnlyList<DataFlowDestination>?", "Warehouse, Dashboard, Alerts", "Right-column consumers with Share (0–1) thinning (Alerts defaults to 0.34)."),
+                new("Core", "DataFlowCore", "Transform / 12,480 processed", "Central processing core label, hover tag, count word, and starting count."),
+                new("Speed / Paused", "double / bool", "1.0 / false", "Pace multiplier (6.6s seamless cycle at 1×) and pause state."),
+                new("AccentColor", "Color?", "Theme Accent", "Color of processed squares, outgoing trails, and active highlights."),
             ]);
     }
 
@@ -251,21 +267,16 @@ public static partial class IllustrationsDemo
         var playground = new ComponentPlaygroundSpec(
             "MultiRegionFailover",
             [
-                new PlaygroundKnob("IsAutomatic", PlaygroundKnobKind.Switch, true, Group: "Mode"),
-                new PlaygroundKnob(
-                    "Topology",
-                    PlaygroundKnobKind.Choice,
-                    "3 regions",
-                    Group: "Regions",
-                    Choices: [new("3 regions", "3 regions"), new("2 regions", "2 regions")]),
+                new PlaygroundKnob("RequestsPerSecond", PlaygroundKnobKind.Number, 12000.0, Group: "Traffic", Min: 2000.0, Max: 50000.0, Step: 2000.0),
+                new PlaygroundKnob("LatencyMs", PlaygroundKnobKind.Number, 38.0, Group: "Traffic", Min: 15.0, Max: 120.0, Step: 5.0),
+                new PlaygroundKnob("Controls", PlaygroundKnobKind.Switch, true, Group: "Chrome"),
                 new PlaygroundKnob("Speed", PlaygroundKnobKind.Number, 1.0, Group: "Playback", Min: 0.5, Max: 3.0, Step: 0.5),
             ],
             (values, _) => new MultiRegionFailover
             {
-                IsAutomatic = KnobBool(values, "IsAutomatic", true),
-                Regions = KnobString(values, "Topology", "3 regions") == "2 regions"
-                    ? ["us-west-2", "eu-west-1"]
-                    : MultiRegionFailover.DefaultRegions,
+                RequestsPerSecond = KnobDouble(values, "RequestsPerSecond", 12000.0),
+                LatencyMs = KnobDouble(values, "LatencyMs", 38.0),
+                Controls = KnobBool(values, "Controls", true),
                 Speed = KnobDouble(values, "Speed", 1.0),
             },
             values => string.Format(
@@ -273,62 +284,81 @@ public static partial class IllustrationsDemo
                 """
                 @using AwA.Arc
 
-                <MultiRegionFailover IsAutomatic="{0}"
-                                     Speed="{1:0.#}" />
+                <MultiRegionFailover Hostname="api.acme.dev"
+                                     RequestsPerSecond="{0:0}"
+                                     LatencyMs="{1:0}"
+                                     Controls="{2}"
+                                     Speed="{3:0.#}" />
                 """,
-                KnobBool(values, "IsAutomatic", true) ? "true" : "false",
+                KnobDouble(values, "RequestsPerSecond", 12000.0),
+                KnobDouble(values, "LatencyMs", 38.0),
+                KnobBool(values, "Controls", true) ? "true" : "false",
                 KnobDouble(values, "Speed", 1.0)),
             values => string.Format(
                 CultureInfo.InvariantCulture,
                 """
                 new MultiRegionFailover
                 {{
-                    IsAutomatic = {0},
-                    Speed = {1:0.#},
+                    Hostname = "api.acme.dev",
+                    RequestsPerSecond = {0:0},
+                    LatencyMs = {1:0},
+                    Controls = {2},
+                    Speed = {3:0.#},
                 }};
                 """,
-                KnobBool(values, "IsAutomatic", true) ? "true" : "false",
+                KnobDouble(values, "RequestsPerSecond", 12000.0),
+                KnobDouble(values, "LatencyMs", 38.0),
+                KnobBool(values, "Controls", true) ? "true" : "false",
                 KnobDouble(values, "Speed", 1.0)));
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Active-standby multi-region failover",
-                    "Global load balancer routes worldwide users to the active primary region while streaming green replication packets across standby regions. Click any region box directly on the canvas or use the Fail button to simulate a regional outage and automatic database promotion.",
+                    "2.5D isometric failover stage",
+                    "Official Arc Multi-Region Failover: worldwide users stream requests along parabolic 3D arcs with floor shadows through a global load balancer (circular weight dial + split bar) to two 6-instance isometric region slabs. Click any scrubber step (Balanced, Degrade, Fail over, One region, Recover, Rebalance) or click US East to jump directly.",
                     toasts => new MultiRegionHeroShowcase { Toasts = toasts },
                     """
                     new MultiRegionFailover
                     {
-                        Regions = ["us-east-1", "eu-west-1", "ap-southeast-1"],
-                        IsAutomatic = true,
-                        PrimaryRegionChanged = region => Log($"Promoted {region}"),
+                        Hostname = "api.acme.dev",
+                        RequestsPerSecond = 12_000,
+                        LatencyMs = 38,
+                        Regions = ["us-east-1", "eu-west-1"],
                     };
                     """,
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
-                    "Two-region manual drill",
-                    "Set IsAutomatic = false and supply two regions to run on-demand failover drills by clicking either region frame.",
+                    "Custom regions & reduced-motion failover frame",
+                    "Customize Hostname, region codes/names, and baseline traffic; under Reduced motion the stage shows the settled failover state and the step bar switches between settled frames.",
                     _ => new MultiRegionFailover
                     {
-                        Title = "Dual-Region Active / Standby",
-                        Regions = ["us-west-2", "eu-west-1"],
-                        IsAutomatic = false,
+                        Hostname = "edge.northwind.cloud",
+                        RequestsPerSecond = 24_000,
+                        LatencyMs = 29,
+                        Regions = ["us-west-2", "ap-northeast-1"],
+                        PrimaryRegionLabel = "US West",
+                        SecondaryRegionLabel = "Tokyo",
+                        MotionLevelOverride = ArcMotionLevel.Reduced,
                     },
                     """
                     new MultiRegionFailover
                     {
-                        Regions = ["us-west-2", "eu-west-1"],
-                        IsAutomatic = false,
+                        Hostname = "edge.northwind.cloud",
+                        RequestsPerSecond = 24_000,
+                        Regions = ["us-west-2", "ap-northeast-1"],
+                        PrimaryRegionLabel = "US West",
+                        SecondaryRegionLabel = "Tokyo",
+                        MotionLevelOverride = ArcMotionLevel.Reduced,
                     };
                     """),
             ],
             [
-                new("Regions", "IReadOnlyList<string>?", "3 regions", "2 or 3 cloud region frames."),
-                new("IsAutomatic", "bool", "true", "Plays the full outage → failover → recovery → failback loop automatically."),
-                new("PrimaryRegion / TrafficRegion", "int", "0", "0-based indices of the current primary DB and active traffic region."),
-                new("FailRegion(i) / RecoverRegion(i)", "method", "—", "Programmatically drives the exact regional health state machine."),
-                new("PrimaryRegionChanged", "Action<string>?", "null", "Invoked with the promoted region name."),
+                new("Hostname", "string", "\"api.acme.dev\"", "Hostname displayed beneath the load balancer pedestal."),
+                new("RequestsPerSecond / LatencyMs", "double", "12000 / 38", "Total user traffic and baseline primary p50 latency."),
+                new("Regions", "IReadOnlyList<string>?", "us-east-1, eu-west-1", "Region codes displayed above/below the two 6-instance slabs."),
+                new("Controls / IsAutomatic", "bool", "true / true", "Shows the 6-step interactive scrubber and loops automatically."),
+                new("GoToStep(i) / FailRegion(i) / RecoverRegion(i)", "method", "—", "Jump to any stage or drive manual outage/recovery drills."),
             ]);
     }
 
@@ -339,20 +369,22 @@ public static partial class IllustrationsDemo
         var playground = new ComponentPlaygroundSpec(
             "PaymentFlow",
             [
-                new PlaygroundKnob("Amount", PlaygroundKnobKind.Number, 42.0, Group: "Order", Min: 10.0, Max: 500.0, Step: 10.0),
+                new PlaygroundKnob("Amount", PlaygroundKnobKind.Number, 42.5, Group: "Order", Min: 10.0, Max: 500.0, Step: 5.0),
+                new PlaygroundKnob("Fee", PlaygroundKnobKind.Number, 1.53, Group: "Order", Min: 0.0, Max: 25.0, Step: 0.5),
                 new PlaygroundKnob(
                     "Currency",
                     PlaygroundKnobKind.Choice,
                     "USD",
                     Group: "Order",
                     Choices: [new("USD", "USD"), new("EUR", "EUR"), new("GBP", "GBP"), new("JPY", "JPY")]),
-                new PlaygroundKnob("DeclineEvery", PlaygroundKnobKind.Number, 4, Group: "Risk", Min: 0, Max: 6, Step: 1, IsInteger: true),
+                new PlaygroundKnob("HideSteps", PlaygroundKnobKind.Switch, false, Group: "Chrome"),
             ],
             (values, _) => new PaymentFlow
             {
-                Amount = (decimal)KnobDouble(values, "Amount", 42.0),
+                Amount = (decimal)KnobDouble(values, "Amount", 42.5),
+                Fee = (decimal)KnobDouble(values, "Fee", 1.53),
                 Currency = KnobString(values, "Currency", "USD"),
-                DeclineEvery = KnobInt(values, "DeclineEvery", 4),
+                HideSteps = KnobBool(values, "HideSteps", false),
             },
             values => string.Format(
                 CultureInfo.InvariantCulture,
@@ -360,71 +392,83 @@ public static partial class IllustrationsDemo
                 @using AwA.Arc
 
                 <PaymentFlow Amount="{0:0.##}m"
-                             Currency="{1}"
-                             DeclineEvery="{2}" />
+                             Fee="{1:0.##}m"
+                             Currency="{2}"
+                             HideSteps="{3}" />
                 """,
-                KnobDouble(values, "Amount", 42.0),
+                KnobDouble(values, "Amount", 42.5),
+                KnobDouble(values, "Fee", 1.53),
                 KnobString(values, "Currency", "USD"),
-                KnobInt(values, "DeclineEvery", 4)),
+                KnobBool(values, "HideSteps", false) ? "true" : "false"),
             values => string.Format(
                 CultureInfo.InvariantCulture,
                 """
                 new PaymentFlow
                 {{
                     Amount = {0:0.##}m,
-                    Currency = "{1}",
-                    DeclineEvery = {2},
+                    Fee = {1:0.##}m,
+                    Currency = "{2}",
+                    HideSteps = {3},
                 }};
                 """,
-                KnobDouble(values, "Amount", 42.0),
+                KnobDouble(values, "Amount", 42.5),
+                KnobDouble(values, "Fee", 1.53),
                 KnobString(values, "Currency", "USD"),
-                KnobInt(values, "DeclineEvery", 4)));
+                KnobBool(values, "HideSteps", false) ? "true" : "false"));
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "Card tokenization, authorization & settlement",
-                    "Watch card details flow across Customer → Checkout → Gateway (Tokenized) → Card network → Issuing bank (spinning risk check), retrace on the return lane, and settle down the dashed payout curve to grow the Merchant balance. Every 4th payment declines automatically.",
-                    toasts => new PaymentFlowHeroShowcase { Toasts = toasts },
+                    "Authorization & next-business-day settlement",
+                    "Official Arc Payment Flow: a $42.50 chip glides from Checkout → Stripe → Mastercard → Bank (slipping underneath each card as its status updates), returns with ✓ Approved repainting the wire in green, then settles down the bottom rail—deducting the $1.53 fee to crossfade into $40.97—and rolls up Your balance ($1,284.10).",
+                    _ => new PaymentFlow
+                    {
+                        Amount = 42.50m,
+                        Fee = 1.53m,
+                        InitialBalance = 1284.10m,
+                        Currency = "USD",
+                        Caption = "Approved in about a second, paid out the next business day.",
+                    },
                     """
                     new PaymentFlow
                     {
-                        Amount = 42m,
+                        Amount = 42.50m,
+                        Fee = 1.53m,
+                        InitialBalance = 1284.10m,
                         Currency = "USD",
-                        MerchantName = "Northwind",
-                        DeclineEvery = 4,
+                        Caption = "Approved in about a second, paid out the next business day.",
                     };
                     """,
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
-                    "EUR settlement (reduced motion poster)",
-                    "Customize Currency, Amount, CardLast4, and MerchantName; reduced motion renders the settled approval snapshot.",
+                    "EUR settlement (reduced-motion still frame)",
+                    "Under Reduced motion, PaymentFlow renders the settled frame right after the processor fee is deducted ($40.97 heading into Your balance).",
                     _ => new PaymentFlow
                     {
                         Amount = 128.50m,
+                        Fee = 3.98m,
+                        InitialBalance = 4820.00m,
                         Currency = "EUR",
-                        MerchantName = "Nordic Craft",
-                        CardLast4 = "8819",
                         MotionLevelOverride = ArcMotionLevel.Reduced,
                     },
                     """
                     new PaymentFlow
                     {
                         Amount = 128.50m,
+                        Fee = 3.98m,
+                        InitialBalance = 4820.00m,
                         Currency = "EUR",
-                        MerchantName = "Nordic Craft",
-                        CardLast4 = "8819",
                         MotionLevelOverride = ArcMotionLevel.Reduced,
                     };
                     """),
             ],
             [
-                new("Amount / Currency", "decimal / string", "42 / \"USD\"", "Transaction amount and ISO code or currency symbol."),
-                new("MerchantName / CardLast4", "string", "\"Northwind\" / \"4242\"", "Checkout merchant subtitle and masked card number."),
-                new("DeclineEvery", "int", "4", "Declines every N-th payment automatically (0 disables declines)."),
-                new("Balance / PaymentCount", "decimal / int", "Live", "Live merchant payout balance and decided transaction count."),
-                new("PaymentCompleted / OnPaymentCompleted", "event / Action", "null", "Notifies listeners on every approval or decline."),
+                new("Amount / Fee", "decimal", "42.50 / 1.53", "Gross charge and processor fee (net payout = Amount − Fee)."),
+                new("InitialBalance / Balance", "decimal", "1284.10", "Starting and live accumulated merchant payout balance."),
+                new("Currency", "string", "\"USD\"", "ISO currency code or symbol for all formatted amounts."),
+                new("AuthorizationMs", "int", "1340", "Authorization time counted to in the left progress step."),
+                new("HideSteps", "bool", "false", "Hides the bottom Authorization / Settlement progress bar row."),
             ]);
     }
 
@@ -436,11 +480,15 @@ public static partial class IllustrationsDemo
             "VectorSearch",
             [
                 new PlaygroundKnob("TopK", PlaygroundKnobKind.Number, 3, Group: "Retrieval", Min: 1, Max: 5, Step: 1, IsInteger: true),
+                new PlaygroundKnob("Dimensions", PlaygroundKnobKind.Number, 1536, Group: "Embedding", Min: 256, Max: 3072, Step: 256, IsInteger: true),
+                new PlaygroundKnob("Controls", PlaygroundKnobKind.Switch, true, Group: "Chrome"),
                 new PlaygroundKnob("Speed", PlaygroundKnobKind.Number, 1.0, Group: "Playback", Min: 0.5, Max: 3.0, Step: 0.5),
             ],
             (values, _) => new VectorSearch
             {
                 TopK = KnobInt(values, "TopK", 3),
+                Dimensions = KnobInt(values, "Dimensions", 1536),
+                Controls = KnobBool(values, "Controls", true),
                 Speed = KnobDouble(values, "Speed", 1.0),
             },
             values => string.Format(
@@ -449,9 +497,13 @@ public static partial class IllustrationsDemo
                 @using AwA.Arc
 
                 <VectorSearch TopK="{0}"
-                              Speed="{1:0.#}" />
+                              Dimensions="{1}"
+                              Controls="{2}"
+                              Speed="{3:0.#}" />
                 """,
                 KnobInt(values, "TopK", 3),
+                KnobInt(values, "Dimensions", 1536),
+                KnobBool(values, "Controls", true) ? "true" : "false",
                 KnobDouble(values, "Speed", 1.0)),
             values => string.Format(
                 CultureInfo.InvariantCulture,
@@ -459,67 +511,73 @@ public static partial class IllustrationsDemo
                 new VectorSearch
                 {{
                     TopK = {0},
-                    Speed = {1:0.#},
+                    Dimensions = {1},
+                    Controls = {2},
+                    Speed = {3:0.#},
                 }};
                 """,
                 KnobInt(values, "TopK", 3),
+                KnobInt(values, "Dimensions", 1536),
+                KnobBool(values, "Controls", true) ? "true" : "false",
                 KnobDouble(values, "Speed", 1.0)));
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
-                    "256-dim semantic embedding & cosine similarity map",
-                    "Real hashed word + trigram embeddings projected onto a deterministic stress-minimized 2D vector space of 32 help-center documents across Billing, Accounts, Shipping, and Security. Click any dot in the scatter plot, any result row, or Next query to run a live search.",
-                    _ => new VectorSearchHeroShowcase(),
+                    "Tilted 2.5D embedding plane & graph retrieval",
+                    "Official Arc Vector Search: 18 help articles drop onto a tilted 2.5D embedding plane and fold into topic clusters (Billing, Access, Deploys); k-NN links connect neighbors, the query is typed and lowered on a vertical stem, a signal hops along shortest-path edges, and a widening ring lights the Top-K nearest documents with score chips and a ranked list.",
+                    _ => new VectorSearch(),
                     """
                     new VectorSearch
                     {
+                        Query = "How do I rotate a leaked API key?",
                         TopK = 3,
-                        OnResultsChanged = (query, results) => Log(query, results),
+                        Dimensions = 1536,
                     };
                     """,
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
-                    "Custom corpus & reduced-motion poster",
-                    "Index any custom Documents and Queries list; under Reduced motion the query embedding, search ring, similarity rays, and Top-K scores render immediately.",
+                    "Custom corpus & reduced-motion answer frame",
+                    "Index any custom document corpus and query; under Reduced motion every point, cluster, shortest path, match line, score chip, and ranked row renders immediately while the step bar still jumps between stages.",
                     _ => new VectorSearch
                     {
-                        Title = "Arc Docs Vector Index",
                         TopK = 3,
                         MotionLevelOverride = ArcMotionLevel.Reduced,
-                        Queries = ["spring animation curve", "oklch dark theme contrast"],
+                        Query = "How do I configure spring physics?",
                         Documents =
                         [
-                            new("Spring Physics Guide", "Motion", "spring damping curve linear animation"),
-                            new("Reduced Motion Policy", "Motion", "motion off reduced poster accessibility"),
-                            new("OKLCH Color Tokens", "Theming", "oklch contrast dark light theme palette"),
-                            new("Surface Elevation", "Theming", "shadow border surface dark mode"),
-                            new("NativeAOT Deployment", "Runtime", "aot trimming reflection zero sourcegen"),
-                            new("Retained DrawingSurface", "Runtime", "displaylist canvas zero rebuild performance"),
+                            new("Spring physics guide", "Motion", "spring damping stiffness curve animation", IllustrationBrandMark.GitHub),
+                            new("Reduced motion policy", "Motion", "motion reduced off poster accessibility", IllustrationBrandMark.Notion),
+                            new("CSS easing baking", "Motion", "linear easing spring physics velocity", IllustrationBrandMark.GitHub),
+                            new("OKLCH color tokens", "Theming", "oklch contrast dark light theme palette", IllustrationBrandMark.Linear),
+                            new("Surface elevation", "Theming", "shadow border surface dark mode", IllustrationBrandMark.Notion),
+                            new("Accent seed presets", "Theming", "accent violet blue green coral seed", IllustrationBrandMark.Slack),
+                            new("NativeAOT deployment", "Runtime", "aot trimming reflection zero sourcegen", IllustrationBrandMark.GitHub),
+                            new("Retained DrawingSurface", "Runtime", "displaylist canvas zero rebuild performance", IllustrationBrandMark.GitHub),
+                            new("NetWasm bundle split", "Runtime", "wasm browser bundle lazy load", IllustrationBrandMark.Slack),
                         ],
                     },
                     """
                     new VectorSearch
                     {
-                        Title = "Arc Docs Vector Index",
                         TopK = 3,
                         MotionLevelOverride = ArcMotionLevel.Reduced,
-                        Queries = ["spring animation curve", "oklch dark theme contrast"],
+                        Query = "How do I configure spring physics?",
                         Documents = customDocs,
                     };
                     """),
             ],
             [
-                new("Documents", "IReadOnlyList<VectorSearchDocument>?", "DefaultDocuments (32)", "Corpus indexed into 256-dim cosine vectors and 2D clusters."),
-                new("Queries", "IReadOnlyList<string>?", "DefaultQueries (3)", "Preset questions cycled through automatically."),
-                new("TopK", "int", "3", "Number of nearest neighbors highlighted (1–5)."),
-                new("Search(query)", "method", "—", "Embeds and animates any custom natural-language query immediately."),
-                new("ResultsChanged / OnResultsChanged", "event / Action", "null", "Notifies listeners with ranked cosine-similarity hits."),
+                new("Documents", "IReadOnlyList<VectorSearchDocument>?", "18 articles (Billing, Access, Deploys)", "Corpus embedded and clustered onto the tilted 2.5D plane."),
+                new("Query / Queries", "string / IReadOnlyList<string>?", "\"How do I rotate a leaked API key?\"", "Query typed, embedded into the 16-bar vector, and searched."),
+                new("TopK / Dimensions", "int", "3 / 1536", "Nearest neighbors returned (1–5) and readout dimension count."),
+                new("Controls", "bool", "true", "Shows the top 4-stage interactive step bar and Pause button."),
+                new("Search(query) / GoToStep(i)", "method", "—", "Embeds a custom query immediately or jumps to Embed/Index/Query/Rank."),
             ]);
     }
 
-    // ---- Interactive Hero Wrappers & Helpers --------------------------------------------------
+    // ---- Helpers & Interactive Showcases ------------------------------------------------------
 
     private static void PaintEdgeLifecycle(DrawingContext ctx, Rect bounds, float phase, IllustrationPalette pal)
     {
@@ -527,60 +585,25 @@ public static partial class IllustrationsDemo
         float h = bounds.Height;
         float cy = bounds.Y + h * 0.5f;
         float[] xs = [bounds.X + w * 0.14f, bounds.X + w * 0.38f, bounds.X + w * 0.62f, bounds.X + w * 0.86f];
-        ctx.DrawLine(new Point(xs[0], cy), new Point(xs[^1], cy), pal.BorderStrong, new Stroke(1.75f, StrokeCap.Round, StrokeJoin.Round));
+        ctx.DrawLine(new Point(xs[0], cy), new Point(xs[^1], cy), pal.BorderStrong, new Stroke(1.5f, StrokeCap.Round, StrokeJoin.Round));
 
         float px = xs[0] + (xs[^1] - xs[0]) * phase;
-        ctx.FillCircle(new Point(px, cy), 10f, Oklch.WithAlpha(pal.Accent, 0.18));
-        ctx.FillCircle(new Point(px, cy), 5f, pal.Accent);
+        float trailStart = MathF.Max(xs[0], px - w * 0.12f);
+        ctx.DrawLine(new Point(trailStart, cy), new Point(px, cy), Oklch.WithAlpha(pal.Accent, 0.65), new Stroke(2f, StrokeCap.Round));
+        ctx.FillRoundRect(new RoundRect(new Rect(px - 4.5f, cy - 4.5f, 9f, 9f), 2.2f), pal.Accent);
 
         for (int i = 0; i < xs.Length; i++)
         {
             var rr = new RoundRect(new Rect(xs[i] - 34f, cy - 22f, 68f, 44f), 12f);
             bool active = MathF.Abs(px - xs[i]) < 42f;
             ctx.FillRoundRect(rr, active ? pal.AccentSubtle : pal.Surface);
-            ctx.StrokeRoundRect(rr, active ? pal.Accent : pal.BorderStrong, new Stroke(active ? 1.75f : 1f));
-            ctx.FillCircle(new Point(xs[i], cy), 4.5f, active ? pal.Accent : pal.Secondary);
-        }
-    }
-
-    private sealed partial class DataFlowHeroShowcase : Component
-    {
-        private readonly State<string> _profile = new("balanced");
-
-        protected override Node Build()
-        {
-            (double eps, double ratio) = _profile.Value switch
-            {
-                "peak" => (48.0, 0.22),
-                "strict" => (18.0, 0.45),
-                _ => (18.0, 0.14),
-            };
-
-            return new Div
-            {
-                Class = "flex w-full max-w-[880px] flex-col items-center gap-3",
-                Children =
-                [
-                    new SegmentedControl
-                    {
-                        Size = ControlSize.Small,
-                        Value = _profile.Value,
-                        ValueChanged = v => _profile.Value = v,
-                        Options = [new("balanced", "Standard (18/s)"), new("peak", "Peak launch (48/s)"), new("strict", "Strict filter (45%)")],
-                    },
-                    new DataFlow
-                    {
-                        EventsPerSecond = eps,
-                        FilterRatio = ratio,
-                    },
-                ],
-            };
+            ctx.StrokeRoundRect(rr, active ? pal.Accent : pal.BorderStrong, new Stroke(active ? 1.5f : 1f));
+            ctx.FillCircle(new Point(xs[i], cy), 4f, active ? pal.Accent : pal.Secondary);
         }
     }
 
     private sealed partial class MultiRegionHeroShowcase : Component
     {
-        private readonly State<bool> _auto = new(true);
         private readonly State<string> _primary = new("us-east-1");
 
         public ToastStore? Toasts { get; set; }
@@ -589,102 +612,20 @@ public static partial class IllustrationsDemo
         {
             return new Div
             {
-                Class = "flex w-full max-w-[880px] flex-col items-center gap-3",
+                Class = "flex w-full flex-col items-center gap-2",
                 Children =
                 [
-                    new Div
-                    {
-                        Class = "flex w-full items-center justify-between text-xs",
-                        Children =
-                        [
-                            new UIText($"Active primary database: {_primary.Value}") { Class = "font-mono text-secondary" },
-                            new ArcButton
-                            {
-                                Size = ControlSize.Small,
-                                Variant = ButtonVariant.Secondary,
-                                OnClick = _ => _auto.Value = !_auto.Value,
-                                Children = [new UIText(_auto.Value ? "Mode: Automatic" : "Mode: Manual drill")],
-                            },
-                        ],
-                    },
                     new MultiRegionFailover
                     {
-                        IsAutomatic = _auto.Value,
+                        Hostname = "api.acme.dev",
+                        RequestsPerSecond = 12_000,
+                        LatencyMs = 38,
                         PrimaryRegionChanged = r =>
                         {
                             _primary.Value = r;
-                            Toasts?.Show("Primary database promoted", r, ToastTone.Success, 1600);
+                            Toasts?.Show("Traffic shifted", $"Active primary: {r}", ToastTone.Info, 1600);
                         },
                     },
-                ],
-            };
-        }
-    }
-
-    private sealed partial class PaymentFlowHeroShowcase : Component
-    {
-        private readonly State<string> _amt = new("42");
-
-        public ToastStore? Toasts { get; set; }
-
-        protected override Node Build()
-        {
-            decimal amount = _amt.Value switch
-            {
-                "19" => 19.00m,
-                "299" => 299.00m,
-                _ => 42.00m,
-            };
-
-            return new Div
-            {
-                Class = "flex w-full max-w-[880px] flex-col items-center gap-3",
-                Children =
-                [
-                    new SegmentedControl
-                    {
-                        Size = ControlSize.Small,
-                        Value = _amt.Value,
-                        ValueChanged = v => _amt.Value = v,
-                        Options = [new("19", "$19 Starter"), new("42", "$42 Pro"), new("299", "$299 Team")],
-                    },
-                    new PaymentFlow
-                    {
-                        Amount = amount,
-                        Currency = "USD",
-                        MerchantName = "Northwind",
-                        OnPaymentCompleted = (outcome, balance) =>
-                            Toasts?.Show(
-                                outcome == PaymentOutcome.Approved ? "Payment approved" : "Payment declined",
-                                $"Balance ${balance:N2}",
-                                outcome == PaymentOutcome.Approved ? ToastTone.Success : ToastTone.Danger,
-                                1600),
-                    },
-                ],
-            };
-        }
-    }
-
-    private sealed partial class VectorSearchHeroShowcase : Component
-    {
-        private readonly State<string> _topK = new("3");
-
-        protected override Node Build()
-        {
-            int k = int.TryParse(_topK.Value, out int v) ? v : 3;
-            return new Div
-            {
-                Class = "flex w-full max-w-[880px] flex-col items-center gap-3",
-                Children =
-                [
-                    new SegmentedControl
-                    {
-                        Size = ControlSize.Small,
-                        Value = _topK.Value,
-                        ValueChanged = s => _topK.Value = s,
-                        Options = [new("1", "Top 1"), new("3", "Top 3"), new("5", "Top 5")],
-                    },
-                    new VectorSearch { TopK = k },
                 ],
             };
         }

@@ -264,11 +264,11 @@ public static class GalleryCatalog
                 E("window-caption-buttons", "WindowCaptionButtons", "Window caption buttons", "Minimize, maximize/restore and close controls in Windows or macOS style.")),
 
             Cat("Illustrations", "Illustrations", "Components", "Components", "Components",
-                E("illustration", "Illustration", "Illustration", "Reusable framed PaintSurface canvas host for animated technical diagrams."),
-                E("data-flow", "DataFlow", "Data flow", "Animated event ingestion pipeline from sources through stream and transform to warehouse."),
-                E("multi-region-failover", "MultiRegionFailover", "Multi-region failover", "Interactive global load balancer with primary region failover and replica promotion."),
-                E("payment-flow", "PaymentFlow", "Payment flow", "Animated card tokenization, issuer authorization and merchant settlement flow."),
-                E("vector-search", "VectorSearch", "Vector search", "Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.")),
+                E("illustration", "Illustration", "Illustration", "Reusable retained DrawingSurface host for animated Arc architectural illustrations."),
+                E("data-flow", "DataFlow", "Data flow", "Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations."),
+                E("multi-region-failover", "MultiRegionFailover", "Multi-region failover", "2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber."),
+                E("payment-flow", "PaymentFlow", "Payment flow", "Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction."),
+                E("vector-search", "VectorSearch", "Vector search", "Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.")),
 
             Cat("Applications", "Applications", "Components", "Components", "Components",
                 AppPkg("dock-layout", "DockLayout", "Dock layout", "IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.", "AwA.Arc.Dock"),

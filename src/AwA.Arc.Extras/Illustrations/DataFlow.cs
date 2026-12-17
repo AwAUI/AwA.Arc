@@ -2,16 +2,40 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
-using AwAUI.Svg;
+using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Text;
 
 namespace AwA.Arc;
 
-/// <summary>A source of events in a <see cref="DataFlow"/> (name/title and an optional short detail line).</summary>
-public sealed record DataFlowSource(string Name, string? Detail = null)
+/// <summary>A source node in <see cref="DataFlow"/> (label/name, optional meta subtitle, hover detail, and brand mark).</summary>
+public sealed record DataFlowSource(
+    string Name,
+    string? Detail = null,
+    string? HoverDetail = null,
+    IllustrationBrandMark Mark = IllustrationBrandMark.None)
 {
-    /// <summary>Alias for <see cref="Name"/> matching official <c>TKCode.Arc.DataFlowSource.Title</c>.</summary>
+    /// <summary>Alias for <see cref="Name"/>.</summary>
     public string Title => Name;
+
+    /// <summary>Alias for <see cref="Detail"/> matching official Arc's <c>meta</c> line.</summary>
+    public string? Meta => Detail;
 }
+
+/// <summary>A destination node in <see cref="DataFlow"/> with optional <see cref="Share"/> thinning (0–1).</summary>
+public sealed record DataFlowDestination(
+    string Name,
+    string? Meta = null,
+    string? HoverDetail = null,
+    double Share = 1.0,
+    IllustrationBrandMark Mark = IllustrationBrandMark.None);
+
+/// <summary>Configuration for the central processing core of <see cref="DataFlow"/>.</summary>
+public sealed record DataFlowCore(
+    string Label = "Transform",
+    string? HoverDetail = "Validates, dedupes and enriches each record",
+    string CountLabel = "processed",
+    long CountStart = 12_480);
 
 /// <summary>Every visible word of a <see cref="DataFlow"/> (override for another language or domain).</summary>
 public sealed class DataFlowLabels
@@ -19,444 +43,806 @@ public sealed class DataFlowLabels
     public string Stream { get; init; } = "Event stream";
     public string StreamDetail { get; init; } = "buffered";
     public string Transform { get; init; } = "Transform";
-    public string TransformDetail { get; init; } = "validate · enrich";
+    public string TransformDetail { get; init; } = "Validates, dedupes and enriches each record";
     public string Warehouse { get; init; } = "Warehouse";
-    public string WarehouseDetail { get; init; } = "columnar";
-    public string Realtime { get; init; } = "Dashboards";
-    public string RealtimeDetail { get; init; } = "streaming";
+    public string WarehouseDetail { get; init; } = "Every record";
+    public string Realtime { get; init; } = "Dashboard";
+    public string RealtimeDetail { get; init; } = "Live metrics";
+    public string ProcessedWord { get; init; } = "processed";
     public Func<int, string> EventsPerSecond { get; init; } = static n => $"{n} events/s";
-    public Func<long, string> Rows { get; init; } = static n => $"{n.ToString("N0", CultureInfo.InvariantCulture)} rows";
+    public Func<long, string> Rows { get; init; } = static n => $"{n.ToString("N0", CultureInfo.InvariantCulture)} processed";
     public Func<long, string> Updates { get; init; } = static n => $"{n.ToString("N0", CultureInfo.InvariantCulture)} updates";
-    public Func<int, string> Ingest { get; init; } = static sources => $"Events stream in from {sources} sources and are buffered";
-    public string TransformStep { get; init; } = "Each batch is validated and enriched; bad events are filtered out";
-    public string StoreStep { get; init; } = "Clean events land in the warehouse and update live dashboards";
-    public string Summary { get; init; } = "Events from every source are buffered, validated in batches and written to the warehouse and live dashboards";
+    public Func<int, string> Ingest { get; init; } = static sources => $"Raw records leave {sources} sources as hollow dots along curved paths";
+    public string TransformStep { get; init; } = "In the processing core, each record morphs into a solid accent square";
+    public string StoreStep { get; init; } = "Processed records fan out to warehouse, dashboard, and filtered alerts";
+    public string Summary { get; init; } = "Raw records leave sources as hollow dots, transform into solid accent squares in the core, and fan out to destinations";
 }
 
 /// <summary>
-/// An animated data pipeline matching official <c>TKCode.Arc.DataFlow</c> 1:1: events leave their sources,
-/// queue up in an event stream (with live buffer meter), are validated and enriched in batches (with a spinning
-/// busy indicator and red filtered drops), and land in a columnar warehouse with live dashboard fan-out.
-/// Clicking any stage highlights that step or emits a burst from a source node.
+/// Official Arc animated Data Flow illustration: sources (App, Database, Events) on the left,
+/// a central Transform processing core with a rotating dashed ring, ripple pulse, and live processed
+/// counter, and destinations (Warehouse, Dashboard, Alerts with <c>share: 0.34</c>) on the right.
+/// Raw records leave as hollow dots with curved trails, morph inside the core into solid accent squares,
+/// and fan out smoothly; hovering any node slows the flow on a spring, highlights its path, and displays its detail tag.
 /// </summary>
 public sealed partial class DataFlow : Illustration
 {
-    /// <summary>The sources shown when <see cref="Sources"/> is not set.</summary>
+    /// <summary>Official Arc default sources: App, Database (Supabase), Events (Stripe webhooks).</summary>
     public static readonly IReadOnlyList<DataFlowSource> DefaultSources =
     [
-        new("Web app", "page views"),
-        new("Mobile", "taps · sessions"),
-        new("Webhooks", "partner events"),
+        new("App", "Web and iOS", "Clicks and sessions as they happen", IllustrationBrandMark.AppWindow),
+        new("Database", "Supabase", "Row changes through change data capture", IllustrationBrandMark.Supabase),
+        new("Events", "Stripe webhooks", "Payments, refunds and disputes", IllustrationBrandMark.Stripe),
     ];
 
-    private const double SceneW = 844.0;
-    private const double SceneH = 264.0;
-    private const double BatchInterval = 1.0;
-    private const int BatchSize = 8;
-    private const int BufferCapacity = 24;
-
-    private static readonly SvgDocument[] s_sourceIcons =
+    /// <summary>Official Arc default destinations: Warehouse, Dashboard, Alerts (Slack, share 0.34).</summary>
+    public static readonly IReadOnlyList<DataFlowDestination> DefaultDestinations =
     [
-        ArcIcons.Laptop,
-        ArcIcons.Smartphone,
-        IllustrationGlyphs.Webhook,
-        ArcIcons.Server,
+        new("Warehouse", "Every record", "Stored in full for analysis", 1.0, IllustrationBrandMark.Warehouse),
+        new("Dashboard", "Live metrics", "Rolled up into metrics each minute", 1.0, IllustrationBrandMark.Dashboard),
+        new("Alerts", "Slack", "Only unusual records reach #data-alerts", 0.34, IllustrationBrandMark.Slack),
     ];
+
+    private const float LogicalW = 880f;
+    private const float LogicalH = 340f;
+    private const double CycleDuration = 6.6;
+    private const int RecordsPerCycle = 6;
+    private const double RecordInterval = CycleDuration / RecordsPerCycle; // 1.1s
+    private const double InLegDuration = 1.45;
+    private const double CoreDuration = 0.55;
+    private const double OutLegDuration = 1.55;
 
     private double _eventsPerSecond = 18.0;
     private double _filterRatio = 0.14;
     private DataFlowLabels _labels = new();
+    private DataFlowCore _core = new();
 
-    private IReadOnlyList<DataFlowSource>? _lastSourcesRef;
-    private int _lastSourcesCount = -1;
-    private DataFlowLabels? _lastLabelsRef;
+    // Cached layout geometry
+    private IReadOnlyList<DataFlowSource> _activeSources = DefaultSources;
+    private IReadOnlyList<DataFlowDestination> _activeDestinations = DefaultDestinations;
+    private Rect[] _sourceRects = [];
+    private Rect[] _destRects = [];
+    private Rect _coreRect;
+    private CubicCurveLut[] _inCurves = [];
+    private CubicCurveLut[] _outCurves = [];
+    private VectorPath[] _inPaths = [];
+    private VectorPath[] _outPaths = [];
+    private bool _layoutReady;
 
-    private readonly List<IllustrationEdge> _sourceEdges = new();
-    private readonly List<IllustrationNode> _sourceNodes = new();
-    private IllustrationNode _stream = null!;
-    private IllustrationNode _transform = null!;
-    private IllustrationNode _warehouse = null!;
-    private IllustrationNode _realtime = null!;
-    private IllustrationEdge _toTransform = null!;
-    private IllustrationEdge _toWarehouse = null!;
-    private IllustrationEdge _toRealtime = null!;
-    private IllustrationLabel _rate = null!;
-    private IllustrationLabel _rowsLabel = null!;
-    private IllustrationLabel _updatesLabel = null!;
-    private IllustrationRandom _random = new(0x5EED);
-    private double _spawnClock;
-    private double _batchClock;
-    private double _rateClock;
-    private double _nextSpawn;
-    private double _arrivalRate;
-    private int _arrivedSinceSample;
-    private int _buffer;
-    private int _batchInFlight;
-    private int _sequence;
-    private long _rows;
-    private long _filtered;
-    private long _updates;
+    // Simulation state (pure function of flow clock, with spring-eased hover slowdown)
+    private double _flowTime;
+    private double _rateScale = 1.0;
+    private double _rateVel;
+    private double _dashAngle;
+    private long _processedDelta;
+    private long _filteredDelta;
+    private long _updatesDelta;
+    private long _lastProcessedSlot = -1;
 
-    /// <summary>How many events per second the sources emit (clamped to 1–60; default 18).</summary>
+    // Hover state: 0=none, 1=source, 2=core, 3=dest
+    private int _hoverKind;
+    private int _hoverIndex = -1;
+
+    /// <summary>Event rate multiplier hint (clamped to 1–60; default 18 matches 1× pace).</summary>
     public double EventsPerSecond
     {
         get => _eventsPerSecond;
         set => _eventsPerSecond = double.IsFinite(value) ? Math.Clamp(value, 1.0, 60.0) : 18.0;
     }
 
-    /// <summary>Share of events the transform filters out (clamped to 0–0.5; default 0.14).</summary>
+    /// <summary>Fraction of records thinned out on partial destinations when custom destinations are not supplied (0–0.5; default 0.14).</summary>
     public double FilterRatio
     {
         get => _filterRatio;
         set => _filterRatio = double.IsFinite(value) ? Math.Clamp(value, 0.0, 0.5) : 0.14;
     }
 
-    /// <summary>The event sources (1–4); defaults to Web app, Mobile, and Webhooks.</summary>
+    /// <summary>Sources displayed on the left (1–4 items; defaults to App, Database, Events).</summary>
     public IReadOnlyList<DataFlowSource>? Sources { get; set; }
 
-    /// <summary>Node titles, details and caption text of the diagram; set to rename or localize the scene.</summary>
+    /// <summary>Destinations displayed on the right (1–4 items; defaults to Warehouse, Dashboard, Alerts).</summary>
+    public IReadOnlyList<DataFlowDestination>? Destinations { get; set; }
+
+    /// <summary>Central processing core configuration (label, hover detail, count label, starting count).</summary>
+    public DataFlowCore Core
+    {
+        get => _core;
+        set => _core = value ?? new DataFlowCore();
+    }
+
+    /// <summary>All visible strings (override for localization).</summary>
     public DataFlowLabels Labels
     {
         get => _labels;
         set => _labels = value ?? new DataFlowLabels();
     }
 
-    /// <summary>Events written to the warehouse since the story started.</summary>
-    public long RowsStored => _rows;
+    /// <summary>Live processed record count shown underneath the core.</summary>
+    public long ProcessedCount => _core.CountStart + _processedDelta;
 
-    /// <summary>Events filtered out by the transform.</summary>
-    public long EventsFiltered => _filtered;
+    /// <summary>Backward-compatible alias for cumulative stored rows.</summary>
+    public long RowsStored => _core.CountStart + _processedDelta;
 
-    /// <summary>Live dashboard updates delivered since the story started.</summary>
-    public long DashboardUpdates => _updates;
+    /// <summary>Number of records filtered/thinned out across partial destinations.</summary>
+    public long EventsFiltered => _filteredDelta;
 
+    /// <summary>Cumulative dashboard metric updates.</summary>
+    public long DashboardUpdates => 312 + _updatesDelta;
+
+    /// <summary>Number of story steps (3: ingest, transform, fan-out).</summary>
     public override int StepCount => 3;
 
     protected override string SlotName => "arc-illustration-data-flow";
+    protected override string DefaultAccessibleLabel => "Data flow illustration from sources through Transform core to destinations";
+    protected override string EffectiveTitle => Title ?? "Data flow";
+    internal override bool UseOfficialArcMode => true;
+    internal override double SceneWidth => LogicalW;
+    internal override double SceneHeight => LogicalH;
 
-    protected override string DefaultAccessibleLabel => "Data flow illustration";
-
-    protected override string EffectiveTitle => Title ?? "Event data pipeline";
-
-    protected override bool HasDynamicBadge => true;
-
-    protected override string? DynamicBadgeText
-        => !string.IsNullOrEmpty(Badge)
-            ? Badge
-            : _labels.EventsPerSecond((int)Math.Round(_arrivalRate > 0 ? _arrivalRate : _eventsPerSecond));
-
-    internal override bool UsesSceneGraph => true;
-
-    internal override double SceneWidth => SceneW;
-
-    internal override double SceneHeight => SceneH;
-
-    private IReadOnlyList<DataFlowSource> EffectiveSources
+    internal override int OfficialPacketCount
     {
         get
         {
-            var sources = Sources is { Count: > 0 } list ? list : DefaultSources;
-            if (sources.Count <= 4) return sources;
-            var capped = new DataFlowSource[4];
-            for (int i = 0; i < 4; i++) capped[i] = sources[i];
-            return capped;
+            EnsureLayout();
+            if (IsPoster)
+            {
+                return _activeSources.Count + _activeDestinations.Count;
+            }
+            int active = 0;
+            double t = _flowTime;
+            long slotEnd = (long)Math.Floor(t / RecordInterval);
+            for (long k = Math.Max(0, slotEnd - 5); k <= slotEnd; k++)
+            {
+                double age = t - k * RecordInterval;
+                if (age >= 0.0 && age <= InLegDuration + CoreDuration + OutLegDuration)
+                {
+                    active++;
+                }
+            }
+            return Math.Min(64, active);
+        }
+    }
+
+    internal override string? OfficialHoveredId => _hoverKind switch
+    {
+        1 when _hoverIndex >= 0 => $"source-{_hoverIndex}",
+        2 => "core",
+        3 when _hoverIndex >= 0 => $"dest-{_hoverIndex}",
+        _ => null,
+    };
+
+    private IReadOnlyList<DataFlowSource> EffectiveSources
+        => Sources is { Count: > 0 } s ? s : DefaultSources;
+
+    private IReadOnlyList<DataFlowDestination> EffectiveDestinations
+        => Destinations is { Count: > 0 } d ? d : DefaultDestinations;
+
+    private void EnsureLayout()
+    {
+        var srcs = EffectiveSources;
+        var dsts = EffectiveDestinations;
+        if (_layoutReady && ReferenceEquals(srcs, _activeSources) && ReferenceEquals(dsts, _activeDestinations))
+        {
+            return;
+        }
+
+        _activeSources = srcs;
+        _activeDestinations = dsts;
+        int sc = Math.Min(4, srcs.Count);
+        int dc = Math.Min(4, dsts.Count);
+
+        const float cardW = 166f;
+        const float cardH = 62f;
+        const float leftX = 24f;
+        const float rightX = LogicalW - 24f - cardW;
+        const float coreSize = 86f;
+        float centerY = 162f;
+        _coreRect = new Rect(LogicalW * 0.5f - coreSize * 0.5f, centerY - coreSize * 0.5f, coreSize, coreSize);
+
+        _sourceRects = new Rect[sc];
+        _inCurves = new CubicCurveLut[sc];
+        _inPaths = new VectorPath[sc];
+        ComputeColumnCards(sc, leftX, cardW, cardH, centerY, _sourceRects);
+        for (int i = 0; i < sc; i++)
+        {
+            float spread = sc == 1 ? 0f : ((i / (float)(sc - 1)) - 0.5f) * 34f;
+            var p0 = new Point(_sourceRects[i].Right + 3.5f, _sourceRects[i].Center.Y);
+            var p3 = new Point(_coreRect.X - 2f, _coreRect.Center.Y + spread);
+            float dx = (p3.X - p0.X) * 0.48f;
+            var lut = new CubicCurveLut(p0, new Point(p0.X + dx, p0.Y), new Point(p3.X - dx, p3.Y), p3);
+            _inCurves[i] = lut;
+            _inPaths[i] = lut.BuildFullPath();
+        }
+
+        _destRects = new Rect[dc];
+        _outCurves = new CubicCurveLut[dc];
+        _outPaths = new VectorPath[dc];
+        ComputeColumnCards(dc, rightX, cardW, cardH, centerY, _destRects);
+        for (int i = 0; i < dc; i++)
+        {
+            float spread = dc == 1 ? 0f : ((i / (float)(dc - 1)) - 0.5f) * 34f;
+            var p0 = new Point(_coreRect.Right + 2f, _coreRect.Center.Y + spread);
+            var p3 = new Point(_destRects[i].X - 3.5f, _destRects[i].Center.Y);
+            float dx = (p3.X - p0.X) * 0.48f;
+            var lut = new CubicCurveLut(p0, new Point(p0.X + dx, p0.Y), new Point(p3.X - dx, p3.Y), p3);
+            _outCurves[i] = lut;
+            _outPaths[i] = lut.BuildFullPath();
+        }
+
+        _layoutReady = true;
+    }
+
+    private static void ComputeColumnCards(int count, float x, float w, float h, float centerY, Rect[] output)
+    {
+        float gap = count >= 4 ? 14f : 28f;
+        float totalH = count * h + (count - 1) * gap;
+        float startY = centerY - totalH * 0.5f;
+        for (int i = 0; i < count; i++)
+        {
+            output[i] = new Rect(x, startY + i * (h + gap), w, h);
         }
     }
 
     protected override void SyncSubclassProps()
     {
-        int srcCount = Sources?.Count ?? -1;
-        bool needRebuild = _lastLabelsRef is not null
-            && (!ReferenceEquals(_lastSourcesRef, Sources)
-                || _lastSourcesCount != srcCount
-                || !ReferenceEquals(_lastLabelsRef, _labels));
-
-        _lastSourcesRef = Sources;
-        _lastSourcesCount = srcCount;
-        _lastLabelsRef = _labels;
-
-        if (needRebuild)
+        if (!ReferenceEquals(EffectiveSources, _activeSources) || !ReferenceEquals(EffectiveDestinations, _activeDestinations))
         {
-            RebuildScene();
+            _layoutReady = false;
+            EnsureLayout();
+            MarkStageDirty();
         }
     }
 
-    internal override void BuildScene()
+    internal override void OnOfficialRestart()
     {
-        var labels = _labels;
-        var sources = EffectiveSources;
-        const float nodeWidth = 150f;
-        const float nodeHeight = 52f;
-        const float gap = 72f;
-        float centerY = (float)(SceneH * 0.5 - 8.0);
-        const float x0 = 14f;
-        float x1 = x0 + nodeWidth + gap;
-        float x2 = x1 + nodeWidth + gap;
-        float x3 = x2 + nodeWidth + gap;
-
-        _sourceEdges.Clear();
-        _sourceNodes.Clear();
-
-        _stream = AddNode(new IllustrationNode(
-            "stream",
-            new Rect(x1, centerY - nodeHeight * 0.5f, nodeWidth, nodeHeight),
-            ArcIcons.Layers,
-            labels.Stream,
-            labels.StreamDetail));
-        _stream.Meter.Jump(0.0);
-
-        float spacing = sources.Count switch { 1 => 0f, 2 => 92f, 3 => 74f, _ => 60f };
-        for (int i = 0; i < sources.Count; i++)
+        EnsureLayout();
+        _flowTime = 0.0;
+        _rateScale = 1.0;
+        _rateVel = 0.0;
+        _dashAngle = 0.0;
+        _processedDelta = 0;
+        _filteredDelta = 0;
+        _updatesDelta = 0;
+        _lastProcessedSlot = -1;
+        if (IsPoster)
         {
-            float y = centerY + (float)((i - (sources.Count - 1) * 0.5) * spacing);
-            var node = AddNode(new IllustrationNode(
-                $"source{i}",
-                new Rect(x0, y - nodeHeight * 0.5f, nodeWidth, nodeHeight),
-                s_sourceIcons[i % s_sourceIcons.Length],
-                sources[i].Name,
-                sources[i].Detail));
-            _sourceNodes.Add(node);
-            _sourceEdges.Add(AddEdge(new IllustrationEdge(node, _stream, IllustrationEdge.Curve(node.Right, _stream.Left), curved: true)));
+            SetOfficialStep(0, _labels.Summary);
         }
-
-        _transform = AddNode(new IllustrationNode(
-            "transform",
-            new Rect(x2, centerY - nodeHeight * 0.5f, nodeWidth, nodeHeight),
-            IllustrationGlyphs.Workflow,
-            labels.Transform,
-            labels.TransformDetail));
-
-        _warehouse = AddNode(new IllustrationNode(
-            "warehouse",
-            new Rect(x3, centerY - 66f - nodeHeight * 0.5f, nodeWidth, nodeHeight),
-            ArcIcons.Database,
-            labels.Warehouse,
-            labels.WarehouseDetail));
-
-        _realtime = AddNode(new IllustrationNode(
-            "realtime",
-            new Rect(x3, centerY + 56f - nodeHeight * 0.5f, nodeWidth, nodeHeight),
-            ArcIcons.Activity,
-            labels.Realtime,
-            labels.RealtimeDetail));
-
-        _toTransform = AddEdge(new IllustrationEdge(_stream, _transform, IllustrationEdge.Curve(_stream.Right, _transform.Left), curved: true));
-        _toWarehouse = AddEdge(new IllustrationEdge(_transform, _warehouse, IllustrationEdge.Curve(_transform.Right, _warehouse.Left), curved: true));
-        _toRealtime = AddEdge(new IllustrationEdge(_transform, _realtime, IllustrationEdge.Curve(_transform.Right, _realtime.Left), curved: true));
-
-        _rate = AddLabel(new IllustrationLabel(new Point(_stream.Center.X, _stream.Bounds.Bottom + 10f), string.Empty) { Align = 0, IsMono = true });
-        _rowsLabel = AddLabel(new IllustrationLabel(new Point(_warehouse.Center.X, _warehouse.Bounds.Bottom + 8f), string.Empty) { Align = 0, IsMono = true });
-        _updatesLabel = AddLabel(new IllustrationLabel(new Point(_realtime.Center.X, _realtime.Bounds.Bottom + 8f), string.Empty) { Align = 0, IsMono = true });
-    }
-
-    internal override void BuildScript(IllustrationScript script)
-    {
-        var labels = _labels;
-        script.At(0.0, () =>
+        else
         {
-            SetStep(0, labels.Ingest(EffectiveSources.Count));
-            Highlight(0);
-        });
-        script.At(2.2, () =>
-        {
-            SetStep(1, labels.TransformStep);
-            Highlight(1);
-        });
-        script.At(4.4, () =>
-        {
-            SetStep(2, labels.StoreStep);
-            Highlight(2);
-        });
-        script.Length = 6.6;
-    }
-
-    private void Highlight(int step)
-    {
-        for (int i = 0; i < _sourceEdges.Count; i++)
-        {
-            _sourceEdges[i].Active.Tween(step == 0 ? 0.7 : 0.0, Now, 0.4);
+            SetOfficialStep(0, _labels.Ingest(_sourceRects.Length));
         }
-        _toTransform.Active.Tween(step == 1 ? 0.7 : 0.0, Now, 0.4);
-        _toWarehouse.Active.Tween(step == 2 ? 0.7 : 0.0, Now, 0.4);
-        _toRealtime.Active.Tween(step == 2 ? 0.7 : 0.0, Now, 0.4);
-        _stream.Emphasis.Tween(step == 0 ? 0.6 : 0.0, Now, 0.3);
-        _transform.Emphasis.Tween(step == 1 ? 0.6 : 0.0, Now, 0.3);
-        _warehouse.Emphasis.Tween(step == 2 ? 0.6 : 0.0, Now, 0.3);
+        SetOfficialPhase(0f);
     }
 
-    internal override void OnRestart()
+    internal override void OnOfficialTick(double dt)
     {
-        _random = new IllustrationRandom(0x5EED);
-        _spawnClock = _batchClock = _rateClock = 0.0;
-        _nextSpawn = 0.0;
-        _arrivalRate = _eventsPerSecond;
-        _arrivedSinceSample = 0;
-        _buffer = 0;
-        _batchInFlight = 0;
-        _sequence = 0;
-        _rows = 1240;
-        _filtered = 0;
-        _updates = 312;
-        _stream.Meter.Jump(0.0);
-        UpdateReadouts();
-    }
+        EnsureLayout();
 
-    internal override void ApplyPoster()
-    {
-        var labels = _labels;
-        SetStep(0, labels.Summary);
-        for (int i = 0; i < Edges.Count; i++)
+        // Hover gently slows flow on a critically damped spring (official Arc motion spec)
+        double targetRate = _hoverKind != 0 ? 0.36 : 1.0;
+        IllustrationArcDrawing.StepCriticallyDampedSpring(ref _rateScale, ref _rateVel, targetRate, omega: 9.0, dt: dt);
+
+        // EventsPerSecond gently scales pace around default 18/s
+        double epsScale = Math.Clamp(0.55 + (_eventsPerSecond / 18.0) * 0.45, 0.55, 2.0);
+        double scaledDt = dt * _rateScale * epsScale;
+        _flowTime += scaledDt;
+
+        // Determine if any record is currently transforming inside core (accelerates dashed ring!)
+        bool coreBusy = false;
+        long currentSlot = (long)Math.Floor(_flowTime / RecordInterval);
+        for (long k = Math.Max(0, currentSlot - 4); k <= currentSlot; k++)
         {
-            var edge = Edges[i];
-            edge.Active.Jump(0.55);
-            // Still midpoint packets illustrate flow direction under reduced/off motion.
-            Spawn(edge, 1.0, delay: -0.5);
-        }
-        _stream.Meter.Jump(0.4);
-        _arrivalRate = _eventsPerSecond;
-        _rate.Text = labels.EventsPerSecond((int)Math.Round(_eventsPerSecond));
-        _rowsLabel.Text = labels.Rows(12_480);
-        _updatesLabel.Text = labels.Updates(3_120);
-        InvalidateBadgeSurface();
-    }
-
-    internal override void OnSceneTick(double dt)
-    {
-        // Sources emit jittered packets at 1 / EventsPerSecond
-        _spawnClock += dt;
-        while (_spawnClock >= _nextSpawn)
-        {
-            _spawnClock -= _nextSpawn;
-            double interval = 1.0 / _eventsPerSecond;
-            _nextSpawn = interval * (0.5 + _random.NextDouble());
-            double pick = _random.NextDouble();
-            int index = 0;
-            double weight = 0.5;
-            while (index < _sourceEdges.Count - 1 && pick > weight)
+            double age = _flowTime - k * RecordInterval;
+            if (age >= InLegDuration && age < InLegDuration + CoreDuration)
             {
-                index++;
-                weight += (1.0 - weight) * 0.6;
+                coreBusy = true;
             }
-            if (index < _sourceEdges.Count)
+            if (age >= InLegDuration + CoreDuration * 0.5 && k > _lastProcessedSlot)
             {
-                Spawn(_sourceEdges[index], 0.9 + 0.2 * _random.NextDouble());
-            }
-        }
-
-        // Transform pulls a batch once per second
-        _batchClock += dt;
-        if (_batchClock >= BatchInterval)
-        {
-            _batchClock -= BatchInterval;
-            int take = Math.Min(_buffer, BatchSize);
-            if (take > 0)
-            {
-                _buffer -= take;
-                _batchInFlight += take;
-                _transform.IsBusy = true;
-                for (int k = 0; k < take; k++)
+                _lastProcessedSlot = k;
+                _processedDelta++;
+                _updatesDelta++;
+                // Count thinned/filtered drops on partial destinations
+                for (int d = 0; d < _destRects.Length; d++)
                 {
-                    Spawn(_toTransform, 0.55, delay: k * 0.06, tag: 1);
-                }
-                _stream.Meter.Tween(_buffer / (double)BufferCapacity, Now, 0.3);
-            }
-        }
-
-        // Smoothed throughput readout refreshed twice per second
-        _rateClock += dt;
-        if (_rateClock >= 0.5)
-        {
-            _arrivalRate = _arrivalRate * 0.6 + (_arrivedSinceSample / _rateClock) * 0.4;
-            _arrivedSinceSample = 0;
-            _rateClock = 0.0;
-            UpdateReadouts();
-            InvalidateBadgeSurface();
-        }
-    }
-
-    internal override void OnPacketArrived(IllustrationEdge edge, int tag, IllustrationTone tone)
-    {
-        if (ReferenceEquals(edge.To, _stream))
-        {
-            _arrivedSinceSample++;
-            _buffer = Math.Min(BufferCapacity, _buffer + 1);
-            _stream.Meter.Tween(_buffer / (double)BufferCapacity, Now, 0.2);
-        }
-        else if (ReferenceEquals(edge, _toTransform))
-        {
-            _batchInFlight = Math.Max(0, _batchInFlight - 1);
-            _transform.IsBusy = _batchInFlight > 0;
-            _sequence++;
-            if (_random.NextDouble() < _filterRatio)
-            {
-                _filtered++;
-                Spawn(_toWarehouse, 0.7, IllustrationTone.Danger, dropAt: 0.3);
-                return;
-            }
-            Spawn(_toWarehouse, 0.7, tag: 2);
-            if (_sequence % 3 == 0)
-            {
-                Spawn(_toRealtime, 0.7, IllustrationTone.Success, tag: 3);
-            }
-        }
-        else if (ReferenceEquals(edge, _toWarehouse) && tag == 2)
-        {
-            _rows++;
-        }
-        else if (ReferenceEquals(edge, _toRealtime) && tag == 3)
-        {
-            _updates++;
-        }
-    }
-
-    internal override void OnSceneClick(Point scenePoint, IllustrationNode? hitNode)
-    {
-        if (hitNode is null) return;
-
-        // Clicking a source emits a visible burst into the stream; clicking a stage inspects that step.
-        for (int i = 0; i < _sourceNodes.Count; i++)
-        {
-            if (ReferenceEquals(_sourceNodes[i], hitNode))
-            {
-                if (!IsPoster)
-                {
-                    for (int k = 0; k < 3; k++)
+                    if (!DestinationTakesRecord(d, k))
                     {
-                        Spawn(_sourceEdges[i], 0.75, IllustrationTone.Accent, delay: k * 0.08);
+                        _filteredDelta++;
                     }
                 }
-                SetStep(0, _labels.Ingest(EffectiveSources.Count));
-                Highlight(0);
-                NotifySceneMutated();
+            }
+        }
+
+        _dashAngle += scaledDt * (coreBusy ? 2.4 : 0.72);
+
+        double cycleT = _flowTime % CycleDuration;
+        SetOfficialPhase((float)(cycleT / CycleDuration));
+        int step = cycleT < 2.2 ? 0 : cycleT < 4.4 ? 1 : 2;
+        string caption = step switch
+        {
+            0 => _labels.Ingest(_sourceRects.Length),
+            1 => _labels.TransformStep,
+            _ => _labels.StoreStep,
+        };
+        SetOfficialStep(step, caption);
+    }
+
+    private bool DestinationTakesRecord(int destIdx, long recordIdx)
+    {
+        if (destIdx < 0 || destIdx >= _activeDestinations.Count) return false;
+        double share = Math.Clamp(_activeDestinations[destIdx].Share, 0.0, 1.0);
+        if (Destinations is null && destIdx == _destRects.Length - 1)
+        {
+            // Honor FilterRatio adjustment on default Alerts destination while keeping ~0.34 at default 0.14
+            double adjusted = Math.Clamp(share - (_filterRatio - 0.14) * 0.5, 0.15, 1.0);
+            share = adjusted;
+        }
+        if (share >= 0.999) return true;
+        if (share <= 0.001) return false;
+        // Evenly spaced thinning: e.g. 0.34 receives ~every 3rd record
+        int prev = (int)Math.Floor(recordIdx * share);
+        int next = (int)Math.Floor((recordIdx + 1) * share);
+        return next > prev;
+    }
+
+    internal override void OnOfficialHover(Point? scenePoint)
+    {
+        EnsureLayout();
+        if (scenePoint is not { } pt)
+        {
+            _hoverKind = 0;
+            _hoverIndex = -1;
+            return;
+        }
+
+        for (int i = 0; i < _sourceRects.Length; i++)
+        {
+            if (_sourceRects[i].Inflate(4f).Contains(pt))
+            {
+                _hoverKind = 1;
+                _hoverIndex = i;
+                return;
+            }
+        }
+        if (_coreRect.Inflate(6f).Contains(pt))
+        {
+            _hoverKind = 2;
+            _hoverIndex = 0;
+            return;
+        }
+        for (int i = 0; i < _destRects.Length; i++)
+        {
+            if (_destRects[i].Inflate(4f).Contains(pt))
+            {
+                _hoverKind = 3;
+                _hoverIndex = i;
                 return;
             }
         }
 
-        if (ReferenceEquals(hitNode, _stream))
+        _hoverKind = 0;
+        _hoverIndex = -1;
+    }
+
+    internal override bool IsOfficialPointInteractive(Point scenePoint)
+    {
+        EnsureLayout();
+        for (int i = 0; i < _sourceRects.Length; i++)
+            if (_sourceRects[i].Inflate(4f).Contains(scenePoint)) return true;
+        if (_coreRect.Inflate(6f).Contains(scenePoint)) return true;
+        for (int i = 0; i < _destRects.Length; i++)
+            if (_destRects[i].Inflate(4f).Contains(scenePoint)) return true;
+        return false;
+    }
+
+    internal override bool RenderOfficialArcStage(DrawingContext dc, TextEngine? textEngine, Rect box, double scale)
+    {
+        EnsureLayout();
+        var pal = RendererPalette;
+        var tokens = ArcThemeManager.PeekTokens();
+        Color accent = ResolveAccent(tokens);
+        Color fg = pal.ColorOf(IllustrationInk.Foreground);
+        Color secondary = pal.ColorOf(IllustrationInk.Secondary);
+        Color muted = pal.ColorOf(IllustrationInk.Muted);
+        Color line = pal.ColorOf(IllustrationInk.Line);
+        Color strongLine = pal.ColorOf(IllustrationInk.StrongLine);
+        Color surface = pal.ColorOf(IllustrationInk.Surface);
+
+        // Compute per-node arrival/departure pulses & core ripple from live records
+        Span<float> srcPulse = stackalloc float[4];
+        Span<float> dstPulse = stackalloc float[4];
+        float coreRipple = 0f;
+        float coreMorph = 0f;
+
+        bool poster = IsPoster;
+        double t = _flowTime;
+        long slotEnd = (long)Math.Floor(t / RecordInterval);
+        long slotStart = Math.Max(0, slotEnd - 5);
+
+        if (!poster)
         {
-            SetStep(0, _labels.Ingest(EffectiveSources.Count));
-            Highlight(0);
-            NotifySceneMutated();
+            for (long k = slotStart; k <= slotEnd; k++)
+            {
+                double age = t - k * RecordInterval;
+                if (age < 0.0) continue;
+                int sIdx = (int)(k % _sourceRects.Length);
+
+                // Departure pulse on source
+                if (age < 0.35)
+                {
+                    float p = 1f - (float)(age / 0.35);
+                    if (p > srcPulse[sIdx]) srcPulse[sIdx] = p;
+                }
+
+                // Core processing ripple & morph
+                if (age >= InLegDuration && age <= InLegDuration + CoreDuration + 0.35)
+                {
+                    float cAge = (float)((age - InLegDuration) / (CoreDuration + 0.35));
+                    if (cAge > coreRipple) coreRipple = cAge;
+                    float m = MathF.Sin(Math.Clamp((float)((age - InLegDuration) / CoreDuration), 0f, 1f) * MathF.PI);
+                    if (m > coreMorph) coreMorph = m;
+                }
+
+                // Arrival pulse on destinations
+                double arriveT = InLegDuration + CoreDuration + OutLegDuration;
+                if (age >= arriveT - 0.12 && age <= arriveT + 0.32)
+                {
+                    float p = 1f - MathF.Abs((float)((age - arriveT) / 0.32));
+                    for (int d = 0; d < _destRects.Length; d++)
+                    {
+                        if (DestinationTakesRecord(d, k) && p > dstPulse[d])
+                        {
+                            dstPulse[d] = Math.Clamp(p, 0f, 1f);
+                        }
+                    }
+                }
+            }
         }
-        else if (ReferenceEquals(hitNode, _transform))
+
+        // ---- 1. Curved cubic paths (base + hover highlight) ----
+        var baseStroke = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round);
+        var activeStroke = new Stroke(1.6f, StrokeCap.Round, StrokeJoin.Round);
+
+        for (int i = 0; i < _inPaths.Length; i++)
         {
-            SetStep(1, _labels.TransformStep);
-            Highlight(1);
-            NotifySceneMutated();
+            bool highlighted = _hoverKind == 2 || (_hoverKind == 1 && _hoverIndex == i);
+            bool dimmed = _hoverKind != 0 && !highlighted && _hoverKind != 3;
+            if (_hoverKind == 3) dimmed = true;
+            Color c = highlighted
+                ? IllustrationArcDrawing.ScaleAlpha(fg, 0.45f)
+                : IllustrationArcDrawing.ScaleAlpha(strongLine, dimmed ? 0.32f : 0.72f);
+            dc.StrokePath(_inPaths[i], c, highlighted ? activeStroke : baseStroke);
         }
-        else if (ReferenceEquals(hitNode, _warehouse) || ReferenceEquals(hitNode, _realtime))
+
+        for (int i = 0; i < _outPaths.Length; i++)
         {
-            SetStep(2, _labels.StoreStep);
-            Highlight(2);
-            NotifySceneMutated();
+            bool highlighted = _hoverKind == 2 || (_hoverKind == 3 && _hoverIndex == i) || _hoverKind == 1;
+            bool dimmed = _hoverKind == 3 && _hoverIndex != i;
+            Color c = (_hoverKind == 3 && _hoverIndex == i) || _hoverKind == 2
+                ? IllustrationArcDrawing.ScaleAlpha(accent, 0.55f)
+                : IllustrationArcDrawing.ScaleAlpha(strongLine, dimmed ? 0.32f : 0.72f);
+            dc.StrokePath(_outPaths[i], c, highlighted && !dimmed && _hoverKind != 0 ? activeStroke : baseStroke);
+        }
+
+        // ---- 2. Moving records (hollow raw dots -> solid accent squares) ----
+        if (poster)
+        {
+            // Reduced motion: one raw hollow dot on each incoming path, one solid accent square on each outgoing path
+            for (int i = 0; i < _inCurves.Length; i++)
+            {
+                float u = 0.52f;
+                _inCurves[i].DrawSubTrail(dc, u - 0.16f, u, IllustrationArcDrawing.ScaleAlpha(fg, 0.55f), 1.8f);
+                var pt = _inCurves[i].SampleByFraction(u);
+                dc.FillCircle(pt, 4.4f, surface);
+                dc.StrokeCircle(pt, 4.4f, fg, new Stroke(1.8f));
+            }
+            for (int i = 0; i < _outCurves.Length; i++)
+            {
+                float u = 0.48f;
+                _outCurves[i].DrawSubTrail(dc, u - 0.16f, u, IllustrationArcDrawing.ScaleAlpha(accent, 0.65f), 1.8f);
+                var pt = _outCurves[i].SampleByFraction(u);
+                dc.FillRoundRect(new RoundRect(new Rect(pt.X - 4.4f, pt.Y - 4.4f, 8.8f, 8.8f), 2.2f), accent);
+            }
+        }
+        else
+        {
+            for (long k = slotStart; k <= slotEnd; k++)
+            {
+                double age = t - k * RecordInterval;
+                if (age < 0.0) continue;
+                int sIdx = (int)(k % _sourceRects.Length);
+
+                // Leg 1: hollow dot traveling from source into core
+                if (age <= InLegDuration)
+                {
+                    bool dimRec = (_hoverKind == 1 && _hoverIndex != sIdx) || _hoverKind == 3;
+                    float alpha = dimRec ? 0.22f : 1f;
+                    float rawF = (float)(age / InLegDuration);
+                    float u = IllustrationArcDrawing.EaseInOutQuad(rawF);
+                    float trailLen = 0.16f * MathF.Sin(Math.Clamp(rawF, 0f, 1f) * MathF.PI);
+                    float tailStart = MathF.Max(0f, u - MathF.Max(0.06f, trailLen));
+                    _inCurves[sIdx].DrawSubTrail(dc, tailStart, u, IllustrationArcDrawing.ScaleAlpha(fg, 0.58f * alpha), 1.8f);
+
+                    var pt = _inCurves[sIdx].SampleByFraction(u);
+                    // Fade slightly at very end as it enters core
+                    float dotAlpha = alpha * (rawF > 0.92f ? (1f - rawF) / 0.08f : 1f);
+                    if (dotAlpha > 0.02f)
+                    {
+                        dc.FillCircle(pt, 4.4f, IllustrationArcDrawing.ScaleAlpha(surface, dotAlpha));
+                        dc.StrokeCircle(pt, 4.4f, IllustrationArcDrawing.ScaleAlpha(fg, dotAlpha), new Stroke(1.8f));
+                    }
+                }
+                // Leg 2: solid accent squares fanning out from core to destinations
+                else if (age >= InLegDuration + CoreDuration && age <= InLegDuration + CoreDuration + OutLegDuration)
+                {
+                    float rawF = (float)((age - InLegDuration - CoreDuration) / OutLegDuration);
+                    float u = IllustrationArcDrawing.EaseInOutQuad(rawF);
+                    bool firstCopy = true;
+
+                    for (int d = 0; d < _outCurves.Length; d++)
+                    {
+                        if (!DestinationTakesRecord(d, k)) continue;
+
+                        bool dimRec = (_hoverKind == 1 && _hoverIndex != sIdx) || (_hoverKind == 3 && _hoverIndex != d);
+                        float splitFade = firstCopy ? 1f : IllustrationArcDrawing.Clamp01(rawF / 0.18f);
+                        float endFade = rawF > 0.92f ? (1f - rawF) / 0.08f : 1f;
+                        float alpha = (dimRec ? 0.22f : 1f) * splitFade * endFade;
+                        firstCopy = false;
+
+                        if (alpha <= 0.02f) continue;
+
+                        float trailLen = 0.17f * MathF.Sin(Math.Clamp(rawF, 0f, 1f) * MathF.PI);
+                        float tailStart = MathF.Max(0f, u - MathF.Max(0.07f, trailLen));
+                        _outCurves[d].DrawSubTrail(dc, tailStart, u, IllustrationArcDrawing.ScaleAlpha(accent, 0.68f * alpha), 1.85f);
+
+                        var pt = _outCurves[d].SampleByFraction(u);
+                        dc.FillRoundRect(
+                            new RoundRect(new Rect(pt.X - 4.4f, pt.Y - 4.4f, 8.8f, 8.8f), 2.2f),
+                            IllustrationArcDrawing.ScaleAlpha(accent, alpha));
+                    }
+                }
+            }
+        }
+
+        // ---- 3. Source cards (left) ----
+        for (int i = 0; i < _sourceRects.Length; i++)
+        {
+            var src = _activeSources[i];
+            bool isHov = _hoverKind == 1 && _hoverIndex == i;
+            bool dimmed = _hoverKind != 0 && !isHov && _hoverKind != 2;
+            float opacity = dimmed ? 0.42f : 1f;
+            float pulse = srcPulse[i];
+
+            var mark = src.Mark != IllustrationBrandMark.None
+                ? src.Mark
+                : (i == 0 ? IllustrationBrandMark.AppWindow : i == 1 ? IllustrationBrandMark.Database : IllustrationBrandMark.Webhook);
+
+            DrawEndpointCard(
+                dc, pal, textEngine, _sourceRects[i], src.Name, src.Detail, mark,
+                portOnRight: true, isHovered: isHov, pulse: pulse, accent: fg, opacity: opacity);
+        }
+
+        // ---- 4. Destination cards (right) ----
+        for (int i = 0; i < _destRects.Length; i++)
+        {
+            var dst = _activeDestinations[i];
+            bool isHov = _hoverKind == 3 && _hoverIndex == i;
+            bool dimmed = _hoverKind == 3 && !isHov;
+            float opacity = dimmed ? 0.42f : 1f;
+            float pulse = dstPulse[i];
+
+            var mark = dst.Mark != IllustrationBrandMark.None
+                ? dst.Mark
+                : (i == 0 ? IllustrationBrandMark.Warehouse : i == 1 ? IllustrationBrandMark.Dashboard : IllustrationBrandMark.Slack);
+
+            DrawEndpointCard(
+                dc, pal, textEngine, _destRects[i], dst.Name, dst.Meta, mark,
+                portOnRight: false, isHovered: isHov, pulse: pulse, accent: accent, opacity: opacity);
+        }
+
+        // ---- 5. Central Processing Core ----
+        DrawProcessingCore(dc, pal, textEngine, accent, coreRipple, coreMorph, _hoverKind == 2);
+
+        // ---- 6. Hover Detail Tag (mouse only) ----
+        if (_hoverKind == 1 && _hoverIndex >= 0 && _hoverIndex < _sourceRects.Length)
+        {
+            string? tag = _activeSources[_hoverIndex].HoverDetail;
+            if (!string.IsNullOrEmpty(tag))
+            {
+                IllustrationArcDrawing.DrawHoverTag(
+                    dc, pal, textEngine,
+                    new Point(_sourceRects[_hoverIndex].Center.X, _sourceRects[_hoverIndex].Y),
+                    tag!, LogicalW, above: true);
+            }
+        }
+        else if (_hoverKind == 2)
+        {
+            string? tag = _core.HoverDetail ?? _labels.TransformDetail;
+            if (!string.IsNullOrEmpty(tag))
+            {
+                IllustrationArcDrawing.DrawHoverTag(
+                    dc, pal, textEngine,
+                    new Point(_coreRect.Center.X, _coreRect.Y),
+                    tag!, LogicalW, above: true);
+            }
+        }
+        else if (_hoverKind == 3 && _hoverIndex >= 0 && _hoverIndex < _destRects.Length)
+        {
+            string? tag = _activeDestinations[_hoverIndex].HoverDetail;
+            if (!string.IsNullOrEmpty(tag))
+            {
+                IllustrationArcDrawing.DrawHoverTag(
+                    dc, pal, textEngine,
+                    new Point(_destRects[_hoverIndex].Center.X, _destRects[_hoverIndex].Y),
+                    tag!, LogicalW, above: true);
+            }
+        }
+
+        return true;
+    }
+
+    private static void DrawEndpointCard(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Rect rect,
+        string title,
+        string? meta,
+        IllustrationBrandMark mark,
+        bool portOnRight,
+        bool isHovered,
+        float pulse,
+        Color accent,
+        float opacity)
+    {
+        Color surface = pal.ColorOf(IllustrationInk.Surface);
+        Color line = pal.ColorOf(IllustrationInk.Line);
+        Color strong = pal.ColorOf(IllustrationInk.StrongLine);
+        Color fg = pal.ColorOf(IllustrationInk.Foreground);
+        Color muted = pal.ColorOf(IllustrationInk.Muted);
+        Color secondary = pal.ColorOf(IllustrationInk.Secondary);
+
+        float borderHighlight = MathF.Max(isHovered ? 1f : 0f, pulse * 0.7f);
+        Color baseBorder = IllustrationArcDrawing.BlendColor(line, strong, 0.55f);
+        Color borderColor = IllustrationArcDrawing.BlendColor(baseBorder, isHovered ? accent : fg, borderHighlight * 0.65f);
+        borderColor = IllustrationArcDrawing.ScaleAlpha(borderColor, opacity);
+
+        var rr = new RoundRect(rect, 15f);
+        if (opacity > 0.6f)
+        {
+            dc.DrawBoxShadow(rr, pal.RestingShadow);
+        }
+        dc.FillRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(surface, opacity));
+        dc.StrokeRoundRect(rr, borderColor, new Stroke(isHovered ? 1.4f : 1f));
+
+        // Left icon (18x18 centered vertically)
+        var iconRect = new Rect(rect.X + 16f, rect.Center.Y - 9f, 18f, 18f);
+        IllustrationArcDrawing.DrawBrandMark(dc, pal, mark, iconRect, secondary, opacity);
+
+        // Two-line typography
+        float textX = rect.X + 44f;
+        float maxW = rect.Width - 56f;
+        var titleLayout = pal.GetTextSized(textEngine, title, 13.5f, FontWeight.Medium, maxWidth: maxW);
+        var metaLayout = !string.IsNullOrEmpty(meta)
+            ? pal.GetTextSized(textEngine, meta!, 12f, FontWeight.Normal, maxWidth: maxW)
+            : null;
+
+        if (metaLayout is not null && titleLayout is not null)
+        {
+            float blockH = titleLayout.Height + 2f + metaLayout.Height;
+            float ty = rect.Center.Y - blockH * 0.5f;
+            IllustrationRendererPalette.DrawTextColor(dc, titleLayout, new Point(textX, ty), IllustrationArcDrawing.ScaleAlpha(fg, opacity));
+            IllustrationRendererPalette.DrawTextColor(dc, metaLayout, new Point(textX, ty + titleLayout.Height + 2f), IllustrationArcDrawing.ScaleAlpha(muted, opacity));
+        }
+        else if (titleLayout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(
+                dc, titleLayout, new Point(textX, rect.Center.Y - titleLayout.Height * 0.5f),
+                IllustrationArcDrawing.ScaleAlpha(fg, opacity));
+        }
+
+        // Port circle on inner edge
+        var portCenter = new Point(portOnRight ? rect.Right : rect.X, rect.Center.Y);
+        dc.FillCircle(portCenter, 3.6f, IllustrationArcDrawing.ScaleAlpha(surface, opacity));
+        Color portStroke = IllustrationArcDrawing.BlendColor(strong, accent, borderHighlight);
+        dc.StrokeCircle(portCenter, 3.6f, IllustrationArcDrawing.ScaleAlpha(portStroke, opacity), new Stroke(1.25f));
+        if (pulse > 0.1f)
+        {
+            dc.FillCircle(portCenter, 2.2f, IllustrationArcDrawing.ScaleAlpha(accent, pulse * opacity));
         }
     }
 
-    private void UpdateReadouts()
+    private void DrawProcessingCore(
+        DrawingContext dc,
+        IllustrationRendererPalette pal,
+        TextEngine? textEngine,
+        Color accent,
+        float ripple,
+        float morph,
+        bool isHovered)
     {
-        var labels = _labels;
-        _rate.Text = labels.EventsPerSecond((int)Math.Round(_arrivalRate));
-        _rowsLabel.Text = labels.Rows(_rows);
-        _updatesLabel.Text = labels.Updates(_updates);
+        Color surface = pal.ColorOf(IllustrationInk.Surface);
+        Color line = pal.ColorOf(IllustrationInk.Line);
+        Color strong = pal.ColorOf(IllustrationInk.StrongLine);
+        Color fg = pal.ColorOf(IllustrationInk.Foreground);
+        Color muted = pal.ColorOf(IllustrationInk.Muted);
+        Color secondary = pal.ColorOf(IllustrationInk.Secondary);
+
+        // Expanding ripple outline when a record finishes transforming
+        if (ripple is > 0.01f and < 0.99f)
+        {
+            float expand = IllustrationArcDrawing.EaseOutCubic(ripple) * 12f;
+            float alpha = (1f - ripple) * 0.45f;
+            var rippleRect = _coreRect.Inflate(expand);
+            dc.StrokeRoundRect(new RoundRect(rippleRect, 18f + expand * 0.6f), IllustrationArcDrawing.ScaleAlpha(accent, alpha), new Stroke(1.3f));
+        }
+
+        // Core double-bordered rounded square
+        var outerRr = new RoundRect(_coreRect, 18f);
+        dc.DrawBoxShadow(outerRr, pal.RestingShadow);
+        dc.FillRoundRect(outerRr, surface);
+        dc.StrokeRoundRect(
+            outerRr,
+            isHovered ? accent : IllustrationArcDrawing.BlendColor(strong, accent, morph * 0.4f),
+            new Stroke(isHovered ? 1.5f : 1.25f));
+        dc.StrokeRoundRect(new RoundRect(_coreRect.Inflate(-3f), 15f), line, new Stroke(1f));
+
+        // Rotating dashed inner ring
+        float ringRadius = 21f;
+        float dashPhase = (float)(-_dashAngle * ringRadius);
+        IllustrationArcDrawing.DrawEllipseOutline(
+            dc,
+            _coreRect.Center,
+            ringRadius,
+            ringRadius,
+            IllustrationArcDrawing.BlendColor(strong, accent, morph * 0.35f),
+            1.25f,
+            dashed: true,
+            dashLen: 3.4f,
+            gapLen: 4.2f,
+            phaseOffset: dashPhase);
+
+        // Center morphing mark: hollow ring swelling into solid accent square
+        float swell = 1f + morph * 0.24f;
+        float r = 5.2f * swell;
+        if (morph > 0.35f)
+        {
+            float sqMix = IllustrationArcDrawing.Clamp01((morph - 0.35f) / 0.65f);
+            float half = r * 0.92f;
+            float corner = IllustrationArcDrawing.Lerp(half, 2.2f, sqMix);
+            var rr = new RoundRect(new Rect(_coreRect.Center.X - half, _coreRect.Center.Y - half, half * 2f, half * 2f), corner);
+            dc.FillRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(accent, sqMix));
+            dc.StrokeRoundRect(rr, IllustrationArcDrawing.BlendColor(secondary, accent, sqMix), new Stroke(2.2f));
+        }
+        else
+        {
+            dc.FillCircle(_coreRect.Center, r, surface);
+            dc.StrokeCircle(_coreRect.Center, r, secondary, new Stroke(2.2f));
+        }
+
+        // Labels below core: "Transform" + live "12,483 processed"
+        string coreTitle = !string.IsNullOrEmpty(_core.Label) ? _core.Label : _labels.Transform;
+        var titleLayout = pal.GetTextSized(textEngine, coreTitle, 14f, FontWeight.SemiBold);
+        if (titleLayout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(
+                dc,
+                titleLayout,
+                new Point(_coreRect.Center.X - titleLayout.Width * 0.5f, _coreRect.Bottom + 14f),
+                fg);
+        }
+
+        string countWord = !string.IsNullOrEmpty(_core.CountLabel) ? _core.CountLabel : _labels.ProcessedWord;
+        string countText = string.Create(CultureInfo.InvariantCulture, $"{ProcessedCount:N0} {countWord}");
+        var countLayout = pal.GetTextSized(textEngine, countText, 12.5f, FontWeight.Normal, tabular: true);
+        if (countLayout is not null)
+        {
+            IllustrationRendererPalette.DrawTextColor(
+                dc,
+                countLayout,
+                new Point(_coreRect.Center.X - countLayout.Width * 0.5f, _coreRect.Bottom + 35f),
+                muted);
+        }
     }
 }

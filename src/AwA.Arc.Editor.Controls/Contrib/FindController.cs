@@ -75,11 +75,16 @@ internal sealed class FindController : ICodeEditorContribution
         _styleCurrent = editor.DecorationStyles.Register(CurrentMatchClass, new CodeEditorDecorationStyle
         {
             Background = CodeEditorThemeColor.FindMatch,
-            Border = CodeEditorThemeColor.FindMatch,
+            Border = DecorationBrush.From(AwAUI.Color.FromRgba(0xFF, 0xB3, 0x47, 0xF0)),
+            BorderThickness = 1.5,
+            InlineCornerRadius = 2,
         });
         _styleOther = editor.DecorationStyles.Register(OtherMatchClass, new CodeEditorDecorationStyle
         {
             Background = CodeEditorThemeColor.FindMatchHighlight,
+            Border = CodeEditorThemeColor.FindMatch,
+            BorderThickness = 1,
+            InlineCornerRadius = 2,
         });
         _editor.DidChangeModelContent += OnModelChanged;
     }
@@ -277,8 +282,23 @@ internal sealed class FindController : ICodeEditorContribution
         var decs = new List<ModelDeltaDecoration>(_matches.Count);
         for (var i = 0; i < _matches.Count; i++)
         {
-            var cls = i == _currentIndex ? CurrentMatchClass : OtherMatchClass;
-            decs.Add(new ModelDeltaDecoration(_matches[i].Range, new ModelDecorationOptions("find-match") { ClassName = cls }));
+            var isCurrent = i == _currentIndex;
+            var cls = isCurrent ? CurrentMatchClass : OtherMatchClass;
+            var markerColor = DecorationColor.FromTheme("editorOverviewRuler.findMatchForeground");
+            decs.Add(new ModelDeltaDecoration(_matches[i].Range, new ModelDecorationOptions("find-match")
+            {
+                ClassName = cls,
+                OverviewRuler = new ModelDecorationOverviewRulerOptions
+                {
+                    Color = markerColor,
+                    Position = OverviewRulerLane.Center,
+                },
+                Minimap = new ModelDecorationMinimapOptions
+                {
+                    Color = markerColor,
+                    Position = MinimapPosition.Inline,
+                },
+            }));
         }
         _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, decs)];
     }
@@ -328,9 +348,10 @@ internal sealed class FindController : ICodeEditorContribution
                 new Input
                 {
                     Ref = _searchInputRef,
+                    Size = ControlSize.Small,
                     Value = _query,
                     Placeholder = "Find",
-                    Class = "w-48 rounded-control border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-accent",
+                    Class = "w-48",
                     OnInput = e => SetQuery(e.Value),
                 },
                 new UIButton { Class = toggleClass(_matchCase), OnClick = _ => { _matchCase = !_matchCase; RefreshMatches(true); _editor.InvalidateOverlays(); }, Children = [new UIText("Aa")] },
@@ -378,9 +399,10 @@ internal sealed class FindController : ICodeEditorContribution
                 [
                     new Input
                     {
+                        Size = ControlSize.Small,
                         Value = _replaceText,
                         Placeholder = "Replace",
-                        Class = "w-48 rounded-control border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-accent",
+                        Class = "w-48",
                         OnInput = e => { _replaceText = e.Value; _editor.InvalidateOverlays(); },
                     },
                     new UIButton { Class = "px-2 py-1 rounded-control border border-border text-[11px] text-foreground hover:bg-surface-muted cursor-pointer", OnClick = _ => ReplaceCurrent(), Children = [new UIText("Replace")] },

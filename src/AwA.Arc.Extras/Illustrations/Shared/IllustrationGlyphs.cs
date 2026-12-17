@@ -45,6 +45,30 @@ internal static class IllustrationGlyphs
     public static SvgDocument Webhook => Get("webhook",
         "M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2 M6 17l3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06 M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8");
 
+    /// <summary>Lucide <c>app-window</c>.</summary>
+    public static SvgDocument AppWindow => Get("app-window",
+        "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M2 8h20 M6 4v4 M10 4v4");
+
+    /// <summary>Lucide <c>warehouse</c>.</summary>
+    public static SvgDocument Warehouse => Get("warehouse",
+        "M22 8.35V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.35A2 2 0 0 1 3.26 6.5l8-3.2a2 2 0 0 1 1.48 0l8 3.2A2 2 0 0 1 22 8.35Z M6 18h12 M6 14h12 M6 10h12v12H6z");
+
+    /// <summary>Lucide <c>layout-dashboard</c>.</summary>
+    public static SvgDocument LayoutDashboard => Get("layout-dashboard",
+        "M3 3h7v9H3z M14 3h7v5h-7z M14 12h7v9h-7z M3 16h7v5H3z");
+
+    /// <summary>Lucide <c>nfc</c> / contactless tap waves for Checkout.</summary>
+    public static SvgDocument NfcTap => Get("nfc-tap",
+        "M6 9a5 5 0 0 1 0 6 M9.5 7a8.5 8.5 0 0 1 0 10 M13 5a12 12 0 0 1 0 14 M16.5 3.5a15.5 15.5 0 0 1 0 17");
+
+    /// <summary>Lucide <c>check</c> compact.</summary>
+    public static SvgDocument CheckMark => Get("check-mark",
+        "M5 12.5l4.2 4.2L19 7");
+
+    /// <summary>Lucide <c>database</c>.</summary>
+    public static SvgDocument Database => Get("database",
+        "M12 5m-9 0a9 3 0 1 0 18 0a9 3 0 1 0 -18 0 M3 5v14a9 3 0 0 0 18 0V5 M3 12a9 3 0 0 0 18 0");
+
     private static SvgDocument Get(string name, string pathData)
         => s_svgCache.GetOrAdd(name, _ => SvgDocument.Parse(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" " +

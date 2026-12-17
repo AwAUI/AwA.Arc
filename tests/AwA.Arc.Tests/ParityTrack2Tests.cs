@@ -948,6 +948,10 @@ public sealed class ParityTrack2Tests
         PaymentOutcome? paymentOutcome = null;
         IReadOnlyList<VectorSearchResult>? searchResults = null;
 
+        var failover = new MultiRegionFailover { CanvasHeight = 160f, PrimaryRegionChanged = r => promotedRegion = r };
+        var payment = new PaymentFlow { Amount = 99m, CanvasHeight = 150f, OnPaymentCompleted = (o, _) => paymentOutcome = o };
+        var search = new VectorSearch { TopK = 3, CanvasHeight = 160f, OnResultsChanged = (_, r) => searchResults = r };
+
         host.Mount(new Div
         {
             Class = "flex flex-col gap-4 p-4",
@@ -955,25 +959,25 @@ public sealed class ParityTrack2Tests
             [
                 new Illustration { Title = "Base Diagram", CanvasHeight = 150f },
                 new DataFlow { EventsPerSecond = 24, CanvasHeight = 160f },
-                new MultiRegionFailover { CanvasHeight = 160f, PrimaryRegionChanged = r => promotedRegion = r },
-                new PaymentFlow { Amount = 99m, CanvasHeight = 150f, OnPaymentCompleted = (o, _) => paymentOutcome = o },
-                new VectorSearch { TopK = 3, CanvasHeight = 160f, OnResultsChanged = (_, r) => searchResults = r },
+                failover,
+                payment,
+                search,
             ],
         });
 
         // Advance animation clock across all 5 diagrams
         host.AdvanceClock(200);
 
-        // Trigger failover simulation
-        host.Click(host.FindBySlot("arc-failover-simulate")!);
+        // Trigger failover to secondary region
+        failover.GoToStep(3);
         Assert.Equal("eu-west-1", promotedRegion);
 
-        // Trigger payment approval
-        host.Click(host.FindBySlot("arc-payment-pay")!);
+        // Advance payment past issuer authorization decision
+        payment.Advance(4.5);
         Assert.Equal(PaymentOutcome.Approved, paymentOutcome);
 
-        // Cycle vector search query
-        host.Click(host.FindBySlot("arc-vector-search-next-query")!);
+        // Jump vector search to Rank stage
+        search.GoToStep(3);
         Assert.NotNull(searchResults);
         Assert.Equal(3, searchResults.Count);
 
