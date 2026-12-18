@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.Threading;
@@ -120,6 +121,80 @@ public sealed record ShareSheetSubmission(IReadOnlyList<ShareSheetPerson> People
 /// </summary>
 public sealed class ShareSheetLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ShareSheetLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ShareSheetLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ShareSheetLabels();
+        return new ShareSheetLabels
+        {
+            Title = name => string.IsNullOrEmpty(name)
+                ? ArcLocalization.Text(localization, "arc.ShareSheet.TitleEmpty", "Share")
+                : ArcLocalization.Text(localization, "arc.ShareSheet.Title", "Share \u201C{0}\u201D", name),
+            Close = ArcLocalization.Text(localization, "arc.ShareSheet.Close", d.Close),
+            Copy = ArcLocalization.Text(localization, "arc.ShareSheet.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.ShareSheet.Copied", d.Copied),
+            CopyRetry = ArcLocalization.Text(localization, "arc.ShareSheet.CopyRetry", d.CopyRetry),
+            CopyLink = ArcLocalization.Text(localization, "arc.ShareSheet.CopyLink", d.CopyLink),
+            AccessList = ArcLocalization.Text(localization, "arc.ShareSheet.AccessList", d.AccessList),
+            Channels = ArcLocalization.Text(localization, "arc.ShareSheet.Channels", d.Channels),
+            ChannelFailed = ArcLocalization.Text(localization, "arc.ShareSheet.ChannelFailed", d.ChannelFailed),
+            Recipients = ArcLocalization.Text(localization, "arc.ShareSheet.Recipients", d.Recipients),
+            RecipientsHint = ArcLocalization.Text(localization, "arc.ShareSheet.RecipientsHint", d.RecipientsHint),
+            People = ArcLocalization.Text(localization, "arc.ShareSheet.People", d.People),
+            Remove = name => ArcLocalization.Text(localization, "arc.ShareSheet.Remove", "Remove {0}", name),
+            Send = ArcLocalization.Text(localization, "arc.ShareSheet.Send", d.Send),
+            SendTo = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ShareSheet.SendToOne", "Send to {0} person")
+                : ArcLocalization.Text(localization, "arc.ShareSheet.SendToMany", "Send to {0} people"),
+            Sending = ArcLocalization.Text(localization, "arc.ShareSheet.Sending", d.Sending),
+            SendFailed = ArcLocalization.Text(localization, "arc.ShareSheet.SendFailed", d.SendFailed),
+            SentTitle = people => people.Count switch
+            {
+                0 => ArcLocalization.Text(localization, "arc.ShareSheet.SentTitleNone", "Shared"),
+                1 => ArcLocalization.Text(localization, "arc.ShareSheet.SentTitleOne", "Shared with {0}", people[0].DisplayName),
+                2 => ArcLocalization.Text(localization, "arc.ShareSheet.SentTitleTwo", "Shared with {0} and {1}",
+                    people[0].ShortName, people[1].ShortName),
+                _ => ArcLocalization.Text(localization, "arc.ShareSheet.SentTitleMany", "Shared with {0} and {1} others",
+                    people[0].ShortName, people.Count - 1),
+            },
+            SentDetail = access =>
+            {
+                if (access is null)
+                {
+                    return string.Empty;
+                }
+                string? description = access.Description;
+                if (string.IsNullOrEmpty(description))
+                {
+                    return access.Label ?? string.Empty;
+                }
+                string lowered = char.ToLowerInvariant(description[0]) + description[1..];
+                return string.IsNullOrEmpty(access.Label)
+                    ? lowered
+                    : ArcLocalization.Text(localization, "arc.ShareSheet.SentDetailWithLabel", "{0} \u00B7 {1}", access.Label, lowered);
+            },
+            Undo = ArcLocalization.Text(localization, "arc.ShareSheet.Undo", d.Undo),
+            Done = ArcLocalization.Text(localization, "arc.ShareSheet.Done", d.Done),
+            LinkCopiedAnnouncement = ArcLocalization.Text(localization, "arc.ShareSheet.LinkCopiedAnnouncement", d.LinkCopiedAnnouncement),
+            CopyFailedAnnouncement = ArcLocalization.Text(localization, "arc.ShareSheet.CopyFailedAnnouncement", d.CopyFailedAnnouncement),
+            AddedAnnouncement = name => ArcLocalization.Text(localization, "arc.ShareSheet.AddedAnnouncement", "Added {0}", name),
+            RemovedAnnouncement = name => ArcLocalization.Text(localization, "arc.ShareSheet.RemovedAnnouncement", "Removed {0}", name),
+            NobodyAnnouncement = ArcLocalization.Text(localization, "arc.ShareSheet.NobodyAnnouncement", d.NobodyAnnouncement),
+            ChannelAnnouncement = (channel, result) => ArcLocalization.Text(
+                localization, "arc.ShareSheet.ChannelAnnouncement", "{0}: {1}", channel, result),
+            UndoneAnnouncement = ArcLocalization.Text(localization, "arc.ShareSheet.UndoneAnnouncement", d.UndoneAnnouncement),
+        };
+    }
+
     public Func<string, string> Title { get; set; } = static name => string.IsNullOrEmpty(name) ? "Share" : $"Share \u201C{name}\u201D";
     public string Close { get; set; } = "Close";
     public string Copy { get; set; } = "Copy";
@@ -364,7 +439,16 @@ public sealed partial class ShareSheet : Component
     public Func<string, Task<bool>>? ClipboardCopyHandler { get; set; }
 
     /// <summary>Customizable labels and screen-reader announcements.</summary>
-    public ShareSheetLabels Labels { get; set; } = new();
+    private ShareSheetLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ShareSheetLabels Labels
+    {
+        get => _labelsOverride ?? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private ShareSheetLabels EffectiveLabels =>
+        Labels ?? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Tokens"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -554,7 +638,7 @@ public sealed partial class ShareSheet : Component
         _anim.SetHintVisible(_picked.Count == 0, motion, animate: open);
         _anim.RollSendCount(_picked.Count, motion, animate: open);
 
-        Announce(Labels.AddedAnnouncement(canonical.DisplayName));
+        Announce(EffectiveLabels.AddedAnnouncement(canonical.DisplayName));
         _revision.Update(v => v + 1);
         EnsureAnimRunning();
     }
@@ -616,7 +700,7 @@ public sealed partial class ShareSheet : Component
         _anim.SetHintVisible(_picked.Count == 0, motion, animate: open);
         _anim.RollSendCount(_picked.Count, motion, animate: open);
 
-        Announce(Labels.RemovedAnnouncement(removed.DisplayName));
+        Announce(EffectiveLabels.RemovedAnnouncement(removed.DisplayName));
         _revision.Update(v => v + 1);
         EnsureAnimRunning();
     }
@@ -747,6 +831,7 @@ public sealed partial class ShareSheet : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         var palette = ShareSheetTokens.ResolvePalette(tokens);
         var motion = MotionLevel ?? tokens.MotionLevel;
@@ -1081,7 +1166,7 @@ public sealed partial class ShareSheet : Component
         double closeSize = sheetMode ? ShareSheetTokens.SheetCloseSize : ShareSheetTokens.CloseSize;
         var closeBtn = BuildIconButton(
             ArcIcons.X,
-            Labels.Close,
+            EffectiveLabels.Close,
             "arc-share-sheet-close",
             closeSize,
             ShareSheetTokens.GlyphSize,
@@ -1097,7 +1182,7 @@ public sealed partial class ShareSheet : Component
                 $"height:{ShareSheetTokens.HeaderHeight:0}px;margin-left:{ShareSheetTokens.TextIndentLeft:0}px;gap:8px;"),
             Children =
             [
-                new UIText(Labels.Title(Title ?? string.Empty))
+                new UIText(EffectiveLabels.Title(Title ?? string.Empty))
                 {
                     Class = "text-foreground truncate min-w-0 flex-1 select-none",
                     Style = FormattableString.Invariant($"font-size:{tokens.TypeBase:0.##}px;font-weight:500;"),
@@ -1205,7 +1290,7 @@ public sealed partial class ShareSheet : Component
             Children = sections,
         };
         face.Attributes["data-face"] = "panel";
-        face.Attributes["aria-label"] = Labels.Title(Title ?? string.Empty);
+        face.Attributes["aria-label"] = EffectiveLabels.Title(Title ?? string.Empty);
         return face;
     }
 
@@ -1213,9 +1298,9 @@ public sealed partial class ShareSheet : Component
     {
         var (copyGlyph, copyWord, copyFg) = copyState switch
         {
-            ShareSheetCopyState.Copied => (ArcIcons.Check, Labels.Copied, tokens.Success),
-            ShareSheetCopyState.Failed => (ArcIcons.RotateCw, Labels.CopyRetry, tokens.Foreground),
-            _ => (ArcIcons.Copy, Labels.Copy, tokens.Foreground),
+            ShareSheetCopyState.Copied => (ArcIcons.Check, EffectiveLabels.Copied, tokens.Success),
+            ShareSheetCopyState.Failed => (ArcIcons.RotateCw, EffectiveLabels.CopyRetry, tokens.Foreground),
+            _ => (ArcIcons.Copy, EffectiveLabels.Copy, tokens.Foreground),
         };
 
         var copyBtn = new UIButton
@@ -1243,7 +1328,7 @@ public sealed partial class ShareSheet : Component
             ],
         };
         copyBtn.Attributes["type"] = "button";
-        copyBtn.Attributes["aria-label"] = Labels.CopyLink;
+        copyBtn.Attributes["aria-label"] = EffectiveLabels.CopyLink;
         copyBtn.Attributes["data-slot"] = "arc-share-sheet-copy";
         copyBtn.Attributes["data-copy-state"] = copyState switch
         {
@@ -1353,7 +1438,7 @@ public sealed partial class ShareSheet : Component
         };
         rowBtn.Attributes["type"] = "button";
         rowBtn.Attributes["aria-expanded"] = accessOpen ? "true" : "false";
-        rowBtn.Attributes["aria-label"] = chosen?.Label ?? Labels.AccessList;
+        rowBtn.Attributes["aria-label"] = chosen?.Label ?? EffectiveLabels.AccessList;
         rowBtn.Attributes["data-slot"] = "arc-share-sheet-access-row";
         return rowBtn;
     }
@@ -1458,7 +1543,7 @@ public sealed partial class ShareSheet : Component
             Children = optionNodes,
         };
         inner.Attributes["role"] = "listbox";
-        inner.Attributes["aria-label"] = Labels.AccessList;
+        inner.Attributes["aria-label"] = EffectiveLabels.AccessList;
 
         var slot = new Div
         {
@@ -1488,7 +1573,7 @@ public sealed partial class ShareSheet : Component
             string text = state switch
             {
                 ShareSheetChannelState.Done => ch.DoneLabel,
-                ShareSheetChannelState.Failed => Labels.ChannelFailed,
+                ShareSheetChannelState.Failed => EffectiveLabels.ChannelFailed,
                 _ => !string.IsNullOrEmpty(ch.Label) ? ch.Label : ch.Id,
             };
 
@@ -1556,7 +1641,7 @@ public sealed partial class ShareSheet : Component
             Style = FormattableString.Invariant($"gap:{ShareSheetTokens.ChannelGap:0}px;"),
             Children = nodes,
         };
-        row.Attributes["aria-label"] = Labels.Channels;
+        row.Attributes["aria-label"] = EffectiveLabels.Channels;
         return row;
     }
 
@@ -1596,7 +1681,7 @@ public sealed partial class ShareSheet : Component
             var removeBtnRef = new Ref<Element>();
             var removeBtn = BuildIconButton(
                 ArcIcons.X,
-                Labels.Remove(person.DisplayName),
+                EffectiveLabels.Remove(person.DisplayName),
                 "arc-share-sheet-chip-remove",
                 ShareSheetTokens.RemoveSize,
                 ShareSheetTokens.RemoveGlyphSize,
@@ -1651,7 +1736,7 @@ public sealed partial class ShareSheet : Component
             chipNodes.Add(chip);
         }
 
-        var hintNode = new UIText(Labels.RecipientsHint)
+        var hintNode = new UIText(EffectiveLabels.RecipientsHint)
         {
             Ref = _hintRef,
             Class = "select-none pointer-events-none",
@@ -1681,7 +1766,7 @@ public sealed partial class ShareSheet : Component
             Style = FormattableString.Invariant($"gap:{ShareSheetTokens.SendToGap:0}px;"),
             Children =
             [
-                new UIText(Labels.Recipients)
+                new UIText(EffectiveLabels.Recipients)
                 {
                     Class = "select-none",
                     Style = FormattableString.Invariant(
@@ -1768,7 +1853,7 @@ public sealed partial class ShareSheet : Component
             Style = FormattableString.Invariant($"gap:{ShareSheetTokens.PeopleGap:0}px;"),
             Children = nodes,
         };
-        row.Attributes["aria-label"] = Labels.People;
+        row.Attributes["aria-label"] = EffectiveLabels.People;
         return row;
     }
 
@@ -1785,10 +1870,10 @@ public sealed partial class ShareSheet : Component
         Color fg = empty ? tokens.TextMuted : tokens.Background;
 
         string accessibleName = sending
-            ? Labels.Sending
+            ? EffectiveLabels.Sending
             : count == 0
-                ? Labels.Send
-                : string.Format(CultureInfo.CurrentCulture, Labels.SendTo(count), count);
+                ? EffectiveLabels.Send
+                : string.Format(CultureInfo.CurrentCulture, EffectiveLabels.SendTo(count), count);
 
         Node labelNode;
         if (sending)
@@ -1809,13 +1894,13 @@ public sealed partial class ShareSheet : Component
                 Children =
                 [
                     spinner,
-                    new UIText(Labels.Sending),
+                    new UIText(EffectiveLabels.Sending),
                 ],
             };
         }
         else if (count > 0)
         {
-            SplitFormat(Labels.SendTo(count), out string before, out string after);
+            SplitFormat(EffectiveLabels.SendTo(count), out string before, out string after);
             string curDigit = count.ToString(CultureInfo.CurrentCulture);
             string leaveDigit = _anim.RollLeavingCount > 0
                 ? _anim.RollLeavingCount.ToString(CultureInfo.CurrentCulture)
@@ -1852,7 +1937,7 @@ public sealed partial class ShareSheet : Component
         }
         else
         {
-            labelNode = new UIText(Labels.Send);
+            labelNode = new UIText(EffectiveLabels.Send);
         }
 
         var sendBtn = new UIButton
@@ -1896,8 +1981,8 @@ public sealed partial class ShareSheet : Component
     {
         var sub = _lastSubmission;
         var sentPeople = sub?.People ?? Array.Empty<ShareSheetPerson>();
-        string titleText = Labels.SentTitle(sentPeople);
-        string detailText = Labels.SentDetail(sub?.Access);
+        string titleText = EffectiveLabels.SentTitle(sentPeople);
+        string detailText = EffectiveLabels.SentDetail(sub?.Access);
 
         int stackCount = Math.Min(Math.Max(1, sentPeople.Count), 3);
         float avatarStackW = (float)(ShareSheetTokens.SentAvatarSize
@@ -1938,7 +2023,7 @@ public sealed partial class ShareSheet : Component
                 }
             },
             OnPointerLeave = _ => undoRef.Current?.SetStyleOverride("background", null),
-            Children = [new UIText(Labels.Undo)],
+            Children = [new UIText(EffectiveLabels.Undo)],
         };
         undoBtn.Attributes["type"] = "button";
         undoBtn.Attributes["data-slot"] = "arc-share-sheet-undo";
@@ -1958,7 +2043,7 @@ public sealed partial class ShareSheet : Component
                 }
             },
             OnPointerLeave = _ => _doneBtnRef.Current?.SetStyleOverride("background", null),
-            Children = [new UIText(Labels.Done)],
+            Children = [new UIText(EffectiveLabels.Done)],
         };
         doneBtn.Attributes["type"] = "button";
         doneBtn.Attributes["data-slot"] = "arc-share-sheet-done";
@@ -2130,7 +2215,7 @@ public sealed partial class ShareSheet : Component
             if (_unmounted) return;
             int gen = ++_copyGeneration;
             _copyState.Value = ok ? ShareSheetCopyState.Copied : ShareSheetCopyState.Failed;
-            Announce(ok ? Labels.LinkCopiedAnnouncement : Labels.CopyFailedAnnouncement);
+            Announce(ok ? EffectiveLabels.LinkCopiedAnnouncement : EffectiveLabels.CopyFailedAnnouncement);
             if (ok)
             {
                 OnLinkCopied?.Invoke(link, ChosenAccess);
@@ -2206,7 +2291,7 @@ public sealed partial class ShareSheet : Component
 
             _channelStates[channel.Id] = ok ? ShareSheetChannelState.Done : ShareSheetChannelState.Failed;
             string chLabel = !string.IsNullOrEmpty(channel.Label) ? channel.Label : channel.Id;
-            Announce(Labels.ChannelAnnouncement(chLabel, ok ? channel.DoneLabel : Labels.ChannelFailed));
+            Announce(EffectiveLabels.ChannelAnnouncement(chLabel, ok ? channel.DoneLabel : EffectiveLabels.ChannelFailed));
             if (ok)
             {
                 OnChannelShared?.Invoke(channel);
@@ -2239,7 +2324,7 @@ public sealed partial class ShareSheet : Component
         if (_picked.Count == 0)
         {
             _anim.TriggerShake(EffectiveMotionLevel);
-            Announce(Labels.NobodyAnnouncement);
+            Announce(EffectiveLabels.NobodyAnnouncement);
             EnsureAnimRunning();
             return;
         }
@@ -2272,8 +2357,8 @@ public sealed partial class ShareSheet : Component
                 {
                     if (_unmounted) return;
                     _isSending.Value = false;
-                    _errorMessage.Value = Labels.SendFailed;
-                    Announce(Labels.SendFailed);
+                    _errorMessage.Value = EffectiveLabels.SendFailed;
+                    Announce(EffectiveLabels.SendFailed);
                     UpdateSpinnerActivity();
                 });
                 return;
@@ -2315,7 +2400,7 @@ public sealed partial class ShareSheet : Component
         _face.Value = ShareSheetFaceKind.Sent;
         _anim.SurfaceSpring = ShareSheetTokens.FoldSpring;
         _anim.TransitionFace(prev, ShareSheetFaceKind.Sent, ShareSheetFaceSwap.Slide, +1, motion);
-        Announce(Labels.SentTitle(submission.People));
+        Announce(EffectiveLabels.SentTitle(submission.People));
         _pendingFocusSentDone = true;
         InvalidateSentAvatars();
         EnsureAnimRunning();
@@ -2333,7 +2418,7 @@ public sealed partial class ShareSheet : Component
         _face.Value = ShareSheetFaceKind.Panel;
         _anim.SurfaceSpring = ShareSheetTokens.GrowSpring;
         _anim.TransitionFace(prev, ShareSheetFaceKind.Panel, ShareSheetFaceSwap.Slide, -1, motion);
-        Announce(Labels.UndoneAnnouncement);
+        Announce(EffectiveLabels.UndoneAnnouncement);
         OnSendUndone?.Invoke(submission);
         _pendingFocusPanel = true;
         EnsureAnimRunning();

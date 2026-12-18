@@ -221,7 +221,16 @@ public sealed partial class UndoToast : Component
     public double MinToastWidth { get; set; } = UndoToastMotion.MinToastWidth;
 
     /// <summary>Accessible labels and confirmation copy (English defaults).</summary>
-    public UndoToastLabels Labels { get; set; } = UndoToastLabels.Default;
+    private UndoToastLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public UndoToastLabels Labels
+    {
+        get => _labelsOverride ?? UndoToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private UndoToastLabels EffectiveLabels =>
+        Labels ?? UndoToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeManager"/> motion level).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -370,7 +379,8 @@ public sealed partial class UndoToast : Component
     protected override Node Build()
     {
         _ = _contentVersion.Value;
-        var labels = Labels ?? UndoToastLabels.Default;
+        _ = _labelsOverride is null ? UndoToastLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         string msg = EffectiveMessage;
         string undoLabel = string.IsNullOrEmpty(UndoText) ? "Undo" : UndoText;
         string restoredLabel = string.IsNullOrEmpty(labels.Restored) ? "Restored" : labels.Restored;

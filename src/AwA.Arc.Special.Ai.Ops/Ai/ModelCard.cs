@@ -207,7 +207,7 @@ public sealed partial class ModelCard : Component
     private bool _canSelect = true;
     private bool _isSelected;
     private string? _selectLabel;
-    private ModelCardLabels _labels = ModelCardLabels.Default;
+    private ModelCardLabels? _labels;
     private bool _allowEmpty;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -415,7 +415,7 @@ public sealed partial class ModelCard : Component
             if (IsMounted)
             {
                 RefreshAll(animate: true);
-                if (value) Announce(Labels.Loading);
+                if (value) Announce(EffectiveLabels.Loading);
             }
         }
     }
@@ -481,17 +481,20 @@ public sealed partial class ModelCard : Component
     }
 
     /// <summary>Localized copy and formatting functions.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ModelCardLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            var next = value ?? ModelCardLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted) RefreshAll(animate: false);
         }
     }
+
+    private ModelCardLabels EffectiveLabels =>
+        _labels ?? ModelCardLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>When true and <see cref="Model"/> is null, renders the empty "No model selected" card instead of the default sample model.</summary>
     public bool AllowEmpty
@@ -771,6 +774,7 @@ public sealed partial class ModelCard : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? ModelCardLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var root = new Div
         {
@@ -825,7 +829,7 @@ public sealed partial class ModelCard : Component
             Ref = _detailsBtnRef,
             Class = "rounded-pill px-2.5 py-1 text-xs font-medium cursor-pointer",
             OnClick = _ => SwitchView(ModelCardView.Details),
-            Children = [new UIText(_labels.Details)],
+            Children = [new UIText(EffectiveLabels.Details)],
         };
         detailsBtn.Attributes["data-slot"] = "arc-model-card-view";
 
@@ -834,7 +838,7 @@ public sealed partial class ModelCard : Component
             Ref = _compareBtnRef,
             Class = "rounded-pill px-2.5 py-1 text-xs font-medium cursor-pointer",
             OnClick = _ => SwitchView(ModelCardView.Compare),
-            Children = [new UIText(_labels.Compare)],
+            Children = [new UIText(EffectiveLabels.Compare)],
         };
         compareBtn.Attributes["data-slot"] = "arc-model-card-view";
 
@@ -950,9 +954,9 @@ public sealed partial class ModelCard : Component
             Class = "grid grid-cols-3 gap-2",
             Children =
             [
-                BuildSpecTile(_labels.ContextWindow, contextSurface, new Div { Class = "flex flex-col gap-1.5 pt-1", Children = [gaugeSurface, pagesSurface] }),
-                BuildSpecTile(_labels.MaxOutput, maxOutputSurface),
-                BuildSpecTile(_labels.KnowledgeCutoff, cutoffSurface),
+                BuildSpecTile(EffectiveLabels.ContextWindow, contextSurface, new Div { Class = "flex flex-col gap-1.5 pt-1", Children = [gaugeSurface, pagesSurface] }),
+                BuildSpecTile(EffectiveLabels.MaxOutput, maxOutputSurface),
+                BuildSpecTile(EffectiveLabels.KnowledgeCutoff, cutoffSurface),
             ],
         };
 
@@ -987,7 +991,7 @@ public sealed partial class ModelCard : Component
             Class = "h-6 w-full",
             Measure = ctx => _cachedPriceEngine.Measure(ctx.TextEngine),
         };
-        var cachedTile = BuildSpecTile(_labels.CachedInput, cachedPriceSurface);
+        var cachedTile = BuildSpecTile(EffectiveLabels.CachedInput, cachedPriceSurface);
         cachedTile.Ref = _cachedPriceCellRef;
 
         var priceSection = new Div
@@ -995,15 +999,15 @@ public sealed partial class ModelCard : Component
             Class = "flex flex-col gap-2",
             Children =
             [
-                new UIText(_labels.PricesHeading) { Class = "text-[13px] font-medium text-foreground" },
+                new UIText(EffectiveLabels.PricesHeading) { Class = "text-[13px] font-medium text-foreground" },
                 new Div
                 {
                     Ref = _priceGridRef,
                     Class = "grid grid-cols-3 gap-2",
                     Children =
                     [
-                        BuildSpecTile(_labels.Input, inputPriceSurface),
-                        BuildSpecTile(_labels.Output, outputPriceSurface),
+                        BuildSpecTile(EffectiveLabels.Input, inputPriceSurface),
+                        BuildSpecTile(EffectiveLabels.Output, outputPriceSurface),
                         cachedTile,
                     ],
                 },
@@ -1083,7 +1087,7 @@ public sealed partial class ModelCard : Component
             Class = "flex w-full min-w-0 flex-col gap-1.5",
             Children =
             [
-                new UIText(_labels.EstimateHeading) { Class = "text-[13px] font-medium text-foreground" },
+                new UIText(EffectiveLabels.EstimateHeading) { Class = "text-[13px] font-medium text-foreground" },
                 new Div
                 {
                     Class = "flex w-full min-w-0 items-end gap-3",
@@ -1165,7 +1169,7 @@ public sealed partial class ModelCard : Component
                     Class = "flex flex-wrap items-center justify-between gap-2",
                     Children =
                     [
-                        new UIText(_labels.BenchmarksHeading) { Class = "text-[13px] font-medium text-foreground" },
+                        new UIText(EffectiveLabels.BenchmarksHeading) { Class = "text-[13px] font-medium text-foreground" },
                         new Div { Class = "inline-flex items-center gap-1 rounded-pill bg-surface-muted p-0.5", Children = benchTabNodes },
                     ],
                 },
@@ -1226,7 +1230,7 @@ public sealed partial class ModelCard : Component
                     Class = "flex flex-wrap items-center gap-2",
                     Children =
                     [
-                        new UIText(_labels.CompareWith) { Class = "text-[13px] font-medium text-foreground" },
+                        new UIText(EffectiveLabels.CompareWith) { Class = "text-[13px] font-medium text-foreground" },
                         new Div { Class = "flex flex-wrap items-center gap-1.5", Children = rivalTabNodes },
                     ],
                 },
@@ -1279,7 +1283,7 @@ public sealed partial class ModelCard : Component
             Ref = _retryBtnRef,
             Class = "inline-flex h-8 items-center justify-center rounded-pill border border-border bg-surface-muted px-3 text-xs font-medium text-foreground cursor-pointer",
             OnClick = _ => OnRetry?.Invoke(),
-            Children = [new UIText(_labels.Retry)],
+            Children = [new UIText(EffectiveLabels.Retry)],
         };
         retryBtn.Attributes["data-slot"] = "arc-model-card-retry";
 
@@ -1310,11 +1314,11 @@ public sealed partial class ModelCard : Component
             Measure = _ => new Size(14f, 14f),
         };
 
-        var copyLabelSurf = new DrawingSurface(ctx => PaintFooterLabel(ctx.DrawingContext, ctx.TextEngine, SurfaceSize(ctx), _copied ? _labels.Copied : _labels.CopyId, isPrimary: false))
+        var copyLabelSurf = new DrawingSurface(ctx => PaintFooterLabel(ctx.DrawingContext, ctx.TextEngine, SurfaceSize(ctx), _copied ? EffectiveLabels.Copied : EffectiveLabels.CopyId, isPrimary: false))
         {
             Ref = _copyLabelSurfaceRef,
             Class = "h-4",
-            Measure = ctx => MeasureFooterLabel(ctx.TextEngine, _copied ? _labels.Copied : _labels.CopyId),
+            Measure = ctx => MeasureFooterLabel(ctx.TextEngine, _copied ? EffectiveLabels.Copied : EffectiveLabels.CopyId),
         };
 
         var copyBtn = new UIButton
@@ -1526,7 +1530,7 @@ public sealed partial class ModelCard : Component
         _copyGlyphEngine.TriggerCopied(EffectiveMotionLevel);
         InvalidateSurface(_copyGlyphSurfaceRef);
         InvalidateSurface(_copyLabelSurfaceRef);
-        _copyBtnRef.Current?.SetAttributeOverride("aria-label", _labels.Copied);
+        _copyBtnRef.Current?.SetAttributeOverride("aria-label", EffectiveLabels.Copied);
         OnIdCopied?.Invoke(model.Id);
         EnsureClockRunningIfNeeded();
     }
@@ -1548,7 +1552,7 @@ public sealed partial class ModelCard : Component
     {
         var model = ShownModel;
         var rivals = ShownRivals;
-        var labels = _labels;
+        var labels = EffectiveLabels;
         var level = EffectiveMotionLevel;
         bool anim = animate && IsMounted && level == ArcMotionLevel.Full;
 
@@ -1871,7 +1875,7 @@ public sealed partial class ModelCard : Component
     }
 
     private string CurrentSelectLabel
-        => _isSelected ? _labels.Selected : (_selectLabel ?? _labels.UseModel);
+        => _isSelected ? EffectiveLabels.Selected : (_selectLabel ?? EffectiveLabels.UseModel);
 
     private void ApplyFooterSelectVisuals()
     {
@@ -1990,7 +1994,7 @@ public sealed partial class ModelCard : Component
                 _copyHoldRemaining = 0.0;
                 _copied = false;
                 _copyGlyphEngine.Reset();
-                _copyBtnRef.Current?.SetAttributeOverride("aria-label", _labels.CopyId);
+                _copyBtnRef.Current?.SetAttributeOverride("aria-label", EffectiveLabels.CopyId);
                 InvalidateSurface(_copyLabelSurfaceRef);
                 InvalidateSurface(_copyGlyphSurfaceRef);
             }
@@ -2245,17 +2249,17 @@ public sealed partial class ModelCard : Component
         {
             if (CurrentBenchmark is { } b)
             {
-                Announce(_labels.ShowingBenchmark(b.Name));
+                Announce(EffectiveLabels.ShowingBenchmark(b.Name));
             }
             return;
         }
         if (_view == ModelCardView.Compare && CurrentRival is { } r)
         {
-            Announce(_labels.Comparing(ShownModel.Name, r.Name));
+            Announce(EffectiveLabels.Comparing(ShownModel.Name, r.Name));
         }
         else
         {
-            Announce(_labels.ShowingDetails(ShownModel.Name));
+            Announce(EffectiveLabels.ShowingDetails(ShownModel.Name));
         }
     }
 

@@ -93,23 +93,23 @@ public sealed partial class ReplyDraft
             }
             catch (Exception ex)
             {
-                _readyFailure = Labels.InsertFailed;
+                _readyFailure = EffectiveLabels.InsertFailed;
                 SetStatus(ReplyDraftStatus.Ready);
-                Announce(string.IsNullOrWhiteSpace(ex.Message) ? Labels.InsertFailed : ex.Message.Trim(), simulated: false);
+                Announce(string.IsNullOrWhiteSpace(ex.Message) ? EffectiveLabels.InsertFailed : ex.Message.Trim(), simulated: false);
                 return;
             }
 
             if (_status == ReplyDraftStatus.Inserting)
             {
                 SetStatus(ReplyDraftStatus.Inserted);
-                Announce(Labels.InsertedAnnouncement, simulated: false);
+                Announce(EffectiveLabels.InsertedAnnouncement, simulated: false);
                 ScheduleTour();
             }
             return;
         }
 
         SetStatus(ReplyDraftStatus.Inserted);
-        Announce(Labels.InsertedAnnouncement, simulated: !args.Handled && OnInsert is null);
+        Announce(EffectiveLabels.InsertedAnnouncement, simulated: !args.Handled && OnInsert is null);
         ScheduleTour();
     }
 
@@ -212,7 +212,7 @@ public sealed partial class ReplyDraft
         var cts = new CancellationTokenSource();
         _runCts = cts;
         int id = _runId;
-        var labels = Labels;
+        var labels = EffectiveLabels;
         var message = DisplayedMessage;
         var motion = EffectiveMotionLevel;
 
@@ -438,7 +438,7 @@ public sealed partial class ReplyDraft
         }
 
         SetStatus(ReplyDraftStatus.Ready);
-        Announce(Labels.ReadyAnnouncement, EffectiveSimulated);
+        Announce(EffectiveLabels.ReadyAnnouncement, EffectiveSimulated);
         OnDraftCompleted?.Invoke(new ReplyDraftEventArgs(text, request.Tone, request.Length, request.Suggestion, request.Mode));
         ScheduleTour();
         SyncDraftVisuals();
@@ -448,10 +448,10 @@ public sealed partial class ReplyDraft
     private void Fail(ReplyDraftRequest request, string? message)
     {
         _runCts = null;
-        string text = string.IsNullOrWhiteSpace(message) ? Labels.FailedMessage : message.Trim();
+        string text = string.IsNullOrWhiteSpace(message) ? EffectiveLabels.FailedMessage : message.Trim();
         if (EffectiveSimulated)
         {
-            text = text.TrimEnd('.') + ". " + Labels.Simulated + ".";
+            text = text.TrimEnd('.') + ". " + EffectiveLabels.Simulated + ".";
         }
         _failure = text;
 
@@ -461,7 +461,7 @@ public sealed partial class ReplyDraft
             _draft = _rewritePreviousText;
             _editorHost?.CommitDraft(_draft, readOnly: false);
             _streamEngine.Hide();
-            _readyFailure = Labels.Failed;
+            _readyFailure = EffectiveLabels.Failed;
             SetStatus(ReplyDraftStatus.Ready);
         }
         else
@@ -479,7 +479,7 @@ public sealed partial class ReplyDraft
 
     private void Announce(string text, bool simulated)
     {
-        string said = simulated ? text + ". " + Labels.Simulated : text;
+        string said = simulated ? text + ". " + EffectiveLabels.Simulated : text;
         _lastAnnouncement = said;
         _announcements.Add(said);
         if (!EffectiveAutoPlay || _touched)

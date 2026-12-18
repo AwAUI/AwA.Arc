@@ -365,6 +365,8 @@ internal sealed class PromptCacheEngine
     public PromptCachePricing Pricing => _pricing;
     public PromptCacheFirstTokenEstimator FirstTokenEstimator => _firstToken;
     public PromptCacheLabels Labels => _labels;
+
+    public void SetLabels(PromptCacheLabels labels) => _labels = labels;
     public double Ttl => _ttl;
     public int PrefixTokens => PromptCacheMath.Sum(_tokens);
     public PromptCacheRowState[] Rows => _rows;

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,38 @@ public sealed class SketchToImageLabels
 {
     /// <summary>The English defaults.</summary>
     public static SketchToImageLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SketchToImageLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static SketchToImageLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SketchToImageLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.SketchToImage.Idle", d.Idle),
+            Sketching = ArcLocalization.Text(localization, "arc.SketchToImage.Sketching", d.Sketching),
+            Blocking = ArcLocalization.Text(localization, "arc.SketchToImage.Blocking", d.Blocking),
+            Refining = ArcLocalization.Text(localization, "arc.SketchToImage.Refining", d.Refining),
+            Done = ArcLocalization.Text(localization, "arc.SketchToImage.Done", d.Done),
+            Replay = ArcLocalization.Text(localization, "arc.SketchToImage.Replay", d.Replay),
+            ReplayName = ArcLocalization.Text(localization, "arc.SketchToImage.ReplayName", d.ReplayName),
+            PlayName = ArcLocalization.Text(localization, "arc.SketchToImage.PlayName", d.PlayName),
+            PauseName = ArcLocalization.Text(localization, "arc.SketchToImage.PauseName", d.PauseName),
+            Progress = ArcLocalization.Text(localization, "arc.SketchToImage.Progress", d.Progress),
+            Percent = percent => ArcLocalization.Text(localization, "arc.SketchToImage.Percent", "{0}%", percent.ToString(CultureInfo.InvariantCulture)),
+            CanvasName = (stage, alt) => ArcLocalization.Text(localization, "arc.SketchToImage.CanvasName", "{0}: {1}", stage, alt),
+            StageAnnouncement = stage => ArcLocalization.Text(localization, "arc.SketchToImage.StageAnnouncement", "{0}. Simulated preview.", stage),
+            LoopingAnnouncement = ArcLocalization.Text(localization, "arc.SketchToImage.LoopingAnnouncement", d.LoopingAnnouncement),
+        };
+    }
 
     /// <summary>The stage label before anything has started.</summary>
     public string Idle { get; init; } = "Waiting";

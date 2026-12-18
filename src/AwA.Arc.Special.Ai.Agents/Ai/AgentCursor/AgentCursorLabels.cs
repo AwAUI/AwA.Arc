@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,58 @@ public sealed class AgentCursorLabels
 {
     /// <summary>The English defaults.</summary>
     public static AgentCursorLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentCursorLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AgentCursorLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AgentCursorLabels
+        {
+            Agent = ArcLocalization.Text(localization, "arc.AgentCursor.Agent", d.Agent),
+            Idle = agent => ArcLocalization.Text(localization, "arc.AgentCursor.Idle", "{0} can edit this doc", agent),
+            Reading = agent => ArcLocalization.Text(localization, "arc.AgentCursor.Reading", "{0} is reading", agent),
+            Rewriting = ArcLocalization.Text(localization, "arc.AgentCursor.Rewriting", d.Rewriting),
+            AddingHeading = ArcLocalization.Text(localization, "arc.AgentCursor.AddingHeading", d.AddingHeading),
+            AddingParagraph = ArcLocalization.Text(localization, "arc.AgentCursor.AddingParagraph", d.AddingParagraph),
+            FixingTypo = ArcLocalization.Text(localization, "arc.AgentCursor.FixingTypo", d.FixingTypo),
+            Ready = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.AgentCursor.ReadyOne", "1 edit ready")
+                : ArcLocalization.Text(localization, "arc.AgentCursor.Ready", "{0} edits ready", count),
+            Accepted = ArcLocalization.Text(localization, "arc.AgentCursor.Accepted", d.Accepted),
+            AcceptedBy = name => ArcLocalization.Text(localization, "arc.AgentCursor.AcceptedBy", "{0} accepted the changes", name),
+            Reverted = ArcLocalization.Text(localization, "arc.AgentCursor.Reverted", d.Reverted),
+            Stopped = ArcLocalization.Text(localization, "arc.AgentCursor.Stopped", d.Stopped),
+            Paused = ArcLocalization.Text(localization, "arc.AgentCursor.Paused", d.Paused),
+            TakenOver = ArcLocalization.Text(localization, "arc.AgentCursor.TakenOver", d.TakenOver),
+            Empty = ArcLocalization.Text(localization, "arc.AgentCursor.Empty", d.Empty),
+            Error = ArcLocalization.Text(localization, "arc.AgentCursor.Error", d.Error),
+            Changes = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.AgentCursor.ChangesOne", "1 change")
+                : ArcLocalization.Text(localization, "arc.AgentCursor.Changes", "{0} changes", count),
+            By = agent => ArcLocalization.Text(localization, "arc.AgentCursor.By", "by {0}", agent),
+            Undo = ArcLocalization.Text(localization, "arc.AgentCursor.Undo", d.Undo),
+            Accept = ArcLocalization.Text(localization, "arc.AgentCursor.Accept", d.Accept),
+            Ask = agent => ArcLocalization.Text(localization, "arc.AgentCursor.Ask", "Ask {0}", agent),
+            Stop = ArcLocalization.Text(localization, "arc.AgentCursor.Stop", d.Stop),
+            Pause = ArcLocalization.Text(localization, "arc.AgentCursor.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.AgentCursor.Resume", d.Resume),
+            TakeOver = ArcLocalization.Text(localization, "arc.AgentCursor.TakeOver", d.TakeOver),
+            RunAgain = ArcLocalization.Text(localization, "arc.AgentCursor.RunAgain", d.RunAgain),
+            Retry = ArcLocalization.Text(localization, "arc.AgentCursor.Retry", d.Retry),
+            Simulated = ArcLocalization.Text(localization, "arc.AgentCursor.Simulated", d.Simulated),
+            Document = ArcLocalization.Text(localization, "arc.AgentCursor.Document", d.Document),
+            Review = ArcLocalization.Text(localization, "arc.AgentCursor.Review", d.Review),
+        };
+    }
 
     /// <summary>The agent's name when the agent has none (on its cursor and in the statuses).</summary>
     public string Agent { get; init; } = "Agent";

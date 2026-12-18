@@ -172,7 +172,9 @@ public sealed partial class ReplyDraft : Component
     private ReplyDraftTone _tone = ReplyDraftTone.Friendly;
     private ReplyDraftLength _length = ReplyDraftLength.Medium;
     private ReplyDraftSimulation? _simulation;
-    private ReplyDraftLabels _labels = ReplyDraftLabels.Default;
+    private ReplyDraftLabels? _labels;
+    private ReplyDraftLabels EffectiveLabels =>
+        _labels ?? ReplyDraftLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private bool _autoStart = true;
     private bool? _autoPlay;
     private bool? _isSimulated;
@@ -365,15 +367,16 @@ public sealed partial class ReplyDraft : Component
     }
 
     /// <summary>Localization table for every visible string and announcement.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ReplyDraftLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            var next = value ?? ReplyDraftLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
-            _copyEngine.SetLabels(next.Copy, next.Copied);
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
+            var labels = EffectiveLabels;
+            _copyEngine.SetLabels(labels.Copy, labels.Copied);
             if (IsMounted) Invalidate();
         }
     }
@@ -542,7 +545,8 @@ public sealed partial class ReplyDraft : Component
             _themeSubscribed = true;
         }
 
-        _copyEngine.SetLabels(_labels.Copy, _labels.Copied);
+        var labels = EffectiveLabels;
+        _copyEngine.SetLabels(labels.Copy, labels.Copied);
 
         if (_containerWidthOverride is > 0)
         {
@@ -559,7 +563,7 @@ public sealed partial class ReplyDraft : Component
             _started = false;
             _draft = string.Empty;
             _status = ReplyDraftStatus.Idle;
-            _statusEngine.SetStatus(ReplyDraftStatusKind.Idle, _labels.NoDraft, EffectiveMotionLevel, animate: false);
+            _statusEngine.SetStatus(ReplyDraftStatusKind.Idle, labels.NoDraft, EffectiveMotionLevel, animate: false);
             SyncDraftVisuals();
         }
         else if (PlayingSimulation is not null || Generator is not null)
@@ -575,8 +579,8 @@ public sealed partial class ReplyDraft : Component
                 ? DraftBuilder(intentId, _tone, _length)
                 : ReplyDraftSimulation.ComposeDefaultReply(intentId, _tone, _length, msg);
             _status = ReplyDraftStatus.Ready;
-            _statusEngine.SetStatus(ReplyDraftStatusKind.Ready, _labels.Ready, EffectiveMotionLevel, animate: false);
-            _editorHost?.CommitDraft(_draft, readOnly: false, ariaLabel: _labels.DraftText);
+            _statusEngine.SetStatus(ReplyDraftStatusKind.Ready, labels.Ready, EffectiveMotionLevel, animate: false);
+            _editorHost?.CommitDraft(_draft, readOnly: false, ariaLabel: labels.DraftText);
             SyncDraftVisuals();
             ScheduleTour();
         }
@@ -743,7 +747,7 @@ public sealed partial class ReplyDraft : Component
     private void SetStatus(ReplyDraftStatus status)
     {
         _status = status;
-        var labels = Labels;
+        var labels = EffectiveLabels;
         var (kind, text) = status switch
         {
             ReplyDraftStatus.Drafting => (ReplyDraftStatusKind.Working, labels.Drafting),
@@ -1079,11 +1083,12 @@ public sealed partial class ReplyDraft : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? ReplyDraftLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var message = DisplayedMessage;
         var suggestions = DisplayedSuggestions;
         var model = DisplayedModel;
-        var labels = Labels;
+        var labels = EffectiveLabels;
         var effectiveSuggestion = EffectiveSuggestion;
 
         // 1. Email header: mail mark, subject, arrival timestamp

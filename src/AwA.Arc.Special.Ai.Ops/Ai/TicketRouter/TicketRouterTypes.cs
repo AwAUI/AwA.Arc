@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -205,6 +206,128 @@ public sealed class TicketRouterLabels
 {
     /// <summary>The English defaults.</summary>
     public static TicketRouterLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TicketRouterLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TicketRouterLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new TicketRouterLabels
+        {
+            Routing = ArcLocalization.Text(localization, "arc.TicketRouter.Routing", d.Routing),
+            Paused = ArcLocalization.Text(localization, "arc.TicketRouter.Paused", d.Paused),
+            CaughtUp = ArcLocalization.Text(localization, "arc.TicketRouter.CaughtUp", d.CaughtUp),
+            CaughtUpHint = ArcLocalization.Text(localization, "arc.TicketRouter.CaughtUpHint", d.CaughtUpHint),
+            Empty = ArcLocalization.Text(localization, "arc.TicketRouter.Empty", d.Empty),
+            EmptyHint = ArcLocalization.Text(localization, "arc.TicketRouter.EmptyHint", d.EmptyHint),
+            Pause = ArcLocalization.Text(localization, "arc.TicketRouter.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.TicketRouter.Resume", d.Resume),
+            RouteNext = ArcLocalization.Text(localization, "arc.TicketRouter.RouteNext", d.RouteNext),
+            ClassifyingWith = model => string.IsNullOrEmpty(model)
+                ? ArcLocalization.Text(localization, "arc.TicketRouter.Classifying", d.Classifying)
+                : ArcLocalization.Text(localization, "arc.TicketRouter.ClassifyingWith", "Classifying with {0}", model),
+            BillingLane = ArcLocalization.Text(localization, "arc.TicketRouter.BillingLane", d.BillingLane),
+            EngineeringLane = ArcLocalization.Text(localization, "arc.TicketRouter.EngineeringLane", d.EngineeringLane),
+            SuccessLane = ArcLocalization.Text(localization, "arc.TicketRouter.SuccessLane", d.SuccessLane),
+            Classifying = ArcLocalization.Text(localization, "arc.TicketRouter.Classifying", d.Classifying),
+            Failed = ArcLocalization.Text(localization, "arc.TicketRouter.Failed", d.Failed),
+            Retry = ArcLocalization.Text(localization, "arc.TicketRouter.Retry", d.Retry),
+            SendToReview = ArcLocalization.Text(localization, "arc.TicketRouter.SendToReview", d.SendToReview),
+            NeedsReview = ArcLocalization.Text(localization, "arc.TicketRouter.NeedsReview", d.NeedsReview),
+            Suggested = lane => ArcLocalization.Text(localization, "arc.TicketRouter.Suggested", "Suggested {0}", lane),
+            Unclassified = ArcLocalization.Text(localization, "arc.TicketRouter.Unclassified", d.Unclassified),
+            Intent = intent => ArcLocalization.Text(localization, IntentKey(intent), IntentDefault(intent)),
+            Sentiment = sentiment => ArcLocalization.Text(
+                localization, SentimentKey(sentiment), SentimentDefault(sentiment)),
+            Channel = channel => ArcLocalization.Text(localization, ChannelKey(channel), ChannelDefault(channel)),
+            Percent = confidence => ArcLocalization.Text(
+                localization, "arc.TicketRouter.Percent", "{0}%",
+                Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture)),
+            Confident = percent => ArcLocalization.Text(
+                localization, "arc.TicketRouter.Confident", "{0} confident", percent),
+            LaneName = (lane, count) => count == 1
+                ? ArcLocalization.Text(localization, "arc.TicketRouter.LaneNameOne", "{0}, {1} ticket", lane, count)
+                : ArcLocalization.Text(localization, "arc.TicketRouter.LaneName", "{0}, {1} tickets", lane, count),
+            ReviewButton = (subject, percent, lane) => ArcLocalization.Text(
+                localization, "arc.TicketRouter.ReviewButton",
+                "Route {0} to {1}, {2} confident", subject, lane, percent),
+            AnnounceRouted = (subject, lane, assignee) => assignee is null
+                ? ArcLocalization.Text(localization, "arc.TicketRouter.AnnounceRouted", "{0} routed to {1}", subject, lane)
+                : ArcLocalization.Text(
+                    localization, "arc.TicketRouter.AnnounceRoutedAssigned",
+                    "{0} routed to {1}, assigned to {2}", subject, lane, assignee),
+            AnnounceReview = (subject, percent, lane) => ArcLocalization.Text(
+                localization, "arc.TicketRouter.AnnounceReview",
+                "{0} needs review, {1} confident, suggested {2}", subject, percent, lane),
+            AnnounceFailed = subject => ArcLocalization.Text(
+                localization, "arc.TicketRouter.AnnounceFailed", "Couldn't classify {0}", subject),
+            AnnounceConfirmed = (subject, lane, assignee) => assignee is null
+                ? ArcLocalization.Text(
+                    localization, "arc.TicketRouter.AnnounceConfirmed", "Confirmed, {0} routed to {1}", subject, lane)
+                : ArcLocalization.Text(
+                    localization, "arc.TicketRouter.AnnounceConfirmedAssigned",
+                    "Confirmed, {0} routed to {1}, assigned to {2}", subject, lane, assignee),
+            AnnouncePaused = ArcLocalization.Text(localization, "arc.TicketRouter.AnnouncePaused", d.AnnouncePaused),
+            AnnounceResumed = ArcLocalization.Text(localization, "arc.TicketRouter.AnnounceResumed", d.AnnounceResumed),
+            Simulated = ArcLocalization.Text(localization, "arc.TicketRouter.Simulated", d.Simulated),
+        };
+    }
+
+    private static string IntentKey(TicketIntent intent) => intent switch
+    {
+        TicketIntent.Billing => "arc.TicketRouter.IntentBilling",
+        TicketIntent.Refund => "arc.TicketRouter.IntentRefund",
+        TicketIntent.Bug => "arc.TicketRouter.IntentBug",
+        TicketIntent.Feature => "arc.TicketRouter.IntentFeature",
+        _ => "arc.TicketRouter.IntentQuestion",
+    };
+
+    private static string IntentDefault(TicketIntent intent) => intent switch
+    {
+        TicketIntent.Billing => "Billing",
+        TicketIntent.Refund => "Refund",
+        TicketIntent.Bug => "Bug report",
+        TicketIntent.Feature => "Feature request",
+        _ => "Question",
+    };
+
+    private static string SentimentKey(TicketSentiment sentiment) => sentiment switch
+    {
+        TicketSentiment.Positive => "arc.TicketRouter.SentimentPositive",
+        TicketSentiment.Negative => "arc.TicketRouter.SentimentNegative",
+        _ => "arc.TicketRouter.SentimentNeutral",
+    };
+
+    private static string SentimentDefault(TicketSentiment sentiment) => sentiment switch
+    {
+        TicketSentiment.Positive => "Positive",
+        TicketSentiment.Negative => "Negative",
+        _ => "Neutral",
+    };
+
+    private static string ChannelKey(TicketChannel channel) => channel switch
+    {
+        TicketChannel.Chat => "arc.TicketRouter.ChannelChat",
+        TicketChannel.Messages => "arc.TicketRouter.ChannelMessages",
+        TicketChannel.HelpDesk => "arc.TicketRouter.ChannelHelpDesk",
+        _ => "arc.TicketRouter.ChannelEmail",
+    };
+
+    private static string ChannelDefault(TicketChannel channel) => channel switch
+    {
+        TicketChannel.Chat => "Chat",
+        TicketChannel.Messages => "Messages",
+        TicketChannel.HelpDesk => "Help desk",
+        _ => "Email",
+    };
 
     public string Routing { get; init; } = "Routing";
     public string Paused { get; init; } = "Paused";

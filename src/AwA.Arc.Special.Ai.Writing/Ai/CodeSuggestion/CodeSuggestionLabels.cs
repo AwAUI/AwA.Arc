@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,66 @@ public sealed class CodeSuggestionLabels
 {
     /// <summary>The English defaults.</summary>
     public static CodeSuggestionLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static CodeSuggestionLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static CodeSuggestionLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new CodeSuggestionLabels
+        {
+            CardName = instruction => ArcLocalization.Text(localization, "arc.CodeSuggestion.CardName", "Code suggestion: {0}", instruction),
+            CodeName = file => ArcLocalization.Text(localization, "arc.CodeSuggestion.CodeName", "{0}", file),
+            Reading = file => ArcLocalization.Text(localization, "arc.CodeSuggestion.Reading", "Reading {0}", file),
+            Writing = ArcLocalization.Text(localization, "arc.CodeSuggestion.Writing", d.Writing),
+            ToReview = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.CodeSuggestion.ToReviewOne", "1 change to review")
+                : ArcLocalization.Text(localization, "arc.CodeSuggestion.ToReview", "{0} changes to review", count),
+            Applied = (accepted, total) => accepted == total
+                ? (total == 1
+                    ? ArcLocalization.Text(localization, "arc.CodeSuggestion.AppliedOne", "Applied 1 change")
+                    : ArcLocalization.Text(localization, "arc.CodeSuggestion.AppliedAll", "Applied all {0} changes", total))
+                : ArcLocalization.Text(localization, "arc.CodeSuggestion.AppliedPartial", "Applied {0} of {1} changes", accepted, total),
+            RejectedAll = total => total == 1
+                ? ArcLocalization.Text(localization, "arc.CodeSuggestion.RejectedAllOne", "Rejected the change")
+                : ArcLocalization.Text(localization, "arc.CodeSuggestion.RejectedAll", "Rejected all {0} changes", total),
+            NoChanges = ArcLocalization.Text(localization, "arc.CodeSuggestion.NoChanges", d.NoChanges),
+            Accept = ArcLocalization.Text(localization, "arc.CodeSuggestion.Accept", d.Accept),
+            Reject = ArcLocalization.Text(localization, "arc.CodeSuggestion.Reject", d.Reject),
+            Undo = ArcLocalization.Text(localization, "arc.CodeSuggestion.Undo", d.Undo),
+            AcceptHunk = summary => ArcLocalization.Text(localization, "arc.CodeSuggestion.AcceptHunk", "Accept {0}", summary),
+            RejectHunk = summary => ArcLocalization.Text(localization, "arc.CodeSuggestion.RejectHunk", "Reject {0}", summary),
+            Change = number => ArcLocalization.Text(localization, "arc.CodeSuggestion.Change", "change {0}", number),
+            AcceptAll = ArcLocalization.Text(localization, "arc.CodeSuggestion.AcceptAll", d.AcceptAll),
+            RejectAll = ArcLocalization.Text(localization, "arc.CodeSuggestion.RejectAll", d.RejectAll),
+            AcceptAllHintMac = ArcLocalization.Text(localization, "arc.CodeSuggestion.AcceptAllHintMac", d.AcceptAllHintMac),
+            AcceptAllHint = ArcLocalization.Text(localization, "arc.CodeSuggestion.AcceptAllHint", d.AcceptAllHint),
+            Stop = ArcLocalization.Text(localization, "arc.CodeSuggestion.Stop", d.Stop),
+            Regenerate = ArcLocalization.Text(localization, "arc.CodeSuggestion.Regenerate", d.Regenerate),
+            Retry = ArcLocalization.Text(localization, "arc.CodeSuggestion.Retry", d.Retry),
+            CopyCode = ArcLocalization.Text(localization, "arc.CodeSuggestion.CopyCode", d.CopyCode),
+            CopiedCode = ArcLocalization.Text(localization, "arc.CodeSuggestion.CopiedCode", d.CopiedCode),
+            UnifiedView = ArcLocalization.Text(localization, "arc.CodeSuggestion.UnifiedView", d.UnifiedView),
+            SplitView = ArcLocalization.Text(localization, "arc.CodeSuggestion.SplitView", d.SplitView),
+            Removed = ArcLocalization.Text(localization, "arc.CodeSuggestion.Removed", d.Removed),
+            Added = ArcLocalization.Text(localization, "arc.CodeSuggestion.Added", d.Added),
+            Counts = (added, removed) => added == 1
+                ? ArcLocalization.Text(localization, "arc.CodeSuggestion.CountsOne", "1 line added, {0} removed", removed)
+                : ArcLocalization.Text(localization, "arc.CodeSuggestion.Counts", "{0} lines added, {1} removed", added, removed),
+            AcceptedAnnouncement = summary => ArcLocalization.Text(localization, "arc.CodeSuggestion.AcceptedAnnouncement", "Accepted: {0}.", summary),
+            RejectedAnnouncement = summary => ArcLocalization.Text(localization, "arc.CodeSuggestion.RejectedAnnouncement", "Rejected: {0}.", summary),
+            UndoneAnnouncement = summary => ArcLocalization.Text(localization, "arc.CodeSuggestion.UndoneAnnouncement", "Reopened: {0}.", summary),
+            Simulated = ArcLocalization.Text(localization, "arc.CodeSuggestion.Simulated", d.Simulated),
+        };
+    }
 
     /// <summary>The card's accessible name, from the instruction: "Code suggestion: Add retry with backoff".</summary>
     public Func<string, string> CardName { get; init; } = instruction => "Code suggestion: " + instruction;
