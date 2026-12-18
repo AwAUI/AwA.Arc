@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -189,9 +190,38 @@ public sealed class ShareSheetFidelityTests
         Assert.Equal(-4.0, ShareSheetAnimator.ApplySheetDragResistance(-500.0), 4);
     }
 
-    [Fact]
-    public async Task ShareSheet_FullInteractiveLifecycle_ZeroDomRebuilds_AsyncHandlers_Undo_OutsideClick()
+    // The headless host has no desktop dispatcher. Keep channel and send continuations on the
+    // thread that advances the clock, so callbacks cannot race each other or host disposal.
+    private sealed class TestUiContext : SynchronizationContext, IDisposable
     {
+        private readonly SynchronizationContext? _previous = Current;
+        private readonly BlockingCollection<Action> _work = new();
+
+        public TestUiContext() => SetSynchronizationContext(this);
+
+        public override void Post(SendOrPostCallback callback, object? state)
+            => _work.Add(() => callback(state));
+
+        public void RunUntil(Func<bool> completed)
+        {
+            while (!completed())
+            {
+                Assert.True(_work.TryTake(out var next, TimeSpan.FromSeconds(5)), "Timed out waiting for ShareSheet.");
+                next();
+            }
+        }
+
+        public void Dispose()
+        {
+            SetSynchronizationContext(_previous);
+            _work.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ShareSheet_FullInteractiveLifecycle_ZeroDomRebuilds_AsyncHandlers_Undo_OutsideClick()
+    {
+        using var ui = new TestUiContext();
         using var host = new SpecialTestHost(width: 960f, height: 760f);
 
         ShareSheet? sheet = null;
@@ -318,7 +348,8 @@ public sealed class ShareSheetFidelityTests
         Assert.Equal(ShareSheetChannelState.Pending, sheet.GetChannelState("chat"));
         host.AdvanceClock(64); // Spinner rotates
         channelGate.SetResult();
-        for (int w = 0; w < 20 && sheet.GetChannelState("chat") == ShareSheetChannelState.Pending; w++) await Task.Delay(5);
+        ui.RunUntil(() => sheet.GetChannelState("email") != ShareSheetChannelState.Pending
+            && sheet.GetChannelState("chat") != ShareSheetChannelState.Pending);
         host.Frame();
         Assert.Equal(ShareSheetChannelState.Done, sheet.GetChannelState("email"));
         Assert.Equal(ShareSheetChannelState.Failed, sheet.GetChannelState("chat"));
@@ -366,7 +397,7 @@ public sealed class ShareSheetFidelityTests
         Assert.True(sheet.IsSending);
         host.AdvanceClock(64);
         sendGate.SetResult();
-        for (int w = 0; w < 20 && sheet.IsSending; w++) await Task.Delay(5);
+        ui.RunUntil(() => !sheet.IsSending);
         host.Frame();
         Assert.False(sheet.IsSending);
         Assert.Equal(ShareSheetFaceKind.Panel, sheet.CurrentFace);
@@ -379,7 +410,7 @@ public sealed class ShareSheetFidelityTests
         host.Click(host.FindBySlot("arc-share-sheet-send")!);
         Assert.True(sheet.IsSending);
         sendGate.SetResult();
-        for (int w = 0; w < 20 && sheet.IsSending; w++) await Task.Delay(5);
+        ui.RunUntil(() => !sheet.IsSending);
         host.Frame();
         for (int i = 0; i < 45; i++) host.AdvanceClock(16);
 
