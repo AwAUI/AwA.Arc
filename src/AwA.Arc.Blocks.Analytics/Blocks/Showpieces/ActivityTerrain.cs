@@ -81,7 +81,7 @@ public sealed partial class ActivityTerrain : Component
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
 
     private readonly State<string> _viewMode = new("perspective");
-    private readonly State<string> _metricId = new("");
+    private State<string>? _metricId;
     private readonly State<int> _focusedPeakIndex = new(-1);
     private readonly State<bool> _showReset = new(false);
     private readonly State<string> _announcement = new("");
@@ -199,7 +199,7 @@ public sealed partial class ActivityTerrain : Component
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public string ActiveViewMode => _viewMode.Peek();
-    public string ActiveMetricId => _metricId.Peek();
+    public string ActiveMetricId => _metricId?.Peek() ?? "";
     public double ActiveOrbitDeg => _camera.Yaw * 180.0 / Math.PI;
     public int ActiveDayIndex => _focused?.Day ?? _highlighted?.Day ?? 2;
     public int ActiveHourIndex => _focused?.Hour ?? _highlighted?.Hour ?? 14;
@@ -295,8 +295,9 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Switches the active metric and triggers the diagonal wave bar morph.</summary>
     public void SetMetric(string metricId)
     {
-        if (string.IsNullOrEmpty(metricId) || string.Equals(_metricId.Peek(), metricId, StringComparison.Ordinal)) return;
-        _metricId.Value = metricId;
+        if (string.IsNullOrEmpty(metricId) || string.Equals(ActiveMetricId, metricId, StringComparison.Ordinal)) return;
+        if (_metricId is null) _metricId = new(metricId);
+        else _metricId.Value = metricId;
         LoadActiveMetric(animate: true, intro: false);
         _announcement.Value = $"Showing {_activeMetricLabel}.";
     }
@@ -620,12 +621,9 @@ public sealed partial class ActivityTerrain : Component
             return (customDays, null);
         }
         var metrics = Metrics is { Count: > 0 } ? Metrics : DefaultMetrics;
+        // Build can resolve the initial metric before OnMount. Seed the state without publishing a change.
+        _metricId ??= new(string.IsNullOrEmpty(InitialMetricId) ? metrics[0].Id : InitialMetricId);
         string activeId = _metricId.Peek();
-        if (string.IsNullOrEmpty(activeId))
-        {
-            activeId = !string.IsNullOrEmpty(InitialMetricId) ? InitialMetricId : metrics[0].Id;
-            _metricId.Value = activeId;
-        }
         var metric = metrics.FirstOrDefault(m => string.Equals(m.Id, activeId, StringComparison.OrdinalIgnoreCase)) ?? metrics[0];
         return (metric.Days, metric);
     }
@@ -1565,7 +1563,7 @@ public sealed partial class ActivityTerrain : Component
         }
 
         string activeView = _viewMode.Value;
-        string activeMetricId = _metricId.Value;
+        string activeMetricId = _metricId?.Value ?? "";
         var tokens = ArcThemeManager.PeekTokens();
 
         // Legend 6 swatches in OKLab

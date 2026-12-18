@@ -11,6 +11,49 @@ namespace AwA.Arc.BlocksAndMobile.Tests;
 [Collection("BlocksAndMobile")]
 public sealed class ShowpieceWave2And3FidelityTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void ActivityTerrain_InitialMetricAndSwitch_RenderWithoutDiagnostics(int? initialIndex)
+    {
+        using var host = new BlocksAndMobileHost(width: 960f, height: 640f);
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
+        var terrain = new ActivityTerrain();
+        if (initialIndex is int index) terrain.InitialMetricId = terrain.Metrics[index].Id;
+
+        host.Mount(terrain);
+        Assert.Empty(diagnostics);
+        AssertSelected(initialIndex ?? 0);
+
+        int nextIndex = initialIndex.HasValue ? 0 : 1;
+        terrain.SetMetric(terrain.Metrics[nextIndex].Id);
+        host.Frame();
+        Assert.Empty(diagnostics);
+        AssertSelected(nextIndex);
+
+        void AssertSelected(int index)
+        {
+            var metric = terrain.Metrics[index];
+            Assert.Equal(metric.Id, terrain.ActiveMetricId);
+            var segment = Assert.Single(host.FindAllBySlot("arc-segmented-item"), e => e.TextContent == metric.Label);
+            Assert.Equal("true", segment.GetAttribute("aria-checked"));
+        }
+    }
+
+    [Fact]
+    public void ActivityTerrain_PreMountSelectionTakesPrecedenceOverInitialMetric()
+    {
+        using var host = new BlocksAndMobileHost();
+        var terrain = new ActivityTerrain();
+        terrain.InitialMetricId = terrain.Metrics[0].Id;
+        terrain.SetMetric(terrain.Metrics[1].Id);
+
+        host.Mount(terrain);
+
+        Assert.Equal(terrain.Metrics[1].Id, terrain.ActiveMetricId);
+    }
+
     [Fact]
     public void ActivityTerrain_SpringOrbit_ZeroDomRebuilds_And_ZeroIdleTimers()
     {
