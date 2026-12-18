@@ -1,4 +1,6 @@
+using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +12,23 @@ public sealed class PixelMascotLabels
 {
     /// <summary>The English defaults.</summary>
     public static PixelMascotLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static PixelMascotLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new PixelMascotLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.PixelMascot.Idle", d.Idle),
+            Thinking = ArcLocalization.Text(localization, "arc.PixelMascot.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.PixelMascot.Writing", d.Writing),
+            Done = ArcLocalization.Text(localization, "arc.PixelMascot.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.PixelMascot.Error", d.Error),
+        };
+    }
 
     /// <summary>The label while idle ("Assistant is idle").</summary>
     public string Idle { get; init; } = "{0} is idle";

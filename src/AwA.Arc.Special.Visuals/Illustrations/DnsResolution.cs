@@ -4,6 +4,7 @@ using System.Linq;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Svg;
 using AwAUI.UI;
 using ArcSegmentedControl = AwA.Arc.SegmentedControl;
@@ -82,7 +83,38 @@ public sealed partial class DnsResolution : Component
     private int _builtTtl;
     private bool _builtRepeat;
     private DnsResolutionLabels? _lastLabels;
+    private DnsResolutionLabels? _resolvedLabels;
+    private LocalizationManager? _resolvedLabelManager;
+    private CultureInfo? _resolvedLabelCulture;
+    private int _resolvedLabelVersion;
     private bool _lastThemeDark;
+
+    private DnsResolutionLabels? _labels;
+
+    internal DnsResolutionLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= DnsResolutionLabels.From(ArcLocalization.ResolveManager(this)));
+
+    private void RefreshLabels()
+    {
+        if (_labels is not null)
+        {
+            _resolvedLabels = null;
+            return;
+        }
+        LocalizationManager manager = ArcLocalization.ResolveManager(this);
+        CultureInfo culture = manager.Culture;
+        int version = manager.Version.Value;
+        if (_resolvedLabels is null
+            || !ReferenceEquals(_resolvedLabelManager, manager)
+            || !Equals(_resolvedLabelCulture, culture)
+            || _resolvedLabelVersion != version)
+        {
+            _resolvedLabelManager = manager;
+            _resolvedLabelCulture = culture;
+            _resolvedLabelVersion = version;
+            _resolvedLabels = DnsResolutionLabels.From(manager);
+        }
+    }
 
     /// <summary>The card's title, also its accessible name.</summary>
     public string Title { get; set; } = "DNS resolution";
@@ -111,11 +143,16 @@ public sealed partial class DnsResolution : Component
     /// <summary>Shows the playback and speed controls in the footer (default true).</summary>
     public bool AreControlsVisible { get; set; } = true;
 
-    /// <summary>Every word the card shows or announces.</summary>
-    public DnsResolutionLabels Labels { get; set; } = new();
+    /// <summary>Every word the card shows or announces. Null resolves defaults from the active localization catalogs.</summary>
+    [System.Diagnostics.CodeAnalysis.NotNull]
+    public DnsResolutionLabels? Labels
+    {
+        get => _labels ?? EffectiveLabels;
+        set => _labels = value;
+    }
 
     /// <summary>The names of the playback buttons.</summary>
-    public DnsResolutionPlaybackLabels PlaybackLabels { get; set; } = new();
+    public DnsResolutionPlaybackLabels? PlaybackLabels { get; set; }
 
     /// <summary>Optional motion level override for isolated demos/tests (e.g. <see cref="ArcMotionLevel.Reduced"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -411,7 +448,7 @@ public sealed partial class DnsResolution : Component
         double t = 0.4;
         // 1. The browser asks; the resolver's cache has nothing.
         script.At(t, () => EnterStep(DnsResolutionStep.Query));
-        Send(script, t, DnsResolutionNode.Client, DnsResolutionNode.Resolver, DnsResolutionPacketKind.Query, () => Labels.Ask(Domain));
+        Send(script, t, DnsResolutionNode.Client, DnsResolutionNode.Resolver, DnsResolutionPacketKind.Query, () => EffectiveLabels.Ask(Domain));
         t += Travel;
         script.At(t + 0.2, () => CacheCheck(hit: false));
         script.At(t + 0.7, NoOp, isStop: true);
@@ -419,11 +456,11 @@ public sealed partial class DnsResolution : Component
 
         // 2-4. The resolver walks the servers from the top.
         t = Visit(script, t, DnsResolutionStep.Root, DnsResolutionNode.Root, DnsResolutionPacketKind.Referral,
-            () => Labels.ReferToTld(TldText), 1);
+            () => EffectiveLabels.ReferToTld(TldText), 1);
         t = Visit(script, t, DnsResolutionStep.Tld, DnsResolutionNode.Tld, DnsResolutionPacketKind.Referral,
-            () => Labels.ReferToZone(NameServerText), 2);
+            () => EffectiveLabels.ReferToZone(NameServerText), 2);
         t = Visit(script, t, DnsResolutionStep.Authoritative, DnsResolutionNode.Authoritative, DnsResolutionPacketKind.Answer,
-            () => Labels.Answer(Address, EffectiveTimeToLive), 3);
+            () => EffectiveLabels.Answer(Address, EffectiveTimeToLive), 3);
 
         // 5. The resolver caches the answer and hands it back.
         script.At(t, () =>
@@ -458,7 +495,7 @@ public sealed partial class DnsResolution : Component
                 _scene.ElapsedTarget = 0.0;
                 OnSceneChanged();
             });
-            Send(script, t, DnsResolutionNode.Client, DnsResolutionNode.Resolver, DnsResolutionPacketKind.Query, () => Labels.Ask(Domain));
+            Send(script, t, DnsResolutionNode.Client, DnsResolutionNode.Resolver, DnsResolutionPacketKind.Query, () => EffectiveLabels.Ask(Domain));
             t += Travel;
             script.At(t + 0.15, () => CacheCheck(hit: true));
             Send(script, t + 0.35, DnsResolutionNode.Resolver, DnsResolutionNode.Client, DnsResolutionPacketKind.Answer, () => Address);
@@ -489,7 +526,7 @@ public sealed partial class DnsResolution : Component
         int trip)
     {
         script.At(t, () => EnterStep(step));
-        Send(script, t, DnsResolutionNode.Resolver, server, DnsResolutionPacketKind.Query, () => Labels.Ask(Domain));
+        Send(script, t, DnsResolutionNode.Resolver, server, DnsResolutionPacketKind.Query, () => EffectiveLabels.Ask(Domain));
         t += Travel + 0.35;
         Send(script, t, server, DnsResolutionNode.Resolver, reply, replyText);
         t += Travel;
@@ -531,7 +568,7 @@ public sealed partial class DnsResolution : Component
             DnsResolutionNode.Resolver,
             DnsResolutionNode.Resolver,
             hit ? DnsResolutionPacketKind.Answer : DnsResolutionPacketKind.Query,
-            hit ? Labels.FoundInCache : Labels.NotCached,
+            hit ? EffectiveLabels.FoundInCache : EffectiveLabels.NotCached,
             _now);
         OnSceneChanged();
         Beat();
@@ -756,7 +793,7 @@ public sealed partial class DnsResolution : Component
 
     internal string CaptionFor(DnsResolutionStep step)
     {
-        DnsResolutionLabels labels = Labels;
+        DnsResolutionLabels labels = EffectiveLabels;
         return step switch
         {
             DnsResolutionStep.Query => labels.QueryCaption(Domain),
@@ -772,7 +809,7 @@ public sealed partial class DnsResolution : Component
 
     private string StatusFor(DnsResolutionPhase phase)
     {
-        DnsResolutionLabels labels = Labels;
+        DnsResolutionLabels labels = EffectiveLabels;
         return phase switch
         {
             DnsResolutionPhase.Playing => labels.Resolving,
@@ -886,9 +923,11 @@ public sealed partial class DnsResolution : Component
             _painter.ClearTextCache();
         }
 
-        if (!ReferenceEquals(_lastLabels, Labels))
+        RefreshLabels();
+        DnsResolutionLabels labels = EffectiveLabels;
+        if (!ReferenceEquals(_lastLabels, labels))
         {
-            _lastLabels = Labels;
+            _lastLabels = labels;
             _painter.OnLabelsChanged();
         }
 
@@ -1013,7 +1052,7 @@ public sealed partial class DnsResolution : Component
         // 3. Footer: 36px round icon buttons (Play/Pause, Step, Restart) + Speed label + 0.5× / 1× / 2× SegmentedControl
         if (AreControlsVisible)
         {
-            DnsResolutionPlaybackLabels pbLabels = PlaybackLabels;
+            DnsResolutionPlaybackLabels pbLabels = PlaybackLabels ?? DnsResolutionPlaybackLabels.From(ArcLocalization.ResolveManager(this));
             bool playingNow = _isPlaying && !_isFinished;
             SvgDocument playGlyph = playingNow ? ArcIcons.Pause : ArcIcons.Play;
             string playName = playingNow ? pbLabels.Pause : _isFinished ? pbLabels.Replay : pbLabels.Play;
@@ -1032,7 +1071,7 @@ public sealed partial class DnsResolution : Component
             var speedChildren = new NodeList(showSpeedLabel ? 2 : 1);
             if (showSpeedLabel)
             {
-                speedChildren.Add(new UIText(Labels.Speed)
+                speedChildren.Add(new UIText(labels.Speed)
                 {
                     Class = "text-sm text-secondary select-none whitespace-nowrap",
                     Style = "font-size: 14px;",
@@ -1052,7 +1091,7 @@ public sealed partial class DnsResolution : Component
                 },
                 Rest = new AttributeDictionary
                 {
-                    ["aria-label"] = Labels.Speed,
+                    ["aria-label"] = labels.Speed,
                     ["data-slot"] = "arc-dns-resolution-speed",
                 },
             };

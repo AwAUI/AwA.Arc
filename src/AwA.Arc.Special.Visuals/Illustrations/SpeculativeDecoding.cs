@@ -165,7 +165,7 @@ public sealed partial class SpeculativeDecoding : Component
     /// <summary>Error message when <see cref="Status"/> is <see cref="SpeculativeDecodingStatus.Error"/>.</summary>
     public string? ErrorText { get; set; }
 
-    /// <summary>Localized/custom labels (defaults to <see cref="SpeculativeDecodingLabels.Default"/>).</summary>
+    /// <summary>Localized/custom labels (defaults to the active localization catalogs).</summary>
     public SpeculativeDecodingLabels? Labels { get; set; }
 
     /// <summary>Plays automatically on mount under Full motion (default true). Under Reduced/Off motion waits for Play.</summary>
@@ -274,7 +274,9 @@ public sealed partial class SpeculativeDecoding : Component
 
     internal SpeculativeDecodingStageRenderer StageRenderer => _stageRenderer;
 
-    private SpeculativeDecodingLabels EffectiveLabels => Labels ?? SpeculativeDecodingLabels.Default;
+    private SpeculativeDecodingLabels? _resolvedLabels;
+    private SpeculativeDecodingLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= SpeculativeDecodingLabels.From(ArcLocalization.ResolveManager(this)));
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotionLevel == ArcMotionLevel.Full;
     private double EffectiveDraftCost => double.IsFinite(DraftCost) ? Math.Clamp(DraftCost, 0.0, 1.0) : 0.1;
@@ -1113,8 +1115,10 @@ public sealed partial class SpeculativeDecoding : Component
     protected override Node Build()
     {
         _ = _chromeRevision.Value;
+        _resolvedLabels = Labels is null ? SpeculativeDecodingLabels.From(ArcLocalization.ResolveManager(this)) : null;
         SyncExternalProps();
         EnsurePlan();
+        _stageRenderer.Labels = EffectiveLabels;
 
         int draftLen = _draftLengthState.Value ?? Math.Clamp(DraftLength, MinDraftLength, MaxDraftLength);
         bool comparing = _comparingState.Value ?? IsComparing;

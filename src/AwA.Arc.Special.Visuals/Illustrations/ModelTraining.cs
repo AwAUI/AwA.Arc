@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -39,7 +40,11 @@ public sealed partial class ModelTraining : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly IReadOnlyList<string> s_sampleClasses = ["Cat", "Dog"];
     private static readonly IReadOnlyList<int> s_sampleHidden = [4, 4];
-    private static readonly ModelTrainingLabels s_defaultLabels = new();
+    private ModelTrainingLabels? _resolvedLabels;
+    private ModelTrainingLabels? _appliedLabels;
+    private LocalizationManager? _resolvedLabelManager;
+    private CultureInfo? _resolvedLabelCulture;
+    private int _resolvedLabelVersion;
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _stageRef = new();
@@ -231,7 +236,30 @@ public sealed partial class ModelTraining : Component
 
     internal ModelTrainingTimeline Timeline => _timeline;
     internal ModelTrainingLayout Layout => _renderer.Layout;
-    internal ModelTrainingLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    internal ModelTrainingLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= ModelTrainingLabels.From(ArcLocalization.ResolveManager(this)));
+
+    private void RefreshLabels()
+    {
+        if (Labels is not null)
+        {
+            _resolvedLabels = null;
+            return;
+        }
+        LocalizationManager manager = ArcLocalization.ResolveManager(this);
+        CultureInfo culture = manager.Culture;
+        int version = manager.Version.Value;
+        if (_resolvedLabels is null
+            || !ReferenceEquals(_resolvedLabelManager, manager)
+            || !Equals(_resolvedLabelCulture, culture)
+            || _resolvedLabelVersion != version)
+        {
+            _resolvedLabelManager = manager;
+            _resolvedLabelCulture = culture;
+            _resolvedLabelVersion = version;
+            _resolvedLabels = ModelTrainingLabels.From(manager);
+        }
+    }
     internal int TimelineVersion => _timelineVersion;
     internal int WeightSeed => 1;
     internal double WallTime => _wallTime;
@@ -961,6 +989,14 @@ public sealed partial class ModelTraining : Component
     {
         // Subscribe to theme changes so Light/Dark switches repaint all surfaces immediately
         _ = ArcThemeManager.Tokens;
+        RefreshLabels();
+        ModelTrainingLabels currentLabels = EffectiveLabels;
+        bool labelsChanged = !ReferenceEquals(_appliedLabels, currentLabels);
+        _appliedLabels = currentLabels;
+        if (labelsChanged)
+        {
+            InvalidateAllSurfaces();
+        }
         SyncConfiguration();
 
         bool isPlaying = _playIconPlaying.Value;

@@ -343,7 +343,7 @@ internal sealed class AgentHandoffHeaderEngine
 
     // Status pill swap state
     private AgentHandoffStatusKind _statusKind = AgentHandoffStatusKind.Assistant;
-    private string _statusText = AgentHandoffLabels.Default.AssistantStatus;
+    private string _statusText = string.Empty;
     private bool _hasPrevStatus;
     private AgentHandoffStatusKind _prevStatusKind;
     private string _prevStatusText = string.Empty;
@@ -1045,7 +1045,7 @@ internal sealed class AgentHandoffStreamTextEngine
 internal sealed class AgentHandoffTypingEngine
 {
     public bool IsAgent;
-    public string Text = AgentHandoffLabels.Default.Thinking;
+    public string Text = string.Empty;
 
     private double _time;
     private double _shimmerTime = -AgentHandoffMotion.ShimmerFirstDelaySec;
@@ -1208,7 +1208,7 @@ internal sealed class AgentHandoffTypingEngine
 internal sealed class AgentHandoffCardTitleEngine
 {
     private AgentHandoffStatusKind _kind = AgentHandoffStatusKind.Transferring;
-    private string _text = AgentHandoffLabels.Default.CardTransferring;
+    private string _text = string.Empty;
     private bool _hasPrev;
     private AgentHandoffStatusKind _prevKind;
     private string _prevText = string.Empty;

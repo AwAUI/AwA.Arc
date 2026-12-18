@@ -758,6 +758,7 @@ public sealed partial class AvatarUpload : Component
     {
         BuildCount++;
         var tokens = ArcThemeManager.Tokens;
+        _localizedLabels = Labels is null ? AvatarUploadLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels();
         var presets = EffectivePresets();
 
@@ -2080,7 +2081,10 @@ public sealed partial class AvatarUpload : Component
 
     private AvatarUploadState InitialState() => (Source is not null || DefaultHasPhoto) ? AvatarUploadState.Done : AvatarUploadState.Empty;
 
-    private AvatarUploadLabels EffectiveLabels() => Labels ?? AvatarUploadLabels.Default;
+    private AvatarUploadLabels? _localizedLabels;
+
+    private AvatarUploadLabels EffectiveLabels() =>
+        Labels ?? (_localizedLabels ??= AvatarUploadLabels.From(ArcLocalization.ResolveManager(this)));
 
     private IReadOnlyList<AvatarUploadPreset> EffectivePresets() =>
         Presets is { Count: > 0 } custom ? custom : AvatarUploadTokens.DefaultPresets;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -172,6 +173,49 @@ public sealed class LinkUnfurlSendRequestedEventArgs : EventArgs
 public sealed class LinkUnfurlLabels
 {
     public static LinkUnfurlLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static LinkUnfurlLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new LinkUnfurlLabels
+        {
+            KeyHint = ArcLocalization.Text(localization, "arc.LinkUnfurl.KeyHint", d.KeyHint),
+            Send = ArcLocalization.Text(localization, "arc.LinkUnfurl.Send", d.Send),
+            Sending = ArcLocalization.Text(localization, "arc.LinkUnfurl.Sending", d.Sending),
+            Try = ArcLocalization.Text(localization, "arc.LinkUnfurl.Try", d.Try),
+            SamplesGroup = ArcLocalization.Text(localization, "arc.LinkUnfurl.SamplesGroup", d.SamplesGroup),
+            SamplePaste = site => ArcLocalization.Text(localization, "arc.LinkUnfurl.SamplePaste", "Add the {0} sample", site),
+            SampleLoading = site => ArcLocalization.Text(localization, "arc.LinkUnfurl.SampleLoading", "{0} sample still loading", site),
+            SampleCollapse = site => ArcLocalization.Text(localization, "arc.LinkUnfurl.SampleCollapse", "Fold the {0} card", site),
+            SampleShow = site => ArcLocalization.Text(localization, "arc.LinkUnfurl.SampleShow", "Open the {0} card", site),
+            LinkLoading = address => ArcLocalization.Text(localization, "arc.LinkUnfurl.LinkLoading", "{0}, preview on its way", address),
+            LinkReady = (title, site) => ArcLocalization.Text(localization, "arc.LinkUnfurl.LinkReady", "Link to {0}: {1}", site, title),
+            LinkFailed = address => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.LinkFailed", "{0}, no preview, select to try again", address),
+            Card = (site, title) => ArcLocalization.Text(localization, "arc.LinkUnfurl.Card", "{0} on {1}", title, site),
+            CollapsePreview = title => ArcLocalization.Text(localization, "arc.LinkUnfurl.CollapsePreview", "Fold card: {0}", title),
+            RemoveLink = title => ArcLocalization.Text(localization, "arc.LinkUnfurl.RemoveLink", "Remove link: {0}", title),
+            AnnounceAdded = host => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.AnnounceAdded", "{0} link added, preview on its way.", host),
+            AnnounceShown = (site, title) => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.AnnounceShown", "{0} from {1}, card open.", title, site),
+            AnnounceReady = (site, title) => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.AnnounceReady", "{0} from {1}, card ready.", title, site),
+            AnnounceCollapsed = title => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.AnnounceCollapsed", "{0}, card folded.", title),
+            AnnounceRemoved = title => title is null
+                ? ArcLocalization.Text(localization, "arc.LinkUnfurl.AnnounceRemoved", "Link removed.")
+                : ArcLocalization.Text(localization, "arc.LinkUnfurl.AnnounceRemovedTitle", "Link removed. {0}.", title),
+            AnnounceFailed = host => ArcLocalization.Text(
+                localization, "arc.LinkUnfurl.AnnounceFailed", "No preview for {0}. The link stays as text.", host),
+            AnnounceSent = ArcLocalization.Text(localization, "arc.LinkUnfurl.AnnounceSent", d.AnnounceSent),
+            SendFailed = ArcLocalization.Text(localization, "arc.LinkUnfurl.SendFailed", d.SendFailed),
+        };
+    }
 
     public string KeyHint { get; set; } =
         "Paste a link to preview it. Alt+Enter shows or folds the preview of the link before the caret. Enter sends, Shift+Enter starts a new line.";

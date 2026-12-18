@@ -252,7 +252,9 @@ public sealed partial class VoiceRecorder : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
-    private VoiceRecorderLabels EffectiveLabels => Labels ?? VoiceRecorderLabels.Default;
+    private VoiceRecorderLabels? _resolvedLabels;
+    private VoiceRecorderLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= VoiceRecorderLabels.From(ArcLocalization.ResolveManager(this)));
 
     private double EffectiveMaxSeconds => Math.Max(1.0, MaxDuration.TotalSeconds);
 
@@ -592,6 +594,7 @@ public sealed partial class VoiceRecorder : Component
     {
         _ = _messagesVersion.Value;
         SyncBoundMessages();
+        _resolvedLabels = Labels is null ? VoiceRecorderLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         var tokens = ArcThemeManager.Tokens;
         var labels = EffectiveLabels;

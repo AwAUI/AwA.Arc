@@ -4,6 +4,7 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -66,6 +67,23 @@ public sealed class CardToArticleOpenChangedEventArgs : EventArgs
 public sealed class CardToArticleLabels
 {
     public static CardToArticleLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static CardToArticleLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new CardToArticleLabels
+        {
+            Close = ArcLocalization.Text(localization, "arc.CardToArticle.Close", d.Close),
+            CardName = item => string.IsNullOrWhiteSpace(item.Meta)
+                ? item.Title
+                : ArcLocalization.Text(localization, "arc.CardToArticle.CardName", "{0}, {1}", item.Title, item.Meta),
+            ArticleName = item => ArcLocalization.Text(localization, "arc.CardToArticle.ArticleName", "{0}", item.Title),
+        };
+    }
 
     /// <summary>The accessible name of the article's close button.</summary>
     public string Close { get; init; } = "Close article";
@@ -249,7 +267,11 @@ public sealed partial class CardToArticle : Component
     public double ColumnBreakpoint { get; set; } = CardToArticleLayout.ColumnBreakpoint;
 
     /// <summary>Customizable English/localized labels and accessible names.</summary>
-    public CardToArticleLabels Labels { get; set; } = CardToArticleLabels.Default;
+    public CardToArticleLabels? Labels { get; set; }
+
+    private CardToArticleLabels? _resolvedLabels;
+    private CardToArticleLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= CardToArticleLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Optional explicit width in logical pixels (defaults to responsive 100% up to 680px).</summary>
     public double? Width { get; set; }
@@ -346,7 +368,8 @@ public sealed partial class CardToArticle : Component
         var motion = ResolveMotionLevel(subscribe: true);
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         _currentItems = items;
-        var labels = Labels ?? CardToArticleLabels.Default;
+        _resolvedLabels = Labels is null ? CardToArticleLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         double safeRatio = CardToArticleLayout.SafeRatio(AspectRatio);
 
         SyncControlledOpenProp(items, motion);

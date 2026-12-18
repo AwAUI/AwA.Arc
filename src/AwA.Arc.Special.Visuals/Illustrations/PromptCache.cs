@@ -24,8 +24,6 @@ namespace AwA.Arc.Special;
 public sealed partial class PromptCache : Component
 {
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
-    private static readonly PromptCacheLabels s_defaultLabels = new();
-    private static readonly PromptCachePlaybackLabels s_defaultPlaybackLabels = new();
     private static readonly IReadOnlyList<PromptCacheSegment> s_defaultSegments = PromptCacheDefaults.CreateSegments();
     private static readonly IReadOnlyList<PromptCacheRequest> s_defaultRequests = PromptCacheDefaults.CreateRequests();
     private static readonly PromptCacheModel s_defaultModel = PromptCacheDefaults.CreateModel();
@@ -156,8 +154,12 @@ public sealed partial class PromptCache : Component
 
     internal PromptCacheEngine Engine => _engine;
 
-    private PromptCacheLabels EffectiveLabels => Labels ?? s_defaultLabels;
-    private PromptCachePlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private PromptCacheLabels? _resolvedLabels;
+    private PromptCacheLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= PromptCacheLabels.From(ArcLocalization.ResolveManager(this)));
+    private PromptCachePlaybackLabels? _resolvedPlaybackLabels;
+    private PromptCachePlaybackLabels EffectivePlaybackLabels =>
+        PlaybackLabels ?? (_resolvedPlaybackLabels ??= PromptCachePlaybackLabels.From(ArcLocalization.ResolveManager(this)));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);
@@ -317,6 +319,7 @@ public sealed partial class PromptCache : Component
         {
             _engine.SetLooping(IsLooping);
             _engine.SetMotionLevel(IsTravelEnabled);
+            _engine.SetLabels(EffectiveLabels);
             return;
         }
         _configured = true;
@@ -503,6 +506,8 @@ public sealed partial class PromptCache : Component
     protected override Node Build()
     {
         _ = _chromeRev.Value;
+        _resolvedLabels = Labels is null ? PromptCacheLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _resolvedPlaybackLabels = PlaybackLabels is null ? PromptCachePlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
         EnsureConfigured();
 
         var labels = EffectiveLabels;

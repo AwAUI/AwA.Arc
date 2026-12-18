@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,80 @@ public sealed class ConnectorSetupLabels
 {
     /// <summary>The English defaults.</summary>
     public static ConnectorSetupLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ConnectorSetupLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ConnectorSetupLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.ConnectorSetup.Title", d.Title),
+            Description = assistant => string.IsNullOrEmpty(assistant)
+                ? ArcLocalization.Text(localization, "arc.ConnectorSetup.Description",
+                    "Let your assistant search and act in the apps your team uses.")
+                : ArcLocalization.Text(localization, "arc.ConnectorSetup.DescriptionWith",
+                    "Let {0} search and act in the apps your team uses.", assistant),
+            SearchPlaceholder = ArcLocalization.Text(localization, "arc.ConnectorSetup.SearchPlaceholder", d.SearchPlaceholder),
+            NoMatches = query => ArcLocalization.Text(localization, "arc.ConnectorSetup.NoMatches",
+                "No apps match “{0}”", query),
+            Footer = assistant => string.IsNullOrEmpty(assistant)
+                ? ArcLocalization.Text(localization, "arc.ConnectorSetup.Footer",
+                    "Your assistant only sees what your account can see. Disconnect an app at any time.")
+                : ArcLocalization.Text(localization, "arc.ConnectorSetup.FooterWith",
+                    "{0} only sees what your account can see. Disconnect an app at any time.", assistant),
+            Connect = ArcLocalization.Text(localization, "arc.ConnectorSetup.Connect", d.Connect),
+            Cancel = ArcLocalization.Text(localization, "arc.ConnectorSetup.Cancel", d.Cancel),
+            Retry = ArcLocalization.Text(localization, "arc.ConnectorSetup.Retry", d.Retry),
+            Connected = ArcLocalization.Text(localization, "arc.ConnectorSetup.Connected", d.Connected),
+            Redirecting = host => ArcLocalization.Text(localization, "arc.ConnectorSetup.Redirecting",
+                "Opening {0}…", host),
+            Authorizing = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.Authorizing",
+                "Waiting for you to approve in {0}…", name),
+            Syncing = ArcLocalization.Text(localization, "arc.ConnectorSetup.Syncing", d.Syncing),
+            DefaultNoun = ArcLocalization.Text(localization, "arc.ConnectorSetup.DefaultNoun", d.DefaultNoun),
+            Synced = (count, noun) => ArcLocalization.Text(localization, "arc.ConnectorSetup.Synced",
+                "{0} {1} synced", count, noun),
+            ConnectedStatus = ArcLocalization.Text(localization, "arc.ConnectorSetup.ConnectedStatus", d.ConnectedStatus),
+            ConnectFailed = ArcLocalization.Text(localization, "arc.ConnectorSetup.ConnectFailed", d.ConnectFailed),
+            ScopesHeading = assistant => string.IsNullOrEmpty(assistant)
+                ? ArcLocalization.Text(localization, "arc.ConnectorSetup.ScopesHeading", "Your assistant can")
+                : ArcLocalization.Text(localization, "arc.ConnectorSetup.ScopesHeadingWith", "{0} can", assistant),
+            NoScopes = ArcLocalization.Text(localization, "arc.ConnectorSetup.NoScopes", d.NoScopes),
+            Disconnect = ArcLocalization.Text(localization, "arc.ConnectorSetup.Disconnect", d.Disconnect),
+            ConfirmDisconnect = (name, assistant) => string.IsNullOrEmpty(assistant)
+                ? ArcLocalization.Text(localization, "arc.ConnectorSetup.ConfirmDisconnect",
+                    "Disconnect {0}? Your assistant loses access.", name)
+                : ArcLocalization.Text(localization, "arc.ConnectorSetup.ConfirmDisconnectWith",
+                    "Disconnect {0}? {1} loses access.", name, assistant),
+            ConfirmDisconnectButton = ArcLocalization.Text(localization, "arc.ConnectorSetup.ConfirmDisconnectButton", d.ConfirmDisconnectButton),
+            Disconnecting = ArcLocalization.Text(localization, "arc.ConnectorSetup.Disconnecting", d.Disconnecting),
+            ShowAccess = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.ShowAccess",
+                "Connected. Show access for {0}", name),
+            HideAccess = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.HideAccess",
+                "Connected. Hide access for {0}", name),
+            ConnectApp = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.ConnectApp",
+                "Connect {0}", name),
+            CancelApp = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.CancelApp",
+                "Cancel connecting {0}", name),
+            RetryApp = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.RetryApp",
+                "Retry connecting {0}", name),
+            AnnounceConnecting = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceConnecting",
+                "Connecting {0}.", name),
+            AnnounceConnected = (name, detail) => ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceConnected",
+                "{0} connected, {1}.", name, detail),
+            AnnounceFailed = (name, reason) => ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceFailed",
+                "{0} failed: {1}", name, reason),
+            AnnounceCancelled = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceCancelled",
+                "Cancelled connecting {0}.", name),
+            AnnounceDisconnected = name => ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceDisconnected",
+                "{0} disconnected.", name),
+            AnnounceSimulated = ArcLocalization.Text(localization, "arc.ConnectorSetup.AnnounceSimulated", d.AnnounceSimulated),
+            Count = value => ArcLocalization.Text(localization, "arc.ConnectorSetup.Count", "{0}", FormatCount(value)),
+        };
+    }
 
     /// <summary>The card's heading when <see cref="ConnectorSetup.Title"/> is not set.</summary>
     public string Title { get; init; } = "Connect your tools";

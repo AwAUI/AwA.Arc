@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,78 @@ public sealed class TeamSwitcherLabels
 {
     /// <summary>The English defaults.</summary>
     public static TeamSwitcherLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TeamSwitcherLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new TeamSwitcherLabels
+        {
+            Trigger = (name, plan) => string.IsNullOrEmpty(plan)
+                ? ArcLocalization.Text(localization, "arc.TeamSwitcher.TriggerWithoutPlan", "{0}", name)
+                : ArcLocalization.Text(localization, "arc.TeamSwitcher.Trigger", "{0}, {1} plan", name, plan),
+            PlanLine = (plan, members) =>
+            {
+                string? count = members switch
+                {
+                    null => null,
+                    1 => ArcLocalization.Text(localization, "arc.TeamSwitcher.PlanLineMemberOne", "1 member"),
+                    { } n => ArcLocalization.Text(localization, "arc.TeamSwitcher.PlanLineMember", "{0} members",
+                        n.ToString("N0", CultureInfo.InvariantCulture)),
+                };
+                return (plan, count) switch
+                {
+                    ({ Length: > 0 }, { }) => ArcLocalization.Text(localization, "arc.TeamSwitcher.PlanLine", "{0} · {1}", plan, count),
+                    ({ Length: > 0 }, null) => ArcLocalization.Text(localization, "arc.TeamSwitcher.PlanLinePlanOnly", "{0}", plan),
+                    (_, { }) => ArcLocalization.Text(localization, "arc.TeamSwitcher.PlanLineCountOnly", "{0}", count),
+                    _ => string.Empty,
+                };
+            },
+            NoWorkspace = ArcLocalization.Text(localization, "arc.TeamSwitcher.NoWorkspace", d.NoWorkspace),
+            Switching = ArcLocalization.Text(localization, "arc.TeamSwitcher.Switching", d.Switching),
+            Search = ArcLocalization.Text(localization, "arc.TeamSwitcher.Search", d.Search),
+            Workspaces = ArcLocalization.Text(localization, "arc.TeamSwitcher.Workspaces", d.Workspaces),
+            ListName = ArcLocalization.Text(localization, "arc.TeamSwitcher.ListName", d.ListName),
+            NoMatches = query => ArcLocalization.Text(localization, "arc.TeamSwitcher.NoMatches", "No workspace matches \u201c{0}\u201d", query),
+            NoMatchesHint = ArcLocalization.Text(localization, "arc.TeamSwitcher.NoMatchesHint", d.NoMatchesHint),
+            Shortcut = (n, mac) => mac
+                ? ArcLocalization.Text(localization, "arc.TeamSwitcher.ShortcutMac", "\u2318{0}", n.ToString(CultureInfo.InvariantCulture))
+                : ArcLocalization.Text(localization, "arc.TeamSwitcher.Shortcut", "Ctrl {0}", n.ToString(CultureInfo.InvariantCulture)),
+            ShortcutName = (n, mac) => mac
+                ? ArcLocalization.Text(localization, "arc.TeamSwitcher.ShortcutNameMac", "Command {0}", n.ToString(CultureInfo.InvariantCulture))
+                : ArcLocalization.Text(localization, "arc.TeamSwitcher.ShortcutName", "Control {0}", n.ToString(CultureInfo.InvariantCulture)),
+            Current = ArcLocalization.Text(localization, "arc.TeamSwitcher.Current", d.Current),
+            CreateWorkspace = ArcLocalization.Text(localization, "arc.TeamSwitcher.CreateWorkspace", d.CreateWorkspace),
+            JoinWorkspace = ArcLocalization.Text(localization, "arc.TeamSwitcher.JoinWorkspace", d.JoinWorkspace),
+            Back = ArcLocalization.Text(localization, "arc.TeamSwitcher.Back", d.Back),
+            NameLabel = ArcLocalization.Text(localization, "arc.TeamSwitcher.NameLabel", d.NameLabel),
+            NamePlaceholder = ArcLocalization.Text(localization, "arc.TeamSwitcher.NamePlaceholder", d.NamePlaceholder),
+            NameDescription = ArcLocalization.Text(localization, "arc.TeamSwitcher.NameDescription", d.NameDescription),
+            Create = ArcLocalization.Text(localization, "arc.TeamSwitcher.Create", d.Create),
+            InviteLabel = ArcLocalization.Text(localization, "arc.TeamSwitcher.InviteLabel", d.InviteLabel),
+            InvitePlaceholder = ArcLocalization.Text(localization, "arc.TeamSwitcher.InvitePlaceholder", d.InvitePlaceholder),
+            InviteDescription = ArcLocalization.Text(localization, "arc.TeamSwitcher.InviteDescription", d.InviteDescription),
+            SampleInvites = codes => ArcLocalization.Text(localization, "arc.TeamSwitcher.SampleInvites", "Sample invites: {0}", codes),
+            Join = ArcLocalization.Text(localization, "arc.TeamSwitcher.Join", d.Join),
+            Cancel = ArcLocalization.Text(localization, "arc.TeamSwitcher.Cancel", d.Cancel),
+            NameRequired = ArcLocalization.Text(localization, "arc.TeamSwitcher.NameRequired", d.NameRequired),
+            InviteRequired = ArcLocalization.Text(localization, "arc.TeamSwitcher.InviteRequired", d.InviteRequired),
+            NameTaken = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.NameTaken",
+                "You already have a workspace called \u201c{0}\u201d.", name),
+            InviteInvalid = ArcLocalization.Text(localization, "arc.TeamSwitcher.InviteInvalid", d.InviteInvalid),
+            AlreadyMember = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.AlreadyMember", "You are already a member of {0}.", name),
+            GenericError = ArcLocalization.Text(localization, "arc.TeamSwitcher.GenericError", d.GenericError),
+            SwitchingTo = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.SwitchingTo", "Switching to {0}", name),
+            SwitchedTo = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.SwitchedTo", "Switched to {0}", name),
+            SwitchFailed = (name, error) => ArcLocalization.Text(localization, "arc.TeamSwitcher.SwitchFailed", "Could not switch to {0}. {1}", name, error),
+            Created = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.Created", "Created {0}", name),
+            Joined = name => ArcLocalization.Text(localization, "arc.TeamSwitcher.Joined", "Joined {0}", name),
+            Simulated = ArcLocalization.Text(localization, "arc.TeamSwitcher.Simulated", d.Simulated),
+        };
+    }
 
     /// <summary>The trigger's accessible name, from the workspace and its plan: "Northwind, Enterprise plan".</summary>
     public Func<string, string?, string> Trigger { get; init; } =

@@ -110,6 +110,9 @@ public sealed partial class AiMascot : Component
 
     /// <summary>Every word the mascot says. Uses <see cref="AiMascotLabels.Default"/> when null.</summary>
     public AiMascotLabels? Labels { get; set; }
+    private AiMascotLabels? _resolvedLabels;
+    private AiMascotLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= AiMascotLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Announces status changes in a polite live region when enabled.</summary>
     public bool Announce { get; set; }
@@ -311,6 +314,7 @@ public sealed partial class AiMascot : Component
     protected override Node Build()
     {
         BuildCount++;
+        _resolvedLabels = Labels is null ? AiMascotLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         float px = EffectiveSize;
         var motion = EffectiveMotionLevel;
@@ -615,7 +619,7 @@ public sealed partial class AiMascot : Component
 
     private void UpdateAccessibleLabel(bool syncDom)
     {
-        var labels = Labels ?? AiMascotLabels.Default;
+        var labels = EffectiveLabels;
         string name = string.IsNullOrWhiteSpace(AssistantName) ? labels.DefaultName : AssistantName!;
         string next = string.IsNullOrWhiteSpace(Label)
             ? labels.Label(name, labels.StatusWord(_displayedStatus))

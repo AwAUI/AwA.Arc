@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +13,61 @@ public sealed class LlmCostCalculatorLabels
 {
     /// <summary>The English defaults.</summary>
     public static LlmCostCalculatorLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static LlmCostCalculatorLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new LlmCostCalculatorLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Title", d.Title),
+            Description = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Description", d.Description),
+            Note = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Note", d.Note),
+            PerMonth = ArcLocalization.Text(localization, "arc.LlmCostCalculator.PerMonth", d.PerMonth),
+            Workload = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Workload", d.Workload),
+            Custom = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Custom", d.Custom),
+            InputTokens = ArcLocalization.Text(localization, "arc.LlmCostCalculator.InputTokens", d.InputTokens),
+            OutputTokens = ArcLocalization.Text(localization, "arc.LlmCostCalculator.OutputTokens", d.OutputTokens),
+            RequestsPerDay = ArcLocalization.Text(localization, "arc.LlmCostCalculator.RequestsPerDay", d.RequestsPerDay),
+            CacheHitRate = ArcLocalization.Text(localization, "arc.LlmCostCalculator.CacheHitRate", d.CacheHitRate),
+            Count = value => ArcLocalization.Text(localization, "arc.LlmCostCalculator.Count", "{0}",
+                LlmCostCalculatorMath.Count(value)),
+            CachedInput = ArcLocalization.Text(localization, "arc.LlmCostCalculator.CachedInput", d.CachedInput),
+            CacheShare = rate => ArcLocalization.Text(localization, "arc.LlmCostCalculator.CacheShare",
+                "{0}% at the cache rate",
+                Math.Round(Math.Clamp(rate, 0.0, 1.0) * 100.0).ToString("0", CultureInfo.InvariantCulture)),
+            CacheSavings = saved => ArcLocalization.Text(localization, "arc.LlmCostCalculator.CacheSavings",
+                "Saves {0}/mo with cache", saved),
+            ModelList = ArcLocalization.Text(localization, "arc.LlmCostCalculator.ModelList", d.ModelList),
+            Row = (name, provider, rank, count, cost) => provider.Length > 0
+                ? ArcLocalization.Text(localization, "arc.LlmCostCalculator.RowWithProvider",
+                    "{0}, {1}, rank {2} of {3}, {4} a month", name, provider, rank, count, cost)
+                : ArcLocalization.Text(localization, "arc.LlmCostCalculator.Row",
+                    "{0}, rank {1} of {2}, {3} a month", name, rank, count, cost),
+            Selected = (name, provider) => provider.Length > 0
+                ? ArcLocalization.Text(localization, "arc.LlmCostCalculator.SelectedWithProvider", "{0} · {1}", name, provider)
+                : ArcLocalization.Text(localization, "arc.LlmCostCalculator.Selected", "{0}", name),
+            Input = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Input", d.Input),
+            Cached = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Cached", d.Cached),
+            Output = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Output", d.Output),
+            PerRequest = ArcLocalization.Text(localization, "arc.LlmCostCalculator.PerRequest", d.PerRequest),
+            PriceLine = (input, cached, output) => cached is null
+                ? ArcLocalization.Text(localization, "arc.LlmCostCalculator.PriceLine",
+                    "{0} in · {1} out per 1M tokens", input, output)
+                : ArcLocalization.Text(localization, "arc.LlmCostCalculator.PriceLineWithCache",
+                    "{0} in · {1} cached · {2} out per 1M tokens", input, cached, output),
+            Loading = ArcLocalization.Text(localization, "arc.LlmCostCalculator.Loading", d.Loading),
+            ErrorTitle = ArcLocalization.Text(localization, "arc.LlmCostCalculator.ErrorTitle", d.ErrorTitle),
+            TryAgain = ArcLocalization.Text(localization, "arc.LlmCostCalculator.TryAgain", d.TryAgain),
+            EmptyTitle = ArcLocalization.Text(localization, "arc.LlmCostCalculator.EmptyTitle", d.EmptyTitle),
+            EmptyText = ArcLocalization.Text(localization, "arc.LlmCostCalculator.EmptyText", d.EmptyText),
+            Status = (name, cost, rank, count) => ArcLocalization.Text(localization, "arc.LlmCostCalculator.Status",
+                "{0} costs {1} a month, rank {2} of {3}.", name, cost, rank, count),
+        };
+    }
 
     /// <summary>The heading, unless <see cref="LlmCostCalculator.Title"/> is explicitly set.</summary>
     public string Title { get; init; } = "Estimated monthly cost";

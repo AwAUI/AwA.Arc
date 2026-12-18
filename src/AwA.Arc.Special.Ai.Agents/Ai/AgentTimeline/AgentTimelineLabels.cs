@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 using System.Text;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +13,111 @@ public sealed class AgentTimelineLabels
 {
     /// <summary>Shared default English labels instance.</summary>
     public static AgentTimelineLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentTimelineLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        var inv = CultureInfo.InvariantCulture;
+
+        string SecondsText(double seconds)
+        {
+            if (!double.IsFinite(seconds) || seconds <= 0)
+            {
+                return ArcLocalization.Text(localization, "arc.AgentTimeline.TimeSeconds", "{0}s", "0.0");
+            }
+            long tenths = (long)Math.Round(seconds * 10.0, MidpointRounding.AwayFromZero);
+            if (tenths < 600)
+            {
+                return ArcLocalization.Text(localization, "arc.AgentTimeline.TimeSeconds", "{0}s", (tenths / 10.0).ToString("0.0", inv));
+            }
+            long minutes = tenths / 600;
+            double rest = (tenths % 600) / 10.0;
+            return ArcLocalization.Text(localization, "arc.AgentTimeline.TimeMinutes", "{0}m {1}s", minutes, rest.ToString("00.0", inv));
+        }
+
+        string AgentsText(int count) => count == 1
+            ? ArcLocalization.Text(localization, "arc.AgentTimeline.AgentsOne", "1 agent")
+            : ArcLocalization.Text(localization, "arc.AgentTimeline.Agents", "{0} agents", count);
+
+        string SpeedupText(double factor) => factor >= 1.05
+            ? ArcLocalization.Text(localization, "arc.AgentTimeline.Speedup", "{0}x parallel speedup", AgentTimelineMath.Speedup(factor))
+            : ArcLocalization.Text(localization, "arc.AgentTimeline.SpeedupNone", "no parallel speedup");
+
+        string CostText(double dollars) => ArcLocalization.Text(
+            localization,
+            "arc.AgentTimeline.Cost",
+            "${0}",
+            Math.Round(Math.Max(0, dollars), 2, MidpointRounding.AwayFromZero).ToString("0.00", inv));
+
+        string TokensText(long tokens) => tokens == 1
+            ? ArcLocalization.Text(localization, "arc.AgentTimeline.TokensOne", "{0} token", AgentTimelineMath.Tokens(tokens))
+            : ArcLocalization.Text(localization, "arc.AgentTimeline.Tokens", "{0} tokens", AgentTimelineMath.Tokens(tokens));
+
+        return new AgentTimelineLabels
+        {
+            DefaultTitle = ArcLocalization.Text(localization, "arc.AgentTimeline.DefaultTitle", d.DefaultTitle),
+            Running = ArcLocalization.Text(localization, "arc.AgentTimeline.Running", d.Running),
+            Paused = ArcLocalization.Text(localization, "arc.AgentTimeline.Paused", d.Paused),
+            Ready = ArcLocalization.Text(localization, "arc.AgentTimeline.Ready", d.Ready),
+            Live = ArcLocalization.Text(localization, "arc.AgentTimeline.Live", d.Live),
+            Thinking = ArcLocalization.Text(localization, "arc.AgentTimeline.Thinking", d.Thinking),
+            ToolCall = ArcLocalization.Text(localization, "arc.AgentTimeline.ToolCall", d.ToolCall),
+            Waiting = ArcLocalization.Text(localization, "arc.AgentTimeline.Waiting", d.Waiting),
+            Handoff = ArcLocalization.Text(localization, "arc.AgentTimeline.Handoff", d.Handoff),
+            Failed = ArcLocalization.Text(localization, "arc.AgentTimeline.Failed", d.Failed),
+            TokensUnit = ArcLocalization.Text(localization, "arc.AgentTimeline.TokensUnit", d.TokensUnit),
+            FinishedPrefix = ArcLocalization.Text(localization, "arc.AgentTimeline.FinishedPrefix", d.FinishedPrefix),
+            Play = ArcLocalization.Text(localization, "arc.AgentTimeline.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.AgentTimeline.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.AgentTimeline.Replay", d.Replay),
+            Restart = ArcLocalization.Text(localization, "arc.AgentTimeline.Restart", d.Restart),
+            PlaybackSpeed = ArcLocalization.Text(localization, "arc.AgentTimeline.PlaybackSpeed", d.PlaybackSpeed),
+            Legend = ArcLocalization.Text(localization, "arc.AgentTimeline.Legend", d.Legend),
+            RunTime = ArcLocalization.Text(localization, "arc.AgentTimeline.RunTime", d.RunTime),
+            Spans = ArcLocalization.Text(localization, "arc.AgentTimeline.Spans", d.Spans),
+            Time = SecondsText,
+            SpeedOption = speed => ArcLocalization.Text(localization, "arc.AgentTimeline.SpeedOption", "{0}x", AgentTimelineMath.Speed(speed)),
+            Cost = CostText,
+            Tokens = TokensText,
+            Agents = AgentsText,
+            Speedup = SpeedupText,
+            AgentsWorking = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.AgentTimeline.AgentsWorkingOne", ", 1 agent busy")
+                : ArcLocalization.Text(localization, "arc.AgentTimeline.AgentsWorking", ", {0} agents busy", count),
+            ScrubberValue = (time, length) => ArcLocalization.Text(
+                localization,
+                "arc.AgentTimeline.ScrubberValue",
+                "{0} of {1}",
+                SecondsText(time),
+                SecondsText(length)),
+            PlayingAt = speed => ArcLocalization.Text(localization, "arc.AgentTimeline.PlayingAt", "Playing at {0}x", AgentTimelineMath.Speed(speed)),
+            PausedAt = time => ArcLocalization.Text(localization, "arc.AgentTimeline.PausedAt", "Paused at {0}", SecondsText(time)),
+            RunComplete = summary => ArcLocalization.Text(
+                localization,
+                "arc.AgentTimeline.RunComplete",
+                "Run complete: {0} in {1}, {2}, {3}",
+                AgentsText(summary.AgentCount),
+                SecondsText(summary.Duration),
+                SpeedupText(summary.Speedup),
+                CostText(summary.Cost)),
+            HandoffFrom = (agent, label) => string.IsNullOrEmpty(label)
+                ? ArcLocalization.Text(localization, "arc.AgentTimeline.HandoffFromNoLabel", "From {0}", agent)
+                : ArcLocalization.Text(localization, "arc.AgentTimeline.HandoffFrom", "From {0}: {1}", agent, label),
+            HandoffTo = (agent, label) => string.IsNullOrEmpty(label)
+                ? ArcLocalization.Text(localization, "arc.AgentTimeline.HandoffToNoLabel", "To {0}", agent)
+                : ArcLocalization.Text(localization, "arc.AgentTimeline.HandoffTo", "To {0}: {1}", agent, label),
+            HandoffsDuring = count => ArcLocalization.Text(localization, "arc.AgentTimeline.HandoffsDuring", "{0} handoffs in this span", count),
+            FailedNote = detail => string.IsNullOrEmpty(detail)
+                ? ArcLocalization.Text(localization, "arc.AgentTimeline.FailedNoteEmpty", "Failed")
+                : ArcLocalization.Text(localization, "arc.AgentTimeline.FailedNote", "Failed: {0}", detail),
+            RetryNote = ArcLocalization.Text(localization, "arc.AgentTimeline.RetryNote", d.RetryNote),
+            SpanName = null,
+        };
+    }
 
     /// <summary>The heading when neither <see cref="AgentTimeline.Title"/> nor the run's title is set.</summary>
     public string DefaultTitle { get; set; } = "Agent run";

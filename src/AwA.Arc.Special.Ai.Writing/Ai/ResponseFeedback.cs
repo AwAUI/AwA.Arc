@@ -99,7 +99,7 @@ public sealed partial class ResponseFeedback : Component
     public bool AllowUndo { get; set; } = true;
 
     /// <summary>Localized labels and screen-reader announcements.</summary>
-    public ResponseFeedbackLabels Labels { get; set; } = ResponseFeedbackLabels.Default;
+    public ResponseFeedbackLabels? Labels { get; set; }
 
     /// <summary>Optional per-instance motion level override.</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -147,7 +147,7 @@ public sealed partial class ResponseFeedback : Component
     protected override Node Build()
     {
         _buildCount++;
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = Labels ?? ResponseFeedbackLabels.From(ArcLocalization.ResolveManager(this));
         var children = new NodeList(4);
 
         // 1. Optional user prompt bubble (right-aligned, 18px radius, 48px left inset)

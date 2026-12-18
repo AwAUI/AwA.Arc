@@ -22,7 +22,7 @@ namespace AwA.Arc.Special;
 public sealed partial class WalletStack : Component
 {
     private static readonly IReadOnlyList<WalletStackCard> s_defaultCards = WalletStackSamples.Cards();
-    private static readonly WalletStackLabels s_defaultLabels = new();
+    private WalletStackLabels? _resolvedLabels;
     private static readonly SpringSpec s_smoothSpring = ArcMotionPresets.Smooth;
     private static readonly ArcSpringCurve s_smoothCurve = ArcSpringCurve.For(ArcSpring.Smooth);
 
@@ -319,6 +319,7 @@ public sealed partial class WalletStack : Component
     {
         var tokens = ArcThemeManager.Tokens;
         var motion = ResolveMotionLevel(subscribe: true);
+        _resolvedLabels = Labels is null ? WalletStackLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var cards = Cards is { Count: > 0 } ? Cards : s_defaultCards;
         bool isDark = tokens.IsDark;
@@ -446,7 +447,7 @@ public sealed partial class WalletStack : Component
                     ctx.TextEngine,
                     card,
                     currentTokens.IsDark,
-                    EffectiveLabels,
+                    labels,
                     slotState.TiltX,
                     slotState.TiltY,
                     slotState.Light,
@@ -543,7 +544,7 @@ public sealed partial class WalletStack : Component
         var countSurface = new DrawingSurface(ctx =>
         {
             var currentTokens = ArcThemeManager.PeekTokens();
-            var lbl = EffectiveLabels;
+            var lbl = labels;
             WalletStackCardPainter.PaintHeaderCount(
                 ctx.DrawingContext,
                 ctx.ContentBox,
@@ -641,7 +642,7 @@ public sealed partial class WalletStack : Component
         return styled;
     }
 
-    private WalletStackLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private WalletStackLabels EffectiveLabels => Labels ?? (_resolvedLabels ??= WalletStackLabels.From(ArcLocalization.ResolveManager(this)));
 
     private ArcMotionLevel ResolveMotionLevel(bool subscribe)
     {

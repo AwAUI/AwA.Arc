@@ -1,3 +1,6 @@
+using System;
+using AwAUI.Localization;
+
 namespace AwA.Arc.Special.Ai;
 
 /// <summary>
@@ -8,6 +11,25 @@ public sealed class BuildingBlocksLabels
 {
     /// <summary>The English defaults.</summary>
     public static BuildingBlocksLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static BuildingBlocksLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new BuildingBlocksLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.BuildingBlocks.Idle", d.Idle),
+            Layout = ArcLocalization.Text(localization, "arc.BuildingBlocks.Layout", d.Layout),
+            Components = ArcLocalization.Text(localization, "arc.BuildingBlocks.Components", d.Components),
+            Styling = ArcLocalization.Text(localization, "arc.BuildingBlocks.Styling", d.Styling),
+            Ready = ArcLocalization.Text(localization, "arc.BuildingBlocks.Ready", d.Ready),
+            Replay = ArcLocalization.Text(localization, "arc.BuildingBlocks.Replay", d.Replay),
+            Simulated = ArcLocalization.Text(localization, "arc.BuildingBlocks.Simulated", d.Simulated),
+        };
+    }
 
     /// <summary>The label of an empty frame, before the first prompt.</summary>
     public string Idle { get; init; } = "Waiting for a prompt";

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using AwAUI.Localization;
 using AwAUI.UI;
 
 namespace AwA.Arc.Special;
@@ -95,6 +96,21 @@ public sealed class SheetStackLabels
 {
     /// <summary>Default English labels.</summary>
     public static SheetStackLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SheetStackLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SheetStackLabels
+        {
+            Close = ArcLocalization.Text(localization, "arc.SheetStack.Close", d.Close),
+            CloseAll = ArcLocalization.Text(localization, "arc.SheetStack.CloseAll", d.CloseAll),
+            BackName = label => ArcLocalization.Text(localization, "arc.SheetStack.BackName", "{0}", label),
+        };
+    }
 
     /// <summary>The close button while one sheet is open.</summary>
     public string Close { get; set; } = "Close";

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,24 @@ public sealed class CubeMascotLabels
 {
     /// <summary>Shared default English labels instance.</summary>
     internal static readonly CubeMascotLabels Default = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static CubeMascotLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new CubeMascotLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.CubeMascot.Idle", d.Idle),
+            Thinking = ArcLocalization.Text(localization, "arc.CubeMascot.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.CubeMascot.Writing", d.Writing),
+            Done = ArcLocalization.Text(localization, "arc.CubeMascot.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.CubeMascot.Error", d.Error),
+            LabelFormat = ArcLocalization.Text(localization, "arc.CubeMascot.LabelFormat", d.LabelFormat),
+        };
+    }
 
     /// <summary>The status word while idle.</summary>
     public string Idle { get; set; } = "idle";

@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -10,6 +11,25 @@ public sealed class UndoToastLabels
 {
     /// <summary>The English defaults.</summary>
     public static UndoToastLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static UndoToastLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new UndoToastLabels
+        {
+            Dismiss = ArcLocalization.Text(localization, "arc.UndoToast.Dismiss", d.Dismiss),
+            UndoName = (undo, message) => string.IsNullOrEmpty(message)
+                ? undo
+                : ArcLocalization.Text(localization, "arc.UndoToast.UndoName", "{0}: {1}", undo, message),
+            ShortcutHint = gesture => ArcLocalization.Text(
+                localization, "arc.UndoToast.ShortcutHint", "Press {0} to undo", gesture),
+            Restored = ArcLocalization.Text(localization, "arc.UndoToast.Restored", d.Restored),
+        };
+    }
 
     /// <summary>The dismiss button's accessible name.</summary>
     public string Dismiss { get; init; } = "Dismiss";

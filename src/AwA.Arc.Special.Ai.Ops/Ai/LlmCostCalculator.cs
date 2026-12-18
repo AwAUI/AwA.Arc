@@ -88,7 +88,8 @@ public sealed partial class LlmCostCalculator : Component
     private string? _errorText;
     private bool _allowsRetry;
     private bool _showCacheHitRateSlider = true;
-    private LlmCostCalculatorLabels _labels = LlmCostCalculatorLabels.Default;
+    private LlmCostCalculatorLabels? _customLabels;
+    private LlmCostCalculatorLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -318,15 +319,18 @@ public sealed partial class LlmCostCalculator : Component
     }
 
     /// <summary>Localization and formatting labels.</summary>
-    public LlmCostCalculatorLabels Labels
+    public LlmCostCalculatorLabels? Labels
     {
-        get => _labels;
+        get => _customLabels;
         set
         {
-            var next = value ?? LlmCostCalculatorLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
-            if (IsMounted) Invalidate();
+            if (ReferenceEquals(_customLabels, value)) return;
+            _customLabels = value;
+            if (IsMounted)
+            {
+                _resolvedLabels = _customLabels is null ? LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                Invalidate();
+            }
         }
     }
 
@@ -393,7 +397,8 @@ public sealed partial class LlmCostCalculator : Component
 
     // ------------------------------------------------------------------ Internal inspection & test hooks
 
-    internal LlmCostCalculatorLabels EffectiveLabels => _labels ?? LlmCostCalculatorLabels.Default;
+    internal LlmCostCalculatorLabels EffectiveLabels =>
+        _customLabels ?? (_resolvedLabels ??= LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)));
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<LlmModelPrice> DisplayedModels => _modelsExplicit ? (_models ?? []) : LlmCostCalculatorDefaults.Models;
     internal IReadOnlyList<LlmUsagePreset> DisplayedPresets => _presetsExplicit ? (_presets ?? []) : LlmCostCalculatorDefaults.Presets;
@@ -1093,10 +1098,15 @@ public sealed partial class LlmCostCalculator : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = _customLabels is null ? LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         var models = DisplayedModels;
         var presets = DisplayedPresets;
         var labels = EffectiveLabels;
+        if (IsMounted)
+        {
+            RefreshImperative(animate: false, scheduleAnnounce: false);
+        }
 
         if (_containerWidthOverride is > 0)
         {

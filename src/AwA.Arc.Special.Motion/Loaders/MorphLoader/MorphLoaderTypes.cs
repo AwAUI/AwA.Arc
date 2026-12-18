@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -37,6 +38,21 @@ public enum MorphLoaderStatus
 /// </summary>
 public sealed class MorphLoaderLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static MorphLoaderLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new MorphLoaderLabels();
+        return new MorphLoaderLabels
+        {
+            Loading = ArcLocalization.Text(localization, "arc.MorphLoader.Loading", d.Loading),
+            Success = ArcLocalization.Text(localization, "arc.MorphLoader.Success", d.Success),
+            Error = ArcLocalization.Text(localization, "arc.MorphLoader.Error", d.Error),
+        };
+    }
+
     /// <summary>The accessible name while loading.</summary>
     public string Loading { get; set; } = "Loading";
 

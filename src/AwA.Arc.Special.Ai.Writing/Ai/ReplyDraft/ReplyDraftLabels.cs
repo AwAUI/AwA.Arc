@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,69 @@ public sealed class ReplyDraftLabels
 {
     /// <summary>The English defaults.</summary>
     public static ReplyDraftLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ReplyDraftLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        string receivedFormat = ArcLocalization.Text(localization, "arc.ReplyDraft.ReceivedAt", "MMM d, h:mm tt");
+        return new ReplyDraftLabels
+        {
+            Article = sender => string.IsNullOrWhiteSpace(sender)
+                ? ArcLocalization.Text(localization, "arc.ReplyDraft.ArticleNoSender", "Email")
+                : ArcLocalization.Text(localization, "arc.ReplyDraft.Article", "Email from {0}", sender),
+            ToMe = ArcLocalization.Text(localization, "arc.ReplyDraft.ToMe", d.ToMe),
+            ReceivedAt = time => time.ToLocalTime().ToString(receivedFormat, CultureInfo.InvariantCulture),
+            ReplySection = ArcLocalization.Text(localization, "arc.ReplyDraft.ReplySection", d.ReplySection),
+            ReplyWith = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.ReplyDraft.ReplyWithNoModel", "Reply")
+                : ArcLocalization.Text(localization, "arc.ReplyDraft.ReplyWith", "Reply with {0}", model),
+            QuickReplies = ArcLocalization.Text(localization, "arc.ReplyDraft.QuickReplies", d.QuickReplies),
+            DraftText = ArcLocalization.Text(localization, "arc.ReplyDraft.DraftText", d.DraftText),
+            Tone = ArcLocalization.Text(localization, "arc.ReplyDraft.Tone", d.Tone),
+            Length = ArcLocalization.Text(localization, "arc.ReplyDraft.Length", d.Length),
+            Friendly = ArcLocalization.Text(localization, "arc.ReplyDraft.Friendly", d.Friendly),
+            Concise = ArcLocalization.Text(localization, "arc.ReplyDraft.Concise", d.Concise),
+            Formal = ArcLocalization.Text(localization, "arc.ReplyDraft.Formal", d.Formal),
+            Short = ArcLocalization.Text(localization, "arc.ReplyDraft.Short", d.Short),
+            Medium = ArcLocalization.Text(localization, "arc.ReplyDraft.Medium", d.Medium),
+            Long = ArcLocalization.Text(localization, "arc.ReplyDraft.Long", d.Long),
+            EmptyPrompt = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.ReplyDraft.EmptyPromptNoModel", "No reply drafted yet.")
+                : ArcLocalization.Text(localization, "arc.ReplyDraft.EmptyPrompt", "{0} can draft a reply to this email.", model),
+            DraftReply = ArcLocalization.Text(localization, "arc.ReplyDraft.DraftReply", d.DraftReply),
+            Reading = sender => string.IsNullOrWhiteSpace(sender)
+                ? ArcLocalization.Text(localization, "arc.ReplyDraft.ReadingNoSender", "Reading email")
+                : ArcLocalization.Text(localization, "arc.ReplyDraft.Reading", "Reading {0}'s email", sender),
+            Drafting = ArcLocalization.Text(localization, "arc.ReplyDraft.Drafting", d.Drafting),
+            Rewriting = ArcLocalization.Text(localization, "arc.ReplyDraft.Rewriting", d.Rewriting),
+            Ready = ArcLocalization.Text(localization, "arc.ReplyDraft.Ready", d.Ready),
+            NoDraft = ArcLocalization.Text(localization, "arc.ReplyDraft.NoDraft", d.NoDraft),
+            Inserting = ArcLocalization.Text(localization, "arc.ReplyDraft.Inserting", d.Inserting),
+            Inserted = ArcLocalization.Text(localization, "arc.ReplyDraft.Inserted", d.Inserted),
+            Failed = ArcLocalization.Text(localization, "arc.ReplyDraft.Failed", d.Failed),
+            InsertFailed = ArcLocalization.Text(localization, "arc.ReplyDraft.InsertFailed", d.InsertFailed),
+            FailedMessage = ArcLocalization.Text(localization, "arc.ReplyDraft.FailedMessage", d.FailedMessage),
+            TryAgain = ArcLocalization.Text(localization, "arc.ReplyDraft.TryAgain", d.TryAgain),
+            Regenerate = ArcLocalization.Text(localization, "arc.ReplyDraft.Regenerate", d.Regenerate),
+            Copy = ArcLocalization.Text(localization, "arc.ReplyDraft.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.ReplyDraft.Copied", d.Copied),
+            Insert = ArcLocalization.Text(localization, "arc.ReplyDraft.Insert", d.Insert),
+            InsertShortcut = ArcLocalization.Text(localization, "arc.ReplyDraft.InsertShortcut",
+                OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? "\u2318 Enter" : "Ctrl Enter"),
+            Simulated = ArcLocalization.Text(localization, "arc.ReplyDraft.Simulated", d.Simulated),
+            DraftingAnnouncement = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.ReplyDraft.DraftingAnnouncementNoModel", "Drafting a reply")
+                : ArcLocalization.Text(localization, "arc.ReplyDraft.DraftingAnnouncement", "{0} is drafting a reply", model),
+            RewritingAnnouncement = (tone, length) => ArcLocalization.Text(
+                localization, "arc.ReplyDraft.RewritingAnnouncement", "Rewriting: {0}, {1}", tone, length),
+            ReadyAnnouncement = ArcLocalization.Text(localization, "arc.ReplyDraft.ReadyAnnouncement", d.ReadyAnnouncement),
+            InsertedAnnouncement = ArcLocalization.Text(localization, "arc.ReplyDraft.InsertedAnnouncement", d.InsertedAnnouncement),
+        };
+    }
 
     /// <summary>The card's accessible name, from the sender ("Email from" and the name, or "Email" without one).</summary>
     public Func<string, string> Article { get; init; } = sender =>

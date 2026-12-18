@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,49 @@ public sealed class InstallSnippetLabels
 {
     /// <summary>The English defaults.</summary>
     public static InstallSnippetLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static InstallSnippetLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new InstallSnippetLabels
+        {
+            InstallTitle = ArcLocalization.Text(localization, "arc.InstallSnippet.InstallTitle", d.InstallTitle),
+            KeyTitle = ArcLocalization.Text(localization, "arc.InstallSnippet.KeyTitle", d.KeyTitle),
+            CodeTitle = ArcLocalization.Text(localization, "arc.InstallSnippet.CodeTitle", d.CodeTitle),
+            InstallDescription = ArcLocalization.Text(localization, "arc.InstallSnippet.InstallDescription", d.InstallDescription),
+            KeyDescription = ArcLocalization.Text(localization, "arc.InstallSnippet.KeyDescription", d.KeyDescription),
+            CodeDescription = ArcLocalization.Text(localization, "arc.InstallSnippet.CodeDescription", d.CodeDescription),
+            Terminal = ArcLocalization.Text(localization, "arc.InstallSnippet.Terminal", d.Terminal),
+            GenerateKey = ArcLocalization.Text(localization, "arc.InstallSnippet.GenerateKey", d.GenerateKey),
+            NewKey = ArcLocalization.Text(localization, "arc.InstallSnippet.NewKey", d.NewKey),
+            TryAgain = ArcLocalization.Text(localization, "arc.InstallSnippet.TryAgain", d.TryAgain),
+            MaskKey = ArcLocalization.Text(localization, "arc.InstallSnippet.MaskKey", d.MaskKey),
+            RevealKey = ArcLocalization.Text(localization, "arc.InstallSnippet.RevealKey", d.RevealKey),
+            KeyHint = ArcLocalization.Text(localization, "arc.InstallSnippet.KeyHint", d.KeyHint),
+            SimulatedHint = ArcLocalization.Text(localization, "arc.InstallSnippet.SimulatedHint", d.SimulatedHint),
+            Creating = ArcLocalization.Text(localization, "arc.InstallSnippet.Creating", d.Creating),
+            Created = ArcLocalization.Text(localization, "arc.InstallSnippet.Created", d.Created),
+            CreatedSimulated = ArcLocalization.Text(localization, "arc.InstallSnippet.CreatedSimulated", d.CreatedSimulated),
+            KeyError = ArcLocalization.Text(localization, "arc.InstallSnippet.KeyError", d.KeyError),
+            Frameworks = ArcLocalization.Text(localization, "arc.InstallSnippet.Frameworks", d.Frameworks),
+            PackageManagers = ArcLocalization.Text(localization, "arc.InstallSnippet.PackageManagers", d.PackageManagers),
+            Steps = ArcLocalization.Text(localization, "arc.InstallSnippet.Steps", d.Steps),
+            StepName = (number, count) => ArcLocalization.Text(localization, "arc.InstallSnippet.StepName", "Step {0} of {1}", number, count),
+            DoneTitle = title => ArcLocalization.Text(localization, "arc.InstallSnippet.DoneTitle", "{0}, done", title),
+            CopyInstall = ArcLocalization.Text(localization, "arc.InstallSnippet.CopyInstall", d.CopyInstall),
+            CopyKey = ArcLocalization.Text(localization, "arc.InstallSnippet.CopyKey", d.CopyKey),
+            CopyCode = ArcLocalization.Text(localization, "arc.InstallSnippet.CopyCode", d.CopyCode),
+            FrameworkShown = name => ArcLocalization.Text(localization, "arc.InstallSnippet.FrameworkShown", "Showing {0}", name),
+            PackageManagerShown = name => ArcLocalization.Text(localization, "arc.InstallSnippet.PackageManagerShown", "Using {0}", name),
+            KeyAnnouncement = ArcLocalization.Text(localization, "arc.InstallSnippet.KeyAnnouncement", d.KeyAnnouncement),
+            SimulatedKeyAnnouncement = ArcLocalization.Text(localization, "arc.InstallSnippet.SimulatedKeyAnnouncement", d.SimulatedKeyAnnouncement),
+            PackageManagerNames = d.PackageManagerNames,
+        };
+    }
 
     /// <summary>The title of step 1.</summary>
     public string InstallTitle { get; init; } = "Install";

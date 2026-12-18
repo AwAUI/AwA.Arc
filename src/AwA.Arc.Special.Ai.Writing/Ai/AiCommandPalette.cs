@@ -288,7 +288,9 @@ public sealed partial class AiCommandPalette : Component
         return AiCommandPaletteActionState.Idle;
     }
 
-    private AiCommandPaletteLabels EffectiveLabels => Labels ?? AiCommandPaletteLabels.Default;
+    private AiCommandPaletteLabels? _resolvedLabels;
+    private AiCommandPaletteLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= AiCommandPaletteLabels.From(ArcLocalization.ResolveManager(this)));
 
     private ArcMotionLevel EffectiveMotionLevel
         => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -1590,6 +1592,7 @@ public sealed partial class AiCommandPalette : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? AiCommandPaletteLabels.From(ArcLocalization.ResolveManager(this)) : null;
         InitializeOnce();
 
         var labels = EffectiveLabels;

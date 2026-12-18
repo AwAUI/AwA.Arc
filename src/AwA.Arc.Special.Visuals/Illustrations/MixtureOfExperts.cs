@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -172,7 +173,35 @@ public sealed partial class MixtureOfExperts : Component
 
     internal bool IsHeld => _inspectKind != MixtureOfExpertsInspectKind.None;
     internal MixtureOfExpertsMoment CurrentMoment => MixtureOfExpertsTimeline.At(_storyTime, _plan.Routes.Length, _reducedRun);
-    internal MixtureOfExpertsLabels EffectiveLabels => Labels ?? MixtureOfExpertsLabels.Default;
+    private MixtureOfExpertsLabels? _resolvedLabels;
+    private MixtureOfExpertsLabels? _appliedLabels;
+    private LocalizationManager? _resolvedLabelManager;
+    private CultureInfo? _resolvedLabelCulture;
+    private int _resolvedLabelVersion;
+    internal MixtureOfExpertsLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= MixtureOfExpertsLabels.From(ArcLocalization.ResolveManager(this)));
+
+    private void RefreshLabels()
+    {
+        if (Labels is not null)
+        {
+            _resolvedLabels = null;
+            return;
+        }
+        LocalizationManager manager = ArcLocalization.ResolveManager(this);
+        CultureInfo culture = manager.Culture;
+        int version = manager.Version.Value;
+        if (_resolvedLabels is null
+            || !ReferenceEquals(_resolvedLabelManager, manager)
+            || !Equals(_resolvedLabelCulture, culture)
+            || _resolvedLabelVersion != version)
+        {
+            _resolvedLabelManager = manager;
+            _resolvedLabelCulture = culture;
+            _resolvedLabelVersion = version;
+            _resolvedLabels = MixtureOfExpertsLabels.From(manager);
+        }
+    }
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     internal bool IsTravelEnabled => EffectiveMotionLevel == ArcMotionLevel.Full;
     internal bool IsTravelShown => !_reducedRun && IsTravelEnabled;
@@ -300,6 +329,7 @@ public sealed partial class MixtureOfExperts : Component
 
     protected override void OnMount()
     {
+        RefreshLabels();
         _appliedTopKProp = Math.Clamp(TopK, 1, 2);
         _appliedCapacityProp = CapacityFactor;
         _appliedParamsProp = Parameters;
@@ -889,11 +919,20 @@ public sealed partial class MixtureOfExperts : Component
     {
         // Subscribe to theme changes so Light/Dark switches repaint surfaces cleanly
         _ = ArcThemeManager.Tokens;
+        RefreshLabels();
+        MixtureOfExpertsLabels currentLabels = EffectiveLabels;
+        bool labelsChanged = !ReferenceEquals(_appliedLabels, currentLabels);
+        _appliedLabels = currentLabels;
 
         if (!_buildInitialized)
         {
             _buildInitialized = true;
             SyncDataAndPlan(resetStory: false);
+        }
+
+        if (labelsChanged && _sceneApplied)
+        {
+            RefreshScene(force: true, animateOverride: false);
         }
 
         UseEffect(() =>
