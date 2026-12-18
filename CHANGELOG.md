@@ -2,6 +2,18 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.17] - 2026-12-18
+
+### 问题修复与体验优化
+
+- **`NumberField` 紧凑布局与 `ShowSteppers` 开关（#22）**：收紧 `NumberField` 默认紧凑内边距与步进按钮尺寸，新增 `ShowSteppers` 属性支持按需隐藏步进按钮，并补充回归测试。
+- **`Toast` 堆栈清空后重置暂停状态（#17）**：在 Toast 队列清空时重置悬停/交互暂停标记，避免后续新弹出的提示消息因残留暂停状态而无法自动关闭。
+- **`ActivityTerrain` 初始化状态合规性修复（#16）**：在组件初始化而非 `Build` 阶段设置默认指标，避免在渲染构建过程中写入响应式状态。
+
+### 测试与稳定性
+
+- **消除异步与并发保真度测试竞态（#19、#20）**：修复 `MeetingSummary` 异步错误通告断言及 `WindRoseChart` 全局主题并发测试竞态；稳定 `ReplyDraft`、`FeedbackMorph`、`ReferralCard`、`ShareSheet` 异步时序与 `GalleryScrollFidelityTests` 滚动验证。
+
 ## [0.1.16] - 2026-12-18
 
 ### 问题修复与体验优化
