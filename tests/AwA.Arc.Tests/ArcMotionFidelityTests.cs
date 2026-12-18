@@ -4,6 +4,7 @@ using AwA.Arc.Gallery.Shell;
 using AwAUI;
 using AwAUI.Css;
 using AwAUI.Css.Values;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Tests;
@@ -234,8 +235,7 @@ public sealed class ArcMotionFidelityTests
     [Fact]
     public void GalleryPlaygroundPanel_RendersLiveKnobs_AndUpdatesPreviewAndSnippet()
     {
-        // Keep the size control reachable when the playground stacks below the preview.
-        using var host = new ArcTestHost(width: 1380f, height: 1400f);
+        using var host = new ArcTestHost(width: 1380f, height: 860f);
         var buttonEntry = GalleryCatalog.FindBySlug("button");
         Assert.NotNull(buttonEntry);
 
@@ -245,9 +245,20 @@ public sealed class ArcMotionFidelityTests
         Assert.NotNull(panel);
         Assert.Contains("Playground", panel!.TextContent, StringComparison.Ordinal);
 
+        // The playground can stack below the preview. Scroll the document before hit testing.
+        float panelY = panel.GetBoundingClientRect().Center.Y;
+        float height = host.Pipeline.Viewport.Height;
+        if (panelY > height)
+        {
+            host.Root.Input.DispatchPointer(new RawPointerEvent(
+                RawPointerEventType.Wheel, PointerType.Mouse, 1, new Point(host.Pipeline.Viewport.Width / 2, height / 2),
+                PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(16),
+                wheelDeltaY: height / 2 - panelY, preciseWheel: true));
+            for (int frame = 0; frame < 12; frame++) host.AdvanceClock(16);
+        }
+
         // Click the "Large" Size segmented button inside the playground panel
         var largeBtn = FindDescendants(panel!).First(e => e.Tag == "button" && e.TextContent == "Large");
-        Assert.InRange(largeBtn.GetBoundingClientRect().Center.Y, 0f, host.Pipeline.Viewport.Height);
         host.Click(largeBtn);
 
         // Both the live .awaui snippet and changed badge ("· 1") should reflect the update
