@@ -234,7 +234,8 @@ public sealed class ArcMotionFidelityTests
     [Fact]
     public void GalleryPlaygroundPanel_RendersLiveKnobs_AndUpdatesPreviewAndSnippet()
     {
-        using var host = new ArcTestHost(width: 1380f, height: 860f);
+        // Keep the size control reachable when the playground stacks below the preview.
+        using var host = new ArcTestHost(width: 1380f, height: 1400f);
         var buttonEntry = GalleryCatalog.FindBySlug("button");
         Assert.NotNull(buttonEntry);
 
@@ -246,6 +247,7 @@ public sealed class ArcMotionFidelityTests
 
         // Click the "Large" Size segmented button inside the playground panel
         var largeBtn = FindDescendants(panel!).First(e => e.Tag == "button" && e.TextContent == "Large");
+        Assert.InRange(largeBtn.GetBoundingClientRect().Center.Y, 0f, host.Pipeline.Viewport.Height);
         host.Click(largeBtn);
 
         // Both the live .awaui snippet and changed badge ("· 1") should reflect the update
