@@ -78,7 +78,13 @@ public sealed class ReasoningTreeAnsweredEventArgs : EventArgs
 public sealed class ReasoningTreePlaybackLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ReasoningTreePlaybackLabels From(LocalizationManager localization)
+    public static ReasoningTreePlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ReasoningTreePlaybackLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -108,7 +114,13 @@ public sealed class ReasoningTreePlaybackLabels
 public sealed class ReasoningTreeLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ReasoningTreeLabels From(LocalizationManager localization)
+    public static ReasoningTreeLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ReasoningTreeLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

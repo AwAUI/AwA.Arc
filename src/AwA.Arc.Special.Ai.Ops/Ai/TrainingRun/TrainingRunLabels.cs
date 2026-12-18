@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using AwAUI.Localization;
 
@@ -16,7 +16,13 @@ public sealed class TrainingRunLabels
     public static TrainingRunLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static TrainingRunLabels From(LocalizationManager localization)
+    public static TrainingRunLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TrainingRunLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -86,7 +92,7 @@ public sealed class TrainingRunLabels
                 localization, "arc.TrainingRun.FinalValidationLoss", d.FinalValidationLoss),
             Steps = ArcLocalization.Text(localization, "arc.TrainingRun.Steps", d.Steps),
             Duration = ArcLocalization.Text(localization, "arc.TrainingRun.Duration", d.Duration),
-            FromValue = value => ArcLocalization.Text(localization, "arc.TrainingRun.From", "from {0}", value),
+            From = value => ArcLocalization.Text(localization, "arc.TrainingRun.From", "from {0}", value),
             BestAt = step => ArcLocalization.Text(
                 localization, "arc.TrainingRun.BestAt", "best at step {0}", step.ToString("N0", s_invariant)),
             EpochCount = n => n == 1
@@ -249,7 +255,7 @@ public sealed class TrainingRunLabels
     public string Duration { get; init; } = "Duration";
 
     /// <summary>The hint under the final train loss, from the first one: "from 2.310".</summary>
-    public Func<string, string> FromValue { get; init; } = value => "from " + value;
+    public Func<string, string> From { get; init; } = value => "from " + value;
 
     /// <summary>The hint under the final validation loss, from the step of the best one: "best at step 2,200".</summary>
     public Func<int, string> BestAt { get; init; } = step => "best at step " + step.ToString("N0", s_invariant);

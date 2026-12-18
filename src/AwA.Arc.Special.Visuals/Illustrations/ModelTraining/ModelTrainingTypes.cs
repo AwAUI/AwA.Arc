@@ -84,7 +84,13 @@ public sealed class ModelTrainingIterationEventArgs : EventArgs
 public sealed class ModelTrainingLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ModelTrainingLabels From(LocalizationManager localization)
+    public static ModelTrainingLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ModelTrainingLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

@@ -111,7 +111,13 @@ public sealed record ControlCenterState(
 public sealed class ControlCenterLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ControlCenterLabels From(LocalizationManager localization)
+    public static ControlCenterLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ControlCenterLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

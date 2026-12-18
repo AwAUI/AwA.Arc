@@ -14,7 +14,13 @@ public sealed class ImageRevealLabels
     public static ImageRevealLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ImageRevealLabels From(LocalizationManager localization)
+    public static ImageRevealLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ImageRevealLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

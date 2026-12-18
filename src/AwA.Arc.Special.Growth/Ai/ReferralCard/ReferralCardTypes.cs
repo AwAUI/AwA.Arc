@@ -180,7 +180,13 @@ public sealed class ReferralCardLabels
     public static ReferralCardLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ReferralCardLabels From(LocalizationManager localization)
+    public static ReferralCardLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ReferralCardLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         var culture = localization.Culture;

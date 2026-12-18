@@ -126,7 +126,6 @@ public sealed partial class ChargeSession : Component
     private Color? _lastAccentProp;
     private ChargeSessionLabels? _lastLabelsProp;
     private ChargeSessionLabels? _lastEffectiveLabelsProp;
-    private ChargeSessionLabels? _resolvedLabels;
     private double? _lastWidthProp;
 
     // Drag gesture tracking
@@ -206,7 +205,13 @@ public sealed partial class ChargeSession : Component
     public Func<double, double>? PowerCurve { get; set; }
 
     /// <summary>Localized labels and formatters; null uses English defaults.</summary>
-    public ChargeSessionLabels? Labels { get; set; }
+    private ChargeSessionLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ChargeSessionLabels Labels
+    {
+        get => _labelsOverride ?? ChargeSessionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional explicit card width in logical pixels (e.g. 520 stacked or 340 compact).</summary>
     public double? Width { get; set; }
@@ -260,7 +265,7 @@ public sealed partial class ChargeSession : Component
     internal IReadOnlyList<string> Announcements => _announcements;
 
     private ChargeSessionLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ChargeSessionLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ChargeSessionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel ComputeMotionLevel() => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
@@ -1385,7 +1390,7 @@ public sealed partial class ChargeSession : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? ChargeSessionLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ChargeSessionLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         ChargeSessionLabels labels = EffectiveLabels;
         if (!_initialized)
         {

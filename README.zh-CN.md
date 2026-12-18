@@ -96,16 +96,15 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## 运行时本地化
 
-Arc 已接入 `AwAUI.Localization` 运行时，并内置 `en` 与 `zh-Hans` 翻译目录。在应用的 `LocalizationManager` 上注册 Arc 目录源，再用 `LocalizationProvider` 包裹根节点即可：
+Arc 已接入 `AwAUI.Localization`：每个 Arc 包各自内嵌本包的 `en` 与 `zh-Hans` 目录。按需在管理器上注册应用用到的包，再用 `LocalizationProvider` 包裹根节点并通过管理器切换文化：
 
 ```csharp
-using System.Globalization;
 using AwA.Arc;
 using AwAUI.Localization;
 using AwAUI.UI;
 
-var i18n = new LocalizationManager(CultureInfo.GetCultureInfo("zh-Hans"))
-    .AddArcLocalization();
+var i18n = new LocalizationManager(ArcLocalization.GetCulture("zh-Hans"));
+i18n.AddArcLocalization(typeof(WalletStack).Assembly); // 只注册用到的包
 
 // 可选：让没有 LocalizationProvider 的组件也使用这个管理器
 LocalizationManager.Default = i18n;
@@ -113,17 +112,19 @@ LocalizationManager.Default = i18n;
 root.Mount(new LocalizationProvider
 {
     Manager = i18n,
-    ApplyDirection = true,        // 输出 dir="ltr|rtl" 与 lang
+    ApplyDirection = true,
     Child = new WalletStack(),
 });
 
-i18n.SetCulture(CultureInfo.GetCultureInfo("en")); // 响应式：读过翻译的组件自动重建
+i18n.SetArcCulture("en"); // 响应式：读取标签的组件自动重建
 ```
 
-- 内置目录嵌入在 `AwA.Arc.Core`（`en.json`、`zh-Hans.json`）；英文默认文案仍保留在组件代码中作为最终回退，因此未注册任何目录时界面仍保持英文。
-- 在 `AddArcLocalization()` 之后注册的自定义来源会覆盖 Arc 内置译文。键规范为 `arc.<Component>.<Label>`（如 `arc.WalletStack.AllCards`）、`arc.blocks.<Block>.<Name>`、`arc.common.<Name>`。
-- 当 `Labels` 为 `null` 时，组件从当前 `LocalizationManager` 解析默认 `*Labels`。显式传入的 `Labels` 始终优先；若想以本地化默认为底再改几个字段，可使用 `XxxLabels.From(manager)`（如 `var labels = WalletStackLabels.From(i18n); labels.AllCards = "全部";`）。
-- 数字 / 日期格式化仍优先使用组件显式的 `Culture` / `CultureName` 属性，否则跟随当前 `LocalizationManager.Culture`。
+- 目录按包分别嵌入各自程序集（每包 `AwA.Arc.Localization.{culture}.json`），不再全部堆入 `AwA.Arc.Core`；按需注册用到的包（`typeof(Component).Assembly`），未使用的包不增加目录体积或注册开销。注册需在组件进入 `Build()` 前完成。
+- 键名格式为 `arc.<Component>.<Property>`，英文默认文案仍保留在组件代码中作为最终回退。
+- `Labels` 采用非破坏性契约：getter 始终返回生效的标签（显式覆盖或按运行时解析的默认值）；赋 `null` 会清除覆盖并恢复自动本地化。若想以本地化默认为底自定义，可使用 `XxxLabels.FromLocalization(manager)`。
+- 之后注册的自定义目录源会覆盖包内目录译文。
+- `ArcLocalization.GetCulture` / `SetArcCulture` 在 `InvariantGlobalization=true`（如 NetWasm）下安全可用；请避免直接使用在不变全球化模式下对命名文化抛异常的 `CultureInfo.GetCultureInfo` / `SetCulture(string)`。
+- 数字 / 日期格式化仍由组件显式的 `Culture` / `CultureName` 属性控制，需要时请显式传入 `ArcLocalization.GetCulture(...)` 或当前管理器文化。
 
 ## 全部 61 个包一览
 

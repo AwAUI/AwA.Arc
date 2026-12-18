@@ -166,7 +166,6 @@ public sealed partial class DesignToCode : Component
     private Func<CancellationToken, Task<DesignToCodeSource?>>? _designFileImporter;
     private Func<string, DesignToCodeSource, Node?>? _previewFactory;
     private DesignToCodeLabels? _labels;
-    private DesignToCodeLabels? _resolvedLabels;
     private DesignToCodeModel? _model;
     private string _sourceName = "pricing-card.png";
     private bool _sourceNameExplicit;
@@ -417,14 +416,14 @@ public sealed partial class DesignToCode : Component
     }
 
     /// <summary>All localizable labels, status formatters, and screen-reader announcements.</summary>
-    public DesignToCodeLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DesignToCodeLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 RefreshStatus(animate: false);
@@ -436,7 +435,7 @@ public sealed partial class DesignToCode : Component
     }
 
     private DesignToCodeLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= DesignToCodeLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? DesignToCodeLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Legacy/convenience custom regions list used during built-in simulation runs.</summary>
     public IReadOnlyList<DesignToCodeRegion>? Regions
@@ -2124,7 +2123,7 @@ public sealed partial class DesignToCode : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? DesignToCodeLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? DesignToCodeLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var tokens = ArcThemeManager.PeekTokens();
         var source = EffectiveSource;

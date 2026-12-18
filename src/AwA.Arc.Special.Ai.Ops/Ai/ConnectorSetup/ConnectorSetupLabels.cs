@@ -14,7 +14,13 @@ public sealed class ConnectorSetupLabels
     public static ConnectorSetupLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ConnectorSetupLabels From(LocalizationManager localization)
+    public static ConnectorSetupLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ConnectorSetupLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

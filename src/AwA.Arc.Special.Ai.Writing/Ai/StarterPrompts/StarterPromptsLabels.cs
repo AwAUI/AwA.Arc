@@ -14,7 +14,13 @@ public sealed class StarterPromptsLabels
     public static StarterPromptsLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static StarterPromptsLabels From(LocalizationManager localization)
+    public static StarterPromptsLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static StarterPromptsLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

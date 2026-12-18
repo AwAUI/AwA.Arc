@@ -94,11 +94,16 @@ public sealed partial class VoiceOrb : Component
     public IVoiceOrbLevelSource? LevelSource { get; set; }
 
     /// <summary>Optional per-state accessible labels (English defaults when null).</summary>
-    public VoiceOrbLabels? Labels { get; set; }
+    private VoiceOrbLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VoiceOrbLabels Labels
+    {
+        get => _labelsOverride ?? VoiceOrbLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private VoiceOrbLabels? _resolvedLabels;
     private VoiceOrbLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= VoiceOrbLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? VoiceOrbLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (e.g. for Reduced Motion demos).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -249,7 +254,7 @@ public sealed partial class VoiceOrb : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? VoiceOrbLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? VoiceOrbLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var currentState = State ?? _state.Value;
         bool muted = IsMuted ?? _muted.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;

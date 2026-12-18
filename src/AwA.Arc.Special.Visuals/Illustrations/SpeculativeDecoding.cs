@@ -166,7 +166,13 @@ public sealed partial class SpeculativeDecoding : Component
     public string? ErrorText { get; set; }
 
     /// <summary>Localized/custom labels (defaults to the active localization catalogs).</summary>
-    public SpeculativeDecodingLabels? Labels { get; set; }
+    private SpeculativeDecodingLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SpeculativeDecodingLabels Labels
+    {
+        get => _labelsOverride ?? SpeculativeDecodingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Plays automatically on mount under Full motion (default true). Under Reduced/Off motion waits for Play.</summary>
     public bool AutoPlay { get; set; } = true;
@@ -274,9 +280,8 @@ public sealed partial class SpeculativeDecoding : Component
 
     internal SpeculativeDecodingStageRenderer StageRenderer => _stageRenderer;
 
-    private SpeculativeDecodingLabels? _resolvedLabels;
     private SpeculativeDecodingLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= SpeculativeDecodingLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? SpeculativeDecodingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotionLevel == ArcMotionLevel.Full;
     private double EffectiveDraftCost => double.IsFinite(DraftCost) ? Math.Clamp(DraftCost, 0.0, 1.0) : 0.1;
@@ -1115,7 +1120,7 @@ public sealed partial class SpeculativeDecoding : Component
     protected override Node Build()
     {
         _ = _chromeRevision.Value;
-        _resolvedLabels = Labels is null ? SpeculativeDecodingLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? SpeculativeDecodingLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         SyncExternalProps();
         EnsurePlan();
         _stageRenderer.Labels = EffectiveLabels;

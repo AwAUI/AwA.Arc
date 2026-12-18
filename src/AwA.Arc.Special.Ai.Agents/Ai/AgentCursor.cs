@@ -109,7 +109,6 @@ public sealed partial class AgentCursor : Component
     private double _speed = 1.0;
     private bool? _isSimulatedProp;
     private AgentCursorLabels? _labels;
-    private AgentCursorLabels? _resolvedLabels;
     private bool _showPlaybackControls = true;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
@@ -376,13 +375,13 @@ public sealed partial class AgentCursor : Component
     }
 
     /// <summary>Localized labels and format functions for every visible string and announcement.</summary>
-    public AgentCursorLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentCursorLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted && _initialized)
             {
                 RefreshStatus(animate: false);
@@ -537,7 +536,7 @@ public sealed partial class AgentCursor : Component
     internal Color TeammateColor => EffectiveCollaborator.Color ?? _palette.Series2;
 
     private AgentCursorLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AgentCursorLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AgentCursorLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private string ResolveAgentName()
     {
@@ -621,7 +620,7 @@ public sealed partial class AgentCursor : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AgentCursorLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? AgentCursorLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         EnsureInitialized();
         RefreshThemeTokens();

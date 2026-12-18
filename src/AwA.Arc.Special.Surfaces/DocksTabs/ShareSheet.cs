@@ -122,7 +122,13 @@ public sealed record ShareSheetSubmission(IReadOnlyList<ShareSheetPerson> People
 public sealed class ShareSheetLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ShareSheetLabels From(LocalizationManager localization)
+    public static ShareSheetLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ShareSheetLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -433,12 +439,16 @@ public sealed partial class ShareSheet : Component
     public Func<string, Task<bool>>? ClipboardCopyHandler { get; set; }
 
     /// <summary>Customizable labels and screen-reader announcements.</summary>
-    public ShareSheetLabels? Labels { get; set; }
-
-    private ShareSheetLabels? _resolvedLabels;
+    private ShareSheetLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ShareSheetLabels Labels
+    {
+        get => _labelsOverride ?? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     private ShareSheetLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ShareSheetLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Tokens"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -821,7 +831,7 @@ public sealed partial class ShareSheet : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? ShareSheetLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ShareSheetLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         var palette = ShareSheetTokens.ResolvePalette(tokens);
         var motion = MotionLevel ?? tokens.MotionLevel;

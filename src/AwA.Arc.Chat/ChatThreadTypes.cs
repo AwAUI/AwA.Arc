@@ -217,7 +217,13 @@ public sealed class ChatAttachmentEventArgs(ChatMessage message, ChatAttachment 
 public class ChatComposerLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ChatComposerLabels From(LocalizationManager localization)
+    public static ChatComposerLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ChatComposerLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -241,7 +247,13 @@ public class ChatComposerLabels
 public sealed class ChatThreadLabels : ChatComposerLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static new ChatThreadLabels From(LocalizationManager localization)
+    public static new ChatThreadLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ChatThreadLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

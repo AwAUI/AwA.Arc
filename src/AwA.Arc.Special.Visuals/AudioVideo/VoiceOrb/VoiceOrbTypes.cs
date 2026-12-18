@@ -52,7 +52,13 @@ public interface IVoiceOrbLevelSource
 public sealed class VoiceOrbLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static VoiceOrbLabels From(LocalizationManager localization)
+    public static VoiceOrbLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static VoiceOrbLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -99,7 +105,13 @@ public sealed class VoiceOrbLabels
 public sealed class VoiceControlsLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static VoiceControlsLabels From(LocalizationManager localization)
+    public static VoiceControlsLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static VoiceControlsLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

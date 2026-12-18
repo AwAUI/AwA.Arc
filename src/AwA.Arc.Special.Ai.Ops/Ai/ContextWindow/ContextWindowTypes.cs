@@ -183,7 +183,13 @@ public sealed class ContextWindowLabels
     public static readonly ContextWindowLabels Default = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ContextWindowLabels From(LocalizationManager localization)
+    public static ContextWindowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ContextWindowLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

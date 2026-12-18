@@ -27,9 +27,8 @@ public sealed partial class SourceCitation : Component
     private SourceCards? _owner;
     private bool _highlighted;
     private bool _hovered;
-    private SourceCardsLabels? _resolvedLabels;
     private SourceCardsLabels EffectiveLabels =>
-        _resolvedLabels ??= SourceCardsLabels.From(ArcLocalization.ResolveManager(this));
+        SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private string _accessibleName = SourceCardsLabels.Default.CitationName(1, null, null);
     private int _number = 1;
     private int _buildCount;
@@ -121,7 +120,7 @@ public sealed partial class SourceCitation : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = SourceCardsLabels.From(ArcLocalization.ResolveManager(this));
+        _ = SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         if (_owner is null && TryUse<SourceCards>(out var owner))
         {
             _owner = owner;

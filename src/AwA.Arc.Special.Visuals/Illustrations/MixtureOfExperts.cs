@@ -131,7 +131,13 @@ public sealed partial class MixtureOfExperts : Component
     public Color? SecondChoiceColor { get; set; }
 
     /// <summary>Optional localized or customized labels.</summary>
-    public MixtureOfExpertsLabels? Labels { get; set; }
+    private MixtureOfExpertsLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MixtureOfExpertsLabels Labels
+    {
+        get => _labelsOverride ?? MixtureOfExpertsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional motion level override (used by the Reduced motion showcase tab).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -173,33 +179,15 @@ public sealed partial class MixtureOfExperts : Component
 
     internal bool IsHeld => _inspectKind != MixtureOfExpertsInspectKind.None;
     internal MixtureOfExpertsMoment CurrentMoment => MixtureOfExpertsTimeline.At(_storyTime, _plan.Routes.Length, _reducedRun);
-    private MixtureOfExpertsLabels? _resolvedLabels;
     private MixtureOfExpertsLabels? _appliedLabels;
-    private LocalizationManager? _resolvedLabelManager;
-    private CultureInfo? _resolvedLabelCulture;
-    private int _resolvedLabelVersion;
     internal MixtureOfExpertsLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= MixtureOfExpertsLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? MixtureOfExpertsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void RefreshLabels()
     {
-        if (Labels is not null)
+        if (_labelsOverride is null)
         {
-            _resolvedLabels = null;
-            return;
-        }
-        LocalizationManager manager = ArcLocalization.ResolveManager(this);
-        CultureInfo culture = manager.Culture;
-        int version = manager.Version.Value;
-        if (_resolvedLabels is null
-            || !ReferenceEquals(_resolvedLabelManager, manager)
-            || !Equals(_resolvedLabelCulture, culture)
-            || _resolvedLabelVersion != version)
-        {
-            _resolvedLabelManager = manager;
-            _resolvedLabelCulture = culture;
-            _resolvedLabelVersion = version;
-            _resolvedLabels = MixtureOfExpertsLabels.From(manager);
+            _ = MixtureOfExpertsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         }
     }
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -111,7 +111,6 @@ public sealed partial class TrainingRun : Component
     private bool _simulationExplicit;
     private TrainingRunSimulation? _defaultSimulation;
     private TrainingRunLabels? _labels;
-    private TrainingRunLabels? _resolvedLabels;
     private IReadOnlyList<TrainingRunLossPoint>? _curveProp;
     private IReadOnlyList<TrainingRunEvent>? _eventsProp;
     private bool _autoPlay = true;
@@ -468,20 +467,20 @@ public sealed partial class TrainingRun : Component
     }
 
     /// <summary>Localization &amp; formatting strings (defaults to <see cref="TrainingRunLabels.Default"/>).</summary>
-    public TrainingRunLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TrainingRunLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) SyncAll(instant: false);
         }
     }
 
     private TrainingRunLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= TrainingRunLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? TrainingRunLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Backward-compatible loss curve samples list (oldest first).</summary>
     public IReadOnlyList<TrainingRunLossPoint>? Curve
@@ -1121,7 +1120,7 @@ public sealed partial class TrainingRun : Component
             new TrainingRunMetric(
                 labels.FinalTrainLoss,
                 lastTrain is { } lt ? TrainingRunFormat.Loss(lt) : labels.Missing,
-                firstTrain is { } ft ? labels.FromValue(TrainingRunFormat.Loss(ft)) : null),
+                firstTrain is { } ft ? labels.From(TrainingRunFormat.Loss(ft)) : null),
             new TrainingRunMetric(
                 labels.FinalValidationLoss,
                 lastValidation is { } lv ? TrainingRunFormat.Loss(lv) : labels.Missing,
@@ -1584,7 +1583,7 @@ public sealed partial class TrainingRun : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? TrainingRunLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? TrainingRunLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         if (_containerWidthOverride is > 0)
         {

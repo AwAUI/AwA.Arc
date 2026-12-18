@@ -156,7 +156,13 @@ public sealed partial class ShareAccess : Component
     public ShareRole DefaultLinkRole { get; set; } = ShareRole.Viewer;
 
     /// <summary>Customizable text strings and screen-reader announcements.</summary>
-    public ShareAccessLabels? Labels { get; set; }
+    private ShareAccessLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ShareAccessLabels Labels
+    {
+        get => _labelsOverride ?? ShareAccessLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override; null inherits <see cref="ArcThemeManager.MotionLevel"/>.</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -299,8 +305,7 @@ public sealed partial class ShareAccess : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
-    private ShareAccessLabels? _resolvedLabels;
-    private ShareAccessLabels EffectiveLabels => Labels ?? (_resolvedLabels ??= ShareAccessLabels.From(ArcLocalization.ResolveManager(this)));
+    private ShareAccessLabels EffectiveLabels => Labels ?? ShareAccessLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void EnsureInitialized()
     {
@@ -324,7 +329,7 @@ public sealed partial class ShareAccess : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ShareAccessLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ShareAccessLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var tokens = ArcThemeManager.Tokens;
         var effectiveMotion = MotionLevel ?? ArcThemeManager.MotionLevel;

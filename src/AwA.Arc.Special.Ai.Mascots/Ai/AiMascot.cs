@@ -109,10 +109,15 @@ public sealed partial class AiMascot : Component
     public string? Label { get; set; }
 
     /// <summary>Every word the mascot says. Uses <see cref="AiMascotLabels.Default"/> when null.</summary>
-    public AiMascotLabels? Labels { get; set; }
-    private AiMascotLabels? _resolvedLabels;
+    private AiMascotLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiMascotLabels Labels
+    {
+        get => _labelsOverride ?? AiMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
     private AiMascotLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= AiMascotLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? AiMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Announces status changes in a polite live region when enabled.</summary>
     public bool Announce { get; set; }
@@ -314,7 +319,7 @@ public sealed partial class AiMascot : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = Labels is null ? AiMascotLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? AiMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         float px = EffectiveSize;
         var motion = EffectiveMotionLevel;

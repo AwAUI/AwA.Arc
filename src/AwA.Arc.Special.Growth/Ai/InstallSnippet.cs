@@ -329,9 +329,10 @@ public sealed partial class InstallSnippet : Component
     }
 
     /// <summary>Localized labels for all UI strings and announcements.</summary>
-    public InstallSnippetLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public InstallSnippetLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
@@ -575,9 +576,8 @@ public sealed partial class InstallSnippet : Component
 
     // ------------------------------------------------------------------ Internal Inspection & Test Hooks
 
-    private InstallSnippetLabels? _resolvedLabels;
     internal InstallSnippetLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= InstallSnippetLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? InstallSnippetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<InstallSnippetFramework> EffectiveFrameworks =>
         _frameworks is { Count: > 0 } ? _frameworks
@@ -1277,7 +1277,7 @@ public sealed partial class InstallSnippet : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? InstallSnippetLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? InstallSnippetLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var list = EffectiveFrameworks;
         if (!_frameworkInitialized)
         {

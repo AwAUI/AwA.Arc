@@ -12,8 +12,4 @@
     <PackageReference Include="AwAUI.UI" />
     <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
   </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="Localization\*.json" WithCulture="false" LogicalName="AwA.Arc.Core.Localization.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Localization\Parts\*.json" WithCulture="false" LogicalName="AwA.Arc.Core.Localization.Parts.%(Filename)%(Extension)" />
-  </ItemGroup>
 </Project>

@@ -204,7 +204,13 @@ public sealed partial class DictationButton : Component
     }
 
     /// <summary>Localization and copy table; defaults to <see cref="DictationButtonLabels.Default"/>.</summary>
-    public DictationButtonLabels? Labels { get; set; }
+    private DictationButtonLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DictationButtonLabels Labels
+    {
+        get => _labelsOverride ?? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Automatically starts a scripted dictation demo pass on mount (loops until first user interaction when <see cref="LoopAutoPlay"/> is true).</summary>
     public bool AutoPlay { get; set; }
@@ -315,9 +321,8 @@ public sealed partial class DictationButton : Component
     internal bool IsCompact => _isCompact;
     internal bool IsTiny => _isTiny;
 
-    private DictationButtonLabels? _resolvedLabels;
     private DictationButtonLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= DictationButtonLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private IDictationRecognizer? EffectiveRecognizer => Recognizer ?? Simulation;
 
     private DictationModel? EffectiveModel
@@ -570,7 +575,7 @@ public sealed partial class DictationButton : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? DictationButtonLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();

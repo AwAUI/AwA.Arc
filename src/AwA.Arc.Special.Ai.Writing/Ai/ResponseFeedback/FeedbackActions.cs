@@ -304,11 +304,16 @@ public sealed partial class FeedbackActions : Component
     public bool AllowUndo { get; set; } = true;
 
     /// <summary>Localized labels and screen-reader announcements.</summary>
-    public ResponseFeedbackLabels? Labels { get; set; }
+    private ResponseFeedbackLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ResponseFeedbackLabels Labels
+    {
+        get => _labelsOverride ?? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private ResponseFeedbackLabels? _resolvedLabels;
     private ResponseFeedbackLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ResponseFeedbackLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Current"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -487,7 +492,7 @@ public sealed partial class FeedbackActions : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ResponseFeedbackLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var negReasons = NegativeReasons ?? DefaultNegativeReasons;
         var posReasons = PositiveReasons ?? DefaultPositiveReasons;

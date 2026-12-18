@@ -40,12 +40,7 @@ public sealed partial class ModelTraining : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly IReadOnlyList<string> s_sampleClasses = ["Cat", "Dog"];
     private static readonly IReadOnlyList<int> s_sampleHidden = [4, 4];
-    private ModelTrainingLabels? _resolvedLabels;
     private ModelTrainingLabels? _appliedLabels;
-    private LocalizationManager? _resolvedLabelManager;
-    private CultureInfo? _resolvedLabelCulture;
-    private int _resolvedLabelVersion;
-
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _panelRef = new();
@@ -124,7 +119,13 @@ public sealed partial class ModelTraining : Component
     public IReadOnlyList<double>? LossValues { get; set; }
 
     /// <summary>Custom or localized labels; null uses English defaults.</summary>
-    public ModelTrainingLabels? Labels { get; set; }
+    private ModelTrainingLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ModelTrainingLabels Labels
+    {
+        get => _labelsOverride ?? ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>The two classes the model learns to tell apart, shown beside the output layer (default Cat and Dog).</summary>
     public IReadOnlyList<string>? ClassNames { get; set; }
@@ -237,27 +238,13 @@ public sealed partial class ModelTraining : Component
     internal ModelTrainingTimeline Timeline => _timeline;
     internal ModelTrainingLayout Layout => _renderer.Layout;
     internal ModelTrainingLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ModelTrainingLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void RefreshLabels()
     {
-        if (Labels is not null)
+        if (_labelsOverride is null)
         {
-            _resolvedLabels = null;
-            return;
-        }
-        LocalizationManager manager = ArcLocalization.ResolveManager(this);
-        CultureInfo culture = manager.Culture;
-        int version = manager.Version.Value;
-        if (_resolvedLabels is null
-            || !ReferenceEquals(_resolvedLabelManager, manager)
-            || !Equals(_resolvedLabelCulture, culture)
-            || _resolvedLabelVersion != version)
-        {
-            _resolvedLabelManager = manager;
-            _resolvedLabelCulture = culture;
-            _resolvedLabelVersion = version;
-            _resolvedLabels = ModelTrainingLabels.From(manager);
+            _ = ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         }
     }
     internal int TimelineVersion => _timelineVersion;

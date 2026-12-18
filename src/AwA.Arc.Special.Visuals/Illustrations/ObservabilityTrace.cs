@@ -70,7 +70,13 @@ public sealed record ObservabilityTraceLabels(
     string Services = "services")
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static ObservabilityTraceLabels From(AwAUI.Localization.LocalizationManager localization)
+    public static ObservabilityTraceLabels FromLocalization(AwAUI.Localization.LocalizationManager localization)
+    {
+        System.ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ObservabilityTraceLabels CreateLocalized(AwAUI.Localization.LocalizationManager localization)
     {
         System.ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -178,7 +184,13 @@ public sealed partial class ObservabilityTrace : Component
     public string? Title { get; set; }
 
     /// <summary>Word before the slow duration, badge text for a failed span without text, and the counts in the header.</summary>
-    public ObservabilityTraceLabels? Labels { get; set; }
+    private ObservabilityTraceLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ObservabilityTraceLabels Labels
+    {
+        get => _labelsOverride ?? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Multiplies the pace (default 1). At 1 the trace builds in about 4.6 seconds and the loop takes about 9.5. 0 holds still.</summary>
     public double Speed { get; set; } = 1.0;
@@ -233,9 +245,8 @@ public sealed partial class ObservabilityTrace : Component
 
     private bool Animates => EffectiveMotion == ArcMotionLevel.Full;
 
-    private ObservabilityTraceLabels? _resolvedLabels;
     private ObservabilityTraceLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ObservabilityTraceLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private double TargetSpeed
     {
@@ -497,7 +508,7 @@ public sealed partial class ObservabilityTrace : Component
     protected override Node Build()
     {
         _ = _overlayRevision.Value;
-        _resolvedLabels = Labels is null ? ObservabilityTraceLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _ = ArcThemeManager.Tokens;          // repaint on theme changes
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         bool animates = motion == ArcMotionLevel.Full;

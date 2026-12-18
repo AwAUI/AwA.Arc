@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -218,11 +218,16 @@ public sealed partial class TicketRouter : Component
     }
 
     /// <summary>Localizable labels and accessibility announcements.</summary>
-    public TicketRouterLabels? Labels { get; set; }
+    private TicketRouterLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TicketRouterLabels Labels
+    {
+        get => _labelsOverride ?? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private TicketRouterLabels? _resolvedLabels;
     private TicketRouterLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= TicketRouterLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>
     /// Optional async classifier delegate. Return <see cref="TicketClassification"/> or throw to enter
@@ -626,7 +631,7 @@ public sealed partial class TicketRouter : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? TicketRouterLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _ = _structuralRevision.Value;
 
         if (!_pausedExplicit && !_initialized)

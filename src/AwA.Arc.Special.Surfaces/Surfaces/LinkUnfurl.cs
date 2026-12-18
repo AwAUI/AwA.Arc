@@ -232,7 +232,13 @@ public sealed partial class LinkUnfurl : Component
     public Color? LinkAccent { get; set; }
 
     /// <summary>Localized labels and announcements (defaults to English).</summary>
-    public LinkUnfurlLabels? Labels { get; set; }
+    private LinkUnfurlLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public LinkUnfurlLabels Labels
+    {
+        get => _labelsOverride ?? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -309,10 +315,8 @@ public sealed partial class LinkUnfurl : Component
 
     internal IReadOnlyList<LinkUnfurlEntryState> Entries => _model.Entries;
 
-    private LinkUnfurlLabels? _resolvedLabels;
-
     private LinkUnfurlLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= LinkUnfurlLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     #endregion
 
@@ -452,7 +456,7 @@ public sealed partial class LinkUnfurl : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? LinkUnfurlLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var tokens = ArcThemeManager.Tokens;
         var motion = EffectiveMotionLevel;

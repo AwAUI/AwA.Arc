@@ -371,11 +371,16 @@ public sealed partial class NowPlaying : Component
     public string Label { get; set; } = "Now playing";
 
     /// <summary>Optional localized labels override; defaults to English <see cref="NowPlayingLabels"/>.</summary>
-    public NowPlayingLabels? Labels { get; set; }
+    private NowPlayingLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public NowPlayingLabels Labels
+    {
+        get => _labelsOverride ?? NowPlayingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private NowPlayingLabels? _resolvedLabels;
     private NowPlayingLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= NowPlayingLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? NowPlayingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional explicit shell width (clamped to max 336 px); null fills up to 336 px.</summary>
     public float? Width { get; set; }
@@ -560,7 +565,7 @@ public sealed partial class NowPlaying : Component
     {
         var tracks = Tracks is { Count: > 0 } custom ? custom : NowPlayingSamples.CreateTracks();
         _resolvedTracks = tracks;
-        _resolvedLabels = Labels is null ? NowPlayingLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? NowPlayingLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         // Subscribe unconditionally to all uncontrolled states on frame 1 so updates always trigger reconciliation.
         int localIndex = _index.Value;
         bool localPlaying = _playing.Value;

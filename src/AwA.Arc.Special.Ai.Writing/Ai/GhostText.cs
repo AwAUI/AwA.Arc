@@ -123,7 +123,6 @@ public sealed partial class GhostText : Component
     private string? _notice;
     private GhostTextSimulation? _simulationProp;
     private GhostTextLabels? _labels;
-    private GhostTextLabels? _resolvedLabels;
     private bool _isHintVisible = true;
     private bool _disabled;
     private ArcMotionLevel? _motionLevelOverride;
@@ -426,13 +425,13 @@ public sealed partial class GhostText : Component
     }
 
     /// <summary>Localization and accessibility strings.</summary>
-    public GhostTextLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public GhostTextLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncChip(animate: false);
@@ -442,7 +441,7 @@ public sealed partial class GhostText : Component
     }
 
     private GhostTextLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= GhostTextLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? GhostTextLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Shows the chip and keyboard shortcut hints.</summary>
     public bool IsHintVisible
@@ -1965,7 +1964,7 @@ public sealed partial class GhostText : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? GhostTextLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? GhostTextLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         if (!_initialized)
         {

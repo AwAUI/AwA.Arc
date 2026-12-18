@@ -23,7 +23,13 @@ public sealed class VectorSearchResultsChangedEventArgs(string query, IReadOnlyL
 public sealed class VectorSearchLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static VectorSearchLabels From(LocalizationManager localization)
+    public static VectorSearchLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static VectorSearchLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -136,7 +142,6 @@ public sealed partial class VectorSearch : Illustration
     private int _dimensions = 1536;
     private bool _controls = true;
     private string? _singleQuery;
-    private VectorSearchLabels? _resolvedLabels;
     private VectorSearchLabels? _labels;
 
     private IReadOnlyList<VectorSearchDocument>? _lastDocsRef;
@@ -223,14 +228,14 @@ public sealed partial class VectorSearch : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
-    [System.Diagnostics.CodeAnalysis.NotNull]
-    public VectorSearchLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VectorSearchLabels Labels
     {
-        get => _labels ?? EffectiveLabels;
+        get => EffectiveLabels;
         set => _labels = value;
     }
 
-    private VectorSearchLabels EffectiveLabels => _labels ?? (_resolvedLabels ??= VectorSearchLabels.From(ArcLocalization.ResolveManager(this)));
+    private VectorSearchLabels EffectiveLabels => _labels ?? VectorSearchLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Current Top-K nearest-neighbor results.</summary>
     public IReadOnlyList<VectorSearchResult> Results => _results;
@@ -609,7 +614,7 @@ public sealed partial class VectorSearch : Illustration
 
     protected override void SyncSubclassProps()
     {
-        _resolvedLabels = _labels is null ? VectorSearchLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? VectorSearchLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureIndexed();
     }
 

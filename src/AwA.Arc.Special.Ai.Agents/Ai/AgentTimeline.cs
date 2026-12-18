@@ -90,9 +90,8 @@ public sealed partial class AgentTimeline : Component
     private bool _isLive;
     private AgentTimelineSpan? _pinnedSpan;
     private AgentTimelineLabels? _labels;
-    private AgentTimelineLabels? _resolvedLabels;
     private AgentTimelineLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AgentTimelineLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AgentTimelineLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
     private bool _isPaused;
@@ -321,14 +320,14 @@ public sealed partial class AgentTimeline : Component
     }
 
     /// <summary>Localization strings &amp; formatters.</summary>
-    public AgentTimelineLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentTimelineLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 UpdateTexts();
@@ -1554,7 +1553,7 @@ public sealed partial class AgentTimeline : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AgentTimelineLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? AgentTimelineLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         RefreshPalette();
         _effectiveMotionLevel = ResolveMotionLevel();

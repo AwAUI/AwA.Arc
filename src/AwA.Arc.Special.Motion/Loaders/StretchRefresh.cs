@@ -366,11 +366,16 @@ public sealed partial class StretchRefresh : Component
     public event EventHandler<StretchRefreshCompletedEventArgs>? RefreshCompleted;
 
     /// <summary>Every word the control shows or announces (English by default).</summary>
-    public StretchRefreshLabels? Labels { get; set; }
+    private StretchRefreshLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public StretchRefreshLabels Labels
+    {
+        get => _labelsOverride ?? StretchRefreshLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private StretchRefreshLabels? _resolvedLabels;
     private StretchRefreshLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= StretchRefreshLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? StretchRefreshLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override (Full, Reduced, or Off).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -1663,7 +1668,7 @@ public sealed partial class StretchRefresh : Component
     {
         _ = _itemsRevision.Value;
         var tokens = ArcThemeManager.Tokens;
-        _resolvedLabels = Labels is null ? StretchRefreshLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? StretchRefreshLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _machine.Threshold = EffectiveThreshold;
 
         // Sync subtitle prop changes from parent (e.g. demo updating Feed.Subtitle)

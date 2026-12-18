@@ -126,7 +126,6 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     private AgentPlanSimulation? _attachedSimulation;
     private bool _simulationFilled;
     private AgentPlanLabels? _labels;
-    private AgentPlanLabels? _resolvedLabels;
     private bool _isPlanning;
     private bool _canKeepPlanning = true;
     private ArcMotionLevel? _motionLevelOverride;
@@ -310,13 +309,13 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     }
 
     /// <summary>Localizable strings, formatters, and screen-reader announcements.</summary>
-    public AgentPlanLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentPlanLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncAll(animate: false);
@@ -440,7 +439,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
     private AgentPlanLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AgentPlanLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AgentPlanLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private AgentPlanSimulation? ResolveConfiguredSimulation()
     {
@@ -947,7 +946,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AgentPlanLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? AgentPlanLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var status = CurrentStatus;

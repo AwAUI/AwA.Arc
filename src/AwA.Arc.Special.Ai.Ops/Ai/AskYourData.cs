@@ -188,7 +188,6 @@ public sealed partial class AskYourData : Component
     private bool? _autoRunProp;
     private bool _keepSqlOpen;
     private AskYourDataLabels? _customLabels;
-    private AskYourDataLabels? _resolvedLabels;
     private AskYourDataLabels? _engineLabels;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -375,15 +374,16 @@ public sealed partial class AskYourData : Component
     }
 
     /// <summary>Localizable labels and formatters.</summary>
-    public AskYourDataLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AskYourDataLabels Labels
     {
-        get => _customLabels;
+        get => EffectiveLabels;
         set
         {
             _customLabels = value;
             if (IsMounted)
             {
-                _resolvedLabels = _customLabels is null ? AskYourDataLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                _ = _customLabels is null ? AskYourDataLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
                 SyncEngineLabels(EffectiveLabels);
                 SyncAllImperative(animate: false);
             }
@@ -518,7 +518,7 @@ public sealed partial class AskYourData : Component
         _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
     private AskYourDataLabels EffectiveLabels =>
-        _customLabels ?? (_resolvedLabels ??= AskYourDataLabels.From(ArcLocalization.ResolveManager(this)));
+        _customLabels ?? AskYourDataLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void SyncEngineLabels(AskYourDataLabels labels)
     {
@@ -1598,7 +1598,7 @@ public sealed partial class AskYourData : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _customLabels is null ? AskYourDataLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _customLabels is null ? AskYourDataLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         InitializeInitialState();
         SyncEngineLabels(EffectiveLabels);
         if (IsMounted) SyncAllImperative(animate: false);

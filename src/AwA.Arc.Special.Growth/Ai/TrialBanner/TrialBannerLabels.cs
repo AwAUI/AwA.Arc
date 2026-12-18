@@ -18,7 +18,13 @@ public sealed class TrialBannerLabels
     public static TrialBannerLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static TrialBannerLabels From(LocalizationManager localization)
+    public static TrialBannerLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TrialBannerLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         var culture = localization.Culture;

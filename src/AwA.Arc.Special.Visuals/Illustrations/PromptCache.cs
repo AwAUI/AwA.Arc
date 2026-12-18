@@ -90,10 +90,22 @@ public sealed partial class PromptCache : Component
     public PromptCacheFirstTokenEstimator? FirstTokenEstimator { get; set; }
 
     /// <summary>Localized or customized copy.</summary>
-    public PromptCacheLabels? Labels { get; set; }
+    private PromptCacheLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PromptCacheLabels Labels
+    {
+        get => _labelsOverride ?? PromptCacheLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Localized or customized playback button labels.</summary>
-    public PromptCachePlaybackLabels? PlaybackLabels { get; set; }
+    private PromptCachePlaybackLabels? _playbacklabelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PromptCachePlaybackLabels PlaybackLabels
+    {
+        get => _playbacklabelsOverride ?? PromptCachePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _playbacklabelsOverride = value; }
+    }
 
     /// <summary>Starts playback automatically on mount in Full motion (default true).</summary>
     public bool AutoPlay { get; set; } = true;
@@ -154,12 +166,10 @@ public sealed partial class PromptCache : Component
 
     internal PromptCacheEngine Engine => _engine;
 
-    private PromptCacheLabels? _resolvedLabels;
     private PromptCacheLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= PromptCacheLabels.From(ArcLocalization.ResolveManager(this)));
-    private PromptCachePlaybackLabels? _resolvedPlaybackLabels;
+        Labels ?? PromptCacheLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private PromptCachePlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? (_resolvedPlaybackLabels ??= PromptCachePlaybackLabels.From(ArcLocalization.ResolveManager(this)));
+        PlaybackLabels ?? PromptCachePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private double EffectiveSpeed => _userSetSpeed ? _speed : ClampSpeed(Speed);
@@ -506,8 +516,8 @@ public sealed partial class PromptCache : Component
     protected override Node Build()
     {
         _ = _chromeRev.Value;
-        _resolvedLabels = Labels is null ? PromptCacheLabels.From(ArcLocalization.ResolveManager(this)) : null;
-        _resolvedPlaybackLabels = PlaybackLabels is null ? PromptCachePlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? PromptCacheLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        _ = _playbacklabelsOverride is null ? PromptCachePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureConfigured();
 
         var labels = EffectiveLabels;

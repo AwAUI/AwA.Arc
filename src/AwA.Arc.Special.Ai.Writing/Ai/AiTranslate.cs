@@ -115,7 +115,6 @@ public sealed partial class AiTranslate : Component
     private AiTranslateSimulation? _simulation;
     private bool? _isSimulated;
     private AiTranslateLabels? _labels;
-    private AiTranslateLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
     private double _narrowWidth = AiTranslateToken.NarrowBreakpoint;
     private double _compactWidth = AiTranslateToken.CompactBreakpoint;
@@ -314,19 +313,19 @@ public sealed partial class AiTranslate : Component
     }
 
     /// <summary>Localized labels for all UI text and screen-reader announcements.</summary>
-    public AiTranslateLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiTranslateLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) RefreshImperative(animate: false);
         }
     }
 
     private AiTranslateLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AiTranslateLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AiTranslateLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override for demos and deterministic tests.</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -1314,7 +1313,7 @@ public sealed partial class AiTranslate : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = _labels is null ? AiTranslateLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AiTranslateLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var langs = EffectiveLanguages;

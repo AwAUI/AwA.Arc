@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
@@ -208,7 +208,6 @@ public sealed partial class ModelCard : Component
     private bool _isSelected;
     private string? _selectLabel;
     private ModelCardLabels? _labels;
-    private ModelCardLabels? _resolvedLabels;
     private bool _allowEmpty;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -482,20 +481,20 @@ public sealed partial class ModelCard : Component
     }
 
     /// <summary>Localized copy and formatting functions.</summary>
-    public ModelCardLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ModelCardLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) RefreshAll(animate: false);
         }
     }
 
     private ModelCardLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= ModelCardLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ModelCardLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>When true and <see cref="Model"/> is null, renders the empty "No model selected" card instead of the default sample model.</summary>
     public bool AllowEmpty
@@ -775,7 +774,7 @@ public sealed partial class ModelCard : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? ModelCardLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ModelCardLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var root = new Div
         {

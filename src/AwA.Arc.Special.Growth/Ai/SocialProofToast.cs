@@ -303,13 +303,14 @@ public sealed partial class SocialProofToast : Component
     }
 
     /// <summary>Every word the stack shows or announces.</summary>
-    public SocialProofToastLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SocialProofToastLabels Labels
     {
-        get => _labels;
+        get => _customLabels ?? SocialProofToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
             _customLabels = value;
-            var next = value ?? SocialProofToastLabels.From(ArcLocalization.ResolveManager(this));
+            var next = value ?? SocialProofToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
             if (ReferenceEquals(_labels, next)) return;
             _labels = next;
             if (IsMounted)
@@ -589,7 +590,7 @@ public sealed partial class SocialProofToast : Component
     protected override Node Build()
     {
         _buildCount++;
-        _labels = _customLabels ?? SocialProofToastLabels.From(ArcLocalization.ResolveManager(this));
+        _labels = _customLabels ?? SocialProofToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         _engine.RefreshAllCopy(_labels, Now());
         float reservedHeight = SocialProofToastTokens.ReservedHeight(_maxVisible);
 

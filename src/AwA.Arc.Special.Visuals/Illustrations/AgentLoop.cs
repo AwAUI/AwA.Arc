@@ -106,10 +106,22 @@ public sealed partial class AgentLoop : Component
     public float? Width { get; set; }
 
     /// <summary>Optional localized or customized copy.</summary>
-    public AgentLoopLabels? Labels { get; set; }
+    private AgentLoopLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentLoopLabels Labels
+    {
+        get => _labelsOverride ?? AgentLoopLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional localized or customized playback button labels.</summary>
-    public AgentLoopPlaybackLabels? PlaybackLabels { get; set; }
+    private AgentLoopPlaybackLabels? _playbacklabelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentLoopPlaybackLabels PlaybackLabels
+    {
+        get => _playbacklabelsOverride ?? AgentLoopPlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _playbacklabelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (e.g., <see cref="ArcMotionLevel.Reduced"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -147,36 +159,16 @@ public sealed partial class AgentLoop : Component
     internal AgentLoopGeometry? LastGeometry => _painter.LastGeometry;
     internal AgentLoopArrangement LastArrangement => _painter.LastArrangement;
 
-    private AgentLoopLabels? _resolvedLabels;
-    private LocalizationManager? _resolvedLabelManager;
-    private CultureInfo? _resolvedLabelCulture;
-    private int _resolvedLabelVersion;
-    private AgentLoopLabels EffectiveLabels => Labels ?? (_resolvedLabels ??= AgentLoopLabels.From(ArcLocalization.ResolveManager(this)));
-    private AgentLoopPlaybackLabels? _resolvedPlaybackLabels;
-
+    private AgentLoopLabels EffectiveLabels => Labels ?? AgentLoopLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private void RefreshLabels()
     {
-        if (Labels is not null)
+        if (_labelsOverride is null)
         {
-            _resolvedLabels = null;
-            return;
-        }
-        LocalizationManager manager = ArcLocalization.ResolveManager(this);
-        CultureInfo culture = manager.Culture;
-        int version = manager.Version.Value;
-        if (_resolvedLabels is null
-            || !ReferenceEquals(_resolvedLabelManager, manager)
-            || !Equals(_resolvedLabelCulture, culture)
-            || _resolvedLabelVersion != version)
-        {
-            _resolvedLabelManager = manager;
-            _resolvedLabelCulture = culture;
-            _resolvedLabelVersion = version;
-            _resolvedLabels = AgentLoopLabels.From(manager);
+            _ = AgentLoopLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         }
     }
     private AgentLoopPlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? (_resolvedPlaybackLabels ??= AgentLoopPlaybackLabels.From(ArcLocalization.ResolveManager(this)));
+        PlaybackLabels ?? AgentLoopPlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;
@@ -825,7 +817,7 @@ public sealed partial class AgentLoop : Component
         _ = _chromeRev.Value;
         EnsureBuilt();
         RefreshLabels();
-        _resolvedPlaybackLabels = PlaybackLabels is null ? AgentLoopPlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _playbacklabelsOverride is null ? AgentLoopPlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var labels = EffectiveLabels;
         var playbackLabels = EffectivePlaybackLabels;

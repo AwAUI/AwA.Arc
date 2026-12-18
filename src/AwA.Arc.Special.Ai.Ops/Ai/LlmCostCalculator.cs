@@ -89,7 +89,6 @@ public sealed partial class LlmCostCalculator : Component
     private bool _allowsRetry;
     private bool _showCacheHitRateSlider = true;
     private LlmCostCalculatorLabels? _customLabels;
-    private LlmCostCalculatorLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -319,16 +318,17 @@ public sealed partial class LlmCostCalculator : Component
     }
 
     /// <summary>Localization and formatting labels.</summary>
-    public LlmCostCalculatorLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public LlmCostCalculatorLabels Labels
     {
-        get => _customLabels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_customLabels, value)) return;
             _customLabels = value;
             if (IsMounted)
             {
-                _resolvedLabels = _customLabels is null ? LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                _ = _customLabels is null ? LlmCostCalculatorLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
                 Invalidate();
             }
         }
@@ -398,7 +398,7 @@ public sealed partial class LlmCostCalculator : Component
     // ------------------------------------------------------------------ Internal inspection & test hooks
 
     internal LlmCostCalculatorLabels EffectiveLabels =>
-        _customLabels ?? (_resolvedLabels ??= LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)));
+        _customLabels ?? LlmCostCalculatorLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<LlmModelPrice> DisplayedModels => _modelsExplicit ? (_models ?? []) : LlmCostCalculatorDefaults.Models;
     internal IReadOnlyList<LlmUsagePreset> DisplayedPresets => _presetsExplicit ? (_presets ?? []) : LlmCostCalculatorDefaults.Presets;
@@ -1098,7 +1098,7 @@ public sealed partial class LlmCostCalculator : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _customLabels is null ? LlmCostCalculatorLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _customLabels is null ? LlmCostCalculatorLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var models = DisplayedModels;
         var presets = DisplayedPresets;

@@ -104,11 +104,16 @@ public sealed partial class CommentThread : Component
     public string NowLabel { get; set; } = "Just now";
 
     /// <summary>Localizable strings and plural formatters.</summary>
-    public CommentThreadLabels? Labels { get; set; }
+    private CommentThreadLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CommentThreadLabels Labels
+    {
+        get => _labelsOverride ?? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private CommentThreadLabels? _resolvedLabels;
     private CommentThreadLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= CommentThreadLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Initial / controlled sort order for top-level comments (default <see cref="CommentThreadSort.Oldest"/>).</summary>
     public CommentThreadSort Sort { get; set; } = CommentThreadSort.Oldest;
@@ -433,7 +438,7 @@ public sealed partial class CommentThread : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? CommentThreadLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         SyncExternalProps();
 
         // Read reactive state values so updates trigger re-render.

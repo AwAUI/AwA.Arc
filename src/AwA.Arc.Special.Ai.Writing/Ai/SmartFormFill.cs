@@ -277,11 +277,16 @@ public sealed partial class SmartFormFill : Component
     public SvgDocument? ModelMark { get; set; }
 
     /// <summary>Localizable strings &amp; formatters (1:1 with <c>TKCode.Arc.SmartFormFillLabels</c>).</summary>
-    public SmartFormFillLabels? Labels { get; set; }
+    private SmartFormFillLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SmartFormFillLabels Labels
+    {
+        get => _labelsOverride ?? SmartFormFillLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private SmartFormFillLabels? _resolvedLabels;
     private SmartFormFillLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= SmartFormFillLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? SmartFormFillLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional responsive layout override (SideBySide, Stacked, SingleColumn).</summary>
     public SmartFormFillLayout? LayoutOverride { get; set; }
@@ -1647,7 +1652,7 @@ public sealed partial class SmartFormFill : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = Labels is null ? SmartFormFillLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? SmartFormFillLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _ = _structuralRevision.Value;
 
         var fields = EffectiveFields;

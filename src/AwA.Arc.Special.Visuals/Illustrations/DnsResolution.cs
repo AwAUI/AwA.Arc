@@ -83,36 +83,18 @@ public sealed partial class DnsResolution : Component
     private int _builtTtl;
     private bool _builtRepeat;
     private DnsResolutionLabels? _lastLabels;
-    private DnsResolutionLabels? _resolvedLabels;
-    private LocalizationManager? _resolvedLabelManager;
-    private CultureInfo? _resolvedLabelCulture;
-    private int _resolvedLabelVersion;
     private bool _lastThemeDark;
 
     private DnsResolutionLabels? _labels;
 
     internal DnsResolutionLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= DnsResolutionLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? DnsResolutionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void RefreshLabels()
     {
-        if (_labels is not null)
+        if (_labels is null)
         {
-            _resolvedLabels = null;
-            return;
-        }
-        LocalizationManager manager = ArcLocalization.ResolveManager(this);
-        CultureInfo culture = manager.Culture;
-        int version = manager.Version.Value;
-        if (_resolvedLabels is null
-            || !ReferenceEquals(_resolvedLabelManager, manager)
-            || !Equals(_resolvedLabelCulture, culture)
-            || _resolvedLabelVersion != version)
-        {
-            _resolvedLabelManager = manager;
-            _resolvedLabelCulture = culture;
-            _resolvedLabelVersion = version;
-            _resolvedLabels = DnsResolutionLabels.From(manager);
+            _ = DnsResolutionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         }
     }
 
@@ -144,15 +126,21 @@ public sealed partial class DnsResolution : Component
     public bool AreControlsVisible { get; set; } = true;
 
     /// <summary>Every word the card shows or announces. Null resolves defaults from the active localization catalogs.</summary>
-    [System.Diagnostics.CodeAnalysis.NotNull]
-    public DnsResolutionLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DnsResolutionLabels Labels
     {
-        get => _labels ?? EffectiveLabels;
+        get => EffectiveLabels;
         set => _labels = value;
     }
 
     /// <summary>The names of the playback buttons.</summary>
-    public DnsResolutionPlaybackLabels? PlaybackLabels { get; set; }
+    private DnsResolutionPlaybackLabels? _playbacklabelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DnsResolutionPlaybackLabels PlaybackLabels
+    {
+        get => _playbacklabelsOverride ?? DnsResolutionPlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _playbacklabelsOverride = value; }
+    }
 
     /// <summary>Optional motion level override for isolated demos/tests (e.g. <see cref="ArcMotionLevel.Reduced"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -1052,7 +1040,7 @@ public sealed partial class DnsResolution : Component
         // 3. Footer: 36px round icon buttons (Play/Pause, Step, Restart) + Speed label + 0.5× / 1× / 2× SegmentedControl
         if (AreControlsVisible)
         {
-            DnsResolutionPlaybackLabels pbLabels = PlaybackLabels ?? DnsResolutionPlaybackLabels.From(ArcLocalization.ResolveManager(this));
+            DnsResolutionPlaybackLabels pbLabels = PlaybackLabels ?? DnsResolutionPlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
             bool playingNow = _isPlaying && !_isFinished;
             SvgDocument playGlyph = playingNow ? ArcIcons.Pause : ArcIcons.Play;
             string playName = playingNow ? pbLabels.Pause : _isFinished ? pbLabels.Replay : pbLabels.Play;

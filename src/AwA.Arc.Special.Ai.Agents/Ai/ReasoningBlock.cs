@@ -118,7 +118,6 @@ public sealed partial class ReasoningBlock : Component
     private SvgDocument? _mark;
     private Color? _markColor;
     private ReasoningBlockLabels? _labels;
-    private ReasoningBlockLabels? _resolvedLabels;
     private ReasoningBlockSimulation? _simulation;
     private bool _simulationExplicit;
     private ArcMotionLevel? _motionLevelOverride;
@@ -403,13 +402,13 @@ public sealed partial class ReasoningBlock : Component
     }
 
     /// <summary>Every word the block shows or announces (replace to localize).</summary>
-    public ReasoningBlockLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReasoningBlockLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 RefreshAll(animate: false);
@@ -600,7 +599,7 @@ public sealed partial class ReasoningBlock : Component
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
     private ReasoningBlockLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= ReasoningBlockLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ReasoningBlockLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     // ------------------------------------------------------------------ Public Actions
 
@@ -806,7 +805,7 @@ public sealed partial class ReasoningBlock : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ReasoningBlockLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? ReasoningBlockLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var labels = EffectiveLabels;

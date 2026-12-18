@@ -116,7 +116,6 @@ public sealed partial class UpgradePrompt : Component
     private string? _title;
     private string? _description;
     private UpgradePromptLabels? _labels;
-    private UpgradePromptLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -255,14 +254,14 @@ public sealed partial class UpgradePrompt : Component
     }
 
     /// <summary>Every word the prompt shows or announces; null uses the active localization catalogs.</summary>
-    public UpgradePromptLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public UpgradePromptLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) RefreshImperative(animate: false);
         }
     }
@@ -385,7 +384,7 @@ public sealed partial class UpgradePrompt : Component
     private ArcMotionLevel EffectiveMotion => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
     private UpgradePromptLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= UpgradePromptLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? UpgradePromptLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     // ---- Public Imperative Commands (1:1 TKCode.Arc) ----
 
@@ -540,7 +539,7 @@ public sealed partial class UpgradePrompt : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? UpgradePromptLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? UpgradePromptLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var plan = ShownPlan;
         var labels = EffectiveLabels;
         int savePct = UpgradePromptFormat.SavingPercent(plan);

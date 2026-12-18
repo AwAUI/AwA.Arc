@@ -146,7 +146,13 @@ public sealed class NowPlayingExpandedChangedEventArgs : EventArgs
 public sealed class NowPlayingLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static NowPlayingLabels From(LocalizationManager localization)
+    public static NowPlayingLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static NowPlayingLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

@@ -83,7 +83,13 @@ public sealed class StretchRefreshCompletedEventArgs : EventArgs
 public sealed class StretchRefreshLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static StretchRefreshLabels From(LocalizationManager localization)
+    public static StretchRefreshLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static StretchRefreshLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

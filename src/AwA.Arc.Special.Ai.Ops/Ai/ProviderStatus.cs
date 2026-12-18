@@ -109,7 +109,6 @@ public sealed partial class ProviderStatus : Component
     private bool _simulationExplicit;
     private ProviderStatusSimulation? _defaultSimulation;
     private ProviderStatusLabels? _labels;
-    private ProviderStatusLabels? _resolvedLabels;
     private int _historyDays = ProviderStatusFormat.WindowDays;
     private bool _autoPlay = true;
     private ArcMotionLevel? _motionLevelOverride;
@@ -348,14 +347,14 @@ public sealed partial class ProviderStatus : Component
     }
 
     /// <summary>All localized/customizable strings and formatters.</summary>
-    public ProviderStatusLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ProviderStatusLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncAll(instant: false);
@@ -766,7 +765,7 @@ public sealed partial class ProviderStatus : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? ProviderStatusLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ProviderStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         if (!_initialSynced)
         {
@@ -1108,7 +1107,7 @@ public sealed partial class ProviderStatus : Component
     // ------------------------------------------------------------------ Data & visual synchronization (zero unnecessary DOM rebuilds)
 
     private ProviderStatusLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= ProviderStatusLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ProviderStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
 
     private bool ShouldShowIncidentLink(ProviderStatusIncident? incident)

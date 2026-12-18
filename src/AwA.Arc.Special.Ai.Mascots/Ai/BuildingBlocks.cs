@@ -124,7 +124,13 @@ public sealed partial class BuildingBlocks : Component
     public Color? Tint { get; set; }
 
     /// <summary>Customizable status and accessibility wording table; defaults to <see cref="BuildingBlocksLabels.Default"/>.</summary>
-    public BuildingBlocksLabels? Labels { get; set; }
+    private BuildingBlocksLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public BuildingBlocksLabels Labels
+    {
+        get => _labelsOverride ?? BuildingBlocksLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Shows the status line under the stage: status mark, crossfading phase label, and Replay button.</summary>
     public bool IsLabelVisible { get; set; } = true;
@@ -163,9 +169,7 @@ public sealed partial class BuildingBlocks : Component
 
     /// <summary>Effective wording table.</summary>
     public BuildingBlocksLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= BuildingBlocksLabels.From(ArcLocalization.ResolveManager(this)));
-
-    private BuildingBlocksLabels? _resolvedLabels;
+        Labels ?? BuildingBlocksLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>The label currently shown in the status line.</summary>
     public string DisplayedLabel => EffectiveLabels.Of(_phase);
@@ -290,7 +294,7 @@ public sealed partial class BuildingBlocks : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? BuildingBlocksLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? BuildingBlocksLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;

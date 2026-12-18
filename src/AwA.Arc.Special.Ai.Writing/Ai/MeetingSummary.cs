@@ -93,8 +93,6 @@ public sealed partial class MeetingSummary : Component
     private bool _simulationExplicit;
     private MeetingSummarySimulation? _cachedDefaultSim;
     private MeetingSummaryData? _snapshot;
-    private MeetingSummaryLabels? _resolvedLabels;
-
     // ---- Runtime state (no per-frame State<T>!) ----
     private readonly State<int> _structuralRevision = new(0);
     private MeetingSummaryStatus _ownStatus = MeetingSummaryStatus.Ready;
@@ -186,10 +184,16 @@ public sealed partial class MeetingSummary : Component
     }
 
     /// <summary>Localizable labels and announcement formatters.</summary>
-    public MeetingSummaryLabels? Labels { get; set; }
+    private MeetingSummaryLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MeetingSummaryLabels Labels
+    {
+        get => _labelsOverride ?? MeetingSummaryLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     private MeetingSummaryLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= MeetingSummaryLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? MeetingSummaryLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override (defaults to current <see cref="ArcThemeManager.Current"/> motion level).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -1300,7 +1304,7 @@ public sealed partial class MeetingSummary : Component
     {
         _ = _structuralRevision.Value;
         BuildCount++;
-        _resolvedLabels = Labels is null ? MeetingSummaryLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? MeetingSummaryLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var data = EffectiveMeeting;
         var labels = EffectiveLabels;

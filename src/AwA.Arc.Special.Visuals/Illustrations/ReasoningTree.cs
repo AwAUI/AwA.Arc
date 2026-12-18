@@ -129,10 +129,22 @@ public sealed partial class ReasoningTree : Component
     public Color? AccentColor { get; set; }
 
     /// <summary>Optional customized or localized copy.</summary>
-    public ReasoningTreeLabels? Labels { get; set; }
+    private ReasoningTreeLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReasoningTreeLabels Labels
+    {
+        get => _labelsOverride ?? ReasoningTreeLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional customized or localized playback button labels.</summary>
-    public ReasoningTreePlaybackLabels? PlaybackLabels { get; set; }
+    private ReasoningTreePlaybackLabels? _playbacklabelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReasoningTreePlaybackLabels PlaybackLabels
+    {
+        get => _playbacklabelsOverride ?? ReasoningTreePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _playbacklabelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (e.g. <see cref="ArcMotionLevel.Reduced"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -173,12 +185,10 @@ public sealed partial class ReasoningTree : Component
     internal ReasoningTreeScene Scene => _scene;
     internal ReasoningTreePainter Painter => _painter;
 
-    private ReasoningTreeLabels? _resolvedLabels;
     private ReasoningTreeLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ReasoningTreeLabels.From(ArcLocalization.ResolveManager(this)));
-    private ReasoningTreePlaybackLabels? _resolvedPlaybackLabels;
+        Labels ?? ReasoningTreeLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ReasoningTreePlaybackLabels EffectivePlaybackLabels =>
-        PlaybackLabels ?? (_resolvedPlaybackLabels ??= ReasoningTreePlaybackLabels.From(ArcLocalization.ResolveManager(this)));
+        PlaybackLabels ?? ReasoningTreePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;
@@ -956,9 +966,9 @@ public sealed partial class ReasoningTree : Component
     protected override Node Build()
     {
         _ = _chromeRev.Value;
-        _resolvedLabels = Labels is null ? ReasoningTreeLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ReasoningTreeLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureBuilt();
-        _resolvedPlaybackLabels = PlaybackLabels is null ? ReasoningTreePlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _playbacklabelsOverride is null ? ReasoningTreePlaybackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _painter.SetLabels(EffectiveLabels);
 
         var labels = EffectiveLabels;

@@ -69,7 +69,13 @@ public sealed class CardToArticleLabels
     public static CardToArticleLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static CardToArticleLabels From(LocalizationManager localization)
+    public static CardToArticleLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static CardToArticleLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -267,11 +273,16 @@ public sealed partial class CardToArticle : Component
     public double ColumnBreakpoint { get; set; } = CardToArticleLayout.ColumnBreakpoint;
 
     /// <summary>Customizable English/localized labels and accessible names.</summary>
-    public CardToArticleLabels? Labels { get; set; }
+    private CardToArticleLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CardToArticleLabels Labels
+    {
+        get => _labelsOverride ?? CardToArticleLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private CardToArticleLabels? _resolvedLabels;
     private CardToArticleLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= CardToArticleLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? CardToArticleLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional explicit width in logical pixels (defaults to responsive 100% up to 680px).</summary>
     public double? Width { get; set; }
@@ -368,7 +379,7 @@ public sealed partial class CardToArticle : Component
         var motion = ResolveMotionLevel(subscribe: true);
         var items = Items is { Count: > 0 } custom ? custom : s_defaultItems;
         _currentItems = items;
-        _resolvedLabels = Labels is null ? CardToArticleLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? CardToArticleLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         double safeRatio = CardToArticleLayout.SafeRatio(AspectRatio);
 

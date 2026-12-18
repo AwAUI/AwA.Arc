@@ -312,7 +312,13 @@ public sealed partial class ControlCenter : Component
     public IReadOnlyList<ControlCenterPerson>? People { get; set; }
 
     /// <summary>All strings, formats, and accessible names.</summary>
-    public ControlCenterLabels? Labels { get; set; }
+    private ControlCenterLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ControlCenterLabels Labels
+    {
+        get => _labelsOverride ?? ControlCenterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Clock for session end times (defaults to <see cref="TimeProvider.System"/>).</summary>
     public TimeProvider? TimeProvider { get; set; }
@@ -356,10 +362,8 @@ public sealed partial class ControlCenter : Component
     internal bool IsCompactLayout => _compact;
     internal bool IsFlushLayout => _flush;
 
-    private ControlCenterLabels? _resolvedLabels;
-
     private ControlCenterLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ControlCenterLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ControlCenterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private TimeProvider EffectiveClock => TimeProvider ?? System.TimeProvider.System;
 
@@ -374,7 +378,7 @@ public sealed partial class ControlCenter : Component
         get
         {
             var labels = EffectiveLabels;
-            return Labels is not null
+            return _labelsOverride is not null
                 ? labels.PanelName
                 : (!string.IsNullOrEmpty(Title) ? Title : labels.PanelName);
         }
@@ -711,7 +715,7 @@ public sealed partial class ControlCenter : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? ControlCenterLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ControlCenterLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         _ = ResolveMotionLevel(subscribe: true);
         InitializeOrSyncProps();

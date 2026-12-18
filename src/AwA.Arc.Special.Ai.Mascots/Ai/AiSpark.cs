@@ -73,11 +73,16 @@ public sealed partial class AiSpark : Component
     public string? Label { get; set; }
 
     /// <summary>Customizable status labels and spoken accessible phrases.</summary>
-    public AiSparkLabels? Labels { get; set; }
+    private AiSparkLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiSparkLabels Labels
+    {
+        get => _labelsOverride ?? AiSparkLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
-    private AiSparkLabels? _resolvedLabels;
     private AiSparkLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= AiSparkLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? AiSparkLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Speed multiplier applied to every loop and spin (1.0 is the designed pace).</summary>
     public double Speed { get; set; } = 1.0;
@@ -208,7 +213,7 @@ public sealed partial class AiSpark : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AiSparkLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? AiSparkLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         _tokens = tokens;

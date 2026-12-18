@@ -127,7 +127,13 @@ public sealed class AvatarUploadLabels
     public static AvatarUploadLabels Official { get; } = new() { Save = "Save" };
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static AvatarUploadLabels From(LocalizationManager localization)
+    public static AvatarUploadLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AvatarUploadLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -149,9 +155,13 @@ public sealed class AvatarUploadLabels
             Removed = ArcLocalization.Text(localization, "arc.AvatarUpload.Removed", d.Removed),
             WrongType = name => ArcLocalization.Text(
                 localization, "arc.AvatarUpload.WrongType", "{0} is not a PNG, JPG, WebP or GIF image", name),
-            WrongTypeOf = (name, types) => ArcLocalization.Text(
-                localization, "arc.AvatarUpload.WrongTypeOf", "{0} is not {2}{1} image", name, types,
-                types.Length > 0 && "AEIOU".Contains(types[0], StringComparison.Ordinal) ? "an " : "a "),
+            WrongTypeOf = (name, types) =>
+            {
+                bool vowel = types.Length > 0 && "AEIOU".Contains(types[0], StringComparison.Ordinal);
+                return vowel
+                    ? ArcLocalization.Text(localization, "arc.AvatarUpload.WrongTypeOfAn", "{0} is not an {1} image", name, types)
+                    : ArcLocalization.Text(localization, "arc.AvatarUpload.WrongTypeOfA", "{0} is not a {1} image", name, types);
+            },
             TooLarge = (name, limit) => ArcLocalization.Text(
                 localization, "arc.AvatarUpload.TooLarge", "{0} is larger than {1}", name, limit),
             Unreadable = name => ArcLocalization.Text(

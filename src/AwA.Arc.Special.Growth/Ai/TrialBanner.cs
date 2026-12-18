@@ -149,8 +149,6 @@ public sealed partial class TrialBanner : Component
     private bool _initialized;
     private bool _unmounted;
     private int _buildCount;
-    private TrialBannerLabels? _resolvedLabels;
-
     public TrialBanner()
     {
         _stepFrameAction = StepFrame;
@@ -231,7 +229,13 @@ public sealed partial class TrialBanner : Component
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     /// <summary>Every word the banner shows or announces; null uses the active localization catalogs.</summary>
-    public TrialBannerLabels? Labels { get; set; }
+    private TrialBannerLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TrialBannerLabels Labels
+    {
+        get => _labelsOverride ?? TrialBannerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>How long simulated checkout takes when <see cref="AddPaymentHandler"/> is null (default 900 ms).</summary>
     public TimeSpan SimulatedBillingDuration { get; set; } = TimeSpan.FromMilliseconds(TrialBannerToken.SimulatedBillingMs);
@@ -296,7 +300,7 @@ public sealed partial class TrialBanner : Component
     private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
 
     private TrialBannerLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= TrialBannerLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? TrialBannerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     // ---- Imperative zero-rebuild API ----
 
@@ -639,7 +643,7 @@ public sealed partial class TrialBanner : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? TrialBannerLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? TrialBannerLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         if (!_initialized)
         {
             SyncInitialProps();

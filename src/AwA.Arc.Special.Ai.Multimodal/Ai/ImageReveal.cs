@@ -113,7 +113,6 @@ public sealed partial class ImageReveal : Component
     private ImageRevealGenerator? _generator;
     private ImageRevealSimulation? _simulation;
     private ImageRevealLabels? _labels;
-    private ImageRevealLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
 
     private enum Mode
@@ -506,14 +505,14 @@ public sealed partial class ImageReveal : Component
     }
 
     /// <summary>Customizable localized labels and format functions.</summary>
-    public ImageRevealLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ImageRevealLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (_begun)
             {
                 _shownStep = -1;
@@ -525,7 +524,7 @@ public sealed partial class ImageReveal : Component
     }
 
     private ImageRevealLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ImageRevealLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ImageRevealLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to active <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -733,7 +732,7 @@ public sealed partial class ImageReveal : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ImageRevealLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? ImageRevealLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         _ = _chromeVersion.Value;
 

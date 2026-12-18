@@ -348,7 +348,13 @@ public sealed partial class SpeechPlayer : Component
     }
 
     /// <summary>Every word the player shows or announces; resolves from the active localization catalogs when null.</summary>
-    public SpeechPlayerLabels? Labels { get; set; }
+    private SpeechPlayerLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SpeechPlayerLabels Labels
+    {
+        get => _labelsOverride ?? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Freezes all playback timers and animations cleanly with zero active timers.</summary>
     public bool IsPaused { get; set; }
@@ -712,7 +718,7 @@ public sealed partial class SpeechPlayer : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? SpeechPlayerLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _sTokens = SpeechPlayerTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();
@@ -2290,9 +2296,8 @@ public sealed partial class SpeechPlayer : Component
         }
     }
 
-    private SpeechPlayerLabels? _resolvedLabels;
     private SpeechPlayerLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= SpeechPlayerLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private SpeechVoice GetDefaultVoice() => _defaultVoice ??= new SpeechVoice(string.Empty, EffectiveLabels.DefaultVoice);
 

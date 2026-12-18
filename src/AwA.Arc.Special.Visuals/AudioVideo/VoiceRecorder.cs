@@ -178,7 +178,13 @@ public sealed partial class VoiceRecorder : Component
     public VoiceRecorderLevelSource? LevelSource { get; set; }
 
     /// <summary>Every visible and accessible word; null uses <see cref="VoiceRecorderLabels.Default"/>.</summary>
-    public VoiceRecorderLabels? Labels { get; set; }
+    private VoiceRecorderLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VoiceRecorderLabels Labels
+    {
+        get => _labelsOverride ?? VoiceRecorderLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (Full, Reduced, Off).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -252,9 +258,8 @@ public sealed partial class VoiceRecorder : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
-    private VoiceRecorderLabels? _resolvedLabels;
     private VoiceRecorderLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= VoiceRecorderLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? VoiceRecorderLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private double EffectiveMaxSeconds => Math.Max(1.0, MaxDuration.TotalSeconds);
 
@@ -594,7 +599,7 @@ public sealed partial class VoiceRecorder : Component
     {
         _ = _messagesVersion.Value;
         SyncBoundMessages();
-        _resolvedLabels = Labels is null ? VoiceRecorderLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? VoiceRecorderLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var tokens = ArcThemeManager.Tokens;
         var labels = EffectiveLabels;

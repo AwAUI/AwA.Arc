@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -153,7 +153,6 @@ public sealed partial class ProviderKeys : Component
     private bool _isLoading;
     private double _narrowWidth = ProviderKeysTokens.NarrowBreakpoint;
     private ProviderKeysLabels? _labels;
-    private ProviderKeysLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
 
     // Runtime & clock state
@@ -324,20 +323,20 @@ public sealed partial class ProviderKeys : Component
     }
 
     /// <summary>Every word the card shows or announces.</summary>
-    public ProviderKeysLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ProviderKeysLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) RefreshAllRows(instant: true);
         }
     }
 
     private ProviderKeysLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= ProviderKeysLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ProviderKeysLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Current"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -1629,7 +1628,7 @@ public sealed partial class ProviderKeys : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = _labels is null ? ProviderKeysLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ProviderKeysLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureSeeded();
 
         var rowNodes = new NodeList();

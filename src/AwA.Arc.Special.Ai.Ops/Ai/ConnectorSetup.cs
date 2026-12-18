@@ -60,8 +60,6 @@ public sealed partial class ConnectorSetup : Component
     private string _searchText = string.Empty;
     private IReadOnlyList<ConnectorApp>? _builtApps;
     private ConnectorSetupLabels? _customLabels;
-    private ConnectorSetupLabels? _resolvedLabels;
-
     public ConnectorSetup()
     {
         _stepFrameAction = StepFrame;
@@ -153,16 +151,17 @@ public sealed partial class ConnectorSetup : Component
     public bool IsFooterVisible { get; set; } = true;
 
     /// <summary>All localized strings and formatters.</summary>
-    public ConnectorSetupLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ConnectorSetupLabels Labels
     {
-        get => _customLabels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_customLabels, value)) return;
             _customLabels = value;
             if (IsMounted)
             {
-                _resolvedLabels = _customLabels is null ? ConnectorSetupLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                _ = _customLabels is null ? ConnectorSetupLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
                 for (int i = 0; i < _rows.Count; i++)
                 {
                     _rows[i].SyncVisuals(animate: false);
@@ -201,7 +200,7 @@ public sealed partial class ConnectorSetup : Component
     // ---- Effective / Internal Inspection Properties ----
 
     internal ConnectorSetupLabels EffectiveLabels =>
-        _customLabels ?? (_resolvedLabels ??= ConnectorSetupLabels.From(ArcLocalization.ResolveManager(this)));
+        _customLabels ?? ConnectorSetupLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
@@ -444,7 +443,7 @@ public sealed partial class ConnectorSetup : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = _customLabels is null ? ConnectorSetupLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _customLabels is null ? ConnectorSetupLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureRowsBuilt();
         if (IsMounted)
         {

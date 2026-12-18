@@ -50,7 +50,13 @@ public sealed partial class VoiceControls : Component
     public TimeSpan Elapsed { get; set; }
 
     /// <summary>Optional labels override (English defaults when null).</summary>
-    public VoiceControlsLabels? Labels { get; set; }
+    private VoiceControlsLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VoiceControlsLabels Labels
+    {
+        get => _labelsOverride ?? VoiceControlsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override.</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -83,7 +89,7 @@ public sealed partial class VoiceControls : Component
         bool muted = IsMuted ?? _muted.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         var tokens = ArcThemeManager.Tokens;
-        var labels = Labels ?? VoiceControlsLabels.From(ArcLocalization.ResolveManager(this));
+        var labels = Labels ?? VoiceControlsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
         if (!_hasMounted)
         {

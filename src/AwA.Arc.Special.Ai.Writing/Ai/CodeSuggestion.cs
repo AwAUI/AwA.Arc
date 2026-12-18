@@ -99,7 +99,6 @@ public sealed partial class CodeSuggestion : Component
     private List<CodeSuggestionSpan> _spans = [];
     private string[] _lines = [""];
     private bool _resolvedRaised;
-    private CodeSuggestionLabels? _resolvedLabels;
     private int _pendingCount;
 
     // ---- Simulation & Regeneration State ----
@@ -210,10 +209,16 @@ public sealed partial class CodeSuggestion : Component
     public bool ShowCopyButton { get; set; } = true;
 
     /// <summary>Localizable UI strings and screen-reader announcements.</summary>
-    public CodeSuggestionLabels? Labels { get; set; }
+    private CodeSuggestionLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CodeSuggestionLabels Labels
+    {
+        get => _labelsOverride ?? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     private CodeSuggestionLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= CodeSuggestionLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override (defaults to <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -1692,7 +1697,7 @@ public sealed partial class CodeSuggestion : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? CodeSuggestionLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         string fileName = EffectiveFileName;
         string? filePath = EffectiveFilePath;

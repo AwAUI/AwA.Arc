@@ -113,7 +113,13 @@ public sealed record AgentLoopIteration(
 public sealed class AgentLoopPlaybackLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static AgentLoopPlaybackLabels From(LocalizationManager localization)
+    public static AgentLoopPlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AgentLoopPlaybackLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -143,7 +149,13 @@ public sealed class AgentLoopPlaybackLabels
 public sealed class AgentLoopLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static AgentLoopLabels From(LocalizationManager localization)
+    public static AgentLoopLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AgentLoopLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

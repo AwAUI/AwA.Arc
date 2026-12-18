@@ -188,7 +188,13 @@ public sealed partial class AiCommandPalette : Component
     public AiCommandPaletteSimulation? Simulation { get; set; }
 
     /// <summary>Localizable strings and formatters.</summary>
-    public AiCommandPaletteLabels? Labels { get; set; }
+    private AiCommandPaletteLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiCommandPaletteLabels Labels
+    {
+        get => _labelsOverride ?? AiCommandPaletteLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>
     /// Plays a looping scripted walkthrough while mounted under Full motion. Stops permanently on the first real user pointer or key event.
@@ -288,9 +294,8 @@ public sealed partial class AiCommandPalette : Component
         return AiCommandPaletteActionState.Idle;
     }
 
-    private AiCommandPaletteLabels? _resolvedLabels;
     private AiCommandPaletteLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= AiCommandPaletteLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? AiCommandPaletteLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel EffectiveMotionLevel
         => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -1592,7 +1597,7 @@ public sealed partial class AiCommandPalette : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AiCommandPaletteLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? AiCommandPaletteLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         InitializeOnce();
 
         var labels = EffectiveLabels;

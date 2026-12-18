@@ -145,7 +145,6 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private bool _simulationExplicit;
     private AiWorkflowSimulation? _defaultSimulation;
     private AiWorkflowLabels? _labels;
-    private AiWorkflowLabels? _resolvedLabels;
     private bool _isLoading;
     private bool _autoPlay;
     private bool _isEditable = true;
@@ -364,13 +363,13 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     }
 
     /// <summary>Every visible and spoken word in the card.</summary>
-    public AiWorkflowLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AiWorkflowLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncChromeImperative();
@@ -488,7 +487,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     private AiWorkflowLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AiWorkflowLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AiWorkflowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     internal IAgentPlanScheduler Scheduler
     {
@@ -1784,7 +1783,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AiWorkflowLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? AiWorkflowLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var steps = EffectiveSteps;
         var labels = EffectiveLabels;
         bool loading = _isLoading;

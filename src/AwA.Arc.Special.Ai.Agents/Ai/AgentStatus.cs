@@ -126,7 +126,6 @@ public sealed partial class AgentStatus : Component
     private string? _noticeProp;
     private AgentStatusActions _actions = AgentStatusActions.All;
     private AgentStatusLabels? _labels;
-    private AgentStatusLabels? _resolvedLabels;
     private AgentRunSimulation? _simulation;
     private IAgentStatusScheduler? _schedulerProp;
     private ArcMotionLevel? _motionLevelOverride;
@@ -383,14 +382,14 @@ public sealed partial class AgentStatus : Component
     }
 
     /// <summary>Localization and formatting labels.</summary>
-    public AgentStatusLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AgentStatusLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) Refresh(animate: false);
         }
     }
@@ -484,7 +483,7 @@ public sealed partial class AgentStatus : Component
 
     private IAgentStatusScheduler ActiveScheduler => _schedulerProp ?? _uiScheduler;
     private AgentStatusLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= AgentStatusLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? AgentStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool EffectiveExpanded => _isExpandedProp ?? _expanded;
 
@@ -1623,7 +1622,7 @@ public sealed partial class AgentStatus : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? AgentStatusLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? AgentStatusLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
 
         var faceSurface = new DrawingSurface(_paintFace)

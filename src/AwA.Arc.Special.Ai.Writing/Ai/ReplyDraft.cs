@@ -173,9 +173,8 @@ public sealed partial class ReplyDraft : Component
     private ReplyDraftLength _length = ReplyDraftLength.Medium;
     private ReplyDraftSimulation? _simulation;
     private ReplyDraftLabels? _labels;
-    private ReplyDraftLabels? _resolvedLabels;
     private ReplyDraftLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ReplyDraftLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ReplyDraftLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private bool _autoStart = true;
     private bool? _autoPlay;
     private bool? _isSimulated;
@@ -368,14 +367,14 @@ public sealed partial class ReplyDraft : Component
     }
 
     /// <summary>Localization table for every visible string and announcement.</summary>
-    public ReplyDraftLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReplyDraftLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             var labels = EffectiveLabels;
             _copyEngine.SetLabels(labels.Copy, labels.Copied);
             if (IsMounted) Invalidate();
@@ -1084,7 +1083,7 @@ public sealed partial class ReplyDraft : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ReplyDraftLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? ReplyDraftLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var message = DisplayedMessage;
         var suggestions = DisplayedSuggestions;

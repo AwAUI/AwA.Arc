@@ -42,7 +42,13 @@ public sealed record DataFlowCore(
 public sealed class DataFlowLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static DataFlowLabels From(LocalizationManager localization)
+    public static DataFlowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DataFlowLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -125,7 +131,6 @@ public sealed partial class DataFlow : Illustration
 
     private double _eventsPerSecond = 18.0;
     private double _filterRatio = 0.14;
-    private DataFlowLabels? _resolvedLabels;
     private DataFlowLabels? _labels;
     private DataFlowCore _core = new();
 
@@ -183,14 +188,14 @@ public sealed partial class DataFlow : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
-    [System.Diagnostics.CodeAnalysis.NotNull]
-    public DataFlowLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DataFlowLabels Labels
     {
-        get => _labels ?? EffectiveLabels;
+        get => EffectiveLabels;
         set => _labels = value;
     }
 
-    private DataFlowLabels EffectiveLabels => _labels ?? (_resolvedLabels ??= DataFlowLabels.From(ArcLocalization.ResolveManager(this)));
+    private DataFlowLabels EffectiveLabels => _labels ?? DataFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Live processed record count shown underneath the core.</summary>
     public long ProcessedCount => _core.CountStart + _processedDelta;
@@ -320,7 +325,7 @@ public sealed partial class DataFlow : Illustration
 
     protected override void SyncSubclassProps()
     {
-        _resolvedLabels = _labels is null ? DataFlowLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? DataFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         if (!ReferenceEquals(EffectiveSources, _activeSources) || !ReferenceEquals(EffectiveDestinations, _activeDestinations))
         {
             _layoutReady = false;

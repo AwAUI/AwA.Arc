@@ -14,7 +14,13 @@ public sealed class GhostMascotLabels
     internal static readonly GhostMascotLabels Default = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static GhostMascotLabels From(LocalizationManager localization)
+    public static GhostMascotLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static GhostMascotLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

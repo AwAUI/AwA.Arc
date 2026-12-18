@@ -86,8 +86,6 @@ public sealed partial class EnrichColumn : Component
     private IReadOnlyDictionary<string, EnrichColumnCell>? _initialCells;
     private int _concurrency = 2;
     private EnrichColumnLabels? _customLabels;
-    private EnrichColumnLabels? _resolvedLabels;
-
     // ---- Runtime state (no per-frame State<T>!) ----
     private readonly State<int> _structuralRevision = new(0);
     private IReadOnlyList<EnrichColumnRow> _activeRows = [];
@@ -217,16 +215,17 @@ public sealed partial class EnrichColumn : Component
     }
 
     /// <summary>Localized labels and formatters.</summary>
-    public EnrichColumnLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public EnrichColumnLabels Labels
     {
-        get => _customLabels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_customLabels, value)) return;
             _customLabels = value;
             if (IsMounted)
             {
-                _resolvedLabels = _customLabels is null ? EnrichColumnLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                _ = _customLabels is null ? EnrichColumnLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
                 SyncAllRowsImperative(instant: false);
                 SyncChromeImperative();
                 InvalidateAllSurfaces();
@@ -391,7 +390,7 @@ public sealed partial class EnrichColumn : Component
     internal bool HasActiveTimers => _uiClock.ActiveDelayCount > 0;
     internal EnrichColumnDensity EffectiveDensity => DensityOverride ?? _density;
     internal EnrichColumnLabels EffectiveLabels =>
-        _customLabels ?? (_resolvedLabels ??= EnrichColumnLabels.From(ArcLocalization.ResolveManager(this)));
+        _customLabels ?? EnrichColumnLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<string> AnnouncementHistory => _announcementHistory;
     internal double ProgressDoneRatio => _progressEngine.DoneRatio;
@@ -981,7 +980,7 @@ public sealed partial class EnrichColumn : Component
     {
         _ = _structuralRevision.Value;
         BuildCount++;
-        _resolvedLabels = _customLabels is null ? EnrichColumnLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _customLabels is null ? EnrichColumnLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var rows = ResolveRows();
         ReconcileControllers(rows);

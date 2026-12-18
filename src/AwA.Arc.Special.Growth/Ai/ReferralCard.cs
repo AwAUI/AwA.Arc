@@ -60,7 +60,6 @@ public sealed partial class ReferralCard : Component
     private readonly List<ReferralEntry> _items = new(16);
     private readonly List<ReferralChipItem> _chips = new(12);
     private string _emailDraft = string.Empty;
-    private ReferralCardLabels? _resolvedLabels;
     private bool _itemsReady;
     private bool _sending;
     private int? _shownPaid;
@@ -196,7 +195,13 @@ public sealed partial class ReferralCard : Component
     public Func<IReadOnlyList<string>, CancellationToken, Task>? InviteHandler { get; set; }
 
     /// <summary>Localized strings and screen-reader announcements; null uses the active localization catalogs.</summary>
-    public ReferralCardLabels? Labels { get; set; }
+    private ReferralCardLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ReferralCardLabels Labels
+    {
+        get => _labelsOverride ?? ReferralCardLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Shows or hides the milestone bar section (default true).</summary>
     public bool ShowMilestone { get; set; } = true;
@@ -265,7 +270,7 @@ public sealed partial class ReferralCard : Component
     internal ReferralSendButtonEngine SendEngine => _sendEngine;
 
     private ReferralCardLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ReferralCardLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ReferralCardLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
 
@@ -299,7 +304,7 @@ public sealed partial class ReferralCard : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ReferralCardLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ReferralCardLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureItems();
         var labels = EffectiveLabels;
 

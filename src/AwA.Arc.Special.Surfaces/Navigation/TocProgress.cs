@@ -69,7 +69,13 @@ public sealed record TocProgressActiveChangedArgs(int OldIndex, int NewIndex, To
 public sealed class TocProgressLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static TocProgressLabels From(LocalizationManager localization)
+    public static TocProgressLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TocProgressLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -291,7 +297,13 @@ public sealed partial class TocProgress : Component
     public TocProgressDisplayMode DisplayMode { get; set; } = TocProgressDisplayMode.Auto;
 
     /// <summary>Localized labels and accessible names.</summary>
-    public TocProgressLabels? Labels { get; set; }
+    private TocProgressLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TocProgressLabels Labels
+    {
+        get => _labelsOverride ?? TocProgressLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Backwards-compatible active section change callback.</summary>
     public Action<int, TocProgressEntry>? OnActiveChanged { get; set; }
@@ -537,9 +549,8 @@ public sealed partial class TocProgress : Component
         _ => _viewportCompactState.Value,
     };
 
-    private TocProgressLabels? _resolvedLabels;
     private TocProgressLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= TocProgressLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? TocProgressLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private string EffectiveTitle
     {
@@ -1544,7 +1555,7 @@ public sealed partial class TocProgress : Component
 
     protected override Node Build()
     {
-        _resolvedLabels = Labels is null ? TocProgressLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? TocProgressLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         SyncProps();
         _ = _discoveredVersion.Value;
 

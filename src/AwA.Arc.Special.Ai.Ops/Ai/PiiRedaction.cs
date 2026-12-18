@@ -197,9 +197,13 @@ public sealed partial class PiiRedaction : Component
     public bool ShowExtendedCategories { get; set; }
 
     /// <summary>All strings and format functions shown or announced by the card.</summary>
-    public PiiRedactionLabels? Labels { get; set; }
-
-    private PiiRedactionLabels? _resolvedLabels;
+    private PiiRedactionLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PiiRedactionLabels Labels
+    {
+        get => _labelsOverride ?? PiiRedactionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional custom category colors (default to Arc design series tokens).</summary>
     public Color? NameColor { get; set; }
@@ -298,7 +302,7 @@ public sealed partial class PiiRedaction : Component
     }
 
     private PiiRedactionLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= PiiRedactionLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? PiiRedactionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -1532,7 +1536,7 @@ public sealed partial class PiiRedaction : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = Labels is null ? PiiRedactionLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? PiiRedactionLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var labels = EffectiveLabels;

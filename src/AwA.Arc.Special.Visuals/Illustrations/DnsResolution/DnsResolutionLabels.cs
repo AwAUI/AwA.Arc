@@ -85,7 +85,13 @@ public sealed class DnsResolutionStepChangedEventArgs : EventArgs
 public sealed class DnsResolutionPlaybackLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static DnsResolutionPlaybackLabels From(LocalizationManager localization)
+    public static DnsResolutionPlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DnsResolutionPlaybackLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -125,7 +131,13 @@ public sealed class DnsResolutionPlaybackLabels
 public sealed class DnsResolutionLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static DnsResolutionLabels From(LocalizationManager localization)
+    public static DnsResolutionLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DnsResolutionLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

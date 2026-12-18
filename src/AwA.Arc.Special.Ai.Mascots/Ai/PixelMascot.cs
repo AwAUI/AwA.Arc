@@ -52,9 +52,8 @@ public sealed partial class PixelMascot : Component
     private PixelMascotLoop? _loop;
     private PixelMascotLoop? _subscribedLoop;
     private PixelMascotLabels? _labels;
-    private PixelMascotLabels? _resolvedLabels;
     private PixelMascotLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= PixelMascotLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? PixelMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private string _assistantName = "Assistant";
     private string? _label;
     private bool? _announce;
@@ -301,9 +300,10 @@ public sealed partial class PixelMascot : Component
     }
 
     /// <summary>Every word the mascot says (localized templates for each status).</summary>
-    public PixelMascotLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PixelMascotLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value))
@@ -1102,7 +1102,7 @@ public sealed partial class PixelMascot : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = Labels is null ? PixelMascotLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? PixelMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var tokens = ArcThemeManager.Tokens;
         var motionLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;

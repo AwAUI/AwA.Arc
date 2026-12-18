@@ -131,7 +131,13 @@ public sealed partial class BranchGraph : Component
     public bool AreControlsVisible { get; set; } = true;
     public bool ShowPlaybackControls { get; set; } = true;
     public double Speed { get; set; } = 1.0;
-    public BranchGraphLabels? Labels { get; set; }
+    private BranchGraphLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public BranchGraphLabels Labels
+    {
+        get => _labelsOverride ?? BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
     public BranchGraphCommit? SelectedCommit { get; set; }
     public ArcMotionLevel? MotionLevelOverride { get; set; }
     public Action<BranchGraphStrategy>? OnStrategyChanged { get; set; }
@@ -154,31 +160,13 @@ public sealed partial class BranchGraph : Component
     internal BranchGraphStageEngine StageEngine => _engine;
     internal BranchGraphModel? GraphModel => _model;
 
-    private BranchGraphLabels? _resolvedLabels;
-    private LocalizationManager? _resolvedLabelManager;
-    private CultureInfo? _resolvedLabelCulture;
-    private int _resolvedLabelVersion;
-    private BranchGraphLabels EffectiveLabels => Labels ?? (_resolvedLabels ??= BranchGraphLabels.From(ArcLocalization.ResolveManager(this)));
+    private BranchGraphLabels EffectiveLabels => Labels ?? BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private void RefreshLabels()
     {
-        if (Labels is not null)
+        if (_labelsOverride is null)
         {
-            _resolvedLabels = null;
-            return;
-        }
-        LocalizationManager manager = ArcLocalization.ResolveManager(this);
-        CultureInfo culture = manager.Culture;
-        int version = manager.Version.Value;
-        if (_resolvedLabels is null
-            || !ReferenceEquals(_resolvedLabelManager, manager)
-            || !Equals(_resolvedLabelCulture, culture)
-            || _resolvedLabelVersion != version)
-        {
-            _resolvedLabelManager = manager;
-            _resolvedLabelCulture = culture;
-            _resolvedLabelVersion = version;
-            _resolvedLabels = BranchGraphLabels.From(manager);
+            _ = BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         }
     }
 

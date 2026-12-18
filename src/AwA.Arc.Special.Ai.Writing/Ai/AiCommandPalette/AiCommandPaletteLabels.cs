@@ -13,7 +13,13 @@ public sealed class AiCommandPaletteLabels
     public static AiCommandPaletteLabels Default { get; } = new();
 
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static AiCommandPaletteLabels From(LocalizationManager localization)
+    public static AiCommandPaletteLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AiCommandPaletteLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;

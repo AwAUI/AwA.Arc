@@ -26,7 +26,13 @@ public sealed class PaymentCompletedEventArgs(bool approved, decimal amount) : E
 public sealed class PaymentFlowLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static PaymentFlowLabels From(LocalizationManager localization)
+    public static PaymentFlowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PaymentFlowLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -134,7 +140,6 @@ public sealed partial class PaymentFlow : Illustration
     private int _authorizationMs = 1340;
     private int _declineEvery;
     private bool _hideSteps;
-    private PaymentFlowLabels? _resolvedLabels;
     private PaymentFlowLabels? _labels;
 
     // Simulation state
@@ -218,14 +223,14 @@ public sealed partial class PaymentFlow : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
-    [System.Diagnostics.CodeAnalysis.NotNull]
-    public PaymentFlowLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public PaymentFlowLabels Labels
     {
-        get => _labels ?? EffectiveLabels;
+        get => EffectiveLabels;
         set => _labels = value;
     }
 
-    private PaymentFlowLabels EffectiveLabels => _labels ?? (_resolvedLabels ??= PaymentFlowLabels.From(ArcLocalization.ResolveManager(this)));
+    private PaymentFlowLabels EffectiveLabels => _labels ?? PaymentFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Net payout deposited into the merchant balance per approved loop (<c>Amount - Fee</c>).</summary>
     public decimal NetAmount => Math.Max(0m, _amount - _fee);
@@ -283,7 +288,7 @@ public sealed partial class PaymentFlow : Illustration
 
     protected override void SyncSubclassProps()
     {
-        _resolvedLabels = _labels is null ? PaymentFlowLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? PaymentFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
     }
 
     internal override void OnOfficialRestart()

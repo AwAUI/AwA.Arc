@@ -218,7 +218,13 @@ public sealed partial class SketchToImage : Component
     public double? CompareSplit { get; set; }
 
     /// <summary>Every word the card shows or says. Uses <see cref="SketchToImageLabels.Default"/> when null.</summary>
-    public SketchToImageLabels? Labels { get; set; }
+    private SketchToImageLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SketchToImageLabels Labels
+    {
+        get => _labelsOverride ?? SketchToImageLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (Full, Reduced, or Off).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -381,9 +387,8 @@ public sealed partial class SketchToImage : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
-    private SketchToImageLabels? _resolvedLabels;
     private SketchToImageLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= SketchToImageLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? SketchToImageLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private bool EffectivelyPaused => IsPaused || !AutoPlay || _userPaused;
 
@@ -437,7 +442,7 @@ public sealed partial class SketchToImage : Component
     protected override Node Build()
     {
         BuildCount++;
-        _resolvedLabels = Labels is null ? SketchToImageLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? SketchToImageLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         _tokens = tokens;
 

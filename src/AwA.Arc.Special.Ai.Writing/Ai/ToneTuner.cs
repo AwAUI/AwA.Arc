@@ -134,9 +134,8 @@ public sealed partial class ToneTuner : Component
     private bool? _autoPlay;
     private ToneTunerSimulation? _simulation;
     private ToneTunerLabels? _labels;
-    private ToneTunerLabels? _resolvedLabels;
     private ToneTunerLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ToneTunerLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ToneTunerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -339,14 +338,14 @@ public sealed partial class ToneTuner : Component
     }
 
     /// <summary>All localized labels and formatters.</summary>
-    public ToneTunerLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ToneTunerLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value)) return;
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted) SyncAllImperative(snapSliders: false);
         }
     }
@@ -570,7 +569,7 @@ public sealed partial class ToneTuner : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ToneTunerLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? ToneTunerLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var presets = EffectivePresets;
         _chipRefs.Clear();
         _chipIconRefs.Clear();

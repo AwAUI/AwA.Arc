@@ -167,7 +167,13 @@ public sealed partial class ImageGeneration : Component
     public Func<ImageGenerationImage, ImageGenerationContext, Task<ImageGenerationImage>>? Upscaler { get; set; }
 
     /// <summary>Localization and wording table; defaults to <see cref="ImageGenerationLabels.Default"/>.</summary>
-    public ImageGenerationLabels? Labels { get; set; }
+    private ImageGenerationLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ImageGenerationLabels Labels
+    {
+        get => _labelsOverride ?? ImageGenerationLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Automatically runs an initial batch on mount and picks Image 1 when finished if untouched.</summary>
     public bool AutoGenerate { get; set; }
@@ -262,11 +268,9 @@ public sealed partial class ImageGeneration : Component
     public IReadOnlyList<string> EffectiveSuggestions =>
         Suggestions ?? Simulation?.Suggestions ?? [];
 
-    private ImageGenerationLabels? _resolvedLabels;
-
     /// <summary>Effective localization labels.</summary>
     public ImageGenerationLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ImageGenerationLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ImageGenerationLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Currently chosen model option.</summary>
     public ImageGenerationModel EffectiveModel => FindById(EffectiveModels, _selectedModelId, static m => m.Id);
@@ -582,7 +586,7 @@ public sealed partial class ImageGeneration : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ImageGenerationLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ImageGenerationLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         _tokens = tokens;

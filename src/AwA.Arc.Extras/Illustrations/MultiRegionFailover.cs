@@ -24,7 +24,13 @@ public enum RegionHealth
 public sealed class MultiRegionFailoverLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static MultiRegionFailoverLabels From(LocalizationManager localization)
+    public static MultiRegionFailoverLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static MultiRegionFailoverLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -124,7 +130,6 @@ public sealed partial class MultiRegionFailover : Illustration
     private static readonly Point PrimaryCenter = new(746f, 180f);
     private static readonly Point SecondaryCenter = new(746f, 352f);
 
-    private MultiRegionFailoverLabels? _resolvedLabels;
     private MultiRegionFailoverLabels? _labels;
     private string _hostname = "api.acme.dev";
     private double _requestsPerSecond = 12_000.0;
@@ -198,14 +203,14 @@ public sealed partial class MultiRegionFailover : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
-    [System.Diagnostics.CodeAnalysis.NotNull]
-    public MultiRegionFailoverLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MultiRegionFailoverLabels Labels
     {
-        get => _labels ?? EffectiveLabels;
+        get => EffectiveLabels;
         set => _labels = value;
     }
 
-    private MultiRegionFailoverLabels EffectiveLabels => _labels ?? (_resolvedLabels ??= MultiRegionFailoverLabels.From(ArcLocalization.ResolveManager(this)));
+    private MultiRegionFailoverLabels EffectiveLabels => _labels ?? MultiRegionFailoverLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Index of the current primary region serving majority traffic (0-based).</summary>
     public int PrimaryRegion => _primary;
@@ -347,7 +352,7 @@ public sealed partial class MultiRegionFailover : Illustration
 
     protected override void SyncSubclassProps()
     {
-        _resolvedLabels = _labels is null ? MultiRegionFailoverLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? MultiRegionFailoverLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
     }
 
     internal override void OnOfficialRestart()

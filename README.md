@@ -96,34 +96,35 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## Runtime Localization
 
-Arc integrates with `AwAUI.Localization` (built-in `en` and `zh-Hans` embedded catalogs). Register the Arc catalog source on the application's `LocalizationManager`, then wrap the root in `LocalizationProvider`:
+Arc integrates with `AwAUI.Localization`: each Arc package embeds its own `en` and `zh-Hans` catalog. Register the packages your app uses on the manager, wrap the root in `LocalizationProvider`, and switch culture through the manager:
 
 ```csharp
-using System.Globalization;
 using AwA.Arc;
 using AwAUI.Localization;
 using AwAUI.UI;
 
-var i18n = new LocalizationManager(CultureInfo.GetCultureInfo("zh-Hans"))
-    .AddArcLocalization();
+var i18n = new LocalizationManager(ArcLocalization.GetCulture("zh-Hans"));
+i18n.AddArcLocalization(typeof(WalletStack).Assembly); // register only the packages you use
 
-// Optional: make the preloaded manager the process default for components without a provider.
+// Optional: make the manager the process default for components without a provider.
 LocalizationManager.Default = i18n;
 
 root.Mount(new LocalizationProvider
 {
     Manager = i18n,
-    ApplyDirection = true,        // emits dir="ltr|rtl" and lang
+    ApplyDirection = true,
     Child = new WalletStack(),
 });
 
-i18n.SetCulture(CultureInfo.GetCultureInfo("en")); // reactive: dependent components rebuild
+i18n.SetArcCulture("en"); // reactive: components that read labels rebuild
 ```
 
-- Built-in catalogs are embedded in `AwA.Arc.Core` (`en.json`, `zh-Hans.json`); English defaults remain in component code as the final fallback, so existing apps keep English copy without registering anything.
-- Custom sources registered after `AddArcLocalization()` override Arc translations. Catalog keys use `arc.<Component>.<Label>` (e.g. `arc.WalletStack.AllCards`), `arc.blocks.<Block>.<Name>`, and `arc.common.<Name>`.
-- Components resolve their default `*Labels` from the active manager when `Labels` is `null`. Explicit `Labels` always wins; to start from localized defaults and override a few fields, use `XxxLabels.From(manager)` (for example `var labels = WalletStackLabels.From(i18n); labels.AllCards = "All";`).
-- Explicit `Culture` / `CultureName` properties still win for number/date formatting; otherwise formatting follows the active `LocalizationManager.Culture`.
+- Package catalogs are embedded per assembly (`AwA.Arc.Localization.{culture}.json` in each package) and are not all loaded into `AwA.Arc.Core`; register only the packages you use (`typeof(Component).Assembly`), so unused packages add no catalog payload or source-registration cost. Registration must happen before components enter `Build()`.
+- Catalog keys follow `arc.<Component>.<Property>`. English defaults stay in component code as the final fallback.
+- `Labels` uses a non-breaking contract: the getter always returns the effective labels (explicit override or runtime-resolved defaults). Assigning `null` clears the override and restores automatic localization. To customize from localized defaults, use `XxxLabels.FromLocalization(manager)`.
+- Catalog sources registered after package catalogs take precedence and can override translations.
+- `ArcLocalization.GetCulture` / `SetArcCulture` are safe under `InvariantGlobalization=true` (for example NetWasm). Use them instead of `CultureInfo.GetCultureInfo` / `SetCulture(string)`, which throw for named cultures in invariant mode.
+- Number/date formatting remains opt-in through component `Culture` / `CultureName` properties; pass `ArcLocalization.GetCulture(...)` or the active manager culture explicitly when needed.
 
 ## Packages (61 Total)
 

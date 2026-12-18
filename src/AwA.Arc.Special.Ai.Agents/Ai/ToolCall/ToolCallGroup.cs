@@ -95,7 +95,6 @@ public sealed partial class ToolCallGroup : Component
     private bool _autoCollapse = true;
     private TimeSpan _autoCollapseDelay = ToolCallTokens.DefaultAutoCollapseDelay;
     private ToolCallLabels? _labels;
-    private ToolCallLabels? _resolvedLabels;
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
@@ -230,13 +229,13 @@ public sealed partial class ToolCallGroup : Component
     }
 
     /// <summary>Localizable labels shared with all child rows.</summary>
-    public ToolCallLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ToolCallLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             _labels = value;
-            _resolvedLabels = null;
             if (IsMounted)
             {
                 RefreshHeader(animate: false);
@@ -331,7 +330,7 @@ public sealed partial class ToolCallGroup : Component
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
     private ToolCallLabels EffectiveLabels =>
-        _labels ?? (_resolvedLabels ??= ToolCallLabels.From(ArcLocalization.ResolveManager(this)));
+        _labels ?? ToolCallLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private bool? EffectiveActive => _isActiveProp ?? ShownSimulation?.IsWorking;
 
     // ------------------------------------------------------------------ Public actions
@@ -674,7 +673,7 @@ public sealed partial class ToolCallGroup : Component
     protected override Node Build()
     {
         _buildCount++;
-        _resolvedLabels = Labels is null ? ToolCallLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = Labels is null ? ToolCallLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         if (!_initialized)
         {

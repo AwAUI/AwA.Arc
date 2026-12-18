@@ -74,10 +74,15 @@ public class ChatThread : UIComponent
     public CultureInfo? Culture { get; set; }
     public TimeZoneInfo? TimeZone { get; set; }
     public string Label { get; set; } = "Conversation";
-    public ChatThreadLabels? Labels { get; set; }
-    private ChatThreadLabels? _resolvedLabels;
+    private ChatThreadLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ChatThreadLabels Labels
+    {
+        get => _labelsOverride ?? ChatThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
     private ChatThreadLabels EffectiveLabels =>
-        Labels ?? (_resolvedLabels ??= ChatThreadLabels.From(ArcLocalization.ResolveManager(this)));
+        Labels ?? ChatThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     public ChatMessageFormat MessageFormat { get; set; } = ChatMessageFormat.Markdown;
     public MarkdownServices? MarkdownServices { get; set; }
     public StreamRevealOptions? StreamReveal { get; set; }
@@ -423,7 +428,7 @@ public class ChatThread : UIComponent
         _ = _version.Value;
         var openPicker = _openPickerMessageId.Value;
         var tokens = ArcThemeManager.Tokens;
-        _resolvedLabels = Labels is null ? ChatThreadLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labelsOverride is null ? ChatThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var culture = Culture ?? CultureInfo.InvariantCulture;
         var tz = TimeZone ?? TimeZoneInfo.Local;

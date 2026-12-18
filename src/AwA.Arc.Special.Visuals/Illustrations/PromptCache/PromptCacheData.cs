@@ -153,7 +153,13 @@ public readonly record struct PromptCacheRowText(
 public sealed class PromptCachePlaybackLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static PromptCachePlaybackLabels From(LocalizationManager localization)
+    public static PromptCachePlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PromptCachePlaybackLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
@@ -183,7 +189,13 @@ public sealed class PromptCachePlaybackLabels
 public sealed class PromptCacheLabels
 {
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
-    public static PromptCacheLabels From(LocalizationManager localization)
+    public static PromptCacheLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PromptCacheLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
         _ = localization.Culture;
