@@ -633,6 +633,8 @@ public sealed partial class ToastStack : Component
         if (store is null || entries.Length == 0)
         {
             DisposeAllTimers();
+            // Removing the last card can detach the viewport before pointer-leave or focus-out fires.
+            SetInteraction(hovered: false, focused: false);
             return;
         }
 

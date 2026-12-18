@@ -681,6 +681,33 @@ public sealed class ArcMotionFidelityTests
     }
 
     [Fact]
+    public void ToastStack_DismissingLastToastDoesNotPauseNextToast()
+    {
+        using var host = new ArcTestHost();
+        var store = new ToastStore();
+        host.Mount(new ToastStack { Store = store, Position = ToastPosition.TopCenter });
+
+        store.Show(new ToastOptions { Id = "result", Title = "Save failed" });
+        host.Frame();
+        var dismiss = Assert.Single(host.FindAll(e => e.GetAttribute("aria-label") == "Dismiss notification"));
+        host.MoveTo(dismiss);
+        Assert.Equal("true", host.FindBySlot("arc-toast-stack")!.GetAttribute("data-paused"));
+        host.Click(dismiss);
+        Assert.Null(host.FindBySlot("arc-toast-stack"));
+
+        host.ClickAt(new Point(8, 8));
+        store.Show(new ToastOptions { Id = "result", Title = "Saved" });
+        host.Frame();
+        Assert.Equal("false", host.FindBySlot("arc-toast-stack")!.GetAttribute("data-paused"));
+        host.AdvanceClock(4999);
+        Assert.Single(store.Peek());
+        host.AdvanceClock(1);
+        Assert.Empty(store.Peek());
+        Assert.Null(host.FindBySlot("arc-toast-stack"));
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void ToastStack_CollapsesIntoDepthStack_FansOutOnHover_AndPausesAutoDismissTimers()
     {
         using var host = new ArcTestHost(width: 800f, height: 600f);
