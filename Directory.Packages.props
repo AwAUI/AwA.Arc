@@ -14,6 +14,8 @@
     <PackageVersion Include="AwAUI.Graphics" Version="0.3.0-preview.1" />
     <PackageVersion Include="AwAUI.Hosting" Version="0.3.0-preview.1" />
     <PackageVersion Include="AwAUI.Imaging" Version="0.3.0-preview.1" />
+    <PackageVersion Include="AwAUI.Localization" Version="0.3.0-preview.1" />
+    <PackageVersion Include="AwAUI.Localization.Json" Version="0.3.0-preview.1" />
     <PackageVersion Include="AwAUI.Markup" Version="0.3.0-preview.1" />
     <PackageVersion Include="AwAUI.Platform" Version="0.3.0-preview.1" />
     <PackageVersion Include="AwAUI.Render" Version="0.3.0-preview.1" />
