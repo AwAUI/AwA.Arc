@@ -51,7 +51,9 @@ public sealed partial class PixelMascot : Component
     private PixelMascotStatus? _status;
     private PixelMascotLoop? _loop;
     private PixelMascotLoop? _subscribedLoop;
-    private PixelMascotLabels _labels = PixelMascotLabels.Default;
+    private PixelMascotLabels? _labels;
+    private PixelMascotLabels EffectiveLabels =>
+        _labels ?? PixelMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private string _assistantName = "Assistant";
     private string? _label;
     private bool? _announce;
@@ -298,17 +300,17 @@ public sealed partial class PixelMascot : Component
     }
 
     /// <summary>Every word the mascot says (localized templates for each status).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public PixelMascotLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            var next = value ?? PixelMascotLabels.Default;
-            if (ReferenceEquals(_labels, next))
+            if (ReferenceEquals(_labels, value))
             {
                 return;
             }
-            _labels = next;
+            _labels = value;
             UpdateAccessibility();
         }
     }
@@ -392,7 +394,7 @@ public sealed partial class PixelMascot : Component
     public bool IsHovered => _isHovered;
 
     /// <summary>Current effective accessible label.</summary>
-    public string AccessibleLabel => _label ?? _labels.Describe(_assistantName, _shown);
+    public string AccessibleLabel => _label ?? EffectiveLabels.Describe(_assistantName, _shown);
 
     /// <summary>Whether assistive technology live announcements are currently polite.</summary>
     public bool IsLivePolite => _announce ?? _status is not null;
@@ -1100,6 +1102,7 @@ public sealed partial class PixelMascot : Component
     protected override Node Build()
     {
         BuildCount++;
+        _ = Labels is null ? PixelMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var tokens = ArcThemeManager.Tokens;
         var motionLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;

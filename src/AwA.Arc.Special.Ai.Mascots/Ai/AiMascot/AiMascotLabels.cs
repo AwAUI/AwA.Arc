@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,32 @@ public sealed class AiMascotLabels
 {
     /// <summary>The shared English labels.</summary>
     public static AiMascotLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AiMascotLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AiMascotLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AiMascotLabels
+        {
+            DefaultName = ArcLocalization.Text(localization, "arc.AiMascot.DefaultName", d.DefaultName),
+            Idle = ArcLocalization.Text(localization, "arc.AiMascot.Idle", d.Idle),
+            Listening = ArcLocalization.Text(localization, "arc.AiMascot.Listening", d.Listening),
+            Thinking = ArcLocalization.Text(localization, "arc.AiMascot.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.AiMascot.Writing", d.Writing),
+            Done = ArcLocalization.Text(localization, "arc.AiMascot.Done", d.Done),
+            Error = ArcLocalization.Text(localization, "arc.AiMascot.Error", d.Error),
+            Label = (name, status) => ArcLocalization.Text(localization, "arc.AiMascot.Label", "{0}, {1}", name, status),
+        };
+    }
 
     /// <summary>The assistant's name when <see cref="AiMascot.AssistantName"/> is not set.</summary>
     public string DefaultName { get; set; } = "Assistant";

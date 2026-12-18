@@ -142,7 +142,13 @@ public sealed partial class TldrToggle : Component
     public bool? IsSimulated { get; set; }
 
     /// <summary>All strings and format functions shown or announced by the card.</summary>
-    public TldrToggleLabels Labels { get; set; } = TldrToggleLabels.Default;
+    private TldrToggleLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TldrToggleLabels Labels
+    {
+        get => _labelsOverride ?? TldrToggleLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Whether to show the word &amp; reading-time reduction pill when summarized.</summary>
     public bool ShowReductionPill { get; set; } = true;
@@ -283,7 +289,8 @@ public sealed partial class TldrToggle : Component
         }
     }
 
-    private TldrToggleLabels EffectiveLabels => Labels ?? TldrToggleLabels.Default;
+    private TldrToggleLabels EffectiveLabels =>
+        Labels ?? TldrToggleLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -441,6 +448,7 @@ public sealed partial class TldrToggle : Component
     protected override Node Build()
     {
         BuildCount++;
+        _ = _labelsOverride is null ? TldrToggleLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var article = DisplayedArticle;
         var labels = EffectiveLabels;
         var model = DisplayedModel;

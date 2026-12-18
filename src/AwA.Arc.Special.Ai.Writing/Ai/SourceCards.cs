@@ -88,7 +88,7 @@ public sealed partial class SourceCards : Component
     private bool _isStatusVisible = true;
     private SourceCardsSimulation? _simulation;
     private bool _hadSimulation;
-    private SourceCardsLabels _labels = SourceCardsLabels.Default;
+    private SourceCardsLabels? _labels;
     private Node? _content;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -379,14 +379,14 @@ public sealed partial class SourceCards : Component
     }
 
     /// <summary>Localized/customizable labels for every visible and spoken string.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public SourceCardsLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            var next = value ?? SourceCardsLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted)
             {
                 RefreshAfterStateChange(animate: false);
@@ -475,7 +475,8 @@ public sealed partial class SourceCards : Component
 
     // ------------------------------------------------------------------ Derived State & Test Inspection Internals
 
-    internal SourceCardsLabels EffectiveLabels => _labels ?? SourceCardsLabels.Default;
+    internal SourceCardsLabels EffectiveLabels =>
+        _labels ?? SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
 
@@ -696,6 +697,7 @@ public sealed partial class SourceCards : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         var status = EffectiveStatus;
         var sources = DisplayedSources;

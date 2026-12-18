@@ -4,6 +4,7 @@ using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
@@ -22,6 +23,61 @@ public enum RegionHealth
 /// <summary>Every visible word of a <see cref="MultiRegionFailover"/> (override for another language or domain).</summary>
 public sealed class MultiRegionFailoverLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static MultiRegionFailoverLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static MultiRegionFailoverLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new MultiRegionFailoverLabels();
+        return new MultiRegionFailoverLabels
+        {
+            Users = ArcLocalization.Text(localization, "arc.MultiRegionFailover.Users", d.Users),
+            UsersDetail = ArcLocalization.Text(localization, "arc.MultiRegionFailover.UsersDetail", d.UsersDetail),
+            UsersHover = ArcLocalization.Text(localization, "arc.MultiRegionFailover.UsersHover", d.UsersHover),
+            Balancer = ArcLocalization.Text(localization, "arc.MultiRegionFailover.Balancer", d.Balancer),
+            BalancerDetail = ArcLocalization.Text(localization, "arc.MultiRegionFailover.BalancerDetail", d.BalancerDetail),
+            BalancerHover = ArcLocalization.Text(localization, "arc.MultiRegionFailover.BalancerHover", d.BalancerHover),
+            PrimaryHover = ArcLocalization.Text(localization, "arc.MultiRegionFailover.PrimaryHover", d.PrimaryHover),
+            SecondaryHover = ArcLocalization.Text(localization, "arc.MultiRegionFailover.SecondaryHover", d.SecondaryHover),
+            Healthy = ArcLocalization.Text(localization, "arc.MultiRegionFailover.Healthy", d.Healthy),
+            NoErrors = ArcLocalization.Text(localization, "arc.MultiRegionFailover.NoErrors", d.NoErrors),
+            OutOfRotation = ArcLocalization.Text(localization, "arc.MultiRegionFailover.OutOfRotation", d.OutOfRotation),
+            Recovering = ArcLocalization.Text(localization, "arc.MultiRegionFailover.Recovering", d.Recovering),
+            StepBalanced = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepBalanced", d.StepBalanced),
+            StepDegrade = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepDegrade", d.StepDegrade),
+            StepFailOver = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepFailOver", d.StepFailOver),
+            StepOneRegion = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepOneRegion", d.StepOneRegion),
+            StepRecover = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepRecover", d.StepRecover),
+            StepRebalance = ArcLocalization.Text(localization, "arc.MultiRegionFailover.StepRebalance", d.StepRebalance),
+            BalancedCaption = (p, s) => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.BalancedCaption",
+                "The load balancer splits traffic evenly between {0} and {1}, and both regions pass their health checks.", p, s),
+            DegradeCaption = p => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.DegradeCaption",
+                "Instances in {0} fail one by one, errors spike, and three consecutive health checks fail.", p),
+            FailOverCaption = (p, s) => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.FailOverCaption",
+                "The balancer takes {0} out of rotation and shifts traffic smoothly to {1}.", p, s),
+            OneRegionCaption = s => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.OneRegionCaption",
+                "{0} carries 100% of traffic with zero errors while probes keep checking the downed region.", s),
+            RecoverCaption = p => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.RecoverCaption",
+                "{0} recovers and passes three consecutive 200 OK health checks.", p),
+            RebalanceCaption = (p, s) => ArcLocalization.Text(
+                localization, "arc.MultiRegionFailover.RebalanceCaption",
+                "Slow-start warms {0} back up until traffic is split evenly between {0} and {1} again.", p, s),
+            Summary = ArcLocalization.Text(localization, "arc.MultiRegionFailover.Summary", d.Summary),
+        };
+    }
+
     public string Users { get; init; } = "Users";
     public string UsersDetail { get; init; } = "Worldwide";
     public string UsersHover { get; init; } = "Every request goes to one hostname";
@@ -74,7 +130,7 @@ public sealed partial class MultiRegionFailover : Illustration
     private static readonly Point PrimaryCenter = new(746f, 180f);
     private static readonly Point SecondaryCenter = new(746f, 352f);
 
-    private MultiRegionFailoverLabels _labels = new();
+    private MultiRegionFailoverLabels? _labels;
     private string _hostname = "api.acme.dev";
     private double _requestsPerSecond = 12_000.0;
     private double _latencyMs = 38.0;
@@ -147,11 +203,14 @@ public sealed partial class MultiRegionFailover : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public MultiRegionFailoverLabels Labels
     {
-        get => _labels;
-        set => _labels = value ?? new MultiRegionFailoverLabels();
+        get => EffectiveLabels;
+        set => _labels = value;
     }
+
+    private MultiRegionFailoverLabels EffectiveLabels => _labels ?? MultiRegionFailoverLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Index of the current primary region serving majority traffic (0-based).</summary>
     public int PrimaryRegion => _primary;
@@ -291,6 +350,11 @@ public sealed partial class MultiRegionFailover : Illustration
         return -1;
     }
 
+    protected override void SyncSubclassProps()
+    {
+        _ = _labels is null ? MultiRegionFailoverLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+    }
+
     internal override void OnOfficialRestart()
     {
         _rateScale = 1.0;
@@ -306,7 +370,7 @@ public sealed partial class MultiRegionFailover : Illustration
             // Reduced motion shows settled failover frame (One region / shifting moment)
             _cycleTime = StageDuration * 2.55;
             EvaluateStateFromClock(_cycleTime, notifyPromotion: false);
-            SetOfficialStep(2, _labels.Summary);
+            SetOfficialStep(2, EffectiveLabels.Summary);
         }
         else
         {
@@ -478,14 +542,15 @@ public sealed partial class MultiRegionFailover : Illustration
     {
         string pName = GetRegionDisplayName(0);
         string sName = GetRegionDisplayName(1);
+        var labels = EffectiveLabels;
         string cap = stage switch
         {
-            0 => _labels.BalancedCaption(pName, sName),
-            1 => _labels.DegradeCaption(pName),
-            2 => _labels.FailOverCaption(pName, sName),
-            3 => _labels.OneRegionCaption(sName),
-            4 => _labels.RecoverCaption(pName),
-            _ => _labels.RebalanceCaption(pName, sName),
+            0 => labels.BalancedCaption(pName, sName),
+            1 => labels.DegradeCaption(pName),
+            2 => labels.FailOverCaption(pName, sName),
+            3 => labels.OneRegionCaption(sName),
+            4 => labels.RecoverCaption(pName),
+            _ => labels.RebalanceCaption(pName, sName),
         };
         SetOfficialStep(stage, cap);
     }
@@ -784,14 +849,15 @@ public sealed partial class MultiRegionFailover : Illustration
         // ---- 8. Bottom 6-Step Interactive Scrubber & Narration Caption ----
         if (_controls)
         {
+            var stepLabelsSource = EffectiveLabels;
             ReadOnlySpan<string> stepLabels =
             [
-                _labels.StepBalanced,
-                _labels.StepDegrade,
-                _labels.StepFailOver,
-                _labels.StepOneRegion,
-                _labels.StepRecover,
-                _labels.StepRebalance,
+                stepLabelsSource.StepBalanced,
+                stepLabelsSource.StepDegrade,
+                stepLabelsSource.StepFailOver,
+                stepLabelsSource.StepOneRegion,
+                stepLabelsSource.StepRecover,
+                stepLabelsSource.StepRebalance,
             ];
 
             double wrapped = ((_cycleTime % CycleDuration) + CycleDuration) % CycleDuration;
@@ -827,12 +893,13 @@ public sealed partial class MultiRegionFailover : Illustration
         // ---- 9. Hover Detail Tag ----
         if (_hoveredPlatform >= 0)
         {
+            var hoverLabels = EffectiveLabels;
             (Point anchor, string tag, bool above) = _hoveredPlatform switch
             {
-                0 => (new Point(UsersCenter.X, UsersCenter.Y - 38f), _labels.UsersHover, true),
-                1 => (new Point(BalancerCenter.X, BalancerCenter.Y - 46f), _labels.BalancerHover, true),
-                2 => (new Point(PrimaryCenter.X, PrimaryCenter.Y + 72f), _labels.PrimaryHover, false),
-                _ => (new Point(SecondaryCenter.X, SecondaryCenter.Y - 64f), _labels.SecondaryHover, true),
+                0 => (new Point(UsersCenter.X, UsersCenter.Y - 38f), hoverLabels.UsersHover, true),
+                1 => (new Point(BalancerCenter.X, BalancerCenter.Y - 46f), hoverLabels.BalancerHover, true),
+                2 => (new Point(PrimaryCenter.X, PrimaryCenter.Y + 72f), hoverLabels.PrimaryHover, false),
+                _ => (new Point(SecondaryCenter.X, SecondaryCenter.Y - 64f), hoverLabels.SecondaryHover, true),
             };
             IllustrationArcDrawing.DrawHoverTag(dc, pal, textEngine, anchor, tag, LogicalW, above: above);
         }
@@ -1030,6 +1097,7 @@ public sealed partial class MultiRegionFailover : Illustration
         double streamT)
     {
         // Slight realistic jitter in total req/s (e.g. 11.8k – 12.2k)
+        var labels = EffectiveLabels;
         double jitter = 1.0 + 0.015 * Math.Sin(streamT * 2.1);
         double totalRps = _requestsPerSecond * jitter;
         double priRps = totalRps * _primaryWeight;
@@ -1038,8 +1106,8 @@ public sealed partial class MultiRegionFailover : Illustration
         int secPct = 100 - priPct;
 
         // ---- Users labels (below left slab) ----
-        DrawCenteredText(dc, pal, textEngine, _labels.Users, UsersCenter.X, UsersCenter.Y + 52f, 14f, FontWeight.SemiBold, fg);
-        DrawCenteredText(dc, pal, textEngine, _labels.UsersDetail, UsersCenter.X, UsersCenter.Y + 72f, 12.5f, FontWeight.Normal, muted);
+        DrawCenteredText(dc, pal, textEngine, labels.Users, UsersCenter.X, UsersCenter.Y + 52f, 14f, FontWeight.SemiBold, fg);
+        DrawCenteredText(dc, pal, textEngine, labels.UsersDetail, UsersCenter.X, UsersCenter.Y + 72f, 12.5f, FontWeight.Normal, muted);
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(UsersCenter.X, UsersCenter.Y + 104f),
@@ -1047,7 +1115,7 @@ public sealed partial class MultiRegionFailover : Illustration
             fg, hollowDot: true, surface, line, secondary, fontSize: 11.5f);
 
         // ---- Load Balancer labels + error pill + weight split bar (below center pedestal) ----
-        var lbTitle = pal.GetTextSized(textEngine, _labels.Balancer, 14f, FontWeight.SemiBold);
+        var lbTitle = pal.GetTextSized(textEngine, labels.Balancer, 14f, FontWeight.SemiBold);
         float lbTitleW = lbTitle?.Width ?? 92f;
         float lbRowX = BalancerCenter.X - (lbTitleW + 20f) * 0.5f;
         IllustrationArcDrawing.DrawBrandMark(
@@ -1062,7 +1130,7 @@ public sealed partial class MultiRegionFailover : Illustration
         bool hasErrors = _errorFraction > 0.005;
         string errText = hasErrors
             ? string.Create(CultureInfo.InvariantCulture, $"Errors {_errorFraction * 100.0:0.0}%")
-            : _labels.NoErrors;
+            : labels.NoErrors;
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(BalancerCenter.X, BalancerCenter.Y + 107f),
@@ -1111,10 +1179,10 @@ public sealed partial class MultiRegionFailover : Illustration
 
         (string priPill, Color priDot, bool priHollow, Color priBorder, Color priFill) = _activeStep switch
         {
-            0 => (_labels.Healthy, success, false, line, surface),
+            0 => (labels.Healthy, success, false, line, surface),
             1 => ($"Failed checks {_failedChecks}/3", warning, true, line, surface),
-            2 or 3 => (_labels.OutOfRotation, danger, false, IllustrationArcDrawing.ScaleAlpha(danger, 0.45f), IllustrationArcDrawing.BlendColor(surface, danger, 0.05f)),
-            4 => (_labels.Recovering, fg, true, line, surface),
+            2 or 3 => (labels.OutOfRotation, danger, false, IllustrationArcDrawing.ScaleAlpha(danger, 0.45f), IllustrationArcDrawing.BlendColor(surface, danger, 0.05f)),
+            4 => (labels.Recovering, fg, true, line, surface),
             _ => ($"Warming up {(int)Math.Round(_warmupFraction * 100.0)}%", fg, true, line, surface),
         };
         IllustrationArcDrawing.DrawStatusPill(
@@ -1135,7 +1203,7 @@ public sealed partial class MultiRegionFailover : Illustration
         DrawCenteredText(dc, pal, textEngine, sName, SecondaryCenter.X, secBaseY, 14f, FontWeight.SemiBold, fg);
         DrawCenteredText(dc, pal, textEngine, GetRegionCode(1), SecondaryCenter.X, secBaseY + 20f, 12.5f, FontWeight.Normal, muted, mono: true);
 
-        string secPill = secPct > 55 ? $"Serving {secPct}%" : _labels.Healthy;
+        string secPill = secPct > 55 ? $"Serving {secPct}%" : labels.Healthy;
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(SecondaryCenter.X, secBaseY + 51f),

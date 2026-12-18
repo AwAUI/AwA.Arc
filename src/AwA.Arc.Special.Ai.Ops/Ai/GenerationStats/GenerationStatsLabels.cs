@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,95 @@ public sealed class GenerationStatsLabels
 {
     /// <summary>The English defaults.</summary>
     public static GenerationStatsLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static GenerationStatsLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static GenerationStatsLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new GenerationStatsLabels
+        {
+            Group = model => ArcLocalization.Text(localization, "arc.GenerationStats.Group", "{0} stats", model),
+            UnknownModel = ArcLocalization.Text(localization, "arc.GenerationStats.UnknownModel", d.UnknownModel),
+            Idle = ArcLocalization.Text(localization, "arc.GenerationStats.Idle", d.Idle),
+            Waiting = ArcLocalization.Text(localization, "arc.GenerationStats.Waiting", d.Waiting),
+            Streaming = ArcLocalization.Text(localization, "arc.GenerationStats.Streaming", d.Streaming),
+            DoneIn = time => ArcLocalization.Text(localization, "arc.GenerationStats.DoneIn", "Done in {0}", time),
+            Done = ArcLocalization.Text(localization, "arc.GenerationStats.Done", d.Done),
+            StoppedAt = time => ArcLocalization.Text(localization, "arc.GenerationStats.StoppedAt", "Stopped at {0}", time),
+            Stopped = ArcLocalization.Text(localization, "arc.GenerationStats.Stopped", d.Stopped),
+            Failed = ArcLocalization.Text(localization, "arc.GenerationStats.Failed", d.Failed),
+            DefaultError = ArcLocalization.Text(localization, "arc.GenerationStats.DefaultError", d.DefaultError),
+            FirstToken = ArcLocalization.Text(localization, "arc.GenerationStats.FirstToken", d.FirstToken),
+            Speed = ArcLocalization.Text(localization, "arc.GenerationStats.Speed", d.Speed),
+            Output = ArcLocalization.Text(localization, "arc.GenerationStats.Output", d.Output),
+            Cost = ArcLocalization.Text(localization, "arc.GenerationStats.Cost", d.Cost),
+            SpeedUnit = ArcLocalization.Text(localization, "arc.GenerationStats.SpeedUnit", d.SpeedUnit),
+            ToFirstToken = ArcLocalization.Text(localization, "arc.GenerationStats.ToFirstToken", d.ToFirstToken),
+            TokensUnit = ArcLocalization.Text(localization, "arc.GenerationStats.TokensUnit", d.TokensUnit),
+            Currency = ArcLocalization.Text(localization, "arc.GenerationStats.Currency", d.Currency),
+            NoValue = ArcLocalization.Text(localization, "arc.GenerationStats.NoValue", d.NoValue),
+            Details = ArcLocalization.Text(localization, "arc.GenerationStats.Details", d.Details),
+            ShowDetails = ArcLocalization.Text(localization, "arc.GenerationStats.ShowDetails", d.ShowDetails),
+            HideDetails = ArcLocalization.Text(localization, "arc.GenerationStats.HideDetails", d.HideDetails),
+            Retry = ArcLocalization.Text(localization, "arc.GenerationStats.Retry", d.Retry),
+            Latency = ArcLocalization.Text(localization, "arc.GenerationStats.Latency", d.Latency),
+            LatencyFirstToken = ArcLocalization.Text(localization, "arc.GenerationStats.LatencyFirstToken", d.LatencyFirstToken),
+            Generation = ArcLocalization.Text(localization, "arc.GenerationStats.Generation", d.Generation),
+            Total = ArcLocalization.Text(localization, "arc.GenerationStats.Total", d.Total),
+            TokenUsage = ArcLocalization.Text(localization, "arc.GenerationStats.TokenUsage", d.TokenUsage),
+            TypeColumn = ArcLocalization.Text(localization, "arc.GenerationStats.TypeColumn", d.TypeColumn),
+            TokensColumn = ArcLocalization.Text(localization, "arc.GenerationStats.TokensColumn", d.TokensColumn),
+            RateColumn = ArcLocalization.Text(localization, "arc.GenerationStats.RateColumn", d.RateColumn),
+            CostColumn = ArcLocalization.Text(localization, "arc.GenerationStats.CostColumn", d.CostColumn),
+            InputRow = ArcLocalization.Text(localization, "arc.GenerationStats.InputRow", d.InputRow),
+            CachedRow = ArcLocalization.Text(localization, "arc.GenerationStats.CachedRow", d.CachedRow),
+            OutputRow = ArcLocalization.Text(localization, "arc.GenerationStats.OutputRow", d.OutputRow),
+            ReasoningRow = ArcLocalization.Text(localization, "arc.GenerationStats.ReasoningRow", d.ReasoningRow),
+            Rate = price => ArcLocalization.Text(localization, "arc.GenerationStats.Rate", "{0} / M", price),
+            RateSpoken = price => ArcLocalization.Text(localization, "arc.GenerationStats.RateSpoken",
+                "{0} per million tokens", price),
+            CopyJson = ArcLocalization.Text(localization, "arc.GenerationStats.CopyJson", d.CopyJson),
+            CopiedJson = ArcLocalization.Text(localization, "arc.GenerationStats.CopiedJson", d.CopiedJson),
+            Cell = (label, value) => ArcLocalization.Text(localization, "arc.GenerationStats.Cell", "{0}, {1}", label, value),
+            DoneAnnouncement = (model, time, tokens, speed, cost) =>
+            {
+                string text = time is null
+                    ? ArcLocalization.Text(localization, "arc.GenerationStats.DoneAnnouncement", "{0} done", model)
+                    : ArcLocalization.Text(localization, "arc.GenerationStats.DoneAnnouncementIn", "{0} done in {1}", model, time);
+                if (tokens is not null)
+                {
+                    text += ArcLocalization.Text(localization, "arc.GenerationStats.DoneAnnouncementTokens",
+                        ", {0} output tokens", tokens);
+                    if (speed is not null)
+                    {
+                        text += ArcLocalization.Text(localization, "arc.GenerationStats.DoneAnnouncementSpeed",
+                            " at {0} tokens per second", speed);
+                    }
+                }
+                if (cost is not null)
+                {
+                    text += ArcLocalization.Text(localization, "arc.GenerationStats.DoneAnnouncementCost", ", {0}", cost);
+                }
+                return text;
+            },
+            StoppedAnnouncement = (model, time) => time is null
+                ? ArcLocalization.Text(localization, "arc.GenerationStats.StoppedAnnouncement", "{0} stopped", model)
+                : ArcLocalization.Text(localization, "arc.GenerationStats.StoppedAnnouncementAt", "{0} stopped at {1}", model, time),
+            FailedAnnouncement = (model, reason) => ArcLocalization.Text(localization, "arc.GenerationStats.FailedAnnouncement",
+                "{0} failed: {1}", model, reason),
+            SimulatedAnnouncement = ArcLocalization.Text(localization, "arc.GenerationStats.SimulatedAnnouncement", d.SimulatedAnnouncement),
+            SimulatedNote = ArcLocalization.Text(localization, "arc.GenerationStats.SimulatedNote", d.SimulatedNote),
+        };
+    }
 
     /// <summary>The name of the strip, from the model's name: "{model} stats".</summary>
     public Func<string, string> Group { get; init; } = static model => $"{model} stats";

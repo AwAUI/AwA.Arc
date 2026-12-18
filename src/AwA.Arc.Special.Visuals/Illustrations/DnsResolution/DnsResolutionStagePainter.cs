@@ -128,7 +128,7 @@ internal sealed class DnsResolutionStagePainter
     public string BuildSummary(DnsResolution owner)
     {
         DnsResolutionScene scene = owner.Scene;
-        DnsResolutionLabels labels = owner.Labels;
+        DnsResolutionLabels labels = owner.EffectiveLabels;
         string text = string.Create(
             CultureInfo.InvariantCulture,
             $"{labels.RoundTrips} {scene.RoundTrips}, {labels.LookupTime} {(int)Math.Round(scene.ElapsedTarget)} ms");
@@ -344,7 +344,7 @@ internal sealed class DnsResolutionStagePainter
         DnsResolutionScene scene,
         double now)
     {
-        DnsResolutionLabels labels = owner.Labels;
+        DnsResolutionLabels labels = owner.EffectiveLabels;
         Color muted = tokens.TextMuted;
         Color text = tokens.Foreground;
 
@@ -461,7 +461,7 @@ internal sealed class DnsResolutionStagePainter
             }
         }
 
-        DnsResolutionLabels labels = owner.Labels;
+        DnsResolutionLabels labels = owner.EffectiveLabels;
         float x = rect.X + 12f;
         double width = Math.Max(10.0, rect.Width - 24.0);
         Color muted = tokens.TextMuted;
@@ -628,7 +628,7 @@ internal sealed class DnsResolutionStagePainter
 
     private static string NodeName(DnsResolution owner, DnsResolutionNode node)
     {
-        DnsResolutionLabels labels = owner.Labels;
+        DnsResolutionLabels labels = owner.EffectiveLabels;
         return node switch
         {
             DnsResolutionNode.Client => labels.Client,
@@ -642,7 +642,7 @@ internal sealed class DnsResolutionStagePainter
     private static string NodeDetail(DnsResolution owner, DnsResolutionNode node) => node switch
     {
         DnsResolutionNode.Client => owner.Scene.HasClientAddress ? owner.Address : owner.Domain,
-        DnsResolutionNode.Resolver => owner.Labels.ResolverNote,
+        DnsResolutionNode.Resolver => owner.EffectiveLabels.ResolverNote,
         DnsResolutionNode.Root => ".",
         DnsResolutionNode.Tld => owner.TldText,
         _ => owner.NameServerText,

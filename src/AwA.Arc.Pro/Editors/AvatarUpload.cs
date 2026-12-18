@@ -159,7 +159,13 @@ public sealed partial class AvatarUpload : Component
     public IReadOnlyList<AvatarUploadPreset>? Presets { get; set; }
 
     /// <summary>Localized UI labels and screen-reader messages (English by default).</summary>
-    public AvatarUploadLabels? Labels { get; set; }
+    private AvatarUploadLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public AvatarUploadLabels Labels
+    {
+        get => _labelsOverride ?? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion policy override (defaults to active <see cref="ArcThemeManager"/> level).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -758,6 +764,7 @@ public sealed partial class AvatarUpload : Component
     {
         BuildCount++;
         var tokens = ArcThemeManager.Tokens;
+        _ = _labelsOverride is null ? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels();
         var presets = EffectivePresets();
 
@@ -2080,7 +2087,8 @@ public sealed partial class AvatarUpload : Component
 
     private AvatarUploadState InitialState() => (Source is not null || DefaultHasPhoto) ? AvatarUploadState.Done : AvatarUploadState.Empty;
 
-    private AvatarUploadLabels EffectiveLabels() => Labels ?? AvatarUploadLabels.Default;
+    private AvatarUploadLabels EffectiveLabels() =>
+        Labels ?? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private IReadOnlyList<AvatarUploadPreset> EffectivePresets() =>
         Presets is { Count: > 0 } custom ? custom : AvatarUploadTokens.DefaultPresets;

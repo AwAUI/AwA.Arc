@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +12,69 @@ public sealed class AskYourDataLabels
 {
     /// <summary>The English defaults.</summary>
     public static AskYourDataLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AskYourDataLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AskYourDataLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AskYourDataLabels
+        {
+            Question = ArcLocalization.Text(localization, "arc.AskYourData.Question", d.Question),
+            Ask = ArcLocalization.Text(localization, "arc.AskYourData.Ask", d.Ask),
+            Stop = ArcLocalization.Text(localization, "arc.AskYourData.Stop", d.Stop),
+            EmptyTitle = source => string.IsNullOrEmpty(source)
+                ? ArcLocalization.Text(localization, "arc.AskYourData.EmptyTitle", "Ask a question about your data")
+                : ArcLocalization.Text(localization, "arc.AskYourData.EmptyTitleWith", "Ask a question about {0}", source),
+            EmptyHint = ArcLocalization.Text(localization, "arc.AskYourData.EmptyHint", d.EmptyHint),
+            Suggestions = ArcLocalization.Text(localization, "arc.AskYourData.Suggestions", d.Suggestions),
+            GeneratedSql = ArcLocalization.Text(localization, "arc.AskYourData.GeneratedSql", d.GeneratedSql),
+            WritingMeta = ArcLocalization.Text(localization, "arc.AskYourData.WritingMeta", d.WritingMeta),
+            RunningMeta = ArcLocalization.Text(localization, "arc.AskYourData.RunningMeta", d.RunningMeta),
+            CopySql = ArcLocalization.Text(localization, "arc.AskYourData.CopySql", d.CopySql),
+            SqlCode = ArcLocalization.Text(localization, "arc.AskYourData.SqlCode", d.SqlCode),
+            WritingSql = ArcLocalization.Text(localization, "arc.AskYourData.WritingSql", d.WritingSql),
+            RunningQuery = ArcLocalization.Text(localization, "arc.AskYourData.RunningQuery", d.RunningQuery),
+            RowsScanned = ArcLocalization.Text(localization, "arc.AskYourData.RowsScanned", d.RowsScanned),
+            NoData = ArcLocalization.Text(localization, "arc.AskYourData.NoData", d.NoData),
+            NoDataHint = ArcLocalization.Text(localization, "arc.AskYourData.NoDataHint", d.NoDataHint),
+            SqlFailed = ArcLocalization.Text(localization, "arc.AskYourData.SqlFailed", d.SqlFailed),
+            QueryFailed = ArcLocalization.Text(localization, "arc.AskYourData.QueryFailed", d.QueryFailed),
+            Stopped = ArcLocalization.Text(localization, "arc.AskYourData.Stopped", d.Stopped),
+            StoppedHint = ArcLocalization.Text(localization, "arc.AskYourData.StoppedHint", d.StoppedHint),
+            TryAgain = ArcLocalization.Text(localization, "arc.AskYourData.TryAgain", d.TryAgain),
+            ChartView = ArcLocalization.Text(localization, "arc.AskYourData.ChartView", d.ChartView),
+            Bars = ArcLocalization.Text(localization, "arc.AskYourData.Bars", d.Bars),
+            Lines = ArcLocalization.Text(localization, "arc.AskYourData.Lines", d.Lines),
+            Table = ArcLocalization.Text(localization, "arc.AskYourData.Table", d.Table),
+            Total = ArcLocalization.Text(localization, "arc.AskYourData.Total", d.Total),
+            Category = ArcLocalization.Text(localization, "arc.AskYourData.Category", d.Category),
+            Rows = rows => rows == 1
+                ? ArcLocalization.Text(localization, "arc.AskYourData.RowsOne", "1 row")
+                : ArcLocalization.Text(localization, "arc.AskYourData.Rows", "{0} rows", AskYourDataFormat.Grouped(rows)),
+            Duration = milliseconds =>
+            {
+                if (milliseconds < 1000.0)
+                {
+                    string number = Math.Max(0.0, Math.Round(milliseconds)).ToString("0", CultureInfo.InvariantCulture);
+                    return ArcLocalization.Text(localization, "arc.AskYourData.DurationMilliseconds", "{0}ms", number);
+                }
+                string seconds = (milliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+                return ArcLocalization.Text(localization, "arc.AskYourData.DurationSeconds", "{0}s", seconds);
+            },
+            Simulated = ArcLocalization.Text(localization, "arc.AskYourData.Simulated", d.Simulated),
+            ChartName = title => ArcLocalization.Text(localization, "arc.AskYourData.ChartName", "{0}, chart", title),
+            ChartHint = ArcLocalization.Text(localization, "arc.AskYourData.ChartHint", d.ChartHint),
+        };
+    }
 
     /// <summary>The name of the question field.</summary>
     public string Question { get; init; } = "Question";

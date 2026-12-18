@@ -165,7 +165,7 @@ public sealed partial class DesignToCode : Component
     private Func<DesignToCodeSource, DesignToCodeContext, Task>? _generator;
     private Func<CancellationToken, Task<DesignToCodeSource?>>? _designFileImporter;
     private Func<string, DesignToCodeSource, Node?>? _previewFactory;
-    private DesignToCodeLabels _labels = DesignToCodeLabels.Default;
+    private DesignToCodeLabels? _labels;
     private DesignToCodeModel? _model;
     private string _sourceName = "pricing-card.png";
     private bool _sourceNameExplicit;
@@ -416,12 +416,14 @@ public sealed partial class DesignToCode : Component
     }
 
     /// <summary>All localizable labels, status formatters, and screen-reader announcements.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public DesignToCodeLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            _labels = value ?? DesignToCodeLabels.Default;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted)
             {
                 RefreshStatus(animate: false);
@@ -431,6 +433,9 @@ public sealed partial class DesignToCode : Component
             }
         }
     }
+
+    private DesignToCodeLabels EffectiveLabels =>
+        _labels ?? DesignToCodeLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Legacy/convenience custom regions list used during built-in simulation runs.</summary>
     public IReadOnlyList<DesignToCodeRegion>? Regions
@@ -670,7 +675,7 @@ public sealed partial class DesignToCode : Component
             SetViewCore(DesignToCodeView.Code, animate: IsMounted);
         }
 
-        Announce(_simulated ? _labels.AnnounceAnalyzing + " " + _labels.SimulationNote : _labels.AnnounceAnalyzing);
+        Announce(_simulated ? EffectiveLabels.AnnounceAnalyzing + " " + EffectiveLabels.SimulationNote : EffectiveLabels.AnnounceAnalyzing);
 
         if (_simulated)
         {
@@ -701,7 +706,7 @@ public sealed partial class DesignToCode : Component
         _canvasEngine.RevealAll(animate: false);
         EndWritingVisuals();
         SetPhase(DesignToCodePhase.Stopped);
-        Announce(_labels.AnnounceStopped);
+        Announce(EffectiveLabels.AnnounceStopped);
         SyncAllImperative(animate: true);
         UpdateClock();
     }
@@ -774,7 +779,7 @@ public sealed partial class DesignToCode : Component
                 };
                 _errorMessage = null;
                 ResetRun(announce: false);
-                Announce(_labels.AnnounceSource(name) + " " + _labels.SimulationNote);
+                Announce(EffectiveLabels.AnnounceSource(name) + " " + EffectiveLabels.SimulationNote);
                 if (IsMounted) Invalidate();
                 UpdateClock();
             }
@@ -796,7 +801,7 @@ public sealed partial class DesignToCode : Component
                 _source = imported;
                 _errorMessage = null;
                 ResetRun(announce: false);
-                Announce(_labels.AnnounceSource(imported.Name));
+                Announce(EffectiveLabels.AnnounceSource(imported.Name));
                 if (IsMounted) Invalidate();
                 UpdateClock();
             }
@@ -807,7 +812,7 @@ public sealed partial class DesignToCode : Component
         }
         catch (Exception ex)
         {
-            Reject(_labels.ImportFailed(ex.Message));
+            Reject(EffectiveLabels.ImportFailed(ex.Message));
         }
     }
 
@@ -831,7 +836,7 @@ public sealed partial class DesignToCode : Component
 
         _copyEngine.TriggerCopied(EffectiveMotionLevel);
         InvalidateCopySurface();
-        Announce(_labels.Copy(EffectiveFileName) + ": " + _labels.Copied);
+        Announce(EffectiveLabels.Copy(EffectiveFileName) + ": " + EffectiveLabels.Copied);
         OnCopied?.Invoke(_code);
         UpdateClock();
     }
@@ -903,11 +908,11 @@ public sealed partial class DesignToCode : Component
     {
         if (!DesignToCodeFormat.Accepts(_acceptedFileTypes, name))
         {
-            return _labels.WrongType(DesignToCodeFormat.TypesText(_acceptedFileTypes));
+            return EffectiveLabels.WrongType(DesignToCodeFormat.TypesText(_acceptedFileTypes));
         }
         if (size is { } bytes && bytes > _maxFileSize)
         {
-            return _labels.TooLarge(DesignToCodeFormat.SizeText(_maxFileSize));
+            return EffectiveLabels.TooLarge(DesignToCodeFormat.SizeText(_maxFileSize));
         }
         return null;
     }
@@ -1250,7 +1255,7 @@ public sealed partial class DesignToCode : Component
         {
             regionLabels.Add(_detectedRegions[i].Label);
         }
-        Announce(_labels.AnnounceRegions(regionLabels));
+        Announce(EffectiveLabels.AnnounceRegions(regionLabels));
         SyncAllImperative(animate: true);
     }
 
@@ -1321,7 +1326,7 @@ public sealed partial class DesignToCode : Component
         _doneLines = DesignToCodeFormat.LineCount(_code);
         _doneElapsed = TimeSpan.FromSeconds(Math.Max(0.0, _now - _runStart));
         SetPhase(DesignToCodePhase.Done);
-        Announce(_labels.AnnounceDone(_doneLines, _doneElapsed));
+        Announce(EffectiveLabels.AnnounceDone(_doneLines, _doneElapsed));
         SyncAllImperative(animate: true);
 
         if (_autoStage == AutoStage.Running)
@@ -1340,7 +1345,7 @@ public sealed partial class DesignToCode : Component
         CancelRun();
         _canvasEngine.RevealAll(animate: false);
         EndWritingVisuals();
-        _errorMessage = _labels.Failed(reason);
+        _errorMessage = EffectiveLabels.Failed(reason);
         SetPhase(DesignToCodePhase.Error);
         Announce(_errorMessage);
         SyncAllImperative(animate: true);
@@ -1401,7 +1406,7 @@ public sealed partial class DesignToCode : Component
         }
         if (announce && src is not null)
         {
-            Announce(_labels.AnnounceSource(src.Name));
+            Announce(EffectiveLabels.AnnounceSource(src.Name));
         }
         SyncAllImperative(animate: false);
     }
@@ -1649,7 +1654,7 @@ public sealed partial class DesignToCode : Component
         }
         if (_canvasSurfaceRef.Current is { } cs && source is not null)
         {
-            cs.SetAttributeOverride("aria-label", _labels.Screenshot(source.Name));
+            cs.SetAttributeOverride("aria-label", EffectiveLabels.Screenshot(source.Name));
         }
         SyncDragCoverImperative();
     }
@@ -1671,12 +1676,12 @@ public sealed partial class DesignToCode : Component
         string? text = _code.Length > 0
             ? null
             : EffectiveSource is null
-                ? _labels.PlaceholderEmpty
+                ? EffectiveLabels.PlaceholderEmpty
                 : _phase switch
                 {
-                    DesignToCodePhase.Analyzing or DesignToCodePhase.Writing => _labels.PlaceholderAnalyzing,
+                    DesignToCodePhase.Analyzing or DesignToCodePhase.Writing => EffectiveLabels.PlaceholderAnalyzing,
                     DesignToCodePhase.Error => _errorMessage,
-                    _ => _labels.PlaceholderReady(EffectiveFileName),
+                    _ => EffectiveLabels.PlaceholderReady(EffectiveFileName),
                 };
         _codeEngine.SetPlaceholder(text, EffectiveMotionLevel, animate);
         InvalidateCodeSurface();
@@ -1688,15 +1693,15 @@ public sealed partial class DesignToCode : Component
         if (_copyBtnRef.Current is { } copyBtn)
         {
             copyBtn.SetAttributeOverride("aria-disabled", hasCode ? "false" : "true");
-            copyBtn.SetAttributeOverride("aria-label", _labels.Copy(EffectiveFileName));
+            copyBtn.SetAttributeOverride("aria-label", EffectiveLabels.Copy(EffectiveFileName));
             copyBtn.SetStyleOverride("opacity", hasCode ? "1" : "0.45");
             copyBtn.SetStyleOverride("pointer-events", hasCode ? "auto" : "none");
         }
         if (_codeSurfaceRef.Current is { } codeEl)
         {
-            codeEl.SetAttributeOverride("aria-label", _labels.CodeArea(EffectiveFileName));
+            codeEl.SetAttributeOverride("aria-label", EffectiveLabels.CodeArea(EffectiveFileName));
             codeEl.SetAttributeOverride("aria-busy", _phase == DesignToCodePhase.Writing ? "true" : "false");
-            codeEl.SetAttributeOverride("data-busy", _phase == DesignToCodePhase.Writing ? _labels.Busy : string.Empty);
+            codeEl.SetAttributeOverride("data-busy", _phase == DesignToCodePhase.Writing ? EffectiveLabels.Busy : string.Empty);
         }
         InvalidateCopySurface();
     }
@@ -1763,16 +1768,16 @@ public sealed partial class DesignToCode : Component
         {
             next = _phase switch
             {
-                DesignToCodePhase.Empty => new(ArcIcons.Upload, _labels.StatusEmpty, null, null, DesignToCodeStatusTone.Muted, false),
-                DesignToCodePhase.Analyzing => new(ArcIcons.ScanText, _labels.StatusAnalyzing, _isCompact ? null : source?.Name,
-                    _isNarrow || regions <= 0 ? null : _labels.Regions(regions), DesignToCodeStatusTone.Accent, false),
-                DesignToCodePhase.Writing => new(ArcIcons.Code, _labels.StatusWriting, _isCompact ? null : EffectiveFileName,
-                    _isNarrow ? null : _labels.Regions(regions), DesignToCodeStatusTone.Accent, false),
-                DesignToCodePhase.Done => new(ArcIcons.CircleCheck, _labels.StatusDone, _isCompact ? null : EffectiveFileName,
-                    _isNarrow ? null : _labels.DoneMeta(_doneLines, _doneElapsed), DesignToCodeStatusTone.Success, false),
-                DesignToCodePhase.Stopped => new(ArcIcons.Square, _labels.StatusStopped, _isCompact ? null : EffectiveFileName,
-                    _isNarrow ? null : _labels.StoppedMeta, DesignToCodeStatusTone.Muted, false),
-                _ => new(ArcIcons.Image, _labels.StatusReady, _isCompact ? null : source?.Name, null, DesignToCodeStatusTone.Muted, false),
+                DesignToCodePhase.Empty => new(ArcIcons.Upload, EffectiveLabels.StatusEmpty, null, null, DesignToCodeStatusTone.Muted, false),
+                DesignToCodePhase.Analyzing => new(ArcIcons.ScanText, EffectiveLabels.StatusAnalyzing, _isCompact ? null : source?.Name,
+                    _isNarrow || regions <= 0 ? null : EffectiveLabels.Regions(regions), DesignToCodeStatusTone.Accent, false),
+                DesignToCodePhase.Writing => new(ArcIcons.Code, EffectiveLabels.StatusWriting, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : EffectiveLabels.Regions(regions), DesignToCodeStatusTone.Accent, false),
+                DesignToCodePhase.Done => new(ArcIcons.CircleCheck, EffectiveLabels.StatusDone, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : EffectiveLabels.DoneMeta(_doneLines, _doneElapsed), DesignToCodeStatusTone.Success, false),
+                DesignToCodePhase.Stopped => new(ArcIcons.Square, EffectiveLabels.StatusStopped, _isCompact ? null : EffectiveFileName,
+                    _isNarrow ? null : EffectiveLabels.StoppedMeta, DesignToCodeStatusTone.Muted, false),
+                _ => new(ArcIcons.Image, EffectiveLabels.StatusReady, _isCompact ? null : source?.Name, null, DesignToCodeStatusTone.Muted, false),
             };
         }
 
@@ -1786,12 +1791,12 @@ public sealed partial class DesignToCode : Component
     {
         bool running = IsRunning;
         string label = running
-            ? _labels.Stop
+            ? EffectiveLabels.Stop
             : _phase switch
             {
-                DesignToCodePhase.Done or DesignToCodePhase.Stopped => _labels.Regenerate,
-                DesignToCodePhase.Error => _labels.TryAgain,
-                _ => _labels.Generate,
+                DesignToCodePhase.Done or DesignToCodePhase.Stopped => EffectiveLabels.Regenerate,
+                DesignToCodePhase.Error => EffectiveLabels.TryAgain,
+                _ => EffectiveLabels.Generate,
             };
 
         if (_mainLabelEngine.Update(label, isSecondary: running, EffectiveMotionLevel, animate))
@@ -2109,7 +2114,7 @@ public sealed partial class DesignToCode : Component
         if (!handled && EffectiveSimulation?.Source is { } sample)
         {
             UseSample();
-            Announce(_labels.AnnounceSource(sample.Name) + " " + _labels.SimulationNote);
+            Announce(EffectiveLabels.AnnounceSource(sample.Name) + " " + EffectiveLabels.SimulationNote);
         }
     }
 
@@ -2118,6 +2123,8 @@ public sealed partial class DesignToCode : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? DesignToCodeLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         var tokens = ArcThemeManager.PeekTokens();
         var source = EffectiveSource;
         var model = EffectiveModel;
@@ -2147,15 +2154,15 @@ public sealed partial class DesignToCode : Component
         // ---- Left: Design Pane ----
         string? kindLabel = source?.Kind switch
         {
-            DesignToCodeSourceKind.Sample => _labels.Sample,
-            DesignToCodeSourceKind.DesignFile => _labels.DesignFile,
+            DesignToCodeSourceKind.Sample => labels.Sample,
+            DesignToCodeSourceKind.DesignFile => labels.DesignFile,
             _ => null,
         };
 
         var removeBtn = new UIButton
         {
             Ref = _removeBtnRef,
-            AriaLabel = _labels.Remove,
+            AriaLabel = labels.Remove,
             Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-colors hover:bg-surface hover:text-foreground",
             Style = hasSource ? "display:inline-flex;" : "display:none;",
             OnClick = _ => RemoveDesign(),
@@ -2167,7 +2174,7 @@ public sealed partial class DesignToCode : Component
         var designHeaderChildren = new NodeList(5)
         {
             ArcSpecialAiParts.Glyph(ArcIcons.Image, "size-4 shrink-0 text-muted pointer-events-none"),
-            new UIText(_labels.Design) { Class = "shrink-0 text-[13px] font-medium text-foreground" },
+            new UIText(labels.Design) { Class = "shrink-0 text-[13px] font-medium text-foreground" },
             new UIText(source?.Name ?? string.Empty)
             {
                 Ref = _sourceNameRef,
@@ -2197,7 +2204,7 @@ public sealed partial class DesignToCode : Component
         {
             Ref = _canvasSurfaceRef,
             Role = Role.Image,
-            AriaLabel = source is not null ? _labels.Screenshot(source.Name) : _labels.Design,
+            AriaLabel = source is not null ? labels.Screenshot(source.Name) : labels.Design,
             TabIndex = 0,
             Class = "block size-full cursor-pointer outline-none",
             OnPointerMove = HandleCanvasPointerMove,
@@ -2216,7 +2223,7 @@ public sealed partial class DesignToCode : Component
         };
 
         // Drop zone
-        var chooseFileBtn = new UIButton(_labels.ChooseFile)
+        var chooseFileBtn = new UIButton(labels.ChooseFile)
         {
             Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
             OnClick = _ => HandleChooseFileClick(),
@@ -2227,7 +2234,7 @@ public sealed partial class DesignToCode : Component
         var dropButtons = new NodeList(2) { chooseFileBtn };
         if (EffectiveSimulation?.Source is not null)
         {
-            var useSampleBtn = new UIButton(_labels.UseSample)
+            var useSampleBtn = new UIButton(labels.UseSample)
             {
                 Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-3.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
                 OnClick = _ => UseSample(),
@@ -2249,8 +2256,8 @@ public sealed partial class DesignToCode : Component
                     Class = "mb-1.5 inline-flex size-10 items-center justify-center rounded-[12px] bg-accent-subtle text-accent",
                     Children = [ArcSpecialAiParts.Glyph(ArcIcons.Upload, "size-5 pointer-events-none")],
                 },
-                new UIText(_labels.DropTitle) { Class = "text-[13px] font-medium text-foreground" },
-                new UIText(_labels.DropHint(DesignToCodeFormat.TypesText(_acceptedFileTypes), DesignToCodeFormat.SizeText(_maxFileSize)))
+                new UIText(labels.DropTitle) { Class = "text-[13px] font-medium text-foreground" },
+                new UIText(labels.DropHint(DesignToCodeFormat.TypesText(_acceptedFileTypes), DesignToCodeFormat.SizeText(_maxFileSize)))
                 {
                     Class = "text-xs text-muted",
                 },
@@ -2274,7 +2281,7 @@ public sealed partial class DesignToCode : Component
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.Upload, "size-5 text-accent pointer-events-none"),
-                new UIText(_labels.DropCover) { Class = "text-[13px] font-medium text-accent-strong" },
+                new UIText(labels.DropCover) { Class = "text-[13px] font-medium text-accent-strong" },
             ],
         };
         dragCover.Attributes["data-slot"] = "arc-design-to-code-drag-cover";
@@ -2282,7 +2289,7 @@ public sealed partial class DesignToCode : Component
         var designPane = new Div
         {
             Ref = _designPaneRef,
-            AriaLabel = _labels.Design,
+            AriaLabel = labels.Design,
             Class = "flex h-[352px] flex-col bg-surface-muted",
             Style = _isStacked
                 ? "width:100%;flex-shrink:1;"
@@ -2300,7 +2307,7 @@ public sealed partial class DesignToCode : Component
         designPane.Attributes["data-slot"] = "arc-design-to-code-design-pane";
 
         // ---- Right: Output Pane ----
-        var codeTab = new UIButton(_labels.Code)
+        var codeTab = new UIButton(labels.Code)
         {
             Ref = _codeTabRef,
             Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
@@ -2318,7 +2325,7 @@ public sealed partial class DesignToCode : Component
         codeTab.Attributes["aria-selected"] = isCode ? "true" : "false";
         codeTab.Attributes["data-slot"] = "arc-design-to-code-view-code";
 
-        var previewTab = new UIButton(_labels.Preview)
+        var previewTab = new UIButton(labels.Preview)
         {
             Ref = _previewTabRef,
             Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
@@ -2338,7 +2345,7 @@ public sealed partial class DesignToCode : Component
 
         var viewToggle = new Div
         {
-            AriaLabel = _labels.ViewToggle,
+            AriaLabel = labels.ViewToggle,
             Class = "inline-flex shrink-0 items-center rounded-full bg-surface-muted p-0.5",
             Children = [codeTab, previewTab],
         };
@@ -2356,7 +2363,7 @@ public sealed partial class DesignToCode : Component
         var copyBtn = new UIButton
         {
             Ref = _copyBtnRef,
-            AriaLabel = _labels.Copy(EffectiveFileName),
+            AriaLabel = labels.Copy(EffectiveFileName),
             Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
             Style = _code.Length > 0 ? "opacity:1;pointer-events:auto;" : "opacity:0.45;pointer-events:none;",
             OnPointerEnter = _ => { _copyHovered = true; InvalidateCopySurface(); },
@@ -2434,7 +2441,7 @@ public sealed partial class DesignToCode : Component
         var codeSurface = new DrawingSurface(_paintCode)
         {
             Ref = _codeSurfaceRef,
-            AriaLabel = _labels.CodeArea(EffectiveFileName),
+            AriaLabel = labels.CodeArea(EffectiveFileName),
             TabIndex = 0,
             Class = "block size-full outline-none",
             OnPointerMove = HandleCodePointerMove,
@@ -2460,7 +2467,7 @@ public sealed partial class DesignToCode : Component
             Key = "default-pricing-preview",
             OnReady = p => _pricingPreview = p,
         };
-        string previewNoteText = _phase == DesignToCodePhase.Done ? _labels.PreviewUnavailable : _labels.PreviewPending;
+        string previewNoteText = _phase == DesignToCodePhase.Done ? labels.PreviewUnavailable : labels.PreviewPending;
 
         var previewReadyHost = new Div
         {
@@ -2504,7 +2511,7 @@ public sealed partial class DesignToCode : Component
         var outputPane = new Div
         {
             Ref = _outputPaneRef,
-            AriaLabel = _labels.Output,
+            AriaLabel = labels.Output,
             Class = "flex h-[352px] min-w-0 flex-1 flex-col bg-surface",
             Style = _isStacked
                 ? $"border-top:1px solid {borderCss};border-left:0px solid transparent;"
@@ -2524,14 +2531,14 @@ public sealed partial class DesignToCode : Component
         var importBtn = new UIButton
         {
             Ref = _importBtnRef,
-            AriaLabel = _labels.Import,
+            AriaLabel = labels.Import,
             Class = "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
             Style = running ? "opacity:0.45;pointer-events:none;" : "opacity:1;pointer-events:auto;",
             OnClick = e => { _ = ImportDesignFileAsync(); },
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.LayoutTemplate, "size-4 shrink-0 pointer-events-none"),
-                new Span(_labels.Import)
+                new Span(labels.Import)
                 {
                     Ref = _importLabelRef,
                     Style = _isCompact ? "display:none;" : "display:inline;",
@@ -2599,7 +2606,7 @@ public sealed partial class DesignToCode : Component
             new Div
             {
                 Ref = _rootRef,
-                AriaLabel = _labels.Title,
+                AriaLabel = labels.Title,
                 OnPointerDown = HandleRootPointerDown,
                 OnKeyDown = HandleRootKeyDown,
                 Children = [widthProbe, split, footer, announcer],

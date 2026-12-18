@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -144,6 +145,36 @@ public sealed class NowPlayingExpandedChangedEventArgs : EventArgs
 /// </summary>
 public sealed class NowPlayingLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static NowPlayingLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static NowPlayingLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new NowPlayingLabels();
+        return new NowPlayingLabels
+        {
+            ExpandButton = ArcLocalization.Text(localization, "arc.NowPlaying.ExpandButton", d.ExpandButton),
+            CollapseButton = ArcLocalization.Text(localization, "arc.NowPlaying.CollapseButton", d.CollapseButton),
+            PlayButton = ArcLocalization.Text(localization, "arc.NowPlaying.PlayButton", d.PlayButton),
+            PauseButton = ArcLocalization.Text(localization, "arc.NowPlaying.PauseButton", d.PauseButton),
+            NextButton = ArcLocalization.Text(localization, "arc.NowPlaying.NextButton", d.NextButton),
+            PreviousButton = ArcLocalization.Text(localization, "arc.NowPlaying.PreviousButton", d.PreviousButton),
+            Position = ArcLocalization.Text(localization, "arc.NowPlaying.Position", d.Position),
+            PositionValue = ArcLocalization.Text(localization, "arc.NowPlaying.PositionValue", d.PositionValue),
+            Announcement = ArcLocalization.Text(localization, "arc.NowPlaying.Announcement", d.Announcement),
+            Playing = ArcLocalization.Text(localization, "arc.NowPlaying.Playing", d.Playing),
+            Paused = ArcLocalization.Text(localization, "arc.NowPlaying.Paused", d.Paused),
+            RemainingSign = ArcLocalization.Text(localization, "arc.NowPlaying.RemainingSign", d.RemainingSign),
+        };
+    }
+
     /// <summary>The mini bar's main button, which opens the full player: <c>{0}</c> title, <c>{1}</c> artist.</summary>
     public string ExpandButton { get; set; } = "Expand player, {0} by {1}";
 

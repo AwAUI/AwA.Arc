@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -39,8 +40,7 @@ public sealed partial class ModelTraining : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly IReadOnlyList<string> s_sampleClasses = ["Cat", "Dog"];
     private static readonly IReadOnlyList<int> s_sampleHidden = [4, 4];
-    private static readonly ModelTrainingLabels s_defaultLabels = new();
-
+    private ModelTrainingLabels? _appliedLabels;
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _panelRef = new();
@@ -119,7 +119,13 @@ public sealed partial class ModelTraining : Component
     public IReadOnlyList<double>? LossValues { get; set; }
 
     /// <summary>Custom or localized labels; null uses English defaults.</summary>
-    public ModelTrainingLabels? Labels { get; set; }
+    private ModelTrainingLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ModelTrainingLabels Labels
+    {
+        get => _labelsOverride ?? ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>The two classes the model learns to tell apart, shown beside the output layer (default Cat and Dog).</summary>
     public IReadOnlyList<string>? ClassNames { get; set; }
@@ -231,7 +237,16 @@ public sealed partial class ModelTraining : Component
 
     internal ModelTrainingTimeline Timeline => _timeline;
     internal ModelTrainingLayout Layout => _renderer.Layout;
-    internal ModelTrainingLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    internal ModelTrainingLabels EffectiveLabels =>
+        Labels ?? ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+
+    private void RefreshLabels()
+    {
+        if (_labelsOverride is null)
+        {
+            _ = ModelTrainingLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        }
+    }
     internal int TimelineVersion => _timelineVersion;
     internal int WeightSeed => 1;
     internal double WallTime => _wallTime;
@@ -961,6 +976,14 @@ public sealed partial class ModelTraining : Component
     {
         // Subscribe to theme changes so Light/Dark switches repaint all surfaces immediately
         _ = ArcThemeManager.Tokens;
+        RefreshLabels();
+        ModelTrainingLabels currentLabels = EffectiveLabels;
+        bool labelsChanged = !ReferenceEquals(_appliedLabels, currentLabels);
+        _appliedLabels = currentLabels;
+        if (labelsChanged)
+        {
+            InvalidateAllSurfaces();
+        }
         SyncConfiguration();
 
         bool isPlaying = _playIconPlaying.Value;

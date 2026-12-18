@@ -152,7 +152,7 @@ public sealed partial class ProviderKeys : Component
     private TimeSpan _undoDuration = TimeSpan.FromSeconds(5);
     private bool _isLoading;
     private double _narrowWidth = ProviderKeysTokens.NarrowBreakpoint;
-    private ProviderKeysLabels _labels = ProviderKeysLabels.Default;
+    private ProviderKeysLabels? _labels;
     private ArcMotionLevel? _motionLevelOverride;
 
     // Runtime & clock state
@@ -323,15 +323,20 @@ public sealed partial class ProviderKeys : Component
     }
 
     /// <summary>Every word the card shows or announces.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ProviderKeysLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            _labels = value ?? ProviderKeysLabels.Default;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted) RefreshAllRows(instant: true);
         }
     }
+
+    private ProviderKeysLabels EffectiveLabels =>
+        _labels ?? ProviderKeysLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Current"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -655,7 +660,7 @@ public sealed partial class ProviderKeys : Component
         row.IsRevealed = true;
         row.RevealTotal = Math.Max(0.1, _revealDuration.TotalSeconds);
         row.RevealRemaining = row.RevealTotal;
-        Announce(_labels.RevealedAnnouncement(row.Provider.Name, (int)Math.Round(row.RevealTotal)), simulated: false);
+        Announce(EffectiveLabels.RevealedAnnouncement(row.Provider.Name, (int)Math.Round(row.RevealTotal)), simulated: false);
         RefreshRow(row, instant: false);
         EnsureTimerState();
     }
@@ -667,7 +672,7 @@ public sealed partial class ProviderKeys : Component
         row.RevealRemaining = 0;
         if (announce)
         {
-            Announce(_labels.HiddenAnnouncement(row.Provider.Name), simulated: false);
+            Announce(EffectiveLabels.HiddenAnnouncement(row.Provider.Name), simulated: false);
         }
         RefreshRow(row, instant: false);
         EnsureTimerState();
@@ -685,7 +690,7 @@ public sealed partial class ProviderKeys : Component
         }
         row.CopyFeedbackRemaining = ProviderKeysTokens.CopyFeedbackDuration;
         OnKeyCopied?.Invoke(row.Provider.Id);
-        Announce(_labels.CopiedAnnouncement(row.Provider.Name), simulated: false);
+        Announce(EffectiveLabels.CopiedAnnouncement(row.Provider.Name), simulated: false);
         RefreshRow(row, instant: false);
         EnsureTimerState();
     }
@@ -708,7 +713,7 @@ public sealed partial class ProviderKeys : Component
         row.UndoRemaining = row.UndoTotal;
 
         EmitKeysChanged(row.Provider.Id, ProviderKeysChange.Removed);
-        Announce(_labels.RemovedAnnouncement(row.Provider.Name, (int)Math.Round(row.UndoTotal)), simulated: false);
+        Announce(EffectiveLabels.RemovedAnnouncement(row.Provider.Name, (int)Math.Round(row.UndoTotal)), simulated: false);
 
         if (row.UndoTotal <= 0.001)
         {
@@ -732,7 +737,7 @@ public sealed partial class ProviderKeys : Component
         row.Key = removed;
         _keys[row.Provider.Id] = removed;
         EmitKeysChanged(row.Provider.Id, ProviderKeysChange.Restored);
-        Announce(_labels.RestoredAnnouncement(row.Provider.Name), simulated: false);
+        Announce(EffectiveLabels.RestoredAnnouncement(row.Provider.Name), simulated: false);
         RefreshRow(row, instant: false);
         EnsureTimerState();
     }
@@ -836,7 +841,7 @@ public sealed partial class ProviderKeys : Component
             return;
         }
 
-        CompleteRetest(row, existing, ProviderKeyTestResult.Fail(_labels.NoKeyTest), cts);
+        CompleteRetest(row, existing, ProviderKeyTestResult.Fail(EffectiveLabels.NoKeyTest), cts);
     }
 
     private async Task RunExternalRetestAsync(
@@ -856,7 +861,7 @@ public sealed partial class ProviderKeys : Component
         }
         catch (Exception ex)
         {
-            result = ProviderKeyTestResult.Fail(string.IsNullOrEmpty(ex.Message) ? _labels.UnknownError : ex.Message);
+            result = ProviderKeyTestResult.Fail(string.IsNullOrEmpty(ex.Message) ? EffectiveLabels.UnknownError : ex.Message);
         }
 
         if (IsMounted)
@@ -886,7 +891,7 @@ public sealed partial class ProviderKeys : Component
             Status = result.IsOk ? ProviderKeyStatus.Connected : ProviderKeyStatus.Invalid,
             Error = result.IsOk ? null : err,
             CheckedAt = Now(),
-            LastUsed = result.IsOk ? _labels.LastUsed(TimeSpan.Zero) : existing.LastUsed,
+            LastUsed = result.IsOk ? EffectiveLabels.LastUsed(TimeSpan.Zero) : existing.LastUsed,
             LastUsedAt = result.IsOk ? Now() : existing.LastUsedAt,
         };
         row.Key = updated;
@@ -898,8 +903,8 @@ public sealed partial class ProviderKeys : Component
         }
         Announce(
             result.IsOk
-                ? _labels.PassedAnnouncement(row.Provider.Name)
-                : _labels.FailedAnnouncement(row.Provider.Name, err),
+                ? EffectiveLabels.PassedAnnouncement(row.Provider.Name)
+                : EffectiveLabels.FailedAnnouncement(row.Provider.Name, err),
             simulated: true);
         RefreshRow(row, instant: false);
         EnsureTimerState();
@@ -914,11 +919,11 @@ public sealed partial class ProviderKeys : Component
         {
             row.FormError = fmt switch
             {
-                ProviderKeyFormat.Empty => _labels.FormHint(row.Provider.Name, row.Provider.KeyPrefix),
-                ProviderKeyFormat.TooShort => _labels.TooShort,
-                ProviderKeyFormat.WrongPrefix => _labels.WrongPrefix(row.Provider.Name, row.Provider.KeyPrefix),
-                ProviderKeyFormat.BadCharacters => _labels.BadCharacters,
-                _ => _labels.FormHint(row.Provider.Name, row.Provider.KeyPrefix),
+                ProviderKeyFormat.Empty => EffectiveLabels.FormHint(row.Provider.Name, row.Provider.KeyPrefix),
+                ProviderKeyFormat.TooShort => EffectiveLabels.TooShort,
+                ProviderKeyFormat.WrongPrefix => EffectiveLabels.WrongPrefix(row.Provider.Name, row.Provider.KeyPrefix),
+                ProviderKeyFormat.BadCharacters => EffectiveLabels.BadCharacters,
+                _ => EffectiveLabels.FormHint(row.Provider.Name, row.Provider.KeyPrefix),
             };
             row.FormErrorIsRejection = false;
             row.ErrorFor = trimmed;
@@ -959,7 +964,7 @@ public sealed partial class ProviderKeys : Component
             return;
         }
 
-        HandleFormTestResult(row, trimmed, ProviderKeyTestResult.Fail(_labels.NoKeyTest), cts);
+        HandleFormTestResult(row, trimmed, ProviderKeyTestResult.Fail(EffectiveLabels.NoKeyTest), cts);
     }
 
     private async Task RunExternalFormTestAsync(
@@ -979,7 +984,7 @@ public sealed partial class ProviderKeys : Component
         }
         catch (Exception ex)
         {
-            result = ProviderKeyTestResult.Fail(string.IsNullOrEmpty(ex.Message) ? _labels.UnknownError : ex.Message);
+            result = ProviderKeyTestResult.Fail(string.IsNullOrEmpty(ex.Message) ? EffectiveLabels.UnknownError : ex.Message);
         }
 
         if (IsMounted)
@@ -1000,12 +1005,12 @@ public sealed partial class ProviderKeys : Component
         {
             string err = ErrorOf(result);
             row.FormPhase = ProviderKeysFormPhase.Editing;
-            row.FormError = _labels.RejectedDetail(err);
+            row.FormError = EffectiveLabels.RejectedDetail(err);
             row.FormErrorIsRejection = true;
             row.ErrorFor = trimmed;
             row.FormCts = null;
             RefreshForm(row, instant: false);
-            Announce(_labels.FailedAnnouncement(row.Provider.Name, err), simulated: true);
+            Announce(EffectiveLabels.FailedAnnouncement(row.Provider.Name, err), simulated: true);
             EnsureTimerState();
             return;
         }
@@ -1040,7 +1045,7 @@ public sealed partial class ProviderKeys : Component
             ProviderKeyStatus.Connected,
             trimmed,
             last4,
-            _labels.LastUsed(TimeSpan.Zero),
+            EffectiveLabels.LastUsed(TimeSpan.Zero),
             null)
         {
             LastUsedAt = now,
@@ -1061,7 +1066,7 @@ public sealed partial class ProviderKeys : Component
         EmitKeysChanged(row.Provider.Id, mode == ProviderKeySaveMode.Add ? ProviderKeysChange.Added : ProviderKeysChange.Rotated);
         OnKeySaved?.Invoke(saved);
         OnKeySavedDetail?.Invoke(new ProviderKeySavedEventArgs(row.Provider.Id, trimmed, mode));
-        Announce(_labels.SavedAnnouncement(row.Provider.Name, mode), simulated: true);
+        Announce(EffectiveLabels.SavedAnnouncement(row.Provider.Name, mode), simulated: true);
         RefreshRow(row, instant: false);
         EnsureTimerState();
     }
@@ -1086,7 +1091,7 @@ public sealed partial class ProviderKeys : Component
     }
 
     private string ErrorOf(ProviderKeyTestResult result) =>
-        string.IsNullOrEmpty(result.Error) ? _labels.UnknownError : result.Error!;
+        string.IsNullOrEmpty(result.Error) ? EffectiveLabels.UnknownError : result.Error!;
 
     private void EmitKeysChanged(string providerId, ProviderKeysChange change)
     {
@@ -1098,7 +1103,7 @@ public sealed partial class ProviderKeys : Component
         if (string.IsNullOrEmpty(text)) return;
         if (simulated && _testKey is null && EffectiveSimulation is not null)
         {
-            text = text + ". " + _labels.Simulated;
+            text = text + ". " + EffectiveLabels.Simulated;
         }
         _lastAnnouncement = text;
         _announcements.Add(text);
@@ -1151,11 +1156,11 @@ public sealed partial class ProviderKeys : Component
         }
         else if (hasPending)
         {
-            keyText = _labels.KeyRemoved;
+            keyText = EffectiveLabels.KeyRemoved;
         }
         else if (key is null)
         {
-            keyText = _labels.NoKey;
+            keyText = EffectiveLabels.NoKey;
         }
         else if (row.IsRevealed && !string.IsNullOrEmpty(key.Value))
         {
@@ -1187,7 +1192,7 @@ public sealed partial class ProviderKeys : Component
             statusBtn.SetAttributeOverride("aria-disabled", retestable ? "false" : "true");
             statusBtn.SetAttributeOverride("aria-label", key is null
                 ? row.Provider.Name + ": " + statusText
-                : _labels.RetestName(row.Provider.Name, statusText, key.Status == ProviderKeyStatus.Invalid ? key.Error : null));
+                : EffectiveLabels.RetestName(row.Provider.Name, statusText, key.Status == ProviderKeyStatus.Invalid ? key.Error : null));
         }
 
         // 3. Actions visibility & states
@@ -1204,7 +1209,7 @@ public sealed partial class ProviderKeys : Component
         {
             revBtn.SetAttributeOverride("aria-pressed", row.IsRevealed ? "true" : "false");
             revBtn.SetAttributeOverride("aria-disabled", hasValue ? "false" : "true");
-            revBtn.SetAttributeOverride("aria-label", _labels.RevealName(row.Provider.Name));
+            revBtn.SetAttributeOverride("aria-label", EffectiveLabels.RevealName(row.Provider.Name));
             revBtn.SetStyleOverride("cursor", hasValue ? "pointer" : "not-allowed");
         }
 
@@ -1216,7 +1221,7 @@ public sealed partial class ProviderKeys : Component
         if (row.CopyBtnRef.Current is { } cpBtn)
         {
             cpBtn.SetAttributeOverride("aria-disabled", hasValue ? "false" : "true");
-            cpBtn.SetAttributeOverride("aria-label", _labels.CopyName(row.Provider.Name));
+            cpBtn.SetAttributeOverride("aria-label", EffectiveLabels.CopyName(row.Provider.Name));
             cpBtn.SetStyleOverride("cursor", hasValue ? "pointer" : "not-allowed");
         }
 
@@ -1227,27 +1232,27 @@ public sealed partial class ProviderKeys : Component
         if (row.RotateBtnRef.Current is { } rotBtn)
         {
             rotBtn.SetAttributeOverride("aria-expanded", rotateExpanded ? "true" : "false");
-            rotBtn.SetAttributeOverride("aria-label", _labels.RotateName(row.Provider.Name));
+            rotBtn.SetAttributeOverride("aria-label", EffectiveLabels.RotateName(row.Provider.Name));
         }
 
         // Remove icon
         row.RemoveIconEngine.SetState(isActiveTint: false, isDangerHover: row.RemoveHovered, isDisabled: false);
         InvalidateSurface(row.RemoveSurfaceRef);
-        row.RemoveBtnRef.Current?.SetAttributeOverride("aria-label", _labels.RemoveName(row.Provider.Name));
+        row.RemoveBtnRef.Current?.SetAttributeOverride("aria-label", EffectiveLabels.RemoveName(row.Provider.Name));
 
         // Add button
         if (row.AddBtnRef.Current is { } addBtn)
         {
             bool addExpanded = row.FormPhase != ProviderKeysFormPhase.Closed && row.FormMode == ProviderKeySaveMode.Add;
             addBtn.SetAttributeOverride("aria-expanded", addExpanded ? "true" : "false");
-            addBtn.SetAttributeOverride("aria-label", _labels.AddName(row.Provider.Name));
+            addBtn.SetAttributeOverride("aria-label", EffectiveLabels.AddName(row.Provider.Name));
         }
 
         // Undo button
         double undoFrac = hasPending && row.UndoTotal > 0 ? row.UndoRemaining / row.UndoTotal : 0.0;
-        row.UndoEngine.Update(_labels.Undo, undoFrac);
+        row.UndoEngine.Update(EffectiveLabels.Undo, undoFrac);
         InvalidateSurface(row.UndoSurfaceRef);
-        row.UndoBtnRef.Current?.SetAttributeOverride("aria-label", _labels.UndoName(row.Provider.Name));
+        row.UndoBtnRef.Current?.SetAttributeOverride("aria-label", EffectiveLabels.UndoName(row.Provider.Name));
 
         RefreshForm(row, instant);
         ApplyDrawerStyle(row);
@@ -1267,11 +1272,11 @@ public sealed partial class ProviderKeys : Component
         {
             case ProviderKeysFormPhase.Testing:
                 kind = "testing";
-                text = _labels.TestingConnection;
+                text = EffectiveLabels.TestingConnection;
                 break;
             case ProviderKeysFormPhase.Connected:
                 kind = "connected";
-                text = _labels.ConnectedDetail(row.FormDetail);
+                text = EffectiveLabels.ConnectedDetail(row.FormDetail);
                 break;
             default:
                 if (row.FormError is not null)
@@ -1287,21 +1292,21 @@ public sealed partial class ProviderKeys : Component
                     {
                         case ProviderKeyFormat.Valid:
                             kind = "valid";
-                            text = _labels.LooksRight;
+                            text = EffectiveLabels.LooksRight;
                             break;
                         case ProviderKeyFormat.WrongPrefix:
                             kind = "invalid";
-                            text = _labels.WrongPrefix(row.Provider.Name, row.Provider.KeyPrefix);
+                            text = EffectiveLabels.WrongPrefix(row.Provider.Name, row.Provider.KeyPrefix);
                             invalid = true;
                             break;
                         case ProviderKeyFormat.BadCharacters:
                             kind = "invalid";
-                            text = _labels.BadCharacters;
+                            text = EffectiveLabels.BadCharacters;
                             invalid = true;
                             break;
                         default:
                             kind = "hint";
-                            text = _labels.FormHint(row.Provider.Name, row.Provider.KeyPrefix);
+                            text = EffectiveLabels.FormHint(row.Provider.Name, row.Provider.KeyPrefix);
                             break;
                     }
                 }
@@ -1312,13 +1317,13 @@ public sealed partial class ProviderKeys : Component
         row.HelperEngine.Update(kind, text, motion, instant);
         InvalidateSurface(row.HelperSurfaceRef);
 
-        row.SaveBtnEngine.Update(_labels.Save, phase == ProviderKeysFormPhase.Testing);
+        row.SaveBtnEngine.Update(EffectiveLabels.Save, phase == ProviderKeysFormPhase.Testing);
         InvalidateSurface(row.SaveSurfaceRef);
 
         if (row.InputRef.Current is { } inp)
         {
             inp.SetAttributeOverride("aria-invalid", invalid ? "true" : "false");
-            inp.SetAttributeOverride("aria-label", _labels.InputLabel(row.Provider.Name));
+            inp.SetAttributeOverride("aria-label", EffectiveLabels.InputLabel(row.Provider.Name));
             inp.SetStyleOverride("border-color", invalid ? "var(--arc-danger)" : "var(--arc-border)");
             inp.SetStyleOverride("opacity", busy ? "0.7" : "1");
         }
@@ -1353,13 +1358,13 @@ public sealed partial class ProviderKeys : Component
     {
         if (row.IsRetesting)
         {
-            return ("testing", _labels.Testing);
+            return ("testing", EffectiveLabels.Testing);
         }
         return row.Key?.Status switch
         {
-            ProviderKeyStatus.Connected => ("connected", _labels.Connected),
-            ProviderKeyStatus.Invalid => ("invalid", _labels.Invalid),
-            _ => ("unset", _labels.NotSet),
+            ProviderKeyStatus.Connected => ("connected", EffectiveLabels.Connected),
+            ProviderKeyStatus.Invalid => ("invalid", EffectiveLabels.Invalid),
+            _ => ("unset", EffectiveLabels.NotSet),
         };
     }
 
@@ -1369,18 +1374,18 @@ public sealed partial class ProviderKeys : Component
         if (key is null) return string.Empty;
         if (key.Status == ProviderKeyStatus.Invalid)
         {
-            return string.IsNullOrEmpty(key.Error) ? _labels.Rejected : key.Error!;
+            return string.IsNullOrEmpty(key.Error) ? EffectiveLabels.Rejected : key.Error!;
         }
         if (key.LastUsedAt is { } usedAt)
         {
             var age = Now() - usedAt;
-            return _labels.LastUsed(age < TimeSpan.Zero ? TimeSpan.Zero : age);
+            return EffectiveLabels.LastUsed(age < TimeSpan.Zero ? TimeSpan.Zero : age);
         }
         if (!string.IsNullOrEmpty(key.LastUsed))
         {
             return key.LastUsed!;
         }
-        return _labels.NeverUsed;
+        return EffectiveLabels.NeverUsed;
     }
 
     private static void InvalidateSurface(Ref<Element> surfaceRef)
@@ -1516,7 +1521,7 @@ public sealed partial class ProviderKeys : Component
                 else
                 {
                     double frac = row.UndoTotal > 0 ? row.UndoRemaining / row.UndoTotal : 0.0;
-                    row.UndoEngine.Update(_labels.Undo, frac);
+                    row.UndoEngine.Update(EffectiveLabels.Undo, frac);
                     InvalidateSurface(row.UndoSurfaceRef);
                 }
             }
@@ -1623,6 +1628,7 @@ public sealed partial class ProviderKeys : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? ProviderKeysLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureSeeded();
 
         var rowNodes = new NodeList();
@@ -1828,7 +1834,7 @@ public sealed partial class ProviderKeys : Component
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-3.5 shrink-0 pointer-events-none"),
-                new UIText(_labels.AddKey),
+                new UIText(EffectiveLabels.AddKey),
             ],
         };
         addBtn.Attributes["data-slot"] = "arc-provider-keys-add";
@@ -1886,7 +1892,7 @@ public sealed partial class ProviderKeys : Component
             Ref = row.CancelBtnRef,
             Class = "inline-flex h-9 items-center justify-center rounded-[10px] border border-border bg-surface-muted px-3 text-[12.5px] font-medium text-secondary hover:text-foreground cursor-pointer",
             OnClick = _ => CloseForm(row),
-            Children = [new UIText(_labels.Cancel)],
+            Children = [new UIText(EffectiveLabels.Cancel)],
         };
         cancelBtn.Attributes["data-slot"] = "arc-provider-keys-cancel";
 

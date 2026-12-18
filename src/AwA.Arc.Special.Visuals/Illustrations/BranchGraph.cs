@@ -4,6 +4,7 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -130,7 +131,13 @@ public sealed partial class BranchGraph : Component
     public bool AreControlsVisible { get; set; } = true;
     public bool ShowPlaybackControls { get; set; } = true;
     public double Speed { get; set; } = 1.0;
-    public BranchGraphLabels? Labels { get; set; }
+    private BranchGraphLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public BranchGraphLabels Labels
+    {
+        get => _labelsOverride ?? BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
     public BranchGraphCommit? SelectedCommit { get; set; }
     public ArcMotionLevel? MotionLevelOverride { get; set; }
     public Action<BranchGraphStrategy>? OnStrategyChanged { get; set; }
@@ -153,8 +160,15 @@ public sealed partial class BranchGraph : Component
     internal BranchGraphStageEngine StageEngine => _engine;
     internal BranchGraphModel? GraphModel => _model;
 
-    private BranchGraphLabels EffectiveLabels => Labels ?? s_defaultLabels;
-    private static readonly BranchGraphLabels s_defaultLabels = new();
+    private BranchGraphLabels EffectiveLabels => Labels ?? BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+
+    private void RefreshLabels()
+    {
+        if (_labelsOverride is null)
+        {
+            _ = BranchGraphLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        }
+    }
 
     private string? EffectiveTitle => !string.IsNullOrWhiteSpace(PullRequestTitle)
         ? PullRequestTitle
@@ -171,6 +185,7 @@ public sealed partial class BranchGraph : Component
 
     protected override void OnMount()
     {
+        RefreshLabels();
         BranchGraphStrategy initial = Strategy ?? DefaultStrategy;
         _strategy.Value = initial;
         _lastControlledStrategy = Strategy;
@@ -386,7 +401,7 @@ public sealed partial class BranchGraph : Component
         hc.Add(PullRequestNumber);
         hc.Add(SourceBranch, StringComparer.Ordinal);
         hc.Add(TargetBranch, StringComparer.Ordinal);
-        hc.Add(Labels);
+        hc.Add(EffectiveLabels);
         return hc.ToHashCode();
     }
 
@@ -602,6 +617,7 @@ public sealed partial class BranchGraph : Component
 
     protected override Node Build()
     {
+        RefreshLabels();
         SyncProps();
         var tokens = ArcThemeManager.Tokens;
         var labels = EffectiveLabels;

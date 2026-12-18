@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -109,6 +110,65 @@ public sealed record ControlCenterState(
 /// </summary>
 public sealed class ControlCenterLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ControlCenterLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ControlCenterLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ControlCenterLabels();
+        return new ControlCenterLabels
+        {
+            PanelName = ArcLocalization.Text(localization, "arc.ControlCenter.PanelName", d.PanelName),
+            FocusTitle = ArcLocalization.Text(localization, "arc.ControlCenter.FocusTitle", d.FocusTitle),
+            NotificationsTitle = ArcLocalization.Text(localization, "arc.ControlCenter.NotificationsTitle", d.NotificationsTitle),
+            PresentingTitle = ArcLocalization.Text(localization, "arc.ControlCenter.PresentingTitle", d.PresentingTitle),
+            Off = ArcLocalization.Text(localization, "arc.ControlCenter.Off", d.Off),
+            NotificationsPaused = ArcLocalization.Text(localization, "arc.ControlCenter.NotificationsPaused", d.NotificationsPaused),
+            PresentingOn = ArcLocalization.Text(localization, "arc.ControlCenter.PresentingOn", d.PresentingOn),
+            VolumeLabel = ArcLocalization.Text(localization, "arc.ControlCenter.VolumeLabel", d.VolumeLabel),
+            TextSizeLabel = ArcLocalization.Text(localization, "arc.ControlCenter.TextSizeLabel", d.TextSizeLabel),
+            TextPreview = ArcLocalization.Text(localization, "arc.ControlCenter.TextPreview", d.TextPreview),
+            FocusSettingsName = ArcLocalization.Text(localization, "arc.ControlCenter.FocusSettingsName", d.FocusSettingsName),
+            ChannelSettingsName = ArcLocalization.Text(localization, "arc.ControlCenter.ChannelSettingsName", d.ChannelSettingsName),
+            Close = ArcLocalization.Text(localization, "arc.ControlCenter.Close", d.Close),
+            ModeGroupName = ArcLocalization.Text(localization, "arc.ControlCenter.ModeGroupName", d.ModeGroupName),
+            SessionLengthName = ArcLocalization.Text(localization, "arc.ControlCenter.SessionLengthName", d.SessionLengthName),
+            MinutesUnit = ArcLocalization.Text(localization, "arc.ControlCenter.MinutesUnit", d.MinutesUnit),
+            StartSession = ArcLocalization.Text(localization, "arc.ControlCenter.StartSession", d.StartSession),
+            UpdateSession = ArcLocalization.Text(localization, "arc.ControlCenter.UpdateSession", d.UpdateSession),
+            EndSession = ArcLocalization.Text(localization, "arc.ControlCenter.EndSession", d.EndSession),
+            AllNotifications = ArcLocalization.Text(localization, "arc.ControlCenter.AllNotifications", d.AllNotifications),
+            AllNotificationsDescription = ArcLocalization.Text(localization, "arc.ControlCenter.AllNotificationsDescription", d.AllNotificationsDescription),
+            FormatTime = time => time.ToString(
+                ArcLocalization.Text(localization, "arc.ControlCenter.FormatTime", "h:mm tt"), CultureInfo.InvariantCulture),
+            Until = time => ArcLocalization.Text(localization, "arc.ControlCenter.Until", "Until {0}", time),
+            ChannelCount = (on, total) => ArcLocalization.Text(
+                localization, "arc.ControlCenter.ChannelCount", "{0} of {1} channels", on, total),
+            Percent = value => ArcLocalization.Text(
+                localization, "arc.ControlCenter.Percent", "{0}%", value.ToString(CultureInfo.InvariantCulture)),
+            DialValueText = (minutes, time) => ArcLocalization.Text(
+                localization, "arc.ControlCenter.DialValueText", "{0} minutes, until {1}",
+                minutes.ToString(CultureInfo.InvariantCulture), time),
+            PeopleSentence = names => names.Count switch
+            {
+                0 => string.Empty,
+                1 => ArcLocalization.Text(localization, "arc.ControlCenter.PeopleSentenceOne", "Always let through: {0}", names[0]),
+                2 => ArcLocalization.Text(localization, "arc.ControlCenter.PeopleSentenceTwo", "Always let through: {0} and {1}", names[0], names[1]),
+                3 => ArcLocalization.Text(localization, "arc.ControlCenter.PeopleSentenceThree", "Always let through: {0}, {1} and {2}",
+                    names[0], names[1], names[2]),
+                _ => ArcLocalization.Text(localization, "arc.ControlCenter.PeopleSentenceMore", "Always let through: {0}, {1} and {2} more",
+                    names[0], names[1], (names.Count - 2).ToString(CultureInfo.InvariantCulture)),
+            },
+        };
+    }
+
     /// <summary>The panel's accessible name ("Quick settings").</summary>
     public string PanelName { get; set; } = "Quick settings";
 

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,78 @@ public sealed class TldrToggleLabels
 {
     /// <summary>The English defaults.</summary>
     public static TldrToggleLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TldrToggleLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TldrToggleLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new TldrToggleLabels
+        {
+            Full = ArcLocalization.Text(localization, "arc.TldrToggle.Full", d.Full),
+            Summary = ArcLocalization.Text(localization, "arc.TldrToggle.Summary", d.Summary),
+            KeyPoints = ArcLocalization.Text(localization, "arc.TldrToggle.KeyPoints", d.KeyPoints),
+            ModeGroup = ArcLocalization.Text(localization, "arc.TldrToggle.ModeGroup", d.ModeGroup),
+            Length = ArcLocalization.Text(localization, "arc.TldrToggle.Length", d.Length),
+            LengthValue = (mode, length) => mode == TldrMode.KeyPoints
+                ? ArcLocalization.Text(localization, "arc.TldrToggle.LengthValuePoints", "{0} points",
+                    TldrToggleToken.PointCountFor(length))
+                : ArcLocalization.Text(localization, "arc.TldrToggle.LengthValueWords", "~{0} words",
+                    TldrToggleToken.TargetWordsFor(length)),
+            ReadingTime = minutes => ArcLocalization.Text(localization, "arc.TldrToggle.ReadingTime", "{0} min read", minutes),
+            Reading = ArcLocalization.Text(localization, "arc.TldrToggle.Reading", d.Reading),
+            Thinking = ArcLocalization.Text(localization, "arc.TldrToggle.Thinking", d.Thinking),
+            Writing = ArcLocalization.Text(localization, "arc.TldrToggle.Writing", d.Writing),
+            FullArticle = ArcLocalization.Text(localization, "arc.TldrToggle.FullArticle", d.FullArticle),
+            Words = words => words == 1
+                ? ArcLocalization.Text(localization, "arc.TldrToggle.WordsOne", "1 word")
+                : ArcLocalization.Text(localization, "arc.TldrToggle.Words", "{0} words", words),
+            Points = points => points == 1
+                ? ArcLocalization.Text(localization, "arc.TldrToggle.PointsOne", "1 key point")
+                : ArcLocalization.Text(localization, "arc.TldrToggle.Points", "{0} key points", points),
+            Stopped = ArcLocalization.Text(localization, "arc.TldrToggle.Stopped", d.Stopped),
+            Failed = ArcLocalization.Text(localization, "arc.TldrToggle.Failed", d.Failed),
+            Stop = ArcLocalization.Text(localization, "arc.TldrToggle.Stop", d.Stop),
+            Regenerate = ArcLocalization.Text(localization, "arc.TldrToggle.Regenerate", d.Regenerate),
+            Copy = ArcLocalization.Text(localization, "arc.TldrToggle.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.TldrToggle.Copied", d.Copied),
+            TryAgain = ArcLocalization.Text(localization, "arc.TldrToggle.TryAgain", d.TryAgain),
+            FailedMessage = ArcLocalization.Text(localization, "arc.TldrToggle.FailedMessage", d.FailedMessage),
+            StoppedEarly = ArcLocalization.Text(localization, "arc.TldrToggle.StoppedEarly", d.StoppedEarly),
+            Empty = ArcLocalization.Text(localization, "arc.TldrToggle.Empty", d.Empty),
+            JumpTo = (number, point) => ArcLocalization.Text(localization, "arc.TldrToggle.JumpTo", "Jump to paragraph {0}: {1}", number, point),
+            JumpTip = number => ArcLocalization.Text(localization, "arc.TldrToggle.JumpTip", "Jump to paragraph {0}", number),
+            Summarizing = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.TldrToggle.Summarizing", "Summarizing")
+                : ArcLocalization.Text(localization, "arc.TldrToggle.SummarizingWith", "Summarizing with {0}", model),
+            SummaryReady = words => ArcLocalization.Text(localization, "arc.TldrToggle.SummaryReady", "Summary ready, {0} words", words),
+            PointsReady = points => ArcLocalization.Text(localization, "arc.TldrToggle.PointsReady", "{0} key points ready", points),
+            Simulated = ArcLocalization.Text(localization, "arc.TldrToggle.Simulated", d.Simulated),
+            ReductionPill = (articleWords, summaryWords) =>
+            {
+                if (articleWords <= 0 || summaryWords <= 0 || summaryWords >= articleWords) return string.Empty;
+                int pct = Math.Clamp((int)Math.Round((1.0 - summaryWords / (double)articleWords) * 100.0), 1, 99);
+                double savedSeconds = (articleWords - summaryWords) * 60.0 / TldrToggleToken.WordsPerMinute;
+                if (savedSeconds >= 60.0)
+                {
+                    int mins = Math.Max(1, (int)Math.Round(savedSeconds / 60.0));
+                    return ArcLocalization.Text(localization, "arc.TldrToggle.ReductionPillMinutes",
+                        "-{0}% · ~{1} min saved", pct, mins);
+                }
+                int secs = Math.Max(5, (int)(Math.Round(savedSeconds / 5.0) * 5.0));
+                return ArcLocalization.Text(localization, "arc.TldrToggle.ReductionPillSeconds",
+                    "-{0}% · ~{1}s saved", pct, secs);
+            },
+        };
+    }
 
     /// <summary>The mode switch's segment for the article.</summary>
     public string Full { get; init; } = "Full";

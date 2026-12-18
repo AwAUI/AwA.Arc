@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -83,6 +84,29 @@ public sealed class DnsResolutionStepChangedEventArgs : EventArgs
 /// <summary>The names the playback buttons of <see cref="DnsResolution"/> carry (and their tooltips / accessible names).</summary>
 public sealed class DnsResolutionPlaybackLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static DnsResolutionPlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DnsResolutionPlaybackLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new DnsResolutionPlaybackLabels();
+        return new DnsResolutionPlaybackLabels
+        {
+            Play = ArcLocalization.Text(localization, "arc.DnsResolution.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.DnsResolution.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.DnsResolution.Replay", d.Replay),
+            Step = ArcLocalization.Text(localization, "arc.DnsResolution.Step", d.Step),
+            Restart = ArcLocalization.Text(localization, "arc.DnsResolution.Restart", d.Restart),
+        };
+    }
+
     /// <summary>The play button while the story is paused or ready.</summary>
     public string Play { get; set; } = "Play";
 
@@ -106,6 +130,64 @@ public sealed class DnsResolutionPlaybackLabels
 /// </summary>
 public sealed class DnsResolutionLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static DnsResolutionLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static DnsResolutionLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new DnsResolutionLabels();
+        return new DnsResolutionLabels
+        {
+            Ready = ArcLocalization.Text(localization, "arc.DnsResolution.Ready", d.Ready),
+            Resolving = ArcLocalization.Text(localization, "arc.DnsResolution.Resolving", d.Resolving),
+            Paused = ArcLocalization.Text(localization, "arc.DnsResolution.Paused", d.Paused),
+            Resolved = ArcLocalization.Text(localization, "arc.DnsResolution.Resolved", d.Resolved),
+            Speed = ArcLocalization.Text(localization, "arc.DnsResolution.Speed", d.Speed),
+            Client = ArcLocalization.Text(localization, "arc.DnsResolution.Client", d.Client),
+            Resolver = ArcLocalization.Text(localization, "arc.DnsResolution.Resolver", d.Resolver),
+            ResolverNote = ArcLocalization.Text(localization, "arc.DnsResolution.ResolverNote", d.ResolverNote),
+            Root = ArcLocalization.Text(localization, "arc.DnsResolution.Root", d.Root),
+            Tld = ArcLocalization.Text(localization, "arc.DnsResolution.Tld", d.Tld),
+            Authoritative = ArcLocalization.Text(localization, "arc.DnsResolution.Authoritative", d.Authoritative),
+            Cache = ArcLocalization.Text(localization, "arc.DnsResolution.Cache", d.Cache),
+            CacheEmpty = ArcLocalization.Text(localization, "arc.DnsResolution.CacheEmpty", d.CacheEmpty),
+            RoundTrips = ArcLocalization.Text(localization, "arc.DnsResolution.RoundTrips", d.RoundTrips),
+            LookupTime = ArcLocalization.Text(localization, "arc.DnsResolution.LookupTime", d.LookupTime),
+            Ask = domain => ArcLocalization.Text(localization, "arc.DnsResolution.Ask", "Where is {0}?", domain),
+            NotCached = ArcLocalization.Text(localization, "arc.DnsResolution.NotCached", d.NotCached),
+            FoundInCache = ArcLocalization.Text(localization, "arc.DnsResolution.FoundInCache", d.FoundInCache),
+            ReferToTld = tld => ArcLocalization.Text(localization, "arc.DnsResolution.ReferToTld", "Ask the {0} servers", tld),
+            ReferToZone = server => ArcLocalization.Text(localization, "arc.DnsResolution.ReferToZone", "Ask {0}", server),
+            Answer = (address, ttl) => ArcLocalization.Text(localization, "arc.DnsResolution.Answer",
+                "{0}, keep it {1} s", address, ttl),
+            ReadyCaption = domain => ArcLocalization.Text(localization, "arc.DnsResolution.ReadyCaption",
+                "How a browser finds the address of {0}, one name server at a time.", domain),
+            QueryCaption = domain => ArcLocalization.Text(localization, "arc.DnsResolution.QueryCaption",
+                "The browser asks its recursive resolver for {0}. Its cache is empty, so the resolver starts at the top.", domain),
+            RootCaption = tld => ArcLocalization.Text(localization, "arc.DnsResolution.RootCaption",
+                "A root server does not know the address, but it knows who runs {0} and sends the resolver there.", tld),
+            TldCaption = (tld, zone) => ArcLocalization.Text(localization, "arc.DnsResolution.TldCaption",
+                "The {0} server does not know it either. It names the servers that hold the records for {1}.", tld, zone),
+            AuthoritativeCaption = (domain, address) => ArcLocalization.Text(localization, "arc.DnsResolution.AuthoritativeCaption",
+                "The authoritative server owns the record: {0} is at {1}.", domain, address),
+            AnswerCaption = (address, ttl) => ArcLocalization.Text(localization, "arc.DnsResolution.AnswerCaption",
+                "The resolver keeps the answer for {1} seconds and hands {0} to the browser.", address, ttl),
+            CachedCaption = ArcLocalization.Text(localization, "arc.DnsResolution.CachedCaption", d.CachedCaption),
+            DoneCaption = (first, cached) => cached > 0
+                ? ArcLocalization.Text(localization, "arc.DnsResolution.DoneCaptionCached",
+                    "The first lookup took {0} ms over four round trips. From the cache it took {1} ms.", first, cached)
+                : ArcLocalization.Text(localization, "arc.DnsResolution.DoneCaption",
+                    "The first lookup took {0} ms over four round trips. Until the answer expires, the cache answers at once.", first, cached),
+        };
+    }
+
     /// <summary>The status before the story starts.</summary>
     public string Ready { get; set; } = "Ready";
 
