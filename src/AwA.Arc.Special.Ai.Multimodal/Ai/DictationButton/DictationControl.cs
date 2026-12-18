@@ -81,7 +81,13 @@ public sealed partial class DictationControl : Component
     public double MaxDuration { get; set; } = 120.0;
 
     /// <summary>Customizable labels, error copy, time formatter, and screen-reader announcements.</summary>
-    public DictationButtonLabels? Labels { get; set; }
+    private DictationButtonLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public DictationButtonLabels Labels
+    {
+        get => _labelsOverride ?? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Disables interaction when true.</summary>
     public bool Disabled { get; set; }
@@ -147,7 +153,8 @@ public sealed partial class DictationControl : Component
     internal DictationWaveformEngine WaveformEngine => _pill.Waveform;
     internal bool HadFocusAtStop => _focusAtStop;
 
-    private DictationButtonLabels EffectiveLabels => Labels ?? DictationButtonLabels.Default;
+    private DictationButtonLabels EffectiveLabels =>
+        Labels ?? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Starts dictating (from idle, denied, or error).</summary>
     public void Start()
@@ -225,6 +232,7 @@ public sealed partial class DictationControl : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? DictationButtonLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();

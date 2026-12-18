@@ -294,9 +294,10 @@ public sealed partial class CubeMascot : Component
     }
 
     /// <summary>Localized status words and label pattern for accessibility.</summary>
-    public CubeMascotLabels? Labels
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CubeMascotLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
             if (ReferenceEquals(_labels, value))
@@ -353,9 +354,12 @@ public sealed partial class CubeMascot : Component
     /// <summary>The status the cube currently shows: <see cref="Status"/>, or the active self-play step while unset.</summary>
     public CubeMascotStatus EffectiveStatus => _engine.EffectiveStatus;
 
+    private CubeMascotLabels EffectiveLabels =>
+        _labels ?? CubeMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+
     /// <summary>Resolved accessible name built from <see cref="AccessibleName"/> or <see cref="Labels"/>.</summary>
     public string SpokenName => string.IsNullOrEmpty(_accessibleName)
-        ? (_labels ?? CubeMascotLabels.Default).LabelFor(
+        ? EffectiveLabels.LabelFor(
             string.IsNullOrEmpty(_assistantName) ? "Assistant" : _assistantName,
             _engine.EffectiveStatus)
         : _accessibleName;
@@ -613,6 +617,7 @@ public sealed partial class CubeMascot : Component
     protected override Node Build()
     {
         BuildCount++;
+        _ = Labels is null ? CubeMascotLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
 
         // Subscribe to theme and motion level changes so appearance/accent/motion updates propagate immediately.
         var tokens = ArcThemeManager.Tokens;

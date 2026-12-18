@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -12,6 +13,84 @@ public sealed class PiiRedactionLabels
 {
     /// <summary>The English defaults.</summary>
     public static PiiRedactionLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static PiiRedactionLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PiiRedactionLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new PiiRedactionLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.PiiRedaction.Title", d.Title),
+            CardName = ArcLocalization.Text(localization, "arc.PiiRedaction.CardName", d.CardName),
+            Simulated = ArcLocalization.Text(localization, "arc.PiiRedaction.Simulated", d.Simulated),
+            SimulatedNotice = ArcLocalization.Text(localization, "arc.PiiRedaction.SimulatedNotice", d.SimulatedNotice),
+            Message = ArcLocalization.Text(localization, "arc.PiiRedaction.Message", d.Message),
+            SafePrompt = ArcLocalization.Text(localization, "arc.PiiRedaction.SafePrompt", d.SafePrompt),
+            Original = ArcLocalization.Text(localization, "arc.PiiRedaction.Original", d.Original),
+            Placeholder = ArcLocalization.Text(localization, "arc.PiiRedaction.Placeholder", d.Placeholder),
+            ShowOriginal = ArcLocalization.Text(localization, "arc.PiiRedaction.ShowOriginal", d.ShowOriginal),
+            Name = ArcLocalization.Text(localization, "arc.PiiRedaction.Name", d.Name),
+            Email = ArcLocalization.Text(localization, "arc.PiiRedaction.Email", d.Email),
+            Phone = ArcLocalization.Text(localization, "arc.PiiRedaction.Phone", d.Phone),
+            Card = ArcLocalization.Text(localization, "arc.PiiRedaction.Card", d.Card),
+            Ssn = ArcLocalization.Text(localization, "arc.PiiRedaction.Ssn", d.Ssn),
+            ApiKey = ArcLocalization.Text(localization, "arc.PiiRedaction.ApiKey", d.ApiKey),
+            IpAddress = ArcLocalization.Text(localization, "arc.PiiRedaction.IpAddress", d.IpAddress),
+            NotChecked = ArcLocalization.Text(localization, "arc.PiiRedaction.NotChecked", d.NotChecked),
+            Checking = ArcLocalization.Text(localization, "arc.PiiRedaction.Checking", d.Checking),
+            NoneFound = ArcLocalization.Text(localization, "arc.PiiRedaction.NoneFound", d.NoneFound),
+            FilterOff = ArcLocalization.Text(localization, "arc.PiiRedaction.FilterOff", d.FilterOff),
+            Tokens = tokens => tokens.Count switch
+            {
+                0 => string.Empty,
+                1 => ArcLocalization.Text(localization, "arc.PiiRedaction.TokensOne", "{0}", tokens[0]),
+                _ => ArcLocalization.Text(
+                    localization, "arc.PiiRedaction.Tokens", "{0} +{1}", tokens[0], tokens.Count - 1),
+            },
+            MaskedBadge = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.PiiRedaction.MaskedBadgeOne", "1 masked")
+                : ArcLocalization.Text(localization, "arc.PiiRedaction.MaskedBadge", "{0} masked", count),
+            MarkName = (type, token) => ArcLocalization.Text(
+                localization, "arc.PiiRedaction.MarkName", "{0}, redacted as {1}", type, token),
+            You = ArcLocalization.Text(localization, "arc.PiiRedaction.You", d.You),
+            Model = ArcLocalization.Text(localization, "arc.PiiRedaction.Model", d.Model),
+            ReplyPlaceholder = ArcLocalization.Text(localization, "arc.PiiRedaction.ReplyPlaceholder", d.ReplyPlaceholder),
+            Scan = ArcLocalization.Text(localization, "arc.PiiRedaction.Scan", d.Scan),
+            Stop = ArcLocalization.Text(localization, "arc.PiiRedaction.Stop", d.Stop),
+            Send = ArcLocalization.Text(localization, "arc.PiiRedaction.Send", d.Send),
+            RunAgain = ArcLocalization.Text(localization, "arc.PiiRedaction.RunAgain", d.RunAgain),
+            Retry = ArcLocalization.Text(localization, "arc.PiiRedaction.Retry", d.Retry),
+            Reset = ArcLocalization.Text(localization, "arc.PiiRedaction.Reset", d.Reset),
+            Copy = ArcLocalization.Text(localization, "arc.PiiRedaction.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.PiiRedaction.Copied", d.Copied),
+            Ready = ArcLocalization.Text(localization, "arc.PiiRedaction.Ready", d.Ready),
+            Scanning = ArcLocalization.Text(localization, "arc.PiiRedaction.Scanning", d.Scanning),
+            Redacted = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.PiiRedaction.RedactedOne", "1 item redacted")
+                : ArcLocalization.Text(localization, "arc.PiiRedaction.Redacted", "{0} items redacted", count),
+            NothingFound = ArcLocalization.Text(localization, "arc.PiiRedaction.NothingFound", d.NothingFound),
+            Sending = ArcLocalization.Text(localization, "arc.PiiRedaction.Sending", d.Sending),
+            Thinking = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.PiiRedaction.ThinkingNoModel", "Waiting for the model")
+                : ArcLocalization.Text(localization, "arc.PiiRedaction.Thinking", "Waiting for {0}", model),
+            Streaming = model => string.IsNullOrWhiteSpace(model)
+                ? ArcLocalization.Text(localization, "arc.PiiRedaction.StreamingNoModel", "The model is replying")
+                : ArcLocalization.Text(localization, "arc.PiiRedaction.Streaming", "{0} is replying", model),
+            Restoring = ArcLocalization.Text(localization, "arc.PiiRedaction.Restoring", d.Restoring),
+            Done = ArcLocalization.Text(localization, "arc.PiiRedaction.Done", d.Done),
+            Stopped = ArcLocalization.Text(localization, "arc.PiiRedaction.Stopped", d.Stopped),
+            Failed = ArcLocalization.Text(localization, "arc.PiiRedaction.Failed", d.Failed),
+        };
+    }
 
     /// <summary>The card's title and the guard node of the flow.</summary>
     public string Title { get; init; } = "PII guard";

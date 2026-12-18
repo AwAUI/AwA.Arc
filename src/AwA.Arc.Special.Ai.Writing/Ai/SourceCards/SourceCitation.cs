@@ -27,6 +27,8 @@ public sealed partial class SourceCitation : Component
     private SourceCards? _owner;
     private bool _highlighted;
     private bool _hovered;
+    private SourceCardsLabels EffectiveLabels =>
+        SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private string _accessibleName = SourceCardsLabels.Default.CitationName(1, null, null);
     private int _number = 1;
     private int _buildCount;
@@ -41,7 +43,7 @@ public sealed partial class SourceCitation : Component
             _number = value;
             if (_owner is null)
             {
-                SetAccessibleName(SourceCardsLabels.Default.CitationName(value, null, null));
+                SetAccessibleName(EffectiveLabels.CitationName(value, null, null));
             }
             else
             {
@@ -96,7 +98,7 @@ public sealed partial class SourceCitation : Component
         else
         {
             _owner = null;
-            SetAccessibleName(SourceCardsLabels.Default.CitationName(_number, null, null));
+            SetAccessibleName(EffectiveLabels.CitationName(_number, null, null));
         }
         SyncVisualImperative();
         OnReady?.Invoke(this);
@@ -118,6 +120,7 @@ public sealed partial class SourceCitation : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = SourceCardsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         if (_owner is null && TryUse<SourceCards>(out var owner))
         {
             _owner = owner;
@@ -125,7 +128,7 @@ public sealed partial class SourceCitation : Component
 
         string initialName = _owner is not null
             ? _owner.ComputeCitationName(_number)
-            : SourceCardsLabels.Default.CitationName(_number, null, null);
+            : EffectiveLabels.CitationName(_number, null, null);
         _accessibleName = initialName;
 
         var label = new UIText(NumberText)

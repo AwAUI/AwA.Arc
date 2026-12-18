@@ -67,7 +67,28 @@ public sealed record ObservabilityTraceLabels(
     string Slow = "Slow",
     string Error = "Error",
     string Spans = "spans",
-    string Services = "services");
+    string Services = "services")
+{
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ObservabilityTraceLabels FromLocalization(AwAUI.Localization.LocalizationManager localization)
+    {
+        System.ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ObservabilityTraceLabels CreateLocalized(AwAUI.Localization.LocalizationManager localization)
+    {
+        System.ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ObservabilityTraceLabels();
+        return new ObservabilityTraceLabels(
+            ArcLocalization.Text(localization, "arc.ObservabilityTrace.Slow", d.Slow),
+            ArcLocalization.Text(localization, "arc.ObservabilityTrace.Error", d.Error),
+            ArcLocalization.Text(localization, "arc.ObservabilityTrace.Spans", d.Spans),
+            ArcLocalization.Text(localization, "arc.ObservabilityTrace.Services", d.Services));
+    }
+}
 
 /// <summary>
 /// An animated distributed trace illustration. A playhead sweeps the trace and the waterfall builds itself span by span:
@@ -163,7 +184,13 @@ public sealed partial class ObservabilityTrace : Component
     public string? Title { get; set; }
 
     /// <summary>Word before the slow duration, badge text for a failed span without text, and the counts in the header.</summary>
-    public ObservabilityTraceLabels? Labels { get; set; }
+    private ObservabilityTraceLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ObservabilityTraceLabels Labels
+    {
+        get => _labelsOverride ?? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Multiplies the pace (default 1). At 1 the trace builds in about 4.6 seconds and the loop takes about 9.5. 0 holds still.</summary>
     public double Speed { get; set; } = 1.0;
@@ -218,9 +245,8 @@ public sealed partial class ObservabilityTrace : Component
 
     private bool Animates => EffectiveMotion == ArcMotionLevel.Full;
 
-    private ObservabilityTraceLabels EffectiveLabels => Labels ?? s_defaultLabels;
-
-    private static readonly ObservabilityTraceLabels s_defaultLabels = new();
+    private ObservabilityTraceLabels EffectiveLabels =>
+        Labels ?? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private double TargetSpeed
     {
@@ -482,6 +508,7 @@ public sealed partial class ObservabilityTrace : Component
     protected override Node Build()
     {
         _ = _overlayRevision.Value;
+        _ = _labelsOverride is null ? ObservabilityTraceLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _ = ArcThemeManager.Tokens;          // repaint on theme changes
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         bool animates = motion == ArcMotionLevel.Full;

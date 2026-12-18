@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -82,6 +83,92 @@ public sealed class ModelTrainingIterationEventArgs : EventArgs
 /// </summary>
 public sealed class ModelTrainingLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ModelTrainingLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ModelTrainingLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ModelTrainingLabels();
+        return new ModelTrainingLabels
+        {
+            Steps =
+            [
+                ArcLocalization.Text(localization, "arc.ModelTraining.StepsBatch", d.Steps[0]),
+                ArcLocalization.Text(localization, "arc.ModelTraining.StepsForward", d.Steps[1]),
+                ArcLocalization.Text(localization, "arc.ModelTraining.StepsBackward", d.Steps[2]),
+                ArcLocalization.Text(localization, "arc.ModelTraining.StepsEpochs", d.Steps[3]),
+                ArcLocalization.Text(localization, "arc.ModelTraining.StepsEvaluate", d.Steps[4]),
+            ],
+            StepsName = ArcLocalization.Text(localization, "arc.ModelTraining.StepsName", d.StepsName),
+            StepName = (step, count, name) => ArcLocalization.Text(localization, "arc.ModelTraining.StepName",
+                "Step {0} of {1}: {2}", step, count, name),
+            TrainingSet = ArcLocalization.Text(localization, "arc.ModelTraining.TrainingSet", d.TrainingSet),
+            HeldOutSet = ArcLocalization.Text(localization, "arc.ModelTraining.HeldOutSet", d.HeldOutSet),
+            Unit = ArcLocalization.Text(localization, "arc.ModelTraining.Unit", d.Unit),
+            SampleCount = (count, unit) => ArcLocalization.Text(localization, "arc.ModelTraining.SampleCount",
+                "{0} {1}", count.ToString("N0", CultureInfo.InvariantCulture), unit),
+            Input = ArcLocalization.Text(localization, "arc.ModelTraining.Input", d.Input),
+            Hidden = ArcLocalization.Text(localization, "arc.ModelTraining.Hidden", d.Hidden),
+            Output = ArcLocalization.Text(localization, "arc.ModelTraining.Output", d.Output),
+            LossCurve = ArcLocalization.Text(localization, "arc.ModelTraining.LossCurve", d.LossCurve),
+            Epoch = ArcLocalization.Text(localization, "arc.ModelTraining.Epoch", d.Epoch),
+            NoBatch = ArcLocalization.Text(localization, "arc.ModelTraining.NoBatch", d.NoBatch),
+            StartedAt = loss => ArcLocalization.Text(localization, "arc.ModelTraining.StartedAt",
+                "From {0}", loss.ToString("0.00", CultureInfo.InvariantCulture)),
+            EpochOf = epochs => ArcLocalization.Text(localization, "arc.ModelTraining.EpochOf",
+                "of {0}", epochs),
+            Validation = loss => ArcLocalization.Text(localization, "arc.ModelTraining.Validation",
+                "Validation {0}", loss.ToString("0.00", CultureInfo.InvariantCulture)),
+            Evaluation = ArcLocalization.Text(localization, "arc.ModelTraining.Evaluation", d.Evaluation),
+            TargetReadout = target => ArcLocalization.Text(localization, "arc.ModelTraining.TargetReadout",
+                "Target {0}%", target.ToString("0.#", CultureInfo.InvariantCulture)),
+            Pending = ArcLocalization.Text(localization, "arc.ModelTraining.Pending", d.Pending),
+            Scoring = ArcLocalization.Text(localization, "arc.ModelTraining.Scoring", d.Scoring),
+            Passed = ArcLocalization.Text(localization, "arc.ModelTraining.Passed", d.Passed),
+            BelowTarget = ArcLocalization.Text(localization, "arc.ModelTraining.BelowTarget", d.BelowTarget),
+            TrainingDetail = (samples, unit, batch) => ArcLocalization.Text(localization,
+                "arc.ModelTraining.TrainingDetail",
+                "{0} {1}, {2} per batch",
+                samples.ToString("N0", CultureInfo.InvariantCulture), unit, batch),
+            HeldOutDetail = (samples, unit) => ArcLocalization.Text(localization,
+                "arc.ModelTraining.HeldOutDetail",
+                "{0} {1} kept out of training",
+                samples.ToString("N0", CultureInfo.InvariantCulture), unit),
+            InputDetail = units => ArcLocalization.Text(localization, "arc.ModelTraining.InputDetail",
+                "{0} features in each sample", units),
+            HiddenDetail = (units, weights) => ArcLocalization.Text(localization,
+                "arc.ModelTraining.HiddenDetail",
+                "{0} units, {1} weights in, ReLU", units, weights),
+            OutputDetail = (first, second) => ArcLocalization.Text(localization,
+                "arc.ModelTraining.OutputDetail", "Softmax: {0} or {1}", first, second),
+            BatchCaption = size => ArcLocalization.Text(localization, "arc.ModelTraining.BatchCaption",
+                "A batch of {0} examples is drawn from the training data. Each step learns from one batch.", size),
+            ForwardCaption = ArcLocalization.Text(localization, "arc.ModelTraining.ForwardCaption", d.ForwardCaption),
+            BackwardCaption = ArcLocalization.Text(localization, "arc.ModelTraining.BackwardCaption", d.BackwardCaption),
+            EpochsCaption = (epochs, first, last) => ArcLocalization.Text(localization,
+                "arc.ModelTraining.EpochsCaption",
+                "The same loop repeats over {0} epochs, and the loss drops from {1} to {2}.",
+                epochs, first.ToString("0.00", CultureInfo.InvariantCulture), last.ToString("0.00", CultureInfo.InvariantCulture)),
+            EvaluateCaption = (accuracy, target, passed) => passed
+                ? ArcLocalization.Text(localization, "arc.ModelTraining.EvaluateCaptionPassed",
+                    "Data the model never saw scores {0}%, clearing the {1}% bar: the model ships.",
+                    accuracy.ToString("0.0", CultureInfo.InvariantCulture), target.ToString("0.#", CultureInfo.InvariantCulture))
+                : ArcLocalization.Text(localization, "arc.ModelTraining.EvaluateCaptionFailed",
+                    "Data the model never saw scores {0}%, short of the {1}% bar: back to training.",
+                    accuracy.ToString("0.0", CultureInfo.InvariantCulture), target.ToString("0.#", CultureInfo.InvariantCulture)),
+            PlayLabel = ArcLocalization.Text(localization, "arc.ModelTraining.PlayLabel", d.PlayLabel),
+            PauseLabel = ArcLocalization.Text(localization, "arc.ModelTraining.PauseLabel", d.PauseLabel),
+            ReplayLabel = ArcLocalization.Text(localization, "arc.ModelTraining.ReplayLabel", d.ReplayLabel),
+        };
+    }
+
     /// <summary>The names of the five steps in the step bar, in order: batch, forward pass, backward pass, epochs, evaluate.</summary>
     public string[] Steps { get; set; } = ["Batch", "Forward pass", "Backward pass", "Epochs", "Evaluate"];
 

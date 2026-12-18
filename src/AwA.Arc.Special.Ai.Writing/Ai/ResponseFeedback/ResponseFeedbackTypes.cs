@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -64,6 +65,52 @@ public sealed class ResponseFeedbackLabels
 {
     /// <summary>The English defaults.</summary>
     public static ResponseFeedbackLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ResponseFeedbackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ResponseFeedbackLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ResponseFeedbackLabels
+        {
+            GoodResponse = ArcLocalization.Text(localization, "arc.ResponseFeedback.GoodResponse", d.GoodResponse),
+            BadResponse = ArcLocalization.Text(localization, "arc.ResponseFeedback.BadResponse", d.BadResponse),
+            NegativeTitle = ArcLocalization.Text(localization, "arc.ResponseFeedback.NegativeTitle", d.NegativeTitle),
+            PositiveTitle = ArcLocalization.Text(localization, "arc.ResponseFeedback.PositiveTitle", d.PositiveTitle),
+            Other = ArcLocalization.Text(localization, "arc.ResponseFeedback.Other", d.Other),
+            OtherPlaceholder = ArcLocalization.Text(localization, "arc.ResponseFeedback.OtherPlaceholder", d.OtherPlaceholder),
+            Submit = ArcLocalization.Text(localization, "arc.ResponseFeedback.Submit", d.Submit),
+            Send = ArcLocalization.Text(localization, "arc.ResponseFeedback.Send", d.Send),
+            Skip = ArcLocalization.Text(localization, "arc.ResponseFeedback.Skip", d.Skip),
+            Cancel = ArcLocalization.Text(localization, "arc.ResponseFeedback.Cancel", d.Cancel),
+            Close = ArcLocalization.Text(localization, "arc.ResponseFeedback.Close", d.Close),
+            TryAgain = ArcLocalization.Text(localization, "arc.ResponseFeedback.TryAgain", d.TryAgain),
+            Note = ArcLocalization.Text(localization, "arc.ResponseFeedback.Note", d.Note),
+            Thanks = ArcLocalization.Text(localization, "arc.ResponseFeedback.Thanks", d.Thanks),
+            ThanksMessage = ArcLocalization.Text(localization, "arc.ResponseFeedback.ThanksMessage", d.ThanksMessage),
+            SimulatedThanks = ArcLocalization.Text(localization, "arc.ResponseFeedback.SimulatedThanks", d.SimulatedThanks),
+            SendFailed = ArcLocalization.Text(localization, "arc.ResponseFeedback.SendFailed", d.SendFailed),
+            RatingFailed = ArcLocalization.Text(localization, "arc.ResponseFeedback.RatingFailed", d.RatingFailed),
+            Sending = ArcLocalization.Text(localization, "arc.ResponseFeedback.Sending", d.Sending),
+            RatedUp = ArcLocalization.Text(localization, "arc.ResponseFeedback.RatedUp", d.RatedUp),
+            RatedDown = ArcLocalization.Text(localization, "arc.ResponseFeedback.RatedDown", d.RatedDown),
+            RatingCleared = ArcLocalization.Text(localization, "arc.ResponseFeedback.RatingCleared", d.RatingCleared),
+            Simulated = ArcLocalization.Text(localization, "arc.ResponseFeedback.Simulated", d.Simulated),
+            CopyReply = ArcLocalization.Text(localization, "arc.ResponseFeedback.CopyReply", d.CopyReply),
+            Copied = ArcLocalization.Text(localization, "arc.ResponseFeedback.Copied", d.Copied),
+            Regenerate = ArcLocalization.Text(localization, "arc.ResponseFeedback.Regenerate", d.Regenerate),
+            Share = ArcLocalization.Text(localization, "arc.ResponseFeedback.Share", d.Share),
+            Undo = ArcLocalization.Text(localization, "arc.ResponseFeedback.Undo", d.Undo),
+        };
+    }
 
     /// <summary>The thumbs up button's accessible name and tooltip.</summary>
     public string GoodResponse { get; init; } = "Good response";

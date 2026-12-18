@@ -132,7 +132,7 @@ public sealed partial class InstallSnippet : Component
     private InstallSnippetPackageManager _pm = InstallSnippetPackageManager.Npm;
     private string? _apiKey;
     private string _keyPlaceholder = "YOUR_API_KEY";
-    private InstallSnippetLabels _labels = InstallSnippetLabels.Default;
+    private InstallSnippetLabels? _labels;
     private double _narrowWidth = InstallSnippetToken.NarrowBreakpoint;
     private double _compactWidth = InstallSnippetToken.CompactBreakpoint;
     private bool _maskApiKey;
@@ -329,12 +329,13 @@ public sealed partial class InstallSnippet : Component
     }
 
     /// <summary>Localized labels for all UI strings and announcements.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public InstallSnippetLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            _labels = value ?? InstallSnippetLabels.Default;
+            _labels = value;
             if (IsMounted)
             {
                 RefreshImperative(animateSwap: false, animateKey: false);
@@ -575,7 +576,8 @@ public sealed partial class InstallSnippet : Component
 
     // ------------------------------------------------------------------ Internal Inspection & Test Hooks
 
-    internal InstallSnippetLabels EffectiveLabels => _labels ?? InstallSnippetLabels.Default;
+    internal InstallSnippetLabels EffectiveLabels =>
+        _labels ?? InstallSnippetLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
     internal IReadOnlyList<InstallSnippetFramework> EffectiveFrameworks =>
         _frameworks is { Count: > 0 } ? _frameworks
@@ -1275,6 +1277,7 @@ public sealed partial class InstallSnippet : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labels is null ? InstallSnippetLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var list = EffectiveFrameworks;
         if (!_frameworkInitialized)
         {

@@ -133,7 +133,9 @@ public sealed partial class ToneTuner : Component
     private TimeSpan _simulatedLatency = TimeSpan.FromMilliseconds(650);
     private bool? _autoPlay;
     private ToneTunerSimulation? _simulation;
-    private ToneTunerLabels _labels = ToneTunerLabels.Default;
+    private ToneTunerLabels? _labels;
+    private ToneTunerLabels EffectiveLabels =>
+        _labels ?? ToneTunerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
@@ -336,12 +338,14 @@ public sealed partial class ToneTuner : Component
     }
 
     /// <summary>All localized labels and formatters.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ToneTunerLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            _labels = value ?? ToneTunerLabels.Default;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
             if (IsMounted) SyncAllImperative(snapSliders: false);
         }
     }
@@ -458,10 +462,10 @@ public sealed partial class ToneTuner : Component
 
     internal string StatusLabel => _status switch
     {
-        ToneTunerStatus.Rewriting => _labels.Rewriting(EffectiveModel),
-        ToneTunerStatus.Rewritten => _labels.Rewritten,
-        ToneTunerStatus.Failed => _labels.Failed,
-        _ => _labels.OriginalDraft,
+        ToneTunerStatus.Rewriting => EffectiveLabels.Rewriting(EffectiveModel),
+        ToneTunerStatus.Rewritten => EffectiveLabels.Rewritten,
+        ToneTunerStatus.Failed => EffectiveLabels.Failed,
+        _ => EffectiveLabels.OriginalDraft,
     };
 
     // ---- Public Imperative Actions ----
@@ -565,6 +569,7 @@ public sealed partial class ToneTuner : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? ToneTunerLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var presets = EffectivePresets;
         _chipRefs.Clear();
         _chipIconRefs.Clear();
@@ -630,7 +635,7 @@ public sealed partial class ToneTuner : Component
         };
         presetRow.Attributes["data-slot"] = "arc-tone-tuner-presets";
         presetRow.Attributes["role"] = "group";
-        presetRow.Attributes["aria-label"] = _labels.Voice;
+        presetRow.Attributes["aria-label"] = EffectiveLabels.Voice;
 
         for (int i = 0; i < presets.Count; i++)
         {
@@ -640,7 +645,7 @@ public sealed partial class ToneTuner : Component
             _chipRefs.Add(chipRef);
             _chipIconRefs.Add(iconRef);
 
-            string label = string.IsNullOrEmpty(preset.Label) ? _labels.VoiceName(preset.Voice) : preset.Label;
+            string label = string.IsNullOrEmpty(preset.Label) ? EffectiveLabels.VoiceName(preset.Voice) : preset.Label;
             var iconWrap = new Div
             {
                 Ref = iconRef,
@@ -668,7 +673,7 @@ public sealed partial class ToneTuner : Component
             "arc-tone-tuner-slider-formality",
             _formalityWrapRef,
             _formalitySurfaceRef,
-            _labels.Formality,
+            EffectiveLabels.Formality,
             _paintFormality,
             isFormality: true);
 
@@ -676,7 +681,7 @@ public sealed partial class ToneTuner : Component
             "arc-tone-tuner-slider-detail",
             _detailWrapRef,
             _detailSurfaceRef,
-            _labels.Detail,
+            EffectiveLabels.Detail,
             _paintDetail,
             isFormality: false);
 
@@ -716,7 +721,7 @@ public sealed partial class ToneTuner : Component
             Ref = _retryBtnRef,
             Class = "inline-flex h-7 shrink-0 items-center justify-center rounded-pill border border-border bg-surface-muted px-2.5 text-xs font-medium text-foreground cursor-pointer",
             OnClick = _ => Retry(),
-            Children = [new UIText(_labels.Retry)],
+            Children = [new UIText(EffectiveLabels.Retry)],
         };
         retryBtn.Attributes["type"] = "button";
         retryBtn.Attributes["data-slot"] = "arc-tone-tuner-retry";
@@ -746,7 +751,7 @@ public sealed partial class ToneTuner : Component
         changesBtn.Attributes["type"] = "button";
         changesBtn.Attributes["role"] = "switch";
         changesBtn.Attributes["aria-checked"] = _showChanges ? "true" : "false";
-        changesBtn.Attributes["aria-label"] = _labels.Changes;
+        changesBtn.Attributes["aria-label"] = EffectiveLabels.Changes;
         changesBtn.Attributes["data-slot"] = "arc-tone-tuner-diff";
 
         var resetBtn = new UIButton
@@ -754,7 +759,7 @@ public sealed partial class ToneTuner : Component
             Ref = _resetBtnRef,
             Class = "inline-flex h-7 shrink-0 items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-secondary cursor-pointer select-none",
             OnClick = _ => Reset(),
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0 pointer-events-none"), new UIText(_labels.Reset)],
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0 pointer-events-none"), new UIText(EffectiveLabels.Reset)],
         };
         resetBtn.Attributes["type"] = "button";
         resetBtn.Attributes["data-slot"] = "arc-tone-tuner-reset";
@@ -773,7 +778,7 @@ public sealed partial class ToneTuner : Component
             Children = [copySurface],
         };
         copyBtn.Attributes["type"] = "button";
-        copyBtn.Attributes["aria-label"] = _labels.Copy;
+        copyBtn.Attributes["aria-label"] = EffectiveLabels.Copy;
         copyBtn.Attributes["data-slot"] = "arc-tone-tuner-copy";
 
         var footer = new Div
@@ -956,7 +961,7 @@ public sealed partial class ToneTuner : Component
     private void ApplyShowChanges()
     {
         _messageEngine.SetShowChanges(_showChanges, EffectiveMotion);
-        _switchEngine.Configure(_showChanges, _labels.Changes, HasDraft, EffectiveMotion, snap: false);
+        _switchEngine.Configure(_showChanges, EffectiveLabels.Changes, HasDraft, EffectiveMotion, snap: false);
         _changesBtnRef.Current?.SetAttributeOverride("aria-checked", _showChanges ? "true" : "false");
         UpdateCountImperative();
         MarkSurfaceDirty(_messageSurfaceRef);
@@ -1157,7 +1162,7 @@ public sealed partial class ToneTuner : Component
         if (id != _requestId) return;
         _error = reason ?? string.Empty;
         _status = ToneTunerStatus.Failed;
-        Announce(_labels.FailedAnnouncement(_error));
+        Announce(EffectiveLabels.FailedAnnouncement(_error));
         UpdateStatusImperative();
         EnsureLoopState();
     }
@@ -1171,7 +1176,7 @@ public sealed partial class ToneTuner : Component
         _status = ToneTunerStatus.Original;
         if (announce)
         {
-            Announce(_labels.BackToOriginal);
+            Announce(EffectiveLabels.BackToOriginal);
             OnToneChanged?.Invoke(ToneSettings.Default, orig);
         }
         UpdateStatusImperative();
@@ -1190,7 +1195,7 @@ public sealed partial class ToneTuner : Component
         _status = ToneTunerStatus.Rewritten;
         if (announce)
         {
-            Announce(_labels.Landed(_labels.Settings(value, _labels), simulated));
+            Announce(EffectiveLabels.Landed(EffectiveLabels.Settings(value, EffectiveLabels), simulated));
         }
         UpdateStatusImperative();
         if (raise)
@@ -1450,10 +1455,10 @@ public sealed partial class ToneTuner : Component
         }
 
         // Sliders
-        string fText = LevelName(_labels.FormalityLevels, _value.F);
-        string dText = LevelName(_labels.DetailLevels, _value.D);
-        _formalityEngine.Configure(_labels.Formality, fText, _value.F, enabled, motion, snapSliders);
-        _detailEngine.Configure(_labels.Detail, dText, _value.D, enabled, motion, snapSliders);
+        string fText = LevelName(EffectiveLabels.FormalityLevels, _value.F);
+        string dText = LevelName(EffectiveLabels.DetailLevels, _value.D);
+        _formalityEngine.Configure(EffectiveLabels.Formality, fText, _value.F, enabled, motion, snapSliders);
+        _detailEngine.Configure(EffectiveLabels.Detail, dText, _value.D, enabled, motion, snapSliders);
 
         if (_formalityWrapRef.Current is { } fEl)
         {
@@ -1469,7 +1474,7 @@ public sealed partial class ToneTuner : Component
         }
 
         // Changes switch
-        _switchEngine.Configure(_showChanges, _labels.Changes, enabled, motion, snapSliders);
+        _switchEngine.Configure(_showChanges, EffectiveLabels.Changes, enabled, motion, snapSliders);
         if (_changesBtnRef.Current is { } chEl)
         {
             chEl.SetAttributeOverride("aria-checked", _showChanges ? "true" : "false");
@@ -1487,7 +1492,7 @@ public sealed partial class ToneTuner : Component
         }
 
         // Copy button
-        _copyEngine.Configure(_labels.Copy, _labels.Copied, _compact);
+        _copyEngine.Configure(EffectiveLabels.Copy, EffectiveLabels.Copied, _compact);
         if (_copyBtnRef.Current is { } copyEl)
         {
             copyEl.SetStyleOverride("opacity", enabled ? "1" : "0.45");
@@ -1507,7 +1512,7 @@ public sealed partial class ToneTuner : Component
     private void UpdateStatusImperative()
     {
         string settingsSuffix = _status == ToneTunerStatus.Rewritten && !_stacked
-            ? "· " + _labels.Settings(_value, _labels)
+            ? "· " + EffectiveLabels.Settings(_value, EffectiveLabels)
             : string.Empty;
         _statusEngine.Update(_status, StatusLabel, settingsSuffix, EffectiveMotion);
         MarkSurfaceDirty(_statusSurfaceRef);
@@ -1527,7 +1532,7 @@ public sealed partial class ToneTuner : Component
     private void UpdateCountImperative()
     {
         bool show = _changedWords > 0 && _showChanges && !_compact && _status != ToneTunerStatus.Original;
-        _countEngine.SetText(show ? _labels.ChangedWords(_changedWords) : string.Empty);
+        _countEngine.SetText(show ? EffectiveLabels.ChangedWords(_changedWords) : string.Empty);
         if (_countWrapRef.Current is { } wrap)
         {
             wrap.SetStyleOverride("display", show ? "block" : "none");

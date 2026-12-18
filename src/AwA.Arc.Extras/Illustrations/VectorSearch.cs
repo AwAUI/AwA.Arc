@@ -5,6 +5,7 @@ using System.Linq;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
@@ -21,6 +22,40 @@ public sealed class VectorSearchResultsChangedEventArgs(string query, IReadOnlyL
 /// <summary>Every visible word of a <see cref="VectorSearch"/> (override for another language or domain).</summary>
 public sealed class VectorSearchLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static VectorSearchLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static VectorSearchLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new VectorSearchLabels();
+        return new VectorSearchLabels
+        {
+            EmbedStep = ArcLocalization.Text(localization, "arc.VectorSearch.EmbedStep", d.EmbedStep),
+            IndexStep = ArcLocalization.Text(localization, "arc.VectorSearch.IndexStep", d.IndexStep),
+            QueryStep = ArcLocalization.Text(localization, "arc.VectorSearch.QueryStep", d.QueryStep),
+            RankStep = ArcLocalization.Text(localization, "arc.VectorSearch.RankStep", d.RankStep),
+            EmbeddedMetric = ArcLocalization.Text(localization, "arc.VectorSearch.EmbeddedMetric", d.EmbeddedMetric),
+            LinksMetric = ArcLocalization.Text(localization, "arc.VectorSearch.LinksMetric", d.LinksMetric),
+            HopsMetric = ArcLocalization.Text(localization, "arc.VectorSearch.HopsMetric", d.HopsMetric),
+            EmbeddingHeading = ArcLocalization.Text(localization, "arc.VectorSearch.EmbeddingHeading", d.EmbeddingHeading),
+            QueryHeading = ArcLocalization.Text(localization, "arc.VectorSearch.QueryHeading", d.QueryHeading),
+            QueryChip = ArcLocalization.Text(localization, "arc.VectorSearch.QueryChip", d.QueryChip),
+            ResultsHeading = ArcLocalization.Text(localization, "arc.VectorSearch.ResultsHeading", d.ResultsHeading),
+            EmbedCaption = ArcLocalization.Text(localization, "arc.VectorSearch.EmbedCaption", d.EmbedCaption),
+            IndexCaption = ArcLocalization.Text(localization, "arc.VectorSearch.IndexCaption", d.IndexCaption),
+            QueryCaption = ArcLocalization.Text(localization, "arc.VectorSearch.QueryCaption", d.QueryCaption),
+            RankCaption = k => ArcLocalization.Text(localization, "arc.VectorSearch.RankCaption", "The {0} closest points are the best matches", k),
+            Summary = ArcLocalization.Text(localization, "arc.VectorSearch.Summary", d.Summary),
+        };
+    }
+
     public string EmbedStep { get; init; } = "Embed";
     public string IndexStep { get; init; } = "Index";
     public string QueryStep { get; init; } = "Query";
@@ -107,7 +142,7 @@ public sealed partial class VectorSearch : Illustration
     private int _dimensions = 1536;
     private bool _controls = true;
     private string? _singleQuery;
-    private VectorSearchLabels _labels = new();
+    private VectorSearchLabels? _labels;
 
     private IReadOnlyList<VectorSearchDocument>? _lastDocsRef;
     private int _lastDocsCount = -1;
@@ -193,11 +228,14 @@ public sealed partial class VectorSearch : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public VectorSearchLabels Labels
     {
-        get => _labels;
-        set => _labels = value ?? new VectorSearchLabels();
+        get => EffectiveLabels;
+        set => _labels = value;
     }
+
+    private VectorSearchLabels EffectiveLabels => _labels ?? VectorSearchLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Current Top-K nearest-neighbor results.</summary>
     public IReadOnlyList<VectorSearchResult> Results => _results;
@@ -576,6 +614,7 @@ public sealed partial class VectorSearch : Illustration
 
     protected override void SyncSubclassProps()
     {
+        _ = _labels is null ? VectorSearchLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureIndexed();
     }
 
@@ -594,7 +633,7 @@ public sealed partial class VectorSearch : Illustration
             _cycleTime = Stage3End - 0.4;
             _activeStep = 3;
             NotifyResults();
-            SetOfficialStep(3, _labels.Summary);
+            SetOfficialStep(3, EffectiveLabels.Summary);
             SetOfficialPhase(1f);
         }
         else
@@ -643,12 +682,13 @@ public sealed partial class VectorSearch : Illustration
 
     private void SetStepWithCaption(int stage)
     {
+        var labels = EffectiveLabels;
         string cap = stage switch
         {
-            0 => _labels.EmbedCaption,
-            1 => _labels.IndexCaption,
-            2 => _labels.QueryCaption,
-            _ => _labels.RankCaption(_topK),
+            0 => labels.EmbedCaption,
+            1 => labels.IndexCaption,
+            2 => labels.QueryCaption,
+            _ => labels.RankCaption(_topK),
         };
         SetOfficialStep(stage, cap);
     }
@@ -776,6 +816,7 @@ public sealed partial class VectorSearch : Illustration
         EnsureIndexed();
         var pal = RendererPalette;
         var tokens = ArcThemeManager.PeekTokens();
+        var labels = EffectiveLabels;
         Color accent = ResolveAccent(tokens);
         Color fg = pal.ColorOf(IllustrationInk.Foreground);
         Color secondary = pal.ColorOf(IllustrationInk.Secondary);
@@ -793,10 +834,10 @@ public sealed partial class VectorSearch : Illustration
         {
             ReadOnlySpan<string> stepLabels =
             [
-                _labels.EmbedStep,
-                _labels.IndexStep,
-                _labels.QueryStep,
-                _labels.RankStep,
+                labels.EmbedStep,
+                labels.IndexStep,
+                labels.QueryStep,
+                labels.RankStep,
             ];
             float stageProg = _activeStep switch
             {
@@ -1045,7 +1086,7 @@ public sealed partial class VectorSearch : Illustration
                 IllustrationArcDrawing.DrawStatusPill(
                     dc, pal, textEngine,
                     new Point(floatingPt.X, floatingPt.Y - 24f),
-                    _labels.QueryChip, fg, false, surface, strongLine, fg, fontSize: 12f, showDot: false);
+                    labels.QueryChip, fg, false, surface, strongLine, fg, fontSize: 12f, showDot: false);
             }
             else if (t >= Stage2End)
             {
@@ -1215,15 +1256,16 @@ public sealed partial class VectorSearch : Illustration
         int latestLandedDoc,
         int revealedMatches)
     {
+        var labels = EffectiveLabels;
         float y = 84f;
 
         // 1. Narrative caption (up to 2 lines)
         string narrative = _activeStep switch
         {
-            0 => _labels.EmbedCaption,
-            1 => _labels.IndexCaption,
-            2 => _labels.QueryCaption,
-            _ => _labels.RankCaption(_topK),
+            0 => labels.EmbedCaption,
+            1 => labels.IndexCaption,
+            2 => labels.QueryCaption,
+            _ => labels.RankCaption(_topK),
         };
         var capL = pal.GetTextSized(textEngine, narrative, 13.5f, FontWeight.Normal, maxWidth: PanelW, maxLines: 2);
         if (capL is not null)
@@ -1236,17 +1278,17 @@ public sealed partial class VectorSearch : Illustration
         dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, new Stroke(1f));
         float colW = PanelW / 3f;
         float metricsH = 62f;
-        DrawMetricCell(dc, pal, textEngine, PanelX, y + 12f, _labels.EmbeddedMetric, $"{embeddedCount}/{totalDocs}", muted, fg);
+        DrawMetricCell(dc, pal, textEngine, PanelX, y + 12f, labels.EmbeddedMetric, $"{embeddedCount}/{totalDocs}", muted, fg);
         dc.DrawLine(new Point(PanelX + colW, y + 6f), new Point(PanelX + colW, y + metricsH - 6f), line, new Stroke(1f));
-        DrawMetricCell(dc, pal, textEngine, PanelX + colW + 12f, y + 12f, _labels.LinksMetric, visibleLinks.ToString(CultureInfo.InvariantCulture), muted, fg);
+        DrawMetricCell(dc, pal, textEngine, PanelX + colW + 12f, y + 12f, labels.LinksMetric, visibleLinks.ToString(CultureInfo.InvariantCulture), muted, fg);
         dc.DrawLine(new Point(PanelX + colW * 2f, y + 6f), new Point(PanelX + colW * 2f, y + metricsH - 6f), line, new Stroke(1f));
-        DrawMetricCell(dc, pal, textEngine, PanelX + colW * 2f + 12f, y + 12f, _labels.HopsMetric, completedHops.ToString(CultureInfo.InvariantCulture), muted, fg);
+        DrawMetricCell(dc, pal, textEngine, PanelX + colW * 2f + 12f, y + 12f, labels.HopsMetric, completedHops.ToString(CultureInfo.InvariantCulture), muted, fg);
         y += metricsH;
         dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, new Stroke(1f));
 
         // 3. Embedding / Query Readout + 16-bar signed bipolar vector chart
         y += 18f;
-        string heading = inQueryOrRank ? _labels.QueryHeading : _labels.EmbeddingHeading;
+        string heading = inQueryOrRank ? labels.QueryHeading : labels.EmbeddingHeading;
         string dimsStr = string.Create(CultureInfo.InvariantCulture, $"{_dimensions:N0} dims");
         var headL = pal.GetTextSized(textEngine, heading, 12.5f, FontWeight.Normal);
         var dimsL = pal.GetTextSized(textEngine, dimsStr, 12.5f, FontWeight.Normal, tabular: true);
@@ -1304,7 +1346,7 @@ public sealed partial class VectorSearch : Illustration
 
         // 4. Nearest documents ranked list
         y += 18f;
-        var resHeadL = pal.GetTextSized(textEngine, _labels.ResultsHeading, 12.5f, FontWeight.Normal);
+        var resHeadL = pal.GetTextSized(textEngine, labels.ResultsHeading, 12.5f, FontWeight.Normal);
         if (resHeadL is not null)
         {
             IllustrationRendererPalette.DrawTextColor(dc, resHeadL, new Point(PanelX, y), muted);

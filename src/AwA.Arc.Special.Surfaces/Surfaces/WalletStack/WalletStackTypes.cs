@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -56,6 +57,55 @@ public sealed record WalletStackCard(
 /// </summary>
 public sealed class WalletStackLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static WalletStackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static WalletStackLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new WalletStackLabels();
+        return new WalletStackLabels
+        {
+            CountBefore = _ => ArcLocalization.Text(localization, "arc.WalletStack.CountBefore", ""),
+            CountAfter = total => ArcLocalization.Text(localization, "arc.WalletStack.CountAfter", " of {0}", total),
+            AllCards = ArcLocalization.Text(localization, "arc.WalletStack.AllCards", d.AllCards),
+            ValidThru = ArcLocalization.Text(localization, "arc.WalletStack.ValidThru", d.ValidThru),
+            NetworkName = ArcLocalization.Text(localization, "arc.WalletStack.NetworkName", d.NetworkName),
+            KeyboardHint = ArcLocalization.Text(localization, "arc.WalletStack.KeyboardHint", d.KeyboardHint),
+            CardName = (card, position, total, balance) => ArcLocalization.Text(
+                localization,
+                "arc.WalletStack.CardName",
+                "{0} {1} ending in {2}, {3} of {4}, {5} {6}",
+                card.Issuer, card.Product, card.LastFour, position, total, card.BalanceLabel.ToLowerInvariant(), balance),
+            FrontAnnouncement = (card, position, total) => ArcLocalization.Text(
+                localization,
+                "arc.WalletStack.FrontAnnouncement",
+                "{0} {1} in front, {2} of {3}",
+                card.Issuer, card.Product, position, total),
+            OpenAnnouncement = card => ArcLocalization.Text(
+                localization,
+                "arc.WalletStack.OpenAnnouncement",
+                "{0} {1} open",
+                card.Issuer, card.Product),
+            ActivityName = card => ArcLocalization.Text(
+                localization,
+                "arc.WalletStack.ActivityName",
+                "{0} activity",
+                card.Issuer),
+            TransactionsName = card => ArcLocalization.Text(
+                localization,
+                "arc.WalletStack.TransactionsName",
+                "Recent activity on {0}",
+                card.Issuer),
+        };
+    }
+
     /// <summary>Text before the front card's number in the header count ("" in English).</summary>
     public Func<int, string> CountBefore { get; set; } = static _ => string.Empty;
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -76,6 +77,29 @@ public sealed class ReasoningTreeAnsweredEventArgs : EventArgs
 /// </summary>
 public sealed class ReasoningTreePlaybackLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ReasoningTreePlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ReasoningTreePlaybackLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ReasoningTreePlaybackLabels();
+        return new ReasoningTreePlaybackLabels
+        {
+            Play = ArcLocalization.Text(localization, "arc.ReasoningTree.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.ReasoningTree.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.ReasoningTree.Replay", d.Replay),
+            Step = ArcLocalization.Text(localization, "arc.ReasoningTree.Step", d.Step),
+            Restart = ArcLocalization.Text(localization, "arc.ReasoningTree.Restart", d.Restart),
+        };
+    }
+
     public string Play { get; init; } = "Play";
     public string Pause { get; init; } = "Pause";
     public string Replay { get; init; } = "Play again";
@@ -89,6 +113,91 @@ public sealed class ReasoningTreePlaybackLabels
 /// </summary>
 public sealed class ReasoningTreeLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ReasoningTreeLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ReasoningTreeLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ReasoningTreeLabels();
+        return new ReasoningTreeLabels
+        {
+            QuestionColumn = ArcLocalization.Text(localization, "arc.ReasoningTree.QuestionColumn", d.QuestionColumn),
+            DepthColumn = depth => ArcLocalization.Text(localization, "arc.ReasoningTree.DepthColumn", "Depth {0}", depth),
+            KeptCount = (kept, total) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.KeptCount", "{0} of {1} kept", kept, total),
+            BestOf = total => ArcLocalization.Text(localization, "arc.ReasoningTree.BestOf", "Best of {0}", total),
+            Ready = ArcLocalization.Text(localization, "arc.ReasoningTree.Ready", d.Ready),
+            Reading = ArcLocalization.Text(localization, "arc.ReasoningTree.Reading", d.Reading),
+            Proposing = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.ProposingOne", "Drafting one thought")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.Proposing", "Drafting {0} thoughts", count),
+            Proposed = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.ProposedOne", "Drafted one thought")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.Proposed", "Drafted {0} thoughts", count),
+            Scoring = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.ScoringOne", "Scoring one thought")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.Scoring", "Scoring {0} thoughts", count),
+            Scored = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.ScoredOne", "Scored one thought")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.Scored", "Scored {0} thoughts", count),
+            Keeping = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.KeepingOne", "Keeping the top one")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.Keeping", "Keeping the top {0}", count),
+            KeptBest = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.KeptBestOne", "Kept the top one")
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.KeptBest", "Kept the top {0}", count),
+            AnswerFound = ArcLocalization.Text(localization, "arc.ReasoningTree.AnswerFound", d.AnswerFound),
+            NothingToSearch = ArcLocalization.Text(localization, "arc.ReasoningTree.NothingToSearch", d.NothingToSearch),
+            PlaybackGroup = ArcLocalization.Text(localization, "arc.ReasoningTree.PlaybackGroup", d.PlaybackGroup),
+            BeamWidth = ArcLocalization.Text(localization, "arc.ReasoningTree.BeamWidth", d.BeamWidth),
+            BeamWidthShort = ArcLocalization.Text(localization, "arc.ReasoningTree.BeamWidthShort", d.BeamWidthShort),
+            NotScored = ArcLocalization.Text(localization, "arc.ReasoningTree.NotScored", d.NotScored),
+            FateScored = ArcLocalization.Text(localization, "arc.ReasoningTree.FateScored", d.FateScored),
+            FateKept = ArcLocalization.Text(localization, "arc.ReasoningTree.FateKept", d.FateKept),
+            FatePruned = ArcLocalization.Text(localization, "arc.ReasoningTree.FatePruned", d.FatePruned),
+            FateOnPath = ArcLocalization.Text(localization, "arc.ReasoningTree.FateOnPath", d.FateOnPath),
+            FateAnswer = ArcLocalization.Text(localization, "arc.ReasoningTree.FateAnswer", d.FateAnswer),
+            QuestionMeta = ArcLocalization.Text(localization, "arc.ReasoningTree.QuestionMeta", d.QuestionMeta),
+            ScoreMeta = (score, fate) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.ScoreMeta", "Score {0} · {1}", score, fate),
+            FormatScore = score => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.FormatScore", "{0}",
+                (Math.Round(score * 100.0, MidpointRounding.AwayFromZero) / 100.0).ToString("0.00", CultureInfo.InvariantCulture)),
+            ThoughtName = (text, meta) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.ThoughtName", "{0} {1}.", text, meta),
+            QuestionName = question => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.QuestionName", "Question: {0}", question),
+            TreeName = question => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.TreeName", "Search tree for {0}", question),
+            ThoughtPosition = (depth, position, count) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.ThoughtPosition", "Depth {0}, {1} of {2}", depth, position, count),
+            ReadyAnnouncement = ArcLocalization.Text(localization, "arc.ReasoningTree.ReadyAnnouncement", d.ReadyAnnouncement),
+            ProposedAnnouncement = (depth, count) => count == 1
+                ? ArcLocalization.Text(localization, "arc.ReasoningTree.ProposedAnnouncementOne",
+                    "Depth {0}: one thought proposed.", depth)
+                : ArcLocalization.Text(localization, "arc.ReasoningTree.ProposedAnnouncement",
+                    "Depth {0}: {1} thoughts proposed.", depth, count),
+            ScoredAnnouncement = (depth, count, best, score) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.ScoredAnnouncement",
+                "Depth {0}: {1} scored. Highest is {2} at {3}.", depth, count, best, score),
+            KeptAnnouncement = (depth, kept, total) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.KeptAnnouncement",
+                "Depth {0}: kept {1} of {2}, pruned {3}.", depth, kept, total, total - kept),
+            AnswerAnnouncement = (score, text) => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.AnswerAnnouncement",
+                "Answer found with a score of {0}: {1}", score, text),
+            BeamWidthAnnouncement = width => ArcLocalization.Text(
+                localization, "arc.ReasoningTree.BeamWidthAnnouncement", "Beam width {0}. The search starts over.", width),
+        };
+    }
+
     /// <summary>The header of the question column (wide layout).</summary>
     public string QuestionColumn { get; init; } = "Question";
 

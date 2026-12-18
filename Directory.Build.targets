@@ -12,6 +12,11 @@
     <InternalsVisibleTo Include="$(AssemblyName).Tests" />
   </ItemGroup>
 
+  <!-- Each Arc package embeds its own per-culture localization catalogs. -->
+  <ItemGroup Condition="'$(IsSrcProject)' == 'true' and Exists('$(MSBuildProjectDirectory)/Localization')">
+    <EmbeddedResource Include="$(MSBuildProjectDirectory)/Localization/*.json" WithCulture="false" LogicalName="AwA.Arc.Localization.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!--
     NuGet 包内容（build/Packaging.props 设置 PackageIcon / PackageReadmeFile 元数据）：
     - 图标使用 build/package-icon.png（128×128，与 AwAUI 包同一品牌图标）。

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,114 @@ public sealed class AgentPlanLabels
 {
     /// <summary>Shared default English labels instance.</summary>
     public static AgentPlanLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentPlanLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static AgentPlanLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+
+        string FormatDuration(TimeSpan duration)
+        {
+            long total = Math.Max(0L, (long)Math.Floor(duration.TotalMilliseconds / 1000.0 + 0.5));
+            if (total < 60)
+            {
+                return ArcLocalization.Text(localization, "arc.AgentPlan.DurationSeconds", "{0}s", total);
+            }
+            long minutes = total / 60;
+            string seconds = (total % 60).ToString("00", CultureInfo.InvariantCulture);
+            return ArcLocalization.Text(localization, "arc.AgentPlan.DurationMinutes", "{0}m {1}s", minutes, seconds);
+        }
+
+        return new AgentPlanLabels
+        {
+            Heading = ArcLocalization.Text(localization, "arc.AgentPlan.Heading", d.Heading),
+            HeadingSeparator = ArcLocalization.Text(localization, "arc.AgentPlan.HeadingSeparator", d.HeadingSeparator),
+            StepCount = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.AgentPlan.StepCountOne", "1 step")
+                : ArcLocalization.Text(localization, "arc.AgentPlan.StepCount", "{0} steps", count),
+            Position = (current, count) => ArcLocalization.Text(localization, "arc.AgentPlan.Position", "{0} of {1}", current, count),
+            PlanName = (model, goal) =>
+            {
+                bool hasModel = !string.IsNullOrWhiteSpace(model);
+                bool hasGoal = !string.IsNullOrWhiteSpace(goal);
+                if (!hasModel)
+                {
+                    return hasGoal
+                        ? ArcLocalization.Text(localization, "arc.AgentPlan.PlanNameGoal", "Plan: {0}", goal)
+                        : ArcLocalization.Text(localization, "arc.AgentPlan.PlanNameBare", "Plan");
+                }
+                return hasGoal
+                    ? ArcLocalization.Text(localization, "arc.AgentPlan.PlanNameModelGoal", "{0} plan: {1}", model, goal)
+                    : ArcLocalization.Text(localization, "arc.AgentPlan.PlanNameModel", "{0} plan", model);
+            },
+            StepsName = ArcLocalization.Text(localization, "arc.AgentPlan.StepsName", d.StepsName),
+            ActivityName = ArcLocalization.Text(localization, "arc.AgentPlan.ActivityName", d.ActivityName),
+            TitlePlaceholder = ArcLocalization.Text(localization, "arc.AgentPlan.TitlePlaceholder", d.TitlePlaceholder),
+            TitleName = position => ArcLocalization.Text(localization, "arc.AgentPlan.TitleName", "Step {0}", position),
+            MoveName = (position, title) => ArcLocalization.Text(localization, "arc.AgentPlan.MoveName", "Move step {0}: {1}", position, title),
+            RemoveName = (position, title) => ArcLocalization.Text(localization, "arc.AgentPlan.RemoveName", "Remove step {0}: {1}", position, title),
+            EditHint = ArcLocalization.Text(localization, "arc.AgentPlan.EditHint", d.EditHint),
+            EmptyPlan = ArcLocalization.Text(localization, "arc.AgentPlan.EmptyPlan", d.EmptyPlan),
+            AddStep = ArcLocalization.Text(localization, "arc.AgentPlan.AddStep", d.AddStep),
+            KeepPlanning = ArcLocalization.Text(localization, "arc.AgentPlan.KeepPlanning", d.KeepPlanning),
+            Approve = ArcLocalization.Text(localization, "arc.AgentPlan.Approve", d.Approve),
+            Pause = ArcLocalization.Text(localization, "arc.AgentPlan.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.AgentPlan.Resume", d.Resume),
+            Retry = ArcLocalization.Text(localization, "arc.AgentPlan.Retry", d.Retry),
+            Skip = ArcLocalization.Text(localization, "arc.AgentPlan.Skip", d.Skip),
+            StartOver = ArcLocalization.Text(localization, "arc.AgentPlan.StartOver", d.StartOver),
+            Suggested = ArcLocalization.Text(localization, "arc.AgentPlan.Suggested", d.Suggested),
+            AddedByAgent = ArcLocalization.Text(localization, "arc.AgentPlan.AddedByAgent", d.AddedByAgent),
+            FailedPrefix = ArcLocalization.Text(localization, "arc.AgentPlan.FailedPrefix", d.FailedPrefix),
+            SkippedTag = ArcLocalization.Text(localization, "arc.AgentPlan.SkippedTag", d.SkippedTag),
+            StatePending = ArcLocalization.Text(localization, "arc.AgentPlan.StatePending", d.StatePending),
+            StateActive = ArcLocalization.Text(localization, "arc.AgentPlan.StateActive", d.StateActive),
+            StateDone = ArcLocalization.Text(localization, "arc.AgentPlan.StateDone", d.StateDone),
+            StateFailed = ArcLocalization.Text(localization, "arc.AgentPlan.StateFailed", d.StateFailed),
+            StateSkipped = ArcLocalization.Text(localization, "arc.AgentPlan.StateSkipped", d.StateSkipped),
+            Working = position => ArcLocalization.Text(localization, "arc.AgentPlan.Working", "Working on step {0}", position),
+            Paused = position => ArcLocalization.Text(localization, "arc.AgentPlan.Paused", "Paused at step {0}", position),
+            Failed = position => ArcLocalization.Text(localization, "arc.AgentPlan.Failed", "Step {0} failed", position),
+            DoneIn = total => ArcLocalization.Text(localization, "arc.AgentPlan.DoneIn", "Done in {0}.", total),
+            ProgressName = ArcLocalization.Text(localization, "arc.AgentPlan.ProgressName", d.ProgressName),
+            ProgressValue = (finished, count) => ArcLocalization.Text(localization, "arc.AgentPlan.ProgressValue", "{0} of {1} steps finished", finished, count),
+            Duration = FormatDuration,
+            AnnounceRenamed = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceRenamed", "Step renamed to {0}", title),
+            AnnounceMoved = (position, count) => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceMoved", "Step moved to position {0} of {1}", position, count),
+            AnnounceRemoved = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceRemoved", "Removed: {0}", title),
+            AnnounceRemovedEmpty = ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceRemovedEmpty", d.AnnounceRemovedEmpty),
+            AnnounceAdded = ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceAdded", d.AnnounceAdded),
+            AnnouncePlanning = ArcLocalization.Text(localization, "arc.AgentPlan.AnnouncePlanning", d.AnnouncePlanning),
+            AnnounceSuggested = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceSuggested",
+                "The agent suggested a step: {0}. You can edit, move or remove it before you approve.", title),
+            AnnounceApproved = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceApprovedOne", "Plan approved. Running 1 step.")
+                : ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceApproved", "Plan approved. Running {0} steps.", count),
+            AnnounceSimulated = ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceSimulated", d.AnnounceSimulated),
+            AnnounceDone = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceDone", "Step done: {0}", title),
+            AnnounceInserted = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceInserted", "New step from the agent: {0}", title),
+            AnnounceFailed = (position, error) => string.IsNullOrWhiteSpace(error)
+                ? ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceFailedEmpty", "Step {0} failed. Retry it or skip it.", position)
+                : ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceFailed", "Step {0} failed: {1}. Retry it or skip it.", position, error),
+            AnnounceRetrying = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceRetrying", "Retrying: {0}", title),
+            AnnounceSkipped = title => ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceSkipped", "Skipped: {0}", title),
+            AnnouncePaused = ArcLocalization.Text(localization, "arc.AgentPlan.AnnouncePaused", d.AnnouncePaused),
+            AnnounceResumed = ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceResumed", d.AnnounceResumed),
+            AnnounceFinished = (total, summary) => string.IsNullOrWhiteSpace(summary)
+                ? ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceFinishedNoSummary", "Plan finished in {0}.", total)
+                : ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceFinished", "Plan finished in {0}. {1}", total, summary),
+            AnnounceBackToDraft = ArcLocalization.Text(localization, "arc.AgentPlan.AnnounceBackToDraft", d.AnnounceBackToDraft),
+        };
+    }
 
     /// <summary>The bold word that starts the header ("Plan").</summary>
     public string Heading { get; init; } = "Plan";

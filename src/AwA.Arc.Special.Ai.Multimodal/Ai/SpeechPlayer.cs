@@ -347,8 +347,14 @@ public sealed partial class SpeechPlayer : Component
         }
     }
 
-    /// <summary>Every word the player shows or announces; defaults to <see cref="SpeechPlayerLabels.Default"/>.</summary>
-    public SpeechPlayerLabels Labels { get; set; } = SpeechPlayerLabels.Default;
+    /// <summary>Every word the player shows or announces; resolves from the active localization catalogs when null.</summary>
+    private SpeechPlayerLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public SpeechPlayerLabels Labels
+    {
+        get => _labelsOverride ?? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Freezes all playback timers and animations cleanly with zero active timers.</summary>
     public bool IsPaused { get; set; }
@@ -712,6 +718,7 @@ public sealed partial class SpeechPlayer : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _sTokens = SpeechPlayerTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();
@@ -719,9 +726,10 @@ public sealed partial class SpeechPlayer : Component
         EnsureSynced();
         SyncBreakpoints();
 
-        if (!ReferenceEquals(_lastLabels, Labels))
+        var labels = EffectiveLabels;
+        if (!ReferenceEquals(_lastLabels, labels))
         {
-            _lastLabels = Labels;
+            _lastLabels = labels;
             _defaultVoice = null;
         }
 
@@ -745,7 +753,6 @@ public sealed partial class SpeechPlayer : Component
         _playMeasureDelegate ??= MeasurePlaySurface;
         _playPaintDelegate ??= PaintPlaySurface;
 
-        var labels = EffectiveLabels;
         var children = new NodeList();
 
         // 1. Author header (hidden when EffectiveAuthor is null/empty)
@@ -2248,7 +2255,7 @@ public sealed partial class SpeechPlayer : Component
         {
             _syncedProps = true;
             _lastSynthesize = _synthesize;
-            _lastLabels = Labels;
+            _lastLabels = EffectiveLabels;
             SyncDocumentFromProps(force: true);
             return;
         }
@@ -2289,7 +2296,8 @@ public sealed partial class SpeechPlayer : Component
         }
     }
 
-    private SpeechPlayerLabels EffectiveLabels => Labels ?? SpeechPlayerLabels.Default;
+    private SpeechPlayerLabels EffectiveLabels =>
+        Labels ?? SpeechPlayerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     private SpeechVoice GetDefaultVoice() => _defaultVoice ??= new SpeechVoice(string.Empty, EffectiveLabels.DefaultVoice);
 

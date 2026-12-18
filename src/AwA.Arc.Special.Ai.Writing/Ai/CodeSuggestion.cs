@@ -209,7 +209,16 @@ public sealed partial class CodeSuggestion : Component
     public bool ShowCopyButton { get; set; } = true;
 
     /// <summary>Localizable UI strings and screen-reader announcements.</summary>
-    public CodeSuggestionLabels Labels { get; set; } = CodeSuggestionLabels.Default;
+    private CodeSuggestionLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CodeSuggestionLabels Labels
+    {
+        get => _labelsOverride ?? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private CodeSuggestionLabels EffectiveLabels =>
+        Labels ?? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional motion level override (defaults to <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -285,7 +294,7 @@ public sealed partial class CodeSuggestion : Component
         Sync(animate: true);
         OnDecision?.Invoke(span.Hunk, CodeSuggestionDecision.Pending);
         OnDecisionMade?.Invoke(new CodeSuggestionDecisionEvent(span.Hunk, CodeSuggestionDecision.Pending, GetCode()));
-        Announce(Labels.UndoneAnnouncement(SummaryOf(span)));
+        Announce(EffectiveLabels.UndoneAnnouncement(SummaryOf(span)));
         return true;
     }
 
@@ -423,7 +432,7 @@ public sealed partial class CodeSuggestion : Component
 
     internal string AccessibleCode()
     {
-        var labels = Labels;
+        var labels = EffectiveLabels;
         var sb = new StringBuilder();
         var rows = _viewEngine.Rows;
         for (int i = 0; i < rows.Count; i++)
@@ -887,7 +896,7 @@ public sealed partial class CodeSuggestion : Component
         OnDecision?.Invoke(span.Hunk, decision);
         OnDecisionMade?.Invoke(new CodeSuggestionDecisionEvent(span.Hunk, decision, code));
 
-        var labels = Labels;
+        var labels = EffectiveLabels;
         string summary = SummaryOf(span);
         string said = decision == CodeSuggestionDecision.Accepted
             ? labels.AcceptedAnnouncement(summary)
@@ -961,7 +970,7 @@ public sealed partial class CodeSuggestion : Component
 
         if (UsesSample)
         {
-            Announce(ResultText() + " " + Labels.Simulated);
+            Announce(ResultText() + " " + EffectiveLabels.Simulated);
         }
         OnResolved?.Invoke(new CodeSuggestionResolvedEvent(GetCode(), accepted, rejected));
 
@@ -977,12 +986,12 @@ public sealed partial class CodeSuggestion : Component
     {
         if (!string.IsNullOrWhiteSpace(span.Hunk.Summary)) return span.Hunk.Summary;
         int idx = _spans.IndexOf(span);
-        return Labels.Change(idx >= 0 ? idx + 1 : 1);
+        return EffectiveLabels.Change(idx >= 0 ? idx + 1 : 1);
     }
 
     private string ResultText()
     {
-        var labels = Labels;
+        var labels = EffectiveLabels;
         int total = _spans.Count;
         int accepted = 0;
         for (int i = 0; i < _spans.Count; i++)
@@ -1302,14 +1311,14 @@ public sealed partial class CodeSuggestion : Component
         }
         if (_countsSurfaceRef.Current is { } el)
         {
-            el.SetAttributeOverride("aria-label", Labels.Counts(added, removed));
+            el.SetAttributeOverride("aria-label", EffectiveLabels.Counts(added, removed));
         }
     }
 
     private void UpdateStatusEngine(bool animate)
     {
         var status = EffectiveStatus;
-        var labels = Labels;
+        var labels = EffectiveLabels;
         int total = _spans.Count;
         int accepted = 0;
         for (int i = 0; i < total; i++)
@@ -1362,7 +1371,7 @@ public sealed partial class CodeSuggestion : Component
         root.SetAttributeOverride("data-narrow", _isNarrow ? "true" : "false");
         if (_codeAreaRef.Current is { } area)
         {
-            area.SetAttributeOverride("aria-label", Labels.CodeName(EffectiveFileName));
+            area.SetAttributeOverride("aria-label", EffectiveLabels.CodeName(EffectiveFileName));
         }
     }
 
@@ -1377,7 +1386,7 @@ public sealed partial class CodeSuggestion : Component
     private void SyncBarsImperative()
     {
         var hunks = _viewEngine.Hunks;
-        var labels = Labels;
+        var labels = EffectiveLabels;
 
         for (int i = 0; i < _barPool.Count; i++)
         {
@@ -1513,7 +1522,7 @@ public sealed partial class CodeSuggestion : Component
     {
         if (_copyBtnRef.Current is { } btn)
         {
-            btn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? Labels.CopiedCode : Labels.CopyCode);
+            btn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? EffectiveLabels.CopiedCode : EffectiveLabels.CopyCode);
         }
     }
 
@@ -1524,7 +1533,7 @@ public sealed partial class CodeSuggestion : Component
 
     private void AnnounceStatus()
     {
-        var labels = Labels;
+        var labels = EffectiveLabels;
         switch (EffectiveStatus)
         {
             case CodeSuggestionStatus.Thinking:
@@ -1688,7 +1697,8 @@ public sealed partial class CodeSuggestion : Component
     protected override Node Build()
     {
         _buildCount++;
-        var labels = Labels;
+        _ = _labelsOverride is null ? CodeSuggestionLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         string fileName = EffectiveFileName;
         string? filePath = EffectiveFilePath;
         string instruction = EffectiveInstruction;

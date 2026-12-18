@@ -1,5 +1,6 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,158 @@ public sealed class ToolCallLabels
 {
     /// <summary>The English defaults.</summary>
     public static ToolCallLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ToolCallLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ToolCallLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        var inv = CultureInfo.InvariantCulture;
+
+        string FormatDuration(TimeSpan duration)
+        {
+            long ms = Math.Max(0L, (long)Math.Round(duration.TotalMilliseconds, MidpointRounding.AwayFromZero));
+            if (ms < 1000L)
+            {
+                return ArcLocalization.Text(localization, "arc.ToolCall.DurationMilliseconds", "{0}ms", ms);
+            }
+            long tenths = (ms + 50L) / 100L;
+            if (tenths < 600L)
+            {
+                return ArcLocalization.Text(localization, "arc.ToolCall.DurationSeconds", "{0}.{1}s",
+                    (tenths / 10L).ToString(inv), (tenths % 10L).ToString(inv));
+            }
+            long totalSeconds = (ms + 500L) / 1000L;
+            long minutes = totalSeconds / 60L;
+            long seconds = totalSeconds % 60L;
+            return ArcLocalization.Text(localization, "arc.ToolCall.DurationMinutes", "{0}m {1}s",
+                minutes, seconds.ToString("00", inv));
+        }
+
+        return new ToolCallLabels
+        {
+            Input = ArcLocalization.Text(localization, "arc.ToolCall.Input", d.Input),
+            Output = ArcLocalization.Text(localization, "arc.ToolCall.Output", d.Output),
+            Error = ArcLocalization.Text(localization, "arc.ToolCall.Error", d.Error),
+            CopyInput = ArcLocalization.Text(localization, "arc.ToolCall.CopyInput", d.CopyInput),
+            CopyOutput = ArcLocalization.Text(localization, "arc.ToolCall.CopyOutput", d.CopyOutput),
+            CopyError = ArcLocalization.Text(localization, "arc.ToolCall.CopyError", d.CopyError),
+            Copied = ArcLocalization.Text(localization, "arc.ToolCall.Copied", d.Copied),
+            CopyFailed = ArcLocalization.Text(localization, "arc.ToolCall.CopyFailed", d.CopyFailed),
+            ShowMoreLines = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.ShowMoreLinesOne", "Show 1 more line")
+                : ArcLocalization.Text(localization, "arc.ToolCall.ShowMoreLines", "Show {0} more lines", n),
+            ShowMoreRows = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.ShowMoreRowsOne", "Show 1 more row")
+                : ArcLocalization.Text(localization, "arc.ToolCall.ShowMoreRows", "Show {0} more rows", n),
+            ShowLess = ArcLocalization.Text(localization, "arc.ToolCall.ShowLess", d.ShowLess),
+            EmptyTitle = ArcLocalization.Text(localization, "arc.ToolCall.EmptyTitle", d.EmptyTitle),
+            Retry = ArcLocalization.Text(localization, "arc.ToolCall.Retry", d.Retry),
+            Allow = ArcLocalization.Text(localization, "arc.ToolCall.Allow", d.Allow),
+            Deny = ArcLocalization.Text(localization, "arc.ToolCall.Deny", d.Deny),
+            ActionName = (action, title) => ArcLocalization.Text(localization, "arc.ToolCall.ActionName", "{0}: {1}", action, title),
+            DeniedMeta = ArcLocalization.Text(localization, "arc.ToolCall.DeniedMeta", d.DeniedMeta),
+            ApprovalPlaceholder = ArcLocalization.Text(localization, "arc.ToolCall.ApprovalPlaceholder", d.ApprovalPlaceholder),
+            DeniedPlaceholder = ArcLocalization.Text(localization, "arc.ToolCall.DeniedPlaceholder", d.DeniedPlaceholder),
+            RunningPlaceholder = ArcLocalization.Text(localization, "arc.ToolCall.RunningPlaceholder", d.RunningPlaceholder),
+            EmptyOutput = ArcLocalization.Text(localization, "arc.ToolCall.EmptyOutput", d.EmptyOutput),
+            Results = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.ResultsOne", "1 result")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Results", "{0} results", n),
+            Rows = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.RowsOne", "1 row")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Rows", "{0} rows", n),
+            Fields = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.FieldsOne", "1 field")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Fields", "{0} fields", n),
+            Items = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.ItemsOne", "1 item")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Items", "{0} items", n),
+            Duration = FormatDuration,
+            RunningStatus = ArcLocalization.Text(localization, "arc.ToolCall.RunningStatus", d.RunningStatus),
+            DoneStatus = (summary, duration) =>
+            {
+                bool hasSummary = !string.IsNullOrEmpty(summary);
+                bool hasDuration = !string.IsNullOrEmpty(duration);
+                string done = ArcLocalization.Text(localization, "arc.ToolCall.DoneStatus", "Done");
+                if (hasSummary && hasDuration)
+                {
+                    return ArcLocalization.Text(localization, "arc.ToolCall.DoneStatusBoth", "{0}, {1}, {2}", done, summary, duration);
+                }
+                if (hasSummary)
+                {
+                    return ArcLocalization.Text(localization, "arc.ToolCall.DoneStatusSummary", "{0}, {1}", done, summary);
+                }
+                if (hasDuration)
+                {
+                    return ArcLocalization.Text(localization, "arc.ToolCall.DoneStatusDuration", "{0}, {1}", done, duration);
+                }
+                return done;
+            },
+            FailedStatus = message => string.IsNullOrEmpty(message)
+                ? ArcLocalization.Text(localization, "arc.ToolCall.FailedStatus", "Failed")
+                : ArcLocalization.Text(localization, "arc.ToolCall.FailedStatusWithMessage", "Failed: {0}", message),
+            ApprovalStatus = ArcLocalization.Text(localization, "arc.ToolCall.ApprovalStatus", d.ApprovalStatus),
+            DeniedStatus = ArcLocalization.Text(localization, "arc.ToolCall.DeniedStatus", d.DeniedStatus),
+            RowName = (tool, title, status) => string.IsNullOrEmpty(tool)
+                ? ArcLocalization.Text(localization, "arc.ToolCall.RowNameNoTool", "{0} {1}", title, status)
+                : ArcLocalization.Text(localization, "arc.ToolCall.RowName", "{0}: {1} {2}", tool, title, status),
+            AnnounceRunning = (tool, title) => string.IsNullOrEmpty(tool)
+                ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceRunningNoTool", "{0}", title)
+                : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceRunning", "{0}: {1}", tool, title),
+            AnnounceSuccess = (tool, title, summary) =>
+            {
+                bool hasTool = !string.IsNullOrEmpty(tool);
+                bool hasSummary = !string.IsNullOrEmpty(summary);
+                if (!hasTool)
+                {
+                    return hasSummary
+                        ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceSuccessNoTool", "{0}, {1}", title, summary)
+                        : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceSuccessNoToolDone", "{0}, done", title);
+                }
+                return hasSummary
+                    ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceSuccess", "{0}: {1}, {2}", tool, title, summary)
+                    : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceSuccessDone", "{0}: {1}, done", tool, title);
+            },
+            AnnounceError = (tool, title, message) =>
+            {
+                bool hasTool = !string.IsNullOrEmpty(tool);
+                bool hasMessage = !string.IsNullOrEmpty(message);
+                if (!hasTool)
+                {
+                    return hasMessage
+                        ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceErrorNoToolWithMessage", "{0}. {1}", title, message)
+                        : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceErrorNoTool", "{0}", title);
+                }
+                return hasMessage
+                    ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceErrorWithMessage", "{0}: {1}. {2}", tool, title, message)
+                    : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceError", "{0}: {1}", tool, title);
+            },
+            AnnounceApproval = (tool, title) => string.IsNullOrEmpty(tool)
+                ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceApprovalNoTool", "{0}, needs approval", title)
+                : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceApproval", "{0}: {1}, needs approval", tool, title),
+            AnnounceDenied = (tool, title) => string.IsNullOrEmpty(tool)
+                ? ArcLocalization.Text(localization, "arc.ToolCall.AnnounceDeniedNoTool", "{0}, denied", title)
+                : ArcLocalization.Text(localization, "arc.ToolCall.AnnounceDenied", "{0}: {1}, denied", tool, title),
+            SimulatedNote = ArcLocalization.Text(localization, "arc.ToolCall.SimulatedNote", d.SimulatedNote),
+            Using = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.UsingOne", "Using 1 tool")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Using", "Using {0} tools", n),
+            Used = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.ToolCall.UsedOne", "Used 1 tool")
+                : ArcLocalization.Text(localization, "arc.ToolCall.Used", "Used {0} tools", n),
+            WaitingForApproval = ArcLocalization.Text(localization, "arc.ToolCall.WaitingForApproval", d.WaitingForApproval),
+            Failed = n => ArcLocalization.Text(localization, "arc.ToolCall.Failed", "{0} failed", n),
+        };
+    }
 
     /// <summary>The Input section heading.</summary>
     public string Input { get; init; } = "Input";
@@ -96,7 +249,7 @@ public sealed class ToolCallLabels
     /// <summary>Status words for a successful call, combining summary and duration.</summary>
     public Func<string?, string?, string> DoneStatus { get; init; } = static (summary, duration) =>
     {
-        var parts = new List<string>(3) { "Done" };
+        var parts = new System.Collections.Generic.List<string>(3) { "Done" };
         if (!string.IsNullOrEmpty(summary)) parts.Add(summary);
         if (!string.IsNullOrEmpty(duration)) parts.Add(duration);
         return string.Join(", ", parts);

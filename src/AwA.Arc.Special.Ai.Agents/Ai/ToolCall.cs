@@ -121,7 +121,7 @@ public sealed partial class ToolCall : Component
     private bool _defaultExpandedExplicit;
     private bool? _isExpandedProp;
     private bool _isFlush;
-    private ToolCallLabels _labels = ToolCallLabels.Default;
+    private ToolCallLabels? _labels;
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
@@ -272,12 +272,13 @@ public sealed partial class ToolCall : Component
     }
 
     /// <summary>Localizable labels, formatters, and announcements.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public ToolCallLabels Labels
     {
-        get => _labels;
+        get => EffectiveLabels;
         set
         {
-            _labels = value ?? ToolCallLabels.Default;
+            _labels = value;
             if (IsMounted)
             {
                 SyncVisualEngines(animate: false);
@@ -399,7 +400,8 @@ public sealed partial class ToolCall : Component
     internal void Advance(double seconds) => StepEngines(Math.Max(0.0, seconds), EffectiveMotionLevel);
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
-    private ToolCallLabels EffectiveLabels => _labels ?? ToolCallLabels.Default;
+    private ToolCallLabels EffectiveLabels =>
+        _labels ?? ToolCallLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     // ------------------------------------------------------------------ Public actions
 
@@ -521,6 +523,7 @@ public sealed partial class ToolCall : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = Labels is null ? ToolCallLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var item = DisplayedItem;

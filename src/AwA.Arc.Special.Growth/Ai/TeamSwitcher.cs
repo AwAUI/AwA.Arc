@@ -147,7 +147,6 @@ public sealed partial class TeamSwitcher : Component
     private bool _themeSubscribed;
     private int _buildCount;
     private string _lastAnnouncement = string.Empty;
-
     public TeamSwitcher()
     {
         _stepFrameAction = StepFrame;
@@ -254,8 +253,14 @@ public sealed partial class TeamSwitcher : Component
     /// </summary>
     public TimeSpan SimulatedDelay { get; set; } = TimeSpan.Zero;
 
-    /// <summary>All localized strings and formatters.</summary>
-    public TeamSwitcherLabels Labels { get; set; } = TeamSwitcherLabels.Default;
+    /// <summary>All localized strings and formatters; null uses the active localization catalogs.</summary>
+    private TeamSwitcherLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TeamSwitcherLabels Labels
+    {
+        get => _labelsOverride ?? TeamSwitcherLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Per-instance motion override (<c>Full</c>/<c>Reduced</c>/<c>Off</c>); inherits theme motion level when null.</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -289,7 +294,8 @@ public sealed partial class TeamSwitcher : Component
 
     // ---- Effective & Internal Inspection Properties ----
 
-    internal TeamSwitcherLabels EffectiveLabels => Labels ?? TeamSwitcherLabels.Default;
+    internal TeamSwitcherLabels EffectiveLabels =>
+        Labels ?? TeamSwitcherLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
@@ -425,6 +431,7 @@ public sealed partial class TeamSwitcher : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? TeamSwitcherLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         RebuildEffectiveList();
 
         if (_activeId is null && SelectedId is not null)

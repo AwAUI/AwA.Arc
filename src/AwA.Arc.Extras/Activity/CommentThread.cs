@@ -104,7 +104,16 @@ public sealed partial class CommentThread : Component
     public string NowLabel { get; set; } = "Just now";
 
     /// <summary>Localizable strings and plural formatters.</summary>
-    public CommentThreadLabels Labels { get; set; } = CommentThreadLabels.Default;
+    private CommentThreadLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public CommentThreadLabels Labels
+    {
+        get => _labelsOverride ?? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private CommentThreadLabels EffectiveLabels =>
+        Labels ?? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Initial / controlled sort order for top-level comments (default <see cref="CommentThreadSort.Oldest"/>).</summary>
     public CommentThreadSort Sort { get; set; } = CommentThreadSort.Oldest;
@@ -429,6 +438,7 @@ public sealed partial class CommentThread : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? CommentThreadLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         SyncExternalProps();
 
         // Read reactive state values so updates trigger re-render.
@@ -454,7 +464,7 @@ public sealed partial class CommentThread : Component
 
         var tokens = ArcThemeManager.PeekTokens();
         var palette = CommentThreadTokens.ResolvePalette(tokens);
-        var labels = Labels ?? CommentThreadLabels.Default;
+        var labels = EffectiveLabels;
         var user = CurrentUser ?? s_defaultUser;
         var mentionable = People ?? CommentThreadTree.Authors(tree, user);
         int totalCount = CommentThreadTree.Count(tree);

@@ -218,7 +218,16 @@ public sealed partial class TicketRouter : Component
     }
 
     /// <summary>Localizable labels and accessibility announcements.</summary>
-    public TicketRouterLabels Labels { get; set; } = TicketRouterLabels.Default;
+    private TicketRouterLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TicketRouterLabels Labels
+    {
+        get => _labelsOverride ?? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private TicketRouterLabels EffectiveLabels =>
+        Labels ?? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>
     /// Optional async classifier delegate. Return <see cref="TicketClassification"/> or throw to enter
@@ -298,10 +307,10 @@ public sealed partial class TicketRouter : Component
             if (ShowsSimulation && EffectiveSimulation!.Lanes is { Count: > 0 } simLanes) return simLanes;
             return
             [
-                new(BillingLaneId, Labels.BillingLane),
-                new(EngineeringLaneId, Labels.EngineeringLane),
-                new(SuccessLaneId, Labels.SuccessLane),
-                new(ReviewLaneId, Labels.NeedsReview, "", IsReview: true),
+                new(BillingLaneId, EffectiveLabels.BillingLane),
+                new(EngineeringLaneId, EffectiveLabels.EngineeringLane),
+                new(SuccessLaneId, EffectiveLabels.SuccessLane),
+                new(ReviewLaneId, EffectiveLabels.NeedsReview, "", IsReview: true),
             ];
         }
     }
@@ -484,7 +493,7 @@ public sealed partial class TicketRouter : Component
         SyncAllLanes(animateNewTicket: routed);
         OnReviewApproved?.Invoke(routed);
         OnReviewConfirmed?.Invoke(routed, dest.Id);
-        Announce(Labels.AnnounceConfirmed(ticket.Ticket.Subject, dest.Label, assignee));
+        Announce(EffectiveLabels.AnnounceConfirmed(ticket.Ticket.Subject, dest.Label, assignee));
         SyncAnimationLoop();
         return true;
     }
@@ -622,6 +631,7 @@ public sealed partial class TicketRouter : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _labelsOverride is null ? TicketRouterLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         _ = _structuralRevision.Value;
 
         if (!_pausedExplicit && !_initialized)
@@ -725,12 +735,12 @@ public sealed partial class TicketRouter : Component
             _pauseBtnEngine.Paint(
                 ctx.DrawingContext, ctx.TextEngine,
                 new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-                _isPaused, Labels, ArcThemeManager.PeekTokens(), _iconCache);
+                _isPaused, EffectiveLabels, ArcThemeManager.PeekTokens(), _iconCache);
         })
         {
             Ref = _pauseSurfaceRef,
             Class = "block shrink-0 pointer-events-none",
-            Measure = ctx => _pauseBtnEngine.Measure(ctx.TextEngine, _isPaused, Labels),
+            Measure = ctx => _pauseBtnEngine.Measure(ctx.TextEngine, _isPaused, EffectiveLabels),
         };
         pauseSurface.Attributes["aria-hidden"] = "true";
 
@@ -743,14 +753,14 @@ public sealed partial class TicketRouter : Component
         };
         pauseBtn.Attributes["type"] = "button";
         pauseBtn.Attributes["data-slot"] = "arc-ticket-router-toggle";
-        pauseBtn.Attributes["aria-label"] = _isPaused ? Labels.Resume : Labels.Pause;
+        pauseBtn.Attributes["aria-label"] = _isPaused ? EffectiveLabels.Resume : EffectiveLabels.Pause;
 
         var stepBtn = new UIButton
         {
             Ref = _stepBtnRef,
             Class = "inline-flex h-[28px] items-center gap-1 rounded-pill bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
             OnClick = _ => RouteNext(),
-            Children = [new UIText(Labels.RouteNext)],
+            Children = [new UIText(EffectiveLabels.RouteNext)],
         };
         stepBtn.Attributes["type"] = "button";
         stepBtn.Attributes["data-slot"] = "arc-ticket-router-step";
@@ -771,7 +781,7 @@ public sealed partial class TicketRouter : Component
             _stageEngine.Paint(
                 ctx.DrawingContext, ctx.TextEngine,
                 new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-                Labels, ArcThemeManager.PeekTokens(), _iconCache);
+                EffectiveLabels, ArcThemeManager.PeekTokens(), _iconCache);
         })
         {
             Ref = _stageSurfaceRef,
@@ -780,7 +790,7 @@ public sealed partial class TicketRouter : Component
             Role = Role.Image,
         };
         stageSurface.Attributes["data-slot"] = "arc-ticket-router-incoming";
-        stageSurface.Attributes["aria-label"] = _current?.Subject ?? Labels.Empty;
+        stageSurface.Attributes["aria-label"] = _current?.Subject ?? EffectiveLabels.Empty;
 
         float stripH = narrow ? TicketRouterTokens.StripStackedHeight : TicketRouterTokens.StripHeight;
         var stripSurface = new DrawingSurface(ctx =>
@@ -790,7 +800,7 @@ public sealed partial class TicketRouter : Component
                 new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
                 _phase, _classification, _target, _suggested,
                 _reviewThreshold, EffectiveModel, _isPaused, layout,
-                Labels, ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotionLevel);
+                EffectiveLabels, ArcThemeManager.PeekTokens(), _iconCache, EffectiveMotionLevel);
         })
         {
             Ref = _stripSurfaceRef,
@@ -804,7 +814,7 @@ public sealed partial class TicketRouter : Component
         {
             Class = "inline-flex h-[28px] items-center rounded-pill border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
             OnClick = _ => Retry(),
-            Children = [new UIText(Labels.Retry)],
+            Children = [new UIText(EffectiveLabels.Retry)],
         };
         retryBtn.Attributes["type"] = "button";
         retryBtn.Attributes["data-slot"] = "arc-ticket-router-retry";
@@ -813,7 +823,7 @@ public sealed partial class TicketRouter : Component
         {
             Class = "inline-flex h-[28px] items-center rounded-pill border border-transparent bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => SendToReview(),
-            Children = [new UIText(Labels.SendToReview)],
+            Children = [new UIText(EffectiveLabels.SendToReview)],
         };
         sendReviewBtn.Attributes["type"] = "button";
         sendReviewBtn.Attributes["data-slot"] = "arc-ticket-router-send-review";
@@ -825,7 +835,7 @@ public sealed partial class TicketRouter : Component
             Style = _phase == TicketRouterPhase.Failed ? "display:flex;" : "display:none;",
             Children =
             [
-                new UIText(Labels.Failed) { Class = "text-xs font-medium text-danger" },
+                new UIText(EffectiveLabels.Failed) { Class = "text-xs font-medium text-danger" },
                 retryBtn,
                 sendReviewBtn,
             ],
@@ -1056,7 +1066,7 @@ public sealed partial class TicketRouter : Component
             InvalidateSurface(_stripSurfaceRef);
             if (caughtUp && !instant)
             {
-                Announce(Labels.CaughtUp);
+                Announce(EffectiveLabels.CaughtUp);
             }
             SyncAnimationLoop();
             return;
@@ -1207,7 +1217,7 @@ public sealed partial class TicketRouter : Component
         ShowErrorOverlay(true);
         InvalidateSurface(_stripSurfaceRef);
         OnClassificationFailed?.Invoke(message, error);
-        Announce(Labels.AnnounceFailed(message.Subject));
+        Announce(EffectiveLabels.AnnounceFailed(message.Subject));
         SyncAnimationLoop();
     }
 
@@ -1248,12 +1258,12 @@ public sealed partial class TicketRouter : Component
 
         if (lane.IsReview)
         {
-            string pct = _classification is null ? Labels.Unclassified : Labels.Percent(_classification.Confidence);
-            Announce(Labels.AnnounceReview(message.Subject, pct, _suggested?.Label ?? lane.Label));
+            string pct = _classification is null ? EffectiveLabels.Unclassified : EffectiveLabels.Percent(_classification.Confidence);
+            Announce(EffectiveLabels.AnnounceReview(message.Subject, pct, _suggested?.Label ?? lane.Label));
         }
         else
         {
-            Announce(Labels.AnnounceRouted(message.Subject, lane.Label, assignee));
+            Announce(EffectiveLabels.AnnounceRouted(message.Subject, lane.Label, assignee));
         }
     }
 
@@ -1263,7 +1273,7 @@ public sealed partial class TicketRouter : Component
         {
             CancelClassifier(restart: true);
             _stripEngine.SetPaused(true);
-            Announce(Labels.AnnouncePaused);
+            Announce(EffectiveLabels.AnnouncePaused);
         }
         else
         {
@@ -1275,7 +1285,7 @@ public sealed partial class TicketRouter : Component
                     _ = ClassifyAsync(classifier, _current);
                 }
             }
-            Announce(Labels.AnnounceResumed);
+            Announce(EffectiveLabels.AnnounceResumed);
         }
         SyncHeaderAndStatus();
         InvalidateSurface(_stripSurfaceRef);
@@ -1286,10 +1296,10 @@ public sealed partial class TicketRouter : Component
     // ---- Imperative UI sync (0 DOM rebuilds) ----
 
     private string CurrentStatusLabel() =>
-        _isPaused ? Labels.Paused
-        : _phase == TicketRouterPhase.Empty ? Labels.Empty
-        : _phase == TicketRouterPhase.CaughtUp ? Labels.CaughtUp
-        : Labels.Routing;
+        _isPaused ? EffectiveLabels.Paused
+        : _phase == TicketRouterPhase.Empty ? EffectiveLabels.Empty
+        : _phase == TicketRouterPhase.CaughtUp ? EffectiveLabels.CaughtUp
+        : EffectiveLabels.Routing;
 
     private void SyncHeaderAndStatus(bool instant = false)
     {
@@ -1299,7 +1309,7 @@ public sealed partial class TicketRouter : Component
         InvalidateSurface(_pauseSurfaceRef);
         if (_pauseBtnRef.Current is { } pauseEl)
         {
-            pauseEl.SetAttributeOverride("aria-label", _isPaused ? Labels.Resume : Labels.Pause);
+            pauseEl.SetAttributeOverride("aria-label", _isPaused ? EffectiveLabels.Resume : EffectiveLabels.Pause);
         }
     }
 
@@ -1343,9 +1353,9 @@ public sealed partial class TicketRouter : Component
                         container.SetStyleOverride("display", "block");
                         if (lane.IsReview)
                         {
-                            string pct = rt.Classification is { } c ? Labels.Percent(c.Confidence) : Labels.Unclassified;
+                            string pct = rt.Classification is { } c ? EffectiveLabels.Percent(c.Confidence) : EffectiveLabels.Unclassified;
                             var suggested = (!string.IsNullOrEmpty(rt.SuggestedLaneId) ? FindTeamLane(lanes, rt.SuggestedLaneId) : null) ?? FirstTeamLane(lanes);
-                            container.SetAttributeOverride("aria-label", Labels.ReviewButton(rt.Ticket.Subject, pct, suggested?.Label ?? string.Empty));
+                            container.SetAttributeOverride("aria-label", EffectiveLabels.ReviewButton(rt.Ticket.Subject, pct, suggested?.Label ?? string.Empty));
                         }
                     }
                     InvalidateSurface(slot.SurfaceRef);
@@ -1367,7 +1377,7 @@ public sealed partial class TicketRouter : Component
             lc.HeaderEngine.SetCount(displayCount, motion, instantCounts);
             if (lc.LaneRef.Current is { } laneEl)
             {
-                laneEl.SetAttributeOverride("aria-label", Labels.LaneName(lane.Label, displayCount));
+                laneEl.SetAttributeOverride("aria-label", EffectiveLabels.LaneName(lane.Label, displayCount));
             }
             InvalidateSurface(lc.HeaderSurfaceRef);
         }
@@ -1379,16 +1389,16 @@ public sealed partial class TicketRouter : Component
         {
             var suggested = (!string.IsNullOrEmpty(rt.SuggestedLaneId) ? FindTeamLane(lanes, rt.SuggestedLaneId) : null) ?? FirstTeamLane(lanes);
             string to = suggested?.Label ?? string.Empty;
-            string pct = rt.Classification is { } c ? Labels.Percent(c.Confidence) : Labels.Unclassified;
+            string pct = rt.Classification is { } c ? EffectiveLabels.Percent(c.Confidence) : EffectiveLabels.Unclassified;
             return pct + " → " + to;
         }
-        string intent = rt.Classification is { } cls ? Labels.Intent(cls.Intent) : Labels.Unclassified;
+        string intent = rt.Classification is { } cls ? EffectiveLabels.Intent(cls.Intent) : EffectiveLabels.Unclassified;
         return intent + " · " + rt.Ticket.Customer;
     }
 
     private void Announce(string text)
     {
-        string said = Classifier is null ? text + ". " + Labels.Simulated : text;
+        string said = Classifier is null ? text + ". " + EffectiveLabels.Simulated : text;
         if (_announcementHistory.Count > 0 && string.Equals(_announcementHistory[^1], said, StringComparison.Ordinal))
         {
             return;

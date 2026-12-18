@@ -304,7 +304,16 @@ public sealed partial class FeedbackActions : Component
     public bool AllowUndo { get; set; } = true;
 
     /// <summary>Localized labels and screen-reader announcements.</summary>
-    public ResponseFeedbackLabels Labels { get; set; } = ResponseFeedbackLabels.Default;
+    private ResponseFeedbackLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ResponseFeedbackLabels Labels
+    {
+        get => _labelsOverride ?? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private ResponseFeedbackLabels EffectiveLabels =>
+        Labels ?? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (defaults to <see cref="ArcThemeManager.Current"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -433,7 +442,7 @@ public sealed partial class FeedbackActions : Component
         _panelSpring.SetTarget(open: false, targetHeight: 0.0, level);
         ResetFormSelections();
         SyncAllImperative();
-        Announce(Labels.RatingCleared);
+        Announce(EffectiveLabels.RatingCleared);
         OnRatingChanged?.Invoke(FeedbackRating.None);
         OnUndo?.Invoke();
         EnsureAnimationLoop();
@@ -483,7 +492,8 @@ public sealed partial class FeedbackActions : Component
     protected override Node Build()
     {
         _buildCount++;
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        _ = _labelsOverride is null ? ResponseFeedbackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         var negReasons = NegativeReasons ?? DefaultNegativeReasons;
         var posReasons = PositiveReasons ?? DefaultPositiveReasons;
 
@@ -988,7 +998,7 @@ public sealed partial class FeedbackActions : Component
         // If "Other" chip was toggled on negative form, swap comment placeholder to OtherPlaceholder
         if (isNegative && AllowComment && _commentHost is not null)
         {
-            var labels = Labels ?? ResponseFeedbackLabels.Default;
+            var labels = EffectiveLabels;
             bool otherPicked = IsOtherSelected();
             _commentHost.SyncMeta(
                 otherPicked ? labels.OtherPlaceholder : CommentPlaceholder,
@@ -1002,7 +1012,7 @@ public sealed partial class FeedbackActions : Component
 
     private bool IsOtherSelected()
     {
-        var otherLabel = (Labels ?? ResponseFeedbackLabels.Default).Other;
+        var otherLabel = EffectiveLabels.Other;
         for (int i = 0; i < _negChips.Count; i++)
         {
             if (_negChips[i].Selected && string.Equals(_negChips[i].Label, otherLabel, StringComparison.OrdinalIgnoreCase))
@@ -1045,7 +1055,7 @@ public sealed partial class FeedbackActions : Component
         for (int i = 0; i < _posChips.Count; i++) _posChips[i].Selected = false;
         _commentText = string.Empty;
         _detailsFailed = false;
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = EffectiveLabels;
         _commentHost?.ResetAndSync(CommentPlaceholder, labels.Note, CommentMaxLength, readOnly: false);
     }
 
@@ -1062,7 +1072,7 @@ public sealed partial class FeedbackActions : Component
         var submission = new FeedbackSubmission(MessageId, FeedbackStage.Rating, rating, Array.Empty<string>(), null);
         OnFeedbackSubmitted?.Invoke(submission, simulated);
 
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = EffectiveLabels;
         string said = rating switch
         {
             FeedbackRating.Up => labels.RatedUp,
@@ -1125,7 +1135,7 @@ public sealed partial class FeedbackActions : Component
         OnSubmitFeedback?.Invoke(submission);
         OnFeedbackSubmitted?.Invoke(submission, simulated);
 
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = EffectiveLabels;
         _detailsFailed = false;
 
         if (simulated)
@@ -1158,7 +1168,7 @@ public sealed partial class FeedbackActions : Component
         _detailsSendCts = cts;
         _phase = PanelPhase.Sending;
         _spinnerEngine.SetActive(true);
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = EffectiveLabels;
         Announce(labels.Sending);
         SyncFormPhaseImperative();
         EnsureAnimationLoop();
@@ -1205,7 +1215,7 @@ public sealed partial class FeedbackActions : Component
         _thanksTickEngine.Play(level);
         _panelSpring.SetTarget(open: true, targetHeight: ResponseFeedbackToken.ThanksPanelEstimatedHeight, level);
 
-        var labels = Labels ?? ResponseFeedbackLabels.Default;
+        var labels = EffectiveLabels;
         string msg = ThanksMessage ?? (simulated ? labels.SimulatedThanks : labels.ThanksMessage);
         Announce(labels.Thanks + ". " + msg);
 

@@ -232,7 +232,13 @@ public sealed partial class LinkUnfurl : Component
     public Color? LinkAccent { get; set; }
 
     /// <summary>Localized labels and announcements (defaults to English).</summary>
-    public LinkUnfurlLabels? Labels { get; set; }
+    private LinkUnfurlLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public LinkUnfurlLabels Labels
+    {
+        get => _labelsOverride ?? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
@@ -309,7 +315,8 @@ public sealed partial class LinkUnfurl : Component
 
     internal IReadOnlyList<LinkUnfurlEntryState> Entries => _model.Entries;
 
-    private LinkUnfurlLabels ActiveLabels => Labels ?? LinkUnfurlLabels.Default;
+    private LinkUnfurlLabels EffectiveLabels =>
+        Labels ?? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this));
 
     #endregion
 
@@ -449,6 +456,8 @@ public sealed partial class LinkUnfurl : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? LinkUnfurlLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         var tokens = ArcThemeManager.Tokens;
         var motion = EffectiveMotionLevel;
         bool fullMotion = motion == ArcMotionLevel.Full;
@@ -517,7 +526,7 @@ public sealed partial class LinkUnfurl : Component
         }
 
         var sampleNodes = new NodeList(_activeSamples.Count + 1);
-        var tryLabel = new UIText(ActiveLabels.Try)
+        var tryLabel = new UIText(labels.Try)
         {
             Ref = _tryRef,
             Class = "shrink-0 select-none text-muted",
@@ -549,7 +558,7 @@ public sealed partial class LinkUnfurl : Component
             {
                 Key = sample.Address,
                 Ref = _sampleBtnRefs[idx],
-                AriaLabel = ActiveLabels.SamplePaste(sample.SiteName),
+                AriaLabel = labels.SamplePaste(sample.SiteName),
                 Class = ArcSpecialParts.Cn(
                     "inline-flex shrink-0 items-center rounded-pill border border-border-subtle cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors",
                     fullMotion ? "active:scale-[0.94] transition-transform" : null),
@@ -595,7 +604,7 @@ public sealed partial class LinkUnfurl : Component
         var sendBtn = new UIButton
         {
             Ref = _sendBtnRef,
-            AriaLabel = _isSending ? ActiveLabels.Sending : ActiveLabels.Send,
+            AriaLabel = _isSending ? labels.Sending : labels.Send,
             Class = ArcSpecialParts.Cn(
                 "ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 fullMotion ? "active:scale-[0.94] transition-transform" : null),
@@ -785,7 +794,7 @@ public sealed partial class LinkUnfurl : Component
     private void UpdateSampleButtonsImperative()
     {
         var tokens = ArcThemeManager.PeekTokens();
-        var labels = ActiveLabels;
+        var labels = EffectiveLabels;
         for (int i = 0; i < _activeSamples.Count && i < _sampleBtnRefs.Count; i++)
         {
             if (_sampleBtnRefs[i].Current is not { IsAttached: true } btn) continue;
@@ -814,7 +823,8 @@ public sealed partial class LinkUnfurl : Component
     {
         if (_sendBtnRef.Current is { IsAttached: true } btn)
         {
-            btn.SetAttributeOverride("aria-label", _isSending ? ActiveLabels.Sending : ActiveLabels.Send);
+            var labels = EffectiveLabels;
+            btn.SetAttributeOverride("aria-label", _isSending ? labels.Sending : labels.Send);
             btn.SetAttributeOverride("data-sending", _isSending ? "true" : "false");
             btn.SetAttributeOverride("data-sent", _isSent ? "true" : "false");
         }
@@ -1472,7 +1482,7 @@ public sealed partial class LinkUnfurl : Component
     {
         var inner = ex is AggregateException { InnerException: { } first } ? first : ex;
         return inner is OperationCanceledException || string.IsNullOrWhiteSpace(inner.Message)
-            ? ActiveLabels.SendFailed
+            ? EffectiveLabels.SendFailed
             : inner.Message;
     }
 

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
+using AwAUI.Localization;
 using AwAUI.Platform;
 
 namespace AwA.Arc;
@@ -215,6 +216,28 @@ public sealed class ChatAttachmentEventArgs(ChatMessage message, ChatAttachment 
 
 public class ChatComposerLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ChatComposerLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ChatComposerLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ChatComposerLabels();
+        return new ChatComposerLabels
+        {
+            Send = ArcLocalization.Text(localization, "arc.ChatComposer.Send", d.Send),
+            Attach = ArcLocalization.Text(localization, "arc.ChatComposer.Attach", d.Attach),
+            Attachments = ArcLocalization.Text(localization, "arc.ChatComposer.Attachments", d.Attachments),
+            RemoveFile = name => ArcLocalization.Text(localization, "arc.ChatComposer.RemoveFile", "Remove {0}", name),
+        };
+    }
+
     public string Send { get; set; } = "Send";
     public string Attach { get; set; } = "Attach files";
     public string Attachments { get; set; } = "Attachments";
@@ -223,6 +246,56 @@ public class ChatComposerLabels
 
 public sealed class ChatThreadLabels : ChatComposerLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static new ChatThreadLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ChatThreadLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ChatThreadLabels();
+        return new ChatThreadLabels
+        {
+            Send = ArcLocalization.Text(localization, "arc.ChatComposer.Send", d.Send),
+            Attach = ArcLocalization.Text(localization, "arc.ChatComposer.Attach", d.Attach),
+            Attachments = ArcLocalization.Text(localization, "arc.ChatComposer.Attachments", d.Attachments),
+            RemoveFile = name => ArcLocalization.Text(localization, "arc.ChatComposer.RemoveFile", "Remove {0}", name),
+            Sending = ArcLocalization.Text(localization, "arc.ChatThread.Sending", d.Sending),
+            Sent = ArcLocalization.Text(localization, "arc.ChatThread.Sent", d.Sent),
+            Delivered = ArcLocalization.Text(localization, "arc.ChatThread.Delivered", d.Delivered),
+            Read = ArcLocalization.Text(localization, "arc.ChatThread.Read", d.Read),
+            Failed = ArcLocalization.Text(localization, "arc.ChatThread.Failed", d.Failed),
+            Retry = ArcLocalization.Text(localization, "arc.ChatThread.Retry", d.Retry),
+            ReadBy = names => ArcLocalization.Text(
+                localization, "arc.ChatThread.ReadBy", "Read by {0}", string.Join(", ", names)),
+            Today = ArcLocalization.Text(localization, "arc.ChatThread.Today", d.Today),
+            Yesterday = ArcLocalization.Text(localization, "arc.ChatThread.Yesterday", d.Yesterday),
+            Typing = names => names.Count switch
+            {
+                1 => ArcLocalization.Text(localization, "arc.ChatThread.TypingOne", "{0} is typing", FirstName(names[0])),
+                2 => ArcLocalization.Text(localization, "arc.ChatThread.TypingTwo", "{0} and {1} are typing",
+                    FirstName(names[0]), FirstName(names[1])),
+                _ => ArcLocalization.Text(localization, "arc.ChatThread.TypingMany", "Several people are typing"),
+            },
+            NewMessages = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.ChatThread.NewMessageOne", "1 new message")
+                : ArcLocalization.Text(localization, "arc.ChatThread.NewMessages", "{0} new messages", count),
+            JumpToLatest = ArcLocalization.Text(localization, "arc.ChatThread.JumpToLatest", d.JumpToLatest),
+            UnknownAuthor = ArcLocalization.Text(localization, "arc.ChatThread.UnknownAuthor", d.UnknownAuthor),
+            AddReaction = ArcLocalization.Text(localization, "arc.ChatThread.AddReaction", d.AddReaction),
+            Reactions = ArcLocalization.Text(localization, "arc.ChatThread.Reactions", d.Reactions),
+            ReactWith = emoji => ArcLocalization.Text(localization, "arc.ChatThread.ReactWith", "React with {0}", emoji),
+            ReactionCount = (emoji, count, includesYou) => includesYou
+                ? ArcLocalization.Text(localization, "arc.ChatThread.ReactionCountIncludingYou", "{0} {1}, including you", emoji, count)
+                : ArcLocalization.Text(localization, "arc.ChatThread.ReactionCount", "{0} {1}", emoji, count),
+        };
+    }
+
     public string Sending { get; set; } = "Sending";
     public string Sent { get; set; } = "Sent";
     public string Delivered { get; set; } = "Delivered";
