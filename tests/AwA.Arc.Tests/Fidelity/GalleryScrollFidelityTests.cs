@@ -22,6 +22,70 @@ public sealed class GalleryScrollFidelityTests
         new ArcGalleryApp().Initialize();
     }
 
+    [Theory]
+    [InlineData(1380)]
+    [InlineData(1100)]
+    public void GalleryShell_ButtonPlayground_WheelReachesSizeControlAt860px(int width)
+    {
+        var fonts = new FontCollection();
+        fonts.UseArcFonts();
+        fonts.SetGenericFamily("sans-serif", "Geist");
+        var pipeline = new RenderPipeline(new DefaultTextEngine(fonts)) { IncludeAppStyleSheets = true };
+        pipeline.SetViewport(new Size(width, 860f), 1f);
+        var clock = new ManualUIClock();
+        var root = new UIRoot { Pipeline = pipeline, Clock = clock };
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        ArcTheme.Attach(root);
+        try
+        {
+            root.Mount(new GalleryShell { InitialPage = "button" });
+            RunFrames(root);
+            var panel = Find(root.RootElement, e => e.GetAttribute("data-slot") == "gallery-playground-panel");
+            Assert.NotNull(panel);
+            var large = Find(panel, e => e.Tag == "button" && e.TextContent == "Large");
+            Assert.NotNull(large);
+            var before = large.GetBoundingClientRect().Center;
+            if (width == 1100) Assert.True(before.Y > pipeline.Viewport.Height);
+
+            // Scroll over the document, away from the sidebar and the nested snippet box.
+            for (int step = 0; step < 3; step++)
+            {
+                root.Input.DispatchPointer(new RawPointerEvent(
+                    RawPointerEventType.Wheel, PointerType.Mouse, 1, new Point(width / 2f, 440f),
+                    PointerButtons.None, PointerButtons.None, KeyModifiers.None,
+                    TimeSpan.FromMilliseconds(16 + step * 200), wheelDeltaY: -140f, preciseWheel: true));
+                for (int frame = 0; frame < 12; frame++)
+                {
+                    clock.Advance(TimeSpan.FromMilliseconds(16));
+                    RunFrames(root);
+                }
+            }
+
+            var target = large.GetBoundingClientRect().Center;
+            Assert.True(target.Y < before.Y);
+            Assert.InRange(target.Y, 0f, pipeline.Viewport.Height);
+            Assert.Equal(0f, root.RootElement.ScrollController.OffsetY);
+            root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, target, PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(620)));
+            root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, target, PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(636)));
+            root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, target, PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(652)));
+            RunFrames(root);
+            Assert.Contains("ControlSize.Large", panel.TextContent, StringComparison.Ordinal);
+            Assert.Contains("· 1", panel.TextContent, StringComparison.Ordinal);
+        }
+        finally
+        {
+            root.Unmount();
+        }
+
+        static Element? Find(Element element, Predicate<Element> match)
+        {
+            if (match(element)) return element;
+            foreach (var child in element.Children)
+                if (Find(child, match) is { } found) return found;
+            return null;
+        }
+    }
+
     [Fact]
     public void GalleryShell_ScreenCommerce_ScrollingDoesNotScrollRootOrClipViewport()
     {

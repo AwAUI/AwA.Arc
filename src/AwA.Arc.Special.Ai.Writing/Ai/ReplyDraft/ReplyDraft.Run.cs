@@ -240,7 +240,7 @@ public sealed partial class ReplyDraft
         // If an external async Generator is supplied (and no Simulation is active), run it asynchronously.
         if (PlayingSimulation is null && Generator is not null)
         {
-            _ = RunAsyncGenerator(id, cts, request);
+            GeneratorCompletion = RunAsyncGenerator(id, cts, request);
             SyncDraftVisuals();
             UpdateClock();
             return;
@@ -365,6 +365,8 @@ public sealed partial class ReplyDraft
         _clockStreamChunks = null;
         Finish(request);
     }
+
+    internal Task GeneratorCompletion { get; private set; } = Task.CompletedTask;
 
     private async Task RunAsyncGenerator(int id, CancellationTokenSource cts, ReplyDraftRequest request)
     {
