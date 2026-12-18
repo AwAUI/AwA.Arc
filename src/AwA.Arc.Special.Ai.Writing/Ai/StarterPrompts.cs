@@ -321,7 +321,9 @@ public sealed partial class StarterPrompts : Component
         }
     }
 
-    private StarterPromptsLabels EffectiveLabels => Labels ?? StarterPromptsLabels.Default;
+    private StarterPromptsLabels? _resolvedLabels;
+    private StarterPromptsLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= StarterPromptsLabels.From(ArcLocalization.ResolveManager(this)));
 
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -552,6 +554,7 @@ public sealed partial class StarterPrompts : Component
     protected override Node Build()
     {
         BuildCount++;
+        _resolvedLabels = Labels is null ? StarterPromptsLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var prompts = ResolvedPrompts;
         var categories = ResolvedCategories;

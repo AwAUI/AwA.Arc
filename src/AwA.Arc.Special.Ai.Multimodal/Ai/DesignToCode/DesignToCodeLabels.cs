@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -13,6 +14,94 @@ public sealed class DesignToCodeLabels
 {
     /// <summary>The English defaults.</summary>
     public static DesignToCodeLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static DesignToCodeLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new DesignToCodeLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.DesignToCode.Title", d.Title),
+            Design = ArcLocalization.Text(localization, "arc.DesignToCode.Design", d.Design),
+            Output = ArcLocalization.Text(localization, "arc.DesignToCode.Output", d.Output),
+            Sample = ArcLocalization.Text(localization, "arc.DesignToCode.Sample", d.Sample),
+            DesignFile = ArcLocalization.Text(localization, "arc.DesignToCode.DesignFile", d.DesignFile),
+            DropTitle = ArcLocalization.Text(localization, "arc.DesignToCode.DropTitle", d.DropTitle),
+            DropHint = (types, size) => ArcLocalization.Text(localization, "arc.DesignToCode.DropHint", "{0}, up to {1}", types, size),
+            ChooseFile = ArcLocalization.Text(localization, "arc.DesignToCode.ChooseFile", d.ChooseFile),
+            UseSample = ArcLocalization.Text(localization, "arc.DesignToCode.UseSample", d.UseSample),
+            DropCover = ArcLocalization.Text(localization, "arc.DesignToCode.DropCover", d.DropCover),
+            Remove = ArcLocalization.Text(localization, "arc.DesignToCode.Remove", d.Remove),
+            Import = ArcLocalization.Text(localization, "arc.DesignToCode.Import", d.Import),
+            Generate = ArcLocalization.Text(localization, "arc.DesignToCode.Generate", d.Generate),
+            Stop = ArcLocalization.Text(localization, "arc.DesignToCode.Stop", d.Stop),
+            Regenerate = ArcLocalization.Text(localization, "arc.DesignToCode.Regenerate", d.Regenerate),
+            TryAgain = ArcLocalization.Text(localization, "arc.DesignToCode.TryAgain", d.TryAgain),
+            Code = ArcLocalization.Text(localization, "arc.DesignToCode.Code", d.Code),
+            Preview = ArcLocalization.Text(localization, "arc.DesignToCode.Preview", d.Preview),
+            ViewToggle = ArcLocalization.Text(localization, "arc.DesignToCode.ViewToggle", d.ViewToggle),
+            Copy = file => string.IsNullOrEmpty(file)
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.CopyEmpty", "Copy code")
+                : ArcLocalization.Text(localization, "arc.DesignToCode.CopyFile", "Copy {0}", file),
+            CodeArea = file => string.IsNullOrEmpty(file)
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.CodeAreaEmpty", "Generated code")
+                : ArcLocalization.Text(localization, "arc.DesignToCode.CodeAreaFile", "Generated code, {0}", file),
+            Busy = ArcLocalization.Text(localization, "arc.DesignToCode.Busy", d.Busy),
+            Screenshot = name => ArcLocalization.Text(localization, "arc.DesignToCode.Screenshot", "Design: {0}", name),
+            RegionTag = label => ArcLocalization.Text(localization, "arc.DesignToCode.RegionTag", "{0}: show its code", label),
+            StatusEmpty = ArcLocalization.Text(localization, "arc.DesignToCode.StatusEmpty", d.StatusEmpty),
+            StatusReady = ArcLocalization.Text(localization, "arc.DesignToCode.StatusReady", d.StatusReady),
+            StatusAnalyzing = ArcLocalization.Text(localization, "arc.DesignToCode.StatusAnalyzing", d.StatusAnalyzing),
+            StatusWriting = ArcLocalization.Text(localization, "arc.DesignToCode.StatusWriting", d.StatusWriting),
+            StatusDone = ArcLocalization.Text(localization, "arc.DesignToCode.StatusDone", d.StatusDone),
+            StatusStopped = ArcLocalization.Text(localization, "arc.DesignToCode.StatusStopped", d.StatusStopped),
+            Regions = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.RegionsOne", "1 region")
+                : ArcLocalization.Text(localization, "arc.DesignToCode.RegionsMany", "{0} regions", count.ToString(CultureInfo.InvariantCulture)),
+            DoneMeta = (lines, time) =>
+            {
+                string seconds = time.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+                return lines == 1
+                    ? ArcLocalization.Text(localization, "arc.DesignToCode.DoneMetaOne", "{0} line in {1}s", lines.ToString(CultureInfo.InvariantCulture), seconds)
+                    : ArcLocalization.Text(localization, "arc.DesignToCode.DoneMetaMany", "{0} lines in {1}s", lines.ToString(CultureInfo.InvariantCulture), seconds);
+            },
+            StoppedMeta = ArcLocalization.Text(localization, "arc.DesignToCode.StoppedMeta", d.StoppedMeta),
+            PlaceholderEmpty = ArcLocalization.Text(localization, "arc.DesignToCode.PlaceholderEmpty", d.PlaceholderEmpty),
+            PlaceholderReady = file => ArcLocalization.Text(localization, "arc.DesignToCode.PlaceholderReady", "Generate to write {0} from this design.", file),
+            PlaceholderAnalyzing = ArcLocalization.Text(localization, "arc.DesignToCode.PlaceholderAnalyzing", d.PlaceholderAnalyzing),
+            PreviewPending = ArcLocalization.Text(localization, "arc.DesignToCode.PreviewPending", d.PreviewPending),
+            PreviewUnavailable = ArcLocalization.Text(localization, "arc.DesignToCode.PreviewUnavailable", d.PreviewUnavailable),
+            WrongType = types => ArcLocalization.Text(localization, "arc.DesignToCode.WrongType", "That file type isn't supported. Choose a {0} image.", types),
+            TooLarge = size => ArcLocalization.Text(localization, "arc.DesignToCode.TooLarge", "That file is over {0}. Choose a smaller image.", size),
+            Unreadable = ArcLocalization.Text(localization, "arc.DesignToCode.Unreadable", d.Unreadable),
+            Failed = reason => string.IsNullOrWhiteSpace(reason)
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.FailedEmpty", "Generation failed. Try again.")
+                : ArcLocalization.Text(localization, "arc.DesignToCode.Failed", "Generation failed: {0}. Try again.", reason.TrimEnd('.')),
+            ImportFailed = reason => string.IsNullOrWhiteSpace(reason)
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.ImportFailedEmpty", "The design file couldn't be imported. Try again.")
+                : ArcLocalization.Text(localization, "arc.DesignToCode.ImportFailed", "Import failed: {0}. Try again.", reason.TrimEnd('.')),
+            AnnounceAnalyzing = ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceAnalyzing", d.AnnounceAnalyzing),
+            AnnounceRegions = labels => labels.Count == 0
+                ? ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceRegionsEmpty", "Writing code.")
+                : labels.Count == 1
+                    ? ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceRegionsOne", "Found 1 region: {0}. Writing code.", labels[0])
+                    : ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceRegionsMany", "Found {0} regions: {1}. Writing code.", labels.Count.ToString(CultureInfo.InvariantCulture), string.Join(", ", labels)),
+            AnnounceDone = (lines, time) =>
+            {
+                string seconds = time.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+                return lines == 1
+                    ? ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceDoneOne", "Done. {0} line in {1} seconds.", lines.ToString(CultureInfo.InvariantCulture), seconds)
+                    : ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceDoneMany", "Done. {0} lines in {1} seconds.", lines.ToString(CultureInfo.InvariantCulture), seconds);
+            },
+            AnnounceStopped = ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceStopped", d.AnnounceStopped),
+            AnnounceSource = name => ArcLocalization.Text(localization, "arc.DesignToCode.AnnounceSource", "{0} added.", name),
+            SimulationNote = ArcLocalization.Text(localization, "arc.DesignToCode.SimulationNote", d.SimulationNote),
+            Copied = ArcLocalization.Text(localization, "arc.DesignToCode.Copied", d.Copied),
+        };
+    }
 
     /// <summary>The card's accessible name.</summary>
     public string Title { get; init; } = "Design to code";

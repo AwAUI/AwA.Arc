@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -12,6 +13,91 @@ namespace AwA.Arc.Special;
 /// </summary>
 public sealed class BranchGraphLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static BranchGraphLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new BranchGraphLabels();
+        return new BranchGraphLabels
+        {
+            Describe = (message, id, branch, author) => author.Length > 0
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.DescribeWithAuthor",
+                    "{0}, {1} on {2} by {3}", message, id, branch, author)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.Describe",
+                    "{0}, {1} on {2}", message, id, branch),
+            Before = ArcLocalization.Text(localization, "arc.BranchGraph.Before", d.Before),
+            Merge = ArcLocalization.Text(localization, "arc.BranchGraph.Merge", d.Merge),
+            Rebase = ArcLocalization.Text(localization, "arc.BranchGraph.Rebase", d.Rebase),
+            Squash = ArcLocalization.Text(localization, "arc.BranchGraph.Squash", d.Squash),
+            StrategyGroup = ArcLocalization.Text(localization, "arc.BranchGraph.StrategyGroup", d.StrategyGroup),
+            JustNow = ArcLocalization.Text(localization, "arc.BranchGraph.JustNow", d.JustNow),
+            CommitList = ArcLocalization.Text(localization, "arc.BranchGraph.CommitList", d.CommitList),
+            GraphName = (title, source, target) => ArcLocalization.Text(localization, "arc.BranchGraph.GraphName",
+                "{0}, history of {1} and {2}", title, source, target),
+            BeforeSummary = (source, target, ahead, behind) => ahead == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.BeforeSummaryOne",
+                    "{0} is 1 commit ahead of {1} and {3} behind.", source, target, ahead, behind)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.BeforeSummary",
+                    "{0} is {2} commits ahead of {1} and {3} behind.", source, target, ahead, behind),
+            HistorySummary = (commits, branches) =>
+            {
+                if (commits == 1 && branches == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.BranchGraph.HistorySummaryOneOne",
+                        "1 commit on 1 branch.", commits, branches);
+                }
+                if (commits == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.BranchGraph.HistorySummaryOneMany",
+                        "1 commit on {1} branches.", commits, branches);
+                }
+                if (branches == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.BranchGraph.HistorySummaryManyOne",
+                        "{0} commits on 1 branch.", commits, branches);
+                }
+                return ArcLocalization.Text(localization, "arc.BranchGraph.HistorySummaryManyMany",
+                    "{0} commits on {1} branches.", commits, branches);
+            },
+            MergeSummary = (count, target) => count == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.MergeSummaryOne",
+                    "One merge commit joins 1 commit to {1}, and both lines of history stay.", count, target)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.MergeSummary",
+                    "One merge commit joins {0} commits to {1}, and both lines of history stay.", count, target),
+            RebaseSummary = (count, target) => count == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.RebaseSummaryOne",
+                    "1 commit moves onto the tip of {1} with new hashes, in one straight line.", count, target)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.RebaseSummary",
+                    "{0} commits move onto the tip of {1} with new hashes, in one straight line.", count, target),
+            SquashSummary = (count, target) => count == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.SquashSummaryOne",
+                    "1 commit becomes a single commit on {1}.", count, target)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.SquashSummary",
+                    "{0} commits become a single commit on {1}.", count, target),
+            MergeMessage = (number, source) => number > 0
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.MergeMessagePullRequest",
+                    "Merge pull request #{0} from {1}", number, source)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.MergeMessageBranch",
+                    "Merge branch {0}", source),
+            SquashMessage = (title, number) => number > 0
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.SquashMessage",
+                    "{0} (#{1})", title, number)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.SquashMessagePlain",
+                    "{0}", title),
+            Stats = (added, removed, files) => files == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.StatsOne",
+                    "{0} added, {1} removed, {2} file", added, removed, files)
+                : ArcLocalization.Text(localization, "arc.BranchGraph.Stats",
+                    "{0} added, {1} removed, {2} files", added, removed, files),
+            Files = files => files == 1
+                ? ArcLocalization.Text(localization, "arc.BranchGraph.FileOne", "1 file")
+                : ArcLocalization.Text(localization, "arc.BranchGraph.Files", "{0} files", files),
+            Heads = names => ArcLocalization.Text(localization, "arc.BranchGraph.Heads", "Head of {0}", names),
+        };
+    }
+
     public Func<string, string, string, string, string> Describe { get; set; } =
         (message, id, branch, author) => author.Length > 0
             ? FormattableString.Invariant($"{message}, {id} on {branch} by {author}")

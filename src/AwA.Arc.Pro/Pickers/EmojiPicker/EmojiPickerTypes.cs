@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Pro;
 
@@ -62,6 +63,81 @@ public sealed class EmojiPickerLabels
 {
     /// <summary>The English defaults matching official Arc.</summary>
     public static EmojiPickerLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static EmojiPickerLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new EmojiPickerLabels
+        {
+            Search = ArcLocalization.Text(localization, "arc.EmojiPicker.Search", d.Search),
+            SearchResults = ArcLocalization.Text(localization, "arc.EmojiPicker.SearchResults", d.SearchResults),
+            NoResults = ArcLocalization.Text(localization, "arc.EmojiPicker.NoResults", d.NoResults),
+            ResultCount = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.EmojiPicker.ResultCountOne", "1 emoji found")
+                : ArcLocalization.Text(localization, "arc.EmojiPicker.ResultCount", "{0} emoji found", count),
+            Categories = ArcLocalization.Text(localization, "arc.EmojiPicker.Categories", d.Categories),
+            Grid = ArcLocalization.Text(localization, "arc.EmojiPicker.Grid", d.Grid),
+            Category = category => ArcLocalization.Text(localization, CategoryKey(category), CategoryDefault(category)),
+            SkinTone = ArcLocalization.Text(localization, "arc.EmojiPicker.SkinTone", d.SkinTone),
+            Tone = tone => ArcLocalization.Text(localization, ToneKey(tone), ToneDefault(tone)),
+            PreviewHint = ArcLocalization.Text(localization, "arc.EmojiPicker.PreviewHint", d.PreviewHint),
+            Position = (index, count) => ArcLocalization.Text(localization, "arc.EmojiPicker.Position", "{0} of {1}", index, count),
+        };
+    }
+
+    static string CategoryKey(EmojiCategory category) => category switch
+    {
+        EmojiCategory.Recent => "arc.EmojiPicker.CategoryRecent",
+        EmojiCategory.Smileys => "arc.EmojiPicker.CategorySmileys",
+        EmojiCategory.People => "arc.EmojiPicker.CategoryPeople",
+        EmojiCategory.Gestures => "arc.EmojiPicker.CategoryGestures",
+        EmojiCategory.Nature => "arc.EmojiPicker.CategoryNature",
+        EmojiCategory.Food => "arc.EmojiPicker.CategoryFood",
+        EmojiCategory.Travel => "arc.EmojiPicker.CategoryTravel",
+        EmojiCategory.Activities => "arc.EmojiPicker.CategoryActivities",
+        EmojiCategory.Objects => "arc.EmojiPicker.CategoryObjects",
+        EmojiCategory.Symbols => "arc.EmojiPicker.CategorySymbols",
+        _ => "arc.EmojiPicker.CategoryFlags",
+    };
+
+    static string CategoryDefault(EmojiCategory category) => category switch
+    {
+        EmojiCategory.Recent => "Recently used",
+        EmojiCategory.Smileys => "Smileys and emotion",
+        EmojiCategory.People => "People and body",
+        EmojiCategory.Gestures => "People and gestures",
+        EmojiCategory.Nature => "Animals and nature",
+        EmojiCategory.Food => "Food and drink",
+        EmojiCategory.Travel => "Travel and places",
+        EmojiCategory.Activities => "Activities",
+        EmojiCategory.Objects => "Objects",
+        EmojiCategory.Symbols => "Symbols",
+        _ => "Flags",
+    };
+
+    static string ToneKey(EmojiSkinTone tone) => tone switch
+    {
+        EmojiSkinTone.Light => "arc.EmojiPicker.ToneLight",
+        EmojiSkinTone.MediumLight => "arc.EmojiPicker.ToneMediumLight",
+        EmojiSkinTone.Medium => "arc.EmojiPicker.ToneMedium",
+        EmojiSkinTone.MediumDark => "arc.EmojiPicker.ToneMediumDark",
+        EmojiSkinTone.Dark => "arc.EmojiPicker.ToneDark",
+        _ => "arc.EmojiPicker.ToneDefault",
+    };
+
+    static string ToneDefault(EmojiSkinTone tone) => tone switch
+    {
+        EmojiSkinTone.Light => "Light",
+        EmojiSkinTone.MediumLight => "Medium light",
+        EmojiSkinTone.Medium => "Medium",
+        EmojiSkinTone.MediumDark => "Medium dark",
+        EmojiSkinTone.Dark => "Dark",
+        _ => "Default",
+    };
 
     /// <summary>The search field's placeholder and accessible label.</summary>
     public string Search { get; init; } = "Search emoji";

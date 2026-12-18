@@ -4,6 +4,7 @@ using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.UI;
 using ArcSegmentedControl = AwA.Arc.SegmentedControl;
 using UIButton = AwAUI.UI.Button;
@@ -22,8 +23,6 @@ namespace AwA.Arc.Special;
 public sealed partial class AgentLoop : Component
 {
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
-    private static readonly AgentLoopLabels s_defaultLabels = new();
-    private static readonly AgentLoopPlaybackLabels s_defaultPlaybackLabels = new();
     private static readonly AgentLoopModel s_sampleModel = AgentLoopDefaults.CreateModel();
     private static readonly IReadOnlyList<AgentLoopIteration> s_sampleRun = AgentLoopDefaults.CreateIterations();
     private static readonly SegmentedOption[] s_speedOptions =
@@ -148,8 +147,36 @@ public sealed partial class AgentLoop : Component
     internal AgentLoopGeometry? LastGeometry => _painter.LastGeometry;
     internal AgentLoopArrangement LastArrangement => _painter.LastArrangement;
 
-    private AgentLoopLabels EffectiveLabels => Labels ?? s_defaultLabels;
-    private AgentLoopPlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private AgentLoopLabels? _resolvedLabels;
+    private LocalizationManager? _resolvedLabelManager;
+    private CultureInfo? _resolvedLabelCulture;
+    private int _resolvedLabelVersion;
+    private AgentLoopLabels EffectiveLabels => Labels ?? (_resolvedLabels ??= AgentLoopLabels.From(ArcLocalization.ResolveManager(this)));
+    private AgentLoopPlaybackLabels? _resolvedPlaybackLabels;
+
+    private void RefreshLabels()
+    {
+        if (Labels is not null)
+        {
+            _resolvedLabels = null;
+            return;
+        }
+        LocalizationManager manager = ArcLocalization.ResolveManager(this);
+        CultureInfo culture = manager.Culture;
+        int version = manager.Version.Value;
+        if (_resolvedLabels is null
+            || !ReferenceEquals(_resolvedLabelManager, manager)
+            || !Equals(_resolvedLabelCulture, culture)
+            || _resolvedLabelVersion != version)
+        {
+            _resolvedLabelManager = manager;
+            _resolvedLabelCulture = culture;
+            _resolvedLabelVersion = version;
+            _resolvedLabels = AgentLoopLabels.From(manager);
+        }
+    }
+    private AgentLoopPlaybackLabels EffectivePlaybackLabels =>
+        PlaybackLabels ?? (_resolvedPlaybackLabels ??= AgentLoopPlaybackLabels.From(ArcLocalization.ResolveManager(this)));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;
@@ -195,6 +222,7 @@ public sealed partial class AgentLoop : Component
     protected override void OnMount()
     {
         _speed = ClampSpeed(Speed);
+        RefreshLabels();
         if (Width is { } explicitW && explicitW > 0f)
         {
             double pad = AgentLoopGeometry.CardPadding(explicitW);
@@ -796,6 +824,8 @@ public sealed partial class AgentLoop : Component
     {
         _ = _chromeRev.Value;
         EnsureBuilt();
+        RefreshLabels();
+        _resolvedPlaybackLabels = PlaybackLabels is null ? AgentLoopPlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         var labels = EffectiveLabels;
         var playbackLabels = EffectivePlaybackLabels;

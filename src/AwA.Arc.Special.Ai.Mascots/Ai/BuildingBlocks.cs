@@ -162,7 +162,10 @@ public sealed partial class BuildingBlocks : Component
     public BuildingBlocksPhase Phase => _phase;
 
     /// <summary>Effective wording table.</summary>
-    public BuildingBlocksLabels EffectiveLabels => Labels ?? BuildingBlocksLabels.Default;
+    public BuildingBlocksLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= BuildingBlocksLabels.From(ArcLocalization.ResolveManager(this)));
+
+    private BuildingBlocksLabels? _resolvedLabels;
 
     /// <summary>The label currently shown in the status line.</summary>
     public string DisplayedLabel => EffectiveLabels.Of(_phase);
@@ -287,6 +290,7 @@ public sealed partial class BuildingBlocks : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? BuildingBlocksLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;

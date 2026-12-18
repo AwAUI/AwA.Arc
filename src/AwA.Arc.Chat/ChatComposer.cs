@@ -48,7 +48,10 @@ public class ChatComposer : Component
     public bool IsEnabled { get; set; } = true;
     public bool IsAttachmentEnabled { get; set; } = true;
     public IReadOnlyList<FilePickerFileType>? AcceptedFileTypes { get; set; }
-    public ChatComposerLabels Labels { get; set; } = new();
+    public ChatComposerLabels? Labels { get; set; }
+    private ChatComposerLabels? _resolvedLabels;
+    private ChatComposerLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= ChatComposerLabels.From(ArcLocalization.ResolveManager(this)));
     public string? Class { get; set; }
     public string? InlineStyle { get; set; }
 
@@ -104,7 +107,7 @@ public class ChatComposer : Component
 
         var options = new FilePickerOptions
         {
-            Title = Labels.Attach,
+            Title = EffectiveLabels.Attach,
             AllowMultiple = true,
         };
         if (AcceptedFileTypes is not null)
@@ -169,7 +172,7 @@ public class ChatComposer : Component
         IsEnabled = o.IsEnabled;
         IsAttachmentEnabled = o.IsAttachmentEnabled;
         AcceptedFileTypes = o.AcceptedFileTypes;
-        Labels = o.Labels ?? new ChatComposerLabels();
+        Labels = o.Labels;
         Class = o.Class;
         InlineStyle = o.InlineStyle;
         OnReady = o.OnReady;
@@ -192,7 +195,8 @@ public class ChatComposer : Component
         var text = Text ?? _text.Value;
         _ = _filesVersion.Value;
         var ready = IsEnabled && (!string.IsNullOrWhiteSpace(text) || _files.Count > 0);
-        var labels = Labels ?? new ChatComposerLabels();
+        _resolvedLabels = Labels is null ? ChatComposerLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
 
         var rootChildren = new NodeList(2);
 

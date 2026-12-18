@@ -12,6 +12,8 @@
     <PackageVersion Include="AwAUI.Generators" Version="0.2.25" />
     <PackageVersion Include="AwAUI.Graphics" Version="0.2.25" />
     <PackageVersion Include="AwAUI.Imaging" Version="0.2.25" />
+    <PackageVersion Include="AwAUI.Localization" Version="0.2.25" />
+    <PackageVersion Include="AwAUI.Localization.Json" Version="0.2.25" />
     <PackageVersion Include="AwAUI.Markup" Version="0.2.25" />
     <PackageVersion Include="AwAUI.Platform" Version="0.2.25" />
     <PackageVersion Include="AwAUI.Render" Version="0.2.25" />

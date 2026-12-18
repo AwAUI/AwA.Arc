@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,49 @@ public sealed class ReasoningBlockLabels
 {
     /// <summary>The English defaults.</summary>
     public static ReasoningBlockLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ReasoningBlockLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ReasoningBlockLabels
+        {
+            Thinking = ArcLocalization.Text(localization, "arc.ReasoningBlock.Thinking", d.Thinking),
+            Thought = ArcLocalization.Text(localization, "arc.ReasoningBlock.Thought", d.Thought),
+            ThoughtProcess = ArcLocalization.Text(localization, "arc.ReasoningBlock.ThoughtProcess", d.ThoughtProcess),
+            Stopped = ArcLocalization.Text(localization, "arc.ReasoningBlock.Stopped", d.Stopped),
+            Interrupted = ArcLocalization.Text(localization, "arc.ReasoningBlock.Interrupted", d.Interrupted),
+            Ready = ArcLocalization.Text(localization, "arc.ReasoningBlock.Ready", d.Ready),
+            Duration = seconds =>
+            {
+                long s = Math.Max(0, seconds);
+                return s < 60
+                    ? ArcLocalization.Text(localization, "arc.ReasoningBlock.DurationSeconds", "for {0}s", s)
+                    : ArcLocalization.Text(localization, "arc.ReasoningBlock.DurationMinutes", "for {0}m {1}s", s / 60, s % 60);
+            },
+            After = seconds =>
+            {
+                long s = Math.Max(0, seconds);
+                return s < 60
+                    ? ArcLocalization.Text(localization, "arc.ReasoningBlock.AfterSeconds", "after {0}s", s)
+                    : ArcLocalization.Text(localization, "arc.ReasoningBlock.AfterMinutes", "after {0}m {1}s", s / 60, s % 60);
+            },
+            Done = ArcLocalization.Text(localization, "arc.ReasoningBlock.Done", d.Done),
+            StoppedStatus = ArcLocalization.Text(localization, "arc.ReasoningBlock.StoppedStatus", d.StoppedStatus),
+            Stop = ArcLocalization.Text(localization, "arc.ReasoningBlock.Stop", d.Stop),
+            Retry = ArcLocalization.Text(localization, "arc.ReasoningBlock.Retry", d.Retry),
+            Replay = ArcLocalization.Text(localization, "arc.ReasoningBlock.Replay", d.Replay),
+            CopyReasoning = ArcLocalization.Text(localization, "arc.ReasoningBlock.CopyReasoning", d.CopyReasoning),
+            Copied = ArcLocalization.Text(localization, "arc.ReasoningBlock.Copied", d.Copied),
+            CopyFailed = ArcLocalization.Text(localization, "arc.ReasoningBlock.CopyFailed", d.CopyFailed),
+            Show = ArcLocalization.Text(localization, "arc.ReasoningBlock.Show", d.Show),
+            Hide = ArcLocalization.Text(localization, "arc.ReasoningBlock.Hide", d.Hide),
+            ErrorFallback = ArcLocalization.Text(localization, "arc.ReasoningBlock.ErrorFallback", d.ErrorFallback),
+        };
+    }
 
     /// <summary>The head label while the model thinks.</summary>
     public string Thinking { get; init; } = "Thinking";

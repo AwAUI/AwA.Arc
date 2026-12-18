@@ -74,7 +74,8 @@ public sealed partial class LiveVisitors : Component
     private LiveVisitorsSimulation? _simulation;
     private bool _simulationExplicit;
     private LiveVisitorsSimulation? _defaultSimulation;
-    private LiveVisitorsLabels _labels = LiveVisitorsLabels.Default;
+    private LiveVisitorsLabels? _labels;
+    private LiveVisitorsLabels? _resolvedLabels;
     private ArcMotionLevel? _motionLevelOverride;
 
     private IDisposable? _timer;
@@ -256,15 +257,15 @@ public sealed partial class LiveVisitors : Component
         }
     }
 
-    /// <summary>Every word the card shows or says; defaults to <see cref="LiveVisitorsLabels.Default"/>.</summary>
-    public LiveVisitorsLabels Labels
+    /// <summary>Every word the card shows or says; null uses the active localization catalogs.</summary>
+    public LiveVisitorsLabels? Labels
     {
         get => _labels;
         set
         {
-            var next = value ?? LiveVisitorsLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
+            if (ReferenceEquals(_labels, value)) return;
+            _labels = value;
+            _resolvedLabels = null;
             if (IsMounted)
             {
                 Refresh(instant: false);
@@ -564,6 +565,7 @@ public sealed partial class LiveVisitors : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = _labels is null ? LiveVisitorsLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         var labels = EffectiveLabels;
         _pages.Capacity = _maxPages;
@@ -756,7 +758,8 @@ public sealed partial class LiveVisitors : Component
 
     private LiveVisitorsSimulation? EffectiveSimulation => Simulation;
 
-    private LiveVisitorsLabels EffectiveLabels => _labels ?? LiveVisitorsLabels.Default;
+    private LiveVisitorsLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= LiveVisitorsLabels.From(ArcLocalization.ResolveManager(this)));
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
 

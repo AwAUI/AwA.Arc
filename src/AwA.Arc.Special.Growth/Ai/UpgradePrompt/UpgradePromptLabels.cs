@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,75 @@ public sealed class UpgradePromptLabels
 {
     /// <summary>The default English labels.</summary>
     public static UpgradePromptLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static UpgradePromptLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new UpgradePromptLabels
+        {
+            Region = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.Region", "Upgrade to {0}", plan),
+            TitleAtLimit = (limit, unit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.TitleAtLimit", "You've used all {0} {1}", limit, unit),
+            TitleBelowLimit = (left, unit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.TitleBelowLimit", "Only {0} {1} left", left, unit),
+            Description = (plan, limit, unit, resetsOn) => string.IsNullOrEmpty(resetsOn)
+                ? ArcLocalization.Text(localization, "arc.UpgradePrompt.DescriptionNoReset",
+                    "Upgrade to {0} for {1} {2} a month.", plan, limit, unit)
+                : ArcLocalization.Text(localization, "arc.UpgradePrompt.Description",
+                    "Upgrade to {0} for {1} {2} a month, or wait until they reset on {3}.", plan, limit, unit, resetsOn),
+            EmptyTitle = ArcLocalization.Text(localization, "arc.UpgradePrompt.EmptyTitle", d.EmptyTitle),
+            EmptyUpgrade = ArcLocalization.Text(localization, "arc.UpgradePrompt.EmptyUpgrade", d.EmptyUpgrade),
+            SuccessTitle = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.SuccessTitle", "You're on {0}", plan),
+            SuccessDescription = ArcLocalization.Text(localization, "arc.UpgradePrompt.SuccessDescription", d.SuccessDescription),
+            ReminderTitle = ArcLocalization.Text(localization, "arc.UpgradePrompt.ReminderTitle", d.ReminderTitle),
+            ReminderDescription = (unit, resetsOn) => string.IsNullOrEmpty(resetsOn)
+                ? ArcLocalization.Text(localization, "arc.UpgradePrompt.ReminderDescriptionNoReset",
+                    "Your {0} will reset next billing cycle.", unit)
+                : ArcLocalization.Text(localization, "arc.UpgradePrompt.ReminderDescription", "Your {0} reset on {1}.", unit, resetsOn),
+            MeterLabel = unit => ArcLocalization.Text(localization, "arc.UpgradePrompt.MeterLabel", "{0} this month", Capitalize(unit)),
+            MeterCount = (used, limit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.MeterCount", "{0} / {1}", used, limit),
+            MeterValue = (used, limit, unit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.MeterValue", "{0} of {1} {2} used", used, limit, unit),
+            LimitReached = ArcLocalization.Text(localization, "arc.UpgradePrompt.LimitReached", d.LimitReached),
+            Left = (left, unit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.Left", "{0} {1} left", left, unit),
+            ResetsOn = date => ArcLocalization.Text(localization, "arc.UpgradePrompt.ResetsOn", "Resets {0}", date),
+            PlanLimit = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.PlanLimit", "{0} limit", plan),
+            PerMonth = ArcLocalization.Text(localization, "arc.UpgradePrompt.PerMonth", d.PerMonth),
+            BilledYearly = amount => ArcLocalization.Text(localization, "arc.UpgradePrompt.BilledYearly", "{0} billed yearly", amount),
+            BilledMonthly = ArcLocalization.Text(localization, "arc.UpgradePrompt.BilledMonthly", d.BilledMonthly),
+            PriceText = (price, note) => ArcLocalization.Text(localization, "arc.UpgradePrompt.PriceText", "{0} a month, {1}", price, note),
+            Monthly = ArcLocalization.Text(localization, "arc.UpgradePrompt.Monthly", d.Monthly),
+            Yearly = ArcLocalization.Text(localization, "arc.UpgradePrompt.Yearly", d.Yearly),
+            BillingPeriod = ArcLocalization.Text(localization, "arc.UpgradePrompt.BillingPeriod", d.BillingPeriod),
+            SavePercent = percent => ArcLocalization.Text(localization, "arc.UpgradePrompt.SavePercent", "Save {0}%", percent),
+            Unlocks = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.Unlocks", "{0} unlocks", plan),
+            NewLimits = ArcLocalization.Text(localization, "arc.UpgradePrompt.NewLimits", d.NewLimits),
+            Charged = amount => ArcLocalization.Text(localization, "arc.UpgradePrompt.Charged", "Charged {0} today. A receipt is on its way.", amount),
+            SimulatedCharge = ArcLocalization.Text(localization, "arc.UpgradePrompt.SimulatedCharge", d.SimulatedCharge),
+            ReminderLine = unit => ArcLocalization.Text(localization, "arc.UpgradePrompt.ReminderLine",
+                "Your work is saved, and your {0} come back on their own.", unit),
+            ReminderHint = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.ReminderHint",
+                "{0} is one click away whenever you need more.", plan),
+            Upgrade = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.Upgrade", "Upgrade to {0}", plan),
+            Upgrading = ArcLocalization.Text(localization, "arc.UpgradePrompt.Upgrading", d.Upgrading),
+            TryAgain = ArcLocalization.Text(localization, "arc.UpgradePrompt.TryAgain", d.TryAgain),
+            MaybeLater = ArcLocalization.Text(localization, "arc.UpgradePrompt.MaybeLater", d.MaybeLater),
+            Continue = ArcLocalization.Text(localization, "arc.UpgradePrompt.Continue", d.Continue),
+            SeeAgain = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.SeeAgain", "See {0} again", plan),
+            GenericError = ArcLocalization.Text(localization, "arc.UpgradePrompt.GenericError", d.GenericError),
+            AnnounceUpgrading = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceUpgrading", "Upgrading to {0}…", plan),
+            AnnounceSimulating = plan => ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceSimulating",
+                "Simulating the upgrade to {0}. Nothing will be charged.", plan),
+            AnnounceUpgraded = (plan, limit, unit) => ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceUpgraded",
+                "Upgraded to {0}. You now have {1} {2} a month.", plan, limit, unit),
+            AnnounceFailed = message => ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceFailed", "Upgrade failed. {0}", message),
+            AnnounceReminder = resetsOn => string.IsNullOrEmpty(resetsOn)
+                ? ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceReminderNoReset", "Upgrade dismissed.")
+                : ArcLocalization.Text(localization, "arc.UpgradePrompt.AnnounceReminder",
+                    "Upgrade dismissed. Your limit resets on {0}.", resetsOn),
+        };
+    }
 
     /// <summary>The accessible name of the card; the argument is the plan.</summary>
     public Func<string, string> Region { get; init; } = static plan => $"Upgrade to {plan}";

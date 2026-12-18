@@ -122,7 +122,8 @@ public sealed partial class GhostText : Component
     private string? _footer;
     private string? _notice;
     private GhostTextSimulation? _simulationProp;
-    private GhostTextLabels _labels = GhostTextLabels.Default;
+    private GhostTextLabels? _labels;
+    private GhostTextLabels? _resolvedLabels;
     private bool _isHintVisible = true;
     private bool _disabled;
     private ArcMotionLevel? _motionLevelOverride;
@@ -425,12 +426,13 @@ public sealed partial class GhostText : Component
     }
 
     /// <summary>Localization and accessibility strings.</summary>
-    public GhostTextLabels Labels
+    public GhostTextLabels? Labels
     {
         get => _labels;
         set
         {
-            _labels = value ?? GhostTextLabels.Default;
+            _labels = value;
+            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncChip(animate: false);
@@ -438,6 +440,9 @@ public sealed partial class GhostText : Component
             }
         }
     }
+
+    private GhostTextLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= GhostTextLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Shows the chip and keyboard shortcut hints.</summary>
     public bool IsHintVisible
@@ -599,7 +604,7 @@ public sealed partial class GhostText : Component
         SetStatus(GhostTextStatus.Idle);
         ShowAccepted();
         _chipEngine.StrikeTabKey(EffectiveMotionLevel);
-        Announce(_labels.AcceptedAnnouncement);
+        Announce(EffectiveLabels.AcceptedAnnouncement);
 
         SyncDataAttributes();
         SyncHintsImperative();
@@ -645,7 +650,7 @@ public sealed partial class GhostText : Component
             _suggestion = string.Empty;
             SetStatus(GhostTextStatus.Idle);
             ShowAccepted();
-            Announce(_labels.AcceptedAnnouncement);
+            Announce(EffectiveLabels.AcceptedAnnouncement);
         }
         else
         {
@@ -674,7 +679,7 @@ public sealed partial class GhostText : Component
         CancelRequest();
         ClearSuggestion(fade: true);
         _hintsEngine.StrikeEscape(EffectiveMotionLevel);
-        Announce(_labels.DismissedAnnouncement);
+        Announce(EffectiveLabels.DismissedAnnouncement);
 
         SyncDataAttributes();
         SyncHintsImperative();
@@ -1136,7 +1141,7 @@ public sealed partial class GhostText : Component
             }
             return;
         }
-        Announce(_labels.SuggestionAnnouncement(_editorEngine.Ghost.Trim()));
+        Announce(EffectiveLabels.SuggestionAnnouncement(_editorEngine.Ghost.Trim()));
     }
 
     private void FailRequest(int id)
@@ -1150,7 +1155,7 @@ public sealed partial class GhostText : Component
         _suggestion = string.Empty;
         _isStreaming = false;
         SetStatus(GhostTextStatus.Error);
-        Announce(_labels.ErrorAnnouncement);
+        Announce(EffectiveLabels.ErrorAnnouncement);
         SyncDataAttributes();
         InvalidateAllSurfaces();
         EnsureClock();
@@ -1619,7 +1624,7 @@ public sealed partial class GhostText : Component
         {
             if (!string.IsNullOrEmpty(_model?.Name)) return _model!.Name;
             if (!string.IsNullOrEmpty(_modelName)) return _modelName;
-            return _labels.DefaultModelName;
+            return EffectiveLabels.DefaultModelName;
         }
     }
 
@@ -1631,7 +1636,7 @@ public sealed partial class GhostText : Component
             EffectiveModelName,
             _model?.Mark,
             _model?.MarkColor,
-            _labels,
+            EffectiveLabels,
             _isTouch,
             EffectiveMotionLevel,
             animate);
@@ -1640,11 +1645,11 @@ public sealed partial class GhostText : Component
         {
             string accessibleName = state switch
             {
-                GhostTextChipState.Thinking => _labels.Thinking,
-                GhostTextChipState.Ready => _labels.AcceptSuggestion,
-                GhostTextChipState.Accepted => _labels.Accepted,
-                GhostTextChipState.Error => _labels.RetrySuggestion,
-                _ => _labels.ModelChip(EffectiveModelName),
+                GhostTextChipState.Thinking => EffectiveLabels.Thinking,
+                GhostTextChipState.Ready => EffectiveLabels.AcceptSuggestion,
+                GhostTextChipState.Accepted => EffectiveLabels.Accepted,
+                GhostTextChipState.Error => EffectiveLabels.RetrySuggestion,
+                _ => EffectiveLabels.ModelChip(EffectiveModelName),
             };
             chipBtn.SetAttributeOverride("aria-label", accessibleName);
             chipBtn.SetAttributeOverride("data-chip-state", state.ToString().ToLowerInvariant());
@@ -1655,7 +1660,7 @@ public sealed partial class GhostText : Component
 
     private void SyncHintsImperative()
     {
-        _hintsEngine.Configure(_labels, _candidateIndex, candidateCount: _candidates.Count);
+        _hintsEngine.Configure(EffectiveLabels, _candidateIndex, candidateCount: _candidates.Count);
         bool show = _isHintVisible && !_isNarrow && _status == GhostTextStatus.Ready && !_isTouch;
         if (_hintsSurfaceRef.Current is { } hintsEl)
         {
@@ -1960,6 +1965,7 @@ public sealed partial class GhostText : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = _labels is null ? GhostTextLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         if (!_initialized)
         {
@@ -1974,7 +1980,7 @@ public sealed partial class GhostText : Component
             Ref = _editorSurfaceRef,
             Class = "block w-full pointer-events-none select-none",
             Role = Role.Image,
-            AriaLabel = _labels.KeysDescription,
+            AriaLabel = EffectiveLabels.KeysDescription,
         };
         editorSurface.Attributes["data-slot"] = "arc-ghost-text-editor";
 
@@ -2031,7 +2037,7 @@ public sealed partial class GhostText : Component
             Ref = _chipSurfaceRef,
             Class = "block shrink-0 pointer-events-none",
             Role = Role.Image,
-            AriaLabel = _labels.AcceptSuggestion,
+            AriaLabel = EffectiveLabels.AcceptSuggestion,
         };
 
         var chipBtn = new UIButton

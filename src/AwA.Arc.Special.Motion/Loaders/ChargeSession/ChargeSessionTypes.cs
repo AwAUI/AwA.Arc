@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -76,6 +78,107 @@ public sealed class ChargeSessionLabels
 {
     /// <summary>Default shared English labels instance.</summary>
     public static ChargeSessionLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ChargeSessionLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new ChargeSessionLabels
+        {
+            Charging = ArcLocalization.Text(localization, "arc.ChargeSession.Charging", d.Charging),
+            Stopped = ArcLocalization.Text(localization, "arc.ChargeSession.Stopped", d.Stopped),
+            Complete = ArcLocalization.Text(localization, "arc.ChargeSession.Complete", d.Complete),
+            Stop = ArcLocalization.Text(localization, "arc.ChargeSession.Stop", d.Stop),
+            Resume = ArcLocalization.Text(localization, "arc.ChargeSession.Resume", d.Resume),
+            NewSession = ArcLocalization.Text(localization, "arc.ChargeSession.NewSession", d.NewSession),
+            CurveTitle = ArcLocalization.Text(localization, "arc.ChargeSession.CurveTitle", d.CurveTitle),
+            CurveReading = (power, charge) => ArcLocalization.Text(
+                localization, "arc.ChargeSession.CurveReading", "{0} at {1}", power, charge),
+            Percent = value => ArcLocalization.Text(localization, "arc.ChargeSession.Percent", "{0}%", value),
+            Power = value => ArcLocalization.Text(localization, "arc.ChargeSession.Power", "{0} kW", value),
+            Energy = value => ArcLocalization.Text(localization, "arc.ChargeSession.Energy", "{0} kWh", value),
+            PowerStat = ArcLocalization.Text(localization, "arc.ChargeSession.PowerStat", d.PowerStat),
+            EnergyStat = ArcLocalization.Text(localization, "arc.ChargeSession.EnergyStat", d.EnergyStat),
+            TimeStat = limit => ArcLocalization.Text(localization, "arc.ChargeSession.TimeStat", "Time to {0}", limit),
+            CostStat = ArcLocalization.Text(localization, "arc.ChargeSession.CostStat", d.CostStat),
+            TimePaused = ArcLocalization.Text(localization, "arc.ChargeSession.TimePaused", d.TimePaused),
+            TimeDone = ArcLocalization.Text(localization, "arc.ChargeSession.TimeDone", d.TimeDone),
+            Time = minutes =>
+            {
+                if (minutes < 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.ChargeSession.TimeUnderMinute", "Under 1 min");
+                }
+                int whole = (int)Math.Round(minutes, MidpointRounding.AwayFromZero);
+                return whole < 60
+                    ? ArcLocalization.Text(localization, "arc.ChargeSession.TimeMinutes", "{0} min", whole)
+                    : ArcLocalization.Text(localization, "arc.ChargeSession.TimeHoursMinutes", "{0} h {1} min",
+                        whole / 60, (whole % 60).ToString("00", CultureInfo.CurrentCulture));
+            },
+            Remaining = minutes =>
+            {
+                if (minutes < 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.ChargeSession.RemainingUnderMinute", "under a minute");
+                }
+                int whole = (int)Math.Round(minutes, MidpointRounding.AwayFromZero);
+                if (whole < 60)
+                {
+                    return whole == 1
+                        ? ArcLocalization.Text(localization, "arc.ChargeSession.RemainingOneMinute", "about 1 minute")
+                        : ArcLocalization.Text(localization, "arc.ChargeSession.RemainingMinutes", "about {0} minutes", whole);
+                }
+                int hours = whole / 60;
+                int rest = whole % 60;
+                if (rest == 0)
+                {
+                    return hours == 1
+                        ? ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutOneHour", "about 1 hour")
+                        : ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutHours", "about {0} hours", hours);
+                }
+                if (rest == 1)
+                {
+                    return hours == 1
+                        ? ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutOneHourOneMinute", "about 1 hour 1 minute")
+                        : ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutHoursOneMinute", "about {0} hours 1 minute", hours);
+                }
+                return hours == 1
+                    ? ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutOneHourMinutes", "about 1 hour {0} minutes", rest)
+                    : ArcLocalization.Text(localization, "arc.ChargeSession.RemainingAboutHoursMinutes", "about {0} hours {1} minutes", hours, rest);
+            },
+            Hint = ArcLocalization.Text(localization, "arc.ChargeSession.Hint", d.Hint),
+            Limit = ArcLocalization.Text(localization, "arc.ChargeSession.Limit", d.Limit),
+            LimitValue = (limit, remaining) => remaining is null
+                ? ArcLocalization.Text(localization, "arc.ChargeSession.LimitValue", "Charge limit {0}", limit)
+                : ArcLocalization.Text(localization, "arc.ChargeSession.LimitValueWithRemaining",
+                    "Charge limit {0}, {1} to go", limit, remaining),
+            StoppedAnnouncement = (charge, energy, cost) => ArcLocalization.Text(
+                localization, "arc.ChargeSession.StoppedAnnouncement", "Stopped at {0}. {1} added, costing {2}.",
+                charge, energy, cost),
+            ResumedAnnouncement = limit => ArcLocalization.Text(
+                localization, "arc.ChargeSession.ResumedAnnouncement", "Charging again, up to {0}.", limit),
+            CompleteAnnouncement = (charge, energy, cost) => ArcLocalization.Text(
+                localization, "arc.ChargeSession.CompleteAnnouncement", "Reached {0}. {1} added, costing {2}.",
+                charge, energy, cost),
+            NewSessionAnnouncement = (start, limit) => ArcLocalization.Text(
+                localization, "arc.ChargeSession.NewSessionAnnouncement", "New session from {0}, up to {1}.", start, limit),
+            LimitAnnouncement = (limit, remaining) =>
+            {
+                if (remaining is null)
+                {
+                    return ArcLocalization.Text(localization, "arc.ChargeSession.LimitAnnouncement", "Limit set to {0}.", limit);
+                }
+                string capitalized = remaining.Length > 0
+                    ? char.ToUpperInvariant(remaining[0]) + remaining[1..]
+                    : remaining;
+                return ArcLocalization.Text(localization, "arc.ChargeSession.LimitAnnouncementWithRemaining",
+                    "Limit set to {0}. {1} to go at full power.", limit, capitalized);
+            },
+        };
+    }
 
     /// <summary>The status line while charging.</summary>
     public string Charging { get; set; } = "Charging";

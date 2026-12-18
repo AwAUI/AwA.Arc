@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Pro;
 
@@ -124,6 +125,46 @@ public sealed class AvatarUploadLabels
 
     /// <summary>Strict TKCode.Arc English labels using "Save" on the cropper confirm button.</summary>
     public static AvatarUploadLabels Official { get; } = new() { Save = "Save" };
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AvatarUploadLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new AvatarUploadLabels
+        {
+            Upload = ArcLocalization.Text(localization, "arc.AvatarUpload.Upload", d.Upload),
+            Change = ArcLocalization.Text(localization, "arc.AvatarUpload.Change", d.Change),
+            Remove = ArcLocalization.Text(localization, "arc.AvatarUpload.Remove", d.Remove),
+            Save = ArcLocalization.Text(localization, "arc.AvatarUpload.Save", d.Save),
+            Cancel = ArcLocalization.Text(localization, "arc.AvatarUpload.Cancel", d.Cancel),
+            Retry = ArcLocalization.Text(localization, "arc.AvatarUpload.Retry", d.Retry),
+            CancelUpload = ArcLocalization.Text(localization, "arc.AvatarUpload.CancelUpload", d.CancelUpload),
+            DropHint = ArcLocalization.Text(localization, "arc.AvatarUpload.DropHint", d.DropHint),
+            Uploading = percent => ArcLocalization.Text(localization, "arc.AvatarUpload.Uploading", "Uploading {0}%", percent),
+            UploadFailed = ArcLocalization.Text(localization, "arc.AvatarUpload.UploadFailed", d.UploadFailed),
+            Uploaded = ArcLocalization.Text(localization, "arc.AvatarUpload.Uploaded", d.Uploaded),
+            Removed = ArcLocalization.Text(localization, "arc.AvatarUpload.Removed", d.Removed),
+            WrongType = name => ArcLocalization.Text(
+                localization, "arc.AvatarUpload.WrongType", "{0} is not a PNG, JPG, WebP or GIF image", name),
+            WrongTypeOf = (name, types) => ArcLocalization.Text(
+                localization, "arc.AvatarUpload.WrongTypeOf", "{0} is not {2}{1} image", name, types,
+                types.Length > 0 && "AEIOU".Contains(types[0], StringComparison.Ordinal) ? "an " : "a "),
+            TooLarge = (name, limit) => ArcLocalization.Text(
+                localization, "arc.AvatarUpload.TooLarge", "{0} is larger than {1}", name, limit),
+            Unreadable = name => ArcLocalization.Text(
+                localization, "arc.AvatarUpload.Unreadable", "{0} could not be read", name),
+            Picture = ArcLocalization.Text(localization, "arc.AvatarUpload.Picture", d.Picture),
+            CropArea = ArcLocalization.Text(localization, "arc.AvatarUpload.CropArea", d.CropArea),
+            CropHelp = ArcLocalization.Text(localization, "arc.AvatarUpload.CropHelp", d.CropHelp),
+            Zoom = ArcLocalization.Text(localization, "arc.AvatarUpload.Zoom", d.Zoom),
+            ZoomIn = ArcLocalization.Text(localization, "arc.AvatarUpload.ZoomIn", d.ZoomIn),
+            ZoomOut = ArcLocalization.Text(localization, "arc.AvatarUpload.ZoomOut", d.ZoomOut),
+            DragHint = ArcLocalization.Text(localization, "arc.AvatarUpload.DragHint", d.DragHint),
+        };
+    }
 
     /// <summary>Pick button label when no picture is set.</summary>
     public string Upload { get; init; } = "Upload photo";

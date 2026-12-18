@@ -381,7 +381,9 @@ public sealed partial class SketchToImage : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
-    private SketchToImageLabels EffectiveLabels => Labels ?? SketchToImageLabels.Default;
+    private SketchToImageLabels? _resolvedLabels;
+    private SketchToImageLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= SketchToImageLabels.From(ArcLocalization.ResolveManager(this)));
 
     private bool EffectivelyPaused => IsPaused || !AutoPlay || _userPaused;
 
@@ -435,6 +437,7 @@ public sealed partial class SketchToImage : Component
     protected override Node Build()
     {
         BuildCount++;
+        _resolvedLabels = Labels is null ? SketchToImageLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         _tokens = tokens;
 

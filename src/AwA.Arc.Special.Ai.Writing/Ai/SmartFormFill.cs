@@ -277,7 +277,11 @@ public sealed partial class SmartFormFill : Component
     public SvgDocument? ModelMark { get; set; }
 
     /// <summary>Localizable strings &amp; formatters (1:1 with <c>TKCode.Arc.SmartFormFillLabels</c>).</summary>
-    public SmartFormFillLabels Labels { get; set; } = SmartFormFillLabels.Default;
+    public SmartFormFillLabels? Labels { get; set; }
+
+    private SmartFormFillLabels? _resolvedLabels;
+    private SmartFormFillLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= SmartFormFillLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Optional responsive layout override (SideBySide, Stacked, SingleColumn).</summary>
     public SmartFormFillLayout? LayoutOverride { get; set; }
@@ -456,7 +460,7 @@ public sealed partial class SmartFormFill : Component
         var motion = EffectiveMotionLevel;
         ctrl.State = SmartFormFillFieldState.Checked;
         ctrl.TintEngine.SetReview(false, motion);
-        ctrl.BadgeEngine.SetBadge(SmartFormFillFieldState.Checked, Labels.Checked, motion);
+        ctrl.BadgeEngine.SetBadge(SmartFormFillFieldState.Checked, EffectiveLabels.Checked, motion);
         SyncFieldDom(ctrl, pushInputValue: false);
         UpdateReviewCount();
         UpdateSourceHighlightTargets();
@@ -464,11 +468,11 @@ public sealed partial class SmartFormFill : Component
         string name = string.IsNullOrEmpty(ctrl.Field.Label) ? ctrl.Field.Id : ctrl.Field.Label;
         if (_reviewCount == 0)
         {
-            SetStatus(Labels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+            SetStatus(EffectiveLabels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
         }
         else
         {
-            SetStatus(Labels.CheckedField(name, _reviewCount), ArcIcons.TriangleAlert, SmartFormFillStatusTone.Warning, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.CheckedField(name, _reviewCount), ArcIcons.TriangleAlert, SmartFormFillStatusTone.Warning, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
         }
 
         if (_phase is SmartFormFillPhase.Saved or SmartFormFillPhase.Failed)
@@ -547,7 +551,7 @@ public sealed partial class SmartFormFill : Component
         }
         _progressEngine.SetState(SmartFormFillPhase.Reading, 0, 0, motion);
         SetStatus(
-            Labels.Reading(ModelName ?? string.Empty),
+            EffectiveLabels.Reading(ModelName ?? string.Empty),
             ModelMark ?? ArcIcons.Sparkles,
             SmartFormFillStatusTone.Accent,
             SmartFormFillStatusGlyphKind.Spinner,
@@ -584,7 +588,7 @@ public sealed partial class SmartFormFill : Component
             StopReadingVisuals();
             _phase = SmartFormFillPhase.Failed;
             _progressEngine.SetState(SmartFormFillPhase.Failed, 0, 0, EffectiveMotionLevel);
-            SetStatus(Labels.ReadFailed, ArcIcons.CircleAlert, SmartFormFillStatusTone.Danger, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.ReadFailed, ArcIcons.CircleAlert, SmartFormFillStatusTone.Danger, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
             SyncChromeDom();
             InvalidateAllSurfaces();
             EnsureAnimLoopState();
@@ -618,7 +622,7 @@ public sealed partial class SmartFormFill : Component
                 _showingSource = false;
             }
             _progressEngine.SetState(_phase, 0, 0, EffectiveMotionLevel);
-            SetStatus(Labels.Stopped, ArcIcons.CircleMinus, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.Stopped, ArcIcons.CircleMinus, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
             SyncChromeDom();
             InvalidateAllSurfaces();
             EnsureAnimLoopState();
@@ -666,7 +670,7 @@ public sealed partial class SmartFormFill : Component
         _phase = SmartFormFillPhase.Idle;
         UpdateReviewCount();
         _progressEngine.SetState(SmartFormFillPhase.Idle, 0, 0, motion);
-        SetStatus(Labels.Undone, ArcIcons.Undo2, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+        SetStatus(EffectiveLabels.Undone, ArcIcons.Undo2, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
         SyncChromeDom();
         InvalidateAllSurfaces();
         EnsureAnimLoopState();
@@ -712,7 +716,7 @@ public sealed partial class SmartFormFill : Component
 
         UpdateReviewCount();
         _progressEngine.SetState(SmartFormFillPhase.Idle, 0, 0, motion);
-        SetStatus(Labels.Ready, ArcIcons.ClipboardPaste, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+        SetStatus(EffectiveLabels.Ready, ArcIcons.ClipboardPaste, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
         SyncChromeDom();
         InvalidateAllSurfaces();
         EnsureAnimLoopState();
@@ -733,7 +737,7 @@ public sealed partial class SmartFormFill : Component
         if (_reviewCount > 0)
         {
             SetStatus(
-                Labels.SaveBlocked(_reviewCount),
+                EffectiveLabels.SaveBlocked(_reviewCount),
                 ArcIcons.TriangleAlert,
                 SmartFormFillStatusTone.Warning,
                 SmartFormFillStatusGlyphKind.Icon,
@@ -755,7 +759,7 @@ public sealed partial class SmartFormFill : Component
         var motion = EffectiveMotionLevel;
         _phase = SmartFormFillPhase.Saving;
         _progressEngine.SetState(SmartFormFillPhase.Saving, 0, 0, motion);
-        SetStatus(Labels.Saving, ArcIcons.Clock, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Spinner, shimmer: false);
+        SetStatus(EffectiveLabels.Saving, ArcIcons.Clock, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Spinner, shimmer: false);
         SyncChromeDom();
         InvalidateAllSurfaces();
         EnsureAnimLoopState();
@@ -775,7 +779,7 @@ public sealed partial class SmartFormFill : Component
         {
             _phase = SmartFormFillPhase.Failed;
             _progressEngine.SetState(SmartFormFillPhase.Failed, 0, 0, EffectiveMotionLevel);
-            SetStatus(Labels.SaveFailed, ArcIcons.CircleAlert, SmartFormFillStatusTone.Danger, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.SaveFailed, ArcIcons.CircleAlert, SmartFormFillStatusTone.Danger, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
             SyncChromeDom();
             InvalidateAllSurfaces();
             EnsureAnimLoopState();
@@ -785,7 +789,7 @@ public sealed partial class SmartFormFill : Component
         if (!_mounted) return false;
         _phase = SmartFormFillPhase.Saved;
         _progressEngine.SetState(SmartFormFillPhase.Saved, 0, 0, EffectiveMotionLevel);
-        SetStatus(Labels.Saved, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+        SetStatus(EffectiveLabels.Saved, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
         SyncChromeDom();
         InvalidateAllSurfaces();
         EnsureAnimLoopState();
@@ -881,7 +885,7 @@ public sealed partial class SmartFormFill : Component
         {
             _phase = _phaseBeforeRead;
             _progressEngine.SetState(_phase, 0, 0, motion);
-            SetStatus(Labels.NothingFound, ArcIcons.Info, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+            SetStatus(EffectiveLabels.NothingFound, ArcIcons.Info, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
             SyncChromeDom();
             InvalidateAllSurfaces();
             EnsureAnimLoopState();
@@ -912,7 +916,7 @@ public sealed partial class SmartFormFill : Component
         _pendingFills = entries;
         _phase = SmartFormFillPhase.Filling;
         _progressEngine.SetState(SmartFormFillPhase.Filling, 0, _totalToFill, motion);
-        SetStatus(Labels.Filling, ModelMark ?? ArcIcons.Sparkles, SmartFormFillStatusTone.Accent, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+        SetStatus(EffectiveLabels.Filling, ModelMark ?? ArcIcons.Sparkles, SmartFormFillStatusTone.Accent, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
         SyncChromeDom();
 
         var clock = Root?.Clock;
@@ -1014,7 +1018,7 @@ public sealed partial class SmartFormFill : Component
         if (_reviewCount > 0)
         {
             SetStatus(
-                Labels.Filled(totalFilled, _reviewCount),
+                EffectiveLabels.Filled(totalFilled, _reviewCount),
                 ArcIcons.TriangleAlert,
                 SmartFormFillStatusTone.Warning,
                 SmartFormFillStatusGlyphKind.Icon,
@@ -1023,7 +1027,7 @@ public sealed partial class SmartFormFill : Component
         else
         {
             SetStatus(
-                Labels.Filled(totalFilled, 0),
+                EffectiveLabels.Filled(totalFilled, 0),
                 ArcIcons.CircleCheck,
                 SmartFormFillStatusTone.Success,
                 SmartFormFillStatusGlyphKind.CheckDraw,
@@ -1052,7 +1056,7 @@ public sealed partial class SmartFormFill : Component
         {
             ctrl.TintEngine.TriggerArrival(motion);
         }
-        string badgeText = needsReview ? Labels.Review : Labels.Confidence(val.ClampedConfidence);
+        string badgeText = needsReview ? EffectiveLabels.Review : EffectiveLabels.Confidence(val.ClampedConfidence);
         ctrl.BadgeEngine.SetBadge(ctrl.State, badgeText, motion);
         SyncFieldDom(ctrl, pushInputValue: true);
     }
@@ -1081,7 +1085,7 @@ public sealed partial class SmartFormFill : Component
         {
             ctrl.State = SmartFormFillFieldState.Edited;
             ctrl.TintEngine.SetReview(false, motion);
-            ctrl.BadgeEngine.SetBadge(SmartFormFillFieldState.Edited, Labels.Edited, motion);
+            ctrl.BadgeEngine.SetBadge(SmartFormFillFieldState.Edited, EffectiveLabels.Edited, motion);
             _sourceViewEngine.DropHighlight(ctrl.Field.Id);
         }
 
@@ -1096,7 +1100,7 @@ public sealed partial class SmartFormFill : Component
 
         if (beforeReview > 0 && _reviewCount == 0)
         {
-            SetStatus(Labels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
+            SetStatus(EffectiveLabels.AllChecked, ArcIcons.CircleCheck, SmartFormFillStatusTone.Success, SmartFormFillStatusGlyphKind.CheckDraw, shimmer: false);
         }
 
         InvalidateAllSurfaces();
@@ -1195,7 +1199,7 @@ public sealed partial class SmartFormFill : Component
             case SmartFormFillAutoplayStep.Clear:
                 SetSourceTextInternal(string.Empty, syncEditor: true);
                 _showingSource = false;
-                SetStatus(Labels.Ready, ArcIcons.ClipboardPaste, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
+                SetStatus(EffectiveLabels.Ready, ArcIcons.ClipboardPaste, SmartFormFillStatusTone.Muted, SmartFormFillStatusGlyphKind.Icon, shimmer: false);
                 SyncChromeDom();
                 InvalidateAllSurfaces();
                 EnsureAnimLoopState();
@@ -1376,8 +1380,8 @@ public sealed partial class SmartFormFill : Component
         _statusEngine.SetStatus(text, glyph, tone, glyphKind, shimmer, EffectiveMotionLevel);
         _announcement = _simulatedRun
             && _phase is not (SmartFormFillPhase.Idle or SmartFormFillPhase.Saving or SmartFormFillPhase.Saved)
-            && !string.Equals(text, Labels.Ready, StringComparison.Ordinal)
-            ? text + ". " + Labels.Simulated
+            && !string.Equals(text, EffectiveLabels.Ready, StringComparison.Ordinal)
+            ? text + ". " + EffectiveLabels.Simulated
             : text;
         _announcementHistory.Add(_announcement);
         _announcerRef.Current?.SetAttributeOverride("aria-label", _announcement);
@@ -1422,13 +1426,13 @@ public sealed partial class SmartFormFill : Component
             sampleBtn.SetStyleOverride("pointer-events", saving ? "none" : "auto");
             if (samples.Count > 0)
             {
-                sampleBtn.SetAttributeOverride("aria-label", Labels.TrySampleNamed(samples[_sampleIndex % samples.Count].Label));
+                sampleBtn.SetAttributeOverride("aria-label", EffectiveLabels.TrySampleNamed(samples[_sampleIndex % samples.Count].Label));
             }
         }
 
         bool extractEnabled = reading || (hasText && !saving);
         _extractBtnEngine.SetState(
-            reading ? Labels.Stop : Labels.Fill,
+            reading ? EffectiveLabels.Stop : EffectiveLabels.Fill,
             reading ? ArcIcons.Square : ArcIcons.Sparkles,
             spinning: false,
             motion);
@@ -1436,7 +1440,7 @@ public sealed partial class SmartFormFill : Component
         {
             extractBtn.SetStyleOverride("opacity", extractEnabled ? "1" : "0.45");
             extractBtn.SetStyleOverride("pointer-events", extractEnabled ? "auto" : "none");
-            extractBtn.SetAttributeOverride("aria-label", reading ? Labels.Stop : Labels.Fill);
+            extractBtn.SetAttributeOverride("aria-label", reading ? EffectiveLabels.Stop : EffectiveLabels.Fill);
         }
         InvalidateSurface(_extractSurfaceRef);
 
@@ -1459,7 +1463,7 @@ public sealed partial class SmartFormFill : Component
 
         bool submitEnabled = _phase is not (SmartFormFillPhase.Reading or SmartFormFillPhase.Filling or SmartFormFillPhase.Saving);
         _submitBtnEngine.SetState(
-            saved ? Labels.Saved : saving ? Labels.Saving : SubmitLabel,
+            saved ? EffectiveLabels.Saved : saving ? EffectiveLabels.Saving : SubmitLabel,
             saved ? ArcIcons.Check : ArcIcons.ArrowRight,
             spinning: saving,
             motion);
@@ -1467,7 +1471,7 @@ public sealed partial class SmartFormFill : Component
         {
             submitBtn.SetStyleOverride("opacity", submitEnabled ? "1" : "0.55");
             submitBtn.SetStyleOverride("pointer-events", submitEnabled ? "auto" : "none");
-            submitBtn.SetAttributeOverride("aria-label", saved ? Labels.Saved : SubmitLabel);
+            submitBtn.SetAttributeOverride("aria-label", saved ? EffectiveLabels.Saved : SubmitLabel);
         }
         InvalidateSurface(_submitSurfaceRef);
     }
@@ -1487,10 +1491,10 @@ public sealed partial class SmartFormFill : Component
             inputEl.SetAttributeOverride("aria-invalid", review ? "true" : "false");
             string desc = ctrl.State switch
             {
-                SmartFormFillFieldState.Filled => Labels.ConfidenceDescription(ctrl.ReadValue?.ClampedConfidence ?? 1.0),
-                SmartFormFillFieldState.Review => Labels.ReviewDescription(ctrl.ReadValue?.ClampedConfidence ?? 0.0, ctrl.ReadValue?.Note ?? string.Empty),
-                SmartFormFillFieldState.Checked => Labels.Checked,
-                SmartFormFillFieldState.Edited => Labels.Edited,
+                SmartFormFillFieldState.Filled => EffectiveLabels.ConfidenceDescription(ctrl.ReadValue?.ClampedConfidence ?? 1.0),
+                SmartFormFillFieldState.Review => EffectiveLabels.ReviewDescription(ctrl.ReadValue?.ClampedConfidence ?? 0.0, ctrl.ReadValue?.Note ?? string.Empty),
+                SmartFormFillFieldState.Checked => EffectiveLabels.Checked,
+                SmartFormFillFieldState.Edited => EffectiveLabels.Edited,
                 _ => string.Empty,
             };
             inputEl.SetAttributeOverride("aria-description", desc);
@@ -1500,7 +1504,7 @@ public sealed partial class SmartFormFill : Component
         ctrl.ClearBtnRef.Current?.SetStyleOverride("display", (!review && hasValue) ? "inline-flex" : "none");
 
         string note = review
-            ? (string.IsNullOrWhiteSpace(ctrl.ReadValue?.Note) ? Labels.ReviewNote : ctrl.ReadValue!.Note!)
+            ? (string.IsNullOrWhiteSpace(ctrl.ReadValue?.Note) ? EffectiveLabels.ReviewNote : ctrl.ReadValue!.Note!)
             : string.Empty;
         ctrl.NoteText = note;
         if (ctrl.NoteRef.Current is { } noteEl)
@@ -1643,6 +1647,7 @@ public sealed partial class SmartFormFill : Component
     protected override Node Build()
     {
         BuildCount++;
+        _resolvedLabels = Labels is null ? SmartFormFillLabels.From(ArcLocalization.ResolveManager(this)) : null;
         _ = _structuralRevision.Value;
 
         var fields = EffectiveFields;
@@ -1667,13 +1672,13 @@ public sealed partial class SmartFormFill : Component
             }
             _sourceViewEngine.SetText(_sourceText);
             _statusEngine.SetStatus(
-                Labels.Ready,
+                EffectiveLabels.Ready,
                 ArcIcons.ClipboardPaste,
                 SmartFormFillStatusTone.Muted,
                 SmartFormFillStatusGlyphKind.Icon,
                 shimmer: false,
                 EffectiveMotionLevel);
-            _extractBtnEngine.SetState(Labels.Fill, ArcIcons.Sparkles, spinning: false, EffectiveMotionLevel);
+            _extractBtnEngine.SetState(EffectiveLabels.Fill, ArcIcons.Sparkles, spinning: false, EffectiveMotionLevel);
             _submitBtnEngine.SetState(SubmitLabel, ArcIcons.ArrowRight, spinning: false, EffectiveMotionLevel);
         }
 
@@ -1722,7 +1727,7 @@ public sealed partial class SmartFormFill : Component
 
         // 3. Paste well: heading + model chip, sample pills, textarea / highlighted source surface, action bar
         var wellHeaderChildren = new NodeList();
-        wellHeaderChildren.Add(new UIText(Labels.PasteHeading) { Class = "text-xs font-medium text-secondary" });
+        wellHeaderChildren.Add(new UIText(EffectiveLabels.PasteHeading) { Class = "text-xs font-medium text-secondary" });
         if (modelName.Length > 0)
         {
             wellHeaderChildren.Add(new Div
@@ -1731,7 +1736,7 @@ public sealed partial class SmartFormFill : Component
                 Children =
                 [
                     ArcSpecialAiParts.Glyph(modelMark, "size-[13px] shrink-0 text-accent"),
-                    new UIText(Labels.ReadBy(modelName)) { Class = "text-xs text-muted" },
+                    new UIText(EffectiveLabels.ReadBy(modelName)) { Class = "text-xs text-muted" },
                 ],
             });
         }
@@ -1775,9 +1780,9 @@ public sealed partial class SmartFormFill : Component
             Multiline = true,
             ElementRef = _editorRef,
             InitialValue = _sourceText,
-            Placeholder = Labels.PastePlaceholder,
+            Placeholder = EffectiveLabels.PastePlaceholder,
             DataSlot = "arc-smart-form-fill-source",
-            AriaLabel = Labels.PastedText,
+            AriaLabel = EffectiveLabels.PastedText,
             Class = ArcSpecialAiParts.Cn(
                 "w-full rounded-control border border-border-subtle bg-surface p-3 text-[13px] leading-[21px] text-foreground placeholder:text-muted outline-none focus:border-accent resize-none",
                 sideBySide ? "min-h-[196px] flex-1" : "h-[156px]"),
@@ -1813,7 +1818,7 @@ public sealed partial class SmartFormFill : Component
             Role = Role.Image,
         };
         sourceSurface.Attributes["data-slot"] = "arc-smart-form-fill-source-view";
-        sourceSurface.Attributes["aria-label"] = Labels.PastedText;
+        sourceSurface.Attributes["aria-label"] = EffectiveLabels.PastedText;
 
         var sourceFrame = new Div
         {
@@ -1834,7 +1839,7 @@ public sealed partial class SmartFormFill : Component
                 StopAutoplayForGood();
                 _ = TrySampleAsync();
             },
-            Children = [new UIText(Labels.TrySample)],
+            Children = [new UIText(EffectiveLabels.TrySample)],
         };
         trySampleBtn.Attributes["type"] = "button";
         trySampleBtn.Attributes["data-slot"] = "arc-smart-form-fill-try-sample";
@@ -1849,7 +1854,7 @@ public sealed partial class SmartFormFill : Component
                 StopAutoplayForGood();
                 EditSourceText();
             },
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Pencil, "size-3 shrink-0"), new UIText(Labels.EditText)],
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Pencil, "size-3 shrink-0"), new UIText(EffectiveLabels.EditText)],
         };
         editTextBtn.Attributes["type"] = "button";
         editTextBtn.Attributes["data-slot"] = "arc-smart-form-fill-edit-text";
@@ -1881,7 +1886,7 @@ public sealed partial class SmartFormFill : Component
         };
         extractBtn.Attributes["type"] = "button";
         extractBtn.Attributes["data-slot"] = "arc-smart-form-fill-extract";
-        extractBtn.Attributes["aria-label"] = Labels.Fill;
+        extractBtn.Attributes["aria-label"] = EffectiveLabels.Fill;
 
         var wellActions = new Div
         {
@@ -1936,7 +1941,7 @@ public sealed partial class SmartFormFill : Component
             Role = Role.Image,
         };
         statusSurface.Attributes["data-slot"] = "arc-smart-form-fill-status";
-        statusSurface.Attributes["aria-label"] = Labels.Ready;
+        statusSurface.Attributes["aria-label"] = EffectiveLabels.Ready;
 
         var resetBtn = new UIButton
         {
@@ -1948,7 +1953,7 @@ public sealed partial class SmartFormFill : Component
                 StopAutoplayForGood();
                 Reset();
             },
-            Children = [new UIText(Labels.Reset)],
+            Children = [new UIText(EffectiveLabels.Reset)],
         };
         resetBtn.Attributes["type"] = "button";
         resetBtn.Attributes["data-slot"] = "arc-smart-form-fill-reset";
@@ -1963,7 +1968,7 @@ public sealed partial class SmartFormFill : Component
                 StopAutoplayForGood();
                 Undo();
             },
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0"), new UIText(Labels.Undo)],
+            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3 shrink-0"), new UIText(EffectiveLabels.Undo)],
         };
         undoBtn.Attributes["type"] = "button";
         undoBtn.Attributes["data-slot"] = "arc-smart-form-fill-undo";
@@ -2130,7 +2135,7 @@ public sealed partial class SmartFormFill : Component
         };
         checkBtn.Attributes["type"] = "button";
         checkBtn.Attributes["data-slot"] = "arc-smart-form-fill-check-" + field.Id;
-        checkBtn.Attributes["aria-label"] = Labels.CheckField(field.Label);
+        checkBtn.Attributes["aria-label"] = EffectiveLabels.CheckField(field.Label);
 
         var clearBtn = new UIButton
         {
@@ -2146,7 +2151,7 @@ public sealed partial class SmartFormFill : Component
         };
         clearBtn.Attributes["type"] = "button";
         clearBtn.Attributes["data-slot"] = "arc-smart-form-fill-clear-" + field.Id;
-        clearBtn.Attributes["aria-label"] = Labels.ClearField(field.Label);
+        clearBtn.Attributes["aria-label"] = EffectiveLabels.ClearField(field.Label);
 
         var inputStackChildren = new NodeList();
         inputStackChildren.Add(input);

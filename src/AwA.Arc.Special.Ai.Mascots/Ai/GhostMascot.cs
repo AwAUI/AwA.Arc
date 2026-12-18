@@ -58,7 +58,10 @@ public sealed partial class GhostMascot : Component
     private string _assistantName = "Assistant";
     private string? _accessibleName;
     private bool _announce;
-    private GhostMascotLabels _labels = new();
+    private GhostMascotLabels? _labels;
+    private GhostMascotLabels? _resolvedLabels;
+    private GhostMascotLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= GhostMascotLabels.From(ArcLocalization.ResolveManager(this)));
     private ArcMotionLevel? _motionLevelOverride;
 
     private ArcDesignTokens? _lastTokens;
@@ -282,12 +285,12 @@ public sealed partial class GhostMascot : Component
     }
 
     /// <summary>Localizable status words and label format pattern for the accessible label.</summary>
-    public GhostMascotLabels Labels
+    public GhostMascotLabels? Labels
     {
         get => _labels;
         set
         {
-            _labels = value ?? new GhostMascotLabels();
+            _labels = value;
             SyncDomAttributes();
         }
     }
@@ -348,7 +351,7 @@ public sealed partial class GhostMascot : Component
                 return _accessibleName;
             }
             var name = string.IsNullOrWhiteSpace(_assistantName) ? "Assistant" : _assistantName;
-            return (_labels ?? GhostMascotLabels.Default).LabelFor(name, _effectiveStatus);
+            return EffectiveLabels.LabelFor(name, _effectiveStatus);
         }
     }
 
@@ -405,6 +408,7 @@ public sealed partial class GhostMascot : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? GhostMascotLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         var motionLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;
         float size = EffectiveSize();

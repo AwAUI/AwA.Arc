@@ -94,7 +94,8 @@ public sealed partial class ToolCallGroup : Component
     private bool? _isExpandedProp;
     private bool _autoCollapse = true;
     private TimeSpan _autoCollapseDelay = ToolCallTokens.DefaultAutoCollapseDelay;
-    private ToolCallLabels _labels = ToolCallLabels.Default;
+    private ToolCallLabels? _labels;
+    private ToolCallLabels? _resolvedLabels;
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
@@ -229,12 +230,13 @@ public sealed partial class ToolCallGroup : Component
     }
 
     /// <summary>Localizable labels shared with all child rows.</summary>
-    public ToolCallLabels Labels
+    public ToolCallLabels? Labels
     {
         get => _labels;
         set
         {
-            _labels = value ?? ToolCallLabels.Default;
+            _labels = value;
+            _resolvedLabels = null;
             if (IsMounted)
             {
                 RefreshHeader(animate: false);
@@ -328,7 +330,8 @@ public sealed partial class ToolCallGroup : Component
     internal void Advance(double seconds) => StepEngines(Math.Max(0.0, seconds), EffectiveMotionLevel);
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
-    private ToolCallLabels EffectiveLabels => _labels ?? ToolCallLabels.Default;
+    private ToolCallLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= ToolCallLabels.From(ArcLocalization.ResolveManager(this)));
     private bool? EffectiveActive => _isActiveProp ?? ShownSimulation?.IsWorking;
 
     // ------------------------------------------------------------------ Public actions
@@ -671,6 +674,8 @@ public sealed partial class ToolCallGroup : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? ToolCallLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         if (!_initialized)
         {
             SyncSource(animate: false);
@@ -769,7 +774,7 @@ public sealed partial class ToolCallGroup : Component
                 Key = FormattableString.Invariant($"tcg-row-{item.Id}"),
                 Item = item,
                 IsFlush = true,
-                Labels = EffectiveLabels,
+                Labels = labels,
                 OutputTemplate = _outputTemplate,
                 ShowLiveDuration = _showLiveDuration,
                 MotionLevelOverride = _motionLevelOverride,

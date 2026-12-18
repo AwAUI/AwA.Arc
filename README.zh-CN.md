@@ -94,6 +94,37 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
+## 运行时本地化
+
+Arc 已接入 `AwAUI.Localization` 运行时，并内置 `en` 与 `zh-Hans` 翻译目录。在应用的 `LocalizationManager` 上注册 Arc 目录源，再用 `LocalizationProvider` 包裹根节点即可：
+
+```csharp
+using System.Globalization;
+using AwA.Arc;
+using AwAUI.Localization;
+using AwAUI.UI;
+
+var i18n = new LocalizationManager(CultureInfo.GetCultureInfo("zh-Hans"))
+    .AddArcLocalization();
+
+// 可选：让没有 LocalizationProvider 的组件也使用这个管理器
+LocalizationManager.Default = i18n;
+
+root.Mount(new LocalizationProvider
+{
+    Manager = i18n,
+    ApplyDirection = true,        // 输出 dir="ltr|rtl" 与 lang
+    Child = new WalletStack(),
+});
+
+i18n.SetCulture(CultureInfo.GetCultureInfo("en")); // 响应式：读过翻译的组件自动重建
+```
+
+- 内置目录嵌入在 `AwA.Arc.Core`（`en.json`、`zh-Hans.json`）；英文默认文案仍保留在组件代码中作为最终回退，因此未注册任何目录时界面仍保持英文。
+- 在 `AddArcLocalization()` 之后注册的自定义来源会覆盖 Arc 内置译文。键规范为 `arc.<Component>.<Label>`（如 `arc.WalletStack.AllCards`）、`arc.blocks.<Block>.<Name>`、`arc.common.<Name>`。
+- 当 `Labels` 为 `null` 时，组件从当前 `LocalizationManager` 解析默认 `*Labels`。显式传入的 `Labels` 始终优先；若想以本地化默认为底再改几个字段，可使用 `XxxLabels.From(manager)`（如 `var labels = WalletStackLabels.From(i18n); labels.AllCards = "全部";`）。
+- 数字 / 日期格式化仍优先使用组件显式的 `Culture` / `CultureName` 属性，否则跟随当前 `LocalizationManager.Culture`。
+
 ## 全部 61 个包一览
 
 `src/` 下的全部 61 个库项目共享统一版本号，面向 `net10.0;net11.0`，且均启用 NativeAOT 与裁剪兼容。NuGet 包 ID 使用 `AwAUI.Arc*` 前缀；程序集名与 C# 命名空间仍保持 `AwA.Arc*`，以保证源码兼容。

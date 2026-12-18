@@ -187,7 +187,9 @@ public sealed partial class AskYourData : Component
     private AskYourDataChartKind _defaultChart = AskYourDataChartKind.Bar;
     private bool? _autoRunProp;
     private bool _keepSqlOpen;
-    private AskYourDataLabels _labels = AskYourDataLabels.Default;
+    private AskYourDataLabels? _customLabels;
+    private AskYourDataLabels? _resolvedLabels;
+    private AskYourDataLabels? _engineLabels;
     private ArcMotionLevel? _motionLevelOverride;
 
     private int _buildCount;
@@ -373,13 +375,18 @@ public sealed partial class AskYourData : Component
     }
 
     /// <summary>Localizable labels and formatters.</summary>
-    public AskYourDataLabels Labels
+    public AskYourDataLabels? Labels
     {
-        get => _labels;
+        get => _customLabels;
         set
         {
-            _labels = value ?? AskYourDataLabels.Default;
-            if (IsMounted) SyncAllImperative(animate: false);
+            _customLabels = value;
+            if (IsMounted)
+            {
+                _resolvedLabels = _customLabels is null ? AskYourDataLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                SyncEngineLabels(EffectiveLabels);
+                SyncAllImperative(animate: false);
+            }
         }
     }
 
@@ -510,6 +517,18 @@ public sealed partial class AskYourData : Component
     internal ArcMotionLevel EffectiveMotionLevel =>
         _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
+    private AskYourDataLabels EffectiveLabels =>
+        _customLabels ?? (_resolvedLabels ??= AskYourDataLabels.From(ArcLocalization.ResolveManager(this)));
+
+    private void SyncEngineLabels(AskYourDataLabels labels)
+    {
+        if (ReferenceEquals(_engineLabels, labels)) return;
+        _engineLabels = labels;
+        if (!_initialized) return;
+        _chartEngine.Configure(_result, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, labels);
+        _tableEngine.Configure(_result, labels);
+    }
+
     // ------------------------------------------------------------------ Lifecycle
 
     protected override void OnMount()
@@ -539,6 +558,7 @@ public sealed partial class AskYourData : Component
     {
         if (_initialized) return;
         _initialized = true;
+        _engineLabels = EffectiveLabels;
 
         bool hasCustomPipeline = _simulationExplicit || GenerateSql is not null || StreamSql is not null || RunQuery is not null;
 
@@ -555,9 +575,9 @@ public sealed partial class AskYourData : Component
             _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
             _sqlEngine.SetText(_sql, _sql.Length);
             _insightEngine.SetText(initRes.Insight ?? string.Empty, (initRes.Insight ?? string.Empty).Length);
-            _chartEngine.Configure(initRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+            _chartEngine.Configure(initRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, EffectiveLabels);
             _chartEngine.SnapBuildComplete();
-            _tableEngine.Configure(initRes, _labels);
+            _tableEngine.Configure(initRes, EffectiveLabels);
             _legendEngine.SetResult(initRes);
             _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
             return;
@@ -589,9 +609,9 @@ public sealed partial class AskYourData : Component
         _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
         _sqlEngine.SetText(_sql, _sql.Length);
         _insightEngine.SetText(defRes.Insight ?? string.Empty, (defRes.Insight ?? string.Empty).Length);
-        _chartEngine.Configure(defRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+        _chartEngine.Configure(defRes, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, EffectiveLabels);
         _chartEngine.SnapBuildComplete();
-        _tableEngine.Configure(defRes, _labels);
+        _tableEngine.Configure(defRes, EffectiveLabels);
         _legendEngine.SetResult(defRes);
         _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
     }
@@ -631,7 +651,7 @@ public sealed partial class AskYourData : Component
         SetStage(AskYourDataStage.Stopped);
         _skeletonEngine.SetActive(false);
         SyncAllImperative(animate: true);
-        Announce(_labels.Stopped);
+        Announce(EffectiveLabels.Stopped);
         UpdateClock();
     }
 
@@ -650,8 +670,8 @@ public sealed partial class AskYourData : Component
         _insightEngine.SetText(string.Empty, 0);
         _rowsEngine.Reset();
         _skeletonEngine.SetActive(false);
-        _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
-        _tableEngine.Configure(null, _labels);
+        _chartEngine.Configure(null, AskYourDataChartKind.Bar, EffectiveLabels);
+        _tableEngine.Configure(null, EffectiveLabels);
         _legendEngine.SetResult(null);
         SetStage(AskYourDataStage.Idle);
         SetSqlOpenCore(false, userChoice: false);
@@ -666,7 +686,7 @@ public sealed partial class AskYourData : Component
         _view = kind;
         if (kind != AskYourDataChartKind.Table)
         {
-            _chartEngine.Configure(_result, kind, _labels);
+            _chartEngine.Configure(_result, kind, EffectiveLabels);
             _chartEngine.Replay(EffectiveMotionLevel);
         }
         OnChartChanged?.Invoke(kind);
@@ -703,7 +723,7 @@ public sealed partial class AskYourData : Component
         InvalidateSurface(_chartSurfaceRef);
         if (_result is { HasData: true } res && _chartEngine.ActiveIndex is { } active)
         {
-            Announce(AskYourDataFormat.Readout(res, active, _chartEngine.Format, _labels));
+            Announce(AskYourDataFormat.Readout(res, active, _chartEngine.Format, EffectiveLabels));
         }
     }
 
@@ -734,15 +754,15 @@ public sealed partial class AskYourData : Component
         _insightEngine.SetText(string.Empty, 0);
         _rowsEngine.Reset();
         _copyEngine.Reset();
-        _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
-        _tableEngine.Configure(null, _labels);
+        _chartEngine.Configure(null, AskYourDataChartKind.Bar, EffectiveLabels);
+        _tableEngine.Configure(null, EffectiveLabels);
         _legendEngine.SetResult(null);
 
         SetStage(AskYourDataStage.Writing);
         _skeletonEngine.SetActive(true);
         SetSqlOpenCore(true, userChoice: false);
         SyncAllImperative(animate: true);
-        Announce(_labels.WritingSql);
+        Announce(EffectiveLabels.WritingSql);
 
         // Synchronous legacy QueryHandler path
         if (QueryHandler is { } handler && GenerateSql is null && StreamSql is null && RunQuery is null)
@@ -864,7 +884,7 @@ public sealed partial class AskYourData : Component
             SetSqlOpenCore(false, userChoice: false);
         }
         SyncAllImperative(animate: true);
-        Announce(_labels.RunningQuery);
+        Announce(EffectiveLabels.RunningQuery);
         UpdateClock();
 
         AskYourDataResult result;
@@ -939,11 +959,11 @@ public sealed partial class AskYourData : Component
         {
             _simPhase = SimPhase.None;
             SetStage(AskYourDataStage.Empty);
-            _chartEngine.Configure(null, AskYourDataChartKind.Bar, _labels);
-            _tableEngine.Configure(null, _labels);
+            _chartEngine.Configure(null, AskYourDataChartKind.Bar, EffectiveLabels);
+            _tableEngine.Configure(null, EffectiveLabels);
             _legendEngine.SetResult(null);
             SyncAllImperative(animate: true);
-            Announce(_labels.NoData + (simulated ? ". " + _labels.Simulated : string.Empty));
+            Announce(EffectiveLabels.NoData + (simulated ? ". " + EffectiveLabels.Simulated : string.Empty));
             UpdateClock();
             return;
         }
@@ -953,9 +973,9 @@ public sealed partial class AskYourData : Component
         bool streamInsight = EffectiveMotionLevel == ArcMotionLevel.Full && insight.Length > 0 && Root?.Clock is not null;
         _insightEngine.SetText(insight, streamInsight ? 0 : insight.Length);
 
-        _chartEngine.Configure(result, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, _labels);
+        _chartEngine.Configure(result, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, EffectiveLabels);
         _chartEngine.Replay(EffectiveMotionLevel);
-        _tableEngine.Configure(result, _labels);
+        _tableEngine.Configure(result, EffectiveLabels);
         _legendEngine.SetResult(result);
 
         SetStage(AskYourDataStage.Done);
@@ -973,9 +993,9 @@ public sealed partial class AskYourData : Component
 
         // Accessibility announcement
         var sb = new StringBuilder(result.Title.TrimEnd('.'));
-        if (result.RowCount is { } rows) sb.Append(". ").Append(_labels.Rows(rows).TrimEnd('.'));
+        if (result.RowCount is { } rows) sb.Append(". ").Append(EffectiveLabels.Rows(rows).TrimEnd('.'));
         if (insight.Length > 0) sb.Append(". ").Append(insight.TrimEnd('.'));
-        if (simulated) sb.Append(". ").Append(_labels.Simulated.TrimEnd('.'));
+        if (simulated) sb.Append(". ").Append(EffectiveLabels.Simulated.TrimEnd('.'));
         sb.Append('.');
         Announce(sb.ToString());
 
@@ -1266,7 +1286,7 @@ public sealed partial class AskYourData : Component
         _rowsShown = 0;
         _rowsEngine.SetTarget(0, _simTotalRows, motion);
         SyncAllImperative(animate: true);
-        Announce(_labels.RunningQuery);
+        Announce(EffectiveLabels.RunningQuery);
         _simPhase = SimPhase.RunQuery;
     }
 
@@ -1320,16 +1340,16 @@ public sealed partial class AskYourData : Component
 
         string meta = AskYourDataFormat.Meta(
             source.Dialect,
-            _stage == AskYourDataStage.Writing ? _labels.WritingMeta : _stage == AskYourDataStage.Running ? _labels.RunningMeta : null,
+            _stage == AskYourDataStage.Writing ? EffectiveLabels.WritingMeta : _stage == AskYourDataStage.Running ? EffectiveLabels.RunningMeta : null,
             _stage is AskYourDataStage.Done or AskYourDataStage.Empty ? _result : null,
-            _labels);
+            EffectiveLabels);
         _sqlMetaEngine.SetText(meta, motion, animate);
         InvalidateSurface(_sqlMetaSurfaceRef, relayout: true);
 
         if (_sqlToggleRef.Current is { } toggle)
         {
             toggle.SetAttributeOverride("aria-expanded", _sqlOpen ? "true" : "false");
-            toggle.SetAttributeOverride("aria-label", meta.Length > 0 ? _labels.GeneratedSql + ", " + meta : _labels.GeneratedSql);
+            toggle.SetAttributeOverride("aria-label", meta.Length > 0 ? EffectiveLabels.GeneratedSql + ", " + meta : EffectiveLabels.GeneratedSql);
         }
 
         SyncSqlCopyButton();
@@ -1380,7 +1400,7 @@ public sealed partial class AskYourData : Component
 
         if (_askBtnRef.Current is { } btn)
         {
-            btn.SetAttributeOverride("aria-label", working ? _labels.Stop : _labels.Ask);
+            btn.SetAttributeOverride("aria-label", working ? EffectiveLabels.Stop : EffectiveLabels.Ask);
             btn.SetAttributeOverride("aria-disabled", enabled ? "false" : "true");
             btn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
             btn.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
@@ -1509,13 +1529,13 @@ public sealed partial class AskYourData : Component
 
     internal (string Title, string Subtitle) ComputeHeader() => _stage switch
     {
-        AskYourDataStage.Writing => (_labels.WritingSql, _asked),
-        AskYourDataStage.Running => (_labels.RunningQuery, _asked),
+        AskYourDataStage.Writing => (EffectiveLabels.WritingSql, _asked),
+        AskYourDataStage.Running => (EffectiveLabels.RunningQuery, _asked),
         AskYourDataStage.Done => (_result?.Title ?? string.Empty, _result?.Subtitle ?? string.Empty),
-        AskYourDataStage.Empty => (_labels.NoData, EffectiveSuggestions.Count > 0 ? _labels.NoDataHint : _asked),
-        AskYourDataStage.Error => (_errorStage == AskYourDataErrorStage.Sql ? _labels.SqlFailed : _labels.QueryFailed, _asked),
-        AskYourDataStage.Stopped => (_labels.Stopped, _labels.StoppedHint),
-        _ => (_labels.EmptyTitle(EffectiveSource.Name), _labels.EmptyHint),
+        AskYourDataStage.Empty => (EffectiveLabels.NoData, EffectiveSuggestions.Count > 0 ? EffectiveLabels.NoDataHint : _asked),
+        AskYourDataStage.Error => (_errorStage == AskYourDataErrorStage.Sql ? EffectiveLabels.SqlFailed : EffectiveLabels.QueryFailed, _asked),
+        AskYourDataStage.Stopped => (EffectiveLabels.Stopped, EffectiveLabels.StoppedHint),
+        _ => (EffectiveLabels.EmptyTitle(EffectiveSource.Name), EffectiveLabels.EmptyHint),
     };
 
     // ------------------------------------------------------------------ Chart Pointer & Keyboard Handlers
@@ -1578,7 +1598,10 @@ public sealed partial class AskYourData : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = _customLabels is null ? AskYourDataLabels.From(ArcLocalization.ResolveManager(this)) : null;
         InitializeInitialState();
+        SyncEngineLabels(EffectiveLabels);
+        if (IsMounted) SyncAllImperative(animate: false);
 
         var tokens = ArcThemeManager.PeekTokens();
         var source = EffectiveSource;
@@ -1612,7 +1635,7 @@ public sealed partial class AskYourData : Component
             Ref = _inputRef,
             Value = EffectiveQuestion,
             Placeholder = Placeholder,
-            AriaLabel = _labels.Question,
+            AriaLabel = EffectiveLabels.Question,
             Class = "h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
             OnInput = e =>
             {
@@ -1651,7 +1674,7 @@ public sealed partial class AskYourData : Component
         var askBtn = new UIButton
         {
             Ref = _askBtnRef,
-            AriaLabel = working ? _labels.Stop : _labels.Ask,
+            AriaLabel = working ? EffectiveLabels.Stop : EffectiveLabels.Ask,
             Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border-0 bg-accent text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
             OnClick = _ =>
             {
@@ -1708,7 +1731,7 @@ public sealed partial class AskYourData : Component
         var copySqlBtn = new UIButton
         {
             Ref = _copySqlBtnRef,
-            AriaLabel = _labels.CopySql,
+            AriaLabel = EffectiveLabels.CopySql,
             Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent hover:bg-surface cursor-pointer",
             Style = _sql.Length > 0 ? "display:inline-flex;" : "display:none;",
             OnClick = e =>
@@ -1737,7 +1760,7 @@ public sealed partial class AskYourData : Component
             Children =
             [
                 sqlStatusSurface,
-                new UIText(_labels.GeneratedSql) { Class = "text-[13px] font-medium text-foreground shrink-0" },
+                new UIText(EffectiveLabels.GeneratedSql) { Class = "text-[13px] font-medium text-foreground shrink-0" },
                 sqlMetaSurface,
                 copySqlBtn,
                 chevronSurface,
@@ -1752,7 +1775,7 @@ public sealed partial class AskYourData : Component
             Ref = _sqlSurfaceRef,
             Measure = _measureSql,
             Role = Role.Image,
-            AriaLabel = _labels.SqlCode,
+            AriaLabel = EffectiveLabels.SqlCode,
             Class = "block w-full",
         };
         sqlSurface.Attributes["data-slot"] = "arc-ask-your-data-sql-view";
@@ -1807,14 +1830,14 @@ public sealed partial class AskYourData : Component
         var desktopSwitch = new Div
         {
             Ref = _switchRef,
-            AriaLabel = _labels.ChartView,
+            AriaLabel = EffectiveLabels.ChartView,
             Class = "flex items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 shrink-0",
             Style = done && !_compact ? "display:flex;" : "display:none;",
             Children =
             [
-                MakeViewButton(_labels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar", _barBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar)),
-                MakeViewButton(_labels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line", _lineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line)),
-                MakeViewButton(_labels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table", _tableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table)),
+                MakeViewButton(EffectiveLabels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar", _barBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar)),
+                MakeViewButton(EffectiveLabels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line", _lineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line)),
+                MakeViewButton(EffectiveLabels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table", _tableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table)),
             ],
         };
 
@@ -1858,7 +1881,7 @@ public sealed partial class AskYourData : Component
             Style = (_stage is AskYourDataStage.Idle or AskYourDataStage.Empty) && suggestions.Count > 0 ? "display:flex;" : "display:none;",
             Children =
             [
-                new UIText(_labels.Suggestions)
+                new UIText(EffectiveLabels.Suggestions)
                 {
                     Ref = _suggestionsTitleRef,
                     Class = "text-xs font-medium text-muted",
@@ -1902,7 +1925,7 @@ public sealed partial class AskYourData : Component
                     Children =
                     [
                         rowsSurface,
-                        new UIText(_labels.RowsScanned) { Class = "text-[13px] text-muted" },
+                        new UIText(EffectiveLabels.RowsScanned) { Class = "text-[13px] text-muted" },
                     ],
                 },
                 skeletonSurface,
@@ -1913,14 +1936,14 @@ public sealed partial class AskYourData : Component
         var compactSwitch = new Div
         {
             Ref = _compactSwitchRef,
-            AriaLabel = _labels.ChartView,
+            AriaLabel = EffectiveLabels.ChartView,
             Class = "items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 w-full",
             Style = done && _compact ? "display:flex;" : "display:none;",
             Children =
             [
-                MakeViewButton(_labels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar-compact", _compactBarBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar), flex: true),
-                MakeViewButton(_labels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line-compact", _compactLineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line), flex: true),
-                MakeViewButton(_labels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table-compact", _compactTableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table), flex: true),
+                MakeViewButton(EffectiveLabels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar-compact", _compactBarBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar), flex: true),
+                MakeViewButton(EffectiveLabels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line-compact", _compactLineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line), flex: true),
+                MakeViewButton(EffectiveLabels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table-compact", _compactTableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table), flex: true),
             ],
         };
 
@@ -1937,7 +1960,7 @@ public sealed partial class AskYourData : Component
             Ref = _chartSurfaceRef,
             Role = Role.Image,
             TabIndex = 0,
-            AriaLabel = _result is not null ? _labels.ChartName(_result.Title) : _labels.ChartView,
+            AriaLabel = _result is not null ? EffectiveLabels.ChartName(_result.Title) : EffectiveLabels.ChartView,
             Class = "block w-full h-[200px] outline-none cursor-crosshair",
             Style = _view == AskYourDataChartKind.Table ? "display:none;" : "display:block;",
             OnPointerMove = HandleChartPointerMove,
@@ -2015,7 +2038,7 @@ public sealed partial class AskYourData : Component
             Style = _stage == AskYourDataStage.Error && !string.IsNullOrEmpty(_errorMessage) ? "display:block;" : "display:none;",
             Children = [errorSurface],
         };
-        var retryBtn = new UIButton(_labels.TryAgain)
+        var retryBtn = new UIButton(EffectiveLabels.TryAgain)
         {
             Class = "inline-flex h-8 items-center self-start rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
             OnClick = _ => Ask(!string.IsNullOrEmpty(_asked) ? _asked : EffectiveQuestion),

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -13,6 +14,164 @@ public sealed class ProviderStatusLabels
 {
     /// <summary>The English defaults.</summary>
     public static ProviderStatusLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ProviderStatusLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        var labels = new ProviderStatusLabels
+        {
+            Operational = ArcLocalization.Text(localization, "arc.ProviderStatus.Operational", d.Operational),
+            Degraded = ArcLocalization.Text(localization, "arc.ProviderStatus.Degraded", d.Degraded),
+            Outage = ArcLocalization.Text(localization, "arc.ProviderStatus.Outage", d.Outage),
+            NoData = ArcLocalization.Text(localization, "arc.ProviderStatus.NoData", d.NoData),
+            Today = ArcLocalization.Text(localization, "arc.ProviderStatus.Today", d.Today),
+            Investigating = ArcLocalization.Text(localization, "arc.ProviderStatus.Investigating", d.Investigating),
+            Identified = ArcLocalization.Text(localization, "arc.ProviderStatus.Identified", d.Identified),
+            Monitoring = ArcLocalization.Text(localization, "arc.ProviderStatus.Monitoring", d.Monitoring),
+            Resolved = ArcLocalization.Text(localization, "arc.ProviderStatus.Resolved", d.Resolved),
+            ProviderColumn = ArcLocalization.Text(localization, "arc.ProviderStatus.ProviderColumn", d.ProviderColumn),
+            StatusColumn = ArcLocalization.Text(localization, "arc.ProviderStatus.StatusColumn", d.StatusColumn),
+            LatencyColumn = ArcLocalization.Text(localization, "arc.ProviderStatus.LatencyColumn", d.LatencyColumn),
+            HistoryColumn = ArcLocalization.Text(localization, "arc.ProviderStatus.HistoryColumn", d.HistoryColumn),
+            UptimeColumn = ArcLocalization.Text(localization, "arc.ProviderStatus.UptimeColumn", d.UptimeColumn),
+            HistoryColumnForDays = days => days == ProviderStatusFormat.WindowDays
+                ? ArcLocalization.Text(localization, "arc.ProviderStatus.HistoryColumn", d.HistoryColumn)
+                : ArcLocalization.Text(localization, "arc.ProviderStatus.HistoryColumnDays", "Last {0} days", days),
+            Summary = (operational, degraded, outage) =>
+            {
+                if (degraded == 0 && outage == 0)
+                {
+                    return operational == 1
+                        ? ArcLocalization.Text(localization, "arc.ProviderStatus.Operational", d.Operational)
+                        : ArcLocalization.Text(localization, "arc.ProviderStatus.SummaryAllOperational", "All systems operational");
+                }
+                var parts = new List<string>(3);
+                if (outage > 0)
+                {
+                    parts.Add(outage == 1
+                        ? ArcLocalization.Text(localization, "arc.ProviderStatus.SummaryOutageOne", "1 outage")
+                        : ArcLocalization.Text(localization, "arc.ProviderStatus.SummaryOutages", "{0} outages", outage));
+                }
+                if (degraded > 0)
+                {
+                    parts.Add(ArcLocalization.Text(localization, "arc.ProviderStatus.SummaryDegraded", "{0} degraded", degraded));
+                }
+                if (operational > 0)
+                {
+                    parts.Add(ArcLocalization.Text(
+                        localization, "arc.ProviderStatus.SummaryOperational", "{0} operational", operational));
+                }
+                return string.Join(
+                    ArcLocalization.Text(localization, "arc.ProviderStatus.SummarySeparator", " · "), parts);
+            },
+            NextCheck = seconds => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.NextCheck", "Next check in {0}s", seconds),
+            NextCheckShort = seconds => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.NextCheckShort", "{0}s", seconds),
+            RetryIn = seconds => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.RetryIn", "Retry in {0}s", seconds),
+            Checking = ArcLocalization.Text(localization, "arc.ProviderStatus.Checking", d.Checking),
+            CheckNow = ArcLocalization.Text(localization, "arc.ProviderStatus.CheckNow", d.CheckNow),
+            Retry = ArcLocalization.Text(localization, "arc.ProviderStatus.Retry", d.Retry),
+            Checked = summary => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.Checked", "Checked. {0}.", summary),
+            RefreshFailed = ArcLocalization.Text(localization, "arc.ProviderStatus.RefreshFailed", d.RefreshFailed),
+            StatusPage = ArcLocalization.Text(localization, "arc.ProviderStatus.StatusPage", d.StatusPage),
+            Simulated = ArcLocalization.Text(localization, "arc.ProviderStatus.Simulated", d.Simulated),
+            SampleFootnote = ArcLocalization.Text(localization, "arc.ProviderStatus.SampleFootnote", d.SampleFootnote),
+            NoProviders = ArcLocalization.Text(localization, "arc.ProviderStatus.NoProviders", d.NoProviders),
+            Loading = ArcLocalization.Text(localization, "arc.ProviderStatus.Loading", d.Loading),
+            Latency = ms => ms < 1000.0
+                ? ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.LatencyMs", "{0} ms",
+                    Math.Round(ms).ToString("0", CultureInfo.InvariantCulture))
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.LatencySeconds", "{0} s",
+                    (ms / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)),
+            LatencyNarrow = latency => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.LatencyNarrow", "p50 {0}", latency),
+            Missing = ArcLocalization.Text(localization, "arc.ProviderStatus.Missing", d.Missing),
+            Percent = value => value >= 100.0
+                ? ArcLocalization.Text(localization, "arc.ProviderStatus.PercentFull", "100%")
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.Percent", "{0}%",
+                    (Math.Floor(value * 100.0) / 100.0).ToString("0.00", CultureInfo.InvariantCulture)),
+            DayUptime = percent => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.DayUptime", "{0} uptime", percent),
+            DayIncidents = (count, duration) =>
+            {
+                if (count <= 0 && string.IsNullOrWhiteSpace(duration))
+                {
+                    return string.Empty;
+                }
+                if (count <= 0)
+                {
+                    return duration!;
+                }
+                string countText = count == 1
+                    ? ArcLocalization.Text(localization, "arc.ProviderStatus.DayIncidentsOne", "1 incident")
+                    : ArcLocalization.Text(localization, "arc.ProviderStatus.DayIncidents", "{0} incidents", count);
+                return string.IsNullOrWhiteSpace(duration)
+                    ? countText
+                    : ArcLocalization.Text(
+                        localization, "arc.ProviderStatus.DayIncidentsWithDuration", "{0} · {1}", countText, duration);
+            },
+            Date = date => date.ToString(
+                ArcLocalization.Text(localization, "arc.ProviderStatus.Date", "MMM d"), CultureInfo.InvariantCulture),
+            Time = at => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.Time", "{0} UTC",
+                at.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)),
+            BarName = (name, uptime, degraded, outage) =>
+                FormatBarName(localization, name, uptime, degraded, outage, ProviderStatusFormat.WindowDays),
+            Day = (date, health, uptime, note) => string.IsNullOrEmpty(note)
+                ? ArcLocalization.Text(localization, "arc.ProviderStatus.Day", "{0}: {1}, {2}", date, health, uptime)
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.DayWithNote", "{0}: {1}, {2}. {3}", date, health, uptime, note),
+            IncidentRow = (name, health, title) => ArcLocalization.Text(
+                localization, "arc.ProviderStatus.IncidentRow", "{0}, {1}, {2}", name, health, title),
+            Updates = ArcLocalization.Text(localization, "arc.ProviderStatus.Updates", d.Updates),
+        };
+        labels._barNameForDays = (name, uptime, degraded, outage, days) =>
+            FormatBarName(localization, name, uptime, degraded, outage, days);
+        return labels;
+    }
+
+    private Func<string, string, int, int, int, string>? _barNameForDays;
+
+    private static string FormatBarName(
+        LocalizationManager localization,
+        string name,
+        string uptime,
+        int degraded,
+        int outage,
+        int days)
+    {
+        string text = days == ProviderStatusFormat.WindowDays
+            ? ArcLocalization.Text(
+                localization, "arc.ProviderStatus.BarName", "{0}, last 30 days: {1} uptime", name, uptime)
+            : ArcLocalization.Text(
+                localization, "arc.ProviderStatus.BarNameDays", "{0}, last {1} days: {2} uptime", name, days, uptime);
+        if (degraded > 0)
+        {
+            text += degraded == 1
+                ? ArcLocalization.Text(localization, "arc.ProviderStatus.BarNameDegradedOne", ", 1 degraded day")
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.BarNameDegraded", ", {0} degraded days", degraded);
+        }
+        if (outage > 0)
+        {
+            text += outage == 1
+                ? ArcLocalization.Text(localization, "arc.ProviderStatus.BarNameOutageOne", ", 1 day with an outage")
+                : ArcLocalization.Text(
+                    localization, "arc.ProviderStatus.BarNameOutage", ", {0} days with an outage", outage);
+        }
+        return text + ArcLocalization.Text(
+            localization, "arc.ProviderStatus.BarNameHint", ". Use the arrow keys to read each day.");
+    }
 
     /// <summary>The health label of a working provider.</summary>
     public string Operational { get; init; } = "Operational";
@@ -221,6 +380,10 @@ public sealed class ProviderStatusLabels
     /// <summary>Resolves the bar's accessible name, respecting custom <paramref name="days"/> windows.</summary>
     internal string ResolveBarName(string name, string uptime, int degraded, int outage, int days)
     {
+        if (_barNameForDays is not null)
+        {
+            return _barNameForDays(name, uptime, degraded, outage, days);
+        }
         string text = BarName(name, uptime, degraded, outage);
         if (days != ProviderStatusFormat.WindowDays && text.Contains("last 30 days", StringComparison.Ordinal))
         {

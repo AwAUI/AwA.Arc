@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -10,6 +11,60 @@ public sealed class SpeechPlayerLabels
 {
     /// <summary>The English defaults.</summary>
     public static SpeechPlayerLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SpeechPlayerLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SpeechPlayerLabels
+        {
+            ReadAloud = ArcLocalization.Text(localization, "arc.SpeechPlayer.ReadAloud", d.ReadAloud),
+            Player = ArcLocalization.Text(localization, "arc.SpeechPlayer.Player", d.Player),
+            Play = ArcLocalization.Text(localization, "arc.SpeechPlayer.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.SpeechPlayer.Pause", d.Pause),
+            PlayAgain = ArcLocalization.Text(localization, "arc.SpeechPlayer.PlayAgain", d.PlayAgain),
+            Retry = ArcLocalization.Text(localization, "arc.SpeechPlayer.Retry", d.Retry),
+            PreparingAudio = ArcLocalization.Text(localization, "arc.SpeechPlayer.PreparingAudio", d.PreparingAudio),
+            PreparingVoice = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.PreparingVoice", "Preparing {0}'s voice", voice),
+            SkipBack = ArcLocalization.Text(localization, "arc.SpeechPlayer.SkipBack", d.SkipBack),
+            SkipForward = ArcLocalization.Text(localization, "arc.SpeechPlayer.SkipForward", d.SkipForward),
+            Progress = ArcLocalization.Text(localization, "arc.SpeechPlayer.Progress", d.Progress),
+            PositionOf = (time, total) => ArcLocalization.Text(localization, "arc.SpeechPlayer.PositionOf", "{0} of {1}", time, total),
+            SpeedButton = speed => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedButton", "Playback speed, {0}", speed),
+            VoiceButton = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.VoiceButton", "Voice, {0}", voice),
+            DefaultVoice = ArcLocalization.Text(localization, "arc.SpeechPlayer.DefaultVoice", d.DefaultVoice),
+            SimulatedNote = ArcLocalization.Text(localization, "arc.SpeechPlayer.SimulatedNote", d.SimulatedNote),
+            StopReading = ArcLocalization.Text(localization, "arc.SpeechPlayer.StopReading", d.StopReading),
+            Failed = ArcLocalization.Text(localization, "arc.SpeechPlayer.Failed", d.Failed),
+            Copy = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copy", d.Copy),
+            Copied = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copied", d.Copied),
+            GoodResponse = ArcLocalization.Text(localization, "arc.SpeechPlayer.GoodResponse", d.GoodResponse),
+            BadResponse = ArcLocalization.Text(localization, "arc.SpeechPlayer.BadResponse", d.BadResponse),
+            Reading = (voice, speed, simulated) => simulated
+                ? ArcLocalization.Text(localization, "arc.SpeechPlayer.ReadingSimulated", "Reading with {0} at {1} (simulated, no audio plays)", voice, speed)
+                : ArcLocalization.Text(localization, "arc.SpeechPlayer.Reading", "Reading with {0} at {1}", voice, speed),
+            PausedAt = time => ArcLocalization.Text(localization, "arc.SpeechPlayer.PausedAt", "Paused at {0}", time),
+            SwitchingTo = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.SwitchingTo", "Switching to {0}", voice),
+            FinishedReading = ArcLocalization.Text(localization, "arc.SpeechPlayer.FinishedReading", d.FinishedReading),
+            SpeedIs = speed => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedIs", "Speed {0}", speed),
+            Stopped = ArcLocalization.Text(localization, "arc.SpeechPlayer.Stopped", d.Stopped),
+            FeedbackGiven = good => good
+                ? ArcLocalization.Text(localization, "arc.SpeechPlayer.FeedbackGood", "Marked as a good response (simulated)")
+                : ArcLocalization.Text(localization, "arc.SpeechPlayer.FeedbackBad", "Marked as a bad response (simulated)"),
+            FeedbackCleared = ArcLocalization.Text(localization, "arc.SpeechPlayer.FeedbackCleared", d.FeedbackCleared),
+            SpeedText = speed => speed switch
+            {
+                SpeechSpeed.ThreeQuarter => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedTextThreeQuarter", "0.75×"),
+                SpeechSpeed.OneAndQuarter => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedTextOneAndQuarter", "1.25×"),
+                SpeechSpeed.OneAndHalf => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedTextOneAndHalf", "1.5×"),
+                SpeechSpeed.Twice => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedTextTwice", "2×"),
+                _ => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedTextNormal", "1×"),
+            },
+        };
+    }
 
     /// <summary>The Read aloud button in the action row.</summary>
     public string ReadAloud { get; init; } = "Read aloud";

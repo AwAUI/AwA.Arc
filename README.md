@@ -94,6 +94,37 @@ ArcPixelRendering.Apply(root, on: false);
 ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 ```
 
+## Runtime Localization
+
+Arc integrates with `AwAUI.Localization` (built-in `en` and `zh-Hans` embedded catalogs). Register the Arc catalog source on the application's `LocalizationManager`, then wrap the root in `LocalizationProvider`:
+
+```csharp
+using System.Globalization;
+using AwA.Arc;
+using AwAUI.Localization;
+using AwAUI.UI;
+
+var i18n = new LocalizationManager(CultureInfo.GetCultureInfo("zh-Hans"))
+    .AddArcLocalization();
+
+// Optional: make the preloaded manager the process default for components without a provider.
+LocalizationManager.Default = i18n;
+
+root.Mount(new LocalizationProvider
+{
+    Manager = i18n,
+    ApplyDirection = true,        // emits dir="ltr|rtl" and lang
+    Child = new WalletStack(),
+});
+
+i18n.SetCulture(CultureInfo.GetCultureInfo("en")); // reactive: dependent components rebuild
+```
+
+- Built-in catalogs are embedded in `AwA.Arc.Core` (`en.json`, `zh-Hans.json`); English defaults remain in component code as the final fallback, so existing apps keep English copy without registering anything.
+- Custom sources registered after `AddArcLocalization()` override Arc translations. Catalog keys use `arc.<Component>.<Label>` (e.g. `arc.WalletStack.AllCards`), `arc.blocks.<Block>.<Name>`, and `arc.common.<Name>`.
+- Components resolve their default `*Labels` from the active manager when `Labels` is `null`. Explicit `Labels` always wins; to start from localized defaults and override a few fields, use `XxxLabels.From(manager)` (for example `var labels = WalletStackLabels.From(i18n); labels.AllCards = "All";`).
+- Explicit `Culture` / `CultureName` properties still win for number/date formatting; otherwise formatting follows the active `LocalizationManager.Culture`.
+
 ## Packages (61 Total)
 
 All 61 library packages under `src/` share one version and target `net10.0;net11.0` with NativeAOT and trimming enabled. NuGet package IDs use the `AwAUI.Arc*` prefix; assembly names and C# namespaces remain `AwA.Arc*` for source compatibility.

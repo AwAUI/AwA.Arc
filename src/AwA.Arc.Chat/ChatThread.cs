@@ -74,7 +74,10 @@ public class ChatThread : UIComponent
     public CultureInfo? Culture { get; set; }
     public TimeZoneInfo? TimeZone { get; set; }
     public string Label { get; set; } = "Conversation";
-    public ChatThreadLabels Labels { get; set; } = new();
+    public ChatThreadLabels? Labels { get; set; }
+    private ChatThreadLabels? _resolvedLabels;
+    private ChatThreadLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= ChatThreadLabels.From(ArcLocalization.ResolveManager(this)));
     public ChatMessageFormat MessageFormat { get; set; } = ChatMessageFormat.Markdown;
     public MarkdownServices? MarkdownServices { get; set; }
     public StreamRevealOptions? StreamReveal { get; set; }
@@ -232,7 +235,7 @@ public class ChatThread : UIComponent
         Culture = o.Culture;
         TimeZone = o.TimeZone;
         Label = o.Label;
-        Labels = o.Labels ?? new ChatThreadLabels();
+        Labels = o.Labels;
         MessageFormat = o.MessageFormat;
         MarkdownServices = o.MarkdownServices;
         StreamReveal = o.StreamReveal;
@@ -420,7 +423,8 @@ public class ChatThread : UIComponent
         _ = _version.Value;
         var openPicker = _openPickerMessageId.Value;
         var tokens = ArcThemeManager.Tokens;
-        var labels = Labels ?? new ChatThreadLabels();
+        _resolvedLabels = Labels is null ? ChatThreadLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         var culture = Culture ?? CultureInfo.InvariantCulture;
         var tz = TimeZone ?? TimeZoneInfo.Local;
         var participants = BuildParticipantMap();

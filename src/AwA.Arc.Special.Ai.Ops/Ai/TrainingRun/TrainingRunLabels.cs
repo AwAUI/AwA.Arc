@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -13,6 +14,86 @@ public sealed class TrainingRunLabels
 
     /// <summary>The English defaults.</summary>
     public static TrainingRunLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TrainingRunLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new TrainingRunLabels
+        {
+            DefaultName = ArcLocalization.Text(localization, "arc.TrainingRun.DefaultName", d.DefaultName),
+            Queued = ArcLocalization.Text(localization, "arc.TrainingRun.Queued", d.Queued),
+            Starting = ArcLocalization.Text(localization, "arc.TrainingRun.Starting", d.Starting),
+            Training = ArcLocalization.Text(localization, "arc.TrainingRun.Training", d.Training),
+            Paused = ArcLocalization.Text(localization, "arc.TrainingRun.Paused", d.Paused),
+            Completed = ArcLocalization.Text(localization, "arc.TrainingRun.Completed", d.Completed),
+            Failed = ArcLocalization.Text(localization, "arc.TrainingRun.Failed", d.Failed),
+            Cancelled = ArcLocalization.Text(localization, "arc.TrainingRun.Cancelled", d.Cancelled),
+            Deployed = ArcLocalization.Text(localization, "arc.TrainingRun.Deployed", d.Deployed),
+            WaitingInQueue = ArcLocalization.Text(localization, "arc.TrainingRun.WaitingInQueue", d.WaitingInQueue),
+            StartingUp = ArcLocalization.Text(localization, "arc.TrainingRun.StartingUp", d.StartingUp),
+            Train = ArcLocalization.Text(localization, "arc.TrainingRun.Train", d.Train),
+            Validation = ArcLocalization.Text(localization, "arc.TrainingRun.Validation", d.Validation),
+            ValidationShort = ArcLocalization.Text(localization, "arc.TrainingRun.ValidationShort", d.ValidationShort),
+            Step = ArcLocalization.Text(localization, "arc.TrainingRun.Step", d.Step),
+            LearningRate = ArcLocalization.Text(localization, "arc.TrainingRun.LearningRate", d.LearningRate),
+            Elapsed = ArcLocalization.Text(localization, "arc.TrainingRun.Elapsed", d.Elapsed),
+            Eta = ArcLocalization.Text(localization, "arc.TrainingRun.Eta", d.Eta),
+            About = ArcLocalization.Text(localization, "arc.TrainingRun.About", d.About),
+            Missing = ArcLocalization.Text(localization, "arc.TrainingRun.Missing", d.Missing),
+            HoursUnit = ArcLocalization.Text(localization, "arc.TrainingRun.HoursUnit", d.HoursUnit),
+            MinutesUnit = ArcLocalization.Text(localization, "arc.TrainingRun.MinutesUnit", d.MinutesUnit),
+            SecondsUnit = ArcLocalization.Text(localization, "arc.TrainingRun.SecondsUnit", d.SecondsUnit),
+            Epoch = n => ArcLocalization.Text(localization, "arc.TrainingRun.Epoch", "Epoch {0}", n),
+            EpochOf = (n, total) => ArcLocalization.Text(
+                localization, "arc.TrainingRun.EpochOf", "Epoch {0} of {1}", n, total),
+            StepAt = step => ArcLocalization.Text(
+                localization, "arc.TrainingRun.StepAt", "step {0}", step.ToString("N0", s_invariant)),
+            StepTotal = total => ArcLocalization.Text(
+                localization, "arc.TrainingRun.StepTotal", " / {0}", total.ToString("N0", s_invariant)),
+            Examples = n => n == 1
+                ? ArcLocalization.Text(
+                    localization, "arc.TrainingRun.ExamplesOne", "{0} example", n.ToString("N0", s_invariant))
+                : ArcLocalization.Text(
+                    localization, "arc.TrainingRun.Examples", "{0} examples", n.ToString("N0", s_invariant)),
+            Pause = ArcLocalization.Text(localization, "arc.TrainingRun.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.TrainingRun.Resume", d.Resume),
+            Cancel = ArcLocalization.Text(localization, "arc.TrainingRun.Cancel", d.Cancel),
+            ConfirmCancel = ArcLocalization.Text(localization, "arc.TrainingRun.ConfirmCancel", d.ConfirmCancel),
+            ConfirmCancelNotice = ArcLocalization.Text(
+                localization, "arc.TrainingRun.ConfirmCancelNotice", d.ConfirmCancelNotice),
+            RetryFromCheckpoint = ArcLocalization.Text(
+                localization, "arc.TrainingRun.RetryFromCheckpoint", d.RetryFromCheckpoint),
+            RunAgain = ArcLocalization.Text(localization, "arc.TrainingRun.RunAgain", d.RunAgain),
+            Deploy = ArcLocalization.Text(localization, "arc.TrainingRun.Deploy", d.Deploy),
+            Deploying = ArcLocalization.Text(localization, "arc.TrainingRun.Deploying", d.Deploying),
+            RetryDeploy = ArcLocalization.Text(localization, "arc.TrainingRun.RetryDeploy", d.RetryDeploy),
+            DeployFailed = ArcLocalization.Text(localization, "arc.TrainingRun.DeployFailed", d.DeployFailed),
+            DeployedTo = ArcLocalization.Text(localization, "arc.TrainingRun.DeployedTo", d.DeployedTo),
+            CopyEndpoint = ArcLocalization.Text(localization, "arc.TrainingRun.CopyEndpoint", d.CopyEndpoint),
+            Chart = ArcLocalization.Text(localization, "arc.TrainingRun.Chart", d.Chart),
+            NoSamples = ArcLocalization.Text(localization, "arc.TrainingRun.NoSamples", d.NoSamples),
+            TrainLoss = value => ArcLocalization.Text(localization, "arc.TrainingRun.TrainLoss", "train loss {0}", value),
+            ValidationLoss = value => ArcLocalization.Text(
+                localization, "arc.TrainingRun.ValidationLoss", "validation loss {0}", value),
+            Stats = ArcLocalization.Text(localization, "arc.TrainingRun.Stats", d.Stats),
+            EventLog = ArcLocalization.Text(localization, "arc.TrainingRun.EventLog", d.EventLog),
+            FinalTrainLoss = ArcLocalization.Text(localization, "arc.TrainingRun.FinalTrainLoss", d.FinalTrainLoss),
+            FinalValidationLoss = ArcLocalization.Text(
+                localization, "arc.TrainingRun.FinalValidationLoss", d.FinalValidationLoss),
+            Steps = ArcLocalization.Text(localization, "arc.TrainingRun.Steps", d.Steps),
+            Duration = ArcLocalization.Text(localization, "arc.TrainingRun.Duration", d.Duration),
+            FromValue = value => ArcLocalization.Text(localization, "arc.TrainingRun.From", "from {0}", value),
+            BestAt = step => ArcLocalization.Text(
+                localization, "arc.TrainingRun.BestAt", "best at step {0}", step.ToString("N0", s_invariant)),
+            EpochCount = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.TrainingRun.EpochCountOne", "1 epoch")
+                : ArcLocalization.Text(localization, "arc.TrainingRun.EpochCount", "{0} epochs", n),
+        };
+    }
 
     /// <summary>The title when no job name is given.</summary>
     public string DefaultName { get; init; } = "Fine-tuning job";
@@ -168,7 +249,7 @@ public sealed class TrainingRunLabels
     public string Duration { get; init; } = "Duration";
 
     /// <summary>The hint under the final train loss, from the first one: "from 2.310".</summary>
-    public Func<string, string> From { get; init; } = value => "from " + value;
+    public Func<string, string> FromValue { get; init; } = value => "from " + value;
 
     /// <summary>The hint under the final validation loss, from the step of the best one: "best at step 2,200".</summary>
     public Func<int, string> BestAt { get; init; } = step => "best at step " + step.ToString("N0", s_invariant);

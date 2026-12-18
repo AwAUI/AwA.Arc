@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -15,6 +16,112 @@ public sealed class TrialBannerLabels
 
     /// <summary>The English defaults.</summary>
     public static TrialBannerLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TrialBannerLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        var culture = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        string dateFormat = ArcLocalization.Text(localization, "arc.TrialBanner.Date", "MMM d");
+        string weekdayFormat = ArcLocalization.Text(localization, "arc.TrialBanner.Weekday", "dddd");
+        CultureInfo dateCulture = string.Equals(dateFormat, "MMM d", StringComparison.Ordinal) ? s_english : culture;
+        return new TrialBannerLabels
+        {
+            Days = days => days == 1
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.DaysOne", "1 day")
+                : ArcLocalization.Text(localization, "arc.TrialBanner.Days", "{0} days", days.ToString(CultureInfo.InvariantCulture)),
+            Date = date => date.ToString(dateFormat, dateCulture),
+            Weekday = date =>
+            {
+                if (!string.Equals(weekdayFormat, "dddd", StringComparison.Ordinal))
+                {
+                    return date.ToString(weekdayFormat, culture);
+                }
+                return date.DayOfWeek switch
+                {
+                    DayOfWeek.Sunday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdaySunday", "Sunday"),
+                    DayOfWeek.Monday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdayMonday", "Monday"),
+                    DayOfWeek.Tuesday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdayTuesday", "Tuesday"),
+                    DayOfWeek.Wednesday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdayWednesday", "Wednesday"),
+                    DayOfWeek.Thursday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdayThursday", "Thursday"),
+                    DayOfWeek.Friday => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdayFriday", "Friday"),
+                    _ => ArcLocalization.Text(localization, "arc.TrialBanner.WeekdaySaturday", "Saturday"),
+                };
+            },
+            EndsToday = ArcLocalization.Text(localization, "arc.TrialBanner.EndsToday", d.EndsToday),
+            EndsTomorrow = ArcLocalization.Text(localization, "arc.TrialBanner.EndsTomorrow", d.EndsTomorrow),
+            Region = plan => string.IsNullOrWhiteSpace(plan)
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.RegionNoPlan", "Trial")
+                : ArcLocalization.Text(localization, "arc.TrialBanner.Region", "{0} trial", plan),
+            EmptyTitle = ArcLocalization.Text(localization, "arc.TrialBanner.EmptyTitle", d.EmptyTitle),
+            EmptyPill = ArcLocalization.Text(localization, "arc.TrialBanner.EmptyPill", d.EmptyPill),
+            DefaultWorkspace = ArcLocalization.Text(localization, "arc.TrialBanner.DefaultWorkspace", d.DefaultWorkspace),
+            ActiveTitle = (days, plan) => ArcLocalization.Text(localization, "arc.TrialBanner.ActiveTitle", "{0} left in your {1} trial", days, plan),
+            ActiveDetail = (loss, date) => string.IsNullOrWhiteSpace(loss)
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.ActiveDetailNoLoss",
+                    "Add a payment method before {0} to keep your team unlocked.", date)
+                : ArcLocalization.Text(localization, "arc.TrialBanner.ActiveDetail", "Keep {0} after {1}.", loss, date),
+            WarningTitle = (plan, day) => ArcLocalization.Text(localization, "arc.TrialBanner.WarningTitle", "Your {0} trial ends {1}", plan, day),
+            WarningDetail = (days, loss) =>
+            {
+                string prefix = days <= 0
+                    ? ArcLocalization.Text(localization, "arc.TrialBanner.WarningDetailPrefixLessThanDay", "Less than a day left")
+                    : days == 1
+                        ? ArcLocalization.Text(localization, "arc.TrialBanner.WarningDetailPrefixOneDay", "1 day left")
+                        : ArcLocalization.Text(localization, "arc.TrialBanner.WarningDetailPrefixDays", "{0} days left", days);
+                return string.IsNullOrWhiteSpace(loss)
+                    ? ArcLocalization.Text(localization, "arc.TrialBanner.WarningDetailAddPayment", "{0} to add a payment method.", prefix)
+                    : ArcLocalization.Text(localization, "arc.TrialBanner.WarningDetailKeep", "{0} to keep {1}.", prefix, loss);
+            },
+            ExpiredTitle = plan => ArcLocalization.Text(localization, "arc.TrialBanner.ExpiredTitle", "Your {0} trial has ended", plan),
+            ExpiredDetail = (workspace, loss) => string.IsNullOrWhiteSpace(loss)
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.ExpiredDetailNoLoss",
+                    "Add a payment method to restore paused team capabilities.")
+                : ArcLocalization.Text(localization, "arc.TrialBanner.ExpiredDetail", "Add a payment method to get {0} back.", loss),
+            UpgradedTitle = plan => ArcLocalization.Text(localization, "arc.TrialBanner.UpgradedTitle", "You're on {0}", plan),
+            UpgradedDetail = (workspace, loss) => string.IsNullOrWhiteSpace(loss)
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.UpgradedDetailNoLoss",
+                    "Payment method on file. {0} remains unlocked.", workspace)
+                : ArcLocalization.Text(localization, "arc.TrialBanner.UpgradedDetail",
+                    "Payment method on file. {0} keeps {1}.", workspace, loss),
+            CardActive = (days, date) => ArcLocalization.Text(localization, "arc.TrialBanner.CardActive", "{0} left · ends {1}", days, date),
+            CardWarning = (day, date) => ArcLocalization.Text(localization, "arc.TrialBanner.CardWarning", "Ends {0}, {1}", day, date),
+            CardExpired = date => ArcLocalization.Text(localization, "arc.TrialBanner.CardExpired", "Ended {0}", date),
+            CardUpgraded = plan => ArcLocalization.Text(localization, "arc.TrialBanner.CardUpgraded", "Upgraded to {0}", plan),
+            KeepLead = ArcLocalization.Text(localization, "arc.TrialBanner.KeepLead", d.KeepLead),
+            LostLead = workspace => ArcLocalization.Text(localization, "arc.TrialBanner.LostLead", "{0} lost access to:", workspace),
+            KeptLead = workspace => ArcLocalization.Text(localization, "arc.TrialBanner.KeptLead", "{0} keeps:", workspace),
+            PillActive = days => ArcLocalization.Text(localization, "arc.TrialBanner.PillActive", "{0} left", days),
+            PillWarning = day => ArcLocalization.Text(localization, "arc.TrialBanner.PillWarning", "Ends {0}", day),
+            PillExpired = ArcLocalization.Text(localization, "arc.TrialBanner.PillExpired", d.PillExpired),
+            PillUpgraded = plan => ArcLocalization.Text(localization, "arc.TrialBanner.PillUpgraded", "{0}", plan),
+            OpenDetails = ArcLocalization.Text(localization, "arc.TrialBanner.OpenDetails", d.OpenDetails),
+            AddPayment = ArcLocalization.Text(localization, "arc.TrialBanner.AddPayment", d.AddPayment),
+            TryAgain = ArcLocalization.Text(localization, "arc.TrialBanner.TryAgain", d.TryAgain),
+            ComparePlans = ArcLocalization.Text(localization, "arc.TrialBanner.ComparePlans", d.ComparePlans),
+            ManageBilling = ArcLocalization.Text(localization, "arc.TrialBanner.ManageBilling", d.ManageBilling),
+            Snooze = ArcLocalization.Text(localization, "arc.TrialBanner.Snooze", d.Snooze),
+            Dismiss = ArcLocalization.Text(localization, "arc.TrialBanner.Dismiss", d.Dismiss),
+            SnoozeTomorrow = ArcLocalization.Text(localization, "arc.TrialBanner.SnoozeTomorrow", d.SnoozeTomorrow),
+            SnoozeThreeDays = ArcLocalization.Text(localization, "arc.TrialBanner.SnoozeThreeDays", d.SnoozeThreeDays),
+            SnoozeUntilWarning = date => ArcLocalization.Text(localization, "arc.TrialBanner.SnoozeUntilWarning",
+                "Until {0}, when the warning starts", date),
+            Opening = ArcLocalization.Text(localization, "arc.TrialBanner.Opening", d.Opening),
+            Failed = ArcLocalization.Text(localization, "arc.TrialBanner.Failed", d.Failed),
+            PlansNote = ArcLocalization.Text(localization, "arc.TrialBanner.PlansNote", d.PlansNote),
+            BillingNote = ArcLocalization.Text(localization, "arc.TrialBanner.BillingNote", d.BillingNote),
+            AnnounceUpgraded = (plan, simulated) => simulated
+                ? ArcLocalization.Text(localization, "arc.TrialBanner.AnnounceUpgradedSimulated",
+                    "Payment method added. You're on {0}. (Simulated.)", plan)
+                : ArcLocalization.Text(localization, "arc.TrialBanner.AnnounceUpgraded",
+                    "Payment method added. You're on {0}.", plan),
+            AnnounceFailed = ArcLocalization.Text(localization, "arc.TrialBanner.AnnounceFailed", d.AnnounceFailed),
+            AnnounceSnoozed = date => ArcLocalization.Text(localization, "arc.TrialBanner.AnnounceSnoozed", "Trial banner snoozed until {0}.", date),
+            AnnounceDismissed = ArcLocalization.Text(localization, "arc.TrialBanner.AnnounceDismissed", d.AnnounceDismissed),
+        };
+    }
 
     /// <summary>A number of days: "1 day", "9 days".</summary>
     public Func<int, string> Days { get; init; } = days =>

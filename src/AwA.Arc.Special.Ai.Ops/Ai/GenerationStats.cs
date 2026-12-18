@@ -142,7 +142,8 @@ public sealed partial class GenerationStats : Component
     private GenerationStatsSimulation? _simulation;
     private bool _simulationExplicit;
     private GenerationStatsSimulation? _defaultSimulation;
-    private GenerationStatsLabels _labels = GenerationStatsLabels.Default;
+    private GenerationStatsLabels? _customLabels;
+    private GenerationStatsLabels? _resolvedLabels;
     private bool _autoPlay = true;
     private bool _isPaused;
     private ArcMotionLevel? _motionLevelOverride;
@@ -422,17 +423,17 @@ public sealed partial class GenerationStats : Component
     }
 
     /// <summary>Localization and copy labels for all visible and spoken text.</summary>
-    public GenerationStatsLabels Labels
+    public GenerationStatsLabels? Labels
     {
-        get => _labels;
+        get => _customLabels;
         set
         {
-            var next = value ?? GenerationStatsLabels.Default;
-            if (ReferenceEquals(_labels, next)) return;
-            _labels = next;
-            _header.ResetStatusKey();
+            if (ReferenceEquals(_customLabels, value)) return;
+            _customLabels = value;
             if (IsMounted)
             {
+                _resolvedLabels = _customLabels is null ? GenerationStatsLabels.From(ArcLocalization.ResolveManager(this)) : null;
+                _header.ResetStatusKey();
                 Refresh(instant: false);
                 InvalidateAllLayouts();
             }
@@ -532,7 +533,8 @@ public sealed partial class GenerationStats : Component
 
     internal DateTimeOffset Now => IsSample ? EffectiveSimulation!.Now : Clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
-    internal GenerationStatsLabels EffectiveLabels => _labels ?? GenerationStatsLabels.Default;
+    internal GenerationStatsLabels EffectiveLabels =>
+        _customLabels ?? (_resolvedLabels ??= GenerationStatsLabels.From(ArcLocalization.ResolveManager(this)));
 
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
@@ -1185,6 +1187,7 @@ public sealed partial class GenerationStats : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = _customLabels is null ? GenerationStatsLabels.From(ArcLocalization.ResolveManager(this)) : null;
 
         var labels = EffectiveLabels;
         if (_containerWidthOverride is > 0)

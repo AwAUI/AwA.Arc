@@ -147,7 +147,9 @@ public sealed partial class DictationControl : Component
     internal DictationWaveformEngine WaveformEngine => _pill.Waveform;
     internal bool HadFocusAtStop => _focusAtStop;
 
-    private DictationButtonLabels EffectiveLabels => Labels ?? DictationButtonLabels.Default;
+    private DictationButtonLabels? _resolvedLabels;
+    private DictationButtonLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= DictationButtonLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Starts dictating (from idle, denied, or error).</summary>
     public void Start()
@@ -225,6 +227,7 @@ public sealed partial class DictationControl : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? DictationButtonLabels.From(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();

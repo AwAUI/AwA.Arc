@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -187,6 +188,121 @@ public sealed class SpeculativeDecodingLabels
 
     /// <summary>Shared default English label set.</summary>
     public static SpeculativeDecodingLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SpeculativeDecodingLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SpeculativeDecodingLabels
+        {
+            Ready = n => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.Ready",
+                "Guess {0} tokens cheaply, then check them in one target pass", n),
+            Drafting = k => k == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.DraftingOne",
+                    "Draft model guesses the next token")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Drafting",
+                    "Draft model guesses the next {0} tokens", k),
+            Verifying = k => k == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.VerifyingOne",
+                    "Target model checks the guess in one pass")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Verifying",
+                    "Target model checks all {0} guesses in one pass", k),
+            LastToken = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.LastToken", d.LastToken),
+            Kept = (a, k) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.Kept",
+                "{0} of {1} kept, the target corrects the {2}", a, k, Ordinal(a + 1), a + 1),
+            FirstMissed = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.FirstMissed", d.FirstMissed),
+            AllKept = k => k == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.AllKeptOne",
+                    "The guess is kept, and the target adds one more")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.AllKept",
+                    "All {0} kept, and the target adds one more", k),
+            Done = passes => passes == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.DoneOne", "Finished in 1 target pass")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Done",
+                    "Finished in {0} target passes", passes),
+            SpeculationDone = passes => passes == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.SpeculationDoneOne",
+                    "Drafting finished in 1 target pass, the target alone is still writing")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.SpeculationDone",
+                    "Drafting finished in {0} target passes, the target alone is still writing", passes),
+            CompareDone = (passes, alone) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.CompareDone",
+                "{0} passes with drafting, {1} without", passes, alone),
+            Loading = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Loading", d.Loading),
+            Error = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Error", d.Error),
+            Retry = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Retry", d.Retry),
+            Output = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Output", d.Output),
+            Speculative = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Speculative", d.Speculative),
+            TargetOnly = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.TargetOnly", d.TargetOnly),
+            PassCount = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.PassCountOne", "1 pass")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.PassCount", "{0} passes", n),
+            DraftSummary = (drafted, accepted) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.DraftSummary",
+                "{0} of {1} drafted tokens kept", accepted, drafted),
+            PassSummary = (passes, tokens) => passes == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.PassSummaryOne",
+                    "{0} tokens in 1 target pass", tokens)
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.PassSummary",
+                    "{0} tokens in {1} target passes", tokens, passes),
+            Speedup = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Speedup", d.Speedup),
+            Acceptance = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Acceptance", d.Acceptance),
+            TokensPerPass = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.TokensPerPass", d.TokensPerPass),
+            SpeedupSpoken = x => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.SpeedupSpoken", "{0} times", x.ToString("0.0", s_en)),
+            AcceptanceSpoken = p => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.AcceptanceSpoken", "{0} percent", p),
+            TokensPerPassSpoken = x => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.TokensPerPassSpoken", "{0}", x.ToString("0.0", s_en)),
+            NotYet = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.NotYet", d.NotYet),
+            DraftLength = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.DraftLength", d.DraftLength),
+            DraftLengthValue = n => n == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.DraftLengthValueOne", "1 token")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.DraftLengthValue", "{0} tokens", n),
+            Compare = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Compare", d.Compare),
+            OutputName = text => text.Length == 0
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.OutputNameEmpty", "Output: nothing yet")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.OutputName", "Output: {0}", text),
+            TargetOnlyName = text => text.Length == 0
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.TargetOnlyNameEmpty", "Target only: nothing yet")
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.TargetOnlyName", "Target only: {0}", text),
+            RoundCorrected = (round, drafts, accepted, wrote, instead) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.RoundCorrected",
+                "Round {0}. Draft proposed {1}. Target kept {2} and wrote {3} instead of {4}.",
+                round, drafts, accepted, wrote, instead),
+            RoundAllKept = (round, drafts, kept, added) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.RoundAllKept",
+                "Round {0}. Draft proposed {1}. Target kept all {2} and added {3}.", round, drafts, kept, added),
+            RoundTargetOnly = (round, wrote) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.RoundTargetOnly",
+                "Round {0}. Target wrote {1}.", round, wrote),
+            Playing = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Playing", d.Playing),
+            Paused = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Paused", d.Paused),
+            Restarted = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Restarted", d.Restarted),
+            PlayingFromStart = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.PlayingFromStart", d.PlayingFromStart),
+            DraftLengthChanged = (n, percent, speedup) => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.DraftLengthChanged",
+                "Draft length {0}. {1} percent of guesses kept, {2} times faster.",
+                n, percent, speedup.ToString("0.0", s_en)),
+            CompareOn = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.CompareOn", d.CompareOn),
+            CompareOff = ArcLocalization.Text(localization, "arc.SpeculativeDecoding.CompareOff", d.CompareOff),
+            Finished = (tokens, passes, speedup) => passes == 1
+                ? ArcLocalization.Text(localization, "arc.SpeculativeDecoding.FinishedOne",
+                    "Finished. {0} tokens in 1 target pass, {1} times the speed of the target alone.",
+                    tokens, speedup.ToString("0.0", s_en))
+                : ArcLocalization.Text(localization, "arc.SpeculativeDecoding.Finished",
+                    "Finished. {0} tokens in {1} target passes, {2} times the speed of the target alone.",
+                    tokens, passes, speedup.ToString("0.0", s_en)),
+            TargetOnlyFinished = n => ArcLocalization.Text(
+                localization, "arc.SpeculativeDecoding.TargetOnlyFinished",
+                "The target alone needed {0} passes.", n),
+        };
+    }
 
     /// <summary>The status line before the run starts; the argument is the draft length.</summary>
     public Func<int, string> Ready { get; init; } = n => $"Guess {n} tokens cheaply, then check them in one target pass";

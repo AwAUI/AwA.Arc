@@ -149,6 +149,7 @@ public sealed partial class TrialBanner : Component
     private bool _initialized;
     private bool _unmounted;
     private int _buildCount;
+    private TrialBannerLabels? _resolvedLabels;
 
     public TrialBanner()
     {
@@ -229,8 +230,8 @@ public sealed partial class TrialBanner : Component
     /// <summary>Clock used for local calendar days from <see cref="EndsAt"/> and snooze dates.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
-    /// <summary>Every word the banner shows or announces.</summary>
-    public TrialBannerLabels Labels { get; set; } = TrialBannerLabels.Default;
+    /// <summary>Every word the banner shows or announces; null uses the active localization catalogs.</summary>
+    public TrialBannerLabels? Labels { get; set; }
 
     /// <summary>How long simulated checkout takes when <see cref="AddPaymentHandler"/> is null (default 900 ms).</summary>
     public TimeSpan SimulatedBillingDuration { get; set; } = TimeSpan.FromMilliseconds(TrialBannerToken.SimulatedBillingMs);
@@ -293,6 +294,9 @@ public sealed partial class TrialBanner : Component
         MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
     private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
+
+    private TrialBannerLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= TrialBannerLabels.From(ArcLocalization.ResolveManager(this)));
 
     // ---- Imperative zero-rebuild API ----
 
@@ -460,7 +464,7 @@ public sealed partial class TrialBanner : Component
             if (!_unmounted)
             {
                 _phase = TrialBillingPhase.Failed;
-                var labels = Labels ?? TrialBannerLabels.Default;
+                var labels = EffectiveLabels;
                 Announce(labels.AnnounceFailed);
                 Refresh(animate: true);
             }
@@ -481,7 +485,7 @@ public sealed partial class TrialBanner : Component
         _simulatedBillingRemaining = 0.0;
         _phase = TrialBillingPhase.Idle;
         _upgraded = true;
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         Announce(labels.AnnounceUpgraded(Plan, simulated));
         Refresh(animate: true);
         OnUpgraded?.Invoke();
@@ -497,7 +501,7 @@ public sealed partial class TrialBanner : Component
             SyncSnoozeMenuImperative();
             return;
         }
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         ShowNote(labels.PlansNote);
     }
 
@@ -511,7 +515,7 @@ public sealed partial class TrialBanner : Component
             SyncSnoozeMenuImperative();
             return;
         }
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         ShowNote(labels.BillingNote);
     }
 
@@ -519,7 +523,7 @@ public sealed partial class TrialBanner : Component
     public void Dismiss()
     {
         _snoozeMenuOpen = false;
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         OnDismiss?.Invoke();
         Announce(labels.AnnounceDismissed);
         Fold();
@@ -530,7 +534,7 @@ public sealed partial class TrialBanner : Component
     {
         _snoozeMenuOpen = false;
         var clock = TimeProvider ?? TimeProvider.System;
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         var (days, _, _) = TrialBannerMath.Resolve(_daysLeft, _endsAt, clock);
         var until = TrialBannerMath.SnoozeUntil(option, days, WarnAt, clock);
         int snoozeDays = TrialBannerMath.SnoozeDaysCount(option, days, WarnAt);
@@ -635,13 +639,14 @@ public sealed partial class TrialBanner : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? TrialBannerLabels.From(ArcLocalization.ResolveManager(this)) : null;
         if (!_initialized)
         {
             SyncInitialProps();
         }
 
         var features = Features ?? DefaultFeatures;
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
 
         _featureIconRefs.Clear();
         _featureLabelRefs.Clear();
@@ -1102,7 +1107,7 @@ public sealed partial class TrialBanner : Component
         if (_unmounted) return;
 
         var clock = TimeProvider ?? TimeProvider.System;
-        var labels = Labels ?? TrialBannerLabels.Default;
+        var labels = EffectiveLabels;
         var motion = EffectiveMotionLevel;
 
         var (days, endDate, ended) = TrialBannerMath.Resolve(_daysLeft, _endsAt, clock);

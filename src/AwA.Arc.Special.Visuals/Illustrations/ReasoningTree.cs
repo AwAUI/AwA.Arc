@@ -25,8 +25,6 @@ namespace AwA.Arc.Special;
 public sealed partial class ReasoningTree : Component
 {
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
-    private static readonly ReasoningTreeLabels s_defaultLabels = new();
-    private static readonly ReasoningTreePlaybackLabels s_defaultPlaybackLabels = new();
     private static readonly SegmentedOption[] s_beamOptions =
     [
         new("1", "1"),
@@ -175,8 +173,12 @@ public sealed partial class ReasoningTree : Component
     internal ReasoningTreeScene Scene => _scene;
     internal ReasoningTreePainter Painter => _painter;
 
-    private ReasoningTreeLabels EffectiveLabels => Labels ?? s_defaultLabels;
-    private ReasoningTreePlaybackLabels EffectivePlaybackLabels => PlaybackLabels ?? s_defaultPlaybackLabels;
+    private ReasoningTreeLabels? _resolvedLabels;
+    private ReasoningTreeLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= ReasoningTreeLabels.From(ArcLocalization.ResolveManager(this)));
+    private ReasoningTreePlaybackLabels? _resolvedPlaybackLabels;
+    private ReasoningTreePlaybackLabels EffectivePlaybackLabels =>
+        PlaybackLabels ?? (_resolvedPlaybackLabels ??= ReasoningTreePlaybackLabels.From(ArcLocalization.ResolveManager(this)));
     private ArcMotionLevel EffectiveMotion => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     private bool IsTravelEnabled => EffectiveMotion == ArcMotionLevel.Full;
     private bool Animates => IsTravelEnabled && IsMounted;
@@ -954,7 +956,10 @@ public sealed partial class ReasoningTree : Component
     protected override Node Build()
     {
         _ = _chromeRev.Value;
+        _resolvedLabels = Labels is null ? ReasoningTreeLabels.From(ArcLocalization.ResolveManager(this)) : null;
         EnsureBuilt();
+        _resolvedPlaybackLabels = PlaybackLabels is null ? ReasoningTreePlaybackLabels.From(ArcLocalization.ResolveManager(this)) : null;
+        _painter.SetLabels(EffectiveLabels);
 
         var labels = EffectiveLabels;
         var playbackLabels = EffectivePlaybackLabels;

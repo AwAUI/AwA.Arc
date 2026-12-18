@@ -262,8 +262,11 @@ public sealed partial class ImageGeneration : Component
     public IReadOnlyList<string> EffectiveSuggestions =>
         Suggestions ?? Simulation?.Suggestions ?? [];
 
+    private ImageGenerationLabels? _resolvedLabels;
+
     /// <summary>Effective localization labels.</summary>
-    public ImageGenerationLabels EffectiveLabels => Labels ?? ImageGenerationLabels.Default;
+    public ImageGenerationLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= ImageGenerationLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Currently chosen model option.</summary>
     public ImageGenerationModel EffectiveModel => FindById(EffectiveModels, _selectedModelId, static m => m.Id);
@@ -579,6 +582,7 @@ public sealed partial class ImageGeneration : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? ImageGenerationLabels.From(ArcLocalization.ResolveManager(this)) : null;
         ArcDesignTokens tokens = ArcThemeManager.Tokens;
         ArcMotionLevel motionLevel = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         _tokens = tokens;

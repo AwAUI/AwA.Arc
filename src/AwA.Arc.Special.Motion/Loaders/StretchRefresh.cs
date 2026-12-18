@@ -366,7 +366,11 @@ public sealed partial class StretchRefresh : Component
     public event EventHandler<StretchRefreshCompletedEventArgs>? RefreshCompleted;
 
     /// <summary>Every word the control shows or announces (English by default).</summary>
-    public StretchRefreshLabels Labels { get; set; } = new();
+    public StretchRefreshLabels? Labels { get; set; }
+
+    private StretchRefreshLabels? _resolvedLabels;
+    private StretchRefreshLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= StretchRefreshLabels.From(ArcLocalization.ResolveManager(this)));
 
     /// <summary>Optional motion level override (Full, Reduced, or Off).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -991,7 +995,7 @@ public sealed partial class StretchRefresh : Component
             }
             else
             {
-                resultText = Labels.Done;
+                resultText = EffectiveLabels.Done;
             }
         }
         catch (Exception ex)
@@ -1007,7 +1011,7 @@ public sealed partial class StretchRefresh : Component
         if (cycle != _cycle || !IsMounted) return;
 
         bool failed = error is not null;
-        string text = failed ? Labels.Error : StretchRefreshMath.ResultText(result, Labels);
+        string text = failed ? EffectiveLabels.Error : StretchRefreshMath.ResultText(result, EffectiveLabels);
 
         _machine.Complete(failed);
         SyncStateAttributes();
@@ -1058,7 +1062,7 @@ public sealed partial class StretchRefresh : Component
         }
 
         _armedMix.AnimateTo(armed ? 1.0 : 0.0, 0.160, TweenEase.Standard, instant: off);
-        _statusSwap?.ShowText(armed ? Labels.ReleaseHint : Labels.PullHint, animate: !off);
+        _statusSwap?.ShowText(armed ? EffectiveLabels.ReleaseHint : EffectiveLabels.PullHint, animate: !off);
         UpdateStatusInk();
         EnsureTicking();
     }
@@ -1087,7 +1091,7 @@ public sealed partial class StretchRefresh : Component
         _spinOpacity = 1.0;
         _spinLoopActive = !off;
 
-        _statusSwap?.ShowText(Labels.Refreshing, animate: !off);
+        _statusSwap?.ShowText(EffectiveLabels.Refreshing, animate: !off);
         UpdateStatusInk();
         ApplyVisuals();
         EnsureTicking();
@@ -1149,7 +1153,7 @@ public sealed partial class StretchRefresh : Component
         bool full = IsFullMotion;
         bool off = IsMotionOff;
 
-        _statusSwap?.ShowText(Labels.PullHint, animate: !off);
+        _statusSwap?.ShowText(EffectiveLabels.PullHint, animate: !off);
         UpdateStatusInk();
 
         if (full)
@@ -1659,6 +1663,7 @@ public sealed partial class StretchRefresh : Component
     {
         _ = _itemsRevision.Value;
         var tokens = ArcThemeManager.Tokens;
+        _resolvedLabels = Labels is null ? StretchRefreshLabels.From(ArcLocalization.ResolveManager(this)) : null;
         _machine.Threshold = EffectiveThreshold;
 
         // Sync subtitle prop changes from parent (e.g. demo updating Feed.Subtitle)
@@ -1729,7 +1734,7 @@ public sealed partial class StretchRefresh : Component
         var refreshBtn = new UIButton
         {
             Ref = _buttonRef,
-            AriaLabel = Labels.RefreshButton,
+            AriaLabel = EffectiveLabels.RefreshButton,
             Class = "inline-flex items-center justify-center rounded-pill border border-border bg-surface shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring select-none",
             Style = FormattableString.Invariant(
                 $"width: 36px; height: 36px; padding: 0; cursor: {(_machine.IsBusy ? "default" : "pointer")}; transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;"),
@@ -1805,7 +1810,7 @@ public sealed partial class StretchRefresh : Component
         var statusSwap = new StretchRefreshTextSwap
         {
             Key = "sr-status-swap",
-            Text = Labels.PullHint,
+            Text = EffectiveLabels.PullHint,
             TextClass = "font-medium",
             TextStyle = "font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;",
             FontSizePx = 12.0,

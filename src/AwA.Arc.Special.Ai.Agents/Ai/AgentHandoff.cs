@@ -147,7 +147,8 @@ public sealed partial class AgentHandoff : Component
     private string? _noticeProp;
     private AgentHandoffSimulation? _simulationProp;
     private AgentHandoffSimulation? _attachedSimulation;
-    private AgentHandoffLabels _labels = AgentHandoffLabels.Default;
+    private AgentHandoffLabels? _labels;
+    private AgentHandoffLabels? _resolvedLabels;
     private float _cardHeight = AgentHandoffTokens.CardHeight;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -533,12 +534,13 @@ public sealed partial class AgentHandoff : Component
     }
 
     /// <summary>Localizable strings, formatters, and screen-reader announcements.</summary>
-    public AgentHandoffLabels Labels
+    public AgentHandoffLabels? Labels
     {
         get => _labels;
         set
         {
-            _labels = value ?? AgentHandoffLabels.Default;
+            _labels = value;
+            _resolvedLabels = null;
             if (IsMounted) RefreshAll(animate: false);
         }
     }
@@ -816,7 +818,8 @@ public sealed partial class AgentHandoff : Component
     }
 
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
-    private AgentHandoffLabels EffectiveLabels => _labels ?? AgentHandoffLabels.Default;
+    private AgentHandoffLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= AgentHandoffLabels.From(ArcLocalization.ResolveManager(this)));
     private bool IsDark => ArcThemeManager.Current.Appearance == ArcAppearance.Dark;
 
     private string AgentFullName => DisplayedAgent is { Name.Length: > 0 } a ? a.Name : EffectiveLabels.AgentFallback;
@@ -993,6 +996,7 @@ public sealed partial class AgentHandoff : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? AgentHandoffLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var stage = DisplayedStage;
         var labels = EffectiveLabels;
         var summary = DisplayedSummary;

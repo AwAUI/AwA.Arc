@@ -35,7 +35,6 @@ public sealed partial class NowPlaying : Component
     private const double WaveScrubStretch = 1.18;
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly NowPlayingLabels s_defaultLabels = new();
 
     // Presence channels for single-layout parts (exact official delays & vertical rises)
     private struct PresenceChannel
@@ -374,6 +373,10 @@ public sealed partial class NowPlaying : Component
     /// <summary>Optional localized labels override; defaults to English <see cref="NowPlayingLabels"/>.</summary>
     public NowPlayingLabels? Labels { get; set; }
 
+    private NowPlayingLabels? _resolvedLabels;
+    private NowPlayingLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= NowPlayingLabels.From(ArcLocalization.ResolveManager(this)));
+
     /// <summary>Optional explicit shell width (clamped to max 336 px); null fills up to 336 px.</summary>
     public float? Width { get; set; }
 
@@ -445,7 +448,7 @@ public sealed partial class NowPlaying : Component
     {
         get
         {
-            var labels = Labels ?? s_defaultLabels;
+            var labels = EffectiveLabels;
             if (_currentTrack is null) return string.Empty;
             bool playing = CurrentPlayingPeek;
             return NowPlayingLabels.Format(
@@ -557,6 +560,7 @@ public sealed partial class NowPlaying : Component
     {
         var tracks = Tracks is { Count: > 0 } custom ? custom : NowPlayingSamples.CreateTracks();
         _resolvedTracks = tracks;
+        _resolvedLabels = Labels is null ? NowPlayingLabels.From(ArcLocalization.ResolveManager(this)) : null;
         // Subscribe unconditionally to all uncontrolled states on frame 1 so updates always trigger reconciliation.
         int localIndex = _index.Value;
         bool localPlaying = _playing.Value;
@@ -570,7 +574,7 @@ public sealed partial class NowPlaying : Component
         _ = _textSwapRev.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         var tokens = ArcThemeManager.Tokens;
-        var labels = Labels ?? s_defaultLabels;
+        var labels = EffectiveLabels;
 
         bool compact = ResolveCompact();
         double desiredWidth = ResolveShellWidth();

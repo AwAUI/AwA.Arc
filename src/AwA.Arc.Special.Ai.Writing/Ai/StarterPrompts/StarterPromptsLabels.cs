@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,54 @@ public sealed class StarterPromptsLabels
 {
     /// <summary>The English defaults.</summary>
     public static StarterPromptsLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static StarterPromptsLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new StarterPromptsLabels
+        {
+            All = ArcLocalization.Text(localization, "arc.StarterPrompts.All", d.All),
+            Shuffle = ArcLocalization.Text(localization, "arc.StarterPrompts.Shuffle", d.Shuffle),
+            ShuffleName = ArcLocalization.Text(localization, "arc.StarterPrompts.ShuffleName", d.ShuffleName),
+            Loading = ArcLocalization.Text(localization, "arc.StarterPrompts.Loading", d.Loading),
+            CardName = (title, app, category) =>
+            {
+                string name = title;
+                if (!string.IsNullOrEmpty(app))
+                {
+                    name = ArcLocalization.Text(localization, "arc.StarterPrompts.CardNameWithApp", "{0}, uses {1}", name, app);
+                }
+                if (!string.IsNullOrEmpty(category))
+                {
+                    name = ArcLocalization.Text(localization, "arc.StarterPrompts.CardNameWithCategory", "{0}, {1}", name, category);
+                }
+                return name;
+            },
+            Composer = ArcLocalization.Text(localization, "arc.StarterPrompts.Composer", d.Composer),
+            Send = ArcLocalization.Text(localization, "arc.StarterPrompts.Send", d.Send),
+            StopSending = ArcLocalization.Text(localization, "arc.StarterPrompts.StopSending", d.StopSending),
+            Sending = ArcLocalization.Text(localization, "arc.StarterPrompts.Sending", d.Sending),
+            Sent = ArcLocalization.Text(localization, "arc.StarterPrompts.Sent", d.Sent),
+            SentSimulated = ArcLocalization.Text(localization, "arc.StarterPrompts.SentSimulated", d.SentSimulated),
+            Stopped = ArcLocalization.Text(localization, "arc.StarterPrompts.Stopped", d.Stopped),
+            Failed = ArcLocalization.Text(localization, "arc.StarterPrompts.Failed", d.Failed),
+            Retry = ArcLocalization.Text(localization, "arc.StarterPrompts.Retry", d.Retry),
+            ModelName = model => ArcLocalization.Text(localization, "arc.StarterPrompts.ModelName", "Model: {0}", model),
+            Picked = title => ArcLocalization.Text(localization, "arc.StarterPrompts.Picked", "“{0}” added to the composer", title),
+            Shuffled = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.StarterPrompts.ShuffledOne", "Showing a new starter")
+                : ArcLocalization.Text(localization, "arc.StarterPrompts.Shuffled", "Showing {0} new starters", count),
+            SendingAnnouncement = ArcLocalization.Text(localization, "arc.StarterPrompts.SendingAnnouncement", d.SendingAnnouncement),
+            SentAnnouncement = ArcLocalization.Text(localization, "arc.StarterPrompts.SentAnnouncement", d.SentAnnouncement),
+            SentSimulatedAnnouncement = ArcLocalization.Text(localization, "arc.StarterPrompts.SentSimulatedAnnouncement", d.SentSimulatedAnnouncement),
+            StoppedAnnouncement = ArcLocalization.Text(localization, "arc.StarterPrompts.StoppedAnnouncement", d.StoppedAnnouncement),
+            FailedAnnouncement = error => ArcLocalization.Text(localization, "arc.StarterPrompts.FailedAnnouncement", "Couldn't send: {0}", error),
+        };
+    }
 
     /// <summary>The first tab, holding every starter.</summary>
     public string All { get; init; } = "All";

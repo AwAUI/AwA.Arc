@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -151,6 +152,86 @@ public sealed class MixtureOfExpertsTokenRoute
 public sealed class MixtureOfExpertsLabels
 {
     public static MixtureOfExpertsLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static MixtureOfExpertsLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new MixtureOfExpertsLabels();
+        return new MixtureOfExpertsLabels
+        {
+            TopOne = ArcLocalization.Text(localization, "arc.MixtureOfExperts.TopOne", d.TopOne),
+            TopTwo = ArcLocalization.Text(localization, "arc.MixtureOfExperts.TopTwo", d.TopTwo),
+            TopKGroup = ArcLocalization.Text(localization, "arc.MixtureOfExperts.TopKGroup", d.TopKGroup),
+            ActiveParameters = ArcLocalization.Text(localization, "arc.MixtureOfExperts.ActiveParameters", d.ActiveParameters),
+            OfTotal = total => ArcLocalization.Text(localization, "arc.MixtureOfExperts.OfTotal", "of {0}B", total),
+            ParametersSpoken = (active, total) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.ParametersSpoken",
+                "{0}B of {1}B parameters active per token", active, total),
+            Input = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Input", d.Input),
+            Router = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Router", d.Router),
+            Experts = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Experts", d.Experts),
+            Output = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Output", d.Output),
+            Scoring = experts => ArcLocalization.Text(localization, "arc.MixtureOfExperts.Scoring",
+                "Rating all {0} experts", experts),
+            ScoringNote = (k, _) => k == 1
+                ? ArcLocalization.Text(localization, "arc.MixtureOfExperts.ScoringNoteOne",
+                    "The router rates every expert and hands the token to the single best fit.")
+                : ArcLocalization.Text(localization, "arc.MixtureOfExperts.ScoringNote",
+                    "The router rates every expert and hands the token to the best {0}.", k),
+            Full = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Full", d.Full),
+            NotePair = (first, second, a, b) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.NotePair",
+                "{0} and {1} both work on {token}, and the result mixes them {2} to {3}.",
+                first, second, a, b),
+            NoteSingle = (expert, idle) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.NoteSingle",
+                "Only {0} works on {token}; the other {1} experts sit this one out.", expert, idle),
+            NoteDropped = (full, kept) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.NoteDropped",
+                "{0} has no room left, so {1} handles {token} alone.", full, kept),
+            NotePassThrough = experts => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.NotePassThrough",
+                "No room with {0}, so {token} passes through this layer unchanged.", experts),
+            And = (a, b) => ArcLocalization.Text(localization, "arc.MixtureOfExperts.And", "{0} and {1}", a, b),
+            Summary = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.MixtureOfExperts.SummaryOne", "1 token routed")
+                : ArcLocalization.Text(localization, "arc.MixtureOfExperts.Summary", "{0} tokens routed", count),
+            SummaryNote = (k, experts, active, total) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.SummaryNote",
+                "Each token woke {0} of {1} experts, so {2}B of the {3}B parameters did the work.",
+                k, experts, active, total),
+            NoTokens = ArcLocalization.Text(localization, "arc.MixtureOfExperts.NoTokens", d.NoTokens),
+            ExpertLoad = (count, capacity) => capacity is { } c
+                ? ArcLocalization.Text(localization, "arc.MixtureOfExperts.ExpertLoadWithCapacity",
+                    "{0} of {1} slots used", count, c)
+                : count == 1
+                    ? ArcLocalization.Text(localization, "arc.MixtureOfExperts.ExpertLoadOne", "1 token")
+                    : ArcLocalization.Text(localization, "arc.MixtureOfExperts.ExpertLoad", "{0} tokens", count),
+            LoadBalance = ArcLocalization.Text(localization, "arc.MixtureOfExperts.LoadBalance", d.LoadBalance),
+            NothingRouted = ArcLocalization.Text(localization, "arc.MixtureOfExperts.NothingRouted", d.NothingRouted),
+            LoadBalanceSpoken = (percent, experts, routes) => ArcLocalization.Text(localization,
+                "arc.MixtureOfExperts.LoadBalanceSpoken",
+                "Load balance {0} percent across {1} experts, {2} routes", percent, experts, routes),
+            Play = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Replay", d.Replay),
+            Paused = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Paused", d.Paused),
+            Resumed = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Resumed", d.Resumed),
+            Restarted = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Restarted", d.Restarted),
+            Pinned = name => ArcLocalization.Text(localization, "arc.MixtureOfExperts.Pinned",
+                "{0} pinned. Press Escape to let routing continue.", name),
+            UnpinnedResumed = ArcLocalization.Text(localization, "arc.MixtureOfExperts.UnpinnedResumed", d.UnpinnedResumed),
+            Unpinned = ArcLocalization.Text(localization, "arc.MixtureOfExperts.Unpinned", d.Unpinned),
+            TopKChanged = (k, active, total) => k == 1
+                ? ArcLocalization.Text(localization, "arc.MixtureOfExperts.TopKChangedOne",
+                    "1 expert per token: {1}B of {2}B parameters active", k, active, total)
+                : ArcLocalization.Text(localization, "arc.MixtureOfExperts.TopKChanged",
+                    "{0} experts per token: {1}B of {2}B parameters active", k, active, total),
+        };
+    }
 
     public string TopOne { get; init; } = "Top 1";
     public string TopTwo { get; init; } = "Top 2";

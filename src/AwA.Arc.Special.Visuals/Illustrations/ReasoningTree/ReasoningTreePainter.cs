@@ -208,6 +208,8 @@ internal sealed class ReasoningTreePainter
         return IsWide ? _wideHeight : Math.Max(ReasoningTreeLayout.NarrowRootHeight, _height.Value(now));
     }
 
+    public void SetLabels(ReasoningTreeLabels labels) => _labels = labels;
+
     public void SetModel(
         ReasoningTreeModel model,
         IReadOnlyList<ReasoningTreeResult> allResults,

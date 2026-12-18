@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -50,6 +51,23 @@ public interface IVoiceOrbLevelSource
 /// </summary>
 public sealed class VoiceOrbLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static VoiceOrbLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new VoiceOrbLabels();
+        return new VoiceOrbLabels
+        {
+            Idle = ArcLocalization.Text(localization, "arc.VoiceOrb.Idle", d.Idle),
+            Listening = ArcLocalization.Text(localization, "arc.VoiceOrb.Listening", d.Listening),
+            Thinking = ArcLocalization.Text(localization, "arc.VoiceOrb.Thinking", d.Thinking),
+            Speaking = ArcLocalization.Text(localization, "arc.VoiceOrb.Speaking", d.Speaking),
+            Muted = ArcLocalization.Text(localization, "arc.VoiceOrb.Muted", d.Muted),
+        };
+    }
+
     /// <summary>The name while idle.</summary>
     public string Idle { get; init; } = "Voice assistant is idle";
 
@@ -80,6 +98,33 @@ public sealed class VoiceOrbLabels
 /// </summary>
 public sealed class VoiceControlsLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static VoiceControlsLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new VoiceControlsLabels();
+        return new VoiceControlsLabels
+        {
+            Start = ArcLocalization.Text(localization, "arc.VoiceControls.Start", d.Start),
+            Mute = ArcLocalization.Text(localization, "arc.VoiceControls.Mute", d.Mute),
+            Unmute = ArcLocalization.Text(localization, "arc.VoiceControls.Unmute", d.Unmute),
+            End = ArcLocalization.Text(localization, "arc.VoiceControls.End", d.End),
+            ClockName = (minutes, seconds) =>
+            {
+                string s = seconds == 1
+                    ? ArcLocalization.Text(localization, "arc.VoiceControls.ClockSecondsOne", "1 second")
+                    : ArcLocalization.Text(localization, "arc.VoiceControls.ClockSeconds", "{0} seconds", seconds);
+                if (minutes == 0) return s;
+                string m = minutes == 1
+                    ? ArcLocalization.Text(localization, "arc.VoiceControls.ClockMinutesOne", "1 minute")
+                    : ArcLocalization.Text(localization, "arc.VoiceControls.ClockMinutes", "{0} minutes", minutes);
+                return ArcLocalization.Text(localization, "arc.VoiceControls.ClockName", "{0} {1}", m, s);
+            },
+        };
+    }
+
     /// <summary>The start button's text and accessible name.</summary>
     public string Start { get; init; } = "Start voice chat";
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special;
 
@@ -69,6 +70,37 @@ public sealed class VoiceRecorderLabels
 {
     /// <summary>The English defaults.</summary>
     public static VoiceRecorderLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static VoiceRecorderLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new VoiceRecorderLabels
+        {
+            Hint = ArcLocalization.Text(localization, "arc.VoiceRecorder.Hint", d.Hint),
+            Record = ArcLocalization.Text(localization, "arc.VoiceRecorder.Record", d.Record),
+            StopAt = time => ArcLocalization.Text(localization, "arc.VoiceRecorder.StopAt", "Stop recording at {0}", time),
+            Discard = ArcLocalization.Text(localization, "arc.VoiceRecorder.Discard", d.Discard),
+            Send = ArcLocalization.Text(localization, "arc.VoiceRecorder.Send", d.Send),
+            PlayPreview = ArcLocalization.Text(localization, "arc.VoiceRecorder.PlayPreview", d.PlayPreview),
+            PausePreview = ArcLocalization.Text(localization, "arc.VoiceRecorder.PausePreview", d.PausePreview),
+            PlayIncoming = (from, time) => ArcLocalization.Text(
+                localization, "arc.VoiceRecorder.PlayIncoming", "Play voice message from {0}, {1}", from, time),
+            PauseIncoming = (from, time) => ArcLocalization.Text(
+                localization, "arc.VoiceRecorder.PauseIncoming", "Pause voice message from {0}, {1}", from, time),
+            PlayOwn = time => ArcLocalization.Text(localization, "arc.VoiceRecorder.PlayOwn", "Play voice message, {0}", time),
+            PauseOwn = time => ArcLocalization.Text(localization, "arc.VoiceRecorder.PauseOwn", "Pause voice message, {0}", time),
+            MessagesList = ArcLocalization.Text(localization, "arc.VoiceRecorder.MessagesList", d.MessagesList),
+            AnnounceRecording = ArcLocalization.Text(localization, "arc.VoiceRecorder.AnnounceRecording", d.AnnounceRecording),
+            AnnounceRecorded = time => ArcLocalization.Text(
+                localization, "arc.VoiceRecorder.AnnounceRecorded", "Recorded {0}. Play it back or send it.", time),
+            AnnounceSent = ArcLocalization.Text(localization, "arc.VoiceRecorder.AnnounceSent", d.AnnounceSent),
+            AnnounceDiscarded = ArcLocalization.Text(localization, "arc.VoiceRecorder.AnnounceDiscarded", d.AnnounceDiscarded),
+        };
+    }
 
     /// <summary>The hint next to the mic while nothing is recorded.</summary>
     public string Hint { get; init; } = "Tap the mic to leave a voice note";

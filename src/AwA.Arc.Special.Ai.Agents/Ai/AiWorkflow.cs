@@ -144,7 +144,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private AiWorkflowSimulation? _simulation;
     private bool _simulationExplicit;
     private AiWorkflowSimulation? _defaultSimulation;
-    private AiWorkflowLabels _labels = AiWorkflowLabels.Default;
+    private AiWorkflowLabels? _labels;
+    private AiWorkflowLabels? _resolvedLabels;
     private bool _isLoading;
     private bool _autoPlay;
     private bool _isEditable = true;
@@ -363,12 +364,13 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     }
 
     /// <summary>Every visible and spoken word in the card.</summary>
-    public AiWorkflowLabels Labels
+    public AiWorkflowLabels? Labels
     {
         get => _labels;
         set
         {
-            _labels = value ?? AiWorkflowLabels.Default;
+            _labels = value;
+            _resolvedLabels = null;
             if (IsMounted)
             {
                 SyncChromeImperative();
@@ -485,6 +487,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         && AiWorkflowFormat.Filter(EffectiveCatalog, null, AiWorkflowFormat.Branch(EffectiveSteps) is null).Count > 0;
 
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+    private AiWorkflowLabels EffectiveLabels =>
+        _labels ?? (_resolvedLabels ??= AiWorkflowLabels.From(ArcLocalization.ResolveManager(this)));
 
     internal IAgentPlanScheduler Scheduler
     {
@@ -676,9 +680,9 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         string spoken = kind switch
         {
-            AiWorkflowChangeKind.Added => _labels.AnnounceAdded(step.Title),
-            AiWorkflowChangeKind.Removed => _labels.AnnounceRemoved(step.Title),
-            _ => _labels.AnnounceReordered(step.Title),
+            AiWorkflowChangeKind.Added => EffectiveLabels.AnnounceAdded(step.Title),
+            AiWorkflowChangeKind.Removed => EffectiveLabels.AnnounceRemoved(step.Title),
+            _ => EffectiveLabels.AnnounceReordered(step.Title),
         };
         AnnounceCore(spoken);
 
@@ -700,7 +704,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
     AiWorkflowStepRunner? IAiWorkflowRunHost.StepRunner => _runStep;
 
-    AiWorkflowLabels IAiWorkflowRunHost.Labels => _labels;
+    AiWorkflowLabels IAiWorkflowRunHost.Labels => EffectiveLabels;
 
     void IAiWorkflowRunHost.OnTravel(AiWorkflowStep step)
     {
@@ -1306,7 +1310,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
 
         // Status slot
-        if (row.StatusEngine.Configure(status, state?.Duration, _labels, level, animate))
+        if (row.StatusEngine.Configure(status, state?.Duration, EffectiveLabels, level, animate))
         {
             (row.StatusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
@@ -1318,7 +1322,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         // Output preview + spring height + chunked streaming
         var output = status == AiWorkflowStepStatus.Done ? state?.Output : null;
-        if (row.OutputEngine.SetOutput(output, step, _labels, level, animate))
+        if (row.OutputEngine.SetOutput(output, step, EffectiveLabels, level, animate))
         {
             if (row.OutputSurfaceRef.Current is DrawingSurfaceElement outEl)
             {
@@ -1341,7 +1345,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
         if (row.RetryButtonRef.Current is { } retryEl)
         {
-            retryEl.SetAttributeOverride("aria-label", _labels.Retry + " " + step.Title);
+            retryEl.SetAttributeOverride("aria-label", EffectiveLabels.Retry + " " + step.Title);
         }
 
         // Remove button visibility & enabled state
@@ -1350,16 +1354,16 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         // Accessible row attributes
         string spoken = status switch
         {
-            AiWorkflowStepStatus.Running => _labels.Running,
-            AiWorkflowStepStatus.Done => _labels.DoneSpoken(state?.Duration),
-            AiWorkflowStepStatus.Failed => _labels.Failed + ": " + state?.Error,
-            AiWorkflowStepStatus.Skipped => _labels.Skipped,
-            _ => _labels.NotRun,
+            AiWorkflowStepStatus.Running => EffectiveLabels.Running,
+            AiWorkflowStepStatus.Done => EffectiveLabels.DoneSpoken(state?.Duration),
+            AiWorkflowStepStatus.Failed => EffectiveLabels.Failed + ": " + state?.Error,
+            AiWorkflowStepStatus.Skipped => EffectiveLabels.Skipped,
+            _ => EffectiveLabels.NotRun,
         };
         if (row.RowRef.Current is { } rowEl)
         {
             rowEl.SetAttributeOverride("data-step-status", StepStatusAttribute(status));
-            rowEl.SetAttributeOverride("aria-label", _labels.StepName(step.Title, step.ResolveAppName(), spoken));
+            rowEl.SetAttributeOverride("aria-label", EffectiveLabels.StepName(step.Title, step.ResolveAppName(), spoken));
         }
     }
 
@@ -1376,7 +1380,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         remEl.SetStyleOverride("opacity", revealed ? "1" : "0");
         remEl.SetStyleOverride("pointer-events", canShow && !disabled ? "auto" : "none");
         remEl.SetAttributeOverride("disabled", disabled ? "true" : null);
-        remEl.SetAttributeOverride("aria-label", _labels.Remove(row.Step.Title));
+        remEl.SetAttributeOverride("aria-label", EffectiveLabels.Remove(row.Step.Title));
     }
 
     private void SyncChromeImperative()
@@ -1393,7 +1397,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
 
         // Run / Stop button
-        if (_runButtonEngine.Configure(running, _labels))
+        if (_runButtonEngine.Configure(running, EffectiveLabels))
         {
             if (_runSurfaceRef.Current is DrawingSurfaceElement rEl)
             {
@@ -1405,7 +1409,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             bool enabled = !loading && !empty;
             runBtnEl.SetAttributeOverride("disabled", enabled ? null : "true");
-            runBtnEl.SetAttributeOverride("aria-label", running ? _labels.Stop : _labels.TestRun);
+            runBtnEl.SetAttributeOverride("aria-label", running ? EffectiveLabels.Stop : EffectiveLabels.TestRun);
             runBtnEl.SetStyleOverride("opacity", enabled ? "1" : "0.5");
             runBtnEl.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
         }
@@ -1420,7 +1424,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         // Root data attributes
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetAttributeOverride("aria-label", loading ? _labels.Loading : DisplayedTitle);
+            rootEl.SetAttributeOverride("aria-label", loading ? EffectiveLabels.Loading : DisplayedTitle);
             rootEl.SetAttributeOverride("data-running", running ? "true" : "false");
             rootEl.SetAttributeOverride("data-loading", loading ? "true" : "false");
             rootEl.SetAttributeOverride("data-empty", empty ? "true" : "false");
@@ -1431,8 +1435,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
     private string ResolveSummaryText(IReadOnlyList<AiWorkflowStep> steps)
     {
-        if (_runner.IsRunning) return _labels.Testing;
-        if (_runner.LastStatus == AiWorkflowRunStatus.Passed) return _labels.Passed(_runner.LastDuration);
+        if (_runner.IsRunning) return EffectiveLabels.Testing;
+        if (_runner.LastStatus == AiWorkflowRunStatus.Passed) return EffectiveLabels.Passed(_runner.LastDuration);
         if (_runner.LastStatus == AiWorkflowRunStatus.Failed && _runner.FailedStepId is { } failedId)
         {
             string title = failedId;
@@ -1444,10 +1448,10 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
                     break;
                 }
             }
-            return _labels.FailedAt(title);
+            return EffectiveLabels.FailedAt(title);
         }
-        if (_runner.WasStopped) return _labels.Stopped;
-        return _labels.Ready;
+        if (_runner.WasStopped) return EffectiveLabels.Stopped;
+        return EffectiveLabels.Ready;
     }
 
     private void SyncResponsiveLayout()
@@ -1780,8 +1784,9 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? AiWorkflowLabels.From(ArcLocalization.ResolveManager(this)) : null;
         var steps = EffectiveSteps;
-        var labels = _labels;
+        var labels = EffectiveLabels;
         bool loading = _isLoading;
         bool empty = !loading && steps.Count == 0;
         bool running = _runner.IsRunning;

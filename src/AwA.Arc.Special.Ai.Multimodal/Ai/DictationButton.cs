@@ -315,7 +315,9 @@ public sealed partial class DictationButton : Component
     internal bool IsCompact => _isCompact;
     internal bool IsTiny => _isTiny;
 
-    private DictationButtonLabels EffectiveLabels => Labels ?? DictationButtonLabels.Default;
+    private DictationButtonLabels? _resolvedLabels;
+    private DictationButtonLabels EffectiveLabels =>
+        Labels ?? (_resolvedLabels ??= DictationButtonLabels.From(ArcLocalization.ResolveManager(this)));
     private IDictationRecognizer? EffectiveRecognizer => Recognizer ?? Simulation;
 
     private DictationModel? EffectiveModel
@@ -568,6 +570,7 @@ public sealed partial class DictationButton : Component
     protected override Node Build()
     {
         _buildCount++;
+        _resolvedLabels = Labels is null ? DictationButtonLabels.From(ArcLocalization.ResolveManager(this)) : null;
         _tokens = ArcThemeManager.Tokens;
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();

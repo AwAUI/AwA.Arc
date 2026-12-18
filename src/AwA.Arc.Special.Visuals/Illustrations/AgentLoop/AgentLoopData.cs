@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -111,6 +112,23 @@ public sealed record AgentLoopIteration(
 /// <summary>The names the playback buttons of an <see cref="AgentLoop"/> carry (and their accessible labels).</summary>
 public sealed class AgentLoopPlaybackLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentLoopPlaybackLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new AgentLoopPlaybackLabels();
+        return new AgentLoopPlaybackLabels
+        {
+            Play = ArcLocalization.Text(localization, "arc.AgentLoop.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.AgentLoop.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.AgentLoop.Replay", d.Replay),
+            Step = ArcLocalization.Text(localization, "arc.AgentLoop.Step", d.Step),
+            Restart = ArcLocalization.Text(localization, "arc.AgentLoop.Restart", d.Restart),
+        };
+    }
+
     public string Play { get; set; } = "Play";
     public string Pause { get; set; } = "Pause";
     public string Replay { get; set; } = "Play again";
@@ -124,6 +142,127 @@ public sealed class AgentLoopPlaybackLabels
 /// </summary>
 public sealed class AgentLoopLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static AgentLoopLabels From(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new AgentLoopLabels();
+        return new AgentLoopLabels
+        {
+            Gather = ArcLocalization.Text(localization, "arc.AgentLoop.Gather", d.Gather),
+            Act = ArcLocalization.Text(localization, "arc.AgentLoop.Act", d.Act),
+            Verify = ArcLocalization.Text(localization, "arc.AgentLoop.Verify", d.Verify),
+            Ready = ArcLocalization.Text(localization, "arc.AgentLoop.Ready", d.Ready),
+            Running = ArcLocalization.Text(localization, "arc.AgentLoop.Running", d.Running),
+            Paused = ArcLocalization.Text(localization, "arc.AgentLoop.Paused", d.Paused),
+            Done = ArcLocalization.Text(localization, "arc.AgentLoop.Done", d.Done),
+            Stopped = ArcLocalization.Text(localization, "arc.AgentLoop.Stopped", d.Stopped),
+            LoopCounter = loop => ArcLocalization.Text(localization, "arc.AgentLoop.LoopCounter", "Loop {0}", loop),
+            DoneIn = loops => loops == 1
+                ? ArcLocalization.Text(localization, "arc.AgentLoop.DoneInOne", "Done in 1 loop")
+                : ArcLocalization.Text(localization, "arc.AgentLoop.DoneInMany", "Done in {0} loops", loops),
+            DoneInShort = loops => loops == 1
+                ? ArcLocalization.Text(localization, "arc.AgentLoop.DoneInShortOne", "1 loop")
+                : ArcLocalization.Text(localization, "arc.AgentLoop.DoneInShortMany", "{0} loops", loops),
+            StoppedAfter = loops => loops == 1
+                ? ArcLocalization.Text(localization, "arc.AgentLoop.StoppedAfterOne", "Stopped after 1 loop")
+                : ArcLocalization.Text(localization, "arc.AgentLoop.StoppedAfterMany", "Stopped after {0} loops", loops),
+            StoppedAfterShort = loops => loops == 1
+                ? ArcLocalization.Text(localization, "arc.AgentLoop.StoppedAfterShortOne", "1 loop")
+                : ArcLocalization.Text(localization, "arc.AgentLoop.StoppedAfterShortMany", "{0} loops", loops),
+            ChecksPlaceholder = ArcLocalization.Text(localization, "arc.AgentLoop.ChecksPlaceholder", d.ChecksPlaceholder),
+            CallsPlaceholder = ArcLocalization.Text(localization, "arc.AgentLoop.CallsPlaceholder", d.CallsPlaceholder),
+            LanePlaceholder = ArcLocalization.Text(localization, "arc.AgentLoop.LanePlaceholder", d.LanePlaceholder),
+            Context = ArcLocalization.Text(localization, "arc.AgentLoop.Context", d.Context),
+            Tokens = count => ArcLocalization.Text(localization, "arc.AgentLoop.Tokens", "{0} tokens", count),
+            TokensUnit = ArcLocalization.Text(localization, "arc.AgentLoop.TokensUnit", d.TokensUnit),
+            ContextPlaceholder = ArcLocalization.Text(localization, "arc.AgentLoop.ContextPlaceholder", d.ContextPlaceholder),
+            ContextList = ArcLocalization.Text(localization, "arc.AgentLoop.ContextList", d.ContextList),
+            Calling = tool => ArcLocalization.Text(localization, "arc.AgentLoop.Calling", "Calling {0}", tool),
+            Returned = tool => ArcLocalization.Text(localization, "arc.AgentLoop.Returned", "{0} returned:", tool),
+            Failed = tool => ArcLocalization.Text(localization, "arc.AgentLoop.Failed", "{0} failed:", tool),
+            CheckPassed = ArcLocalization.Text(localization, "arc.AgentLoop.CheckPassed", d.CheckPassed),
+            Retry = ArcLocalization.Text(localization, "arc.AgentLoop.Retry", d.Retry),
+            Speed = ArcLocalization.Text(localization, "arc.AgentLoop.Speed", d.Speed),
+            GatheredAnnouncement = (loop, label) => ArcLocalization.Text(
+                localization, "arc.AgentLoop.GatheredAnnouncement",
+                "Loop {0}: added {1} to the context", loop, label),
+            CallingAnnouncement = (tool, action) => ArcLocalization.Text(
+                localization, "arc.AgentLoop.CallingAnnouncement",
+                "Calling {0}: {1}", tool, action),
+            ReturnedAnnouncement = (tool, result) => ArcLocalization.Text(
+                localization, "arc.AgentLoop.ReturnedAnnouncement",
+                "{0} returned: {1}", tool, result),
+            FailedAnnouncement = (tool, result) => ArcLocalization.Text(
+                localization, "arc.AgentLoop.FailedAnnouncement",
+                "{0} failed: {1}", tool, result),
+            PassedAnnouncement = note => ArcLocalization.Text(
+                localization, "arc.AgentLoop.PassedAnnouncement",
+                "Check passed: {0}", note),
+            RetryAnnouncement = note => ArcLocalization.Text(
+                localization, "arc.AgentLoop.RetryAnnouncement",
+                "Check failed: {0}. Going round again", note),
+            DoneSummary = (loops, calls) =>
+            {
+                if (loops == 1 && calls == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.DoneSummaryOneOne",
+                        "Finished in 1 loop with 1 tool call.", loops, calls);
+                }
+                if (loops == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.DoneSummaryOneMany",
+                        "Finished in 1 loop with {1} tool calls.", loops, calls);
+                }
+                if (calls == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.DoneSummaryManyOne",
+                        "Finished in {0} loops with 1 tool call.", loops, calls);
+                }
+                return ArcLocalization.Text(localization, "arc.AgentLoop.DoneSummaryManyMany",
+                    "Finished in {0} loops with {1} tool calls.", loops, calls);
+            },
+            StoppedSummary = (loops, calls) =>
+            {
+                if (loops == 1 && calls == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.StoppedSummaryOneOne",
+                        "Stopped after 1 loop and 1 tool call: the last check did not pass.", loops, calls);
+                }
+                if (loops == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.StoppedSummaryOneMany",
+                        "Stopped after 1 loop and {1} tool calls: the last check did not pass.", loops, calls);
+                }
+                if (calls == 1)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.StoppedSummaryManyOne",
+                        "Stopped after {0} loops and 1 tool call: the last check did not pass.", loops, calls);
+                }
+                return ArcLocalization.Text(localization, "arc.AgentLoop.StoppedSummaryManyMany",
+                    "Stopped after {0} loops and {1} tool calls: the last check did not pass.", loops, calls);
+            },
+            FormatTokens = tokens =>
+            {
+                double value = Math.Max(0, tokens);
+                if (value < 999.5)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.FormatTokensPlain", "{0}",
+                        Math.Round(value).ToString("0", CultureInfo.InvariantCulture));
+                }
+                if (value < 999_950)
+                {
+                    return ArcLocalization.Text(localization, "arc.AgentLoop.FormatTokensThousands", "{0}K",
+                        (value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture));
+                }
+                return ArcLocalization.Text(localization, "arc.AgentLoop.FormatTokensMillions", "{0}M",
+                    (value / 1_000_000.0).ToString("0.0", CultureInfo.InvariantCulture));
+            },
+        };
+    }
+
     public string Gather { get; set; } = "Gather context";
     public string Act { get; set; } = "Take action";
     public string Verify { get; set; } = "Verify";
