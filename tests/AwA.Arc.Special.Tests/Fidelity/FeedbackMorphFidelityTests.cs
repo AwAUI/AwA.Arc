@@ -76,7 +76,7 @@ public sealed class FeedbackMorphFidelityTests
     }
 
     [Fact]
-    public void FeedbackMorph_FullLifecycle_Nudge_MoodGlide_ErrorRecovery_SentAndReset_ZeroPerFrameDomRebuilds()
+    public async Task FeedbackMorph_FullLifecycle_Nudge_MoodGlide_ErrorRecovery_SentAndReset_ZeroPerFrameDomRebuilds()
     {
         using var host = new SpecialTestHost(width: 720f, height: 560f);
         FeedbackMorph? morph = null;
@@ -201,6 +201,7 @@ public sealed class FeedbackMorphFidelityTests
         Assert.True(morph.Motion.BusyOpacity > 0.5);
 
         pendingSubmit!.SetResult();
+        await morph.SubmitContinuation.WaitAsync(TimeSpan.FromSeconds(5));
         host.AdvanceClock(16);
         Assert.Equal(FeedbackMorphState.Open, morph.State);
         Assert.Equal(FeedbackStatusKind.Error, morph.CurrentStatusKind);
@@ -213,6 +214,7 @@ public sealed class FeedbackMorphFidelityTests
         host.Click(sendBtn);
         Assert.Equal(FeedbackMorphState.Sending, morph.State);
         pendingSubmit!.SetResult();
+        await morph.SubmitContinuation.WaitAsync(TimeSpan.FromSeconds(5));
         host.AdvanceClock(16);
 
         Assert.Equal(FeedbackMorphState.Sent, morph.State);
