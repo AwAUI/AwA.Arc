@@ -790,20 +790,25 @@ internal sealed class CustomerGalaxyField
                 var dRate = _model.DriftRate;
                 var dPhase = _model.DriftPhase;
                 var rad = _model.Radius;
-                double clock = DriftClock;
-                double clock83 = clock * 0.83;
-                double angle = Angle;
+                var xs = X;
+                var ys = Y;
+                var rs = R;
+                float clock = (float)DriftClock;
+                float clock83 = clock * 0.83f;
+                float angle = (float)Angle;
+                const float squash = (float)GalaxyLayoutMath.Squash;
+                const float invDepthDiv = (float)(1.0 / GalaxyLayoutMath.DepthDivisor);
                 for (int i = 0; i < n; i++)
                 {
-                    double rate = dRate[i];
-                    double phase = dPhase[i];
-                    double rho = rhos[i] + dR[i] * Math.Sin(rate * clock + phase);
-                    double theta = thetas[i] + angle + dA[i] * Math.Sin(rate * clock83 + phase * 1.7);
-                    var (sinT, cosT) = Math.SinCos(theta);
-                    double toward = rho * sinT;
-                    X[i] = rho * cosT;
-                    Y[i] = GalaxyLayoutMath.Squash * toward;
-                    R[i] = rad[i] * (1.0 + toward / GalaxyLayoutMath.DepthDivisor);
+                    float rate = (float)dRate[i];
+                    float phase = (float)dPhase[i];
+                    float rho = (float)rhos[i] + (float)dR[i] * MathF.Sin(rate * clock + phase);
+                    float theta = (float)thetas[i] + angle + (float)dA[i] * MathF.Sin(rate * clock83 + phase * 1.7f);
+                    var (sinT, cosT) = MathF.SinCos(theta);
+                    float toward = rho * sinT;
+                    xs[i] = rho * cosT;
+                    ys[i] = squash * toward;
+                    rs[i] = rad[i] * (1.0 + toward * invDepthDiv);
                 }
             }
         }
@@ -825,7 +830,8 @@ internal sealed class CustomerGalaxyField
         double start = _morphClock;
         _morphClock += dt;
         double clock = _morphClock;
-        int n = _model!.Count;
+        var model = _model!;
+        int n = model.Count;
         int steps = Math.Max(1, (int)Math.Ceiling(dt * 120));
         double h = dt / steps;
         double w2 = GalaxyLayoutMath.MorphOmega * GalaxyLayoutMath.MorphOmega;
@@ -833,52 +839,101 @@ internal sealed class CustomerGalaxyField
         double r2 = GalaxyLayoutMath.RadiusOmega * GalaxyLayoutMath.RadiusOmega;
         double rDamping = 2 * GalaxyLayoutMath.RadiusOmega;
         double swellDecay = 1 - Math.Exp(-dt / 0.12);
+        const double invSwellSpeed = 1.0 / GalaxyLayoutMath.SwellSpeed;
+        const double swellSpeedSq = GalaxyLayoutMath.SwellSpeed * GalaxyLayoutMath.SwellSpeed;
         var (sinA, cosA) = Math.SinCos(Angle);
-        int moving = 0;
 
+        var layout = _layout is { HasGeometry: true } l ? l : null;
+        var groupOf = layout?.GroupOf;
+        var localX = layout?.LocalX;
+        var localY = layout?.LocalY;
+        var groups = layout?.Groups;
+
+        var rhos = model.Rho;
+        var thetas = model.Theta;
+        var dR = model.DriftRadius;
+        var dA = model.DriftAngle;
+        var dRate = model.DriftRate;
+        var dPhase = model.DriftPhase;
+        var rad = model.Radius;
+        float fClock = (float)DriftClock;
+        float fClock83 = fClock * 0.83f;
+        float fAngle = (float)Angle;
+        const float squash = (float)GalaxyLayoutMath.Squash;
+        const float invDepthDiv = (float)(1.0 / GalaxyLayoutMath.DepthDivisor);
+
+        var xs = X; var ys = Y; var rs = R;
+        var phaseArr = _phase;
+        var dxArr = _dx; var dyArr = _dy; var vxArr = _vx; var vyArr = _vy;
+        var drArr = _dr; var vrArr = _vr; var swellArr = _swell;
+        var launchArr = _launch; var wanderEndArr = _wanderEnd; var wxArr = _wx; var wyArr = _wy;
+
+        int moving = 0;
         for (int i = 0; i < n; i++)
         {
-            TargetWithTrig(i, cosA, sinA, out double tx, out double ty, out double tr);
-            byte phase = _phase[i];
+            double tx, ty, tr;
+            if (layout is not null)
+            {
+                var center = groups![groupOf![i]].Center;
+                double lx = localX![i], ly = localY![i];
+                tx = center.X + lx * cosA - ly * sinA;
+                ty = center.Y + lx * sinA + ly * cosA;
+                tr = rad[i];
+            }
+            else
+            {
+                float rate = (float)dRate[i];
+                float ph = (float)dPhase[i];
+                float rho = (float)rhos[i] + (float)dR[i] * MathF.Sin(rate * fClock + ph);
+                float theta = (float)thetas[i] + fAngle + (float)dA[i] * MathF.Sin(rate * fClock83 + ph * 1.7f);
+                var (sinT, cosT) = MathF.SinCos(theta);
+                float toward = rho * sinT;
+                tx = rho * cosT;
+                ty = squash * toward;
+                tr = rad[i] * (1.0 + toward * invDepthDiv);
+            }
+
+            byte phase = phaseArr[i];
             if (phase == Settled)
             {
-                X[i] = tx; Y[i] = ty; R[i] = tr;
+                xs[i] = tx; ys[i] = ty; rs[i] = tr;
                 continue;
             }
 
             if (phase == Holding || phase == Wandering)
             {
-                if (clock > _launch[i])
+                if (clock > launchArr[i])
                 {
-                    double from = Math.Max(start, _launch[i]);
-                    double to = Math.Min(clock, _wanderEnd[i]);
+                    double from = Math.Max(start, launchArr[i]);
+                    double to = Math.Min(clock, wanderEndArr[i]);
                     if (to > from)
                     {
-                        _dx[i] += _wx[i] * (to - from);
-                        _dy[i] += _wy[i] * (to - from);
+                        double span = to - from;
+                        dxArr[i] += wxArr[i] * span;
+                        dyArr[i] += wyArr[i] * span;
                     }
                     phase = Wandering;
                 }
-                if (clock >= _wanderEnd[i])
+                if (clock >= wanderEndArr[i])
                 {
-                    _dx[i] -= tx;
-                    _dy[i] -= ty;
-                    _vx[i] = _wx[i];
-                    _vy[i] = _wy[i];
+                    dxArr[i] -= tx;
+                    dyArr[i] -= ty;
+                    vxArr[i] = wxArr[i];
+                    vyArr[i] = wyArr[i];
                     phase = Springing;
                 }
                 else
                 {
-                    _phase[i] = phase;
-                    X[i] = _dx[i];
-                    Y[i] = _dy[i];
-                    R[i] = tr + _dr[i];
+                    phaseArr[i] = phase;
+                    xs[i] = dxArr[i];
+                    ys[i] = dyArr[i];
+                    rs[i] = tr + drArr[i];
                     moving++;
                     continue;
                 }
             }
 
-            double dx = _dx[i], dy = _dy[i], vx = _vx[i], vy = _vy[i], dr = _dr[i], vr = _vr[i];
+            double dx = dxArr[i], dy = dyArr[i], vx = vxArr[i], vy = vyArr[i], dr = drArr[i], vr = vrArr[i];
             for (int s = 0; s < steps; s++)
             {
                 double ax = -w2 * (dx + GalaxyLayoutMath.MorphSwirl * dy) - damping * vx;
@@ -890,21 +945,22 @@ internal sealed class CustomerGalaxyField
                 dr += vr * h;
             }
 
-            double speed = Math.Sqrt(vx * vx + vy * vy);
-            double swell = _swell[i] + (Math.Min(1, speed / GalaxyLayoutMath.SwellSpeed) - _swell[i]) * swellDecay;
-            if (Math.Abs(dx) < 0.65 && Math.Abs(dy) < 0.65 && speed < 4.5 && Math.Abs(dr) < 0.06 && swell < 0.05)
+            double speedSq = vx * vx + vy * vy;
+            double swellTarget = speedSq >= swellSpeedSq ? 1.0 : Math.Sqrt(speedSq) * invSwellSpeed;
+            double swell = swellArr[i] + (swellTarget - swellArr[i]) * swellDecay;
+            if (Math.Abs(dx) < 0.65 && Math.Abs(dy) < 0.65 && speedSq < 20.25 && Math.Abs(dr) < 0.06 && swell < 0.05)
             {
-                _phase[i] = Settled;
-                _swell[i] = 0;
-                X[i] = tx; Y[i] = ty; R[i] = tr;
+                phaseArr[i] = Settled;
+                swellArr[i] = 0;
+                xs[i] = tx; ys[i] = ty; rs[i] = tr;
                 continue;
             }
-            _phase[i] = Springing;
-            _dx[i] = dx; _dy[i] = dy; _vx[i] = vx; _vy[i] = vy;
-            _dr[i] = dr; _vr[i] = vr; _swell[i] = swell;
-            X[i] = tx + dx;
-            Y[i] = ty + dy;
-            R[i] = Math.Max(0.05, tr + dr + GalaxyLayoutMath.SwellSize * swell);
+            phaseArr[i] = Springing;
+            dxArr[i] = dx; dyArr[i] = dy; vxArr[i] = vx; vyArr[i] = vy;
+            drArr[i] = dr; vrArr[i] = vr; swellArr[i] = swell;
+            xs[i] = tx + dx;
+            ys[i] = ty + dy;
+            rs[i] = Math.Max(0.05, tr + dr + GalaxyLayoutMath.SwellSize * swell);
             moving++;
         }
         _moving = moving;

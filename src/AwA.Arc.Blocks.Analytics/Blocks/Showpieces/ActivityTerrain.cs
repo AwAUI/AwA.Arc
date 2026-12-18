@@ -149,6 +149,7 @@ public sealed partial class ActivityTerrain : Component
     private readonly Color[] _barLeftColor = new Color[ActivityTerrainMath.Cells];
     private readonly Color[] _barRightColor = new Color[ActivityTerrainMath.Cells];
     private bool _barColorsDirty = true;
+    private bool _barSideColorsValid;
 
     // Interaction state
     private bool _dataInitialized;
@@ -757,10 +758,10 @@ public sealed partial class ActivityTerrain : Component
 
     // ---- Scene projection & Painter's rendering ----
 
-    private void BuildScene(in ShowpieceOrbitView view, ShowpieceSize size)
+    private void BuildScene(in ShowpieceOrbitView view, ShowpieceSize size, bool axisAlignedTop)
     {
         var cam = ActivityTerrainMath.CameraPosition(view.Yaw, view.Pitch, view.Distance, view.Target);
-        if (cam.X != _sortX || cam.Z != _sortZ)
+        if (!axisAlignedTop && (cam.X != _sortX || cam.Z != _sortZ))
         {
             _sortX = cam.X;
             _sortZ = cam.Z;
@@ -775,49 +776,79 @@ public sealed partial class ActivityTerrain : Component
             Array.Sort(_orderKeys, _order);
         }
 
-        bool isTopView = CurrentMode == ActivityTerrainViewMode.Top;
         const double half = ActivityTerrainMath.BarSize * 0.5;
-        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        if (axisAlignedTop)
         {
-            var cell = ActivityTerrainCell.FromIndex(i);
-            double cx = ActivityTerrainMath.CellX(cell.Hour);
-            double cz = ActivityTerrainMath.CellZ(cell.Day);
-            double x0 = cx - half, x1 = cx + half, z0 = cz - half, z1 = cz + half;
-            double y0 = _lift[i].Value;
-            double y1 = y0 + Math.Max(0, _height[i].Value);
-            int b = i * 8;
-            bool ok = view.Project(new ShowpieceVec3(x0, y0, z0), out _corners[b], out _)
-                    & view.Project(new ShowpieceVec3(x1, y0, z0), out _corners[b + 1], out _)
-                    & view.Project(new ShowpieceVec3(x1, y0, z1), out _corners[b + 2], out _)
-                    & view.Project(new ShowpieceVec3(x0, y0, z1), out _corners[b + 3], out _)
-                    & view.Project(new ShowpieceVec3(x0, y1, z0), out _corners[b + 4], out _)
-                    & view.Project(new ShowpieceVec3(x1, y1, z0), out _corners[b + 5], out _)
-                    & view.Project(new ShowpieceVec3(x1, y1, z1), out _corners[b + 6], out _)
-                    & view.Project(new ShowpieceVec3(x0, y1, z1), out _corners[b + 7], out _);
-            if (!ok)
+            // Fast 2D heat map projection: only project the 4 top corners per bar (50% fewer projections!)
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
             {
-                _visible[i] = false;
-                continue;
+                var cell = ActivityTerrainCell.FromIndex(i);
+                double cx = ActivityTerrainMath.CellX(cell.Hour);
+                double cz = ActivityTerrainMath.CellZ(cell.Day);
+                double x0 = cx - half, x1 = cx + half, z0 = cz - half, z1 = cz + half;
+                double y1 = _lift[i].Value + Math.Max(0, _height[i].Value);
+                int b = i * 8;
+                bool ok = view.Project(new ShowpieceVec3(x0, y1, z0), out _corners[b + 4], out _)
+                        & view.Project(new ShowpieceVec3(x1, y1, z0), out _corners[b + 5], out _)
+                        & view.Project(new ShowpieceVec3(x1, y1, z1), out _corners[b + 6], out _)
+                        & view.Project(new ShowpieceVec3(x0, y1, z1), out _corners[b + 7], out _);
+                if (!ok)
+                {
+                    _visible[i] = false;
+                    continue;
+                }
+                double minX = Math.Min(Math.Min(_corners[b + 4].X, _corners[b + 5].X), Math.Min(_corners[b + 6].X, _corners[b + 7].X));
+                double maxX = Math.Max(Math.Max(_corners[b + 4].X, _corners[b + 5].X), Math.Max(_corners[b + 6].X, _corners[b + 7].X));
+                double minY = Math.Min(Math.Min(_corners[b + 4].Y, _corners[b + 5].Y), Math.Min(_corners[b + 6].Y, _corners[b + 7].Y));
+                double maxY = Math.Max(Math.Max(_corners[b + 4].Y, _corners[b + 5].Y), Math.Max(_corners[b + 6].Y, _corners[b + 7].Y));
+                _visible[i] = maxX >= -2 && minX <= size.Width + 2 && maxY >= -2 && minY <= size.Height + 2;
+                _mask[i] = MaskTop;
             }
-
-            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
-            for (int c = 0; c < 8; c++)
+        }
+        else
+        {
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
             {
-                var p = _corners[b + c];
-                if (p.X < minX) minX = p.X;
-                if (p.X > maxX) maxX = p.X;
-                if (p.Y < minY) minY = p.Y;
-                if (p.Y > maxY) maxY = p.Y;
-            }
-            _visible[i] = maxX >= -2 && minX <= size.Width + 2 && maxY >= -2 && minY <= size.Height + 2;
+                var cell = ActivityTerrainCell.FromIndex(i);
+                double cx = ActivityTerrainMath.CellX(cell.Hour);
+                double cz = ActivityTerrainMath.CellZ(cell.Day);
+                double x0 = cx - half, x1 = cx + half, z0 = cz - half, z1 = cz + half;
+                double y0 = _lift[i].Value;
+                double y1 = y0 + Math.Max(0, _height[i].Value);
+                int b = i * 8;
+                bool ok = view.Project(new ShowpieceVec3(x0, y0, z0), out _corners[b], out _)
+                        & view.Project(new ShowpieceVec3(x1, y0, z0), out _corners[b + 1], out _)
+                        & view.Project(new ShowpieceVec3(x1, y0, z1), out _corners[b + 2], out _)
+                        & view.Project(new ShowpieceVec3(x0, y0, z1), out _corners[b + 3], out _)
+                        & view.Project(new ShowpieceVec3(x0, y1, z0), out _corners[b + 4], out _)
+                        & view.Project(new ShowpieceVec3(x1, y1, z0), out _corners[b + 5], out _)
+                        & view.Project(new ShowpieceVec3(x1, y1, z1), out _corners[b + 6], out _)
+                        & view.Project(new ShowpieceVec3(x0, y1, z1), out _corners[b + 7], out _);
+                if (!ok)
+                {
+                    _visible[i] = false;
+                    continue;
+                }
 
-            byte mask = 0;
-            if (cam.X < x0) mask |= MaskMinusX;
-            else if (cam.X > x1) mask |= MaskPlusX;
-            if (cam.Z < z0) mask |= MaskMinusZ;
-            else if (cam.Z > z1) mask |= MaskPlusZ;
-            if (cam.Y > y1) mask |= MaskTop;
-            _mask[i] = mask;
+                double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+                for (int c = 0; c < 8; c++)
+                {
+                    var p = _corners[b + c];
+                    if (p.X < minX) minX = p.X;
+                    if (p.X > maxX) maxX = p.X;
+                    if (p.Y < minY) minY = p.Y;
+                    if (p.Y > maxY) maxY = p.Y;
+                }
+                _visible[i] = maxX >= -2 && minX <= size.Width + 2 && maxY >= -2 && minY <= size.Height + 2;
+
+                byte mask = 0;
+                if (cam.X < x0) mask |= MaskMinusX;
+                else if (cam.X > x1) mask |= MaskPlusX;
+                if (cam.Z < z0) mask |= MaskMinusZ;
+                else if (cam.Z > z1) mask |= MaskPlusZ;
+                if (cam.Y > y1) mask |= MaskTop;
+                _mask[i] = mask;
+            }
         }
 
         view.Project(new ShowpieceVec3(-ActivityTerrainMath.FloorHalfX, 0, -ActivityTerrainMath.FloorHalfZ), out _floor[0], out _);
@@ -876,9 +907,9 @@ public sealed partial class ActivityTerrain : Component
         }
         else if (!sceneMoving)
         {
-            using var sceneDc = new DrawingContext(16384);
+            var sceneDc = _text.BeginRetained(16384);
             RecordTerrainScene(sceneDc, ctx.TextEngine, bounds, tokens);
-            _terrainCache = sceneDc.Finish();
+            _terrainCache = _text.EndRetained();
             _terrainCacheSceneVer = _sceneVersion;
             _terrainCacheW = bounds.Width;
             _terrainCacheH = bounds.Height;
@@ -899,15 +930,28 @@ public sealed partial class ActivityTerrain : Component
         }
     }
 
-    private void RefreshBarColors(in ActivityTerrainOklab dimTarget)
+    private void RefreshBarColors(in ActivityTerrainOklab dimTarget, bool needSides)
     {
-        if (!_barColorsDirty) return;
+        if (!_barColorsDirty && (!needSides || _barSideColorsValid)) return;
+        bool updateTop = _barColorsDirty;
         _barColorsDirty = false;
+        if (!needSides)
+        {
+            _barSideColorsValid = false;
+            for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+            {
+                var topLab = new ActivityTerrainOklab(_colorL[i].Value, _colorA[i].Value, _colorB[i].Value);
+                double dim = _dim[i].Value * ActivityTerrainMath.DimAmount;
+                _barTopColor[i] = topLab.Mix(dimTarget, dim).ToColor();
+            }
+            return;
+        }
+        _barSideColorsValid = true;
         for (int i = 0; i < ActivityTerrainMath.Cells; i++)
         {
             var topLab = new ActivityTerrainOklab(_colorL[i].Value, _colorA[i].Value, _colorB[i].Value);
             double dim = _dim[i].Value * ActivityTerrainMath.DimAmount;
-            _barTopColor[i] = topLab.Mix(dimTarget, dim).ToColor();
+            if (updateTop) _barTopColor[i] = topLab.Mix(dimTarget, dim).ToColor();
             _barLeftColor[i] = topLab.Scale(ActivityTerrainMath.LeftShade).Mix(dimTarget, dim).ToColor();
             _barRightColor[i] = topLab.Scale(ActivityTerrainMath.RightShade).Mix(dimTarget, dim).ToColor();
         }
@@ -917,11 +961,10 @@ public sealed partial class ActivityTerrain : Component
     {
         var size = new ShowpieceSize(bounds.Width, bounds.Height);
         var view = CurrentView(size);
-        BuildScene(view, size);
-        RefreshBarColors(in _cachedDimTarget);
-
         bool isTopView = CurrentMode == ActivityTerrainViewMode.Top;
         bool axisAlignedTop = isTopView && Math.Abs(view.Yaw) < 1e-4 && Math.Abs(view.Pitch - Math.PI * 0.5) < 1e-4;
+        BuildScene(view, size, axisAlignedTop);
+        RefreshBarColors(in _cachedDimTarget, needSides: !axisAlignedTop);
 
         // 1. Floor quad (axis-aligned FillRect in Top View -> GPU FillSolidRectRun, 0 PathOps!)
         if (axisAlignedTop)
@@ -982,8 +1025,7 @@ public sealed partial class ActivityTerrain : Component
         }
         else
         {
-            double cos = Math.Cos(view.Yaw);
-            double sin = Math.Sin(view.Yaw);
+            var (sin, cos) = Math.SinCos(view.Yaw);
             bool minusXLeft = -cos < 0;
             bool plusXLeft = cos < 0;
             bool minusZLeft = -sin < 0;
@@ -1007,23 +1049,27 @@ public sealed partial class ActivityTerrain : Component
                     FillFloorQuad(dc, view, shadowColor, cx - half, cx + half, cz - half, cz + half, false);
                 }
 
-                // Slightly inflate side quads by 0.25px so adjacent faces overlap cleanly with ZERO StrokePath seam calls!
-                if ((mask & MaskMinusX) != 0)
+                // Skip degenerate 0-height side quads (e.g. flat/incidents cells & Top View morphs).
+                // For non-zero bars, inflate side quads by 0.28px so adjacent faces meet cleanly with ZERO StrokePath seam calls!
+                if (_height[i].Value > 0.004)
                 {
-                    FillSideFaceExpanded(dc, b, s_faceMinusX, minusXLeft ? _barLeftColor[i] : _barRightColor[i]);
-                }
-                else if ((mask & MaskPlusX) != 0)
-                {
-                    FillSideFaceExpanded(dc, b, s_facePlusX, plusXLeft ? _barLeftColor[i] : _barRightColor[i]);
-                }
+                    if ((mask & MaskMinusX) != 0)
+                    {
+                        FillSideFaceExpanded(dc, b, s_faceMinusX, minusXLeft ? _barLeftColor[i] : _barRightColor[i]);
+                    }
+                    else if ((mask & MaskPlusX) != 0)
+                    {
+                        FillSideFaceExpanded(dc, b, s_facePlusX, plusXLeft ? _barLeftColor[i] : _barRightColor[i]);
+                    }
 
-                if ((mask & MaskMinusZ) != 0)
-                {
-                    FillSideFaceExpanded(dc, b, s_faceMinusZ, minusZLeft ? _barLeftColor[i] : _barRightColor[i]);
-                }
-                else if ((mask & MaskPlusZ) != 0)
-                {
-                    FillSideFaceExpanded(dc, b, s_facePlusZ, plusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                    if ((mask & MaskMinusZ) != 0)
+                    {
+                        FillSideFaceExpanded(dc, b, s_faceMinusZ, minusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                    }
+                    else if ((mask & MaskPlusZ) != 0)
+                    {
+                        FillSideFaceExpanded(dc, b, s_facePlusZ, plusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                    }
                 }
 
                 if ((mask & MaskTop) != 0)

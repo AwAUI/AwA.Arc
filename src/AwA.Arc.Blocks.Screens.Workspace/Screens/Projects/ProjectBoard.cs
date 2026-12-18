@@ -286,6 +286,35 @@ public sealed partial class ProjectBoard : Component
     private bool _readyFired;
     private float _lastMeasuredHeight = -1f;
 
+    // Static zero-alloc stage pie paths (origin-centered, scaled to r * 0.58f where r = 6.5f => 3.77f)
+    private static readonly VectorPath s_stageInProgressPie = new PathBuilder()
+        .MoveTo(0f, 0f)
+        .AddArc(default, 3.77f, 3.77f, -MathF.PI * 0.5f, MathF.PI, connect: true)
+        .Close()
+        .ToPath();
+    private static readonly VectorPath s_stageReviewPie = new PathBuilder()
+        .MoveTo(0f, 0f)
+        .AddArc(default, 3.77f, 3.77f, -MathF.PI * 0.5f, MathF.PI * 1.5f, connect: true)
+        .Close()
+        .ToPath();
+
+    // Retained DisplayList cache for static workspace during 60Hz drag-to-reorder
+    private readonly record struct DragWorkspaceCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        bool IsDark,
+        string ActiveView,
+        string ActiveProjectId,
+        string? SelectedMilestoneId,
+        string? PersonFilterId,
+        string DragTaskId,
+        string? DragDropStage,
+        int DragDropIndex);
+
+    private readonly DrawingContext _dragCacheDc = new(0);
+    private DragWorkspaceCacheKey _dragWorkspaceKey;
+    private DisplayList? _cachedDragWorkspace;
+
     // Cached text layouts, reusable path builder, and zero-alloc paint scratch buffers
     private readonly PathBuilder _pathBuilder = new();
     private readonly List<ProjectBoardMilestone> _scratchMilestones = new();
@@ -1467,14 +1496,6 @@ public sealed partial class ProjectBoard : Component
         bool isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
         EnsureTextEngine(engine, isDark);
 
-        _milestoneHits.Clear();
-        _stageHeaderHits.Clear();
-        _taskRowHits.Clear();
-        _activityRowHits.Clear();
-        _projectRowHits.Clear();
-        _chipHits.Clear();
-        _hasStatusPillRect = false;
-
         bool wide = w >= WideBreakpoint;
         float padX = w <= CompactBreakpoint ? 16f : 28f;
         float padTop = w <= CompactBreakpoint ? 16f : 24f;
@@ -1485,6 +1506,73 @@ public sealed partial class ProjectBoard : Component
         var paintFg = new Paint(tokens.Foreground);
         var paintSec = new Paint(tokens.TextSecondary);
         var paintMuted = new Paint(tokens.TextMuted);
+
+        // Fast path during 60Hz drag-to-reorder: replay cached static workspace DisplayList (1 op!) + PaintDragOverlay only!
+        if (_dragActive && _dragTaskId is not null)
+        {
+            var dragKey = new DragWorkspaceCacheKey(
+                (int)MathF.Round(w * 10f),
+                (int)MathF.Round(bounds.Height * 10f),
+                isDark,
+                _activeView,
+                _activeProjectId,
+                _selectedMilestoneId,
+                _personFilterId,
+                _dragTaskId,
+                _dragDropStage,
+                _dragDropIndex);
+
+            if (_cachedDragWorkspace is not null && _dragWorkspaceKey == dragKey)
+            {
+                dc.Save();
+                dc.Translate(bounds.Left, bounds.Top);
+                dc.DrawDisplayList(_cachedDragWorkspace);
+                dc.Restore();
+                PaintDragOverlay(dc, engine, tokens, isDark, bounds, leftX, contentW, paintFg);
+                return;
+            }
+
+            _milestoneHits.Clear();
+            _stageHeaderHits.Clear();
+            _taskRowHits.Clear();
+            _activityRowHits.Clear();
+            _projectRowHits.Clear();
+            _chipHits.Clear();
+            _hasStatusPillRect = false;
+
+            _dragCacheDc.Reset(4096);
+            var localBounds = new Rect(0f, 0f, w, bounds.Height);
+            float localLeftX = (w - contentW) * 0.5f;
+            float localY = padTop;
+            if (_activeView == "overview")
+                localY = PaintOverviewView(_dragCacheDc, engine, tokens, isDark, localBounds, localLeftX, localY, contentW, wide, paintFg, paintSec, paintMuted);
+            else if (_activeView is "tasks" or "my-tasks")
+                localY = PaintTasksView(_dragCacheDc, engine, tokens, isDark, localBounds, localLeftX, localY, contentW, wide, paintFg, paintSec, paintMuted);
+            else if (_activeView is "activity" or "inbox")
+                localY = PaintActivityView(_dragCacheDc, engine, tokens, isDark, localBounds, localLeftX, localY, contentW, wide, paintFg, paintSec, paintMuted);
+            else
+                localY = PaintProjectsView(_dragCacheDc, engine, tokens, isDark, localBounds, localLeftX, localY, contentW, wide, paintFg, paintSec, paintMuted);
+
+            _cachedDragWorkspace = _dragCacheDc.Finish();
+            _dragWorkspaceKey = dragKey;
+
+            dc.Save();
+            dc.Translate(bounds.Left, bounds.Top);
+            dc.DrawDisplayList(_cachedDragWorkspace);
+            dc.Restore();
+            PaintDragOverlay(dc, engine, tokens, isDark, bounds, leftX, contentW, paintFg);
+            return;
+        }
+
+        _cachedDragWorkspace = null;
+
+        _milestoneHits.Clear();
+        _stageHeaderHits.Clear();
+        _taskRowHits.Clear();
+        _activityRowHits.Clear();
+        _projectRowHits.Clear();
+        _chipHits.Clear();
+        _hasStatusPillRect = false;
 
         if (_activeView == "overview")
         {
@@ -1501,12 +1589,6 @@ public sealed partial class ProjectBoard : Component
         else
         {
             y = PaintProjectsView(dc, engine, tokens, isDark, bounds, leftX, y, contentW, wide, paintFg, paintSec, paintMuted);
-        }
-
-        // Paint active drag-to-reorder ghost card & accent drop line on top
-        if (_dragActive && _dragTaskId is not null)
-        {
-            PaintDragOverlay(dc, engine, tokens, isDark, bounds, leftX, contentW, paintFg);
         }
 
         // If actual rendered height differs materially from estimate, update measure once cleanly
@@ -1678,7 +1760,7 @@ public sealed partial class ProjectBoard : Component
             {
                 float ox = cx + shown * 18f + 11f;
                 dc.FillCircle(new Point(ox, cy), 11f, tokens.SurfaceMuted);
-                dc.StrokePath(CirclePath(new Point(ox, cy), 11f), tokens.Border, s_borderStroke);
+                dc.StrokeRoundRect(new RoundRect(new Rect(ox - 11f, cy - 11f, 22f, 22f), 11f), tokens.Border, s_borderStroke);
                 var more = GetText(engine, "+" + (proj.TeamIds.Count - shown).ToString(CultureInfo.InvariantCulture), 10f, FontWeight.Medium, true, 24f, 1, true);
                 more.Paint(dc, new Point(ox - more.Width * 0.5f, cy - more.Height * 0.5f), paintMuted);
             }
@@ -1705,15 +1787,21 @@ public sealed partial class ProjectBoard : Component
         dc.FillRoundRect(new RoundRect(box, 16f), tokens.Surface);
         dc.StrokeRoundRect(new RoundRect(box, 16f), tokens.Border, s_borderStroke);
 
-        // Internal hairline dividers
-        for (int c = 1; c < cols; c++)
+        // Internal hairline dividers (batched into 1 FillRects command)
+        int divCount = Math.Max(0, cols - 1) + Math.Max(0, rows - 1);
+        if (divCount > 0)
         {
-            float dx = x + c * cellW;
-            dc.FillRect(new Rect(dx, y + 1f, 1f, totalH - 2f), tokens.BorderSubtle);
-        }
-        for (int r = 1; r < rows; r++)
-        {
-            dc.FillRect(new Rect(x + 1f, y + r * cellH, w - 2f, 1f), tokens.BorderSubtle);
+            Span<Rect> divs = stackalloc Rect[divCount];
+            int di = 0;
+            for (int c = 1; c < cols; c++)
+            {
+                divs[di++] = new Rect(x + c * cellW, y + 1f, 1f, totalH - 2f);
+            }
+            for (int r = 1; r < rows; r++)
+            {
+                divs[di++] = new Rect(x + 1f, y + r * cellH, w - 2f, 1f);
+            }
+            dc.FillRects(divs[..di], tokens.BorderSubtle);
         }
 
         int inProgressOrReview = 0;
@@ -1747,7 +1835,7 @@ public sealed partial class ProjectBoard : Component
             // Animated circular progress ring on the right side of card 0
             var ringCenter = new Point(bx + cellW - cardPad - ringR, by + 36f);
             Color trackColor = ArcColor.WithOpacity(tokens.Foreground, isDark ? 0.14 : 0.09);
-            dc.StrokePath(CirclePath(ringCenter, ringR), trackColor, s_ringStroke);
+            dc.StrokeRoundRect(new RoundRect(new Rect(ringCenter.X - ringR, ringCenter.Y - ringR, ringR * 2f, ringR * 2f), ringR), trackColor, s_ringStroke);
             double clampedShare = Math.Clamp(_statCompleteShare, 0.0, 1.0);
             if (clampedShare > 0.004)
             {
@@ -1950,7 +2038,7 @@ public sealed partial class ProjectBoard : Component
                     if (pressed)
                     {
                         dc.FillCircle(new Point(ax, cy), 13.5f, ArcColor.WithOpacity(tokens.Accent, 0.20));
-                        dc.StrokePath(CirclePath(new Point(ax, cy), 13.5f), tokens.Accent, s_borderStroke);
+                        dc.StrokeRoundRect(new RoundRect(new Rect(ax - 13.5f, cy - 13.5f, 27f, 27f), 13.5f), tokens.Accent, s_borderStroke);
                     }
                     PaintAvatarCircle(dc, engine, ax, cy, 10.5f, pid, isDark, dimmed ? 0.35f : 1f);
                     _chipHits.Add(new ActionChipHit(
@@ -2629,15 +2717,35 @@ public sealed partial class ProjectBoard : Component
             _ => tokens.TextMuted,
         };
         Color strokeCol = ArcColor.WithOpacity(col, opacity);
-        dc.StrokePath(CirclePath(center, r), strokeCol, s_stageRingStroke);
+        dc.StrokeRoundRect(new RoundRect(new Rect(cx - r, cy - r, r * 2f, r * 2f), r), strokeCol, s_stageRingStroke);
 
         if (string.Equals(stage, "In progress", StringComparison.Ordinal))
         {
-            dc.FillPath(PiePath(center, r * 0.58f, -MathF.PI * 0.5f, MathF.PI), strokeCol);
+            if (MathF.Abs(r - 6.5f) < 0.01f)
+            {
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.FillPath(s_stageInProgressPie, strokeCol);
+                dc.Restore();
+            }
+            else
+            {
+                dc.FillPath(PiePath(center, r * 0.58f, -MathF.PI * 0.5f, MathF.PI), strokeCol);
+            }
         }
         else if (string.Equals(stage, "Review", StringComparison.Ordinal))
         {
-            dc.FillPath(PiePath(center, r * 0.58f, -MathF.PI * 0.5f, MathF.PI * 1.5f), strokeCol);
+            if (MathF.Abs(r - 6.5f) < 0.01f)
+            {
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.FillPath(s_stageReviewPie, strokeCol);
+                dc.Restore();
+            }
+            else
+            {
+                dc.FillPath(PiePath(center, r * 0.58f, -MathF.PI * 0.5f, MathF.PI * 1.5f), strokeCol);
+            }
         }
     }
 
@@ -2662,12 +2770,16 @@ public sealed partial class ProjectBoard : Component
 
     private static void PaintGripDots(DrawingContext dc, float cx, float cy, Color color)
     {
-        for (int r = -1; r <= 1; r++)
-        {
-            float dy = r * 4f;
-            dc.FillCircle(new Point(cx - 2f, cy + dy), 1.05f, color);
-            dc.FillCircle(new Point(cx + 2f, cy + dy), 1.05f, color);
-        }
+        Span<Point> pts =
+        [
+            new Point(cx - 2f, cy - 4f),
+            new Point(cx + 2f, cy - 4f),
+            new Point(cx - 2f, cy),
+            new Point(cx + 2f, cy),
+            new Point(cx - 2f, cy + 4f),
+            new Point(cx + 2f, cy + 4f),
+        ];
+        dc.FillCircles(pts, 1.05f, color);
     }
 
     private static void PaintCommentGlyph(DrawingContext dc, float cx, float cy, Color color)
@@ -2679,11 +2791,13 @@ public sealed partial class ProjectBoard : Component
     {
         float cos = MathF.Cos(angleRad);
         float sin = MathF.Sin(angleRad);
-        var p0 = new Point(cx + (-arm) * cos - (-arm * 0.5f) * sin, cy + (-arm) * sin + (-arm * 0.5f) * cos);
-        var p1 = new Point(cx + 0f * cos - (arm * 0.5f) * sin, cy + 0f * sin + (arm * 0.5f) * cos);
-        var p2 = new Point(cx + arm * cos - (-arm * 0.5f) * sin, cy + arm * sin + (-arm * 0.5f) * cos);
-        dc.DrawLine(p0, p1, color, s_chevronStroke);
-        dc.DrawLine(p1, p2, color, s_chevronStroke);
+        Span<Point> pts =
+        [
+            new Point(cx + (-arm) * cos - (-arm * 0.5f) * sin, cy + (-arm) * sin + (-arm * 0.5f) * cos),
+            new Point(cx + 0f * cos - (arm * 0.5f) * sin, cy + 0f * sin + (arm * 0.5f) * cos),
+            new Point(cx + arm * cos - (-arm * 0.5f) * sin, cy + arm * sin + (-arm * 0.5f) * cos),
+        ];
+        dc.DrawPolyline(pts, color, s_chevronStroke);
     }
 
     private static void PaintChevronRight(DrawingContext dc, float cx, float cy, float angleRad, Color color)
@@ -2693,11 +2807,13 @@ public sealed partial class ProjectBoard : Component
         const float x0 = -1.8f, y0 = -3.4f;
         const float x1 = 1.8f, y1 = 0f;
         const float x2 = -1.8f, y2 = 3.4f;
-        var p0 = new Point(cx + x0 * cos - y0 * sin, cy + x0 * sin + y0 * cos);
-        var p1 = new Point(cx + x1 * cos - y1 * sin, cy + x1 * sin + y1 * cos);
-        var p2 = new Point(cx + x2 * cos - y2 * sin, cy + x2 * sin + y2 * cos);
-        dc.DrawLine(p0, p1, color, s_chevronStroke);
-        dc.DrawLine(p1, p2, color, s_chevronStroke);
+        Span<Point> pts =
+        [
+            new Point(cx + x0 * cos - y0 * sin, cy + x0 * sin + y0 * cos),
+            new Point(cx + x1 * cos - y1 * sin, cy + x1 * sin + y1 * cos),
+            new Point(cx + x2 * cos - y2 * sin, cy + x2 * sin + y2 * cos),
+        ];
+        dc.DrawPolyline(pts, color, s_chevronStroke);
     }
 
     private void PaintAvatarCircle(DrawingContext dc, TextEngine engine, float cx, float cy, float radius, string personId, bool isDark, float opacity = 1f)
@@ -2707,12 +2823,6 @@ public sealed partial class ProjectBoard : Component
         float fontSize = radius >= 10f ? 9.5f : 8.5f;
         var init = GetText(engine, colors.Initials, fontSize, FontWeight.SemiBold, false, radius * 2f, 1, false);
         init.Paint(dc, new Point(cx - init.Width * 0.5f, cy - init.Height * 0.5f), new Paint(ArcColor.WithOpacity(colors.Fg, opacity)));
-    }
-
-    private VectorPath CirclePath(Point center, float radius)
-    {
-        _pathBuilder.Clear().AddCircle(center, radius);
-        return _pathBuilder.ToPath();
     }
 
     private VectorPath ArcPath(Point center, float radius, float startAngle, float sweepAngle)

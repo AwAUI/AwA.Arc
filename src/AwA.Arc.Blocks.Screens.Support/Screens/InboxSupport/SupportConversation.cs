@@ -322,6 +322,12 @@ public sealed partial class SupportConversation : Component
     private Color _cachedTeal;
     private Color _cachedAmber;
 
+    // Retained DisplayList cache for the embedded Week-46 vector calendar screenshot card
+    private readonly record struct WeekShotCacheKey(int WidthTenths, int HeightTenths, bool IsDark);
+    private readonly DrawingContext _shotCacheDc = new(0);
+    private WeekShotCacheKey _weekShotKey;
+    private DisplayList? _cachedWeekShot;
+
     // ---- Diagnostics (for fidelity & perf tests) ----
     internal int BuildCount { get; private set; }
     internal int PaintCount { get; private set; }
@@ -1911,67 +1917,88 @@ public sealed partial class SupportConversation : Component
 
     private void PaintCalendarWeekScreenshot(DrawingContext dc, TextEngine engine, ArcDesignTokens tokens, bool isDark, Rect r, Paint paintMuted)
     {
-        float sx = r.Width / 320f;
-        float sy = r.Height / 190f;
+        if (r.Width <= 2f || r.Height <= 2f) return;
 
-        // Background + macOS window bar + 3 window dots
-        dc.FillRoundRect(new RoundRect(r, 10f), tokens.Surface);
-        dc.FillRect(new Rect(r.X, r.Y, r.Width, 22f * sy), BlendColor(tokens.Surface, tokens.Foreground, 0.04f));
-        Color dotCol = BlendColor(tokens.Surface, tokens.Foreground, 0.18f);
-        dc.FillCircle(new Point(r.X + 10f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
-        dc.FillCircle(new Point(r.X + 20f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
-        dc.FillCircle(new Point(r.X + 30f * sx, r.Y + 11f * sy), 2.8f * sx, dotCol);
-
-        // Day headers (Mon 9 .. Fri 13)
-        for (int d = 0; d < s_week46Days.Length; d++)
+        var key = new WeekShotCacheKey((int)MathF.Round(r.Width * 10f), (int)MathF.Round(r.Height * 10f), isDark);
+        if (_cachedWeekShot is null || _weekShotKey != key)
         {
-            var dl = GetText(engine, s_week46Days[d], MathF.Max(7f, 7.5f * sx), FontWeight.Medium, false, 52f * sx, 1, true);
-            dl.Paint(dc, new Point(r.X + (34f + 56f * d + 4f) * sx, r.Y + 23f * sy), paintMuted);
-        }
+            _shotCacheDc.Reset(1024);
+            var local = new Rect(0f, 0f, r.Width, r.Height);
+            float sx = local.Width / 320f;
+            float sy = local.Height / 190f;
 
-        // Hour gridlines & labels (9:00 .. 13:00)
-        for (int h = 0; h < 6; h++)
-        {
-            float ly = r.Y + (34f + 30f * h) * sy;
-            dc.DrawLine(new Point(r.X + 34f * sx, ly), new Point(r.X + 316f * sx, ly), tokens.Border, s_thinStroke);
-            if (h < 5)
+            // Background + macOS window bar + 3 batched window dots
+            _shotCacheDc.FillRoundRect(new RoundRect(local, 10f), tokens.Surface);
+            _shotCacheDc.FillRect(new Rect(0f, 0f, local.Width, 22f * sy), BlendColor(tokens.Surface, tokens.Foreground, 0.04f));
+            Color dotCol = BlendColor(tokens.Surface, tokens.Foreground, 0.18f);
+            Span<Point> windowDots =
+            [
+                new Point(10f * sx, 11f * sy),
+                new Point(20f * sx, 11f * sy),
+                new Point(30f * sx, 11f * sy),
+            ];
+            _shotCacheDc.FillCircles(windowDots, 2.8f * sx, dotCol);
+
+            // Day headers (Mon 9 .. Fri 13)
+            for (int d = 0; d < s_week46Days.Length; d++)
             {
-                var hl = GetText(engine, s_week46Hours[h], MathF.Max(7f, 7f * sx), FontWeight.Medium, true, 28f * sx, 1, true);
-                hl.Paint(dc, new Point(r.X + 5f * sx, ly + 2f * sy), paintMuted);
+                var dl = GetText(engine, s_week46Days[d], MathF.Max(7f, 7.5f * sx), FontWeight.Medium, false, 52f * sx, 1, true);
+                dl.Paint(_shotCacheDc, new Point((34f + 56f * d + 4f) * sx, 23f * sy), paintMuted);
             }
-        }
 
-        // 10 original appointments + offset duplicate copies (1 hour later) using cached theme colors & dashed stroke
-        Color sky = _cachedSky;
-        Color violet = _cachedViolet;
-        Color teal = _cachedTeal;
-
-        for (int i = 0; i < s_week46Events.Length; i++)
-        {
-            var ev = s_week46Events[i];
-            Color tone = ev.Tone switch { 'b' => violet, 'c' => teal, _ => sky };
-            Color fillCol = BlendColor(tokens.Surface, tone, isDark ? 0.24f : 0.20f);
-            Color strokeCol = BlendColor(tokens.Surface, tone, isDark ? 0.62f : 0.55f);
-
-            float ex = r.X + (34f + 56f * ev.Day + 2f) * sx;
-            float ey = r.Y + (36f + 30f * ev.Start) * sy;
-            float ew = 50f * sx;
-            float eh = (30f * ev.Length - 4f) * sy;
-
-            var evRr = new RoundRect(new Rect(ex, ey, ew, eh), 3f * sx);
-            dc.FillRoundRect(evRr, fillCol);
-            dc.StrokeRoundRect(evRr, strokeCol, s_thinStroke);
-
-            // Duplicate copy shifted 1 hour later (+30px in 320x190 space)
-            float cy = 36f + 30f * ev.Start + 30f;
-            float ch = MathF.Min(30f * ev.Length - 4f, 186f - cy);
-            if (ch > 8f)
+            // Batched hour gridlines (1 DrawLines command) + labels (9:00 .. 13:00)
+            Span<LineSegment> gridLines = stackalloc LineSegment[6];
+            for (int h = 0; h < 6; h++)
             {
-                var dupRr = new RoundRect(new Rect(r.X + (34f + 56f * ev.Day + 8f) * sx, r.Y + cy * sy, 44f * sx, ch * sy), 3f * sx);
-                dc.FillRoundRect(dupRr, ArcColor.WithOpacity(fillCol, 0.85));
-                dc.StrokeRoundRect(dupRr, strokeCol, s_dashedThinStroke);
+                float ly = (34f + 30f * h) * sy;
+                gridLines[h] = new LineSegment(new Point(34f * sx, ly), new Point(316f * sx, ly));
+                if (h < 5)
+                {
+                    var hl = GetText(engine, s_week46Hours[h], MathF.Max(7f, 7f * sx), FontWeight.Medium, true, 28f * sx, 1, true);
+                    hl.Paint(_shotCacheDc, new Point(5f * sx, ly + 2f * sy), paintMuted);
+                }
             }
+            _shotCacheDc.DrawLines(gridLines, tokens.Border, s_thinStroke);
+
+            // 10 original appointments + offset duplicate copies (1 hour later)
+            Color sky = _cachedSky;
+            Color violet = _cachedViolet;
+            Color teal = _cachedTeal;
+
+            for (int i = 0; i < s_week46Events.Length; i++)
+            {
+                var ev = s_week46Events[i];
+                Color tone = ev.Tone switch { 'b' => violet, 'c' => teal, _ => sky };
+                Color fillCol = BlendColor(tokens.Surface, tone, isDark ? 0.24f : 0.20f);
+                Color strokeCol = BlendColor(tokens.Surface, tone, isDark ? 0.62f : 0.55f);
+
+                float ex = (34f + 56f * ev.Day + 2f) * sx;
+                float ey = (36f + 30f * ev.Start) * sy;
+                float ew = 50f * sx;
+                float eh = (30f * ev.Length - 4f) * sy;
+
+                var evRr = new RoundRect(new Rect(ex, ey, ew, eh), 3f * sx);
+                _shotCacheDc.FillRoundRect(evRr, fillCol);
+                _shotCacheDc.StrokeRoundRect(evRr, strokeCol, s_thinStroke);
+
+                float cy = 36f + 30f * ev.Start + 30f;
+                float ch = MathF.Min(30f * ev.Length - 4f, 186f - cy);
+                if (ch > 8f)
+                {
+                    var dupRr = new RoundRect(new Rect((34f + 56f * ev.Day + 8f) * sx, cy * sy, 44f * sx, ch * sy), 3f * sx);
+                    _shotCacheDc.FillRoundRect(dupRr, ArcColor.WithOpacity(fillCol, 0.85));
+                    _shotCacheDc.StrokeRoundRect(dupRr, strokeCol, s_dashedThinStroke);
+                }
+            }
+
+            _cachedWeekShot = _shotCacheDc.Finish();
+            _weekShotKey = key;
         }
+
+        dc.Save();
+        dc.Translate(r.X, r.Y);
+        dc.DrawDisplayList(_cachedWeekShot);
+        dc.Restore();
     }
 
     private void PaintAvatarCircle(DrawingContext dc, TextEngine engine, string id, string fullName, float cx, float cy, float size, bool isDark, float opacity)

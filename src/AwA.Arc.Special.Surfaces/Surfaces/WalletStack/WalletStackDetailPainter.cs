@@ -20,6 +20,7 @@ internal static class WalletStackDetailPainter
     private static readonly string[] s_displayFonts = ["Geist", "Inter", "SF Pro Display", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly string[] s_bodyFonts = ["Geist", "Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
+    private static readonly Stroke s_ruleStroke = new(1f);
 
     private readonly record struct DetailTextKey(
         string Text,
@@ -73,7 +74,7 @@ internal static class WalletStackDetailPainter
         moneyLayout.Paint(dc, new Point(right - moneyLayout.Width, baselineBottom - moneyLayout.Height), new Paint(fg));
 
         float ruleY = baselineBottom + 8f;
-        dc.DrawLine(new Point(rect.Left, ruleY), new Point(rect.Right, ruleY), border, new Stroke(1f));
+        dc.DrawLine(new Point(rect.Left, ruleY), new Point(rect.Right, ruleY), border, s_ruleStroke);
 
         // Up to 3 transaction rows below the rule (spacing 4px from rule, 4px vertical padding per row).
         float rowTop = ruleY + 5f;
@@ -95,18 +96,9 @@ internal static class WalletStackDetailPainter
                 Color rSurf = ArcSpecialParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * rowAlpha);
                 Color rSucc = ArcSpecialParts.WithAlpha(tokens.Success, tokens.Success.A * rowAlpha);
 
-                // 32px round badge (avatar / OKLCH initials / Lucide icon)
+                // 32px round badge (avatar / OKLCH initials / Lucide icon) — fade alpha directly to avoid offscreen PushLayer
                 var badgeRect = new Rect(x0, ry + (rowH - 32f) * 0.5f, 32f, 32f);
-                if (rowAlpha < 0.995f)
-                {
-                    dc.PushLayer(new LayerOptions(rowAlpha, BlendMode.SrcOver, badgeRect));
-                    WalletStackCardPainter.PaintTransactionBadge(dc, badgeRect, engine, tx, tokens.SurfaceMuted, tokens.TextSecondary);
-                    dc.PopLayer();
-                }
-                else
-                {
-                    WalletStackCardPainter.PaintTransactionBadge(dc, badgeRect, engine, tx, rSurf, rSec);
-                }
+                WalletStackCardPainter.PaintTransactionBadge(dc, badgeRect, engine, tx, rSurf, rSec, rowAlpha);
 
                 // Signed amount (right-aligned, 14px tabular, Success for positive inflows).
                 bool positive = tx.Amount > 0;

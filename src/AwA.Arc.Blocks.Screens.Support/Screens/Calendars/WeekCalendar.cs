@@ -241,8 +241,39 @@ public sealed partial class WeekCalendar : Component
 
     // Cached layout results & reusable scratch buffers (zero per-paint allocations!)
     private bool _layoutDirty = true;
+    private int _layoutVersion;
     private int _cachedStartHour = -1;
     private int _cachedEndHour = -1;
+
+    // Retained DisplayList caches for static time-grid chrome & drag-time static events
+    private readonly record struct TimeGridChromeKey(
+        int GridWidthTenths,
+        int GridHeightTenths,
+        int ColCount,
+        bool IsDark,
+        int FirstDayNumber,
+        int StartHour,
+        int EndHour,
+        int SlideXTenths);
+
+    private readonly record struct DragEventsCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        int ColCount,
+        bool IsDark,
+        int LayoutVersion,
+        int StartHour,
+        int EndHour,
+        int TodayDayNumber,
+        int NowMinutes,
+        string? DraggedEventId,
+        string? SelectedEventId);
+
+    private readonly DrawingContext _cacheDc = new(0);
+    private TimeGridChromeKey _timeGridChromeKey;
+    private DisplayList? _cachedTimeGridChrome;
+    private DragEventsCacheKey _dragEventsKey;
+    private DisplayList? _cachedDragEvents;
     private AllDayLayout _cachedAllDayLayout = new(new List<AllDayBar>(0), 0);
     private List<PlacedTimedEvent>[] _cachedDayPlacements = Array.Empty<List<PlacedTimedEvent>>();
     private List<WeekCalendarEvent>[] _cachedAgendaDayEvents = Array.Empty<List<WeekCalendarEvent>>();
@@ -1652,31 +1683,61 @@ public sealed partial class WeekCalendar : Component
         dc.Save();
         dc.ClipRect(new Rect(gridX, gridTop + 1f, gridW, gridH + 10f), antiAlias: false);
 
-        // Weekend shading + vertical column dividers
-        for (int i = 0; i < colCount; i++)
+        // Cached static time-grid chrome (batched weekend shading, vertical dividers, hour & half-hour hairlines)
+        var chromeKey = new TimeGridChromeKey(
+            (int)MathF.Round(gridW * 10f),
+            (int)MathF.Round(gridH * 10f),
+            colCount,
+            isDark,
+            _visibleDays[0].DayNumber,
+            EffectiveStartHour,
+            EffectiveEndHour,
+            (int)MathF.Round(slideX * 10f));
+        if (_cachedTimeGridChrome is null || _timeGridChromeKey != chromeKey)
         {
-            float colX = gridX + i * colW + slideX;
-            if (IsWeekend(_visibleDays[i]))
-            {
-                dc.FillRect(new Rect(colX, gridTop + 1f, colW, gridH), weekendBg);
-            }
-            dc.FillRect(new Rect(colX, gridTop + 1f, 1f, gridH), tokens.BorderSubtle);
-        }
+            _cacheDc.Reset(1024);
+            int hourSpan = Math.Max(0, EffectiveEndHour - EffectiveStartHour);
+            Span<Rect> weekendRects = stackalloc Rect[colCount];
+            int weekendCount = 0;
+            int maxMajorLines = colCount + hourSpan;
+            Span<Rect> majorLines = maxMajorLines <= 64 ? stackalloc Rect[maxMajorLines] : new Rect[maxMajorLines];
+            int majorCount = 0;
+            Span<Rect> halfLines = hourSpan <= 32 ? stackalloc Rect[hourSpan] : new Rect[hourSpan];
+            int halfCount = 0;
 
-        // Horizontal hour & half-hour hairlines
-        for (int hour = EffectiveStartHour; hour <= EffectiveEndHour; hour++)
-        {
-            float hy = gridTop + (hour - EffectiveStartHour) * HourRowHeight;
-            if (hour > EffectiveStartHour)
+            for (int i = 0; i < colCount; i++)
             {
-                dc.FillRect(new Rect(gridX, hy, gridW, 1f), tokens.BorderSubtle);
+                float colX = i * colW + slideX;
+                if (IsWeekend(_visibleDays[i]))
+                {
+                    weekendRects[weekendCount++] = new Rect(colX, 1f, colW, gridH);
+                }
+                majorLines[majorCount++] = new Rect(colX, 1f, 1f, gridH);
             }
-            if (hour < EffectiveEndHour)
+            for (int hour = EffectiveStartHour; hour <= EffectiveEndHour; hour++)
             {
-                float halfY = hy + HourRowHeight * 0.5f;
-                dc.FillRect(new Rect(gridX, halfY, gridW, 1f), halfLineColor);
+                float hy = (hour - EffectiveStartHour) * HourRowHeight;
+                if (hour > EffectiveStartHour)
+                {
+                    majorLines[majorCount++] = new Rect(0f, hy, gridW, 1f);
+                }
+                if (hour < EffectiveEndHour)
+                {
+                    halfLines[halfCount++] = new Rect(0f, hy + HourRowHeight * 0.5f, gridW, 1f);
+                }
             }
+
+            if (weekendCount > 0) _cacheDc.FillRects(weekendRects[..weekendCount], weekendBg);
+            if (majorCount > 0) _cacheDc.FillRects(majorLines[..majorCount], tokens.BorderSubtle);
+            if (halfCount > 0) _cacheDc.FillRects(halfLines[..halfCount], halfLineColor);
+
+            _cachedTimeGridChrome = _cacheDc.Finish();
+            _timeGridChromeKey = chromeKey;
         }
+        dc.Save();
+        dc.Translate(gridX, gridTop);
+        dc.DrawDisplayList(_cachedTimeGridChrome);
+        dc.Restore();
 
         // Subtle hover time-slot indicator pill
         if (_hoverSlotAlpha > 0.01 && _hoverSlotDay >= 0 && _hoverSlotDay < colCount && _activeDrag.Kind == DragKind.None)
@@ -1695,50 +1756,119 @@ public sealed partial class WeekCalendar : Component
         // ---- 4. Timed Events with Automatic Overlap Column Layout (cached!) ----
         bool hasEventDrag = _activeDrag.Kind is DragKind.Move or DragKind.Resize && _activeDrag.EventId is not null;
         WeekCalendarEvent? draggedEvent = hasEventDrag ? FindEvent(_activeDrag.EventId!) : null;
+        bool useDragEventCache = (hasEventDrag || _activeDrag.Kind == DragKind.Create) && MathF.Abs(slideX) < 0.05f;
 
-        for (int d = 0; d < colCount; d++)
+        if (useDragEventCache)
         {
-            var day = _visibleDays[d];
-            var placed = d < _cachedDayPlacements.Length ? _cachedDayPlacements[d] : null;
-            if (placed is null || placed.Count == 0) continue;
-            float colX = gridX + d * colW + slideX;
-
-            for (int p = 0; p < placed.Count; p++)
+            var dragKey = new DragEventsCacheKey(
+                (int)MathF.Round(gridW * 10f),
+                (int)MathF.Round(gridH * 10f),
+                colCount,
+                isDark,
+                _layoutVersion,
+                EffectiveStartHour,
+                EffectiveEndHour,
+                _today.DayNumber,
+                NowMinutes,
+                hasEventDrag ? _activeDrag.EventId : null,
+                _selectedEventId);
+            if (_cachedDragEvents is null || _dragEventsKey != dragKey)
             {
-                var slot = placed[p];
-                var ev = slot.Event;
-                bool isBeingDragged = hasEventDrag && string.Equals(ev.Id, _activeDrag.EventId, StringComparison.Ordinal);
-
-                float evX = colX + (slot.Column / (float)slot.TotalColumns) * colW + 2f;
-                float evW = (slot.Span / (float)slot.TotalColumns) * colW - 4f;
-                int visStart = Math.Clamp(ev.StartMinute, DayStartMinute, DayEndMinute - 15);
-                int visEnd = Math.Clamp(ev.EndMinute, visStart + 15, DayEndMinute);
-                float evY = gridTop + (visStart - DayStartMinute) * PxPerMinute + 1f;
-                float evH = MathF.Max(18f, (visEnd - visStart) * PxPerMinute - 2f);
-
-                if (isBeingDragged)
+                _cacheDc.Reset(2048);
+                for (int d = 0; d < colCount; d++)
                 {
-                    // Draw dashed origin placeholder at original location
-                    Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
-                    var originRr = new RoundRect(new Rect(evX, evY, evW, evH), 7f);
-                    dc.FillRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.07));
-                    dc.StrokeRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.58), s_dashedOriginStroke);
-                    continue;
+                    var day = _visibleDays[d];
+                    var placed = d < _cachedDayPlacements.Length ? _cachedDayPlacements[d] : null;
+                    if (placed is null || placed.Count == 0) continue;
+                    float colX = d * colW;
+
+                    for (int p = 0; p < placed.Count; p++)
+                    {
+                        var slot = placed[p];
+                        var ev = slot.Event;
+                        bool isBeingDragged = hasEventDrag && string.Equals(ev.Id, _activeDrag.EventId, StringComparison.Ordinal);
+
+                        float evX = colX + (slot.Column / (float)slot.TotalColumns) * colW + 2f;
+                        float evW = (slot.Span / (float)slot.TotalColumns) * colW - 4f;
+                        int visStart = Math.Clamp(ev.StartMinute, DayStartMinute, DayEndMinute - 15);
+                        int visEnd = Math.Clamp(ev.EndMinute, visStart + 15, DayEndMinute);
+                        float evY = (visStart - DayStartMinute) * PxPerMinute + 1f;
+                        float evH = MathF.Max(18f, (visEnd - visStart) * PxPerMinute - 2f);
+
+                        if (isBeingDragged)
+                        {
+                            Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+                            var originRr = new RoundRect(new Rect(evX, evY, evW, evH), 7f);
+                            _cacheDc.FillRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.07));
+                            _cacheDc.StrokeRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.58), s_dashedOriginStroke);
+                            continue;
+                        }
+
+                        bool isPast = day < _today || (day == _today && ev.EndMinute <= NowMinutes);
+                        PaintTimedEventCard(
+                            _cacheDc, engine, tokens, isDark,
+                            ev, evX, evY, evW, evH,
+                            ev.StartMinute, ev.EndMinute,
+                            isPast: isPast,
+                            isSelected: string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal),
+                            isDragging: false,
+                            hoverAlpha: 0.0);
+                    }
                 }
+                _cachedDragEvents = _cacheDc.Finish();
+                _dragEventsKey = dragKey;
+            }
+            dc.Save();
+            dc.Translate(gridX, gridTop);
+            dc.DrawDisplayList(_cachedDragEvents);
+            dc.Restore();
+        }
+        else
+        {
+            for (int d = 0; d < colCount; d++)
+            {
+                var day = _visibleDays[d];
+                var placed = d < _cachedDayPlacements.Length ? _cachedDayPlacements[d] : null;
+                if (placed is null || placed.Count == 0) continue;
+                float colX = gridX + d * colW + slideX;
 
-                bool isPast = day < _today || (day == _today && ev.EndMinute <= NowMinutes);
-                PaintTimedEventCard(
-                    dc, engine, tokens, isDark,
-                    ev, evX, evY, evW, evH,
-                    ev.StartMinute, ev.EndMinute,
-                    isPast: isPast,
-                    isSelected: string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal),
-                    isDragging: false,
-                    hoverAlpha: GetEventHoverAlpha(ev.Id));
+                for (int p = 0; p < placed.Count; p++)
+                {
+                    var slot = placed[p];
+                    var ev = slot.Event;
+                    bool isBeingDragged = hasEventDrag && string.Equals(ev.Id, _activeDrag.EventId, StringComparison.Ordinal);
 
-                var localRect = new Rect(evX - bounds.Left, evY - bounds.Top, evW, evH);
-                _eventRects[ev.Id] = localRect;
-                _eventHitBoxes.Add(new EventHitBox(ev.Id, localRect, IsReadOnlyEvent(ev)));
+                    float evX = colX + (slot.Column / (float)slot.TotalColumns) * colW + 2f;
+                    float evW = (slot.Span / (float)slot.TotalColumns) * colW - 4f;
+                    int visStart = Math.Clamp(ev.StartMinute, DayStartMinute, DayEndMinute - 15);
+                    int visEnd = Math.Clamp(ev.EndMinute, visStart + 15, DayEndMinute);
+                    float evY = gridTop + (visStart - DayStartMinute) * PxPerMinute + 1f;
+                    float evH = MathF.Max(18f, (visEnd - visStart) * PxPerMinute - 2f);
+
+                    if (isBeingDragged)
+                    {
+                        // Draw dashed origin placeholder at original location
+                        Color calColor = ResolveCalendarColor(ev.CalendarId, isDark);
+                        var originRr = new RoundRect(new Rect(evX, evY, evW, evH), 7f);
+                        dc.FillRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.07));
+                        dc.StrokeRoundRect(originRr, ArcColor.WithOpacity(calColor, 0.58), s_dashedOriginStroke);
+                        continue;
+                    }
+
+                    bool isPast = day < _today || (day == _today && ev.EndMinute <= NowMinutes);
+                    PaintTimedEventCard(
+                        dc, engine, tokens, isDark,
+                        ev, evX, evY, evW, evH,
+                        ev.StartMinute, ev.EndMinute,
+                        isPast: isPast,
+                        isSelected: string.Equals(ev.Id, _selectedEventId, StringComparison.Ordinal),
+                        isDragging: false,
+                        hoverAlpha: GetEventHoverAlpha(ev.Id));
+
+                    var localRect = new Rect(evX - bounds.Left, evY - bounds.Top, evW, evH);
+                    _eventRects[ev.Id] = localRect;
+                    _eventHitBoxes.Add(new EventHitBox(ev.Id, localRect, IsReadOnlyEvent(ev)));
+                }
             }
         }
 
@@ -2281,6 +2411,7 @@ public sealed partial class WeekCalendar : Component
             return;
         }
         _layoutDirty = false;
+        _layoutVersion++;
         _cachedStartHour = startH;
         _cachedEndHour = endH;
 

@@ -265,9 +265,20 @@ public sealed partial class InvoiceStudio : Component
     private bool _themeSubscribed;
     private bool _readyFired;
 
-    // ---- Cached TextLayouts (theme-independent: shaped with Color.Black, painted with runtime Paint) ----
+    // ---- Cached TextLayouts & Sparkline DisplayList ----
+    private readonly record struct SparklineCacheKey(
+        int WidthTenths,
+        int HeightTenths,
+        bool IsDark,
+        double Sep,
+        double Oct,
+        double Nov);
+
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
+    private readonly DrawingContext _sparkCacheDc = new(0);
+    private SparklineCacheKey _sparkCacheKey;
+    private DisplayList? _cachedSparkline;
 
     // ---- Diagnostics (for fidelity & perf tests) ----
     internal int BuildCount { get; private set; }
@@ -1437,6 +1448,7 @@ public sealed partial class InvoiceStudio : Component
         float textInset = chipW < 104f ? 12f : 17f;
         float rightInset = chipW < 104f ? 5f : 7f;
 
+        Span<CircleInstance> chipDots = stackalloc CircleInstance[4];
         for (int i = 0; i < 4; i++)
         {
             var seg = segs[i];
@@ -1461,8 +1473,8 @@ public sealed partial class InvoiceStudio : Component
                 }
             }
 
-            // Status color dot
-            dc.FillCircle(new Point(cx + dotInset, chipY + chipH * 0.5f), 2.75f, seg.Col);
+            // Collect status color dot for single batched FillCircles call
+            chipDots[i] = new CircleInstance(new Point(cx + dotInset, chipY + chipH * 0.5f), 2.75f, seg.Col);
 
             // Label + Amount: measure compact amount first so label uses exact remaining width
             string amtStr = FormatCompactCurrency(seg.Amount);
@@ -1492,6 +1504,7 @@ public sealed partial class InvoiceStudio : Component
 
             _segmentHits.Add(new SegmentHit(seg.Key, new Rect(cx - bounds.Left, chipY - bounds.Top, chipW, chipH)));
         }
+        dc.FillCircles(chipDots);
 
         // 2. Bottom row: Proportional spring-animated stacked receivables bar
         float barY = bounds.Top + 42f;
@@ -1542,69 +1555,89 @@ public sealed partial class InvoiceStudio : Component
             }
         }
 
-        // 3. Right Side (wide): 3-Month Collection Trend Sparkline (Sep · Oct · Nov)
+        // 3. Right Side (wide): Cached 3-Month Collection Trend Sparkline DisplayList (Sep · Oct · Nov)
         if (showSparkline)
         {
             float divX = bounds.Left + padX + leftWidth + 8f;
-            dc.FillRect(new Rect(divX, bounds.Top + 10f, 1f, h - 20f), tokens.BorderSubtle);
-
-            float sx = divX + 10f;
             float sw = sparkWidth - 10f;
+            var sparkKey = new SparklineCacheKey(
+                (int)MathF.Round(sw * 10f),
+                (int)MathF.Round(h * 10f),
+                isDark,
+                summary.CollectedSep,
+                summary.CollectedOct,
+                summary.CollectedNov);
 
-            var hdr = GetCachedText(engine, "Collected (Sep-Nov)", 10.5f, FontWeight.Medium, tabular: false, maxWidth: sw, ellipsis: true);
-            hdr.Paint(dc, new Point(sx, bounds.Top + 8f), paintMuted);
-
-            var novVal = GetCachedText(engine, FormatCompactCurrency(summary.CollectedNov), 11.5f, FontWeight.SemiBold, tabular: true, maxWidth: 64f, ellipsis: false);
-            novVal.Paint(dc, new Point(sx + sw - novVal.Width, bounds.Top + 7f), new Paint(tokens.Success));
-
-            double sep = summary.CollectedSep;
-            double oct = summary.CollectedOct;
-            double nov = summary.CollectedNov;
-            double maxM = Math.Max(1000.0, Math.Max(sep, Math.Max(oct, nov)));
-
-            float plotTop = bounds.Top + 26f;
-            float plotH = 20f;
-            float baseLineY = plotTop + plotH;
-
-            ReadOnlySpan<(string Month, double Val)> months =
-            [
-                ("Sep", sep),
-                ("Oct", oct),
-                ("Nov", nov),
-            ];
-
-            float stepX = (sw - 28f) / 2f;
-            Span<Point> pts = stackalloc Point[3];
-            for (int i = 0; i < 3; i++)
+            if (_cachedSparkline is null || _sparkCacheKey != sparkKey)
             {
-                float px = sx + 14f + i * stepX;
-                float norm = (float)Math.Clamp(months[i].Val / maxM, 0.08, 1.0);
-                float py = baseLineY - norm * (plotH - 3f);
-                pts[i] = new Point(px, py);
+                _sparkCacheDc.Reset(512);
+                _sparkCacheDc.FillRect(new Rect(0f, 10f, 1f, h - 20f), tokens.BorderSubtle);
 
-                // Subtle vertical bar under each point
-                float miniW = 14f;
-                float miniH = MathF.Max(3f, baseLineY - py);
-                Color barCol = i == 2
-                    ? ArcColor.WithOpacity(tokens.Success, isDark ? 0.34 : 0.24)
-                    : ArcColor.WithOpacity(tokens.Success, isDark ? 0.16 : 0.12);
-                dc.FillRoundRect(new RoundRect(new Rect(px - miniW * 0.5f, py, miniW, miniH), 3f), barCol);
+                float localSx = 10f;
+                var hdr = GetCachedText(engine, "Collected (Sep-Nov)", 10.5f, FontWeight.Medium, tabular: false, maxWidth: sw, ellipsis: true);
+                hdr.Paint(_sparkCacheDc, new Point(localSx, 8f), paintMuted);
 
-                var mLbl = GetCachedText(engine, months[i].Month, 9.5f, i == 2 ? FontWeight.SemiBold : FontWeight.Normal, tabular: false, maxWidth: 32f, ellipsis: false);
-                mLbl.Paint(dc, new Point(px - mLbl.Width * 0.5f, baseLineY + 2f), i == 2 ? paintFg : paintMuted);
-            }
+                var novVal = GetCachedText(engine, FormatCompactCurrency(summary.CollectedNov), 11.5f, FontWeight.SemiBold, tabular: true, maxWidth: 64f, ellipsis: false);
+                novVal.Paint(_sparkCacheDc, new Point(localSx + sw - novVal.Width, 7f), new Paint(tokens.Success));
 
-            // Connecting trend segments & crisp dots
-            dc.DrawLine(pts[0], pts[1], tokens.Success, s_sparkStroke);
-            dc.DrawLine(pts[1], pts[2], tokens.Success, s_sparkStroke);
-            for (int i = 0; i < 3; i++)
-            {
-                dc.FillCircle(pts[i], i == 2 ? 3.5f : 2.5f, tokens.Success);
-                if (i == 2)
+                double sep = summary.CollectedSep;
+                double oct = summary.CollectedOct;
+                double nov = summary.CollectedNov;
+                double maxM = Math.Max(1000.0, Math.Max(sep, Math.Max(oct, nov)));
+
+                float plotTop = 26f;
+                float plotH = 20f;
+                float baseLineY = plotTop + plotH;
+
+                ReadOnlySpan<(string Month, double Val)> months =
+                [
+                    ("Sep", sep),
+                    ("Oct", oct),
+                    ("Nov", nov),
+                ];
+
+                float stepX = (sw - 28f) / 2f;
+                Span<Point> pts = stackalloc Point[3];
+                Span<Rect> dimBars = stackalloc Rect[2];
+                Span<CircleInstance> dots = stackalloc CircleInstance[3];
+                for (int i = 0; i < 3; i++)
                 {
-                    dc.StrokeRoundRect(new RoundRect(new Rect(pts[i].X - 5.5f, pts[i].Y - 5.5f, 11f, 11f), 5.5f), ArcColor.WithOpacity(tokens.Success, 0.35), s_ringStroke);
+                    float px = localSx + 14f + i * stepX;
+                    float norm = (float)Math.Clamp(months[i].Val / maxM, 0.08, 1.0);
+                    float py = baseLineY - norm * (plotH - 3f);
+                    pts[i] = new Point(px, py);
+
+                    float miniW = 14f;
+                    float miniH = MathF.Max(3f, baseLineY - py);
+                    var barRect = new Rect(px - miniW * 0.5f, py, miniW, miniH);
+                    if (i < 2)
+                    {
+                        dimBars[i] = barRect;
+                    }
+                    else
+                    {
+                        _sparkCacheDc.FillRoundRect(new RoundRect(barRect, 3f), ArcColor.WithOpacity(tokens.Success, isDark ? 0.34 : 0.24));
+                    }
+
+                    dots[i] = new CircleInstance(pts[i], i == 2 ? 3.5f : 2.5f, tokens.Success);
+
+                    var mLbl = GetCachedText(engine, months[i].Month, 9.5f, i == 2 ? FontWeight.SemiBold : FontWeight.Normal, tabular: false, maxWidth: 32f, ellipsis: false);
+                    mLbl.Paint(_sparkCacheDc, new Point(px - mLbl.Width * 0.5f, baseLineY + 2f), i == 2 ? paintFg : paintMuted);
                 }
+
+                _sparkCacheDc.FillRoundRects(dimBars, 3f, ArcColor.WithOpacity(tokens.Success, isDark ? 0.16 : 0.12));
+                _sparkCacheDc.DrawPolyline(pts, tokens.Success, s_sparkStroke);
+                _sparkCacheDc.FillCircles(dots);
+                _sparkCacheDc.StrokeRoundRect(new RoundRect(new Rect(pts[2].X - 5.5f, pts[2].Y - 5.5f, 11f, 11f), 5.5f), ArcColor.WithOpacity(tokens.Success, 0.35), s_ringStroke);
+
+                _cachedSparkline = _sparkCacheDc.Finish();
+                _sparkCacheKey = sparkKey;
             }
+
+            dc.Save();
+            dc.Translate(divX, bounds.Top);
+            dc.DrawDisplayList(_cachedSparkline);
+            dc.Restore();
         }
 
         dc.Restore();

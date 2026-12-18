@@ -349,7 +349,26 @@ public sealed partial class ExplodedView : Component
             }
             else
             {
-                dc.PushPerspectiveLayer(m3.ToPerspectiveMatrix4x4(), new LayerOptions(fAlpha, bounds: s_layerLocalBounds), backfaceHidden: false);
+                var m4 = m3.ToPerspectiveMatrix4x4();
+                float ctxScale = ctx.Scale;
+                float projScale = EstimateLayerProjectedScale(in m3, (float)s_layerSize.Width, (float)s_layerSize.Height);
+                if (ctxScale > 1.05f && projScale < 0.875f)
+                {
+                    // Quantize to 1/4 steps (0.50, 0.75) so AwAUI's exactSize offscreen RT pool hits 100% across frames!
+                    float densityScale = Math.Clamp(MathF.Ceiling(projScale * 4f) * 0.25f, 1f / ctxScale, 1f);
+                    if (densityScale < 0.99f)
+                    {
+                        var adjusted = ScalePerspectiveOutput(in m4, 1f / densityScale);
+                        dc.Save();
+                        dc.Transform(System.Numerics.Matrix3x2.CreateScale(densityScale));
+                        dc.PushPerspectiveLayer(adjusted, new LayerOptions(fAlpha, bounds: s_layerLocalBounds), backfaceHidden: false);
+                        DrawCachedLayerWithDynamicChrome(dc, i, spread, isFocused, cachedLayer, in sheetRRect, in customRRect, tokens);
+                        dc.PopLayer();
+                        dc.Restore();
+                        continue;
+                    }
+                }
+                dc.PushPerspectiveLayer(m4, new LayerOptions(fAlpha, bounds: s_layerLocalBounds), backfaceHidden: false);
                 DrawCachedLayerWithDynamicChrome(dc, i, spread, isFocused, cachedLayer, in sheetRRect, in customRRect, tokens);
                 dc.PopLayer();
             }
@@ -397,7 +416,8 @@ public sealed partial class ExplodedView : Component
 
     private static bool TryToAffine2D(in ShowpieceMatrix3x3 m, out System.Numerics.Matrix3x2 affine)
     {
-        if (Math.Abs(m.M13) < 1e-6 && Math.Abs(m.M23) < 1e-6 && Math.Abs(m.M33) > 1e-6)
+        double absW = Math.Abs(m.M33);
+        if (absW > 1e-6 && (Math.Abs(m.M13) * s_layerSize.Width + Math.Abs(m.M23) * s_layerSize.Height) < 1e-4 * absW)
         {
             double invW = 1.0 / m.M33;
             affine = new System.Numerics.Matrix3x2(
@@ -408,6 +428,33 @@ public sealed partial class ExplodedView : Component
         }
         affine = default;
         return false;
+    }
+
+    private static float EstimateLayerProjectedScale(in ShowpieceMatrix3x3 m, float w, float h)
+    {
+        var p0 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(0, 0));
+        var p1 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(w, 0));
+        var p2 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(w, h));
+        var p3 = ShowpieceProjection.Apply(in m, new ShowpiecePoint(0, h));
+        float top = EdgeLen(p1, p0);
+        float bot = EdgeLen(p2, p3);
+        float left = EdgeLen(p3, p0);
+        float right = EdgeLen(p2, p1);
+        return MathF.Max(MathF.Max(top, bot) / MathF.Max(1f, w), MathF.Max(left, right) / MathF.Max(1f, h));
+
+        static float EdgeLen(in ShowpiecePoint a, in ShowpiecePoint b)
+        {
+            float dx = (float)(a.X - b.X), dy = (float)(a.Y - b.Y);
+            return MathF.Sqrt(dx * dx + dy * dy);
+        }
+    }
+
+    private static System.Numerics.Matrix4x4 ScalePerspectiveOutput(in System.Numerics.Matrix4x4 m, float invScale)
+    {
+        var r = m;
+        r.M11 *= invScale; r.M21 *= invScale; r.M31 *= invScale; r.M41 *= invScale;
+        r.M12 *= invScale; r.M22 *= invScale; r.M32 *= invScale; r.M42 *= invScale;
+        return r;
     }
 
     private void DrawCachedLayerWithDynamicChrome(
@@ -456,12 +503,12 @@ public sealed partial class ExplodedView : Component
 
         for (int i = 0; i < count; i++)
         {
-            using var ldc = new DrawingContext(2048);
+            var ldc = _text.BeginRetained(2048);
             if (_isDefaultScreen)
                 RecordStrideLedgerStaticLayer(ldc, te, i, tokens);
             else
                 RecordCustomStratumStaticLayer(ldc, te, layers[i], i, tokens);
-            _layerStaticCaches[i] = ldc.Finish();
+            _layerStaticCaches[i] = _text.EndRetained();
         }
     }
 

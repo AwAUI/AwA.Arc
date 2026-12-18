@@ -462,9 +462,9 @@ public sealed partial class CustomerGalaxy : Component
         }
         else if (!isDynamic)
         {
-            using var cacheDc = new DrawingContext(4096);
+            var cacheDc = _text.BeginRetained(8192);
             RecordStarsAndLabels(cacheDc, ctx.TextEngine, bounds, tokens, model, xs, ys, rs, hIdx, scale, cx0, cy0, focused);
-            _starsCache = cacheDc.Finish();
+            _starsCache = _text.EndRetained();
             _starsCacheFieldVer = _field.Version;
             _starsCacheCx = cx0;
             _starsCacheCy = cy0;

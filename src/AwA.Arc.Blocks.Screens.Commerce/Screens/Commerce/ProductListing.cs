@@ -275,9 +275,20 @@ public sealed partial class ProductListing : Component
     private bool _initialized;
     private bool _readyFired;
 
-    // ---- Cached TextLayouts & Reusable Paint Helpers (zero per-frame PathBuilder/Stroke allocations) ----
+    // ---- Cached TextLayouts & Retained DisplayList Artwork Cache (zero per-frame PathBuilder/Stroke/vector recording) ----
+    private readonly record struct ArtworkCacheKey(
+        string ArtKind,
+        int WidthTenths,
+        int HeightTenths,
+        int RadiusTenths,
+        Color Swatch,
+        bool IsDark,
+        bool RoomMood);
+
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new(128);
+    private readonly DrawingContext _artCacheDc = new(0);
+    private readonly Dictionary<ArtworkCacheKey, DisplayList> _artworkCache = new(64);
     private readonly PathBuilder _pathBuilder = new();
     private float _cachedArtW = -1f;
     private Stroke _cachedArtFrameStroke = s_stroke15;
@@ -2415,8 +2426,44 @@ public sealed partial class ProductListing : Component
         Color? primarySwatch,
         bool roomMood)
     {
-        var rr = new RoundRect(rect, radius);
+        if (rect.Width <= 1f || rect.Height <= 1f) return;
+
         Color swatch = primarySwatch ?? Color.FromRgb(0xD8, 0xCB, 0xB3);
+        var key = new ArtworkCacheKey(
+            artKind,
+            (int)MathF.Round(rect.Width * 10f),
+            (int)MathF.Round(rect.Height * 10f),
+            (int)MathF.Round(radius * 10f),
+            swatch,
+            isDark,
+            roomMood);
+
+        if (!_artworkCache.TryGetValue(key, out var cached))
+        {
+            if (_artworkCache.Count >= 64) _artworkCache.Clear();
+            _artCacheDc.Reset(1024);
+            RecordProductArtwork(_artCacheDc, tokens, isDark, artKind, new Rect(0f, 0f, rect.Width, rect.Height), radius, swatch, roomMood);
+            cached = _artCacheDc.Finish();
+            _artworkCache[key] = cached;
+        }
+
+        dc.Save();
+        dc.Translate(rect.Left, rect.Top);
+        dc.DrawDisplayList(cached);
+        dc.Restore();
+    }
+
+    private void RecordProductArtwork(
+        DrawingContext dc,
+        ArcDesignTokens tokens,
+        bool isDark,
+        string artKind,
+        Rect rect,
+        float radius,
+        Color swatch,
+        bool roomMood)
+    {
+        var rr = new RoundRect(rect, radius);
 
         if (string.Equals(artKind, "empty", StringComparison.Ordinal))
         {
@@ -2453,13 +2500,11 @@ public sealed partial class ProductListing : Component
         dc.FillRect(new Rect(x, y + h * 0.68f, w, h * 0.32f), studioFloor);
         if (w >= 64f)
         {
-            var glow = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.12f, y - h * 0.08f, w * 0.76f, h * 0.62f)).ToPath();
-            dc.FillPath(glow, ArcColor.WithOpacity(studioWall, isDark ? 0.45 : 0.65));
+            dc.FillEllipse(new Rect(x + w * 0.12f, y - h * 0.08f, w * 0.76f, h * 0.62f), ArcColor.WithOpacity(studioWall, isDark ? 0.45 : 0.65));
         }
 
         // Ground contact shadow ellipse
-        var shadow = _pathBuilder.Clear().AddEllipse(new Rect(x + w * 0.20f, y + h * 0.72f, w * 0.60f, h * 0.12f)).ToPath();
-        dc.FillPath(shadow, ArcColor.WithOpacity(Color.Black, isDark ? 0.32 : 0.11));
+        dc.FillEllipse(new Rect(x + w * 0.20f, y + h * 0.72f, w * 0.60f, h * 0.12f), ArcColor.WithOpacity(Color.Black, isDark ? 0.32 : 0.11));
 
         Color oak = Color.FromRgb(0xB8, 0x93, 0x67);
         Color oakDark = Color.FromRgb(0x88, 0x67, 0x42);

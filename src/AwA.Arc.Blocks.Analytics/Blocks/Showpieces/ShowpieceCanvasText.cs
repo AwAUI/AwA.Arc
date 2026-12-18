@@ -43,9 +43,29 @@ internal sealed class ShowpieceCanvasText
     private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout> _prevCache = new(128);
     private readonly List<PathBuilder> _framePaths = new(16);
     private int _framePathCursor;
+    private DrawingContext? _retainedRecorder;
 
     /// <summary>Resets the per-frame pooled <see cref="PathBuilder"/> cursor. Call once at the start of <c>Paint</c>.</summary>
     public void BeginFrame() => _framePathCursor = 0;
+
+    /// <summary>
+    /// Begins recording a retained sub-<see cref="DisplayList"/> using a reused <see cref="DrawingContext"/>
+    /// and AwAUI's <see cref="DrawingContext.ResetForRetained"/> zero-copy ownership transfer.
+    /// Pair with <see cref="EndRetained"/>.
+    /// </summary>
+    public DrawingContext BeginRetained(int expectedBytes)
+    {
+        var rec = _retainedRecorder ??= new DrawingContext(Math.Max(256, expectedBytes));
+        rec.ResetForRetained(expectedBytes);
+        return rec;
+    }
+
+    /// <summary>Finishes the current retained recording started by <see cref="BeginRetained"/>.</summary>
+    public DisplayList EndRetained()
+    {
+        var rec = _retainedRecorder!;
+        return rec.FinishKeepingBuffer(0);
+    }
 
     /// <summary>Rents a cleared <see cref="PathBuilder"/> valid for the current frame's <c>ToPathShared()</c> draw call.</summary>
     public PathBuilder RentPath()
@@ -86,22 +106,57 @@ internal sealed class ShowpieceCanvasText
             (_cache, _prevCache) = (_prevCache, _cache);
         }
 
-        float quantizedW = float.IsInfinity(maxWidth)
-            ? float.PositiveInfinity
-            : MathF.Max(8f, MathF.Round(maxWidth * 0.25f) * 4f);
+        float qSize = MathF.Round(fontSize * 2f) * 0.5f;
 
-        var key = (text, MathF.Round(fontSize * 2f) * 0.5f, w, tabular, quantizedW);
+        if (float.IsInfinity(maxWidth))
+        {
+            var naturalKey = (text, qSize, w, tabular, float.PositiveInfinity);
+            if (TryGetCached(naturalKey) is { } cachedNat) return cachedNat;
+            var created = CreateLayout(engine, text, qSize, w, tabular, float.PositiveInfinity);
+            _cache[naturalKey] = created;
+            return created;
+        }
+
+        // Check truncated entry first if already cached at this quantized width, else check/populate
+        // unconstrained layout so non-truncating strings hit O(1) across continuously varying zoom widths!
+        float quantizedW = MathF.Max(8f, MathF.Round(maxWidth * 0.125f) * 8f);
+        var naturalKey2 = (text, qSize, w, tabular, float.PositiveInfinity);
+        var natHit = TryGetCached(naturalKey2);
+        if (natHit is not null && natHit.Width <= maxWidth)
+            return natHit;
+
+        var truncKey = (text, qSize, w, tabular, quantizedW);
+        if (TryGetCached(truncKey) is { } cachedTrunc) return cachedTrunc;
+
+        if (natHit is null)
+        {
+            natHit = CreateLayout(engine, text, qSize, w, tabular, float.PositiveInfinity);
+            _cache[naturalKey2] = natHit;
+            if (natHit.Width <= maxWidth) return natHit;
+        }
+
+        var truncated = CreateLayout(engine, text, qSize, w, tabular, quantizedW);
+        _cache[truncKey] = truncated;
+        return truncated;
+    }
+
+    private TextLayout? TryGetCached((string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth) key)
+    {
         if (_cache.TryGetValue(key, out var cached)) return cached;
         if (_prevCache.TryGetValue(key, out cached))
         {
             _cache[key] = cached;
             return cached;
         }
+        return null;
+    }
 
+    private static TextLayout CreateLayout(TextEngine engine, string text, float fontSize, FontWeight w, bool tabular, float maxWidth)
+    {
         var style = new TextStyle
         {
             FontFamilies = s_sansFonts,
-            FontSize = key.Item2,
+            FontSize = fontSize,
             FontWeight = w,
             Color = Color.Black,
             Features = tabular ? s_tabularFeatures : [],
@@ -111,12 +166,9 @@ internal sealed class ShowpieceCanvasText
             TextStyle = style,
             TextAlign = TextAlign.Left,
             MaxLines = 1,
-            Ellipsis = float.IsInfinity(quantizedW) ? null : ParagraphStyle.HorizontalEllipsis,
+            Ellipsis = float.IsInfinity(maxWidth) ? null : ParagraphStyle.HorizontalEllipsis,
         };
-
-        var layout = engine.CreateLayout(text, para, quantizedW);
-        _cache[key] = layout;
-        return layout;
+        return engine.CreateLayout(text, para, maxWidth);
     }
 
     public void Draw(
