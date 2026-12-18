@@ -822,6 +822,7 @@ public sealed partial class KanbanBoard : Component
 
     protected override void OnMount()
     {
+        UpdateHeaderReadout();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1053,7 +1054,6 @@ public sealed partial class KanbanBoard : Component
 
         _activeView = string.IsNullOrEmpty(DefaultView) ? "p-checkout" : DefaultView;
         RecomputeVisibleCards();
-        UpdateHeaderReadout();
     }
 
     private void RecomputeVisibleCards()

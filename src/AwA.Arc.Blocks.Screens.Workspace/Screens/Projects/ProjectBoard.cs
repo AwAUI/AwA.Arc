@@ -923,6 +923,7 @@ public sealed partial class ProjectBoard : Component
 
     protected override void OnMount()
     {
+        SyncCounts();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1064,7 +1065,6 @@ public sealed partial class ProjectBoard : Component
         }
 
         RecomputeTargets(animate: false);
-        SyncCounts();
         RebuildCommentCounts();
     }
 

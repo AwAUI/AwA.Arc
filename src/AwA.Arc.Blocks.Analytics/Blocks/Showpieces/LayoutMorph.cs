@@ -48,7 +48,7 @@ public sealed partial class LayoutMorph : Component
 
     private readonly State<string> _mode = new("grid");
     private readonly State<int> _openIndex = new(-1);
-    private readonly State<int> _activeIndex = new(2);
+    private State<int> _activeIndex = new(2);
     private readonly State<string> _actionMessage = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
@@ -288,7 +288,7 @@ public sealed partial class LayoutMorph : Component
         base.OnUnmount();
     }
 
-    private void EnsureInitialized()
+    private void EnsureInitialized(bool building = false)
     {
         var src = Items is { Count: > 0 } ? Items : DefaultItems;
         if (_initialized && ReferenceEquals(_items, src)) return;
@@ -321,7 +321,8 @@ public sealed partial class LayoutMorph : Component
         var mode = ParseMode(_mode.Peek());
         int defFront = LayoutMorphEngine.DefaultFront(mode, n);
         _front.Jump(defFront);
-        _activeIndex.Value = defFront;
+        if (building) _activeIndex = new(defFront);
+        else _activeIndex.Value = defFront;
 
         ArrangeImmediate(mode);
         _initialized = true;
@@ -1027,7 +1028,7 @@ public sealed partial class LayoutMorph : Component
     protected override Node Build()
     {
         BuildCount++;
-        EnsureInitialized();
+        EnsureInitialized(building: true);
         string activeMode = _mode.Value;
         int openIdx = _openIndex.Value;
         int activeIdx = Math.Clamp(_activeIndex.Value, 0, Math.Max(0, _items.Count - 1));

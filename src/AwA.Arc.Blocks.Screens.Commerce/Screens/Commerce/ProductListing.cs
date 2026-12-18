@@ -1097,6 +1097,7 @@ public sealed partial class ProductListing : Component
 
     protected override void OnMount()
     {
+        UpdateHeaderReadout(GetChannelScopedProducts().Count);
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1319,7 +1320,7 @@ public sealed partial class ProductListing : Component
         _viewMode = string.IsNullOrEmpty(DefaultView) ? "grid" : DefaultView;
         _inspectedId = _order.Count > 0 ? _order[0] : null;
 
-        RecomputeVisible();
+        RecomputeVisible(updateHeader: false);
     }
 
     private void RebuildOrderRank()
@@ -1395,7 +1396,7 @@ public sealed partial class ProductListing : Component
         return count;
     }
 
-    private void RecomputeVisible()
+    private void RecomputeVisible(bool updateHeader = true)
     {
         var scoped = GetChannelScopedProducts();
         string q = _searchQuery.Trim();
@@ -1440,7 +1441,7 @@ public sealed partial class ProductListing : Component
         });
 
         _visibleProducts = list;
-        UpdateHeaderReadout(scoped.Count);
+        if (updateHeader) UpdateHeaderReadout(scoped.Count);
     }
 
     private void UpdateHeaderReadout(int scopedTotal)

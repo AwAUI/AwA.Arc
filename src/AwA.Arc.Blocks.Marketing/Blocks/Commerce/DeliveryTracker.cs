@@ -43,8 +43,7 @@ public sealed partial class DeliveryTracker : Component
         new("Order confirmed & label printed", "Online Store", "Mon, 9:12 AM", 0, true),
     ];
 
-    private readonly State<int> _stageIndex = new(3);
-    private bool _stageInitialized;
+    private State<int>? _stageIndex;
     private readonly State<string> _announcement = new("");
     private int _renderedStage = 3;
     private double _renderedProgress = 0.75;
@@ -71,14 +70,7 @@ public sealed partial class DeliveryTracker : Component
 
     protected override Node Build()
     {
-        if (!_stageInitialized)
-        {
-            _stageInitialized = true;
-            int initial = Math.Clamp(InitialStage, 0, DefaultStageNames.Length - 1);
-            if (_stageIndex.Peek() != initial)
-                _stageIndex.Value = initial;
-        }
-
+        _stageIndex ??= new(Math.Clamp(InitialStage, 0, DefaultStageNames.Length - 1));
         int stage = Math.Clamp(_stageIndex.Value, 0, DefaultStageNames.Length - 1);
         var scans = Scans is { Count: > 0 } ? Scans : DefaultScans;
         double progress = stage / (double)(DefaultStageNames.Length - 1);
