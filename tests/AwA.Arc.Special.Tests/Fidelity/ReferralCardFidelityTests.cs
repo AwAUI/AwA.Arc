@@ -208,7 +208,7 @@ public sealed partial class ReferralCardFidelityTests
     // ---- 4. Email Chip Composer, Validation & Simulated Send + Stage Progression ----
 
     [Fact]
-    public void Email_Composer_Validates_Chips_And_Simulates_Send_And_Stage_Progression()
+    public async Task Email_Composer_Validates_Chips_And_Simulates_Send_And_Stage_Progression()
     {
         var invitedEmails = new List<string>();
         ReferralInvitesEventArgs? sentEvent = null;
@@ -223,7 +223,7 @@ public sealed partial class ReferralCardFidelityTests
         int builds = c.BuildCount;
 
         // Sending empty shows ErrorEmpty
-        _ = c.SendAsync();
+        await c.SendAsync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(ReferralCardHintKind.Error, c.Hint.Kind);
         Assert.Equal(ReferralCardLabels.Default.ErrorEmpty, c.Hint.Text);
 
@@ -236,7 +236,7 @@ public sealed partial class ReferralCardFidelityTests
         Assert.Equal(1, c.AddAddresses(["not-valid"]));
         Assert.Single(c.Chips);
         Assert.False(c.Chips[0].IsValid);
-        _ = c.SendAsync();
+        await c.SendAsync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(ReferralCardLabels.Default.ErrorFixChips, c.Hint.Text);
 
         // Remove invalid chip via Backspace on empty input
@@ -263,7 +263,7 @@ public sealed partial class ReferralCardFidelityTests
         Assert.Equal(builds, c.BuildCount);
 
         pair.Host.AdvanceClock(500);
-        Assert.True(sendTask.IsCompletedSuccessfully);
+        await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(c.IsSending);
         Assert.Empty(c.Chips);
         Assert.Equal(7, c.Items.Count); // 4 initial + 3 new
