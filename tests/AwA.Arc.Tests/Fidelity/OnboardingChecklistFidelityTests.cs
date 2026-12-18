@@ -9,6 +9,7 @@ using Xunit;
 
 namespace AwA.Arc.Tests.Fidelity;
 
+[Collection("ArcTheme")]
 public sealed partial class OnboardingChecklistFidelityTests
 {
     private static OnboardingStep[] CreateSteps() =>
