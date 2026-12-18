@@ -24,7 +24,6 @@ namespace AwA.Arc.Special;
 public sealed partial class MorphLoader : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly MorphLoaderLabels s_defaultLabels = new();
 
     private readonly Ref<Element> _canvasRef = new();
     private readonly MorphLoaderEngine _engine = new();
@@ -83,7 +82,13 @@ public sealed partial class MorphLoader : Component
     public bool IsDecorative { get; set; }
 
     /// <summary>The accessible names for loading, success, and error.</summary>
-    public MorphLoaderLabels? Labels { get; set; }
+    private MorphLoaderLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MorphLoaderLabels Labels
+    {
+        get => _labelsOverride ?? MorphLoaderLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Stroke color while loading (defaults to <see cref="Color"/> if set, else theme <c>Foreground</c>).</summary>
     public Color? Foreground { get; set; }
@@ -130,7 +135,7 @@ public sealed partial class MorphLoader : Component
     internal bool IsPulsing => _pulseTimer is not null;
     internal double PulseOpacity => _pulseTimer is not null ? MorphLoaderShapes.BusyPulseOpacity(_pulse) : 1.0;
     internal Color InkColor => _inkColor;
-    internal string SpokenName => Label ?? (Labels ?? s_defaultLabels).For(Status);
+    internal string SpokenName => Label ?? (Labels ?? MorphLoaderLabels.FromLocalization(ArcLocalization.ResolveManager(this))).For(Status);
 
     /// <summary>Advances the motion by <paramref name="seconds"/> as one frame would (for deterministic unit tests).</summary>
     internal bool Advance(double seconds) => OnFrame(seconds);
