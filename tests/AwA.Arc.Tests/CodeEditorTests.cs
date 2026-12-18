@@ -13,6 +13,7 @@ using EditorSelection = AwA.Arc.Editor.TextSelection;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class CodeEditorTests
 {
     private const string SampleCSharp = """

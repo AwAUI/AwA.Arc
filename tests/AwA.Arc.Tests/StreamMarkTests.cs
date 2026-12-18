@@ -16,6 +16,7 @@ using StreamMark.Core.Streaming;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class StreamMarkTests
 {
     [Fact]

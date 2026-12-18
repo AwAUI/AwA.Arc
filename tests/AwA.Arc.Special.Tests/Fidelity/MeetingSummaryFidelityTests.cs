@@ -426,9 +426,10 @@ public sealed partial class MeetingSummaryFidelityTests
     [Fact]
     public async Task Async_Summarizer_Streams_Snapshots_And_Fault_Shows_Error()
     {
-        static async IAsyncEnumerable<MeetingSummaryData> FaultySummarizer([EnumeratorCancellation] CancellationToken ct)
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<MeetingSummaryData> FaultySummarizer([EnumeratorCancellation] CancellationToken ct)
         {
-            await Task.Yield();
+            await release.Task.WaitAsync(ct);
             ct.ThrowIfCancellationRequested();
             throw new InvalidOperationException("Upstream LLM unavailable");
 #pragma warning disable CS0162
@@ -442,7 +443,9 @@ public sealed partial class MeetingSummaryFidelityTests
             c.Summarizer = FaultySummarizer;
         });
 
-        await Task.Delay(30);
+        Assert.Equal(MeetingSummaryStatus.Summarizing, pair.Card.EffectiveStatus);
+        release.SetResult();
+        await pair.Card.SummarizerCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(MeetingSummaryStatus.Error, pair.Card.EffectiveStatus);
         Assert.Contains("Couldn't summarize", pair.Card.LastAnnouncement ?? string.Empty);
     }

@@ -98,27 +98,18 @@ public sealed class WindRoseChartFidelityTests
         Assert.True(step32Tight >= 2 && (32 / 4) % step32Tight == 0, $"Expected step dividing 8, got {step32Tight}");
 
         // 7. Sequential OKLab speed ramp moves monotonically in lightness in light & dark themes
-        ArcThemeManager.Apply(ArcThemeState.Default);
-        var lightTokens = ArcThemeManager.Tokens;
+        var lightTokens = ArcThemeState.Default.ResolveTokens();
         double lightLowL = Oklch.FromColor(WindRoseChart.RampColor(lightTokens, 0, 6)).L;
         double lightMidL = Oklch.FromColor(WindRoseChart.RampColor(lightTokens, 3, 6)).L;
         double lightHighL = Oklch.FromColor(WindRoseChart.RampColor(lightTokens, 5, 6)).L;
         Assert.True(lightLowL > lightMidL && lightMidL > lightHighL,
             $"Light ramp should darken with speed: {lightLowL:F3} > {lightMidL:F3} > {lightHighL:F3}");
 
-        ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = ArcAppearance.Dark });
-        try
-        {
-            var darkTokens = ArcThemeManager.Tokens;
-            double darkLowL = Oklch.FromColor(WindRoseChart.RampColor(darkTokens, 0, 6)).L;
-            double darkHighL = Oklch.FromColor(WindRoseChart.RampColor(darkTokens, 5, 6)).L;
-            Assert.True(darkHighL > darkLowL,
-                $"Dark ramp should brighten with speed: {darkHighL:F3} > {darkLowL:F3}");
-        }
-        finally
-        {
-            ArcThemeManager.Apply(ArcThemeState.Default);
-        }
+        var darkTokens = (ArcThemeState.Default with { Appearance = ArcAppearance.Dark }).ResolveTokens();
+        double darkLowL = Oklch.FromColor(WindRoseChart.RampColor(darkTokens, 0, 6)).L;
+        double darkHighL = Oklch.FromColor(WindRoseChart.RampColor(darkTokens, 5, 6)).L;
+        Assert.True(darkHighL > darkLowL,
+            $"Dark ramp should brighten with speed: {darkHighL:F3} > {darkLowL:F3}");
     }
 
     [Fact]
