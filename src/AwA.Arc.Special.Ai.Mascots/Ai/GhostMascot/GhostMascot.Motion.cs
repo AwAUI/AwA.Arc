@@ -146,7 +146,7 @@ public sealed partial class GhostMascot
         SetPoseStatus(status);
         _effectiveStatus = status;
         SyncDomAttributes();
-        SyncStatusLabel(status);
+        if (IsMounted) SyncStatusLabel(status);
         if (selfPlay && status != previous)
         {
             OnStatusChanged?.Invoke(status);

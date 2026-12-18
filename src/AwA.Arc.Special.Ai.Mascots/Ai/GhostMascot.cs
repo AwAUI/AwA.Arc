@@ -425,8 +425,6 @@ public sealed partial class GhostMascot : Component
             RefreshLevel(motionLevel);
         }
 
-        SyncStatusLabel(_effectiveStatus);
-
         _paintDelegate ??= PaintSurface;
 
         var surface = new DrawingSurface(_paintDelegate)

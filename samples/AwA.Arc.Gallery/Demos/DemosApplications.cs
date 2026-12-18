@@ -1119,13 +1119,13 @@ internal sealed partial class WorkflowGalleryDemo : Component
     private readonly State<WorkflowGridStyle> _gridStyle = new(WorkflowGridStyle.Dots);
     private readonly State<int> _runStage = new(2);
     private readonly State<int> _rev = new(0);
-    private readonly State<string> _status = new("Stage 2/4 · Planner & Vector Retrieval running — click 'Step Run Pulse' to advance flow.");
+    private readonly State<string> _status;
 
     public ToastStore? Toasts { get; set; }
 
     public WorkflowGalleryDemo()
     {
-        ApplyRunStage(2);
+        _status = new(ApplyRunStage(_runStage.Peek()));
     }
 
     private static WorkflowGraph CreateAgentPipeline()
@@ -1227,7 +1227,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
         return graph;
     }
 
-    private void ApplyRunStage(int stage)
+    private string ApplyRunStage(int stage)
     {
         void SetNode(string id, WorkflowNodeState st)
         {
@@ -1242,6 +1242,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
             }
         }
 
+        string status;
         switch (stage)
         {
             case 0:
@@ -1257,7 +1258,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 SetEdge("e-rag-gate", WorkflowNodeState.Idle, false);
                 SetEdge("e-gate-synth", WorkflowNodeState.Idle, false);
                 SetEdge("e-gate-rev", WorkflowNodeState.Idle, false);
-                _status.Value = "Stage 0/4 · Idle — click 'Step Run Pulse' to run the AI Agent pipeline.";
+                status = "Stage 0/4 · Idle — click 'Step Run Pulse' to run the AI Agent pipeline.";
                 break;
             case 1:
                 SetNode("trigger", WorkflowNodeState.Running);
@@ -1272,7 +1273,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 SetEdge("e-rag-gate", WorkflowNodeState.Idle, false);
                 SetEdge("e-gate-synth", WorkflowNodeState.Idle, false);
                 SetEdge("e-gate-rev", WorkflowNodeState.Idle, false);
-                _status.Value = "Stage 1/4 · User Prompt received — fanning out to Planner and Vector Retrieval.";
+                status = "Stage 1/4 · User Prompt received — fanning out to Planner and Vector Retrieval.";
                 break;
             case 2:
                 SetNode("trigger", WorkflowNodeState.Succeeded);
@@ -1287,7 +1288,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 SetEdge("e-rag-gate", WorkflowNodeState.Running, true);
                 SetEdge("e-gate-synth", WorkflowNodeState.Idle, false);
                 SetEdge("e-gate-rev", WorkflowNodeState.Idle, false);
-                _status.Value = "Stage 2/4 · LLM Planner & Vector Retrieval streaming context pulses to Confidence Gate.";
+                status = "Stage 2/4 · LLM Planner & Vector Retrieval streaming context pulses to Confidence Gate.";
                 break;
             case 3:
                 SetNode("trigger", WorkflowNodeState.Succeeded);
@@ -1302,7 +1303,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 SetEdge("e-rag-gate", WorkflowNodeState.Succeeded, false);
                 SetEdge("e-gate-synth", WorkflowNodeState.Running, true);
                 SetEdge("e-gate-rev", WorkflowNodeState.Skipped, false);
-                _status.Value = "Stage 3/4 · Confidence 0.94 >= 0.85 — routing pulse to Synthesize Answer (Human Escalation skipped).";
+                status = "Stage 3/4 · Confidence 0.94 >= 0.85 — routing pulse to Synthesize Answer (Human Escalation skipped).";
                 break;
             default:
                 SetNode("trigger", WorkflowNodeState.Succeeded);
@@ -1317,10 +1318,11 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 SetEdge("e-rag-gate", WorkflowNodeState.Succeeded, false);
                 SetEdge("e-gate-synth", WorkflowNodeState.Succeeded, false);
                 SetEdge("e-gate-rev", WorkflowNodeState.Skipped, false);
-                _status.Value = "Stage 4/4 · Run completed in 412 ms — 5 nodes succeeded, 1 fallback skipped.";
+                status = "Stage 4/4 · Run completed in 412 ms — 5 nodes succeeded, 1 fallback skipped.";
                 break;
         }
         _graph.NotifyChanged();
+        return status;
     }
 
     protected override Node Build()
@@ -1369,7 +1371,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
                                     {
                                         int next = (stage + 1) % 5;
                                         _runStage.Value = next;
-                                        ApplyRunStage(next);
+                                        _status.Value = ApplyRunStage(next);
                                         _rev.Value++;
                                     },
                                     Children = [new UIText(stage == 4 ? "Restart Run" : "Step Run Pulse")],
@@ -1846,19 +1848,22 @@ internal sealed partial class A2UIGalleryDemo : Component
 {
     private readonly State<string> _scenario = new("dashboard");
     private readonly State<bool> _showEditor = new(false);
-    private readonly State<string> _jsonlDraft = new(string.Empty);
+    private readonly State<string> _jsonlDraft;
     private readonly State<int> _rev = new(0);
     private readonly State<string> _lastOutbound = new("Interact with the live A2UI v1.0 surface or switch JSONL scenarios above.");
     private A2UIRenderer _renderer;
-    private string _activeSurfaceId = "dash";
+    private string _activeSurfaceId;
     private int _tick;
 
     public ToastStore? Toasts { get; set; }
 
     public A2UIGalleryDemo()
     {
+        var (surfaceId, jsonl) = GetScenarioJsonl("dashboard");
+        _activeSurfaceId = surfaceId;
+        _jsonlDraft = new(jsonl);
         _renderer = CreateRenderer();
-        LoadScenario("dashboard");
+        _renderer.ProcessJsonl(jsonl);
     }
 
     private A2UIRenderer CreateRenderer()
@@ -2375,7 +2380,7 @@ internal sealed partial class VideoPlayerGalleryDemo : Component
 
     public ToastStore? Toasts { get; set; }
 
-    public VideoPlayerGalleryDemo()
+    protected override void OnMount()
     {
         _player.PositionChanged += OnPlayerChanged;
         _player.StateChanged += OnPlayerChanged;
@@ -2613,7 +2618,7 @@ internal sealed partial class VideoSurfaceCustomChromeGalleryDemo : Component
     private readonly IVideoPlayer _player = ArcVideo.CreatePlayer();
     private readonly State<int> _rev = new(0);
 
-    public VideoSurfaceCustomChromeGalleryDemo()
+    protected override void OnMount()
     {
         _player.StateChanged += OnUpdated;
         _player.PositionChanged += OnUpdated;
