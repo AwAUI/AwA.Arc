@@ -1,0 +1,13 @@
+{
+  "arc.WalletStack.ActivityName": "{0} activity",
+  "arc.WalletStack.AllCards": "All cards",
+  "arc.WalletStack.CardName": "{0} {1} ending in {2}, {3} of {4}, {5} {6}",
+  "arc.WalletStack.CountAfter": " of {0}",
+  "arc.WalletStack.CountBefore": "",
+  "arc.WalletStack.FrontAnnouncement": "{0} {1} in front, {2} of {3}",
+  "arc.WalletStack.KeyboardHint": "Arrow keys bring another card to the front. Enter opens the front card and Escape puts it back.",
+  "arc.WalletStack.NetworkName": "orbit",
+  "arc.WalletStack.OpenAnnouncement": "{0} {1} open",
+  "arc.WalletStack.TransactionsName": "Recent activity on {0}",
+  "arc.WalletStack.ValidThru": "Valid thru"
+}
