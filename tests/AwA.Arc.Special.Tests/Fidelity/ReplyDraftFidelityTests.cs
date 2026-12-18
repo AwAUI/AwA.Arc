@@ -257,11 +257,12 @@ public sealed partial class ReplyDraftFidelityTests
     public async Task AsyncGenerator_Failure_ShowsAlert_And_RetryRecovers()
     {
         int attempt = 0;
-        static async IAsyncEnumerable<string> StreamReply(
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<string> StreamReply(
             int currentAttempt,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            await Task.Yield();
+            await release.Task.WaitAsync(ct);
             ct.ThrowIfCancellationRequested();
             if (currentAttempt == 1)
             {
@@ -279,14 +280,19 @@ public sealed partial class ReplyDraftFidelityTests
         });
         var (host, draft) = pair;
 
-        // Allow async generator fault to settle
-        await Task.Delay(30);
+        Assert.Equal(ReplyDraftStatus.Drafting, draft.Status);
+        release.SetResult();
+        await draft.GeneratorCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(ReplyDraftStatus.Failed, draft.Status);
         Assert.Contains("Upstream rate limit", draft.LastAnnouncement, StringComparison.Ordinal);
 
-        // Click Try again -> succeeds
+        // Lay out the newly visible retry button before dispatching pointer events.
+        host.Frame();
+        release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.Click(host.FindBySlot("arc-reply-draft-retry")!);
-        await Task.Delay(30);
+        Assert.Equal(2, attempt);
+        release.SetResult();
+        await draft.GeneratorCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(ReplyDraftStatus.Ready, draft.Status);
         Assert.Equal("Hi Maya, Thursday at 2:00 PM works great!", draft.Draft);
         Assert.Equal(1, draft.BuildCount);
