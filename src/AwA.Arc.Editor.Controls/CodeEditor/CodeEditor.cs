@@ -163,6 +163,7 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     private int _accessibilityPageSize = 500;
     private int _lastPropAccessibilityPageSize = 500;
     private bool _hoverPointerCursor;
+    private CodeEditorSurfaceCursor _surfaceHoverCursor = CodeEditorSurfaceCursor.Text;
     private bool _useVsCodeDarkModernPalette;
     private bool _lastUseVsCodeDarkModernPalette;
     private ArcDesignTokens? _lastTokens;
@@ -912,6 +913,16 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
         InvalidateOverlays();
     }
 
+    internal void SetSurfaceHoverCursor(CodeEditorSurfaceCursor cursor)
+    {
+        if (_surfaceHoverCursor == cursor) return;
+        _surfaceHoverCursor = cursor;
+        InvalidateOverlays();
+    }
+
+    internal TextRange? GetActiveFindMatchRange() =>
+        TryGetExistingContribution<FindController>(FindController.Id)?.CurrentMatchRange;
+
     internal void SetTextFocused(bool focused)
     {
         if (_textFocused == focused) return;
@@ -1322,7 +1333,9 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
                 break;
             case HiddenAreasChangedEvent:
                 _onDidChangeHiddenAreas.Fire(null);
+                _surface.InvalidateLineCache();
                 _surface.ResetMinimap();
+                _surface.UpdateMaxLineWidth(reset: true);
                 _surface.InvalidateLayers(CodeEditorLayers.All);
                 break;
         }
@@ -2010,7 +2023,11 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             }
         }
 
-        var cursorCls = _hoverPointerCursor ? "cursor-pointer" : "cursor-text";
+        var cursorCls = (_hoverPointerCursor || _surfaceHoverCursor == CodeEditorSurfaceCursor.Pointer)
+            ? "cursor-pointer"
+            : _surfaceHoverCursor == CodeEditorSurfaceCursor.Default
+                ? "cursor-default"
+                : "cursor-text";
         var rootBaseClass = Borderless
             ? $"relative w-full h-full min-h-[160px] overflow-hidden outline-none select-none {cursorCls}"
             : $"relative w-full h-full min-h-[160px] overflow-hidden rounded-panel border border-border bg-surface outline-none select-none {cursorCls}";

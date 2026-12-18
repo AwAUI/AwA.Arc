@@ -2,6 +2,25 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.1.16] - 2026-12-18
+
+### 问题修复与体验优化
+
+- **`CodeEditor` 代码折叠渲染缓存与槽区光标修复（AwA.Code #33）**：
+  - 在 `HiddenAreasChangedEvent`、`ViewFlushed` 与 `ViewLineMappingChanged` 时同步清理 `_viewLineCache`、`_indentGuidesCache` 与 `_activeGuideCache`，并更新最大行宽，彻底消除折叠/展开后文本与缩进参考线错乱的问题。
+  - 修复 `FoldingController.OnGutterClick` 点击前未刷新脏范围及 `_hasHiddenAreas` 状态同步问题；悬停折叠箭头及其他可交互 gutter 列时切换为 `cursor-pointer`，悬停普通 gutter 区域切换为 `cursor-default` 而非文本输入光标。
+- **`CodeEditor` 非等宽字体纯 ASCII 行文字重叠修复（AwA.Code #22）**：
+  - `CodeEditorTextMetrics` 启用 ASCII 等宽快路径前增加全部可打印 ASCII 字形（32..126）步长一致性校验，比例字体（如微软雅黑 / Segoe UI / Helvetica）自动回退至真实 `TextLayout` 排版，避免宽字符与后续字符重叠。
+- **`CodeEditor` 查找面板对比度与窄屏适配修复（AwA.Code #28 / #29）**：
+  - 增强暗色与亮色主题下当前查找匹配（`FindMatch`）与普通匹配（`FindMatchHighlight`）的填充与描边对比度，并在焦点位于查找输入框时不再用 `InactiveSelectionBackground` 覆盖冲淡当前匹配高亮。
+  - 查找面板增加 `max-width: calc(100% - 28px)` 边界约束、容器折行与输入框弹性缩放，避免编辑器较窄或分屏时查找框左侧被裁切。
+- **`DiffEditor` 概览尺 / 滚动条差异标记点击跳转（AwA.Code #26）**：
+  - 支持在 `DiffEditor` 概览尺与滚动条差异标记上点击或拖动，直接跳转到对应变更 hunk（并自动展开已折叠的未变更区域、同步两侧视图），同时扩展垂直滚动条/概览尺命中区域。
+
+### 测试与验证
+
+- 新增 `EditorIssueFixesTests`（14 项回归用例），`AwA.Arc.Editor.Controls` Release（`net10.0` / `net11.0`）0 警告 0 错误，编辑器测试集 127 项全部通过。
+
 ## [0.1.15] - 2026-12-18
 
 ### 性能优化

@@ -40,6 +40,13 @@ internal enum CodeEditorLayers
     All = Background | Selection | Text | Decorations | Cursors | Gutter | Minimap | OverviewRuler | ScrollBars,
 }
 
+internal enum CodeEditorSurfaceCursor
+{
+    Text,
+    Default,
+    Pointer,
+}
+
 internal enum CodeEditorMouseTargetType
 {
     Unknown,
@@ -292,6 +299,18 @@ internal sealed class CodeEditorSurface : IDisposable
         }
     }
 
+    private void ClearIndentGuidesCache()
+    {
+        _indentGuidesCache = null;
+        _indentGuideCacheVersion = -1;
+        _indentGuideCacheStart = -1;
+        _indentGuideCacheEnd = -1;
+        _activeGuideCacheVersion = -1;
+        _activeGuideCacheStart = -1;
+        _activeGuideCacheEnd = -1;
+        _activeGuideCacheLine = -1;
+    }
+
     private void ClearViewLineCache()
     {
         foreach (var line in _viewLineCache.Values)
@@ -299,6 +318,7 @@ internal sealed class CodeEditorSurface : IDisposable
             if (!line.IsOwnedByCache) line.Dispose();
         }
         _viewLineCache.Clear();
+        ClearIndentGuidesCache();
         _lastMaxLineWidthStartLine = -1;
         _lastMaxLineWidthEndLine = -1;
     }
@@ -507,6 +527,7 @@ internal sealed class CodeEditorSurface : IDisposable
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
         if (_editor.Document is not null) _editor.MarkerService.MarkerChanged -= OnMarkersChanged;
         ClearGutterColumnHover();
+        _editor.SetSurfaceHoverCursor(CodeEditorSurfaceCursor.Text);
         _hoveringMinimap = false;
         ReleasePointerCapture();
         if (_viewportEl is not null) _viewportEl.CustomTextInputClient = null;
@@ -782,7 +803,7 @@ internal sealed class CodeEditorSurface : IDisposable
             fontVariationSettings: BareFontInfo.FontVariationOff,
             lineHeight: _metrics.LineHeight,
             letterSpacing: 0,
-            isMonospace: true,
+            isMonospace: _metrics.IsMonospace,
             typicalHalfwidthCharacterWidth: _metrics.CharWidth,
             typicalFullwidthCharacterWidth: _metrics.FullwidthCharWidth,
             canUseHalfwidthRightwardsArrow: true,
@@ -833,6 +854,7 @@ internal sealed class CodeEditorSurface : IDisposable
 
         _editor.ApplyViewModelOptions(vmOpts);
         if (_editor.WordWrap) ClearViewLineCache();
+        else ClearIndentGuidesCache();
         UpdateMaxLineWidth(reset: true);
         InvalidateLayers(CodeEditorLayers.All);
     }
@@ -1348,6 +1370,7 @@ internal sealed class CodeEditorSurface : IDisposable
         var scrollTop = GetVisualScrollTop(vm);
         var scrollLeft = GetVisualScrollLeft(vm);
         var selColor = _focused ? _palette.SelectionBackground : _palette.InactiveSelectionBackground;
+        var activeFindMatch = !_focused ? _editor.GetActiveFindMatchRange() : null;
 
         dc.Save();
         dc.ClipRect(new Rect((float)_gutterWidth, 0, (float)_contentWidth, size.Height));
@@ -1359,6 +1382,7 @@ internal sealed class CodeEditorSurface : IDisposable
             {
                 var sel = selections[s];
                 if (sel.IsEmpty) continue;
+                if (activeFindMatch is { } findRange && sel.Range == findRange) continue;
                 var viewRange = vm.CoordinatesConverter.ConvertModelRangeToViewRange(sel.Range);
                 var firstLine = Math.Max(vp.StartLineNumber, viewRange.StartLineNumber);
                 var lastLine = Math.Min(vp.EndLineNumber, viewRange.EndLineNumber);
@@ -2766,9 +2790,10 @@ internal sealed class CodeEditorSurface : IDisposable
             return;
         }
 
-        // Vertical scrollbar click / drag
+        // Vertical scrollbar / overview ruler click / drag
         var scrollH = vm.ViewLayout.GetScrollHeight();
-        if (local.X >= _viewportWidth - ScrollBarSizePx && scrollH > _viewportHeight + 1)
+        var rightRulerWidth = Math.Max(ScrollBarSizePx, _overviewWidth);
+        if (local.X >= _viewportWidth - rightRulerWidth && scrollH > _viewportHeight + 1)
         {
             _draggingVScroll = true;
             CapturePointer(e.PointerId);
@@ -3020,7 +3045,76 @@ internal sealed class CodeEditorSurface : IDisposable
         var target = HitTest(local);
         _editor.RaiseMouseMove(new CodeEditorMouseEvent(e, target));
         UpdateGutterColumnHover(vm, e, local);
+        UpdateSurfaceHoverCursor(vm, local);
         UpdateMinimapHover(local);
+    }
+
+    private void UpdateSurfaceHoverCursor(EditorViewModel vm, Point local)
+    {
+        if (local.X < 0 || local.Y < 0 || local.X > _viewportWidth || local.Y > _viewportHeight)
+        {
+            _editor.SetSurfaceHoverCursor(CodeEditorSurfaceCursor.Text);
+            return;
+        }
+
+        if (local.X < _gutterWidth)
+        {
+            var isInteractive = IsHoveringInteractiveGutterColumn(vm, local);
+            _editor.SetSurfaceHoverCursor(isInteractive ? CodeEditorSurfaceCursor.Pointer : CodeEditorSurfaceCursor.Default);
+            return;
+        }
+
+        var overRightChrome = local.X >= _viewportWidth - _overviewWidth - _minimapWidth;
+        var overHScroll = local.Y >= _viewportHeight - ScrollBarSizePx && vm.ViewLayout.GetScrollWidth() > _contentWidth + 1;
+        if (overRightChrome || overHScroll)
+        {
+            _editor.SetSurfaceHoverCursor(CodeEditorSurfaceCursor.Default);
+            return;
+        }
+
+        _editor.SetSurfaceHoverCursor(CodeEditorSurfaceCursor.Text);
+    }
+
+    private bool IsHoveringInteractiveGutterColumn(EditorViewModel vm, Point local)
+    {
+        if (!TryResolveGutterLine(vm, local.Y, out _, out var modelLine, out _, out _, out var isFirst))
+        {
+            return false;
+        }
+
+        var cols = _editor.Gutter.Columns;
+        double afterWidth = 0;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            if (!cols[i].IsBeforeLineNumbers) afterWidth += cols[i].EffectiveWidth;
+        }
+
+        var lineNumRight = _gutterWidth - GutterPaddingRight - afterWidth;
+        double beforeX = GutterLeadingPadding, afterX = lineNumRight + 4;
+        var glyphMargin = _editor.Gutter.GlyphMargin;
+        for (var i = 0; i < cols.Count; i++)
+        {
+            var col = cols[i];
+            var w = col.EffectiveWidth;
+            if (w <= 0) continue;
+
+            var x = col.IsBeforeLineNumbers ? beforeX : afterX;
+            if (col.IsBeforeLineNumbers) beforeX += w;
+            else afterX += w;
+
+            var hitLeft = ReferenceEquals(col, glyphMargin) ? 0 : x;
+            var hitRight = x + w;
+            if (local.X >= hitLeft && local.X < hitRight)
+            {
+                if (col.IsInteractive is { } predicate)
+                {
+                    return predicate(modelLine, isFirst);
+                }
+                return col.PointerPressed is not null;
+            }
+        }
+
+        return false;
     }
 
     private void UpdateMinimapHover(Point local)
@@ -3040,7 +3134,8 @@ internal sealed class CodeEditorSurface : IDisposable
         out int viewLine,
         out int modelLine,
         out double y,
-        out double height)
+        out double height,
+        out bool isFirstOfModelLine)
     {
         var lineCount = vm.GetLineCount();
         if (lineCount <= 0)
@@ -3049,6 +3144,7 @@ internal sealed class CodeEditorSurface : IDisposable
             modelLine = 0;
             y = 0;
             height = 0;
+            isFirstOfModelLine = false;
             return false;
         }
 
@@ -3059,6 +3155,7 @@ internal sealed class CodeEditorSurface : IDisposable
             modelLine = 0;
             y = 0;
             height = 0;
+            isFirstOfModelLine = false;
             return false;
         }
 
@@ -3094,16 +3191,19 @@ internal sealed class CodeEditorSurface : IDisposable
         if (localY < y || localY >= y + height)
         {
             modelLine = 0;
+            isFirstOfModelLine = false;
             return false;
         }
 
         modelLine = vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine, 1)).LineNumber;
+        isFirstOfModelLine = viewLine == 1
+            || vm.CoordinatesConverter.ConvertViewPositionToModelPosition(new TextPosition(viewLine - 1, 1)).LineNumber != modelLine;
         return true;
     }
 
     private bool TryDispatchGutterColumnPointerPressed(EditorViewModel vm, PointerEvent e, Point local, bool glyphMarginOnly)
     {
-        if (!TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h))
+        if (!TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h, out var isFirst))
         {
             return false;
         }
@@ -3134,7 +3234,7 @@ internal sealed class CodeEditorSurface : IDisposable
             var hitRight = x + w;
             if (local.X >= hitLeft && local.X < hitRight && col.PointerPressed is { } handler)
             {
-                if (handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h))))
+                if (handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h), isFirst)))
                 {
                     return true;
                 }
@@ -3159,7 +3259,7 @@ internal sealed class CodeEditorSurface : IDisposable
         if (!hasHoverConsumer) return;
 
         if (local.X < 0 || local.X >= _gutterWidth
-            || !TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h))
+            || !TryResolveGutterLine(vm, local.Y, out var viewLine, out var modelLine, out var y, out var h, out var isFirst))
         {
             ClearGutterColumnHover();
             return;
@@ -3194,7 +3294,7 @@ internal sealed class CodeEditorSurface : IDisposable
             var hitRight = x + w;
             if (local.X >= hitLeft && local.X < hitRight)
             {
-                handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h)));
+                handler(new CodeEditorGutterPointerEvent(e, viewLine, modelLine, new Rect((float)x, (float)y, (float)w, (float)h), isFirst));
             }
             else
             {
@@ -3224,6 +3324,7 @@ internal sealed class CodeEditorSurface : IDisposable
         _lastHoverLocal = new Point(float.NaN, float.NaN);
         _lastHoverModifiers = KeyModifiers.None;
         ClearGutterColumnHover();
+        _editor.SetSurfaceHoverCursor(CodeEditorSurfaceCursor.Text);
         if (_hoveringMinimap)
         {
             _hoveringMinimap = false;

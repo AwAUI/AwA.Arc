@@ -75,15 +75,13 @@ internal sealed class FindController : ICodeEditorContribution
         _styleCurrent = editor.DecorationStyles.Register(CurrentMatchClass, new CodeEditorDecorationStyle
         {
             Background = CodeEditorThemeColor.FindMatch,
-            Border = DecorationBrush.From(AwAUI.Color.FromRgba(0xFF, 0xB3, 0x47, 0xF0)),
+            Border = CodeEditorThemeColor.FindMatchBorder,
             BorderThickness = 1.5,
             InlineCornerRadius = 2,
         });
         _styleOther = editor.DecorationStyles.Register(OtherMatchClass, new CodeEditorDecorationStyle
         {
             Background = CodeEditorThemeColor.FindMatchHighlight,
-            Border = CodeEditorThemeColor.FindMatch,
-            BorderThickness = 1,
             InlineCornerRadius = 2,
         });
         _editor.DidChangeModelContent += OnModelChanged;
@@ -92,6 +90,7 @@ internal sealed class FindController : ICodeEditorContribution
     public bool IsOpen => _isOpen;
     public int MatchCount => _matches.Count;
     public int CurrentMatchIndex => _currentIndex;
+    public TextRange? CurrentMatchRange => _isOpen && _currentIndex >= 0 && _currentIndex < _matches.Count ? _matches[_currentIndex].Range : null;
     public string Query => _query;
     public bool FindInSelection => _findInSelection;
     public TextRange? SearchScope => _searchScope;
@@ -152,6 +151,7 @@ internal sealed class FindController : ICodeEditorContribution
         _searchScope = null;
         _findVisibleKey.Set(false);
         ClearDecorations();
+        _editor.Surface.InvalidateLayers(CodeEditorLayers.Selection);
         _editor.SetOverlay(Id, null);
         _editor.FocusEditor();
     }
@@ -301,6 +301,7 @@ internal sealed class FindController : ICodeEditorContribution
             }));
         }
         _decorationIds = [.. _editor.Model.DeltaDecorations(_decorationIds, decs)];
+        _editor.Surface.InvalidateLayers(CodeEditorLayers.Selection);
     }
 
     private void ClearDecorations()
@@ -321,12 +322,12 @@ internal sealed class FindController : ICodeEditorContribution
             : $"{_currentIndex + 1} of {_matches.Count}";
 
         var toggleClass = (bool active) => ArcParts.Cn(
-            "px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer border",
+            "shrink-0 px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer border",
             active ? "border-accent bg-accent-subtle text-accent-strong font-semibold" : "border-transparent text-secondary hover:bg-surface-muted");
 
         var searchRow = new Div
         {
-            Class = "flex items-center gap-1.5",
+            Class = "flex flex-wrap items-center gap-1.5 min-w-0 max-w-full",
             OnKeyDown = e =>
             {
                 if (e.Key == "Enter")
@@ -351,7 +352,7 @@ internal sealed class FindController : ICodeEditorContribution
                     Size = ControlSize.Small,
                     Value = _query,
                     Placeholder = "Find",
-                    Class = "w-48 shrink-0",
+                    Class = "w-48 shrink min-w-[96px] max-w-full",
                     OnInput = e => SetQuery(e.Value),
                 },
                 new UIButton { Class = toggleClass(_matchCase), OnClick = _ => { _matchCase = !_matchCase; RefreshMatches(true); _editor.InvalidateOverlays(); }, Children = [new UIText("Aa")] },
@@ -377,10 +378,10 @@ internal sealed class FindController : ICodeEditorContribution
                     },
                     Children = [new UIText("Sel")],
                 },
-                new UIText(status) { Class = "min-w-[54px] text-center text-[11px] text-muted tabular-nums" },
-                new UIButton { Class = "px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MovePrevious(), Children = [new UIText("↑")] },
-                new UIButton { Class = "px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MoveNext(), Children = [new UIText("↓")] },
-                new UIButton { Class = "px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => Close(), Children = [new UIText("×")] },
+                new UIText(status) { Class = "shrink-0 min-w-[54px] text-center text-[11px] text-muted tabular-nums" },
+                new UIButton { Class = "shrink-0 px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MovePrevious(), Children = [new UIText("↑")] },
+                new UIButton { Class = "shrink-0 px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => MoveNext(), Children = [new UIText("↓")] },
+                new UIButton { Class = "shrink-0 px-1.5 py-0.5 rounded text-xs text-secondary hover:bg-surface-muted cursor-pointer", OnClick = _ => Close(), Children = [new UIText("×")] },
             ],
         };
 
@@ -389,7 +390,7 @@ internal sealed class FindController : ICodeEditorContribution
         {
             rows.Add(new Div
             {
-                Class = "flex items-center gap-1.5 mt-1.5",
+                Class = "flex flex-wrap items-center gap-1.5 mt-1.5 min-w-0 max-w-full",
                 OnKeyDown = e =>
                 {
                     if (e.Key == "Enter") { e.PreventDefault(); e.StopPropagation(); ReplaceCurrent(); }
@@ -402,22 +403,24 @@ internal sealed class FindController : ICodeEditorContribution
                         Size = ControlSize.Small,
                         Value = _replaceText,
                         Placeholder = "Replace",
-                        Class = "w-48 shrink-0",
+                        Class = "w-48 shrink min-w-[96px] max-w-full",
                         OnInput = e => { _replaceText = e.Value; _editor.InvalidateOverlays(); },
                     },
-                    new UIButton { Class = "px-2 py-1 rounded-control border border-border text-[11px] text-foreground hover:bg-surface-muted cursor-pointer", OnClick = _ => ReplaceCurrent(), Children = [new UIText("Replace")] },
-                    new UIButton { Class = "px-2 py-1 rounded-control border border-border text-[11px] text-foreground hover:bg-surface-muted cursor-pointer", OnClick = _ => ReplaceAll(), Children = [new UIText("All")] },
+                    new UIButton { Class = "shrink-0 px-2 py-1 rounded-control border border-border text-[11px] text-foreground hover:bg-surface-muted cursor-pointer", OnClick = _ => ReplaceCurrent(), Children = [new UIText("Replace")] },
+                    new UIButton { Class = "shrink-0 px-2 py-1 rounded-control border border-border text-[11px] text-foreground hover:bg-surface-muted cursor-pointer", OnClick = _ => ReplaceAll(), Children = [new UIText("All")] },
                 ],
             });
         }
 
-        return new Div
+        var overlay = new Div
         {
-            Style = "position:absolute;top:8px;right:20px;z-index:40;",
-            Class = "rounded-panel border border-border bg-surface-raised p-2 shadow-floating",
+            Style = "position:absolute;top:8px;right:20px;max-width:calc(100% - 28px);box-sizing:border-box;z-index:40;",
+            Class = "rounded-panel border border-border bg-surface-raised p-2 shadow-floating overflow-hidden",
             OnPointerDown = e => e.StopPropagation(),
             Children = rows,
         };
+        overlay.Attributes["data-slot"] = "arc-code-editor-find";
+        return overlay;
     }
 
     public void Dispose()

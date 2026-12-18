@@ -214,7 +214,15 @@ public sealed partial class CodeEditor
         glyphMargin.Draw = DrawGlyphMargin;
         glyphMargin.PointerPressed = OnGlyphMarginPointerPressed;
         glyphMargin.PointerMoved = OnGlyphMarginPointerMoved;
+        glyphMargin.IsInteractive = IsGlyphMarginInteractive;
     }
+
+    private bool IsGlyphMarginInteractive(int modelLine, bool isFirstOfModelLine) =>
+        isFirstOfModelLine
+        && _gutterLineClicked is not null
+        && !Model.IsDisposed()
+        && modelLine >= 1
+        && modelLine <= Model.GetLineCount();
 
     private void ResetDebugGutterTransientState()
     {

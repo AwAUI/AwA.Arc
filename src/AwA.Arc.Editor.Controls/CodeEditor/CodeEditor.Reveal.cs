@@ -10,6 +10,18 @@ public sealed partial class CodeEditor
     // Coordinates are already mapped to this view's folded and wrapped lines.
     private sealed class RevealHandler(CodeEditor editor) : ViewEventHandler
     {
+        public override bool OnFlushed(ViewFlushedEvent e)
+        {
+            editor.Surface.InvalidateLineCache();
+            return false;
+        }
+
+        public override bool OnLineMappingChanged(ViewLineMappingChangedEvent e)
+        {
+            editor.Surface.InvalidateLineCache();
+            return false;
+        }
+
         public override bool OnRevealRangeRequest(ViewRevealRangeRequestEvent e)
         {
             if (editor.ViewModel is not { } view) return false;

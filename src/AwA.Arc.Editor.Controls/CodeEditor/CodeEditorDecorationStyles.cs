@@ -14,6 +14,7 @@ internal enum CodeEditorThemeColor
     Hint,
     Muted,
     FindMatch,
+    FindMatchBorder,
     FindMatchHighlight,
     FindRangeHighlight,
     WordHighlight,
