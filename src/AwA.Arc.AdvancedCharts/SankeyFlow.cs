@@ -36,7 +36,7 @@ public sealed partial class SankeyFlow : Component
     private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
 
     // Discrete states (only mutate on explicit particle toggle click or crossing the 420px upright breakpoint)
-    private readonly State<bool> _particlesEnabled = new(true);
+    private State<bool> _particlesEnabled = new(true);
     private readonly State<bool> _uprightState = new(false);
     private readonly Ref<Element> _surfaceRef = new();
     private readonly SankeyFlowRenderer _renderer = new();
@@ -424,7 +424,7 @@ public sealed partial class SankeyFlow : Component
             _particlesInitialized = true;
             _lastPropParticles = Particles;
             _lastPropIsParticlesEnabled = IsParticlesEnabled;
-            _particlesEnabled.Value = propParticles;
+            _particlesEnabled = new(propParticles);
         }
         else if (_lastPropIsParticlesEnabled != IsParticlesEnabled || _lastPropParticles != Particles)
         {
@@ -432,7 +432,7 @@ public sealed partial class SankeyFlow : Component
             _lastPropParticles = Particles;
             if (_particlesEnabled.Peek() != propParticles)
             {
-                _particlesEnabled.Value = propParticles;
+                _particlesEnabled = new(propParticles);
             }
         }
 

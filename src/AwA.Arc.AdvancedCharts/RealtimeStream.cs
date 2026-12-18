@@ -42,7 +42,7 @@ public sealed partial class RealtimeStream : Component
     private static readonly string[] s_simCauses = ["Cache flush", "Retry burst", "Slow replica", "Cold start"];
 
     // Discrete button-toggle state (mutates ONLY on explicit user pause/resume click or key)
-    private readonly State<bool> _pausedButtonState = new(false);
+    private State<bool> _pausedButtonState = new(false);
 
     // Surface refs for zero-DOM-rebuild repainting
     private readonly Ref<Element> _plotSurfaceRef = new();
@@ -1970,20 +1970,8 @@ public sealed partial class RealtimeStream : Component
             _pauseInitialized = true;
             _explicitPaused = IsPaused || !AutoStart;
             _lastPropIsPaused = IsPaused;
-            _pausedButtonState.Value = _explicitPaused;
+            _pausedButtonState = new(_explicitPaused);
             _isHeld = _explicitPaused;
-        }
-        else if (IsPaused != _lastPropIsPaused)
-        {
-            _lastPropIsPaused = IsPaused;
-            SetExplicitPaused(IsPaused, fromUserAction: false);
-            _pausedButtonState.Value = _explicitPaused;
-        }
-
-        if (!EffectivePauseOnHover && _hoverHold)
-        {
-            _hoverHold = false;
-            SyncHold(RealtimeStreamHoldReason.Pointer);
         }
 
         if (!ReferenceEquals(Points, _lastPointsRef))
@@ -2084,11 +2072,24 @@ public sealed partial class RealtimeStream : Component
     {
         _buildCount++;
         var tokens = ArcThemeManager.Tokens;
-        _ = _pausedButtonState.Value;
         SyncPropsOnBuild();
+        _ = _pausedButtonState.Value;
 
         UseEffect(() =>
         {
+            if (IsPaused != _lastPropIsPaused)
+            {
+                _lastPropIsPaused = IsPaused;
+                SetExplicitPaused(IsPaused, fromUserAction: false);
+                _pausedButtonState.Value = _explicitPaused;
+            }
+
+            if (!EffectivePauseOnHover && _hoverHold)
+            {
+                _hoverHold = false;
+                SyncHold(RealtimeStreamHoldReason.Pointer);
+            }
+
             if (IsFullMotion && !IsEmpty)
             {
                 EnsureLoop();
@@ -2098,7 +2099,7 @@ public sealed partial class RealtimeStream : Component
                 EnsureLoop();
             }
             return null;
-        });
+        }, IsPaused, EffectivePauseOnHover);
 
         _plotPaintDelegate ??= PaintPlotSurface;
         _plotBoxChangedDelegate ??= OnPlotBoxChanged;

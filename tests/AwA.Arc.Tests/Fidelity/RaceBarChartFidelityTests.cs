@@ -362,6 +362,7 @@ public sealed class RaceBarChartFidelityTests
             for (int i = 0; i < 60; i++) host.AdvanceClock(16);
             var logText = host.FindAll(e => e.TextContent.Contains("leads", StringComparison.Ordinal)).Last();
             Assert.Equal("Q4 2026: Harbour Road leads", logText.TextContent);
+            Assert.Empty(host.Diagnostics);
         }
 
         // 6. Empty state renders cleanly with disabled Play button

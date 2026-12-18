@@ -343,18 +343,6 @@ public sealed partial class BranchGraph : Component
             EnsureLoop();
         }
 
-        if (Strategy != _lastControlledStrategy)
-        {
-            _lastControlledStrategy = Strategy;
-            if (Strategy.HasValue)
-            {
-                StopCycle();
-                _strategy.Value = Strategy.Value;
-                _engine.GoTo(Strategy.Value, Animates);
-                EnsureLoop();
-            }
-        }
-
         if (!_hasLastSelectedCommitProp || !ReferenceEquals(_lastSelectedCommitProp, SelectedCommit))
         {
             _lastSelectedCommitProp = SelectedCommit;
@@ -603,6 +591,21 @@ public sealed partial class BranchGraph : Component
     protected override Node Build()
     {
         SyncProps();
+        UseEffect(() =>
+        {
+            if (Strategy != _lastControlledStrategy)
+            {
+                _lastControlledStrategy = Strategy;
+                if (Strategy.HasValue)
+                {
+                    StopCycle();
+                    _strategy.Value = Strategy.Value;
+                    _engine.GoTo(Strategy.Value, Animates);
+                    EnsureLoop();
+                }
+            }
+            return null;
+        }, Strategy);
         var tokens = ArcThemeManager.Tokens;
         var labels = EffectiveLabels;
         var strat = Strategy ?? _strategy.Value;

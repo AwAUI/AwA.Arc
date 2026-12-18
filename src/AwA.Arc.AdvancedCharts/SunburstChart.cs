@@ -35,7 +35,7 @@ public sealed partial class SunburstChart : Component
     }
 
     // Discrete zoom focus state (only mutates on actual drill-down / zoom-out or controlled FocusedId change)
-    private readonly State<string?> _focusedId = new((string?)null);
+    private State<string?> _focusedId = new((string?)null);
     private readonly Ref<Element> _surfaceRef = new();
     private readonly SunburstRenderer _renderer = new();
     private readonly SunburstSpringArray _springs = new();
@@ -390,11 +390,11 @@ public sealed partial class SunburstChart : Component
             if (FocusedId is not null)
             {
                 _lastPropFocusedId = FocusedId;
-                _focusedId.Value = FocusedId;
+                _focusedId = new(FocusedId);
             }
             else if (DefaultFocusedId is not null)
             {
-                _focusedId.Value = DefaultFocusedId;
+                _focusedId = new(DefaultFocusedId);
             }
         }
         else if (!string.Equals(_lastPropFocusedId, FocusedId, StringComparison.Ordinal))
@@ -404,7 +404,7 @@ public sealed partial class SunburstChart : Component
             if (!string.Equals(_focusedId.Peek(), propNext, StringComparison.Ordinal))
             {
                 var prevCenter = _center;
-                _focusedId.Value = propNext;
+                _focusedId = new(propNext);
                 if (_hasInitialTree)
                 {
                     var nextCenter = ResolveCenter(propNext);
