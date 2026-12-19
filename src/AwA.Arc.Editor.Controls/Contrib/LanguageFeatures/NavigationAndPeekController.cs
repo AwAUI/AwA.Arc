@@ -253,6 +253,24 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
     {
         if (locations.Count == 0) return;
 
+        if (locations.Count > 1)
+        {
+            var deduped = new List<LocationLink>(locations.Count);
+            var seen = new HashSet<(string Uri, int StartLine, int StartCol)>();
+            for (var i = 0; i < locations.Count; i++)
+            {
+                var loc = locations[i];
+                var sel = loc.TargetSelectionRange ?? loc.Range;
+                var uriKey = loc.Uri is null ? string.Empty : (loc.Uri.IsAbsoluteUri ? loc.Uri.AbsoluteUri : loc.Uri.OriginalString);
+                if (seen.Add((uriKey, sel.StartLineNumber, sel.StartColumn)))
+                {
+                    deduped.Add(loc);
+                }
+            }
+            locations = deduped;
+            if (locations.Count == 0) return;
+        }
+
         if (!forcePeek && locations.Count == 1)
         {
             await NavigateToLocationAsync(locations[0]).ConfigureAwait(false);

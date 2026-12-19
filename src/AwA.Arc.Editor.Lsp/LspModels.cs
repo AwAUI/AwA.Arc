@@ -178,6 +178,8 @@ public static class LspMetadataUriHelper
             return new Uri(string.Empty, UriKind.Relative);
         }
 
+        uri = UnescapeWindowsDriveColon(uri);
+
         if (Uri.TryCreate(uri, UriKind.Absolute, out var absolute))
         {
             return absolute;
@@ -203,6 +205,32 @@ public static class LspMetadataUriHelper
         }
 
         return new Uri(EscapeUnsafeUriCharacters(uri), UriKind.Relative);
+    }
+
+    private static string UnescapeWindowsDriveColon(string uri)
+    {
+        var prefixLen = 0;
+        if (uri.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+        {
+            prefixLen = "file:///".Length;
+        }
+        else if (uri.StartsWith("file://localhost/", StringComparison.OrdinalIgnoreCase))
+        {
+            prefixLen = "file://localhost/".Length;
+        }
+
+        if (prefixLen > 0
+            && uri.Length >= prefixLen + 4
+            && char.IsAsciiLetter(uri[prefixLen])
+            && uri[prefixLen + 1] == '%'
+            && uri[prefixLen + 2] == '3'
+            && (uri[prefixLen + 3] == 'A' || uri[prefixLen + 3] == 'a')
+            && (uri.Length == prefixLen + 4 || uri[prefixLen + 4] == '/'))
+        {
+            return string.Concat(uri.AsSpan(0, prefixLen + 1), ":", uri.AsSpan(prefixLen + 4));
+        }
+
+        return uri;
     }
 
     private static string EscapeUnsafeUriCharacters(string text)
