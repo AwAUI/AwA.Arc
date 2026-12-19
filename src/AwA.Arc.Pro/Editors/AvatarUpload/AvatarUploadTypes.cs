@@ -133,6 +133,9 @@ public sealed class AvatarUploadLabels
         return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
     }
 
+    internal static AvatarUploadLabels ResolveCached(LocalizationManager localization) =>
+        FromLocalization(localization);
+
     private static AvatarUploadLabels CreateLocalized(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);

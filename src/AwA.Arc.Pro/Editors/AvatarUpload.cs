@@ -163,7 +163,7 @@ public sealed partial class AvatarUpload : Component
     [System.Diagnostics.CodeAnalysis.AllowNull]
     public AvatarUploadLabels Labels
     {
-        get => _labelsOverride ?? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        get => _labelsOverride ?? AvatarUploadLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         set { _labelsOverride = value; }
     }
 
@@ -764,7 +764,6 @@ public sealed partial class AvatarUpload : Component
     {
         BuildCount++;
         var tokens = ArcThemeManager.Tokens;
-        _ = _labelsOverride is null ? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels();
         var presets = EffectivePresets();
 
@@ -2087,8 +2086,7 @@ public sealed partial class AvatarUpload : Component
 
     private AvatarUploadState InitialState() => (Source is not null || DefaultHasPhoto) ? AvatarUploadState.Done : AvatarUploadState.Empty;
 
-    private AvatarUploadLabels EffectiveLabels() =>
-        Labels ?? AvatarUploadLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+    private AvatarUploadLabels EffectiveLabels() => Labels;
 
     private IReadOnlyList<AvatarUploadPreset> EffectivePresets() =>
         Presets is { Count: > 0 } custom ? custom : AvatarUploadTokens.DefaultPresets;

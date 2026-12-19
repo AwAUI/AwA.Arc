@@ -232,7 +232,7 @@ public sealed partial class WalletStack : Component
     [System.Diagnostics.CodeAnalysis.AllowNull]
     public WalletStackLabels Labels
     {
-        get => _labelsOverride ?? WalletStackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        get => _labelsOverride ?? WalletStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         set { _labelsOverride = value; }
     }
 
@@ -324,7 +324,6 @@ public sealed partial class WalletStack : Component
     {
         var tokens = ArcThemeManager.Tokens;
         var motion = ResolveMotionLevel(subscribe: true);
-        _ = _labelsOverride is null ? WalletStackLabels.FromLocalization(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var cards = Cards is { Count: > 0 } ? Cards : s_defaultCards;
         bool isDark = tokens.IsDark;
@@ -644,10 +643,25 @@ public sealed partial class WalletStack : Component
         styled.Attributes["data-dragging"] = _dragMode != DragMode.None ? "true" : "false";
         styled.Attributes["data-position"] = front.ToString(CultureInfo.InvariantCulture);
         _ = isDark;
+
+        UseEffect(() =>
+        {
+            if (_countWrapRef.Current is { } wrap)
+            {
+                int total = _activeCards.Count;
+                wrap.SetAttributeOverride("data-text", labels.CountBefore(total) + _countCurrent + labels.CountAfter(total));
+            }
+            if (_detailCard is { } detailCard)
+            {
+                SyncDetailAttributes(detailCard);
+            }
+            return null;
+        }, labels);
+
         return styled;
     }
 
-    private WalletStackLabels EffectiveLabels => Labels ?? WalletStackLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+    private WalletStackLabels EffectiveLabels => Labels;
 
     private ArcMotionLevel ResolveMotionLevel(bool subscribe)
     {

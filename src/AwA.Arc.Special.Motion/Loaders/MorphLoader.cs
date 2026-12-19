@@ -86,7 +86,7 @@ public sealed partial class MorphLoader : Component
     [System.Diagnostics.CodeAnalysis.AllowNull]
     public MorphLoaderLabels Labels
     {
-        get => _labelsOverride ?? MorphLoaderLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        get => _labelsOverride ?? MorphLoaderLabels.ResolveCached(ArcLocalization.ResolveManager(this));
         set { _labelsOverride = value; }
     }
 
@@ -135,7 +135,7 @@ public sealed partial class MorphLoader : Component
     internal bool IsPulsing => _pulseTimer is not null;
     internal double PulseOpacity => _pulseTimer is not null ? MorphLoaderShapes.BusyPulseOpacity(_pulse) : 1.0;
     internal Color InkColor => _inkColor;
-    internal string SpokenName => Label ?? (Labels ?? MorphLoaderLabels.FromLocalization(ArcLocalization.ResolveManager(this))).For(Status);
+    internal string SpokenName => Label ?? Labels.For(Status);
 
     /// <summary>Advances the motion by <paramref name="seconds"/> as one frame would (for deterministic unit tests).</summary>
     internal bool Advance(double seconds) => OnFrame(seconds);

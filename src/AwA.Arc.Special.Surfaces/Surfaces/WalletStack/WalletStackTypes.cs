@@ -61,6 +61,12 @@ public sealed class WalletStackLabels
     public static WalletStackLabels FromLocalization(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static WalletStackLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
         return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
     }
 

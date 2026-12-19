@@ -42,6 +42,12 @@ public sealed class MorphLoaderLabels
     public static MorphLoaderLabels FromLocalization(LocalizationManager localization)
     {
         ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static MorphLoaderLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
         return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
     }
 

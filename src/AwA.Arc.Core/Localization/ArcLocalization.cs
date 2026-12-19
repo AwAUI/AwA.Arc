@@ -34,6 +34,7 @@ public static class ArcLocalization
         public int CacheVersion = -1;
         public int SourcesVersion = -1;
         public bool HasSources;
+        public bool InvariantFallbackAdded;
     }
 
     /// <summary>
@@ -60,16 +61,58 @@ public static class ArcLocalization
 
     private static CultureInfo CreateInvariantNamedCulture(string name)
     {
-        if (string.Equals(name, "en", StringComparison.OrdinalIgnoreCase))
+        // Under invariant globalization AwAUI.Localization cannot construct CultureInfo instances for named
+        // cultures. Keep the requested name so host-provided catalogs (ja, fr, ...) still match, and build a
+        // parent chain for locality fallback (zh-CN -> zh-Hans -> en, zh-TW -> zh-Hant -> en, ja-JP -> ja -> en).
+        string canonical = CanonicalizeInvariantCultureName(name);
+        if (string.Equals(canonical, "en", StringComparison.OrdinalIgnoreCase))
         {
-            return new NamedCulture("en", CultureInfo.InvariantCulture);
+            return new NamedCulture(canonical, CultureInfo.InvariantCulture);
         }
-        // Called only after GetCulture's s_cultures.GetOrAdd; normalize zh aliases to zh-Hans and fall back to en.
+        string? parentName = InvariantParentName(canonical);
+        CultureInfo parent = parentName is null ? CultureInfo.InvariantCulture : GetCulture(parentName);
+        return new NamedCulture(canonical, parent);
+    }
+
+    private static string CanonicalizeInvariantCultureName(string name)
+    {
+        if (string.Equals(name, "zh-Hans", StringComparison.OrdinalIgnoreCase)) return "zh-Hans";
+        if (string.Equals(name, "zh-Hant", StringComparison.OrdinalIgnoreCase)) return "zh-Hant";
+        return name;
+    }
+
+    private static string? InvariantParentName(string name)
+    {
         if (name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
         {
-            return s_cultures.GetOrAdd("zh-Hans", static _ => new NamedCulture("zh-Hans", GetCulture("en")));
+            bool traditional = name.IndexOf("-Hant", StringComparison.OrdinalIgnoreCase) >= 0
+                || HasSubtag(name, "TW", StringComparison.OrdinalIgnoreCase)
+                || HasSubtag(name, "HK", StringComparison.OrdinalIgnoreCase)
+                || HasSubtag(name, "MO", StringComparison.OrdinalIgnoreCase);
+            if (traditional)
+            {
+                return string.Equals(name, "zh-Hant", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-Hant";
+            }
+            return string.Equals(name, "zh-Hans", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-Hans";
         }
-        return s_cultures.GetOrAdd("en", static _ => new NamedCulture("en", CultureInfo.InvariantCulture));
+        if (string.Equals(name, "en", StringComparison.OrdinalIgnoreCase)) return null;
+        int dash = name.LastIndexOf('-');
+        if (dash > 0) return name.Substring(0, dash);
+        return "en";
+    }
+
+    private static bool HasSubtag(string name, string subtag, StringComparison comparison)
+    {
+        int start = 0;
+        while (start <= name.Length)
+        {
+            int next = name.IndexOf('-', start);
+            ReadOnlySpan<char> part = next < 0 ? name.AsSpan(start) : name.AsSpan(start, next - start);
+            if (part.Equals(subtag.AsSpan(), comparison)) return true;
+            if (next < 0) break;
+            start = next + 1;
+        }
+        return false;
     }
 
     private sealed class NamedCulture : CultureInfo
@@ -119,6 +162,7 @@ public static class ArcLocalization
     public static LocalizationManager AddArcLocalization(this LocalizationManager manager, params Assembly[] assemblies)
     {
         ArgumentNullException.ThrowIfNull(manager);
+        EnsureInvariantFallback(manager);
         if (assemblies is not null)
         {
             for (int i = 0; i < assemblies.Length; i++)
@@ -127,6 +171,83 @@ public static class ArcLocalization
             }
         }
         return manager;
+    }
+
+    private static void EnsureInvariantFallback(LocalizationManager manager)
+    {
+        var state = s_states.GetValue(manager, static _ => new ManagerState());
+        lock (state.Gate)
+        {
+            if (state.InvariantFallbackAdded) return;
+            state.InvariantFallbackAdded = true;
+        }
+        manager.AddSource(new InvariantFallbackSource(manager));
+    }
+
+    /// <summary>
+    /// Restores culture-parent fallback for <see cref="NamedCulture"/> under invariant globalization: the upstream
+    /// manager rebuilds fallback chains through <c>CultureInfo.GetCultureInfo</c>, which only resolves invariant
+    /// culture in that mode. This bridge loads parent cultures directly from the manager's other sources, preserving
+    /// source priority and built-in/custom catalog precedence.
+    /// </summary>
+    private sealed class InvariantFallbackSource : LocalizationSource
+    {
+        private readonly LocalizationManager _manager;
+
+        public InvariantFallbackSource(LocalizationManager manager)
+        {
+            _manager = manager;
+            Name = "arc:invariant-fallback";
+        }
+
+        public override IReadOnlyList<string> GetAvailableCultures() => Array.Empty<string>();
+
+        public override LocalizationCatalog? Load(CultureInfo culture)
+        {
+            if (culture is not NamedCulture named || named.Parent.Name.Length == 0)
+            {
+                return null;
+            }
+            var parents = new List<CultureInfo>();
+            for (CultureInfo? parent = named.Parent; parent is not null && parent.Name.Length > 0; parent = parent.Parent)
+            {
+                parents.Add(parent);
+            }
+            if (parents.Count == 0) return null;
+
+            var sources = _manager.Sources;
+            int selfIndex = -1;
+            for (int i = 0; i < sources.Count; i++)
+            {
+                if (ReferenceEquals(sources[i], this)) { selfIndex = i; break; }
+            }
+
+            var merged = new LocalizationCatalog(culture);
+            for (int p = parents.Count - 1; p >= 0; p--)
+            {
+                CultureInfo parentCulture = parents[p];
+                var layer = new LocalizationCatalog(parentCulture);
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    if (ReferenceEquals(sources[i], this)) continue;
+                    LocalizationCatalog? catalog = sources[i].Load(parentCulture);
+                    if (catalog is { Count: > 0 }) layer.Merge(catalog);
+                }
+                if (layer.Count > 0) merged.Merge(layer);
+            }
+
+            // Sources registered before this bridge have already contributed direct current-culture entries;
+            // remove matching fallback keys so the direct entries are not shadowed.
+            for (int i = 0; i < selfIndex; i++)
+            {
+                LocalizationCatalog? direct = sources[i].Load(culture);
+                if (direct is { Count: > 0 })
+                {
+                    foreach (string key in direct.Keys) merged.Remove(key);
+                }
+            }
+            return merged.Count > 0 ? merged : null;
+        }
     }
 
     private static readonly LocalizationManager s_untouchedManager =

@@ -185,7 +185,37 @@ public sealed partial class ArcLocalizationTests
 
 
     [Fact]
-    public void Catalogs_register_per_package_and_cache_per_culture()
+    public void Culture_helpers_preserve_custom_languages_and_script_parents()
+    {
+        using var manager = ArcLocalization.CreateManager(
+            ArcLocalization.GetCulture("zh-Hans"),
+            ArcLocalization.GetCulture("en"));
+        manager.AddArcLocalization(typeof(WalletStackLabels).Assembly);
+        var translated = new DictionaryLocalizationSource();
+        translated.Add("ja", "arc.WalletStack.AllCards", "すべてのカード");
+        translated.Add("fr", "arc.WalletStack.AllCards", "Toutes les cartes");
+        translated.Add("zh-Hant", "arc.WalletStack.AllCards", "所有卡片");
+        manager.AddSource(translated);
+
+        manager.SetArcCulture("ja-JP");
+        Assert.Equal("ja-JP", manager.Culture.Name);
+        Assert.Equal("すべてのカード", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        manager.SetArcCulture("fr");
+        Assert.Equal("fr", manager.Culture.Name);
+        Assert.Equal("Toutes les cartes", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        manager.SetArcCulture("zh-TW");
+        Assert.Equal("zh-TW", manager.Culture.Name);
+        Assert.Equal("所有卡片", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        manager.SetArcCulture("zh-CN");
+        Assert.Equal("zh-CN", manager.Culture.Name);
+        Assert.Equal("全部卡片", WalletStackLabels.FromLocalization(manager).AllCards);
+    }
+
+    [Fact]
+    public void Catalogs_register_per_package_and_public_factories_do_not_alias_cache()
     {
         using var manager = ArcLocalization.CreateManager(ArcLocalization.GetCulture("en"));
         Assert.Empty(manager.Sources);
@@ -194,22 +224,23 @@ public sealed partial class ArcLocalizationTests
         Assert.Contains(manager.Sources, s => s.Name is not null && s.Name.Contains("AwA.Arc.Special.Surfaces", StringComparison.Ordinal));
         Assert.DoesNotContain(manager.Sources, s => s.Name is not null && s.Name.Contains("AwA.Arc.Pro", StringComparison.Ordinal));
 
-        var enLabels = WalletStackLabels.FromLocalization(manager);
-        Assert.Same(enLabels, WalletStackLabels.FromLocalization(manager));
+        var first = WalletStackLabels.FromLocalization(manager);
+        var second = WalletStackLabels.FromLocalization(manager);
+        Assert.NotSame(first, second);
+        first.AllCards = "Mutated";
+        Assert.Equal("All cards", second.AllCards);
+
+        manager.SetArcCulture("zh-Hans");
+        Assert.Equal("全部卡片", WalletStackLabels.FromLocalization(manager).AllCards);
+        manager.SetArcCulture("en");
+
+        var avatarA = AvatarUploadLabels.FromLocalization(manager);
+        var avatarB = AvatarUploadLabels.FromLocalization(manager);
+        Assert.Same(avatarA, avatarB);
 
         manager.AddArcLocalization(typeof(AvatarUploadLabels).Assembly);
         Assert.Contains(manager.Sources, s => s.Name is not null && s.Name.Contains("AwA.Arc.Pro", StringComparison.Ordinal));
-        Assert.Equal(2, manager.Sources.Count);
-        enLabels = WalletStackLabels.FromLocalization(manager);
-        Assert.Same(enLabels, WalletStackLabels.FromLocalization(manager));
-
-        manager.SetArcCulture("zh-Hans");
-        var zhLabels = WalletStackLabels.FromLocalization(manager);
-        Assert.Equal("全部卡片", zhLabels.AllCards);
-        Assert.Same(zhLabels, WalletStackLabels.FromLocalization(manager));
-
-        manager.SetArcCulture("en");
-        Assert.Same(enLabels, WalletStackLabels.FromLocalization(manager));
+        Assert.Contains(manager.Sources, s => s.Name is not null && s.Name.Contains("AwA.Arc.Special.Surfaces", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -229,12 +260,22 @@ public sealed partial class ArcLocalizationTests
         Assert.Contains(host.FindAll(e => e.Tag == "button"), e => e.TextContent.Contains("Upload photo", StringComparison.Ordinal));
         Assert.Contains(host.FindAll(e => e.TextContent == "Done"), _ => true);
         Assert.Equal("All cards", wallet.Labels.AllCards);
+        Assert.Same(wallet.Labels, wallet.Labels);
+        var mutable = WalletStackLabels.FromLocalization(manager);
+        mutable.AllCards = "Mutated";
+        Assert.Equal("All cards", wallet.Labels.AllCards);
+        Assert.Contains(" of ", host.FindBySlot("arc-wallet-stack-count")!.GetAttribute("data-text"));
+        wallet.Open(0);
+        host.Frame();
+        Assert.Contains("activity", host.FindBySlot("arc-wallet-stack-detail")!.GetAttribute("aria-label"));
 
         manager.SetArcCulture("zh-Hans");
         host.Frame();
         Assert.True(avatar.BuildCount > 1, $"avatar builds={avatar.BuildCount}, diags={string.Join(" | ", host.Diagnostics)}");
         Assert.Equal("上传照片", avatar.Labels.Upload);
         Assert.Equal("全部卡片", wallet.Labels.AllCards);
+        Assert.Contains("共", host.FindBySlot("arc-wallet-stack-count")!.GetAttribute("data-text"));
+        Assert.Contains("活动记录", host.FindBySlot("arc-wallet-stack-detail")!.GetAttribute("aria-label"));
         var buttons = host.FindAll(e => e.Tag == "button");
         Assert.True(buttons.Any(e => e.TextContent.Contains("上传照片", StringComparison.Ordinal)),
             "buttons=" + string.Join(" || ", buttons.Select(b => b.TextContent)));
