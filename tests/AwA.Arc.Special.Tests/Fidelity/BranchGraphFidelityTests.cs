@@ -48,6 +48,16 @@ public sealed class BranchGraphFidelityTests
     ];
 
     [Fact]
+    public void ControlledStrategy_MountsWithoutBuildWrites()
+    {
+        using var host = new SpecialTestHost();
+        var graph = new BranchGraph { Strategy = BranchGraphStrategy.Merge };
+        host.Mount(graph);
+        Assert.Equal(BranchGraphStrategy.Merge, graph.CurrentStrategy);
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+    }
+
+    [Fact]
     public void BranchGraphPlanAndModel_MatchOfficialArcTopologyLanesAndStrategies()
     {
         var commits = BranchGraphSamples.CreateCommits();

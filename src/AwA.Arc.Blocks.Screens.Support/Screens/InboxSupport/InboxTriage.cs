@@ -1059,6 +1059,7 @@ public sealed partial class InboxTriage : Component
 
     protected override void OnMount()
     {
+        UpdateHeaderReadout();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1266,7 +1267,6 @@ public sealed partial class InboxTriage : Component
         RecomputeVisible();
         _activeConversationId = _visibleConversations.Count > 0 ? _visibleConversations[0].Id : null;
         SnapActiveBand();
-        UpdateHeaderReadout();
     }
 
     private bool MatchesQueue(InboxConversation c, string queueId)

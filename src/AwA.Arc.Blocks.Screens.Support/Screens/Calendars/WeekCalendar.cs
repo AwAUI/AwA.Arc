@@ -162,7 +162,7 @@ public sealed partial class WeekCalendar : Component
     // Isolated leaf signals — NEVER read .Value inside WeekCalendar.Build() so the main shell builds once!
     private readonly State<string> _headerTitleState = new("");
     private readonly State<string> _headerWeekState = new("");
-    private readonly State<string> _viewModeState = new("week");
+    private State<string> _viewModeState = new("week");
     private readonly State<bool> _canTodayState = new(false);
     private readonly State<int> _sidebarVersionState = new(0);
     private readonly State<InspectorSnapshot?> _inspectorState = new((InspectorSnapshot?)null);
@@ -361,6 +361,7 @@ public sealed partial class WeekCalendar : Component
 
     protected override void OnMount()
     {
+        SyncHeaderSignals();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -411,10 +412,9 @@ public sealed partial class WeekCalendar : Component
         _cursorDate = _anchorDate;
         _miniMonth = new DateOnly(_anchorDate.Year, _anchorDate.Month, 1);
         _viewMode = NormalizeView(DefaultView);
-        _viewModeState.Value = _viewMode;
+        _viewModeState = new(_viewMode);
 
         RecomputeVisibleDays();
-        SyncHeaderSignals();
     }
 
     // ----------------------------------------------------------------- Build (runs once!)
@@ -3925,7 +3925,7 @@ public sealed partial class WeekCalendar : Component
 
     private sealed partial class InspectorLeaf : Component
     {
-        private readonly State<bool> _copied = new(false);
+        private State<bool> _copied = new(false);
         private string? _copiedForEventId;
 
         public WeekCalendar Owner { get; set; } = null!;
@@ -3940,7 +3940,7 @@ public sealed partial class WeekCalendar : Component
             if (!string.Equals(_copiedForEventId, ev.Id, StringComparison.Ordinal))
             {
                 _copiedForEventId = ev.Id;
-                if (_copied.Peek()) _copied.Value = false;
+                if (_copied.Peek()) _copied = new(false);
             }
             bool copied = _copied.Value;
 

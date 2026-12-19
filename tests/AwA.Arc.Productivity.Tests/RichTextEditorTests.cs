@@ -147,7 +147,10 @@ public sealed class RichTextEditorTests
             ShowToolbar = true,
             ShowStatusBar = true,
         };
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
         host.Mount(new Div { Class = "w-[1000px] p-4", Children = [editor] });
+        Assert.Empty(diagnostics);
 
         var surface = host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-surface").FirstOrDefault();
         Assert.NotNull(surface);

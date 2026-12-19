@@ -33,11 +33,11 @@ public sealed partial class DataGrid : Component
     private readonly State<Dictionary<string, DataGridFilter>> _filters = new(static () => new Dictionary<string, DataGridFilter>(StringComparer.Ordinal));
     private readonly State<List<string>> _groupBy = new(static () => new List<string>());
     private readonly State<HashSet<string>> _collapsedGroups = new(static () => new HashSet<string>(StringComparer.Ordinal));
-    private readonly State<HashSet<string>> _hiddenCols = new(static () => new HashSet<string>(StringComparer.Ordinal));
+    private State<HashSet<string>> _hiddenCols = new(static () => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<List<string>> _columnOrder = new(static () => new List<string>());
     private readonly State<Dictionary<string, DataGridPinSide>> _pinOverrides = new(static () => new Dictionary<string, DataGridPinSide>(StringComparer.Ordinal));
     private readonly State<Dictionary<string, double>> _colWidths = new(static () => new Dictionary<string, double>(StringComparer.Ordinal));
-    private readonly State<DataGridDensity> _density = new(DataGridDensity.Standard);
+    private State<DataGridDensity> _density = new(DataGridDensity.Standard);
     private readonly State<bool> _filterRowOpen = new(false);
     private readonly State<bool> _columnsMenuOpen = new(false);
     private readonly State<bool> _groupMenuOpen = new(false);
@@ -370,13 +370,13 @@ public sealed partial class DataGrid : Component
         if (!_initialized)
         {
             _initialized = true;
-            _density.Value = DefaultDensity;
+            _density = new(DefaultDensity);
             var initialHidden = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < store.ColumnCount; i++)
             {
                 if (store.Columns[i].Hidden) initialHidden.Add(store.Columns[i].Key);
             }
-            _hiddenCols.Value = initialHidden;
+            _hiddenCols = new(initialHidden);
             if (store.RowCount > 0 && store.ColumnCount > 0 && !_selection.HasSelection)
             {
                 _selection.SelectCell(0, 0);

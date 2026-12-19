@@ -334,6 +334,7 @@ public sealed class SunburstChartFidelityTests
                 FocusedId = "riverside-mystery", // leaf -> must resolve to its parent "riverside-fiction"!
             };
             host.Mount(leafFocusChart);
+            Assert.Empty(host.Diagnostics);
             Assert.Equal("riverside-fiction", leafFocusChart.CurrentFocusedId);
 
             leafFocusChart.ZoomTo("does-not-exist", SunburstFocusChangeSource.Code);

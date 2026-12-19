@@ -1107,6 +1107,7 @@ public sealed partial class SupportConversation : Component
 
     protected override void OnMount()
     {
+        SyncCounts();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1249,7 +1250,6 @@ public sealed partial class SupportConversation : Component
         _itemEnterCur = 1.0;
         _itemEnterVel = 0.0;
 
-        SyncCounts();
     }
 
     private void OpenConversationInternal(string id, bool clearUnread, bool animate)

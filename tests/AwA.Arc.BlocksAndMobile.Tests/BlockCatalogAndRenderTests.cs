@@ -11,6 +11,36 @@ public sealed class BlockCatalogAndRenderTests
     public static IEnumerable<object[]> AllCatalogBlocks()
         => BlockCatalog.AllBlocks.Select(b => new object[] { b.ClassName, b.Group, b.Slug });
 
+    [Theory]
+    [InlineData(nameof(MonthCalendar))]
+    [InlineData(nameof(WeekCalendar))]
+    [InlineData(nameof(KanbanBoard))]
+    [InlineData(nameof(ProjectBoard))]
+    [InlineData(nameof(DeliveryTracker))]
+    [InlineData(nameof(LayoutMorph))]
+    [InlineData(nameof(InvoiceStudio))]
+    [InlineData(nameof(ProductListing))]
+    [InlineData(nameof(InboxTriage))]
+    [InlineData(nameof(SupportConversation))]
+    public void Block_InitializesBindingsWithoutBuildWrites(string className)
+    {
+        using var host = new BlocksAndMobileHost();
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
+        Node block = className switch
+        {
+            nameof(DeliveryTracker) => new DeliveryTracker { InitialStage = 1 },
+            nameof(LayoutMorph) => new LayoutMorph { Items = [LayoutMorph.DefaultItems[0]] },
+            nameof(InvoiceStudio) => new InvoiceStudio { SenderName = "Acme" },
+            nameof(ProductListing) => new ProductListing { Title = "Catalog" },
+            nameof(InboxTriage) => new InboxTriage { DefaultConversations = [] },
+            nameof(SupportConversation) => new SupportConversation { CurrentAgentId = "alex" },
+            _ => BlockRegistry.Create(className),
+        };
+        host.Mount(block);
+        Assert.Empty(diagnostics);
+    }
+
     [Fact]
     public void Catalog_Taxonomy_MatchesExpectedCountsAndIntegrity()
     {

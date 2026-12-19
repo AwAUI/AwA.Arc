@@ -449,6 +449,7 @@ public sealed partial class RaceBarChart : Component
 
         UseEffect(() =>
         {
+            SyncPlaybackFromProps();
             if (!_initialized)
             {
                 _initialized = true;
@@ -471,7 +472,7 @@ public sealed partial class RaceBarChart : Component
             SyncRowAnchorAttributes();
             SyncAccessibilityAttributes();
             return null;
-        });
+        }, FrameIndex, IsPlaying);
 
         _paintStageDelegate ??= PaintStageSurface;
         _paintTimelineDelegate ??= PaintTimelineSurface;
@@ -777,7 +778,10 @@ public sealed partial class RaceBarChart : Component
                 _engine.Place(barCount, _readingItem, TickCount);
             }
         }
+    }
 
+    private void SyncPlaybackFromProps()
+    {
         // Controlled FrameIndex changes
         if (FrameIndex.HasValue && FrameIndex != _lastPropFrameIndex)
         {

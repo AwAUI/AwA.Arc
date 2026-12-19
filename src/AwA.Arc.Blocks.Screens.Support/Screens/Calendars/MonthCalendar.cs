@@ -951,6 +951,7 @@ public sealed partial class MonthCalendar : Component
 
     protected override void OnMount()
     {
+        UpdateHeaderBindings();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1277,7 +1278,6 @@ public sealed partial class MonthCalendar : Component
             _selectedDate = _today;
             _focusedDate = _today;
         }
-        UpdateHeaderBindings();
         RebuildWeeksIfDirty();
     }
 

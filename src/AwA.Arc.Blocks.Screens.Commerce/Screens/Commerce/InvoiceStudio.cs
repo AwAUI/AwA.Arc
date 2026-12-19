@@ -993,6 +993,7 @@ public sealed partial class InvoiceStudio : Component
 
     protected override void OnMount()
     {
+        UpdateHeaderBindings();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -1252,7 +1253,6 @@ public sealed partial class InvoiceStudio : Component
         for (int i = 0; i < balances.Count; i++) _clientOrder.Add(balances[i].Client.Id);
 
         UpdateTargetFractions(snapImmediately: true);
-        UpdateHeaderBindings();
     }
 
     private void UpdateHeaderBindings()

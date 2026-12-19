@@ -277,6 +277,7 @@ public sealed class RealtimeStreamFidelityTests
         Assert.NotNull(sw);
         host.Click(sw);
         Assert.Contains("Held (Request).", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Assert.Empty(host.Diagnostics);
 
         // Mount QueueDepthDemo and verify non-empty visual pixels
         using var qHost = new ArcTestHost(width: 720f, height: 320f);

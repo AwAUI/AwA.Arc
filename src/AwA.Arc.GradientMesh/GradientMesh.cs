@@ -41,7 +41,7 @@ public sealed partial class GradientMesh : Component
     private static readonly Stroke s_borderStroke = new(1.0f);
 
     private readonly State<int> _uiRevision = new(0);
-    private readonly State<int> _selectedIndex = new(0);
+    private State<int> _selectedIndex = new(0);
     private readonly State<bool> _hasEdited = new(false);
     private readonly State<bool> _isColorPickerOpen = new(false);
     private readonly State<string?> _copyFeedback = new((string?)null);
@@ -160,8 +160,16 @@ public sealed partial class GradientMesh : Component
         _sim.Dispose();
     }
 
-    private void EnsureInitializedAndSyncProps()
+    private void EnsureInitializedAndSyncProps(bool building = false)
     {
+        void SyncSelection(int index)
+        {
+            if (index == _selectedIndex.Peek()) return;
+            // Public commands also call this method outside Build and must notify subscribers.
+            if (building) _selectedIndex = new(index);
+            else _selectedIndex.Value = index;
+        }
+
         bool fullMotion = IsFullMotion;
         int clampedMax = Math.Clamp(MaxPoints, GradientMeshDefaults.MinPoints, GradientMeshDefaults.DefaultMaxPoints);
 
@@ -185,7 +193,7 @@ public sealed partial class GradientMesh : Component
 
             if (SelectedPointIndex is { } sel)
             {
-                _selectedIndex.Value = CoerceSelection(sel);
+                SyncSelection(CoerceSelection(sel));
             }
 
             _sim.SetMotionState(_workingAnimated, IsPaused, Speed, fullMotion);
@@ -209,7 +217,7 @@ public sealed partial class GradientMesh : Component
             var src = Points is { Count: > 0 } ? Points : GradientMeshDefaults.CreateDefaultPoints();
             LoadWorkingPoints(src, clampedMax);
             int coerced = CoerceSelection(_selectedIndex.Peek());
-            if (coerced != _selectedIndex.Peek()) _selectedIndex.Value = coerced;
+            SyncSelection(coerced);
             targetsDirty = true;
         }
         if (Math.Abs(_lastPropGrain - Grain) > 1e-6)
@@ -231,13 +239,13 @@ public sealed partial class GradientMesh : Component
         {
             _lastPropSelectedIndex = SelectedPointIndex;
             int coerced = CoerceSelection(nextSel);
-            if (coerced != _selectedIndex.Peek()) _selectedIndex.Value = coerced;
+            SyncSelection(coerced);
         }
         if (_workingPoints.Count > clampedMax)
         {
             _workingPoints.RemoveRange(clampedMax, _workingPoints.Count - clampedMax);
             int coerced = CoerceSelection(_selectedIndex.Peek());
-            if (coerced != _selectedIndex.Peek()) _selectedIndex.Value = coerced;
+            SyncSelection(coerced);
             targetsDirty = true;
         }
 
@@ -539,7 +547,7 @@ public sealed partial class GradientMesh : Component
     protected override Node Build()
     {
         _buildCount++;
-        EnsureInitializedAndSyncProps();
+        EnsureInitializedAndSyncProps(building: true);
         _ = _uiRevision.Value;
         var tokens = ArcThemeManager.Tokens;
         bool fullMotion = ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
