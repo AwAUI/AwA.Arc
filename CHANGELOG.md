@@ -2,6 +2,36 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.1] - 2026-12-19
+
+适配 **AwAUI `0.3.0-preview.1`** 的首个 0.3 预览版。主线围绕 AwAUI 0.3 的零配置应用构建器、统一平台服务入口 `Platform` 与自动主题接管机制完成全面适配。预览期间 API 仍可能调整。
+
+### 新特性
+
+- **主题接管声明与 `UseArcTheme()` 构建器扩展**：
+  - `ArcTheme` 新增 `ThemeName`（`"arc"`），`ArcThemeManager.RegisterStyles()` / `ArcTheme.Register()` 自动调用 `AppTheme.Use(ArcTheme.ThemeName)`，防止 AwAUI 0.3 默认在无主题声明时自动注入 Fluent 主题样式。
+  - `AwA.Arc.Core` 新增 `ArcAppBuilderExtensions.UseArcTheme()` 及 `UseArcTheme(Action<ArcThemeBuilder>)`（扩展自 `AwAUI.Hosting` 的 `AppBuilder<TSelf>`，桌面、浏览器与移动端通用），支持一行 `AwAppBuilder.Create().UseArcTheme().Run<MainPage>(args)` 并自动将 `ArcTheme` 挂载至每个 `UIHost.Root`。
+
+### 兼容性与 API 迁移
+
+- **统一迁移至 AwAUI 0.3 `Platform` 平台服务入口**：
+  - `Markdown`、`ChatThread`、`EditingContributions` 与 `GalleryToc` 由已过时的 `UIRoot.Launcher` / `Window.Launcher` 迁移至 `Platform.Launcher`（带 `IsSupported` 检查）。
+  - `ChatComposer` 与 `StreamMark` `CodeBlockView` 由已过时的 `UIRoot.StorageProvider` 迁移至 `Platform.Files`（带 `IsSupported` 检查），并同步更新 `CodeBlockOptions` 文档注释。
+- **`Component.Platform` 属性命名隐藏处理（`CS0108`）**：为保留现有公开 API 兼容性，`Kbd.Platform`、`ShortcutRecorder.Platform`、`KeycapKeyboard.Platform` 及 Gallery `ShortcutRecorderDemo.PlaygroundHost.Platform` 显式添加 `new` 修饰符。
+- **Gallery 示例现代化与 NetWasm 桥接同步**：
+  - `AwA.Arc.Gallery.Desktop` 切换至单包入口 `AwAUI.Desktop.App`，移除过时的 `UsePlatformDetect()` / `UseDefaultTextEngine()` 与手写 `--software` / `--devtools` 解析，改用 `.UseDevToolsPanel()`。
+  - `ArcGalleryApp` 迁移至 `CreateMainView()` / `ConfigureMainWindow(WindowOptions)`，移除手动 `switch (Lifetime)` 分支。
+  - `AwA.Arc.Gallery.NetWasm` 补齐 `AwAUI.Browser` 0.3 新增的 7 个 `BrowserInterop` 方法（`SetColorScheme`、`SetThemeColor`、`WindowControlsOverlay`、`ShowAlert`、`ShowConfirm`、`CanShare`、`Share`）。
+
+### 依赖
+
+- 全部 `AwAUI.*` 框架包由 `0.2.26` 升级至 `0.3.0-preview.1`，并新增 `AwAUI.Hosting`（`AwA.Arc.Core` 引用）与 `AwAUI.Desktop.App`（`AwA.Arc.Gallery.Desktop` 引用）。
+
+### 测试与验证
+
+- 新增 `CoreTests.ArcTheme_Register_DeclaresAppTheme` 回归测试。
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误（`TreatWarningsAsErrors=true`）；`AwA.Arc.AgentDocs` 生成与校验通过；`AwA.Arc.Core.Tests`（20 项）、`AwA.Arc.MediaAndProtocol.Tests`（35 项）、`AwA.Arc.Track3.Tests`（31 项）、`AwA.Arc.Productivity.Tests`（34 项）、`AwA.Arc.Special.Tests`（`KeycapKeyboard` 6 项）及 `AwA.Arc.Tests` 相关回归测试（160 项）全部通过。
+
 ## [0.1.17] - 2026-12-18
 
 ### 问题修复与体验优化
