@@ -1705,7 +1705,7 @@ internal sealed class StickyScrollController : ICodeEditorContribution
     }
 }
 
-/// <summary>Detects URL links and opens them on Ctrl/Cmd+Click via AwAUI <c>Root.Launcher</c>.</summary>
+/// <summary>Detects URL links and opens them on Ctrl/Cmd+Click via AwAUI <c>Platform.Launcher</c>.</summary>
 internal sealed partial class LinkDetector : ICodeEditorContribution
 {
     public const string Id = "editor.linkDetector";
@@ -1757,7 +1757,7 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
         {
             if (range.ContainsPosition(pos) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
-                if (_editor.Root?.Launcher is { } launcher)
+                if (_editor.Root?.Platform.Launcher is { IsSupported: true } launcher)
                 {
                     _ = launcher.LaunchUriAsync(uri);
                     e.Handled = true;

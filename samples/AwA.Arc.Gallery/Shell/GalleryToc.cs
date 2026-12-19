@@ -118,7 +118,7 @@ public sealed partial class GalleryToc : Component
         }
 
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            && Root?.Host?.Window.Launcher is { } launcher
+            && Platform.Launcher is { IsSupported: true } launcher
             && launcher.CanLaunchUri(uri))
         {
             _ = launcher.LaunchUriAsync(uri);

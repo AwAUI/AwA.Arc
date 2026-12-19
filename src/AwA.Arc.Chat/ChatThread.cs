@@ -404,7 +404,7 @@ public class ChatThread : UIComponent
         AttachmentClicked?.Invoke(this, args);
         if (!args.Handled && !string.IsNullOrWhiteSpace(attachment.Url)
             && Uri.TryCreate(attachment.Url, UriKind.Absolute, out var uri)
-            && uri.Scheme is "http" or "https" && Root?.Launcher is { } launcher)
+            && uri.Scheme is "http" or "https" && Platform.Launcher is { IsSupported: true } launcher)
         {
             _ = launcher.LaunchUriAsync(uri);
         }

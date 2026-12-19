@@ -557,7 +557,7 @@ public class Markdown : Component
         if (e.Handled || !OpensLinks || e.RequiresConfirmation) return;
         if (Uri.TryCreate(e.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
         {
-            if (Root?.Launcher is { } launcher)
+            if (Platform.Launcher is { IsSupported: true } launcher)
             {
                 _ = launcher.LaunchUriAsync(uri);
                 e.Handled = true;

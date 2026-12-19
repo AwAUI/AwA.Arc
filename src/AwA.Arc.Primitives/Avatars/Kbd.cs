@@ -89,7 +89,7 @@ public sealed partial class Kbd : Component
     public ControlSize Size { get; set; } = ControlSize.Medium;
 
     /// <summary>Which symbols to draw. Default <see cref="KbdPlatform.Auto"/>.</summary>
-    public KbdPlatform Platform { get; set; } = KbdPlatform.Auto;
+    public new KbdPlatform Platform { get; set; } = KbdPlatform.Auto;
 
     /// <summary>
     /// Press each cap while its key is held anywhere in the window. Plain keys without a command modifier stay quiet while

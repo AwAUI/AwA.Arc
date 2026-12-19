@@ -1,13 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">Windows</AwAUIDesktopTargetOS>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx'))">macOS</AwAUIDesktopTargetOS>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux'))">Linux</AwAUIDesktopTargetOS>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">Windows</AwAUIDesktopTargetOS>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">macOS</AwAUIDesktopTargetOS>
-    <AwAUIDesktopTargetOS Condition="'$(AwAUIDesktopTargetOS)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">Linux</AwAUIDesktopTargetOS>
-  </PropertyGroup>
-  <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <IsPackable>false</IsPackable>
@@ -20,17 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
-    <!--
-      桌面组合根与外部 NuGet 应用一致：引用平台元包，由它的 buildTransitive 把启动注册钩子
-      注入本程序集。不再使用会被 Visual Studio 忽略的 ProjectReference AdditionalProperties
-      （dotnet/msbuild#5599），避免 VS F5 调试抛 PlatformNotSupportedException。
-    -->
-    <PackageReference Include="AwAUI.Desktop.Windows"
-                                        Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
-    <PackageReference Include="AwAUI.Desktop.macOS"
-                                        Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
-    <PackageReference Include="AwAUI.Desktop.Linux"
-                                        Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
+    <PackageReference Include="AwAUI.Desktop.App" />
     <PackageReference Include="AwAUI.DevTools" />
   </ItemGroup>
 </Project>

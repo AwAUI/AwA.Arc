@@ -100,7 +100,7 @@ public class ChatComposer : Component
 
     public async Task BrowseAsync()
     {
-        if (!IsAttachmentEnabled || Root?.StorageProvider is not { } storage) return;
+        if (!IsAttachmentEnabled || Platform.Files is not { IsSupported: true } storage) return;
 
         var options = new FilePickerOptions
         {

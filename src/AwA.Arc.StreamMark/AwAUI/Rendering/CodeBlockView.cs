@@ -117,7 +117,7 @@ public sealed class CodeBlockView : BlockView
             await save(request);
             return;
         }
-        if (Root?.StorageProvider is not { } storage) return;
+        if (Root?.Platform.Files is not { IsSupported: true } storage) return;
         var file = await storage.SaveFileAsync(new FilePickerOptions { SuggestedFileName = request.SuggestedFileName });
         if (file is null) return;
         await using var stream = await file.OpenWriteAsync();

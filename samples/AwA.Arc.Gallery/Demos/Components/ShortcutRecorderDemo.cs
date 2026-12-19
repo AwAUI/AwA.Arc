@@ -190,7 +190,7 @@ public static partial class ShortcutRecorderDemo
         private readonly State<string> _formatted = new("");
         private readonly State<string> _spoken = new("");
 
-        public ShortcutPlatform? Platform { get; set; }
+        public new ShortcutPlatform? Platform { get; set; }
         public bool RequireModifier { get; set; } = true;
         public bool WarnReserved { get; set; } = true;
         public bool Disabled { get; set; }

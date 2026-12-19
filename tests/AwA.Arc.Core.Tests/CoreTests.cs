@@ -175,4 +175,11 @@ public class CoreTests
         Assert.NotNull(ArcIcons.Sparkles);
         Assert.Same(ArcIcons.Check, ArcIcons.Check);
     }
+
+    [Fact]
+    public void ArcTheme_Register_DeclaresAppTheme()
+    {
+        ArcTheme.Register();
+        Assert.Equal(ArcTheme.ThemeName, AwAUI.UI.AppTheme.Current);
+    }
 }

@@ -120,7 +120,7 @@ public sealed partial class ShortcutRecorder : Component
     public bool IsModifierRequired { get; set; } = true;
 
     /// <summary>Key cap conventions; null detects the host platform (<see cref="ShortcutFormatter.CurrentPlatform"/>).</summary>
-    public ShortcutPlatform? Platform { get; set; }
+    public new ShortcutPlatform? Platform { get; set; }
 
     /// <summary>Shown while recording before a modifier key is held (default <c>"Press keys"</c>).</summary>
     public string RecordingPlaceholder { get; set; } = "Press keys";

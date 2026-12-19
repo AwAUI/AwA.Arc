@@ -56,9 +56,10 @@ public static class ArcThemeManager
         }
     }
 
-    /// <summary>Ensures all bundled Arc stylesheets from loaded packages are registered with AwAUI.</summary>
+    /// <summary>Ensures all bundled Arc stylesheets from loaded packages are registered with AwAUI and declares Arc as the active <see cref="AppTheme"/>.</summary>
     public static void RegisterStyles()
     {
+        AppTheme.Use(ArcTheme.ThemeName);
         Action[] snapshot;
         lock (s_gate)
         {
@@ -229,6 +230,9 @@ public static class ArcThemeManager
 /// <summary>Ergonomic static entry point mirroring TKCode.Arc's <c>ArcTheme</c> API.</summary>
 public static class ArcTheme
 {
+    /// <summary>The <see cref="AppTheme"/> name declared when AwA.Arc styles are registered.</summary>
+    public const string ThemeName = "arc";
+
     public static ArcThemeState Current => ArcThemeManager.Current;
     public static ArcDesignTokens Tokens => ArcThemeManager.Tokens;
 

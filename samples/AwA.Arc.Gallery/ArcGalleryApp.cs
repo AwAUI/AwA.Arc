@@ -36,29 +36,15 @@ public sealed class ArcGalleryApp : Application
         GalleryTailwind.Register();
     }
 
-    public override void OnFrameworkInitializationCompleted()
+    protected override Node CreateMainView() => new GalleryShell
     {
-        var shell = new GalleryShell
-        {
-            InitialPage = InitialPage,
-            InitialDark = Dark,
-        };
+        InitialPage = InitialPage,
+        InitialDark = Dark,
+    };
 
-        switch (Lifetime)
-        {
-            case DesktopApplicationLifetime desktop:
-                desktop.MainWindow = new Window(new WindowOptions
-                {
-                    Title = "AwA.Arc — Component Gallery",
-                    Size = new Size(1380, 880),
-                })
-                {
-                    Content = shell,
-                };
-                break;
-            case SingleViewApplicationLifetime singleView:
-                singleView.MainView = shell;
-                break;
-        }
+    protected override void ConfigureMainWindow(WindowOptions options)
+    {
+        options.Title = "AwA.Arc — Component Gallery";
+        options.Size = new Size(1380, 880);
     }
 }

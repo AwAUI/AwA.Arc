@@ -35,7 +35,7 @@ public sealed record CodeBlockOptions
     /// <summary>并排视图所需的最小宽度，更窄时以统一视图显示。</summary>
     public double DiffSplitMinWidth { get; init; } = 600;
 
-    /// <summary>保存代码的处理函数。为 null 时用窗口的 <c>StorageProvider.SaveFileAsync</c> 选择文件并写入 UTF-8 文本。</summary>
+    /// <summary>保存代码的处理函数。为 null 时用 <c>Platform.Files.SaveFileAsync</c> 选择文件并写入 UTF-8 文本。</summary>
     public Func<CodeSaveRequest, Task>? Save { get; init; }
 }
 

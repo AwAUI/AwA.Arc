@@ -123,7 +123,7 @@ public sealed partial class KeycapKeyboard : Component
     public bool ShowsFunctionRow { get; set; }
 
     /// <summary>Which labels the modifier keys of the compact board carry, and in which order they sit.</summary>
-    public KeycapPlatform Platform { get; set; } = KeycapPlatform.Mac;
+    public new KeycapPlatform Platform { get; set; } = KeycapPlatform.Mac;
 
     /// <summary>Which real key presses the keyboard hears: none, presses while focused (default), or every press in the window.</summary>
     public KeycapTracking Tracking { get; set; } = KeycapTracking.WhenFocused;
