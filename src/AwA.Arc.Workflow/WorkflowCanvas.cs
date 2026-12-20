@@ -711,6 +711,7 @@ public sealed partial class WorkflowCanvas : Component
                 {
                     Key = node.Id,
                     Node = node,
+                    GraphVersion = graphVer,
                     IsSelected = node.IsSelected,
                     IsCanvasLocked = locked,
                     ShowPortLabels = ShowPortLabels,

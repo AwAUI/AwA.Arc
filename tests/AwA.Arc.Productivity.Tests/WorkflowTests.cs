@@ -289,7 +289,8 @@ public sealed class WorkflowTests
         double origNodeX = triggerNode.X;
         double origNodeY = triggerNode.Y;
         var triggerEl = host.FindAll(e => e.GetAttribute("data-node-id") == "trigger").First();
-        var nodePt = triggerEl.GetBoundingClientRect().Center;
+        var origRect = triggerEl.GetBoundingClientRect();
+        var nodePt = origRect.Center;
 
         t += TimeSpan.FromMilliseconds(16);
         host.Root.Input.DispatchPointer(new RawPointerEvent(
@@ -314,11 +315,36 @@ public sealed class WorkflowTests
             PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
         host.Frame();
 
-        // Undo reverts the single committed drag transaction cleanly
+        // Rendered card must remain at the dropped coordinates instead of snapping back when drag overrides clear (issue #28)
+        var droppedEl = host.FindAll(e => e.GetAttribute("data-node-id") == "trigger").First();
+        var droppedRect = droppedEl.GetBoundingClientRect();
+        double expectedDeltaX = triggerNode.X - origNodeX;
+        double expectedDeltaY = triggerNode.Y - origNodeY;
+        Assert.InRange(droppedRect.Left - origRect.Left, expectedDeltaX - 1.5, expectedDeltaX + 1.5);
+        Assert.InRange(droppedRect.Top - origRect.Top, expectedDeltaY - 1.5, expectedDeltaY + 1.5);
+
+        // Undo reverts both the model and rendered card position cleanly
         Assert.True(graph.History.Undo());
         host.Frame();
         Assert.Equal(origNodeX, triggerNode.X, 1);
         Assert.Equal(origNodeY, triggerNode.Y, 1);
+        var undoneRect = host.FindAll(e => e.GetAttribute("data-node-id") == "trigger").First().GetBoundingClientRect();
+        Assert.InRange(undoneRect.Left, origRect.Left - 1.5, origRect.Left + 1.5);
+        Assert.InRange(undoneRect.Top, origRect.Top - 1.5, origRect.Top + 1.5);
+
+        // Programmatic in-place node mutation + NotifyChanged refreshes card coordinates, text, and state
+        triggerNode.X = origNodeX + 90.0;
+        triggerNode.Y = origNodeY + 45.0;
+        triggerNode.Title = "Updated Trigger";
+        triggerNode.State = WorkflowNodeState.Succeeded;
+        graph.NotifyChanged();
+        host.Frame();
+        var updatedEl = host.FindAll(e => e.GetAttribute("data-node-id") == "trigger").First();
+        var updatedRect = updatedEl.GetBoundingClientRect();
+        Assert.InRange(updatedRect.Left - origRect.Left, 88.5, 91.5);
+        Assert.InRange(updatedRect.Top - origRect.Top, 43.5, 46.5);
+        Assert.Equal("succeeded", updatedEl.GetAttribute("data-state"));
+        Assert.Contains("Updated Trigger", updatedEl.TextContent, StringComparison.Ordinal);
 
         // 5. Shift+drag marquee box (20 moves): ZERO VDOM rebuilds during drag!
         int buildsBeforeMarquee = canvas.BuildCount;

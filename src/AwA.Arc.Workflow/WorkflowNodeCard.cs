@@ -14,6 +14,12 @@ namespace AwA.Arc.Workflow;
 public sealed partial class WorkflowNodeCard : Component
 {
     public WorkflowNode? Node { get; set; }
+    /// <summary>
+    /// Monotonic <see cref="WorkflowGraph.Version"/> revision passed by <see cref="WorkflowCanvas"/> so in-place
+    /// mutations to <see cref="Node"/> (position, size, title, state, ports) trigger a card rebuild on commit, undo,
+    /// layout, or programmatic <see cref="WorkflowGraph.NotifyChanged"/> while keeping active drags at zero rebuilds.
+    /// </summary>
+    public int GraphVersion { get; set; }
     public bool IsSelected { get; set; }
     public bool IsCanvasLocked { get; set; }
     public bool ShowPortLabels { get; set; }
