@@ -7,6 +7,8 @@
     <PackageReference Include="AwAUI.Foundation" />
     <PackageReference Include="AwAUI.Graphics" />
     <PackageReference Include="AwAUI.Hosting" />
+    <PackageReference Include="AwAUI.Localization" />
+    <PackageReference Include="AwAUI.Localization.Json" />
     <PackageReference Include="AwAUI.Svg" />
     <PackageReference Include="AwAUI.UI" />
     <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />

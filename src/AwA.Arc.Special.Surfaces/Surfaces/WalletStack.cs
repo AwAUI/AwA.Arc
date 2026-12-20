@@ -22,7 +22,6 @@ namespace AwA.Arc.Special;
 public sealed partial class WalletStack : Component
 {
     private static readonly IReadOnlyList<WalletStackCard> s_defaultCards = WalletStackSamples.Cards();
-    private static readonly WalletStackLabels s_defaultLabels = new();
     private static readonly SpringSpec s_smoothSpring = ArcMotionPresets.Smooth;
     private static readonly ArcSpringCurve s_smoothCurve = ArcSpringCurve.For(ArcSpring.Smooth);
 
@@ -228,7 +227,7 @@ public sealed partial class WalletStack : Component
     /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
 
-    /// <summary>Localized labels and announcements (defaults to English).</summary>
+    /// <summary>Optional localized labels override; when null, defaults resolve from the active localization catalogs.</summary>
     public WalletStackLabels? Labels { get; set; }
 
     /// <summary>Backwards-compatible callback invoked when a card opens, switches, or returns to the stack.</summary>
@@ -446,7 +445,7 @@ public sealed partial class WalletStack : Component
                     ctx.TextEngine,
                     card,
                     currentTokens.IsDark,
-                    EffectiveLabels,
+                    labels,
                     slotState.TiltX,
                     slotState.TiltY,
                     slotState.Light,
@@ -543,7 +542,7 @@ public sealed partial class WalletStack : Component
         var countSurface = new DrawingSurface(ctx =>
         {
             var currentTokens = ArcThemeManager.PeekTokens();
-            var lbl = EffectiveLabels;
+            var lbl = labels;
             WalletStackCardPainter.PaintHeaderCount(
                 ctx.DrawingContext,
                 ctx.ContentBox,
@@ -638,10 +637,25 @@ public sealed partial class WalletStack : Component
         styled.Attributes["data-dragging"] = _dragMode != DragMode.None ? "true" : "false";
         styled.Attributes["data-position"] = front.ToString(CultureInfo.InvariantCulture);
         _ = isDark;
+
+        UseEffect(() =>
+        {
+            if (_countWrapRef.Current is { } wrap)
+            {
+                int total = _activeCards.Count;
+                wrap.SetAttributeOverride("data-text", labels.CountBefore(total) + _countCurrent + labels.CountAfter(total));
+            }
+            if (_detailCard is { } detailCard)
+            {
+                SyncDetailAttributes(detailCard);
+            }
+            return null;
+        }, labels);
+
         return styled;
     }
 
-    private WalletStackLabels EffectiveLabels => Labels ?? s_defaultLabels;
+    private WalletStackLabels EffectiveLabels => Labels ?? WalletStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel ResolveMotionLevel(bool subscribe)
     {

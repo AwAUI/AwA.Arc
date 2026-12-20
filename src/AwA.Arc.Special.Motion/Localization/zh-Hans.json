@@ -1,0 +1,5 @@
+{
+  "arc.MorphLoader.Error": "失败",
+  "arc.MorphLoader.Loading": "加载中",
+  "arc.MorphLoader.Success": "完成"
+}

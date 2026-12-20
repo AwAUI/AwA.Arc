@@ -1,0 +1,13 @@
+{
+  "arc.WalletStack.ActivityName": "{0} 的活动记录",
+  "arc.WalletStack.AllCards": "全部卡片",
+  "arc.WalletStack.CardName": "{0} {1}，尾号 {2}，第 {3} 张，共 {4} 张，{5} {6}",
+  "arc.WalletStack.CountAfter": " 张，共 {0} 张",
+  "arc.WalletStack.CountBefore": "第 ",
+  "arc.WalletStack.FrontAnnouncement": "{0} {1} 已移到最前，第 {2} 张，共 {3} 张",
+  "arc.WalletStack.KeyboardHint": "按方向键可将另一张卡片移到最前，按 Enter 打开最前卡片，按 Escape 将其放回。",
+  "arc.WalletStack.NetworkName": "orbit",
+  "arc.WalletStack.OpenAnnouncement": "{0} {1} 已打开",
+  "arc.WalletStack.TransactionsName": "{0} 的近期交易",
+  "arc.WalletStack.ValidThru": "有效期至"
+}
