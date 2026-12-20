@@ -76,9 +76,10 @@ public sealed class WalletStackLabels
         _ = localization.Culture;
         _ = localization.Version.Value;
         var d = new WalletStackLabels();
+        string countBefore = ArcLocalization.Text(localization, "arc.WalletStack.CountBefore", "");
         return new WalletStackLabels
         {
-            CountBefore = _ => ArcLocalization.Text(localization, "arc.WalletStack.CountBefore", ""),
+            CountBefore = _ => countBefore,
             CountAfter = total => ArcLocalization.Text(localization, "arc.WalletStack.CountAfter", " of {0}", total),
             AllCards = ArcLocalization.Text(localization, "arc.WalletStack.AllCards", d.AllCards),
             ValidThru = ArcLocalization.Text(localization, "arc.WalletStack.ValidThru", d.ValidThru),

@@ -227,14 +227,8 @@ public sealed partial class WalletStack : Component
     /// <summary>Optional per-instance motion level override (defaults to theme <see cref="ArcThemeState.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
 
-    /// <summary>Localized labels and announcements (defaults to English).</summary>
-    private WalletStackLabels? _labelsOverride;
-    [System.Diagnostics.CodeAnalysis.AllowNull]
-    public WalletStackLabels Labels
-    {
-        get => _labelsOverride ?? WalletStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
-        set { _labelsOverride = value; }
-    }
+    /// <summary>Optional localized labels override; when null, defaults resolve from the active localization catalogs.</summary>
+    public WalletStackLabels? Labels { get; set; }
 
     /// <summary>Backwards-compatible callback invoked when a card opens, switches, or returns to the stack.</summary>
     public Action<WalletStackCard?>? OnSelectedCardChanged { get; set; }
@@ -661,7 +655,7 @@ public sealed partial class WalletStack : Component
         return styled;
     }
 
-    private WalletStackLabels EffectiveLabels => Labels;
+    private WalletStackLabels EffectiveLabels => Labels ?? WalletStackLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel ResolveMotionLevel(bool subscribe)
     {

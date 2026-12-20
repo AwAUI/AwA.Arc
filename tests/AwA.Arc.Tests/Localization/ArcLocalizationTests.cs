@@ -257,13 +257,12 @@ public sealed partial class ArcLocalizationTests
             Child = new Div { Children = [avatar, loader, wallet] },
         });
 
+        Assert.Null(avatar.Labels);
+        Assert.Null(loader.Labels);
+        Assert.Null(wallet.Labels);
         Assert.Contains(host.FindAll(e => e.Tag == "button"), e => e.TextContent.Contains("Upload photo", StringComparison.Ordinal));
         Assert.Contains(host.FindAll(e => e.TextContent == "Done"), _ => true);
-        Assert.Equal("All cards", wallet.Labels.AllCards);
-        Assert.Same(wallet.Labels, wallet.Labels);
-        var mutable = WalletStackLabels.FromLocalization(manager);
-        mutable.AllCards = "Mutated";
-        Assert.Equal("All cards", wallet.Labels.AllCards);
+        Assert.Contains(host.FindAll(e => e.TextContent == "All cards"), _ => true);
         Assert.Contains(" of ", host.FindBySlot("arc-wallet-stack-count")!.GetAttribute("data-text"));
         wallet.Open(0);
         host.Frame();
@@ -272,20 +271,75 @@ public sealed partial class ArcLocalizationTests
         manager.SetArcCulture("zh-Hans");
         host.Frame();
         Assert.True(avatar.BuildCount > 1, $"avatar builds={avatar.BuildCount}, diags={string.Join(" | ", host.Diagnostics)}");
-        Assert.Equal("上传照片", avatar.Labels.Upload);
-        Assert.Equal("全部卡片", wallet.Labels.AllCards);
+        Assert.Null(avatar.Labels);
+        Assert.Null(wallet.Labels);
+        Assert.Contains(host.FindAll(e => e.Tag == "button"), e => e.TextContent.Contains("上传照片", StringComparison.Ordinal));
+        Assert.Contains(host.FindAll(e => e.TextContent == "完成"), _ => true);
+        Assert.Contains(host.FindAll(e => e.TextContent == "全部卡片"), _ => true);
         Assert.Contains("共", host.FindBySlot("arc-wallet-stack-count")!.GetAttribute("data-text"));
         Assert.Contains("活动记录", host.FindBySlot("arc-wallet-stack-detail")!.GetAttribute("aria-label"));
-        var buttons = host.FindAll(e => e.Tag == "button");
-        Assert.True(buttons.Any(e => e.TextContent.Contains("上传照片", StringComparison.Ordinal)),
-            "buttons=" + string.Join(" || ", buttons.Select(b => b.TextContent)));
-        Assert.Contains(host.FindAll(e => e.TextContent == "完成"), _ => true);
 
-        Assert.Same(avatar.Labels, avatar.Labels);
-        avatar.Labels = new AvatarUploadLabels { Upload = "Custom upload" };
-        Assert.Equal("Custom upload", avatar.Labels.Upload);
+        var customAvatar = new AvatarUploadLabels { Upload = "Custom upload" };
+        avatar.Labels = customAvatar;
+        Assert.Same(customAvatar, avatar.Labels);
         avatar.Labels = null;
-        Assert.Equal("上传照片", avatar.Labels.Upload);
+        Assert.Null(avatar.Labels);
+
+        var customLoader = new MorphLoaderLabels { Success = "Custom done" };
+        loader.Labels = customLoader;
+        Assert.Same(customLoader, loader.Labels);
+        loader.Labels = null;
+        Assert.Null(loader.Labels);
+
+        var customWallet = new WalletStackLabels { AllCards = "My cards" };
+        wallet.Labels = customWallet;
+        Assert.Same(customWallet, wallet.Labels);
+        wallet.Labels = null;
+        Assert.Null(wallet.Labels);
+    }
+
+    [Fact]
+    public void Invariant_fallback_tracks_dynamic_source_updates()
+    {
+        using var manager = ArcLocalization.CreateManager(
+            ArcLocalization.GetCulture("zh-Hans"),
+            ArcLocalization.GetCulture("en"));
+        manager.AddArcLocalization(typeof(WalletStackLabels).Assembly);
+        var custom = new DictionaryLocalizationSource();
+        manager.AddSource(custom);
+
+        custom.Add("zh-Hant", "arc.WalletStack.AllCards", "繁體卡片");
+        manager.SetArcCulture("zh-TW");
+        Assert.Equal("繁體卡片", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        custom.Add("zh-Hant", "arc.WalletStack.AllCards", "繁體新卡");
+        Assert.Equal("繁體新卡", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        custom.Add("ja", "arc.WalletStack.AllCards", "カード");
+        manager.SetArcCulture("ja-JP");
+        Assert.Equal("カード", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        custom.Add("ja", "arc.WalletStack.AllCards", "新カード");
+        Assert.Equal("新カード", WalletStackLabels.FromLocalization(manager).AllCards);
+    }
+
+    [Fact]
+    public void Invariant_fallback_uses_manager_fallback_and_neutral_zh()
+    {
+        using var manager = ArcLocalization.CreateManager(
+            ArcLocalization.GetCulture("zh-Hans"),
+            ArcLocalization.GetCulture("de"));
+        manager.AddArcLocalization(typeof(WalletStackLabels).Assembly);
+        var custom = new DictionaryLocalizationSource();
+        custom.Add("de", "arc.WalletStack.AllCards", "Alle Karten");
+        custom.Add("zh", "arc.WalletStack.AllCards", "通用中文");
+        manager.AddSource(custom);
+
+        manager.SetArcCulture("ja-JP");
+        Assert.Equal("Alle Karten", WalletStackLabels.FromLocalization(manager).AllCards);
+
+        manager.SetArcCulture("zh-Hant");
+        Assert.Equal("通用中文", WalletStackLabels.FromLocalization(manager).AllCards);
     }
 
     [Fact]

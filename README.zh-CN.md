@@ -121,7 +121,7 @@ i18n.SetArcCulture("en"); // 响应式：读取标签的组件自动重建
 
 - 目录按包分别嵌入各自程序集（每包 `AwA.Arc.Localization.{culture}.json`），不再全部堆入 `AwA.Arc.Core`；按需注册用到的包（`typeof(Component).Assembly`），未使用的包不增加目录体积或注册开销。注册需在组件进入 `Build()` 前完成。
 - 键名格式为 `arc.<Component>.<Property>`，英文默认文案仍保留在组件代码中作为最终回退。
-- `Labels` 采用非破坏性契约：getter 始终返回生效的标签（显式覆盖或按运行时解析的默认值）；赋 `null` 会清除覆盖并恢复自动本地化。若想以本地化默认为底自定义，可使用 `XxxLabels.FromLocalization(manager)`。
+- `Labels` 仍为可选覆盖属性（默认 `null`），不会暴露共享的运行时缓存对象。组件内部通过缓存的 `EffectiveLabels` 从当前管理器解析默认标签；赋自定义 `XxxLabels` 即覆盖，赋 `null` 恢复自动本地化。需要独立副本时可使用 `XxxLabels.FromLocalization(manager)`：可变标签表返回新实例，仅 `{ get; init; }` 的不可变标签表可能返回共享缓存实例。
 - 之后注册的自定义目录源会覆盖包内目录译文。
 - `ArcLocalization.GetCulture` / `SetArcCulture` 在 `InvariantGlobalization=true`（如 NetWasm）下安全可用；请避免直接使用在不变全球化模式下对命名文化抛异常的 `CultureInfo.GetCultureInfo` / `SetCulture(string)`。
 - 数字 / 日期格式化仍由组件显式的 `Culture` / `CultureName` 属性控制，需要时请显式传入 `ArcLocalization.GetCulture(...)` 或当前管理器文化。

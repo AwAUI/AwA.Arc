@@ -63,15 +63,15 @@ public static class ArcLocalization
     {
         // Under invariant globalization AwAUI.Localization cannot construct CultureInfo instances for named
         // cultures. Keep the requested name so host-provided catalogs (ja, fr, ...) still match, and build a
-        // parent chain for locality fallback (zh-CN -> zh-Hans -> en, zh-TW -> zh-Hant -> en, ja-JP -> ja -> en).
+        // fallback hierarchy (zh-CN -> zh-Hans -> zh -> en, zh-TW -> zh-Hant -> zh -> en, ja-JP -> ja -> en).
         string canonical = CanonicalizeInvariantCultureName(name);
         if (string.Equals(canonical, "en", StringComparison.OrdinalIgnoreCase))
         {
             return new NamedCulture(canonical, CultureInfo.InvariantCulture);
         }
-        string? parentName = InvariantParentName(canonical);
+        (string? parentName, bool implicitFallback) = InvariantParentInfo(canonical);
         CultureInfo parent = parentName is null ? CultureInfo.InvariantCulture : GetCulture(parentName);
-        return new NamedCulture(canonical, parent);
+        return new NamedCulture(canonical, parent, parentIsImplicitFallback: implicitFallback);
     }
 
     private static string CanonicalizeInvariantCultureName(string name)
@@ -81,24 +81,24 @@ public static class ArcLocalization
         return name;
     }
 
-    private static string? InvariantParentName(string name)
+    private static (string? ParentName, bool ParentIsImplicitFallback) InvariantParentInfo(string name)
     {
         if (name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
         {
+            if (string.Equals(name, "zh", StringComparison.OrdinalIgnoreCase)) return ("en", true);
             bool traditional = name.IndexOf("-Hant", StringComparison.OrdinalIgnoreCase) >= 0
                 || HasSubtag(name, "TW", StringComparison.OrdinalIgnoreCase)
                 || HasSubtag(name, "HK", StringComparison.OrdinalIgnoreCase)
                 || HasSubtag(name, "MO", StringComparison.OrdinalIgnoreCase);
             if (traditional)
             {
-                return string.Equals(name, "zh-Hant", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-Hant";
+                return (string.Equals(name, "zh-Hant", StringComparison.OrdinalIgnoreCase) ? "zh" : "zh-Hant", false);
             }
-            return string.Equals(name, "zh-Hans", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-Hans";
+            return (string.Equals(name, "zh-Hans", StringComparison.OrdinalIgnoreCase) ? "zh" : "zh-Hans", false);
         }
-        if (string.Equals(name, "en", StringComparison.OrdinalIgnoreCase)) return null;
         int dash = name.LastIndexOf('-');
-        if (dash > 0) return name.Substring(0, dash);
-        return "en";
+        if (dash > 0) return (name.Substring(0, dash), false);
+        return ("en", true);
     }
 
     private static bool HasSubtag(string name, string subtag, StringComparison comparison)
@@ -120,16 +120,19 @@ public static class ArcLocalization
         private readonly string _name;
         private readonly CultureInfo _parent;
 
-        public NamedCulture(string name, CultureInfo parent)
+        public NamedCulture(string name, CultureInfo parent, bool parentIsImplicitFallback = false)
             : base(string.Empty, useUserOverride: false)
         {
             _name = name;
             _parent = parent;
+            ParentIsImplicitFallback = parentIsImplicitFallback;
         }
 
         public override string Name => _name;
 
         public override CultureInfo Parent => _parent;
+
+        internal bool ParentIsImplicitFallback { get; }
 
         public override string ToString() => _name;
     }
@@ -188,11 +191,14 @@ public static class ArcLocalization
     /// Restores culture-parent fallback for <see cref="NamedCulture"/> under invariant globalization: the upstream
     /// manager rebuilds fallback chains through <c>CultureInfo.GetCultureInfo</c>, which only resolves invariant
     /// culture in that mode. This bridge loads parent cultures directly from the manager's other sources, preserving
-    /// source priority and built-in/custom catalog precedence.
+    /// source priority, the manager's configured fallback culture, and hot-reload invalidation.
     /// </summary>
     private sealed class InvariantFallbackSource : LocalizationSource
     {
         private readonly LocalizationManager _manager;
+        private readonly object _gate = new();
+        private readonly List<LocalizationSource> _watched = new();
+        private bool _disposed;
 
         public InvariantFallbackSource(LocalizationManager manager)
         {
@@ -204,17 +210,40 @@ public static class ArcLocalization
 
         public override LocalizationCatalog? Load(CultureInfo culture)
         {
-            if (culture is not NamedCulture named || named.Parent.Name.Length == 0)
+            if (culture is not NamedCulture named)
             {
                 return null;
             }
-            var parents = new List<CultureInfo>();
-            for (CultureInfo? parent = named.Parent; parent is not null && parent.Name.Length > 0; parent = parent.Parent)
-            {
-                parents.Add(parent);
-            }
-            if (parents.Count == 0) return null;
+            SyncWatchers();
 
+            var parents = new List<CultureInfo>();
+            CultureInfo? parent = named.Parent;
+            bool implicitFallback = named.ParentIsImplicitFallback;
+            while (parent is not null && parent.Name.Length > 0)
+            {
+                if (implicitFallback) break;
+                parents.Add(parent);
+                if (parent is NamedCulture nc)
+                {
+                    implicitFallback = nc.ParentIsImplicitFallback;
+                    parent = nc.Parent;
+                }
+                else
+                {
+                    parent = null;
+                }
+            }
+
+            CultureInfo fallback = _manager.FallbackCulture;
+            if (fallback.Name.Length == 0) fallback = GetCulture("en");
+            bool duplicateFallback = string.Equals(fallback.Name, culture.Name, StringComparison.OrdinalIgnoreCase);
+            for (int i = 0; i < parents.Count && !duplicateFallback; i++)
+            {
+                if (string.Equals(parents[i].Name, fallback.Name, StringComparison.OrdinalIgnoreCase)) duplicateFallback = true;
+            }
+            if (!duplicateFallback) parents.Add(fallback);
+
+            if (parents.Count == 0) return null;
             var sources = _manager.Sources;
             int selfIndex = -1;
             for (int i = 0; i < sources.Count; i++)
@@ -247,6 +276,62 @@ public static class ArcLocalization
                 }
             }
             return merged.Count > 0 ? merged : null;
+        }
+
+        private void SyncWatchers()
+        {
+            var sources = _manager.Sources;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    LocalizationSource source = sources[i];
+                    if (ReferenceEquals(source, this)) continue;
+                    bool seen = false;
+                    for (int w = 0; w < _watched.Count; w++)
+                    {
+                        if (ReferenceEquals(_watched[w], source)) { seen = true; break; }
+                    }
+                    if (!seen)
+                    {
+                        source.Changed += OnOtherSourceChanged;
+                        _watched.Add(source);
+                    }
+                }
+                for (int w = _watched.Count - 1; w >= 0; w--)
+                {
+                    bool present = false;
+                    for (int i = 0; i < sources.Count; i++)
+                    {
+                        if (ReferenceEquals(sources[i], _watched[w])) { present = true; break; }
+                    }
+                    if (!present)
+                    {
+                        _watched[w].Changed -= OnOtherSourceChanged;
+                        _watched.RemoveAt(w);
+                    }
+                }
+            }
+        }
+
+        private void OnOtherSourceChanged() => RaiseChanged();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_gate)
+                {
+                    if (!_disposed)
+                    {
+                        _disposed = true;
+                        for (int i = 0; i < _watched.Count; i++) _watched[i].Changed -= OnOtherSourceChanged;
+                        _watched.Clear();
+                    }
+                }
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -289,6 +374,11 @@ public static class ArcLocalization
     /// <summary>
     /// Returns a cached labels instance for <typeparamref name="T"/> keyed by manager, culture name and data version,
     /// and tracks the current culture/version so callers inside <c>Build()</c> rebuild reactively.
+    /// <para>
+    /// The returned instance is shared by every caller using the same manager, culture and data version. Callers must
+    /// treat it as read-only and must not mutate its properties; use <c>XxxLabels.FromLocalization</c> when an
+    /// independent mutable copy is required.
+    /// </para>
     /// </summary>
     public static T GetLabels<T>(LocalizationManager localization, Func<LocalizationManager, T> factory)
         where T : class
