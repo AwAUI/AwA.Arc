@@ -2,6 +2,36 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.2] - 2026-12-20
+
+`0.3.0-preview` 系列的第 2 个预览补丁版，引入按包自持的 `ArcLocalization` 运行时本地化基础设施，并修复 `WorkflowCanvas` 节点拖动松手视觉回弹与 `CodeEditor` / `LSP` Windows 路径导航问题。
+
+### 新特性
+
+- **`ArcLocalization` 运行时本地化核心与范本组件接入（#26）**：
+  - `AwA.Arc.Core` 新增 `ArcLocalization`（`AddArcLocalization`、`CreateManager`、`GetCulture`、`SetArcCulture`、`ResolveManager`、`GetLabels<T>`、`Text`、`Plural`），通过 `Directory.Build.targets` 支持各包自持 `Localization/{culture}.json` 嵌入资源，按需注册、避免核心包膨胀。
+  - 新增 `InvariantGlobalization=true`（如 NetWasm）兼容层：保留规范化文化名并构建父文化回退链（`zh-CN -> zh-Hans -> zh`、`zh-TW/HK/MO -> zh-Hant -> zh`、`ja-JP -> ja` 等），通过 `InvariantFallbackSource` 桥接来源热更新失效与 `manager.FallbackCulture` 回退。
+  - 确立组件本地化契约：`Labels` 保持可空覆盖（不暴露共享缓存实例），组件内部通过缓存的 `EffectiveLabels` 零分配解析，可变 `*Labels.FromLocalization(manager)` 返回独立副本，不可变 `{ get; init; }` 标签表复用缓存。
+  - 首批示范组件 `WalletStack`、`AvatarUpload` 与 `MorphLoader` 完成接入并内置 `en` / `zh-Hans` 目录，支持运行期切换语言及命令式属性同步刷新；同步补充中英文 `README` 文档。
+
+### 问题修复
+
+- **`AwA.Arc.Workflow` 拖动节点松手后卡片视觉回弹修复（#28）**：
+  - `WorkflowNodeCard` 新增 `GraphVersion` 属性并由 `WorkflowCanvas.Build()` 传入 `graph.Version`，在保持拖动期间 **0 重建** 的同时，确保 `PointerUp` 清除临时样式覆盖、`Undo`/`Redo`、`AutoLayout` 以及程序化就地修改节点属性后调用 `Graph.NotifyChanged()` 时卡片均能准确重建更新。
+- **`CodeEditor` / `LSP` Windows 盘符 URI 归一化与导航目标去重**：
+  - `LspMetadataUriHelper` 规范化 `file:///C%3A/...` 与 `file://localhost/C%3A/...` 等百分号编码盘符冒号，修复 Windows 下 LSP 定义/引用跳转路径解析失败问题。
+  - `NavigationAndPeekController` 对多导航目标按 `(Uri, StartLine, StartCol)` 去重，避免单一目标被重复结果误弹出 Peek 视图。
+
+### 依赖
+
+- `AwA.Arc.Core` 新增 `AwAUI.Localization` 与 `AwAUI.Localization.Json`（`0.3.0-preview.1`）。
+
+### 测试与验证
+
+- 新增 `ArcLocalizationTests`（14 项）：覆盖目录键与占位符双语一致性守卫、按包注册与缓存隔离、运行期语言切换、RTL 方向联动及 `InvariantGlobalization=true` 动态来源热更新与回退链，普通模式与 `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` 均 14/14 通过。
+- `WorkflowTests` 补充拖动松手、`Undo()` 及程序化修改节点坐标/标题/状态后的 `GetBoundingClientRect()` 与内容断言（6/6 通过）。
+- `AwA.Arc.slnx` Release 全量构建 0 警告 0 错误（`TreatWarningsAsErrors=true`）。
+
 ## [0.3.0-preview.1] - 2026-12-19
 
 适配 **AwAUI `0.3.0-preview.1`** 的首个 0.3 预览版。主线围绕 AwAUI 0.3 的零配置应用构建器、统一平台服务入口 `Platform` 与自动主题接管机制完成全面适配。预览期间 API 仍可能调整。
