@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Marketing`
 - Gallery: https://awaui.com/arc/blocks/site-header
 - Canonical markdown: https://awaui.com/arc/blocks/site-header.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,25 +44,131 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new SiteHeader();
-var byName = BlockRegistry.Create("SiteHeader");
+new SiteHeader
+{
+    Variant = SiteHeaderVariant.Mega,
+    BrandName = "Arc",
+};
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
-| `BrandName` | `string` | `"AwA.Arc"` | `set` | `configuration` | Product or brand name rendered by the component. |
-| `PrimaryCta` | `string` | `"Get started"` | `set` | `configuration` | Text value controlling the component's primary cta content. |
+| `BrandHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's brand href content. |
+| `BrandName` | `string` | `"Arc"` | `set` | `configuration` | Brand name beside the Arc arch mark. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Collapses links into the mobile Menu/X accordion sheet. |
+| `InitialCurrent` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's initial current content. |
+| `IsPrimaryActionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the primary action visible state. |
+| `IsSecondaryActionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the secondary action visible state. |
+| `IsSticky` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the sticky state. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
+| `PrimaryActionHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's primary action href content. |
+| `PrimaryActionLabel` | `string` | `"Get Arc"` | `set` | `configuration` | Primary action label on the right. |
+| `PrimaryCta` | `string?` | `null` | `set` | `configuration` | Legacy alias for PrimaryActionLabel. |
+| `ScrollThreshold` | `double` | `8` | `set` | `configuration` | Controls the scroll threshold setting. |
+| `SecondaryActionHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's secondary action href content. |
+| `SecondaryActionLabel` | `string` | `"Sign in"` | `set` | `configuration` | Secondary action label (wide layout). |
+| `ShowShadowWhenSolid` | `bool` | `true` | `set` | `configuration` | Controls whether the shadow when solid is visible. |
+| `Variant` | `SiteHeaderVariant` | `Mega` | `set` | `configuration` | Mega (spring panels), Simple (flat links), or Centered (pill nav). |
+| `Items` | `IReadOnlyList<SiteHeaderItem>?` | `DefaultItems (4)` | `set` | `data` | Top-level items with optional mega-panel links and 16:10 feature card. |
+| `OnCurrentChange` | `Action<string>?` | `null` | `set` | `callback` | Invoked after current changes; inspect the delegate signature for the updated value or event payload. |
+| `OnNavigate` | `Action<SiteHeaderNavigateEventArgs>?` | `null` | `set` | `callback` | Raised on brand, nav item, panel link, feature card, or action click. |
+| `OnReady` | `Action<SiteHeader>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Current` | `string?` | `not extracted` | `get` | `read-only` | Read-only current state exposed by the component. |
+| `IsMenuOpen` | `bool` | `not extracted` | `get` | `read-only` | Read-only is menu open state exposed by the component. |
+| `IsScrolled` | `bool` | `not extracted` | `get` | `read-only` | Read-only is scrolled state exposed by the component. |
+| `OpenItemValue` | `string?` | `not extracted` | `get` | `read-only` | Read-only open item value state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `ArcMotionLevel` (enum)
+
+Global animation level for Arc components.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Full` | `` | `0` | Full spring physics and transitions. |
+| `Reduced` | `` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
+| `Off` | `` | `2` |  |
+
+### `SiteHeaderFeature` (record)
+
+Featured highlight card inside a SiteHeader mega panel.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Title` | `string` | `` | Display title shown in the UI. |
+| `Description` | `string` | `` | Human-readable descriptive text. |
+| `Href` | `string?` | `` | Text data supplied by the consuming application. |
+| `ShowFacadeArtwork` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `SiteHeaderItem` (record)
+
+A top-level navigation item of SiteHeader.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Value` | `string` | `` | Primary value carried by the model. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Href` | `string?` | `` | Text data supplied by the consuming application. |
+| `Links` | `IReadOnlyList<SiteHeaderLink>?` | `` | Collection data supplied by the consuming application. |
+| `Feature` | `SiteHeaderFeature?` | `` | Structured data supplied by the consuming application. |
+
+### `SiteHeaderLink` (record)
+
+A destination link inside a SiteHeader mega panel or mobile sheet.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Description` | `string` | `` | Human-readable descriptive text. |
+| `Icon` | `SvgDocument?` | `` | Structured data supplied by the consuming application. |
+| `Href` | `string?` | `` | Text data supplied by the consuming application. |
+
+### `SiteHeaderNavigateEventArgs` (record)
+
+Navigation event payload emitted by SiteHeader.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Href` | `string?` | `` | Text data supplied by the consuming application. |
+| `Section` | `string?` | `` | Text data supplied by the consuming application. |
+| `Kind` | `SiteHeaderNavigationKind` | `` | Structured data supplied by the consuming application. |
+
+### `SiteHeaderNavigationKind` (enum)
+
+Origin of a navigation activation inside SiteHeader.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Item` | `` | `0` |  |
+| `PanelLink` | `` | `1` |  |
+| `Feature` | `` | `2` |  |
+| `Brand` | `` | `3` |  |
+| `PrimaryAction` | `` | `4` |  |
+| `SecondaryAction` | `` | `5` |  |
+
+### `SiteHeaderVariant` (enum)
+
+Presentation variant of SiteHeader.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Mega` | `` | `0` | Left brand, nav items with spring-height mega panels and gliding hover/active indicators, right actions. |
+| `Simple` | `` | `1` | Left brand, flat navigation links with gliding hover pill and active underline, right actions. |
+| `Centered` | `` | `2` | Three-column grid with centered pill navigation container and morphing active pill. |
+
 ## Implementation notes
 
-Sticky website header with brand mark, active nav links, interactive mega-menu dropdown panels, mobile menu drawer toggle, and primary CTA buttons.
+Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
 
 ## Accessibility and interaction
 
@@ -71,11 +177,12 @@ Sticky website header with brand mark, active nav links, interactive mega-menu d
 ## Motion
 
 - A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
+- Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
 
 ## Responsive and platform behavior
 
 - A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- Sticky website header with brand mark, active nav links, interactive mega-menu dropdown panels, mobile menu drawer toggle, and primary CTA buttons.
+- Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
 
 ## Performance
 
@@ -91,14 +198,51 @@ Sticky website header with brand mark, active nav links, interactive mega-menu d
 
 ### Site header
 
-A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
+Switch between Mega menu, Simple, and Centered layouts. Hover Product or Resources to open the spring-height mega panel, scroll the sample page below to trigger the solid header transition, and click destinations to move the morphing active indicator.
 
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new SiteHeader();
-var byName = BlockRegistry.Create("SiteHeader");
+new SiteHeader
+{
+    Variant = SiteHeaderVariant.Mega,
+    BrandName = "Arc",
+};
+````
+
+### Simple · Custom brand & links
+
+Minimal top bar with custom brand name, three flat links, and primary CTA.
+
+````csharp
+new SiteHeader
+{
+    Variant = SiteHeaderVariant.Simple,
+    BrandName = "Northwind Docs",
+    Items = docsItems,
+};
+````
+
+### Events
+
+Subscribe to OnNavigate to handle brand clicks, panel destinations, featured cards, and actions.
+
+````csharp
+new SiteHeader
+{
+    OnNavigate = e => Log($"Opened {e.Label} ({e.Kind})"),
+};
+````
+
+### Narrow container
+
+Below 760px the navigation collapses into a 40×40 menu toggle that reveals the accordion sheet.
+
+````csharp
+new SiteHeader
+{
+    CompactLayout = true,
+};
 ````
 
 ## Related
@@ -114,4 +258,4 @@ var byName = BlockRegistry.Create("SiteHeader");
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

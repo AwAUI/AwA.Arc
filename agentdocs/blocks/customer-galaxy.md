@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/customer-galaxy
 - Canonical markdown: https://awaui.com/arc/blocks/customer-galaxy.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -46,8 +46,7 @@ using AwA.Arc.Blocks;
 
 new CustomerGalaxy
 {
-    Title = "Customer ARR galaxy",
-    OnReady = g => g.SetGroupMode("health"),
+    AutoRotate = true,
 };
 ````
 
@@ -55,17 +54,19 @@ new CustomerGalaxy
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AutoRotate` | `bool` | `false` | `set` | `configuration` | Enables gentle 0.028 rad/s rotation that pauses smoothly when hovering. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `InitialFocusCluster` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's initial focus cluster content. |
+| `InitialGroupMode` | `string` | `"all"` | `set` | `configuration` | "all", "plan", "region", "health", or "industry". |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
-| `Subtitle` | `string` | `"Every customer plotted by ARR and health, spiraling into clusters by plan, region, or health."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Customer ARR galaxy"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Customers` | `IReadOnlyList<GalaxyCustomer>` | `DefaultCustomers (480)` | `set` | `data` | Accounts with Tier, HealthBand, ArrUsd, Seats, and spiral coordinates. |
+| `SidePanel` | `bool` | `false` | `set` | `configuration` | Places totals and breakdown in a side column beside the stage. |
+| `Subtitle` | `string` | `"2,400 accounts sized by monthly revenue and colored by health."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"Customer galaxy"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Customers` | `IReadOnlyList<GalaxyCustomer>` | `DefaultCustomers (2,400)` | `set` | `data` | Seeded 2,400-account dataset (~$6M MRR). |
 | `OnReady` | `Action<CustomerGalaxy>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveFocusBand` | `string` | `not extracted` | `get` | `read-only` | Read-only active focus band state exposed by the component. |
 | `ActiveGroupMode` | `string` | `not extracted` | `get` | `read-only` | Read-only active group mode state exposed by the component. |
-| `ActiveSelectedId` | `string` | `not extracted` | `get` | `read-only` | Read-only active selected id state exposed by the component. |
-| `ActiveZoom` | `double` | `not extracted` | `get` | `read-only` | Read-only active zoom state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
@@ -85,7 +86,7 @@ Global animation level for Arc components.
 
 ### `GalaxyCustomer` (record)
 
-Customer account node rendered inside CustomerGalaxy.
+One customer account plotted as a luminous star in CustomerGalaxy.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
@@ -96,11 +97,16 @@ Customer account node rendered inside CustomerGalaxy.
 | `ArrUsd` | `double` | `` | Numeric value supplied by the consuming application. |
 | `Seats` | `int` | `` | Numeric value supplied by the consuming application. |
 | `AngleRad` | `double` | `` | Numeric value supplied by the consuming application. |
-| `Radius` | `double` | `` | Numeric value supplied by the consuming application. |
+| `RadiusNorm` | `double` | `` | Numeric value supplied by the consuming application. |
+| `Region` | `string` | `` | Text data supplied by the consuming application. |
+| `Industry` | `string` | `` | Text data supplied by the consuming application. |
+| `Owner` | `string` | `` | Text data supplied by the consuming application. |
+| `Note` | `string` | `` | Text data supplied by the consuming application. |
+| `MrrUsd` | `double` | `` | Numeric value supplied by the consuming application. |
 
 ## Implementation notes
 
-Customer portfolio galaxy visualizer (1:1 port of official `uiarc.dev/components/blocks/customer-galaxy`): Renders hundreds of accounts as a luminous 3-arm spiral galaxy sized by ARR and colored by health band on a retained DrawingSurface. Smoothly spirals into labeled clusters by Health, Plan (Tier), or Region with 60Hz spring physics, interactive pan &amp; zoom, cluster fly-in from the synced totals panel, direct hover tooltips &amp; dot selection, and zero per-frame DOM rebuilds or idle timers.
+2,400-account interactive Customer Galaxy matching official `uiarc.dev/components/blocks/customer-galaxy`: tilted 2-armed spiral disc (0.677 squash, 0.028 rad/s slow rotation easing to 0 on hover) morphing on staggered wander + clockwise swirl springs (ω 8.3, ζ 0.85, swirl 0.35) into sunflower-packed Plan, Region, Health, and Industry clusters with ShowpieceCamera2D (1×–9× pointer-anchored zoom, pan with rubber-band, spring cluster fly-in, dimming, hovered dot 1.84× growth + 3px ring + detail card, and synced totals &amp; top accounts).
 
 ## Accessibility and interaction
 
@@ -108,15 +114,15 @@ Customer portfolio galaxy visualizer (1:1 port of official `uiarc.dev/components
 
 ## Motion
 
-- Smoothly spirals into labeled clusters by Health, Plan (Tier), or Region with 60Hz spring physics, interactive pan &amp; zoom, cluster fly-in from the synced totals panel, direct hover tooltips &amp; dot selection, and zero per-frame DOM rebuilds or idle timers.
+- 2,400-account interactive Customer Galaxy matching official `uiarc.dev/components/blocks/customer-galaxy`: tilted 2-armed spiral disc (0.677 squash, 0.028 rad/s slow rotation easing to 0 on hover) morphing on staggered wander + clockwise swirl springs (ω 8.3, ζ 0.85, swirl 0.35) into sunflower-packed Plan, Region, Health, and Industry clusters with ShowpieceCamera2D (1×–9× pointer-anchored zoom, pan with rubber-band, spring cluster fly-in, dimming, hovered dot 1.84× growth + 3px ring + detail card, and synced totals &amp; top accounts).
 
 ## Responsive and platform behavior
 
-- Smoothly spirals into labeled clusters by Health, Plan (Tier), or Region with 60Hz spring physics, interactive pan &amp; zoom, cluster fly-in from the synced totals panel, direct hover tooltips &amp; dot selection, and zero per-frame DOM rebuilds or idle timers.
+- 2,400-account interactive Customer Galaxy matching official `uiarc.dev/components/blocks/customer-galaxy`: tilted 2-armed spiral disc (0.677 squash, 0.028 rad/s slow rotation easing to 0 on hover) morphing on staggered wander + clockwise swirl springs (ω 8.3, ζ 0.85, swirl 0.35) into sunflower-packed Plan, Region, Health, and Industry clusters with ShowpieceCamera2D (1×–9× pointer-anchored zoom, pan with rubber-band, spring cluster fly-in, dimming, hovered dot 1.84× growth + 3px ring + detail card, and synced totals &amp; top accounts).
 
 ## Performance
 
-- Customer portfolio galaxy visualizer (1:1 port of official `uiarc.dev/components/blocks/customer-galaxy`): Renders hundreds of accounts as a luminous 3-arm spiral galaxy sized by ARR and colored by health band on a retained DrawingSurface.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -128,27 +134,71 @@ Customer portfolio galaxy visualizer (1:1 port of official `uiarc.dev/components
 
 ### Customer galaxy
 
-480-account luminous 3-arm spiral galaxy sized by ARR and colored by health, spiraling on 60Hz springs into labeled Plan, Region, or Health clusters with cluster fly-in and synced totals.
+2,400 accounts (~$6M MRR) arranged in a tilted 2-armed spiral disc rotating at 0.028 rad/s (slowing on hover) that morphs on staggered wander + clockwise swirl springs into sunflower-packed Plan, Region, Health, and Industry clusters.
 
 ````csharp
 using AwA.Arc.Blocks;
 
 new CustomerGalaxy
 {
-    Title = "Customer ARR galaxy",
-    OnReady = g => g.SetGroupMode("health"),
+    AutoRotate = true,
 };
 ````
 
-### Custom portfolio · Top strategic accounts
+### Clusters
 
-Bind a smaller named strategic book while keeping spring clustering, pan/zoom, and health filtering.
+Grouped by Plan with non-overlapping sunflower discs and floating two-line cluster headers.
 
 ````csharp
 new CustomerGalaxy
 {
-    Title = "Strategic accounts watch",
+    InitialGroupMode = "plan",
+};
+````
+
+### Focused cluster
+
+Zoomed smoothly into a single cluster while siblings dim to 16% and totals update to match.
+
+````csharp
+new CustomerGalaxy
+{
+    InitialGroupMode = "region",
+    InitialFocusCluster = "Meridian",
+};
+````
+
+### Side panel
+
+Places the totals, breakdown, and largest accounts beside the galaxy stage.
+
+````csharp
+new CustomerGalaxy
+{
+    SidePanel = true,
+};
+````
+
+### Your data · Strategic accounts
+
+Pass any custom GalaxyCustomer collection while keeping spiral packing, swirl morphing, and pan/zoom.
+
+````csharp
+new CustomerGalaxy
+{
+    Title = "Strategic renewals",
     Customers = strategicAccounts,
+};
+````
+
+### Narrow container
+
+Responsive single-column stacking below 620px.
+
+````csharp
+new CustomerGalaxy
+{
+    CompactLayout = true,
 };
 ````
 
@@ -166,4 +216,4 @@ new CustomerGalaxy
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/activity-terrain
 - Canonical markdown: https://awaui.com/arc/blocks/activity-terrain.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -46,9 +46,7 @@ using AwA.Arc.Blocks;
 
 new ActivityTerrain
 {
-    Title = "Activity terrain",
-    Subtitle = "Drag to orbit, click a peak to fly in, or flatten into a 2D heatmap.",
-    OnReady = terrain => terrain.SetOrbit(-32),
+    PlayIntro = true,
 };
 ````
 
@@ -56,11 +54,15 @@ new ActivityTerrain
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
-| `MotionLevel` | `ArcMotionLevel?` | `Theme default` | `set` | `configuration` | Full springs & inertia, or instant snap when Reduced/Off. |
-| `Subtitle` | `string` | `"A week of hourly activity in 3D: drag to orbit, click a peak to fly in, or press flat into a heatmap."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Activity terrain"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Days` | `IReadOnlyList<ActivityDaySeries>?` | `null` | `set` | `data` | Optional custom 7×24 hourly dataset overriding built-in metrics. |
-| `Metrics` | `IReadOnlyList<ActivityTerrainMetric>` | `DefaultMetrics (3)` | `set` | `data` | Selectable 7×24 weekly metrics with spring bar morphing. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `InitialMetricId` | `string?` | `first metric` | `set` | `configuration` | Initial metric key selected on mount. |
+| `InitialViewMode` | `string` | `"perspective"` | `set` | `configuration` | Starting camera mode: "perspective" or "top". |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
+| `PlayIntro` | `bool` | `false` | `set` | `configuration` | Plays the official 3D swoop-in & diagonal bar rise intro on mount. |
+| `Subtitle` | `string` | `"Hourly visits, builds and incidents for Mar 2 to 8, 2026, server time."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"Weekly rhythm"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Days` | `IReadOnlyList<ActivityDaySeries>?` | `null` | `set` | `data` | Optional single custom 7×24 dataset. |
+| `Metrics` | `IReadOnlyList<ActivityTerrainMetric>` | `DefaultMetrics (3)` | `set` | `data` | Visits, Builds, and Incidents (7×24 weekly metrics with OKLab tone & HigherIsBetter). |
 | `OnReady` | `Action<ActivityTerrain>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -95,6 +97,21 @@ Metric dataset selectable inside ActivityTerrain.
 | `Label` | `string` | `` | Display label shown in the UI. |
 | `Unit` | `string` | `` | Text data supplied by the consuming application. |
 | `Days` | `IReadOnlyList<ActivityDaySeries>` | `` | Collection data supplied by the consuming application. |
+| `Tone` | `ActivityTerrainTone` | `` | Structured data supplied by the consuming application. |
+| `HigherIsBetter` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `PreviousValues` | `double[]?` | `` | Collection data supplied by the consuming application. |
+
+### `ActivityTerrainTone` (enum)
+
+Tone palette for an ActivityTerrainMetric.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Accent` | `` | `0` |  |
+| `Neutral` | `` | `1` |  |
+| `Success` | `` | `2` |  |
+| `Warning` | `` | `3` |  |
+| `Danger` | `` | `4` |  |
 
 ### `ArcMotionLevel` (enum)
 
@@ -108,24 +125,24 @@ Global animation level for Arc components.
 
 ## Implementation notes
 
-3D weekly hourly activity terrain (1:1 port of official `uiarc.dev/components/blocks/activity-terrain`): Renders a 7×24 hourly extruded 3D bar terrain on a retained DrawingSurface with depth-sorted isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp; click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
+Interactive 7×24 hourly 3D activity terrain matching official `uiarc.dev/components/blocks/activity-terrain`: pinhole perspective projection, 168 per-bar OKLab color and height springs with diagonal metric/intro waves, drag-to-orbit with inertia &amp; pitch rubber-banding, Ctrl/⌘+wheel zoom, click-to-fly focus, smooth perspective ↔ top-view flattening, crosshair bands + guide lines + X-ray dashed top outline + inverted axis pills, spring-following hover detail card with 24-hour mini histogram, and synced weekly summary stats.
 
 ## Accessibility and interaction
 
-- 3D weekly hourly activity terrain (1:1 port of official `uiarc.dev/components/blocks/activity-terrain`): Renders a 7×24 hourly extruded 3D bar terrain on a retained DrawingSurface with depth-sorted isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp; click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
+- Interactive 7×24 hourly 3D activity terrain matching official `uiarc.dev/components/blocks/activity-terrain`: pinhole perspective projection, 168 per-bar OKLab color and height springs with diagonal metric/intro waves, drag-to-orbit with inertia &amp; pitch rubber-banding, Ctrl/⌘+wheel zoom, click-to-fly focus, smooth perspective ↔ top-view flattening, crosshair bands + guide lines + X-ray dashed top outline + inverted axis pills, spring-following hover detail card with 24-hour mini histogram, and synced weekly summary stats.
 
 ## Motion
 
-- 3D weekly hourly activity terrain (1:1 port of official `uiarc.dev/components/blocks/activity-terrain`): Renders a 7×24 hourly extruded 3D bar terrain on a retained DrawingSurface with depth-sorted isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp; click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
+- Interactive 7×24 hourly 3D activity terrain matching official `uiarc.dev/components/blocks/activity-terrain`: pinhole perspective projection, 168 per-bar OKLab color and height springs with diagonal metric/intro waves, drag-to-orbit with inertia &amp; pitch rubber-banding, Ctrl/⌘+wheel zoom, click-to-fly focus, smooth perspective ↔ top-view flattening, crosshair bands + guide lines + X-ray dashed top outline + inverted axis pills, spring-following hover detail card with 24-hour mini histogram, and synced weekly summary stats.
 
 ## Responsive and platform behavior
 
 - A week of hourly activity as a 3D terrain: orbit and zoom it, hover an hour for its numbers, fly to a bar, press it flat into a heat map, and read the total, the peak hours and the busiest day beside it.
-- 3D weekly hourly activity terrain (1:1 port of official `uiarc.dev/components/blocks/activity-terrain`): Renders a 7×24 hourly extruded 3D bar terrain on a retained DrawingSurface with depth-sorted isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp; click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
+- Interactive 7×24 hourly 3D activity terrain matching official `uiarc.dev/components/blocks/activity-terrain`: pinhole perspective projection, 168 per-bar OKLab color and height springs with diagonal metric/intro waves, drag-to-orbit with inertia &amp; pitch rubber-banding, Ctrl/⌘+wheel zoom, click-to-fly focus, smooth perspective ↔ top-view flattening, crosshair bands + guide lines + X-ray dashed top outline + inverted axis pills, spring-following hover detail card with 24-hour mini histogram, and synced weekly summary stats.
 
 ## Performance
 
-- 3D weekly hourly activity terrain (1:1 port of official `uiarc.dev/components/blocks/activity-terrain`): Renders a 7×24 hourly extruded 3D bar terrain on a retained DrawingSurface with depth-sorted isometric/perspective faces, smooth 60Hz spring flattening into a top-down 2D heatmap, metric switching with staggered spring bar morphing, drag-to-orbit with inertia, zoom controls, direct 3D bar hover tooltip &amp; click-to-fly focus, and a synced summary panel with weekly total, busiest day, and clickable peak hours.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -137,28 +154,56 @@ Global animation level for Arc components.
 
 ### Activity terrain
 
-Interactive 7×24 hourly 3D activity terrain with 3 selectable metrics, drag-to-orbit with inertia, click-to-fly peak hours, and smooth spring flattening into a 2D heatmap.
+A week of hourly visits, builds, and incidents in 3D pinhole perspective: drag to orbit with inertia, hover any hour for crosshair bands, X-ray outline, axis pills, and a 24-hour histogram card, click a bar to fly in, or press flat into a top-view heat map.
 
 ````csharp
 using AwA.Arc.Blocks;
 
 new ActivityTerrain
 {
-    Title = "Activity terrain",
-    Subtitle = "Drag to orbit, click a peak to fly in, or flatten into a 2D heatmap.",
-    OnReady = terrain => terrain.SetOrbit(-32),
+    PlayIntro = true,
 };
 ````
 
-### Custom dataset · Support ticket bursts
+### Heat map
 
-Pass your own 7×24 ActivityDaySeries list to visualize any weekly operational rhythm.
+Start directly in Top view to compare the full 7×24 week as a flat, high-contrast heat map; switch back to Perspective at any time.
 
 ````csharp
 new ActivityTerrain
 {
-    Title = "Support queue load",
-    Days = mySevenByTwentyFourSeries,
+    InitialViewMode = "top",
+};
+````
+
+### Incidents
+
+Danger tone with HigherIsBetter = false so rising incident counts turn red in both the terrain scale and the week-over-week delta.
+
+````csharp
+new ActivityTerrain
+{
+    InitialMetricId = "incidents",
+};
+````
+
+### Live data
+
+Swap the 7×24 dataset on the fly and watch all 168 bars morph in a diagonal wave across height and OKLab color.
+
+````csharp
+terrain.Metrics = nextWeekMetrics;
+terrain.RefreshData();
+````
+
+### Narrow container
+
+Under 560px the toolbar stacks, the rest yaw shifts to 50°, and the summary blocks stack cleanly.
+
+````csharp
+new ActivityTerrain
+{
+    CompactLayout = true,
 };
 ````
 
@@ -176,4 +221,4 @@ new ActivityTerrain
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

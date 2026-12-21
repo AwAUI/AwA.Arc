@@ -1,6 +1,6 @@
 # Data flow
 
-> Animated event ingestion pipeline from sources through stream and transform to warehouse.
+> Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
 
 ## Identity
 
@@ -11,13 +11,13 @@
 - Implementation package: `AwAUI.Arc.Extras`
 - Gallery: https://awaui.com/arc/core/data-flow
 - Canonical markdown: https://awaui.com/arc/components/data-flow.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/data-flow (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
 
 ### Use this when
-- Use when you need animated event ingestion pipeline from sources through stream and transform to warehouse.
+- Use when you need sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -46,8 +46,9 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new DataFlow
 {
-    EventsPerSecond = 18,
-    FilterRatio = 0.14,
+    Sources = DataFlow.DefaultSources,
+    Destinations = DataFlow.DefaultDestinations,
+    Core = new DataFlowCore("Transform", CountLabel: "processed", CountStart: 12_480),
 };
 ````
 
@@ -55,23 +56,27 @@ new DataFlow
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AccentColor` | `Color?` | `Theme Accent` | `set` | `configuration` | Color of processed squares, outgoing trails, and active highlights. |
 | `Badge` | `string?` | `null` | `set` | `configuration` | Short badge text rendered by the component. |
 | `CanvasHeight` | `float` | `220` | `set` | `configuration` | Controls the canvas height setting. |
 | `CanvasWidth` | `float` | `560` | `set` | `configuration` | Controls the canvas width setting. |
 | `Caption` | `string?` | `null` | `set` | `configuration` | Caption text rendered with the component. |
+| `Core` | `DataFlowCore` | `Transform / 12,480 processed` | `set` | `configuration` | Central processing core label, hover tag, count word, and starting count. |
 | `DefaultPlaying` | `bool` | `true` | `set` | `configuration` | Controls the default playing behavior or state. |
-| `EventsPerSecond` | `double` | `18` | `set` | `configuration` | Upstream event ingestion rate (1–60 events/s). |
-| `FilterRatio` | `double` | `0.14` | `set` | `configuration` | Fraction of events filtered out red at the transform stage (0–0.5). |
+| `EventsPerSecond` | `double` | `18` | `set` | `configuration` | Event rate multiplier hint (clamped to 1–60; default 18 matches 1× pace). |
+| `FilterRatio` | `double` | `0.14` | `set` | `configuration` | Fraction of records thinned out on partial destinations when custom destinations are not supplied (0–0.5; default 0.14). |
 | `IsCaptionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the caption visible state. |
 | `IsPlaybackButtonVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the playback button visible state. |
 | `IsPlaying` | `bool?` | `null` | `set` | `configuration` | Controls the is playing setting. |
 | `Label` | `string?` | `null` | `set` | `configuration` | Visible label text rendered by the control. |
-| `Labels` | `DataFlowLabels` | `Default` | `set` | `configuration` | All node titles, readouts, and step captions for localization. |
+| `Labels` | `DataFlowLabels` | `DataFlowLabels` | `set` | `configuration` | All visible strings (override for localization). |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional per-component override for Arc motion intensity. |
+| `Paused` | `bool?` | `null` | `set` | `configuration` | Controls the paused setting. |
 | `ShowControls` | `bool` | `true` | `set` | `configuration` | Controls whether the controls is visible. |
 | `Speed` | `double` | `1` | `set` | `configuration` | Controls the speed setting. |
 | `Title` | `string?` | `null` | `set` | `configuration` | Primary title displayed by the component. |
-| `Sources` | `IReadOnlyList<DataFlowSource>?` | `DefaultSources (3)` | `set` | `data` | Up to 4 event producer nodes with Lucide glyphs. |
+| `Destinations` | `IReadOnlyList<DataFlowDestination>?` | `Warehouse, Dashboard, Alerts` | `set` | `data` | Right-column consumers with Share (0–1) thinning (Alerts defaults to 0.34). |
+| `Sources` | `IReadOnlyList<DataFlowSource>?` | `App, Database, Events` | `set` | `data` | Left-column producers with label, meta, hover detail, and brand mark. |
 | `IsPlayingChanged` | `Action<bool>?` | `null` | `set` | `callback` | Invoked after is playing changes; inspect the delegate signature for the updated value or event payload. |
 | `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | `set` | `callback` | Invoked when the paint event occurs; inspect the delegate signature for its event payload. |
 | `OnStepChanged` | `Action<int, string>?` | `null` | `set` | `callback` | Invoked after step changes; inspect the delegate signature for the updated value or event payload. |
@@ -87,6 +92,7 @@ new DataFlow
 | `IsPoster` | `bool` | `not extracted` | `get` | `read-only` | Read-only is poster state exposed by the component. |
 | `PacketCount` | `int` | `not extracted` | `get` | `read-only` | Read-only packet count state exposed by the component. |
 | `PaintCount` | `int` | `not extracted` | `get` | `read-only` | Read-only paint count state exposed by the component. |
+| `ProcessedCount` | `long` | `not extracted` | `get` | `read-only` | Read-only processed count state exposed by the component. |
 | `RowsStored` | `long` | `not extracted` | `get` | `read-only` | Read-only rows stored state exposed by the component. |
 | `SceneNodeCount` | `int` | `not extracted` | `get` | `read-only` | Read-only scene node count state exposed by the component. |
 | `StaticLayerRebuildCount` | `int` | `not extracted` | `get` | `read-only` | Read-only static layer rebuild count state exposed by the component. |
@@ -109,6 +115,29 @@ Global animation level for Arc components.
 | `Reduced` | `` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
 | `Off` | `` | `2` |  |
 
+### `DataFlowCore` (record)
+
+Configuration for the central processing core of DataFlow.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `HoverDetail` | `string?` | `` | Text data supplied by the consuming application. |
+| `CountLabel` | `string` | `` | Text data supplied by the consuming application. |
+| `CountStart` | `long` | `` | Numeric value supplied by the consuming application. |
+
+### `DataFlowDestination` (record)
+
+A destination node in DataFlow with optional Share thinning (0–1).
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Name` | `string` | `` | Display or lookup name for the model instance. |
+| `Meta` | `string?` | `` | Text data supplied by the consuming application. |
+| `HoverDetail` | `string?` | `` | Text data supplied by the consuming application. |
+| `Share` | `double` | `` | Numeric value supplied by the consuming application. |
+| `Mark` | `IllustrationBrandMark` | `` | Structured data supplied by the consuming application. |
+
 ### `DataFlowLabels` (class)
 
 Every visible word of a DataFlow (override for another language or domain).
@@ -123,7 +152,8 @@ Every visible word of a DataFlow (override for another language or domain).
 | `WarehouseDetail` | `string` | `` | Text data supplied by the consuming application. |
 | `Realtime` | `string` | `` | Text data supplied by the consuming application. |
 | `RealtimeDetail` | `string` | `` | Text data supplied by the consuming application. |
-| `EventsPerSecond` | `Func<int, string>` | `` | How many events per second the sources emit (clamped to 1–60; default 18). |
+| `ProcessedWord` | `string` | `` | Text data supplied by the consuming application. |
+| `EventsPerSecond` | `Func<int, string>` | `` | Event rate multiplier hint (clamped to 1–60; default 18 matches 1× pace). |
 | `Rows` | `Func<long, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 | `Updates` | `Func<long, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 | `Ingest` | `Func<int, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
@@ -133,13 +163,41 @@ Every visible word of a DataFlow (override for another language or domain).
 
 ### `DataFlowSource` (record)
 
-A source of events in a DataFlow (name/title and an optional short detail line).
+A source node in DataFlow (label/name, optional meta subtitle, hover detail, and brand mark).
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Name` | `string` | `` | Display or lookup name for the model instance. |
 | `Detail` | `string?` | `` | Text data supplied by the consuming application. |
+| `HoverDetail` | `string?` | `` | Text data supplied by the consuming application. |
+| `Mark` | `IllustrationBrandMark` | `` | Structured data supplied by the consuming application. |
 | `Title` | `string` | `` | Display title shown in the UI. |
+| `Meta` | `string?` | `` | Text data supplied by the consuming application. |
+
+### `IllustrationBrandMark` (enum)
+
+Built-in crisp vector brand marks rendered natively via DrawingContext without external assets (100% NativeAOT &amp; NetWasm safe).
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `None` | `` | `0` |  |
+| `AppWindow` | `` | `1` |  |
+| `Supabase` | `` | `2` |  |
+| `Stripe` | `` | `3` |  |
+| `Warehouse` | `` | `4` |  |
+| `Dashboard` | `` | `5` |  |
+| `Slack` | `` | `6` |  |
+| `Mastercard` | `` | `7` |  |
+| `Bank` | `` | `8` |  |
+| `Store` | `` | `9` |  |
+| `NfcTap` | `` | `10` |  |
+| `Cloudflare` | `` | `11` |  |
+| `GitHub` | `` | `12` |  |
+| `Notion` | `` | `13` |  |
+| `Linear` | `` | `14` |  |
+| `Database` | `` | `15` |  |
+| `Webhook` | `` | `16` |  |
+| `Server` | `` | `17` |  |
 
 ### `IllustrationPalette` (struct)
 
@@ -170,7 +228,7 @@ Public struct used by the component API.
 
 ## Implementation notes
 
-An animated data pipeline matching official `TKCode.Arc.DataFlow` 1:1: events leave their sources, queue up in an event stream (with live buffer meter), are validated and enriched in batches (with a spinning busy indicator and red filtered drops), and land in a columnar warehouse with live dashboard fan-out. Clicking any stage highlights that step or emits a burst from a source node.
+Official Arc animated Data Flow illustration: sources (App, Database, Events) on the left, a central Transform processing core with a rotating dashed ring, ripple pulse, and live processed counter, and destinations (Warehouse, Dashboard, Alerts with `share: 0.34`) on the right. Raw records leave as hollow dots with curved trails, morph inside the core into solid accent squares, and fan out smoothly; hovering any node slows the flow on a spring, highlights its path, and displays its detail tag.
 
 ## Accessibility and interaction
 
@@ -178,12 +236,13 @@ An animated data pipeline matching official `TKCode.Arc.DataFlow` 1:1: events le
 
 ## Motion
 
-- Animated event ingestion pipeline from sources through stream and transform to warehouse.
-- An animated data pipeline matching official `TKCode.Arc.DataFlow` 1:1: events leave their sources, queue up in an event stream (with live buffer meter), are validated and enriched in batches (with a spinning busy indicator and red filtered drops), and land in a columnar warehouse with live dashboard fan-out.
+- Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
+- Official Arc animated Data Flow illustration: sources (App, Database, Events) on the left, a central Transform processing core with a rotating dashed ring, ripple pulse, and live processed counter, and destinations (Warehouse, Dashboard, Alerts with `share: 0.34`) on the right.
+- Raw records leave as hollow dots with curved trails, morph inside the core into solid accent squares, and fan out smoothly; hovering any node slows the flow on a spring, highlights its path, and displays its detail tag.
 
 ## Responsive and platform behavior
 
-- No component-specific responsive notes were extracted. Use layout constraints and touch target sizes appropriate to the host platform.
+- Raw records leave as hollow dots with curved trails, morph inside the core into solid accent squares, and fan out smoothly; hovering any node slows the flow on a spring, highlights its path, and displays its detail tag.
 
 ## Performance
 
@@ -196,43 +255,37 @@ An animated data pipeline matching official `TKCode.Arc.DataFlow` 1:1: events le
 
 ## Examples
 
-### Event ingestion & batch transform pipeline
+### Sources → Transform core → Destinations
 
-Events stream from Web app, Mobile, and Webhooks into a buffered event stream (live depth meter), pull into batch Transform (spinning busy ring + red filtered drops), and commit to Warehouse and live Dashboards. Hover any node to trace its edges or click a source to emit a burst.
+Official Arc Data Flow: App, Database (Supabase), and Events (Stripe webhooks) emit hollow dots along curved paths into the Transform core (rotating dashed ring + ripple + live processed count), where they morph into solid accent squares and fan out to Warehouse, Dashboard, and Alerts (Slack, share: 0.34). Hover any node to slow the flow and highlight its path.
 
 ````csharp
 new DataFlow
 {
-    EventsPerSecond = 18,
-    FilterRatio = 0.14,
+    Sources = DataFlow.DefaultSources,
+    Destinations = DataFlow.DefaultDestinations,
+    Core = new DataFlowCore("Transform", CountLabel: "processed", CountStart: 12_480),
 };
 ````
 
-### Custom sources & reduced-motion poster
+### Custom pipeline & reduced-motion poster
 
-Supply up to 4 custom domain sources and inspect the calm steady-state poster frame under Reduced motion.
+Configure domain Sources, Destinations (with per-destination Share thinning), and Core metadata. Reduced motion renders a still frame with raw dots on incoming paths and solid squares on outgoing paths.
 
 ````csharp
 new DataFlow
 {
-    Title = "Billing Telemetry Pipeline",
     MotionLevelOverride = ArcMotionLevel.Reduced,
-    Sources =
-    [
-        new("Checkout API", "Stripe webhooks"),
-        new("Metering", "usage counters"),
-        new("Invoicing", "ledger events"),
-        new("Alerts", "threshold triggers"),
-    ],
+    Core = new DataFlowCore("Enrich", CountLabel: "events", CountStart: 48_210),
 };
 ````
 
 ## Related
 
-- [Illustration](https://awaui.com/arc/components/illustration.md): Reusable framed PaintSurface canvas host for animated technical diagrams.
-- [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): Interactive global load balancer with primary region failover and replica promotion.
-- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Animated card tokenization, issuer authorization and merchant settlement flow.
-- [Vector search](https://awaui.com/arc/components/vector-search.md): Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+- [Illustration](https://awaui.com/arc/components/illustration.md): Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+- [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
+- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
+- [Vector search](https://awaui.com/arc/components/vector-search.md): Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
 
 ## Source and validation
 
@@ -240,4 +293,4 @@ new DataFlow
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

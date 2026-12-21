@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Extras`
 - Gallery: https://awaui.com/arc/core/page-viewer
 - Canonical markdown: https://awaui.com/arc/components/page-viewer.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/page-viewer (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
@@ -69,6 +69,8 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 | `DefaultPage` | `int` | `0` | `set` | `configuration` | Initial uncontrolled zero-based page index. |
 | `DefaultRotation` | `int` | `0` | `set` | `configuration` | Initial uncontrolled page rotation in degrees (default 0). |
 | `DefaultZoom` | `double` | `1` | `set` | `configuration` | Initial uncontrolled zoom factor (default 1.0). |
+| `EnableProgressiveThumbnails` | `bool` | `false` | `set` | `configuration` | Enables progressive downsampled thumbnail caching before full-resolution page renders. |
+| `ErrorMessage` | `string?` | `null` | `set` | `configuration` | Optional error message shown as an accessible error state with retry action. |
 | `FitMode` | `PageFitMode?` | `null` | `set` | `configuration` | Controlled fit mode (None, Width, Height, or Page). |
 | `InteractionMode` | `PageInteractionMode?` | `Select` | `set` | `configuration` | Select (dispatches to PageLayers) or Pan (hand drag scrolling). |
 | `LayoutMode` | `PageLayoutMode?` | `null` | `set` | `configuration` | Controlled layout mode (Single, Continuous, or TwoPage). |
@@ -80,6 +82,7 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 | `Rotation` | `int?` | `null` | `set` | `configuration` | Controlled page rotation in degrees (0, 90, 180, or 270). |
 | `ShowRotationControls` | `bool` | `true` | `set` | `configuration` | Shows rotate CCW / CW buttons in the toolbar (default true). |
 | `ShowToolbar` | `bool` | `true` | `set` | `configuration` | Shows the top viewer toolbar (default true). |
+| `ThumbnailMaxDimension` | `int` | `256` | `set` | `configuration` | Maximum pixel dimension for progressive thumbnails (default 256). |
 | `ViewportHeight` | `float` | `380` | `set` | `configuration` | Viewport height in logical pixels (default 380). |
 | `Zoom` | `double?` | `null` | `set` | `configuration` | Controlled zoom factor (1.0 = 100%, clamped to [MinZoom, MaxZoom]). |
 | `ItemsSource` | `IEnumerable?` | `null` | `set` | `data` | Collection of Bitmaps, PageImages, or PageViewerPages wrapped in ImagePageSource. |
@@ -94,7 +97,9 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 | `LayoutModeChanged` | `Action<PageLayoutMode>?` | `null` | `set` | `callback` | Invoked when layout mode changes. |
 | `OnPageChanged` | `Action<PageChangedEventArgs>?` | `null` | `set` | `callback` | Optional rich page-change event with old and new page indices. |
 | `OnReady` | `Action<PageViewer>?` | `null` | `set` | `callback` | Invoked once on mount with this PageViewer instance for imperative control. |
+| `OnRetry` | `Action?` | `null` | `set` | `callback` | Optional callback invoked when clicking Retry on the error banner. |
 | `RotationChanged` | `Action<int>?` | `null` | `set` | `callback` | Invoked when rotation changes. |
+| `ThumbnailLoader` | `Func<int, PixelSize, CancellationToken, ValueTask<PageImage>>?` | `null` | `set` | `callback` | Optional custom thumbnail loader hook cached inside the scheduler's LRU budget. |
 | `ZoomChanged` | `Action<double>?` | `null` | `set` | `callback` | Invoked when zoom changes. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the outer container. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -103,6 +108,8 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 | `ActiveZoom` | `double` | `not extracted` | `get` | `read-only` | Read-only active zoom state exposed by the component. |
 | `BuildCount` | `int` | `not extracted` | `get` | `read-only` | Number of times Build has executed (verifies 0 per-frame DOM rebuilds). |
 | `DisplayZoom` | `double` | `not extracted` | `get` | `read-only` | Read-only display zoom state exposed by the component. |
+| `FailedPageCount` | `int` | `not extracted` | `get` | `read-only` | Read-only failed page count state exposed by the component. |
+| `HasError` | `bool` | `not extracted` | `get` | `read-only` | Read-only has error state exposed by the component. |
 | `IsAnimating` | `bool` | `not extracted` | `get` | `read-only` | Read-only is animating state exposed by the component. |
 | `IsLoading` | `bool` | `not extracted` | `get` | `read-only` | Shows the component's loading state and suppresses normal activation while loading. |
 | `IsPanning` | `bool` | `not extracted` | `get` | `read-only` | Read-only is panning state exposed by the component. |
@@ -152,6 +159,15 @@ Zoom fit strategy for PageViewer.
 | `Height` | `` | `2` | Pages fill the viewport height (tallest page in continuous/two-page, current page in single). |
 | `Page` | `` | `3` | A whole page (or two-page spread) fits inside the viewport. |
 
+### `PageImage` (class)
+
+A rendered page bitmap returned by RenderAsync.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Bitmap` | `Bitmap` | `` | The rendered pixels. |
+| `OwnsBitmap` | `bool` | `` | True when the viewer disposes Bitmap after evicting it. |
+
 ### `PageInteractionMode` (enum)
 
 Pointer drag behavior for PageViewer.
@@ -182,6 +198,12 @@ Viewport-virtualized LRU render scheduler for PageViewer (1:1 port of `TKCode.Ar
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `SettleDelay` | `TimeSpan` | `` | Settle delay before requesting sharper bitmaps after zoom/detail-scroll stops (default 120 ms). |
+| `EnableProgressiveThumbnails` | `bool` | `` | When true (or when ThumbnailLoader is set), fetches low-res progressive thumbnails before full-res pages. |
+| `ThumbnailMaxDimension` | `int` | `` | Maximum pixel dimension for progressive downsampled thumbnails (default 256). |
+| `ThumbnailLoader` | `Func<int, PixelSize, CancellationToken, ValueTask<PageImage>>?` | `` | Optional custom progressive thumbnail loader hook invoked before full page renders. |
+| `HasError` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `FailedPageCount` | `int` | `` | Numeric value supplied by the consuming application. |
+| `LastErrorMessage` | `string?` | `` | Text data supplied by the consuming application. |
 | `IsLoading` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `CachedBytes` | `long` | `` | Numeric value supplied by the consuming application. |
 | `CachedCount` | `int` | `` | Numeric value supplied by the consuming application. |
@@ -303,4 +325,4 @@ new PageViewer
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

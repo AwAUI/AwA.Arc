@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Extras`
 - Gallery: https://awaui.com/arc/core/signature-pad
 - Canonical markdown: https://awaui.com/arc/components/signature-pad.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/signature-pad (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
@@ -68,19 +68,52 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `Data` | `SignatureData?` | `null` | `set` | `configuration` | Optional signature data bound for declarative import / read-only replay. |
+| `Disabled` | `bool` | `false` | `set` | `configuration` | Disables drawing and editing controls. |
 | `Height` | `float` | `160` | `set` | `configuration` | Canvas height in logical pixels. |
+| `PressureSensitive` | `bool` | `true` | `set` | `configuration` | Enables pen pressure-sensitive stroke width modulation (default true). |
+| `ReadOnly` | `bool` | `false` | `set` | `configuration` | Read-only replay/echo mode that renders imported signature data without editing controls. |
+| `ShowReplayButton` | `bool` | `true` | `set` | `configuration` | Shows a Replay button in read-only mode when strokes are present (default true). |
 | `StrokeWidth` | `float` | `2.5` | `set` | `configuration` | Freehand ink stroke width in logical pixels. |
 | `Width` | `float` | `420` | `set` | `configuration` | Canvas width in logical pixels. |
 | `OnChanged` | `Action?` | `null` | `set` | `callback` | Invoked when strokes are drawn, undone, or cleared. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the root container. |
+| `CanRedo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can redo state exposed by the component. |
+| `CanUndo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can undo state exposed by the component. |
 | `IsEmpty` | `bool` | `true` | `get` | `read-only` | Read-only flag indicating whether the canvas has ink. |
+| `IsReplaying` | `bool` | `not extracted` | `get` | `read-only` | Read-only is replaying state exposed by the component. |
 | `StrokeCount` | `int` | `0` | `get` | `read-only` | Read-only count of committed strokes. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `SignatureData` (record)
+
+Portable, reflection-free signature stroke payload for import/export and read-only replay.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Width` | `float` | `` | Numeric value supplied by the consuming application. |
+| `Height` | `float` | `` | Numeric value supplied by the consuming application. |
+| `StrokeWidth` | `float` | `` | Numeric value supplied by the consuming application. |
+| `Strokes` | `IReadOnlyList<SignatureStroke>` | `` | Collection data supplied by the consuming application. |
+
+### `SignatureStroke` (record)
+
+One completed freehand stroke stored by SignaturePad.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Points` | `IReadOnlyList<SignaturePoint>` | `` | Collection data supplied by the consuming application. |
+| `BaseWidth` | `float` | `` | Numeric value supplied by the consuming application. |
+| `HasPressure` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
 ## Implementation notes
 
-Freehand vector signature pad rendered on a retained DrawingSurface with smooth quadratic curves, Undo, and Clear controls.
+Freehand vector signature pad rendered on a retained DrawingSurface with smooth quadratic curves, pen pressure-sensitive stroke width, Undo/Redo stacks, Disabled &amp; ReadOnly replay/echo modes, stroke data import/export, and pure-C# SVG &amp; PNG export.
 
 Keep the signature pad at least 320px wide so mouse, trackpad, and stylus strokes feel natural above the dashed signing baseline.
 
@@ -99,7 +132,7 @@ Keep the signature pad at least 320px wide so mouse, trackpad, and stylus stroke
 ## Performance
 
 - Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
-- Freehand vector signature pad rendered on a retained DrawingSurface with smooth quadratic curves, Undo, and Clear controls.
+- Freehand vector signature pad rendered on a retained DrawingSurface with smooth quadratic curves, pen pressure-sensitive stroke width, Undo/Redo stacks, Disabled &amp; ReadOnly replay/echo modes, stroke data import/export, and pure-C# SVG &amp; PNG export.
 
 ## Notes for AI agents
 
@@ -169,4 +202,4 @@ new SignaturePad
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

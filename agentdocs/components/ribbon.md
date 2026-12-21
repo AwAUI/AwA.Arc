@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Ribbon`
 - Gallery: https://awaui.com/arc/studio/ribbon
 - Canonical markdown: https://awaui.com/arc/components/ribbon.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -57,6 +57,7 @@ new Ribbon
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
 | `ApplicationButtonIcon` | `SvgDocument?` | `null` | `set` | `configuration` | Optional icon displayed inside the Application / File button. |
+| `ApplicationButtonKeyTip` | `string?` | `null` | `set` | `configuration` | Optional Office-style KeyTip badge displayed on the Application / File button (e.g. `"F"`). |
 | `ApplicationButtonLabel` | `string?` | `null` | `set` | `configuration` | Optional leading application menu button label (e.g. File). |
 | `AvailableWidth` | `double?` | `null` | `set` | `configuration` | Viewport width driving RibbonResponsiveLayout progressive collapse priorities. |
 | `DefaultIsMinimized` | `bool` | `false` | `set` | `configuration` | Initial uncontrolled minimized state (default `false`). |
@@ -87,6 +88,9 @@ new Ribbon
 | `OnSelectionChanged` | `Action<RibbonSelectionChangedEventArgs>?` | `null` | `set` | `callback` | Invoked whenever the selected tab changes. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the ribbon root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `ActiveKeyTipPrefix` | `string` | `not extracted` | `get` | `read-only` | Read-only active key tip prefix state exposed by the component. |
+| `IsKeyTipModeActive` | `bool` | `not extracted` | `get` | `read-only` | Read-only is key tip mode active state exposed by the component. |
+| `IsKeyTipTabScoped` | `bool` | `not extracted` | `get` | `read-only` | Read-only is key tip tab scoped state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
@@ -147,6 +151,7 @@ A labelled group of commands on a RibbonTab (e.g. Clipboard, Font, Alignment). C
 | `CollapsePriority` | `int` | `` | Adaptive shrink priority: higher values shrink before lower values. Groups with equal priority (default `0`) step down in turns from right to left. |
 | `CanCollapse` | `bool` | `` | Whether the group may enter Collapsed as the final shrink step (default `true`). |
 | `DialogLauncherCallback` | `Action?` | `` | Optional callback for the small bottom-right dialog launcher button (button is shown when non-null). |
+| `DialogLauncherKeyTip` | `string?` | `` | Optional Office-style KeyTip badge displayed on the group's dialog launcher button. |
 | `Items` | `IReadOnlyList<RibbonCommandItem>` | `` | Ordered command descriptors rendered inside this group. |
 | `Variant` | `RibbonGroupVariant` | `` | Active adaptive layout variant computed by RibbonResponsiveLayout. |
 | `IsCollapsed` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
@@ -156,6 +161,7 @@ A labelled group of commands on a RibbonTab (e.g. Clipboard, Font, Alignment). C
 | `OnToggleQuickAccessPin` | `Action<string>?` | `` | Optional callback invoked to pin or unpin a command on the Quick Access Toolbar. |
 | `IsPinnedToQuickAccess` | `Func<string, bool>?` | `` | Optional predicate indicating whether a command key is currently pinned to Quick Access. |
 | `ShowKeyTips` | `bool` | `` | Shows KeyTip badges when `true`. |
+| `KeyTipPrefix` | `string?` | `` | Active KeyTip prefix used to filter and highlight matching KeyTip badges. |
 | `ShowTrailingDivider` | `bool` | `` | Draws a subtle trailing vertical divider between groups (default `true`). |
 | `LayoutMetrics` | `RibbonLayoutMetrics?` | `` | Optional layout metrics used for column packing. |
 | `Class` | `string?` | `` | Additional Tailwind classes merged onto the group root. |
@@ -252,6 +258,7 @@ A tab on a Ribbon containing an ordered list of RibbonGroups. Supports contextua
 | --- | --- | --- | --- |
 | `Id` | `string` | `` | Unique identifier of the tab. |
 | `Header` | `string` | `` | Visible header text shown in the tab strip. |
+| `KeyTip` | `string?` | `` | Optional Office-style keyboard access hint (e.g. `"H"`, `"PT"`) shown in KeyTip mode. |
 | `ContextualGroup` | `string?` | `` | Optional contextual group title (e.g. `"Picture Tools"`, `"Table Design"`). Non-empty marks the tab as contextual. |
 | `ContextualAccent` | `string?` | `` | Optional CSS color or Arc CSS variable accenting this tab's contextual group banner and indicator. |
 | `IsVisible` | `bool` | `` | Whether the tab is visible in the tab strip (default `true`). |
@@ -317,4 +324,4 @@ new Ribbon
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

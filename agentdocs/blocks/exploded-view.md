@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/exploded-view
 - Canonical markdown: https://awaui.com/arc/blocks/exploded-view.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,28 +44,27 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-new ExplodedView
-{
-    Title = "Built in layers",
-    OnStopChange = stop => Console.WriteLine($"Stop {stop}"),
-};
+new ExplodedView();
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `InitialStop` | `int` | `3` | `set` | `configuration` | Starting story stop (0 Assembled, 1..5 layer focus, 6 Reassembled). |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
-| `Subtitle` | `string` | `"Take the Tally home screen apart. Five 3D layers separate with callout labels, take turns in focus, and close into one calm surface."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Built in layers"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Layers` | `IReadOnlyList<ExplodedLayer>` | `DefaultLayers (5)` | `set` | `data` | Five layers bottom-to-top: Surface, Layout Grid, Content, Controls, Floating. |
+| `ShowSlider` | `bool` | `false` | `set` | `configuration` | Shows continuous 0–100% progress bar and quick percentage presets. |
+| `Subtitle` | `string` | `"Lift the training screen apart. Every layer does one job, and together they stay quiet."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"Made of layers"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Layers` | `IReadOnlyList<ExplodedLayer>` | `DefaultLayers (5)` | `set` | `data` | Stride Ledger: Base, Grid, Data, Controls, Overlay. |
 | `OnReady` | `Action<ExplodedView>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
-| `OnStopChange` | `Action<int>?` | `null` | `set` | `callback` | Callback fired whenever the focused story stop changes. |
+| `OnStopChange` | `Action<int>?` | `null` | `set` | `callback` | Invoked after stop changes; inspect the delegate signature for the updated value or event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveExplodePercent` | `double` | `not extracted` | `get` | `read-only` | Read-only active explode percent state exposed by the component. |
-| `ActiveLayerId` | `string` | `not extracted` | `get` | `read-only` | Read-only active layer id state exposed by the component. |
-| `ActiveStopIndex` | `int` | `not extracted` | `get` | `read-only` | Read-only active stop index state exposed by the component. |
+| `ActiveExplodePercent` | `int` | `not extracted` | `get` | `read-only` | Read-only active explode percent state exposed by the component. |
+| `ActiveLayerId` | `string?` | `not extracted` | `get` | `read-only` | Read-only active layer id state exposed by the component. |
+| `ActiveStop` | `int` | `not extracted` | `get` | `read-only` | Read-only active stop state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
@@ -85,36 +84,35 @@ Global animation level for Arc components.
 
 ### `ExplodedLayer` (record)
 
-One stratum in the 3D layered UI stack rendered by ExplodedView.
+One architectural layer rendered in 3D perspective inside ExplodedView.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Id` | `string` | `` | Stable identifier for the model instance. |
-| `Name` | `string` | `` | Display or lookup name for the model instance. |
-| `Role` | `string` | `` | Text data supplied by the consuming application. |
+| `Title` | `string` | `` | Display title shown in the UI. |
+| `Badge` | `string` | `` | Text data supplied by the consuming application. |
 | `Description` | `string` | `` | Human-readable descriptive text. |
-| `ColorIndex` | `int` | `` | Numeric value supplied by the consuming application. |
+| `Index` | `int` | `` | Numeric value supplied by the consuming application. |
 
 ## Implementation notes
 
-Layered 3D exploded UI product view (1:1 port of official `uiarc.dev/components/blocks/exploded-view`): Renders a live 5-layer Tally budgeting phone screen (`Surface`, `Layout Grid`, `Content`, `Controls`, `Floating Overlay`) in true 3D perspective projection on a retained DrawingSurface. As the stack explodes, the phone screen tilts back, all five strata separate cleanly with realistic 3D UI artwork and drop shadows, flat-space callout labels with leader lines follow each layer, and 7 story stops (Assembled → 5 layers → Reassembled) take each layer into focus with zero per-frame DOM rebuilds and zero idle timers.
+3D perspective exploded UI layer story matching official `uiarc.dev/components/blocks/exploded-view`: a 5-layer live mobile screen ("Stride Ledger": Base, Grid, Data, Controls, Overlay) or custom stack rendered through genuine 3D projective matrices (`perspective 2400`, `rotateX 60°·tilt`, `rotateZ −40°·tilt`, `136px·spread` gap) on GPU perspective layers (PushPerspectiveLayer), driven by continuous progress `0..1` smoothed on the overdamped `ScrollFollow` spring (`k=330, c=60`), with tilt leading separation on open and separation leading tilt on close, animated bottom-up flat-space callout tags &amp; leader lines, wheel/slider scrubbing, and 7 interactive story stops.
 
 ## Accessibility and interaction
 
 - A screen that comes apart in 3D: its five layers tip back, separate with callout labels, take turns in focus with a caption each, and close into one screen again.
-- As the stack explodes, the phone screen tilts back, all five strata separate cleanly with realistic 3D UI artwork and drop shadows, flat-space callout labels with leader lines follow each layer, and 7 story stops (Assembled → 5 layers → Reassembled) take each layer into focus with zero per-frame DOM rebuilds and zero idle timers.
 
 ## Motion
 
-- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+- 3D perspective exploded UI layer story matching official `uiarc.dev/components/blocks/exploded-view`: a 5-layer live mobile screen ("Stride Ledger": Base, Grid, Data, Controls, Overlay) or custom stack rendered through genuine 3D projective matrices (`perspective 2400`, `rotateX 60°·tilt`, `rotateZ −40°·tilt`, `136px·spread` gap) on GPU perspective layers (PushPerspectiveLayer), driven by continuous progress `0..1` smoothed on the overdamped `ScrollFollow` spring (`k=330, c=60`), with tilt leading separation on open and separation leading tilt on close, animated bottom-up flat-space callout tags &amp; leader lines, wheel/slider scrubbing, and 7 interactive story stops.
 
 ## Responsive and platform behavior
 
-- Layered 3D exploded UI product view (1:1 port of official `uiarc.dev/components/blocks/exploded-view`): Renders a live 5-layer Tally budgeting phone screen (`Surface`, `Layout Grid`, `Content`, `Controls`, `Floating Overlay`) in true 3D perspective projection on a retained DrawingSurface.
+- 3D perspective exploded UI layer story matching official `uiarc.dev/components/blocks/exploded-view`: a 5-layer live mobile screen ("Stride Ledger": Base, Grid, Data, Controls, Overlay) or custom stack rendered through genuine 3D projective matrices (`perspective 2400`, `rotateX 60°·tilt`, `rotateZ −40°·tilt`, `136px·spread` gap) on GPU perspective layers (PushPerspectiveLayer), driven by continuous progress `0..1` smoothed on the overdamped `ScrollFollow` spring (`k=330, c=60`), with tilt leading separation on open and separation leading tilt on close, animated bottom-up flat-space callout tags &amp; leader lines, wheel/slider scrubbing, and 7 interactive story stops.
 
 ## Performance
 
-- Layered 3D exploded UI product view (1:1 port of official `uiarc.dev/components/blocks/exploded-view`): Renders a live 5-layer Tally budgeting phone screen (`Surface`, `Layout Grid`, `Content`, `Controls`, `Floating Overlay`) in true 3D perspective projection on a retained DrawingSurface.
+- 3D perspective exploded UI layer story matching official `uiarc.dev/components/blocks/exploded-view`: a 5-layer live mobile screen ("Stride Ledger": Base, Grid, Data, Controls, Overlay) or custom stack rendered through genuine 3D projective matrices (`perspective 2400`, `rotateX 60°·tilt`, `rotateZ −40°·tilt`, `136px·spread` gap) on GPU perspective layers (PushPerspectiveLayer), driven by continuous progress `0..1` smoothed on the overdamped `ScrollFollow` spring (`k=330, c=60`), with tilt leading separation on open and separation leading tilt on close, animated bottom-up flat-space callout tags &amp; leader lines, wheel/slider scrubbing, and 7 interactive story stops.
 
 ## Notes for AI agents
 
@@ -126,27 +124,57 @@ Layered 3D exploded UI product view (1:1 port of official `uiarc.dev/components/
 
 ### Exploded view
 
-Live 5-layer Tally phone screen built in 3D perspective: layers tip back, separate with flat-space callout labels & leader lines, take turns in focus across 7 story stops, and reassemble into one calm surface.
+Stride Ledger 5-layer mobile screen (Base, Grid, Data, Controls, Overlay) projected through 3D perspective (2400px, rotateX 60°, rotateZ −40°, 136px layer gap) on an overdamped ScrollFollow spring (k=330, c=60) with animated bottom-up callouts and 7 story stops.
 
 ````csharp
 using AwA.Arc.Blocks;
 
+new ExplodedView();
+````
+
+### Slider progress
+
+Scrub continuous 0–100% progress with quick stop presets to see tilt lead separation on open and separation lead tilt on close.
+
+````csharp
 new ExplodedView
 {
-    Title = "Built in layers",
-    OnStopChange = stop => Console.WriteLine($"Stop {stop}"),
+    ShowSlider = true,
+    InitialStop = 0,
 };
 ````
 
-### Custom stack · Platform architecture layers
+### Custom layers · Architecture stack
 
-Supply custom ExplodedLayer metadata to explain system architecture, design tokens, or hardware strata.
+Supply your own ExplodedLayer strata to explain software runtimes, token systems, or hardware stacks.
 
 ````csharp
 new ExplodedView
 {
     Title = "Runtime architecture stack",
     Layers = architectureLayers,
+};
+````
+
+### Reduced motion
+
+Discretizes the pose: flat at the two end stops and fully separated at every layer stop with no intermediate motion.
+
+````csharp
+new ExplodedView
+{
+    MotionLevel = ArcMotionLevel.Reduced,
+};
+````
+
+### Narrow container
+
+Tall composition (rotateX 62°, rotateZ −20°, 150px gap) with stacked story stops below the stage.
+
+````csharp
+new ExplodedView
+{
+    CompactLayout = true,
 };
 ````
 
@@ -164,4 +192,4 @@ new ExplodedView
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

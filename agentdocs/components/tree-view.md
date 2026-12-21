@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Tables`
 - Gallery: https://awaui.com/arc/core/tree-view
 - Canonical markdown: https://awaui.com/arc/components/tree-view.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/tree-view (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
@@ -81,22 +81,49 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `Draggable` | `bool` | `false` | `set` | `configuration` | Enables drag-and-drop move/reparent between directories. |
+| `EmptyMessage` | `string` | `"No matching items."` | `set` | `configuration` | Message shown when the tree is empty or no items match the search filter. |
+| `FilterQuery` | `string?` | `null` | `set` | `configuration` | Controlled search filter query. When null, filtering is managed internally. |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional motion level override. |
+| `SearchPlaceholder` | `string` | `"Search files..."` | `set` | `configuration` | Placeholder text for the built-in search input. |
 | `SelectedId` | `string?` | `null` | `set` | `configuration` | Controlled selected item Id. Leave null for uncontrolled mode. |
 | `ShowGuides` | `bool` | `true` | `set` | `configuration` | Shows subtle vertical parent branch guide hairlines when true (default: true). |
 | `ShowIcons` | `bool` | `true` | `set` | `configuration` | Shows folder and file icons when true (default: true). |
+| `ShowSearch` | `bool` | `false` | `set` | `configuration` | Shows a built-in ancestor-preserving search input above the tree. |
 | `DefaultExpandedIds` | `IReadOnlyCollection<string>?` | `null` | `set` | `data` | Item Ids expanded on initial render. |
 | `Items` | `IReadOnlyList<TreeNodeItem>` | `Empty` | `set` | `data` | Root tree items supporting recursive Children and Lucide Icon. |
+| `CanDrop` | `Func<TreeNodeItem, TreeNodeItem, bool>?` | `null` | `set` | `callback` | Optional validation callback `(draggedNode, targetParentOrNull) =&gt; allowDrop` for drag-and-drop reparenting. |
+| `ContextMenuItems` | `Func<TreeNodeItem, IReadOnlyList<ArcMenuItem>>?` | `null` | `set` | `callback` | Optional per-node context menu item factory invoked on right-click or `Shift+F10`/`ContextMenu` key. |
+| `FilterQueryChanged` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the search query changes. |
+| `LoadChildrenAsync` | `Func<TreeNodeItem, CancellationToken, Task<IReadOnlyList<TreeNodeItem>>>?` | `null` | `set` | `callback` | Async callback invoked when expanding a node whose HasChildren is true and children are not yet loaded. |
+| `OnMoveNode` | `Action<TreeNodeItem, TreeNodeItem>?` | `null` | `set` | `callback` | Invoked when a node is moved to a new parent directory (or `null` for root). |
 | `OnReady` | `Action<TreeView>?` | `null` | `set` | `callback` | Optional lifecycle callback invoked once mounted. |
 | `SelectedIdChanged` | `Action<string>?` | `null` | `set` | `callback` | Callback fired whenever a tree node is clicked. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the tree panel. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `ContextMenuNodeId` | `string?` | `not extracted` | `get` | `read-only` | Read-only context menu node id state exposed by the component. |
+| `DirectFilterMatchCount` | `int` | `not extracted` | `get` | `read-only` | Read-only direct filter match count state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
 ## Supporting API models
 
 These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `ArcMenuItem` (record)
+
+Data model for an item or separator inside Arc dropdown, context, and user menus.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string?` | `` | Stable identifier for the model instance. |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Shortcut` | `string?` | `` | Text data supplied by the consuming application. |
+| `Icon` | `SvgDocument?` | `` | Structured data supplied by the consuming application. |
+| `Danger` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsSeparator` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsEnabled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `OnClick` | `Action?` | `` | Callback invoked when the item is activated. |
 
 ### `ArcMotionLevel` (enum)
 
@@ -108,6 +135,20 @@ Global animation level for Arc components.
 | `Reduced` | `` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
 | `Off` | `` | `2` |  |
 
+### `FileNodeStatus` (enum)
+
+File or directory status badge displayed in TreeView.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `None` | `` | `0` |  |
+| `Synced` | `` | `1` |  |
+| `Syncing` | `` | `2` |  |
+| `Modified` | `` | `3` |  |
+| `Conflict` | `` | `4` |  |
+| `ReadOnly` | `` | `5` |  |
+| `Error` | `` | `6` |  |
+
 ### `TreeNodeItem` (record)
 
 Hierarchical item for TreeView.
@@ -118,6 +159,10 @@ Hierarchical item for TreeView.
 | `Label` | `string` | `` | Display label shown in the UI. |
 | `Icon` | `SvgDocument?` | `` | Structured data supplied by the consuming application. |
 | `Children` | `IReadOnlyList<TreeNodeItem>?` | `` | Collection data supplied by the consuming application. |
+| `HasChildren` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `Status` | `FileNodeStatus` | `` | Structured data supplied by the consuming application. |
+| `Badge` | `string?` | `` | Text data supplied by the consuming application. |
+| `Metadata` | `string?` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 
@@ -222,4 +267,4 @@ new TreeView
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

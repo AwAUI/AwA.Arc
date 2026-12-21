@@ -1,6 +1,6 @@
 # Multi-region failover
 
-> Interactive global load balancer with primary region failover and replica promotion.
+> 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
 
 ## Identity
 
@@ -11,13 +11,13 @@
 - Implementation package: `AwAUI.Arc.Extras`
 - Gallery: https://awaui.com/arc/core/multi-region-failover
 - Canonical markdown: https://awaui.com/arc/components/multi-region-failover.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/multi-region-failover (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
 
 ### Use this when
-- Use when you need interactive global load balancer with primary region failover and replica promotion.
+- Use when you need 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -46,9 +46,10 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new MultiRegionFailover
 {
-    Regions = ["us-east-1", "eu-west-1", "ap-southeast-1"],
-    IsAutomatic = true,
-    PrimaryRegionChanged = region => Log($"Promoted {region}"),
+    Hostname = "api.acme.dev",
+    RequestsPerSecond = 12_000,
+    LatencyMs = 38,
+    Regions = ["us-east-1", "eu-west-1"],
 };
 ````
 
@@ -56,28 +57,37 @@ new MultiRegionFailover
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AccentColor` | `Color?` | `null` | `set` | `configuration` | Controls the accent color setting. |
 | `Badge` | `string?` | `null` | `set` | `configuration` | Short badge text rendered by the component. |
 | `CanvasHeight` | `float` | `220` | `set` | `configuration` | Controls the canvas height setting. |
 | `CanvasWidth` | `float` | `560` | `set` | `configuration` | Controls the canvas width setting. |
 | `Caption` | `string?` | `null` | `set` | `configuration` | Caption text rendered with the component. |
+| `Controls` | `bool` | `true` | `set` | `configuration` | Shows the 6-step scrubber bar and Pause button below the stage (default true). |
 | `DefaultPlaying` | `bool` | `true` | `set` | `configuration` | Controls the default playing behavior or state. |
-| `IsAutomatic` | `bool` | `true` | `set` | `configuration` | Plays the full outage → failover → recovery → failback loop automatically. |
+| `Hostname` | `string` | `"api.acme.dev"` | `set` | `configuration` | Hostname displayed beneath the load balancer pedestal. |
+| `IsAutomatic` | `bool` | `true` | `set` | `configuration` | When true (default), loops automatically through all 6 failover stages; when false, stays balanced until FailRegion or step click. |
 | `IsCaptionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the caption visible state. |
 | `IsPlaybackButtonVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the playback button visible state. |
 | `IsPlaying` | `bool?` | `null` | `set` | `configuration` | Controls the is playing setting. |
 | `Label` | `string?` | `null` | `set` | `configuration` | Visible label text rendered by the control. |
-| `Labels` | `MultiRegionFailoverLabels` | `MultiRegionFailoverLabels` | `set` | `configuration` | Node titles, badges and caption text of the diagram. |
+| `Labels` | `MultiRegionFailoverLabels` | `MultiRegionFailoverLabels` | `set` | `configuration` | All visible strings (override for localization). |
+| `LatencyMs` | `double` | `38` | `set` | `configuration` | Baseline p50 latency in ms of the primary region at 50/50 split (default 38 ms). |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional per-component override for Arc motion intensity. |
+| `Paused` | `bool?` | `null` | `set` | `configuration` | Controls the paused setting. |
+| `PrimaryRegionLabel` | `string?` | `null` | `set` | `configuration` | Optional display name for the primary region (defaults to friendly name derived from region code, e.g. `"US East"`). |
+| `RequestsPerSecond` | `double` | `12000` | `set` | `configuration` | Total requests per second emitted by worldwide users (default 12,000). |
+| `SecondaryRegionLabel` | `string?` | `null` | `set` | `configuration` | Optional display name for the secondary region (defaults to friendly name derived from region code, e.g. `"EU West"`). |
 | `ShowControls` | `bool` | `true` | `set` | `configuration` | Controls whether the controls is visible. |
 | `Speed` | `double` | `1` | `set` | `configuration` | Controls the speed setting. |
 | `Title` | `string?` | `null` | `set` | `configuration` | Primary title displayed by the component. |
-| `Regions` | `IReadOnlyList<string>?` | `3 regions` | `set` | `data` | 2 or 3 cloud region frames. |
+| `Regions` | `IReadOnlyList<string>?` | `us-east-1, eu-west-1` | `set` | `data` | Region codes displayed above/below the two 6-instance slabs. |
 | `IsPlayingChanged` | `Action<bool>?` | `null` | `set` | `callback` | Invoked after is playing changes; inspect the delegate signature for the updated value or event payload. |
 | `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | `set` | `callback` | Invoked when the paint event occurs; inspect the delegate signature for its event payload. |
 | `OnStepChanged` | `Action<int, string>?` | `null` | `set` | `callback` | Invoked after step changes; inspect the delegate signature for the updated value or event payload. |
-| `PrimaryRegionChanged` | `Action<string>?` | `null` | `set` | `callback` | Invoked with the promoted region name. |
+| `PrimaryRegionChanged` | `Action<string>?` | `null` | `set` | `callback` | Callback invoked with the promoted region code. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `ActivePrimaryName` | `string` | `not extracted` | `get` | `read-only` | Read-only active primary name state exposed by the component. |
 | `BuildCount` | `int` | `not extracted` | `get` | `read-only` | Read-only build count state exposed by the component. |
 | `CurrentCaption` | `string` | `not extracted` | `get` | `read-only` | Read-only current caption state exposed by the component. |
 | `CurrentlyPlaying` | `bool` | `not extracted` | `get` | `read-only` | Read-only currently playing state exposed by the component. |
@@ -144,34 +154,33 @@ Every visible word of a MultiRegionFailover (override for another language or do
 | --- | --- | --- | --- |
 | `Users` | `string` | `` | Text data supplied by the consuming application. |
 | `UsersDetail` | `string` | `` | Text data supplied by the consuming application. |
+| `UsersHover` | `string` | `` | Text data supplied by the consuming application. |
 | `Balancer` | `string` | `` | Text data supplied by the consuming application. |
 | `BalancerDetail` | `string` | `` | Text data supplied by the consuming application. |
-| `App` | `string` | `` | Text data supplied by the consuming application. |
-| `AppDetail` | `string` | `` | Text data supplied by the consuming application. |
-| `Database` | `string` | `` | Text data supplied by the consuming application. |
-| `Primary` | `string` | `` | Text data supplied by the consuming application. |
-| `Replica` | `string` | `` | Text data supplied by the consuming application. |
-| `CatchingUp` | `string` | `` | Text data supplied by the consuming application. |
-| `Unavailable` | `string` | `` | Text data supplied by the consuming application. |
+| `BalancerHover` | `string` | `` | Text data supplied by the consuming application. |
+| `PrimaryHover` | `string` | `` | Text data supplied by the consuming application. |
+| `SecondaryHover` | `string` | `` | Text data supplied by the consuming application. |
 | `Healthy` | `string` | `` | Text data supplied by the consuming application. |
-| `Degraded` | `string` | `` | Text data supplied by the consuming application. |
-| `Down` | `string` | `` | Text data supplied by the consuming application. |
+| `NoErrors` | `string` | `` | Text data supplied by the consuming application. |
+| `OutOfRotation` | `string` | `` | Text data supplied by the consuming application. |
 | `Recovering` | `string` | `` | Text data supplied by the consuming application. |
-| `FailingOver` | `string` | `` | Text data supplied by the consuming application. |
-| `Promoted` | `string` | `` | Text data supplied by the consuming application. |
-| `ServedBy` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `FailoverTime` | `Func<double, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Steady` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Failing` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Shifted` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `PromotedStep` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Recovered` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
-| `Failback` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `StepBalanced` | `string` | `` | Text data supplied by the consuming application. |
+| `StepDegrade` | `string` | `` | Text data supplied by the consuming application. |
+| `StepFailOver` | `string` | `` | Text data supplied by the consuming application. |
+| `StepOneRegion` | `string` | `` | Text data supplied by the consuming application. |
+| `StepRecover` | `string` | `` | Text data supplied by the consuming application. |
+| `StepRebalance` | `string` | `` | Text data supplied by the consuming application. |
+| `BalancedCaption` | `Func<string, string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `DegradeCaption` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `FailOverCaption` | `Func<string, string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `OneRegionCaption` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `RecoverCaption` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `RebalanceCaption` | `Func<string, string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 | `Summary` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 
-An animated multi-region deployment matching official `TKCode.Arc.MultiRegionFailover` 1:1: a global load balancer routes users to the active region while its primary database replicates to standby regions. Failing a region degrades health checks, shifts traffic, promotes a standby database, and supports recovery catch-up and planned failback. Click any region frame or use FailRegion / RecoverRegion to drive drills interactively.
+Official Arc animated Multi-Region Failover illustration on a layered 2.5D isometric stage: worldwide users stream requests along parabolic 3D arcs with floor shadows through a global load balancer (circular weight dial + split bar) to two six-instance isometric region platforms. The primary degrades, fails three `GET /healthz` checks, traffic shifts smoothly to the healthy region, then recovers with `200 OK` checks and ramps back to an even 50/50 split. Includes an interactive 6-step scrubber bar and full manual FailRegion / RecoverRegion drill API.
 
 ## Accessibility and interaction
 
@@ -179,8 +188,7 @@ An animated multi-region deployment matching official `TKCode.Arc.MultiRegionFai
 
 ## Motion
 
-- Interactive global load balancer with primary region failover and replica promotion.
-- An animated multi-region deployment matching official `TKCode.Arc.MultiRegionFailover` 1:1: a global load balancer routes users to the active region while its primary database replicates to standby regions.
+- Official Arc animated Multi-Region Failover illustration on a layered 2.5D isometric stage: worldwide users stream requests along parabolic 3D arcs with floor shadows through a global load balancer (circular weight dial + split bar) to two six-instance isometric region platforms.
 
 ## Responsive and platform behavior
 
@@ -197,37 +205,42 @@ An animated multi-region deployment matching official `TKCode.Arc.MultiRegionFai
 
 ## Examples
 
-### Active-standby multi-region failover
+### 2.5D isometric failover stage
 
-Global load balancer routes worldwide users to the active primary region while streaming green replication packets across standby regions. Click any region box directly on the canvas or use the Fail button to simulate a regional outage and automatic database promotion.
+Official Arc Multi-Region Failover: worldwide users stream requests along parabolic 3D arcs with floor shadows through a global load balancer (circular weight dial + split bar) to two 6-instance isometric region slabs. Click any scrubber step (Balanced, Degrade, Fail over, One region, Recover, Rebalance) or click US East to jump directly.
 
 ````csharp
 new MultiRegionFailover
 {
-    Regions = ["us-east-1", "eu-west-1", "ap-southeast-1"],
-    IsAutomatic = true,
-    PrimaryRegionChanged = region => Log($"Promoted {region}"),
+    Hostname = "api.acme.dev",
+    RequestsPerSecond = 12_000,
+    LatencyMs = 38,
+    Regions = ["us-east-1", "eu-west-1"],
 };
 ````
 
-### Two-region manual drill
+### Custom regions & reduced-motion failover frame
 
-Set IsAutomatic = false and supply two regions to run on-demand failover drills by clicking either region frame.
+Customize Hostname, region codes/names, and baseline traffic; under Reduced motion the stage shows the settled failover state and the step bar switches between settled frames.
 
 ````csharp
 new MultiRegionFailover
 {
-    Regions = ["us-west-2", "eu-west-1"],
-    IsAutomatic = false,
+    Hostname = "edge.northwind.cloud",
+    RequestsPerSecond = 24_000,
+    Regions = ["us-west-2", "ap-northeast-1"],
+    PrimaryRegionLabel = "US West",
+    SecondaryRegionLabel = "Tokyo",
+    MotionLevelOverride = ArcMotionLevel.Reduced,
 };
 ````
 
 ## Related
 
-- [Illustration](https://awaui.com/arc/components/illustration.md): Reusable framed PaintSurface canvas host for animated technical diagrams.
-- [Data flow](https://awaui.com/arc/components/data-flow.md): Animated event ingestion pipeline from sources through stream and transform to warehouse.
-- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Animated card tokenization, issuer authorization and merchant settlement flow.
-- [Vector search](https://awaui.com/arc/components/vector-search.md): Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+- [Illustration](https://awaui.com/arc/components/illustration.md): Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+- [Data flow](https://awaui.com/arc/components/data-flow.md): Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
+- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
+- [Vector search](https://awaui.com/arc/components/vector-search.md): Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
 
 ## Source and validation
 
@@ -235,4 +248,4 @@ new MultiRegionFailover
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

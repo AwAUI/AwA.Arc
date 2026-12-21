@@ -3,7 +3,7 @@
 > AwA.Arc is a Native AOT-safe C#/.NET port and extension of the Arc design system for AwAUI. It provides components, blocks, screens, mobile controls, special AI/motion widgets, .awaui markup support, and gallery-verified examples. This documentation is for coding agents generating correct AwAUI/C# UI, not React.
 
 Base URL: https://awaui.com/arc/
-Version: 0.1.9
+Version: 0.3.0-preview.5
 
 ## Non-negotiable rules for agents
 
@@ -237,11 +237,11 @@ Version: 0.1.9
   - [Title bar](https://awaui.com/arc/components/title-bar.md): Custom window header bar with icon, subtitle, actions and caption buttons.
   - [Window caption buttons](https://awaui.com/arc/components/window-caption-buttons.md): Minimize, maximize/restore and close controls in Windows or macOS style.
 - **Illustrations**
-  - [Illustration](https://awaui.com/arc/components/illustration.md): Reusable framed PaintSurface canvas host for animated technical diagrams.
-  - [Data flow](https://awaui.com/arc/components/data-flow.md): Animated event ingestion pipeline from sources through stream and transform to warehouse.
-  - [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): Interactive global load balancer with primary region failover and replica promotion.
-  - [Payment flow](https://awaui.com/arc/components/payment-flow.md): Animated card tokenization, issuer authorization and merchant settlement flow.
-  - [Vector search](https://awaui.com/arc/components/vector-search.md): Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+  - [Illustration](https://awaui.com/arc/components/illustration.md): Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+  - [Data flow](https://awaui.com/arc/components/data-flow.md): Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
+  - [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
+  - [Payment flow](https://awaui.com/arc/components/payment-flow.md): Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
+  - [Vector search](https://awaui.com/arc/components/vector-search.md): Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
 - **Applications**
   - [Dock layout](https://awaui.com/arc/components/dock-layout.md): IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.
   - [Ribbon](https://awaui.com/arc/components/ribbon.md): Responsive Office-style command ribbon with contextual tabs, Quick Access Toolbar, progressive collapse priorities and minimized mode.

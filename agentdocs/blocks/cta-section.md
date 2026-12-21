@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Marketing`
 - Gallery: https://awaui.com/arc/blocks/cta-section
 - Canonical markdown: https://awaui.com/arc/blocks/cta-section.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,35 +44,98 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new CtaSection();
-var byName = BlockRegistry.Create("CtaSection");
+new CtaSection
+{
+    Variant = CtaVariant.Centered,
+};
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
-| `Heading` | `string` | `"Ship polished interfaces in half the time"` | `set` | `configuration` | Primary heading displayed by the component. |
-| `PrimaryCta` | `string` | `"Start building free"` | `set` | `configuration` | Text value controlling the component's primary cta content. |
-| `SecondaryCta` | `string` | `"Browse blocks"` | `set` | `configuration` | Text value controlling the component's secondary cta content. |
-| `Subheading` | `string` | `"Start with 145 accessible, NativeAOT-ready blocks backed by semantic design tokens."` | `set` | `configuration` | Secondary heading displayed beneath the primary heading. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `Description` | `string?` | `null` | `set` | `configuration` | Descriptive text explaining the content, state, or purpose of the component. |
+| `Heading` | `string?` | `null` | `set` | `configuration` | Primary heading displayed by the component. |
+| `IsDismissible` | `bool` | `false` | `set` | `configuration` | Shows dismiss button on Banner with smooth spring height collapse. |
+| `IsSecondaryActionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the secondary action visible state. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
+| `Note` | `string?` | `"No credit card required"` | `set` | `configuration` | Text value controlling the component's note content. |
+| `PrimaryAction` | `CtaAction?` | `null` | `set` | `configuration` | Controls the primary action setting. |
+| `SecondaryAction` | `CtaAction?` | `null` | `set` | `configuration` | Controls the secondary action setting. |
+| `SetupWorkspace` | `string` | `"Northwind"` | `set` | `configuration` | Workspace name & initial mark on the Split setup card. |
+| `ShowFaces` | `bool` | `true` | `set` | `configuration` | Controls whether the faces is visible. |
+| `Subheading` | `string?` | `null` | `set` | `configuration` | Secondary heading displayed beneath the primary heading. |
+| `Title` | `string?` | `null` | `set` | `configuration` | Primary title displayed by the component. |
+| `Variant` | `CtaVariant` | `Centered` | `set` | `configuration` | Centered, Split (with self-completing setup card), or Banner (dismissible). |
+| `Points` | `IReadOnlyList<string>?` | `null` | `set` | `data` | Collection or structured points data consumed by the component. |
+| `SetupSteps` | `IReadOnlyList<string>?` | `null` | `set` | `data` | Collection or structured setup steps data consumed by the component. |
+| `Visual` | `Node?` | `null (setup card)` | `set` | `slot` | Optional custom Node replacing the Split setup card. |
+| `OnActionInvoked` | `Action<CtaActionEventArgs>?` | `null` | `set` | `callback` | Invoked when the action invoked event occurs; inspect the delegate signature for its event payload. |
+| `OnDismiss` | `Action?` | `null` | `set` | `callback` | Invoked when the dismiss event occurs; inspect the delegate signature for its event payload. |
+| `OnReady` | `Action<CtaSection>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `CompletedSteps` | `int` | `not extracted` | `get` | `read-only` | Read-only completed steps state exposed by the component. |
+| `IsOpen` | `bool` | `not extracted` | `get` | `read-only` | Read-only is open state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `ArcMotionLevel` (enum)
+
+Global animation level for Arc components.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Full` | `` | `0` | Full spring physics and transitions. |
+| `Reduced` | `` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
+| `Off` | `` | `2` |  |
+
+### `CtaAction` (record)
+
+An action button or link inside CtaSection.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Label` | `string` | `` | Display label shown in the UI. |
+| `Href` | `string?` | `` | Text data supplied by the consuming application. |
+| `ConfirmedLabel` | `string?` | `` | Text data supplied by the consuming application. |
+
+### `CtaActionEventArgs` (record)
+
+Event payload raised when a CtaSection action is activated.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Action` | `CtaAction` | `` | Structured data supplied by the consuming application. |
+| `IsPrimary` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsConfirmed` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
+### `CtaVariant` (enum)
+
+Presentation variant of CtaSection.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Centered` | `` | `0` | Centered closing card with headline, description, two actions, overlapping faces, and note. |
+| `Split` | `` | `1` | Two-column layout with benefit checklist on the left and a self-completing workspace setup card on the right. |
+| `Banner` | `` | `2` | Compact single-row dismissible banner with smooth spring height collapse. |
+
 ## Implementation notes
 
-Call-to-action block supporting 3 variants (Centered, Split with interactive setup checklist card, and Dismissible Banner) with a live variant switcher.
+Faithful call-to-action block matching official `uiarc.dev/components/blocks/cta-section`: Centered with overlapping portrait faces, Split with the self-completing `Northwind` workspace setup card (`520 + i × 620ms` timeline, dashed→solid→green checkmark, progress line, staggered teammate avatars, and `Setting up` ↔ `Ready` swap), and Banner with smooth spring height collapse dismissal (`Smooth 0.40s`).
 
 ## Accessibility and interaction
 
-- Call-to-action block supporting 3 variants (Centered, Split with interactive setup checklist card, and Dismissible Banner) with a live variant switcher.
+- No component-specific accessibility notes were extracted. Preserve labels, focus behavior, keyboard access, disabled state semantics, and readable contrast.
 
 ## Motion
 
-- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+- Faithful call-to-action block matching official `uiarc.dev/components/blocks/cta-section`: Centered with overlapping portrait faces, Split with the self-completing `Northwind` workspace setup card (`520 + i × 620ms` timeline, dashed→solid→green checkmark, progress line, staggered teammate avatars, and `Setting up` ↔ `Ready` swap), and Banner with smooth spring height collapse dismissal (`Smooth 0.40s`).
 
 ## Responsive and platform behavior
 
@@ -92,14 +155,51 @@ Call-to-action block supporting 3 variants (Centered, Split with interactive set
 
 ### CTA section
 
-A call to action as a centered closing section, a split beside a setup card that completes itself, or a dismissible banner.
+Switch between Centered (tinted closing card with overlapping portraits), Split (two-column layout beside the self-completing Northwind workspace setup card), and Banner (single-line dismissible strip with smooth spring height collapse).
 
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new CtaSection();
-var byName = BlockRegistry.Create("CtaSection");
+new CtaSection
+{
+    Variant = CtaVariant.Centered,
+};
+````
+
+### Split · Self-completing setup card
+
+Watch Northwind create the workspace, import 214 issues, and invite 4 teammates automatically (or click Replay).
+
+````csharp
+new CtaSection
+{
+    Variant = CtaVariant.Split,
+    SetupWorkspace = "Northwind",
+};
+````
+
+### Custom visual
+
+Pass any custom Node into Visual to replace the default setup card inside the Split stage.
+
+````csharp
+new CtaSection
+{
+    Variant = CtaVariant.Split,
+    Visual = deploymentStatusCard,
+};
+````
+
+### Narrow container
+
+Stacks actions full-width and tightens padding below 560px.
+
+````csharp
+new CtaSection
+{
+    Variant = CtaVariant.Centered,
+    CompactLayout = true,
+};
 ````
 
 ## Related
@@ -115,4 +215,4 @@ var byName = BlockRegistry.Create("CtaSection");
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

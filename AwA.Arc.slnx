@@ -32,6 +32,9 @@
     <Project Path="src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
     <Project Path="src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj" />
     <Project Path="src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" />
+    <Project Path="src/AwA.Arc.Spreadsheet/AwA.Arc.Spreadsheet.csproj" />
+    <Project Path="src/AwA.Arc.Reporting/AwA.Arc.Reporting.csproj" />
+    <Project Path="src/AwA.Arc.Planning/AwA.Arc.Planning.csproj" />
     <Project Path="src/AwA.Arc.Special.Core/AwA.Arc.Special.Core.csproj" />
     <Project Path="src/AwA.Arc.Special.Motion/AwA.Arc.Special.Motion.csproj" />
     <Project Path="src/AwA.Arc.Special.Surfaces/AwA.Arc.Special.Surfaces.csproj" />
@@ -77,5 +80,8 @@
     <Project Path="tests/AwA.Arc.Special.Tests/AwA.Arc.Special.Tests.csproj" />
     <Project Path="tests/AwA.Arc.BlocksAndMobile.Tests/AwA.Arc.BlocksAndMobile.Tests.csproj" />
     <Project Path="tests/AwA.Arc.MediaAndProtocol.Tests/AwA.Arc.MediaAndProtocol.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Spreadsheet.Tests/AwA.Arc.Spreadsheet.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Reporting.Tests/AwA.Arc.Reporting.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.Planning.Tests/AwA.Arc.Planning.Tests.csproj" />
   </Folder>
 </Solution>

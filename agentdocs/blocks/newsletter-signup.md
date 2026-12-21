@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Marketing`
 - Gallery: https://awaui.com/arc/blocks/newsletter-signup
 - Canonical markdown: https://awaui.com/arc/blocks/newsletter-signup.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,25 +44,109 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new NewsletterSignup();
-var byName = BlockRegistry.Create("NewsletterSignup");
+new NewsletterSignup
+{
+    Variant = NewsletterVariant.Inline,
+};
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
-| `Heading` | `string` | `"The Arc Craft Dispatch"` | `set` | `configuration` | Primary heading displayed by the component. |
-| `Subheading` | `string` | `"One concise engineering & design-systems essay every Tuesday. Join 24,800 readers."` | `set` | `configuration` | Secondary heading displayed beneath the primary heading. |
+| `ButtonLabel` | `string` | `"Subscribe"` | `set` | `configuration` | Text used for the button label. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `Description` | `string?` | `null` | `set` | `configuration` | Descriptive text explaining the content, state, or purpose of the component. |
+| `Heading` | `string?` | `null` | `set` | `configuration` | Primary heading displayed by the component. |
+| `IsPrivacyLinkVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the privacy link visible state. |
+| `IsPublicationVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the publication visible state. |
+| `IsReadersVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the readers visible state. |
+| `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
+| `Placeholder` | `string` | `"you@company.com"` | `set` | `configuration` | Placeholder text displayed while the input value is empty. |
+| `PrivacyLinkLabel` | `string` | `"Privacy policy"` | `set` | `configuration` | Text used for the privacy link label. |
+| `PrivacyNote` | `string` | `"No tracking pixels. Unsubscribe with one click."` | `set` | `configuration` | Text value controlling the component's privacy note content. |
+| `Publication` | `NewsletterPublication?` | `DefaultPublication (Margins)` | `set` | `configuration` | Margins issues 146–149 with procedural story thumbnails. |
+| `ReaderCount` | `int` | `12480` | `set` | `configuration` | Displayed reader count; increments to +1 with ', including you' on signup. |
+| `Subheading` | `string?` | `null` | `set` | `configuration` | Secondary heading displayed beneath the primary heading. |
+| `Title` | `string?` | `null` | `set` | `configuration` | Primary title displayed by the component. |
+| `Variant` | `NewsletterVariant` | `Inline` | `set` | `configuration` | Inline (two-column with issue stack) or Card (460px card with top tray). |
+| `OnReady` | `Action<NewsletterSignup>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
+| `OnSubscribed` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the subscribed event occurs; inspect the delegate signature for its event payload. |
+| `SubscribeAsync` | `Func<string, CancellationToken, Task>?` | `null` | `set` | `callback` | Optional async handler; throwing triggers 360ms shake and 'Try again'. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `Phase` | `NewsletterPhase` | `not extracted` | `get` | `read-only` | Read-only phase state exposed by the component. |
+| `SubscribedEmail` | `string?` | `not extracted` | `get` | `read-only` | Read-only subscribed email state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
 
+## Supporting API models
+
+These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `ArcMotionLevel` (enum)
+
+Global animation level for Arc components.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Full` | `` | `0` | Full spring physics and transitions. |
+| `Reduced` | `` | `1` | Reduced motion: quick fades, no scale/stretch springs. |
+| `Off` | `` | `2` |  |
+
+### `NewsletterIssueData` (record)
+
+One editorial issue in a NewsletterPublication stack.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Number` | `int` | `` | Numeric value supplied by the consuming application. |
+| `Date` | `string` | `` | Text data supplied by the consuming application. |
+| `Subject` | `string` | `` | Text data supplied by the consuming application. |
+| `Stories` | `IReadOnlyList<NewsletterStory>` | `` | Collection data supplied by the consuming application. |
+
+### `NewsletterPhase` (enum)
+
+Submission lifecycle phase of NewsletterSignup.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Idle` | `` | `0` |  |
+| `Sending` | `` | `1` |  |
+| `Done` | `` | `2` |  |
+
+### `NewsletterPublication` (record)
+
+A publication with an upcoming issue (addressed to the subscriber on signup) and recent issues.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Name` | `string` | `` | Display or lookup name for the model instance. |
+| `Upcoming` | `NewsletterIssueData` | `` | Structured data supplied by the consuming application. |
+| `Recent` | `IReadOnlyList<NewsletterIssueData>` | `` | Collection data supplied by the consuming application. |
+
+### `NewsletterStory` (record)
+
+One story row inside a NewsletterIssueData card.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Title` | `string` | `` | Display title shown in the UI. |
+| `Minutes` | `int` | `` | Numeric value supplied by the consuming application. |
+| `TileKey` | `string` | `` | Text data supplied by the consuming application. |
+
+### `NewsletterVariant` (enum)
+
+Presentation variant of NewsletterSignup.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Inline` | `` | `0` | Two-column editorial band with form on the left and stacked Margins issues + readers on the right. |
+| `Card` | `` | `1` | Self-contained 460px card with a cropped issue-stack preview tray on top and form below. |
+
 ## Implementation notes
 
-Email newsletter signup beside a clickable stack of past issues; valid subscription drops a personalized new issue card addressed to the subscriber onto the front of the stack.
+Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
 
 ## Accessibility and interaction
 
@@ -70,11 +154,11 @@ Email newsletter signup beside a clickable stack of past issues; valid subscript
 
 ## Motion
 
-- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
+- Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
 
 ## Responsive and platform behavior
 
-- No component-specific responsive notes were extracted. Use layout constraints and touch target sizes appropriate to the host platform.
+- Faithful newsletter signup block matching official `uiarc.dev/components/blocks/newsletter-signup`: Inline and Card layouts, the `"Margins"` 3-card stacked issue deck (`Y = -12d`, `scale = 1 - 0.045d` on `Smooth 0.40s` springs) where subscribing drops Issue 149 addressed to the subscriber from `Y +56px` onto the front of the stack, capsule form with 360ms error shake (`0, -6, 5, -3, 1, 0`), 4-state pill button, async failure/retry flow, reader counter increment (`12,480 → 12,481, including you`), and reset ("Use a different email").
 
 ## Performance
 
@@ -90,14 +174,49 @@ Email newsletter signup beside a clickable stack of past issues; valid subscript
 
 ### Newsletter signup
 
-An email signup framed by a stack of past issues; subscribing drops the next issue, addressed to you, onto the front.
+Switch between Inline and Card layouts, toggle 'Fail the next send' to test the 360ms capsule shake and retry state, or enter any email to watch personalized Issue 149 of Margins drop onto the front of the stack and bump the reader count to 12,481.
 
 ````csharp
 using AwA.Arc.Blocks;
 
-// Direct instantiation or AOT-safe BlockRegistry lookup:
-var block = new NewsletterSignup();
-var byName = BlockRegistry.Create("NewsletterSignup");
+new NewsletterSignup
+{
+    Variant = NewsletterVariant.Inline,
+};
+````
+
+### Card variant
+
+Self-contained 460px card with a cropped Margins issue-stack tray at the top and reader count below.
+
+````csharp
+new NewsletterSignup
+{
+    Variant = NewsletterVariant.Card,
+};
+````
+
+### Form only
+
+Hide both the publication stack and reader row for a focused single-column signup band.
+
+````csharp
+new NewsletterSignup
+{
+    IsPublicationVisible = false,
+    IsReadersVisible = false,
+};
+````
+
+### Narrow container
+
+Stacks the email input and submit pill vertically at full width below 520px.
+
+````csharp
+new NewsletterSignup
+{
+    CompactLayout = true,
+};
 ````
 
 ## Related
@@ -113,4 +232,4 @@ var byName = BlockRegistry.Create("NewsletterSignup");
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/revenue-globe
 - Canonical markdown: https://awaui.com/arc/blocks/revenue-globe.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -46,8 +46,7 @@ using AwA.Arc.Blocks;
 
 new RevenueGlobe
 {
-    Title = "Global live revenue globe",
-    OnReady = globe => globe.SelectCity("Tokyo"),
+    AutoDrift = true,
 };
 ````
 
@@ -55,10 +54,20 @@ new RevenueGlobe
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AutoDrift` | `bool` | `false` | `set` | `configuration` | Enables idle ±43° back-and-forth yaw drift (4°/s) and ambient payment arcs. |
+| `AutoPlay` | `bool` | `false` | `set` | `configuration` | Starts 24-hour UTC replay automatically. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `CurrencySymbol` | `string` | `"$"` | `set` | `configuration` | Text value controlling the component's currency symbol content. |
+| `HeadquartersLat` | `double` | `39.74` | `set` | `configuration` | Controls the headquarters lat setting. |
+| `HeadquartersLon` | `double` | `-104.99` | `set` | `configuration` | Controls the headquarters lon setting. |
+| `HeadquartersName` | `string` | `"Denver"` | `set` | `configuration` | Text value controlling the component's headquarters name content. |
+| `InitialHour` | `double` | `14.5` | `set` | `configuration` | Controls the initial hour setting. |
+| `InitialSelectedCity` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's initial selected city content. |
+| `InitialSelectedRegion` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's initial selected region content. |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
-| `Subtitle` | `string` | `"Live payment arcs streaming from customer cities to San Francisco HQ across 24 UTC hours."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Global live revenue globe"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Cities` | `IReadOnlyList<RevenueCityFlow>` | `DefaultCities (12)` | `set` | `data` | Origin cities with lat/lon coordinates, region, and daily USD revenue. |
+| `Subtitle` | `string` | `"Global payment arcs settling into Denver HQ across 24 UTC hours."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"Live revenue"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Cities` | `IReadOnlyList<RevenueCityFlow>` | `DefaultCities (41)` | `set` | `data` | Global cities with coordinates, region, and daily volume. |
 | `OnReady` | `Action<RevenueGlobe>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -98,7 +107,7 @@ One origin city streaming payments toward headquarters in RevenueGlobe.
 
 ## Implementation notes
 
-Live global revenue globe (1:1 port of official `uiarc.dev/components/blocks/revenue-globe`): Renders an embedded Natural Earth 1:110m Fibonacci-dotted 3D globe on a retained DrawingSurface with lifted great-circle payment arcs streaming into San Francisco HQ, geodesic launch &amp; arrival rings, drag-to-orbit with inertia &amp; latitude rubber-banding, smooth camera fly-to, scrubbable 24-hour UTC replay timeline, live regional breakdown, and top origin cities with zero per-frame DOM rebuilds and zero idle timers.
+Live global revenue globe matching official `uiarc.dev/components/blocks/revenue-globe`: Natural Earth 1:110m Fibonacci-dotted orthographic globe with 4-tier lifted great-circle payment arcs, geodesic launch &amp; HQ arrival rings, great-circle Slerp flights on city/region selection, ±65° pitch rubber-banding returning to 22° home tilt, ×0.987 release inertia, optional idle drift, 24-hour UTC replay scrubber, region breakdown cards with forecast bars, and top cities list synced with globe rings.
 
 ## Accessibility and interaction
 
@@ -114,7 +123,7 @@ Live global revenue globe (1:1 port of official `uiarc.dev/components/blocks/rev
 
 ## Performance
 
-- Live global revenue globe (1:1 port of official `uiarc.dev/components/blocks/revenue-globe`): Renders an embedded Natural Earth 1:110m Fibonacci-dotted 3D globe on a retained DrawingSurface with lifted great-circle payment arcs streaming into San Francisco HQ, geodesic launch &amp; arrival rings, drag-to-orbit with inertia &amp; latitude rubber-banding, smooth camera fly-to, scrubbable 24-hour UTC replay timeline, live regional breakdown, and top origin cities with zero per-frame DOM rebuilds and zero idle timers.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -126,31 +135,67 @@ Live global revenue globe (1:1 port of official `uiarc.dev/components/blocks/rev
 
 ### Revenue globe
 
-Natural Earth 1:110m Fibonacci-dotted 3D globe with live payment arcs flying to San Francisco HQ, geodesic launch & arrival rings, 24-hour UTC replay timeline, and interactive region & city drilldowns.
+Natural Earth 1:110m Fibonacci-dotted orthographic globe with 40 global cities streaming lifted 4-tier great-circle payment arcs into Denver HQ, geodesic launch & arrival rings, back-and-forth idle drift, region forecast cards, and top cities synced with globe rings.
 
 ````csharp
 using AwA.Arc.Blocks;
 
 new RevenueGlobe
 {
-    Title = "Global live revenue globe",
-    OnReady = globe => globe.SelectCity("Tokyo"),
+    AutoDrift = true,
 };
 ````
 
-### Custom cities · Enterprise EMEA & APAC corridor
+### Playback & replay
 
-Provide custom RevenueCityFlow coordinates and daily volume to focus on specific markets.
+24-hour UTC timeline replay running at 1500× speed with continuous payment arcs, arrival rings, and cumulative regional forecasts.
 
 ````csharp
 new RevenueGlobe
 {
-    Title = "EMEA & APAC settlement corridor",
-    Cities =
-    [
-        new("Zurich", "EMEA", 47.37, 8.54, 142_600, 24.0),
-        new("Tokyo", "APAC", 35.68, 139.69, 128_900, 21.6),
-    ],
+    AutoPlay = true,
+    InitialHour = 2.0,
+};
+````
+
+### Selection & region focus
+
+Selecting a region flies along a great circle to its revenue-weighted centroid, dims other regions, and labels the top three cities with haloed rings.
+
+````csharp
+new RevenueGlobe
+{
+    InitialSelectedRegion = "EMEA",
+};
+````
+
+### Live feed
+
+Push live orders directly into the globe via AddPayment(city, amount) to launch arcs and increment today's totals.
+
+````csharp
+globe.AddPayment("Tokyo", 480);
+````
+
+### Reduced motion
+
+Under Reduced motion, drift and flying arcs give way to calm static still arcs.
+
+````csharp
+new RevenueGlobe
+{
+    MotionLevel = ArcMotionLevel.Reduced,
+};
+````
+
+### Narrow container
+
+Stacks the globe and regional breakdown vertically for narrow viewports.
+
+````csharp
+new RevenueGlobe
+{
+    CompactLayout = true,
 };
 ````
 
@@ -168,4 +213,4 @@ new RevenueGlobe
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

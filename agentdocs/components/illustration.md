@@ -1,6 +1,6 @@
 # Illustration
 
-> Reusable framed PaintSurface canvas host for animated technical diagrams.
+> Reusable retained DrawingSurface host for animated Arc architectural illustrations.
 
 ## Identity
 
@@ -11,13 +11,13 @@
 - Implementation package: `AwAUI.Arc.Extras`
 - Gallery: https://awaui.com/arc/core/illustration
 - Canonical markdown: https://awaui.com/arc/components/illustration.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 - React Arc design counterpart: https://uiarc.dev/components/illustration (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
 
 ### Use this when
-- Use when you need reusable framed PaintSurface canvas host for animated technical diagrams.
+- Use when you need reusable retained DrawingSurface host for animated Arc architectural illustrations.
 
 ### Do not use this when
 - Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
@@ -46,10 +46,9 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new Illustration
 {
-    Title = "Edge Request Lifecycle",
+    Title = "Arc Pipeline Canvas",
     Badge = "60fps retained",
-    Caption = "Packets travel from Edge PoP → API Gateway → Redis Cache → Primary Store.",
-    OnPaint = (dc, bounds, phase, pal) => PaintEdgeLifecycle(dc, bounds, phase, pal),
+    Caption = "Built-in Arc motion primitives and theme-reactive OKLCH tokens.",
 };
 ````
 
@@ -57,6 +56,7 @@ new Illustration
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AccentColor` | `Color?` | `Theme Accent` | `set` | `configuration` | Optional accent color override for animated trails and marks. |
 | `Badge` | `string?` | `null` | `set` | `configuration` | Optional badge pill rendered next to the title. |
 | `CanvasHeight` | `float` | `220` | `set` | `configuration` | Canvas height in logical pixels (default 220 for base host; auto-scaled for built-in scenes unless explicitly set). |
 | `CanvasWidth` | `float` | `560` | `set` | `configuration` | Canvas width in logical pixels (default 560). |
@@ -65,13 +65,14 @@ new Illustration
 | `IsCaptionVisible` | `bool` | `true` | `set` | `configuration` | Shows the caption line under the diagram (default true, matching TKCode.Arc). |
 | `IsPlaybackButtonVisible` | `bool` | `true` | `set` | `configuration` | Shows the play / pause button (default true, matching TKCode.Arc). |
 | `IsPlaying` | `bool?` | `null` | `set` | `configuration` | Controlled playback state. |
-| `Label` | `string?` | `Per-scene` | `set` | `configuration` | Accessible region name exposed to screen readers. |
+| `Label` | `string?` | `Per-scene` | `set` | `configuration` | Accessible region description for screen readers. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional per-instance motion level override (Full, Reduced, or Off). |
+| `Paused` | `bool?` | `null` | `set` | `configuration` | Official Arc alias for pausing playback (`paused`). |
 | `ShowControls` | `bool` | `true` | `set` | `configuration` | Shows playback controls (play/pause, replay, speed) when true (default true). |
 | `Speed` | `double` | `1` | `set` | `configuration` | Playback speed multiplier (clamped to 0.25–4, default 1). |
 | `Title` | `string?` | `null` | `set` | `configuration` | Header title displayed above the illustration canvas (optional). |
 | `IsPlayingChanged` | `Action<bool>?` | `null` | `set` | `callback` | Invoked when playback pauses or resumes. |
-| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | `set` | `callback` | Custom retained DrawingSurface paint delegate. |
+| `OnPaint` | `Action<DrawingContext, Rect, float, IllustrationPalette>?` | `null` | `set` | `callback` | Custom retained DrawingSurface paint callback. |
 | `OnStepChanged` | `Action<int, string>?` | `null` | `set` | `callback` | Callback invoked when the story moves to another step. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind classes merged onto the outer card. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -135,7 +136,7 @@ Public struct used by the component API.
 
 Shared framed host and retained scene-graph engine for animated Arc technical illustrations (DataFlow, MultiRegionFailover, PaymentFlow, VectorSearch). Can also be used directly with OnPaint for custom animated architecture diagrams. Renders onto a retained two-layer DrawingSurface (cached static DisplayList + zero-allocation motion layer) with zero per-frame DOM rebuilds.
 
-Use Illustration directly for bespoke technical architecture diagrams or one of the four built-in scenes (DataFlow, MultiRegionFailover, PaymentFlow, VectorSearch).
+Use Illustration directly for custom architectural diagrams, or pick one of the four official Arc scenes: DataFlow, MultiRegionFailover, PaymentFlow, or VectorSearch.
 
 ## Accessibility and interaction
 
@@ -143,7 +144,7 @@ Use Illustration directly for bespoke technical architecture diagrams or one of 
 
 ## Motion
 
-- Reusable framed PaintSurface canvas host for animated technical diagrams.
+- Reusable retained DrawingSurface host for animated Arc architectural illustrations.
 - Shared framed host and retained scene-graph engine for animated Arc technical illustrations (DataFlow, MultiRegionFailover, PaymentFlow, VectorSearch).
 - Can also be used directly with OnPaint for custom animated architecture diagrams.
 - Renders onto a retained two-layer DrawingSurface (cached static DisplayList + zero-allocation motion layer) with zero per-frame DOM rebuilds.
@@ -163,23 +164,35 @@ Use Illustration directly for bespoke technical architecture diagrams or one of 
 
 ## Examples
 
-### Retained DrawingSurface diagram host
+### Arc retained DrawingSurface host
 
-Framed architecture diagram host with cached dotted backdrop, Play/Pause/Replay/Speed controls, keyboard shortcuts (Space/Enter/R), and custom OnPaint vector callback.
+Frameless or titled animated illustration host backed by a zero-DOM-rebuild DrawingSurface, UIClock lifecycle, keyboard shortcuts (Space/Enter/R), and custom OnPaint vector callback.
+
+````csharp
+new Illustration
+{
+    Title = "Arc Pipeline Canvas",
+    Badge = "60fps retained",
+    Caption = "Built-in Arc motion primitives and theme-reactive OKLCH tokens.",
+};
+````
+
+### Custom OnPaint scene
+
+Supply an OnPaint delegate to draw any bespoke architectural diagram with live phase [0..1) and active IllustrationPalette tokens.
 
 ````csharp
 new Illustration
 {
     Title = "Edge Request Lifecycle",
-    Badge = "60fps retained",
-    Caption = "Packets travel from Edge PoP → API Gateway → Redis Cache → Primary Store.",
+    Badge = "Custom OnPaint",
     OnPaint = (dc, bounds, phase, pal) => PaintEdgeLifecycle(dc, bounds, phase, pal),
 };
 ````
 
 ### Reduced motion poster frame
 
-Under Reduced or Off motion, Illustration automatically renders a calm static poster frame and stops its animation clock immediately.
+Under Reduced or Off motion, Illustration immediately stops its clock and renders a calm static poster frame.
 
 ````csharp
 new Illustration
@@ -191,10 +204,10 @@ new Illustration
 
 ## Related
 
-- [Data flow](https://awaui.com/arc/components/data-flow.md): Animated event ingestion pipeline from sources through stream and transform to warehouse.
-- [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): Interactive global load balancer with primary region failover and replica promotion.
-- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Animated card tokenization, issuer authorization and merchant settlement flow.
-- [Vector search](https://awaui.com/arc/components/vector-search.md): Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+- [Data flow](https://awaui.com/arc/components/data-flow.md): Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
+- [Multi-region failover](https://awaui.com/arc/components/multi-region-failover.md): 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
+- [Payment flow](https://awaui.com/arc/components/payment-flow.md): Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
+- [Vector search](https://awaui.com/arc/components/vector-search.md): Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
 
 ## Source and validation
 
@@ -202,4 +215,4 @@ new Illustration
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/semantic-zoom
 - Canonical markdown: https://awaui.com/arc/blocks/semantic-zoom.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,21 +44,20 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-new SemanticZoom
-{
-    Title = "Semantic organization zoom",
-    OnReady = map => map.FlyToTeam("platform"),
-};
+new SemanticZoom();
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AutoStartTour` | `bool` | `false` | `set` | `configuration` | Starts the 7-stop guided van Wijk tour automatically. |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
-| `Subtitle` | `string` | `"Zoom smoothly across an infinite canvas map: Organization → Teams → Projects → Tasks & People."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Semantic organization zoom"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Teams` | `IReadOnlyList<SemanticTeam>` | `DefaultTeams (3)` | `set` | `data` | Hierarchical teams → projects → tasks & assignees rendered on the map. |
+| `SidePanel` | `bool` | `false` | `set` | `configuration` | Displays a synced scope & checklist inspector beside the map. |
+| `Subtitle` | `string` | `"Zoom from the organization down to every team, project, task, and live checklist."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"Harbor Line Transit"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Teams` | `IReadOnlyList<SemanticTeam>` | `DefaultTeams (5)` | `set` | `data` | Harbor Line Transit: 5 teams, 22 projects, ~150 tasks. |
 | `OnReady` | `Action<SemanticZoom>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -81,33 +80,35 @@ Global animation level for Arc components.
 
 ### `SemanticProject` (record)
 
-Project node visible at depth 2 inside SemanticZoom.
+One project card rendered inside a SemanticZoom team territory.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Id` | `string` | `` | Stable identifier for the model instance. |
 | `Name` | `string` | `` | Display or lookup name for the model instance. |
-| `Lead` | `string` | `` | Text data supplied by the consuming application. |
+| `Owner` | `string` | `` | Text data supplied by the consuming application. |
 | `ProgressPct` | `int` | `` | Numeric value supplied by the consuming application. |
 | `Tasks` | `IReadOnlyList<SemanticTask>` | `` | Collection data supplied by the consuming application. |
+| `Description` | `string` | `` | Human-readable descriptive text. |
 
 ### `SemanticTeam` (record)
 
-Organization team cluster visible at depth 1 inside SemanticZoom.
+One team territory rendered on the SemanticZoom organization canvas.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Id` | `string` | `` | Stable identifier for the model instance. |
 | `Name` | `string` | `` | Display or lookup name for the model instance. |
-| `Mission` | `string` | `` | Text data supplied by the consuming application. |
+| `Description` | `string` | `` | Human-readable descriptive text. |
 | `Headcount` | `int` | `` | Numeric value supplied by the consuming application. |
-| `Velocity` | `int` | `` | Numeric value supplied by the consuming application. |
-| `ColorIndex` | `int` | `` | Numeric value supplied by the consuming application. |
+| `VelocityPts` | `int` | `` | Numeric value supplied by the consuming application. |
+| `ActiveAlerts` | `int` | `` | Numeric value supplied by the consuming application. |
 | `Projects` | `IReadOnlyList<SemanticProject>` | `` | Collection data supplied by the consuming application. |
+| `Lead` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 
-Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/components/blocks/semantic-zoom`): Renders a continuous world-space company map on a retained DrawingSurface where Teams → Projects → Tasks &amp; People smoothly fade in with level-of-detail (LOD) crossfading as the camera zooms in. Features 60Hz spring fly-to camera transitions, drag-to-pan, click-to-fly-in, breadcrumbs, a synchronized interactive minimap, guided tour playback, and a live in-view metrics &amp; people inspector panel with zero text overlap.
+Continuous infinite-zoom canvas map matching official `uiarc.dev/components/blocks/semantic-zoom`: 1×–53× continuous zoom with ShowpieceCamera2D + VanWijkPath flights (`460 + 380·S ms` on `cubic-bezier(.65,0,.35,1)`), release inertia (×0.941/frame), rubber-band zoom overflow, multi-scale infinite background dot grid, 9 smoothed LOD layers revealing Organization → Teams → Projects → Task Tiles → Full Task Details &amp; Interactive Checklists, scope dimming, 7-stop guided tour, live clickable breadcrumbs, floating zoom controls, and synchronized clickable/draggable minimap.
 
 ## Accessibility and interaction
 
@@ -115,8 +116,7 @@ Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/comp
 
 ## Motion
 
-- Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/components/blocks/semantic-zoom`): Renders a continuous world-space company map on a retained DrawingSurface where Teams → Projects → Tasks &amp; People smoothly fade in with level-of-detail (LOD) crossfading as the camera zooms in.
-- Features 60Hz spring fly-to camera transitions, drag-to-pan, click-to-fly-in, breadcrumbs, a synchronized interactive minimap, guided tour playback, and a live in-view metrics &amp; people inspector panel with zero text overlap.
+- No component-specific motion notes were extracted. Respect ArcThemeManager.MotionLevel and never force animation when reduced motion is requested.
 
 ## Responsive and platform behavior
 
@@ -124,7 +124,7 @@ Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/comp
 
 ## Performance
 
-- Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/components/blocks/semantic-zoom`): Renders a continuous world-space company map on a retained DrawingSurface where Teams → Projects → Tasks &amp; People smoothly fade in with level-of-detail (LOD) crossfading as the camera zooms in.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -136,27 +136,56 @@ Infinite-zoom semantic organization canvas (1:1 port of official `uiarc.dev/comp
 
 ### Semantic zoom
 
-Continuous infinite-zoom canvas map revealing Organization → Teams → Projects → Tasks & People with LOD crossfading, click-to-fly camera springs, breadcrumbs, guided tour, and synchronized minimap.
+Harbor Line Transit (5 teams, 22 projects, ~150 tasks): continuous 1×–53× zoom with van Wijk flights, multi-scale dot grid, 9 smoothed LOD layers, clickable task checklists at deep zoom, guided tour, breadcrumbs, and live minimap.
 
 ````csharp
 using AwA.Arc.Blocks;
 
+new SemanticZoom();
+````
+
+### Guided tour
+
+Runs the 7-stop automated van Wijk camera tour from Operations down to individual task checklists and back out; any pan or click hands control back immediately.
+
+````csharp
 new SemanticZoom
 {
-    Title = "Semantic organization zoom",
-    OnReady = map => map.FlyToTeam("platform"),
+    AutoStartTour = true,
 };
 ````
 
-### Custom hierarchy · Release launch map
+### Side panel
 
-Pass custom SemanticTeam trees to map any release train, portfolio, or architecture hierarchy.
+Syncs a side inspector listing the current scope's children or interactive task checklist.
+
+````csharp
+new SemanticZoom
+{
+    SidePanel = true,
+};
+````
+
+### Your data · Release launch map
+
+Pass any SemanticTeam hierarchy to map release trains, engineering portfolios, or architecture trees.
 
 ````csharp
 new SemanticZoom
 {
     Title = "v3.0 Launch readiness map",
     Teams = launchTeams,
+};
+````
+
+### Narrow container
+
+Compact framing for smaller screens with responsive stage height.
+
+````csharp
+new SemanticZoom
+{
+    CompactLayout = true,
 };
 ````
 
@@ -174,4 +203,4 @@ new SemanticZoom
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.

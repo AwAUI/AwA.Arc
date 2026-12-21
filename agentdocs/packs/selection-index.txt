@@ -226,11 +226,11 @@
 - window-caption-buttons: Window caption buttons — Minimize, maximize/restore and close controls in Windows or macOS style.
 
 ## Components / Illustrations
-- illustration: Illustration — Reusable framed PaintSurface canvas host for animated technical diagrams.
-- data-flow: Data flow — Animated event ingestion pipeline from sources through stream and transform to warehouse.
-- multi-region-failover: Multi-region failover — Interactive global load balancer with primary region failover and replica promotion.
-- payment-flow: Payment flow — Animated card tokenization, issuer authorization and merchant settlement flow.
-- vector-search: Vector search — Interactive cosine-similarity embedding projection and Top-K nearest-neighbor search.
+- illustration: Illustration — Reusable retained DrawingSurface host for animated Arc architectural illustrations.
+- data-flow: Data flow — Sources feed hollow dots into a Transform core where they morph into solid accent squares and fan out to destinations.
+- multi-region-failover: Multi-region failover — 2.5D isometric global load balancer with 6-instance regions, parabolic request arcs, health checks, and 6-step scrubber.
+- payment-flow: Payment flow — Two-rail card authorization and next-business-day settlement with chips slipping under cards and live fee deduction.
+- vector-search: Vector search — Tilted 2.5D embedding plane where documents cluster by topic, link neighbors, hop graph paths, and rank Top-K matches.
 
 ## Components / Applications
 - dock-layout: Dock layout — IDE-grade docking workspace with split panes, document tabs, auto-hide strips, floating windows, MRU switcher and AOT JSON layout persistence.

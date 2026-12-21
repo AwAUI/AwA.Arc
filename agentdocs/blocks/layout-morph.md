@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Analytics`
 - Gallery: https://awaui.com/arc/blocks/layout-morph
 - Canonical markdown: https://awaui.com/arc/blocks/layout-morph.md
-- Generated from AwA.Arc `0.1.9`
+- Generated from AwA.Arc `0.3.0-preview.5`
 
 ## Agent selection contract
 
@@ -44,25 +44,23 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 using AwA.Arc.Blocks;
 
-new LayoutMorph
-{
-    Title = "Multi-layout gallery morph",
-    OnReady = morph => morph.SetMode("helix"),
-};
+new LayoutMorph();
 ````
 
 ## API reference
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Controls the compact layout behavior or state. |
+| `Framed` | `bool` | `true` | `set` | `configuration` | Renders with or without the outer card border frame. |
+| `InitialMode` | `string` | `"grid"` | `set` | `configuration` | "grid", "masonry", "list", "stack", "carousel", or "helix". |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
-| `Subtitle` | `string` | `"24 cards flying on springs between Grid, Masonry, List, Fan, Carousel, and a 3D Helix."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
-| `Title` | `string` | `"Multi-layout gallery morph"` | `set` | `configuration` | Primary title displayed by the component. |
-| `Items` | `IReadOnlyList<MorphCardItem>` | `DefaultItems (24)` | `set` | `data` | Cards rendered with procedural artwork, category, metric, and detail. |
+| `Subtitle` | `string` | `"The Harbor Lane spring edit: 14 desk pieces from 10 designers. Choose a view and every card glides to its new spot."` | `set` | `configuration` | Secondary descriptive text displayed beneath or beside the title. |
+| `Title` | `string` | `"One shelf, six ways to look"` | `set` | `configuration` | Primary title displayed by the component. |
+| `Items` | `IReadOnlyList<MorphCardItem>` | `DefaultItems (24)` | `set` | `data` | Harbor Lane spring edit (14 desk pieces + 10 designers). |
 | `OnReady` | `Action<LayoutMorph>?` | `null` | `set` | `callback` | Invoked when the component has completed initialization and is ready for host interaction. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
-| `ActiveCardId` | `string` | `not extracted` | `get` | `read-only` | Read-only active card id state exposed by the component. |
 | `ActiveMode` | `string` | `not extracted` | `get` | `read-only` | Read-only active mode state exposed by the component. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
@@ -83,7 +81,7 @@ Global animation level for Arc components.
 
 ### `MorphCardItem` (record)
 
-Morphable card item displayed across the six spatial layouts in LayoutMorph.
+One curated card item rendered across all 6 spatial layouts in LayoutMorph.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
@@ -92,11 +90,14 @@ Morphable card item displayed across the six spatial layouts in LayoutMorph.
 | `Category` | `string` | `` | Text data supplied by the consuming application. |
 | `Metric` | `string` | `` | Text data supplied by the consuming application. |
 | `Detail` | `string` | `` | Text data supplied by the consuming application. |
-| `ColorIndex` | `int` | `` | Numeric value supplied by the consuming application. |
+| `PaletteIndex` | `int` | `` | Numeric value supplied by the consuming application. |
+| `AspectRatio` | `double` | `` | Numeric value supplied by the consuming application. |
+| `VisualKind` | `string` | `` | Text data supplied by the consuming application. |
+| `ActionText` | `string` | `` | Text data supplied by the consuming application. |
 
 ## Implementation notes
 
-Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/layout-morph`): Renders a curated 24-card gallery on a retained DrawingSurface where every card smoothly flies along staggered 60Hz spring trajectories between Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with procedural cover artwork, drag-to-spin / scrub physics in spatial modes, an expandable open-card detail view with bookmarking, and zero per-frame DOM rebuilds or idle timers.
+Multi-layout 3D spatial gallery matching official `uiarc.dev/components/blocks/layout-morph`: 24 cards flying on staggered 3D perspective springs (`MorphProgress k=100, c=20`, distance stagger 330ms, flight arc lift `0.1·D` + lateral tilt `6.2e-5 rad/px`) across Grid, Masonry, List, Fan (Stack), Carousel, and 3D Helix layouts using GPU perspective layers (PushPerspectiveLayer), drag-to-spin Carousel &amp; Helix with velocity-projected snap (`MorphSnap k=110, c=19.5`), hover lift/pull (`MorphLift k=500, c=49`), and smooth open-to-detail card morphing (`MorphOpen k=130, c=26`).
 
 ## Accessibility and interaction
 
@@ -104,15 +105,15 @@ Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/
 
 ## Motion
 
-- Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/layout-morph`): Renders a curated 24-card gallery on a retained DrawingSurface where every card smoothly flies along staggered 60Hz spring trajectories between Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with procedural cover artwork, drag-to-spin / scrub physics in spatial modes, an expandable open-card detail view with bookmarking, and zero per-frame DOM rebuilds or idle timers.
+- Multi-layout 3D spatial gallery matching official `uiarc.dev/components/blocks/layout-morph`: 24 cards flying on staggered 3D perspective springs (`MorphProgress k=100, c=20`, distance stagger 330ms, flight arc lift `0.1·D` + lateral tilt `6.2e-5 rad/px`) across Grid, Masonry, List, Fan (Stack), Carousel, and 3D Helix layouts using GPU perspective layers (PushPerspectiveLayer), drag-to-spin Carousel &amp; Helix with velocity-projected snap (`MorphSnap k=110, c=19.5`), hover lift/pull (`MorphLift k=500, c=49`), and smooth open-to-detail card morphing (`MorphOpen k=130, c=26`).
 
 ## Responsive and platform behavior
 
-- Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/layout-morph`): Renders a curated 24-card gallery on a retained DrawingSurface where every card smoothly flies along staggered 60Hz spring trajectories between Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with procedural cover artwork, drag-to-spin / scrub physics in spatial modes, an expandable open-card detail view with bookmarking, and zero per-frame DOM rebuilds or idle timers.
+- Multi-layout 3D spatial gallery matching official `uiarc.dev/components/blocks/layout-morph`: 24 cards flying on staggered 3D perspective springs (`MorphProgress k=100, c=20`, distance stagger 330ms, flight arc lift `0.1·D` + lateral tilt `6.2e-5 rad/px`) across Grid, Masonry, List, Fan (Stack), Carousel, and 3D Helix layouts using GPU perspective layers (PushPerspectiveLayer), drag-to-spin Carousel &amp; Helix with velocity-projected snap (`MorphSnap k=110, c=19.5`), hover lift/pull (`MorphLift k=500, c=49`), and smooth open-to-detail card morphing (`MorphOpen k=130, c=26`).
 
 ## Performance
 
-- Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/layout-morph`): Renders a curated 24-card gallery on a retained DrawingSurface where every card smoothly flies along staggered 60Hz spring trajectories between Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with procedural cover artwork, drag-to-spin / scrub physics in spatial modes, an expandable open-card detail view with bookmarking, and zero per-frame DOM rebuilds or idle timers.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -124,27 +125,58 @@ Spatial multi-layout gallery (1:1 port of official `uiarc.dev/components/blocks/
 
 ### Layout morph
 
-24 curated cards flying on staggered 60Hz springs across Grid, Masonry, List, Fan, Carousel, and 3D Helix views—complete with drag-to-spin physics and an open-card detail view.
+The Harbor Lane spring edit (24 cards: 14 desk pieces and 10 designers) gliding on staggered 3D perspective springs with flight lift & banking tilt across Grid, Masonry, List, Stack, Carousel, and 3D Helix—complete with drag-to-spin physics and open-to-detail sheet morphing.
 
 ````csharp
 using AwA.Arc.Blocks;
 
-new LayoutMorph
-{
-    Title = "Multi-layout gallery morph",
-    OnReady = morph => morph.SetMode("helix"),
-};
+new LayoutMorph();
 ````
 
-### Custom collection · Design tokens & primitives
+### Catalogue · Carousel
 
-Reuse LayoutMorph with any MorphCardItem set for product catalogs, team rosters, or media galleries.
+The 14 desk pieces starting in the 3D cylindrical Carousel view—drag or scroll to spin and snap with velocity.
 
 ````csharp
 new LayoutMorph
 {
-    Title = "Arc design system modules",
-    Items = designModules,
+    Items = pieces,
+    InitialMode = "carousel",
+};
+````
+
+### Team · Stack fan
+
+The 10 designers fanned in a curved Stack deck—hover any card to pull it up and forward along its rotated axes.
+
+````csharp
+new LayoutMorph
+{
+    Items = designers,
+    InitialMode = "stack",
+};
+````
+
+### Helix & flat framing
+
+Unframed (Framed = false) starting in the 3D vertical Helix spiral (10 cards per turn, −0.24 rad camera tilt).
+
+````csharp
+new LayoutMorph
+{
+    InitialMode = "helix",
+    Framed = false,
+};
+````
+
+### Narrow container
+
+Adapts card counts, padding, and stacked detail sheet geometry below 720px / 520px.
+
+````csharp
+new LayoutMorph
+{
+    CompactLayout = true,
 };
 ````
 
@@ -162,4 +194,4 @@ new LayoutMorph
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.1.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.
