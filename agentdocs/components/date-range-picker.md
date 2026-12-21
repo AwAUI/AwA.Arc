@@ -201,9 +201,9 @@ new DateRangePicker
 
 - [Calendar](https://awaui.com/arc/components/calendar.md): Interactive month grid with month navigation, today highlight and accent selection pill.
 - [Date picker](https://awaui.com/arc/components/date-picker.md): Formatted date trigger paired with a floating Calendar popover.
+- [Date period picker](https://awaui.com/arc/components/date-period-picker.md): Month, Quarter, and Fiscal Year selector with presets, fiscal year start month, and closed accounting period indicators.
 - [Time picker](https://awaui.com/arc/components/time-picker.md): 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
 - [Color picker](https://awaui.com/arc/components/color-picker.md): Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
-- [Emoji picker](https://awaui.com/arc/components/emoji-picker.md): Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
 
 ## Source and validation
 

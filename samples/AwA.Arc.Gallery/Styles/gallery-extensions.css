@@ -741,3 +741,65 @@
 [data-arc-motion=off] .arc-wf-pulse {
   animation: none !important;
 }
+
+/* === AwA.Arc.Spreadsheet/Styles/arc-spreadsheet.css === */
+@layer components {
+  .arc-ss-frozen-col-edge {
+    box-shadow: 2px 0 4px -2px color-mix(in srgb, var(--arc-foreground) 18%, transparent);
+    border-right: 1px solid var(--arc-border-strong);
+  }
+  .arc-ss-frozen-row-edge {
+    box-shadow: 0 2px 4px -2px color-mix(in srgb, var(--arc-foreground) 18%, transparent);
+    border-bottom: 1px solid var(--arc-border-strong);
+  }
+  .arc-ss-cell {
+    box-sizing: border-box;
+    user-select: none;
+  }
+  .arc-ss-cell-active {
+    box-shadow: inset 0 0 0 2px var(--arc-accent);
+  }
+  .arc-ss-fill-handle {
+    cursor: crosshair;
+  }
+  .arc-ss-resize-col {
+    cursor: col-resize;
+  }
+  .arc-ss-resize-row {
+    cursor: row-resize;
+  }
+}
+
+[data-arc-motion=reduced] .arc-ss-btn,
+[data-arc-motion=off] .arc-ss-btn {
+  transition: none !important;
+}
+
+/* === AwA.Arc.Reporting/Styles/arc-reporting.css === */
+@layer components {
+  .arc-rpt-paper {
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+}
+
+/* === AwA.Arc.Planning/Styles/arc-planning.css === */
+@layer components {
+  .arc-plan-card {
+    transition: border-color 140ms var(--ease-arc-standard),
+                box-shadow 140ms var(--ease-arc-standard),
+                background-color 140ms var(--ease-arc-standard),
+                opacity 140ms var(--ease-arc-standard);
+  }
+
+  .arc-plan-widget {
+    transition: box-shadow 140ms var(--ease-arc-standard),
+                border-color 140ms var(--ease-arc-standard);
+  }
+}
+
+[data-arc-motion=reduced] .arc-plan-card,
+[data-arc-motion=reduced] .arc-plan-widget,
+[data-arc-motion=off] .arc-plan-card,
+[data-arc-motion=off] .arc-plan-widget {
+  transition: none !important;
+}

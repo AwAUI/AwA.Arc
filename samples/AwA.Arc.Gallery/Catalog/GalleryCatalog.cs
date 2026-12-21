@@ -26,6 +26,9 @@ public static class GalleryCatalog
         new("pixel-theme", "ArcPixelPresets", "Pixel theme", "Docs", "Docs",
             "Retro Sweetie-16 light/dark pixel palettes, square corners, zero-blur hard shadows, and crisp pixel rendering via AwA.Arc.Themes.Pixel.",
             Package: "AwA.Arc.Themes.Pixel", IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
+        new("localization", "ArcLocalization", "Localization", "Docs", "Docs",
+            "Per-package embedded en/zh-Hans JSON catalogs via ArcLocalization.AddArcLocalization and InvariantGlobalization-safe culture fallback.",
+            Package: "AwA.Arc.Core", IsDoc: true, IsArc: false, SectionCode: "Docs", SectionTitle: "Docs"),
     ];
 
     public static IReadOnlyList<GallerySection> Sections { get; } = BuildSections();
@@ -94,7 +97,8 @@ public static class GalleryCatalog
                 E("tree-select", "TreeSelect", "Tree select", "Dropdown tree picker with single/multiple modes, cascading checkboxes and ancestor-preserving search."),
                 E("cascader", "Cascader", "Cascader", "Multi-column level-by-level hierarchical picker with path display and clear button."),
                 E("morph-select", "MorphSelect", "Morph select", "Grouped option selector with icons, trailing metadata and automatic search."),
-                E("transfer-box", "TransferBox", "Transfer box", "Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.")),
+                E("transfer-box", "TransferBox", "Transfer box", "Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls."),
+                E("lookup", "Lookup", "Lookup", "Multi-column dropdown and modal table picker with code/name/mnemonic search, pagination, recent items, favorites and quick-create.", IsArc: false)),
 
             Cat("Toggles", "Toggles", "Components", "Components", "Components",
                 E("switch", "Switch", "Switch", "Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch."),
@@ -119,6 +123,7 @@ public static class GalleryCatalog
                 E("calendar", "Calendar", "Calendar", "Interactive month grid with month navigation, today highlight and accent selection pill."),
                 E("date-picker", "DatePicker", "Date picker", "Formatted date trigger paired with a floating Calendar popover."),
                 E("date-range-picker", "DateRangePicker", "Date range picker", "Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow."),
+                E("date-period-picker", "DatePeriodPicker", "Date period picker", "Month, Quarter, and Fiscal Year selector with presets, fiscal year start month, and closed accounting period indicators.", IsArc: false),
                 E("time-picker", "TimePicker", "Time picker", "12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts."),
                 E("color-picker", "ColorPicker", "Color picker", "Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout."),
                 Pkg("emoji-picker", "EmojiPicker", "Emoji picker", "Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.", "AwA.Arc.Pro")),
@@ -129,6 +134,9 @@ public static class GalleryCatalog
                 Pkg("code-editor", "CodeEditor", "Code editor", "Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.", "AwA.Arc.Editor.Controls"),
                 Pkg("diff-editor", "DiffEditor", "Diff editor", "Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.", "AwA.Arc.Editor.Controls"),
                 E("token-text-editor", "TokenTextEditor", "Token text editor", "Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal."),
+                E("attachment-panel", "AttachmentPanel", "Attachment panel", "Multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.", IsArc: false),
+                AppPkg("rich-text-viewer", "RichTextViewer", "Rich text viewer", "Lightweight read-only renderer for RichTextDocument, Markdown, HTML, and JSON with zero editing engine overhead.", "AwA.Arc.RichTextEditor"),
+                AppPkg("formula-editor", "FormulaEditor", "Formula editor", "Excel-style formula editor powered by CodeEditor with live preview, variable/function picker, diagnostics, autocomplete and signature help.", "AwA.Arc.Editor.Controls"),
                 E("property-grid", "PropertyGrid", "Property grid", "Categorized AOT-safe property inspector with typed inline editors and description bar."),
                 E("file-dropzone", "FileDropzone", "File dropzone", "Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes."),
                 E("signature-pad", "SignaturePad", "Signature pad", "Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear."),
@@ -172,6 +180,7 @@ public static class GalleryCatalog
                 E("progress-ring", "ProgressRing", "Progress ring", "Circular progress indicator with spring sweep and indeterminate spinner mode."),
                 E("skeleton", "Skeleton", "Skeleton", "Shimmering loading placeholders in rectangle, circle and multi-line text shapes."),
                 E("stepper", "Stepper", "Stepper", "Horizontal or vertical multi-step workflow indicator with completed, active and error states."),
+                E("wizard", "Wizard", "Wizard", "Multi-step workflow orchestrator with sync/async validation, step skipping/locking, async submit lifecycle, and ChineseCurrencyFormatter helper.", IsArc: false),
                 E("onboarding-checklist", "OnboardingChecklist", "Onboarding checklist", "Collapsible onboarding progress card with ProgressRing and interactive steps."),
                 E("countdown", "Countdown", "Countdown", "Live UIClock-driven countdown display with tabular digit tiles and playback controls."),
                 E("usage-meter", "UsageMeter", "Usage meter", "Quota bar that shifts automatically through normal, warning and danger thresholds.")),
@@ -197,6 +206,7 @@ public static class GalleryCatalog
                 E("donut-chart", "DonutChart", "Donut chart", "Segmented circular ring chart with centered metric summary and legend."),
                 E("gauge", "Gauge", "Gauge", "220-degree radial arc gauge with smooth track and centered value readout."),
                 E("activity-heatmap", "ActivityHeatmap", "Activity heatmap", "GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection."),
+                E("heatmap", "Heatmap", "Heatmap", "Generic 2D category matrix heatmap with dense/sparse data, sequential/diverging/OKLCH scales, legend band filtering and SVG/PNG export.", IsArc: false),
                 E("brush-chart", "BrushChart", "Brush chart", "Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset."),
                 E("ridgeline", "Ridgeline", "Ridgeline", "Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting."),
                 E("slope-chart", "SlopeChart", "Slope chart", "Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation."),
@@ -230,13 +240,18 @@ public static class GalleryCatalog
 
             Cat("Activity", "Activity", "Components", "Components", "Components",
                 E("timeline", "Timeline", "Timeline", "Vertical chronological feed with tone-colored milestones, rail lines and timestamps."),
-                E("comment-thread", "CommentThread", "Comment thread", "Nested discussion feed with avatars, timestamps and inline reply composer.")),
+                E("comment-thread", "CommentThread", "Comment thread", "Nested discussion feed with avatars, timestamps and inline reply composer."),
+                E("activity-notification-center", "AwA.Arc.NotificationCenter", "Notification center", "Persistent inbox-style notification center with category tabs, unread badge, popover bell mode, pagination and batch read actions.", IsArc: false)),
 
             Cat("Media", "Media", "Components", "Components", "Components",
                 E("carousel", "Carousel", "Carousel", "Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators."),
                 E("image-compare", "ImageCompare", "Image compare", "Interactive draggable before/after split comparison frame."),
                 E("page-viewer", "PageViewer", "Page viewer", "Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper."),
+                E("image-annotator", "ImageAnnotator", "Image annotator", "Document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.", IsArc: false),
                 Pkg("qr-code", "QrCode", "QR code", "Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.", "AwA.Arc.QrCode"),
+                AppPkg("barcode", "Barcode", "Barcode", "Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.", "AwA.Arc.QrCode"),
+                AppPkg("data-matrix", "DataMatrix", "Data Matrix", "ISO/IEC 16022 Data Matrix (ECC 200) 2D barcode generator with vector DrawingSurface rendering, quiet zone, SVG and PNG export.", "AwA.Arc.QrCode"),
+                AppPkg("barcode-scanner-input", "BarcodeScannerInput", "Barcode scanner input", "HID wedge burst scanner input with prefix/suffix stripping, symbology validation, duplicate cooldown, camera provider hook and scan history.", "AwA.Arc.QrCode"),
                 Pkg("gradient-mesh", "GradientMesh", "Gradient mesh", "Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.", "AwA.Arc.GradientMesh")),
 
             Cat("TextEffects", "Text effects", "Components", "Components", "Components",
@@ -248,7 +263,8 @@ public static class GalleryCatalog
                 E("wave-text", "WaveText", "Wave text", "Interactive sine-wave kinetic typography with hover boost.")),
 
             Cat("Forms", "Forms", "Components", "Components", "Components",
-                E("form", "Form", "Form & item", "Structured form container and FormItem wrapper with labels, required markers and validation errors.", IsArc: false)),
+                E("form", "Form", "Form & item", "Structured form container and FormItem wrapper with labels, required markers and validation errors.", IsArc: false),
+                E("record-editor", "RecordEditor", "Record editor", "Master-detail record editor with object binding, editable detail lines, calculated totals, dirty tracking and async save lifecycle.", IsArc: false)),
 
             Cat("Layout", "Layout", "Components", "Components", "Components",
                 E("back-to-top", "BackToTop", "Back to top", "Floating return-to-top trigger that appears once scroll offset passes a threshold."),
@@ -284,6 +300,23 @@ public static class GalleryCatalog
                 AppPkg("audio-player", "AudioPlayer", "Audio player", "Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.", "AwA.Arc.Audio"),
                 AppPkg("video-player", "VideoPlayer", "Video player", "Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.", "AwA.Arc.Video"),
                 AppPkg("graphics-3d", "ModelViewer", "Graphics 3D", "GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.", "AwA.Arc.Graphics3D")),
+
+            Cat("Spreadsheet", "Spreadsheet", "Components", "Components", "Components",
+                AppPkg("spreadsheet", "AwA.Arc.Spreadsheet.Spreadsheet", "Spreadsheet", "Calculable multi-sheet workbook grid with Excel-compatible formula engine, dependency graph, cycle detection, merged cells, freeze panes, undo/redo, XLSX/CSV/TSV and JSON snapshots.", "AwA.Arc.Spreadsheet")),
+
+            Cat("Reporting", "Reporting", "Components", "Components", "Components",
+                AppPkg("report-viewer", "ReportViewer", "Report viewer", "Multi-page band report previewer with zoom, fit-width/page, pre-printed form overlay calibration, print settings and PDF/HTML/CSV/XLSX export.", "AwA.Arc.Reporting"),
+                AppPkg("report-designer", "ReportDesigner", "Report designer", "Visual band-and-element report designer with snap-to-grid drag/resize, property inspector, overlay calibration, undo/redo, JSON save/load and live preview.", "AwA.Arc.Reporting")),
+
+            Cat("Planning", "Planning", "Components", "Components", "Components",
+                AppPkg("gantt-chart", "GanttChart", "Gantt chart", "Virtualized WBS Gantt chart with zoom scales, drag move/resize/progress, milestones, dependencies, critical path, baselines and working calendars.", "AwA.Arc.Planning"),
+                AppPkg("scheduler", "Scheduler", "Scheduler", "Six-view calendar scheduler (Day, WorkWeek, Week, Month, Agenda, ResourceTimeline) with RRULE recurrence, conflict detection and overlap clustering.", "AwA.Arc.Planning"),
+                AppPkg("kanban-view", "KanbanView", "Kanban view", "Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.", "AwA.Arc.Planning"),
+                AppPkg("pivot-grid", "PivotGrid", "Pivot grid", "Multi-dimension pivot table with field zone configurator, subtotals/grand totals, Top N filter, drill-down and async remote OLAP source support.", "AwA.Arc.Planning"),
+                AppPkg("dashboard-host", "DashboardHost", "Dashboard host", "Draggable/resizable dashboard host with global filter bus, per-widget refresh/stale indicators, error boundary isolation and JSON layout persistence.", "AwA.Arc.Planning"),
+                AppPkg("org-chart", "OrgChart", "Org chart", "Hierarchical organization chart with custom node templates, pan/zoom/fit, cycle-guarded reparenting, search highlighting and SVG export.", "AwA.Arc.Planning"),
+                AppPkg("mind-map", "MindMap", "Mind map", "Interactive mind map supporting Radial/Balanced/Tree layouts, inline editing, undo/redo, cycle-guarded reparenting, JSON persistence and SVG export.", "AwA.Arc.Planning"),
+                AppPkg("geo-map", "GeoMap", "Geo map", "2D Web Mercator map with pluggable tile providers, offline graticule fallback, marker clustering, polylines/polygons, GeoJSON parsing and toggleable layers.", "AwA.Arc.Planning")),
 
             Cat("Mobile", "Mobile", "Components", "Components", "Components",
                 AppPkg("mobile-shell", "Mobile.Shell", "Shell & navigation", "6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.", "AwA.Arc.Mobile"),

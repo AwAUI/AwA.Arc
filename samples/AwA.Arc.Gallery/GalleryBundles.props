@@ -144,6 +144,19 @@
     <Compile Remove="Demos/Components/SunburstChartDemo.cs" />
     <Compile Remove="Demos/Components/TreeTableDemo.cs" />
     <Compile Remove="Demos/Components/WindRoseChartDemo.cs" />
+    <Compile Remove="Demos/Components/RichTextViewerDemo.cs" />
+    <Compile Remove="Demos/Components/FormulaEditorDemo.cs" />
+    <Compile Remove="Demos/Components/SpreadsheetDemo.cs" />
+    <Compile Remove="Demos/Components/ReportViewerDemo.cs" />
+    <Compile Remove="Demos/Components/ReportDesignerDemo.cs" />
+    <Compile Remove="Demos/Components/GanttChartDemo.cs" />
+    <Compile Remove="Demos/Components/SchedulerDemo.cs" />
+    <Compile Remove="Demos/Components/KanbanViewDemo.cs" />
+    <Compile Remove="Demos/Components/PivotGridDemo.cs" />
+    <Compile Remove="Demos/Components/DashboardHostDemo.cs" />
+    <Compile Remove="Demos/Components/OrgChartDemo.cs" />
+    <Compile Remove="Demos/Components/MindMapDemo.cs" />
+    <Compile Remove="Demos/Components/GeoMapDemo.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Ai'">
@@ -207,6 +220,30 @@
     <Compile Remove="Demos/Components/SunburstChartDemo.cs" />
     <Compile Remove="Demos/Components/TreeTableDemo.cs" />
     <Compile Remove="Demos/Components/WindRoseChartDemo.cs" />
+    <Compile Remove="Demos/Components/LookupDemo.cs" />
+    <Compile Remove="Demos/Components/RecordEditorDemo.cs" />
+    <Compile Remove="Demos/Components/DatePeriodPickerDemo.cs" />
+    <Compile Remove="Demos/Components/WizardDemo.cs" />
+    <Compile Remove="Demos/Components/AttachmentPanelDemo.cs" />
+    <Compile Remove="Demos/Components/NotificationCenterDemo.cs" />
+    <Compile Remove="Demos/Components/ImageAnnotatorDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeDemo.cs" />
+    <Compile Remove="Demos/Components/DataMatrixDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeScannerInputDemo.cs" />
+    <Compile Remove="Demos/Components/HeatmapDemo.cs" />
+    <Compile Remove="Demos/Components/RichTextViewerDemo.cs" />
+    <Compile Remove="Demos/Components/FormulaEditorDemo.cs" />
+    <Compile Remove="Demos/Components/SpreadsheetDemo.cs" />
+    <Compile Remove="Demos/Components/ReportViewerDemo.cs" />
+    <Compile Remove="Demos/Components/ReportDesignerDemo.cs" />
+    <Compile Remove="Demos/Components/GanttChartDemo.cs" />
+    <Compile Remove="Demos/Components/SchedulerDemo.cs" />
+    <Compile Remove="Demos/Components/KanbanViewDemo.cs" />
+    <Compile Remove="Demos/Components/PivotGridDemo.cs" />
+    <Compile Remove="Demos/Components/DashboardHostDemo.cs" />
+    <Compile Remove="Demos/Components/OrgChartDemo.cs" />
+    <Compile Remove="Demos/Components/MindMapDemo.cs" />
+    <Compile Remove="Demos/Components/GeoMapDemo.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Blocks'">
@@ -385,6 +422,30 @@
     <Compile Remove="Demos/Components/VoiceRecorderDemo.cs" />
     <Compile Remove="Demos/Components/WalletStackDemo.cs" />
     <Compile Remove="Demos/Components/WindowRangeDemo.cs" />
+    <Compile Remove="Demos/Components/LookupDemo.cs" />
+    <Compile Remove="Demos/Components/RecordEditorDemo.cs" />
+    <Compile Remove="Demos/Components/DatePeriodPickerDemo.cs" />
+    <Compile Remove="Demos/Components/WizardDemo.cs" />
+    <Compile Remove="Demos/Components/AttachmentPanelDemo.cs" />
+    <Compile Remove="Demos/Components/NotificationCenterDemo.cs" />
+    <Compile Remove="Demos/Components/ImageAnnotatorDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeDemo.cs" />
+    <Compile Remove="Demos/Components/DataMatrixDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeScannerInputDemo.cs" />
+    <Compile Remove="Demos/Components/HeatmapDemo.cs" />
+    <Compile Remove="Demos/Components/RichTextViewerDemo.cs" />
+    <Compile Remove="Demos/Components/FormulaEditorDemo.cs" />
+    <Compile Remove="Demos/Components/SpreadsheetDemo.cs" />
+    <Compile Remove="Demos/Components/ReportViewerDemo.cs" />
+    <Compile Remove="Demos/Components/ReportDesignerDemo.cs" />
+    <Compile Remove="Demos/Components/GanttChartDemo.cs" />
+    <Compile Remove="Demos/Components/SchedulerDemo.cs" />
+    <Compile Remove="Demos/Components/KanbanViewDemo.cs" />
+    <Compile Remove="Demos/Components/PivotGridDemo.cs" />
+    <Compile Remove="Demos/Components/DashboardHostDemo.cs" />
+    <Compile Remove="Demos/Components/OrgChartDemo.cs" />
+    <Compile Remove="Demos/Components/MindMapDemo.cs" />
+    <Compile Remove="Demos/Components/GeoMapDemo.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Studio'">
@@ -573,5 +634,16 @@
     <Compile Remove="Demos/Components/SunburstChartDemo.cs" />
     <Compile Remove="Demos/Components/TreeTableDemo.cs" />
     <Compile Remove="Demos/Components/WindRoseChartDemo.cs" />
+    <Compile Remove="Demos/Components/LookupDemo.cs" />
+    <Compile Remove="Demos/Components/RecordEditorDemo.cs" />
+    <Compile Remove="Demos/Components/DatePeriodPickerDemo.cs" />
+    <Compile Remove="Demos/Components/WizardDemo.cs" />
+    <Compile Remove="Demos/Components/AttachmentPanelDemo.cs" />
+    <Compile Remove="Demos/Components/NotificationCenterDemo.cs" />
+    <Compile Remove="Demos/Components/ImageAnnotatorDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeDemo.cs" />
+    <Compile Remove="Demos/Components/DataMatrixDemo.cs" />
+    <Compile Remove="Demos/Components/BarcodeScannerInputDemo.cs" />
+    <Compile Remove="Demos/Components/HeatmapDemo.cs" />
   </ItemGroup>
 </Project>

@@ -34,6 +34,7 @@ Version: 0.3.0-preview.5
   - [Design tokens](https://awaui.com/arc/docs/design-tokens.md): Semantic OKLCH color ramps, 8 accent presets, elevation shadows, radii, and density scales.
   - [Motion & corners](https://awaui.com/arc/docs/motion-and-corners.md): Physical damped-harmonic springs, CSS linear() curves, Full/Reduced/Off levels, and AwA.Arc.Themes.Corners.
   - [Pixel theme](https://awaui.com/arc/docs/pixel-theme.md): Retro Sweetie-16 light/dark pixel palettes, square corners, zero-blur hard shadows, and crisp pixel rendering via AwA.Arc.Themes.Pixel.
+  - [Localization](https://awaui.com/arc/docs/localization.md): Per-package embedded en/zh-Hans JSON catalogs via ArcLocalization.AddArcLocalization and InvariantGlobalization-safe culture fallback.
 
 ## Components
 
@@ -89,6 +90,7 @@ Version: 0.3.0-preview.5
   - [Cascader](https://awaui.com/arc/components/cascader.md): Multi-column level-by-level hierarchical picker with path display and clear button.
   - [Morph select](https://awaui.com/arc/components/morph-select.md): Grouped option selector with icons, trailing metadata and automatic search.
   - [Transfer box](https://awaui.com/arc/components/transfer-box.md): Dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
+  - [Lookup](https://awaui.com/arc/components/lookup.md): Multi-column dropdown and modal table picker with code/name/mnemonic search, pagination, recent items, favorites and quick-create.
 - **Toggles**
   - [Switch](https://awaui.com/arc/components/switch.md): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
   - [Checkbox](https://awaui.com/arc/components/checkbox.md): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
@@ -110,6 +112,7 @@ Version: 0.3.0-preview.5
   - [Calendar](https://awaui.com/arc/components/calendar.md): Interactive month grid with month navigation, today highlight and accent selection pill.
   - [Date picker](https://awaui.com/arc/components/date-picker.md): Formatted date trigger paired with a floating Calendar popover.
   - [Date range picker](https://awaui.com/arc/components/date-range-picker.md): Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+  - [Date period picker](https://awaui.com/arc/components/date-period-picker.md): Month, Quarter, and Fiscal Year selector with presets, fiscal year start month, and closed accounting period indicators.
   - [Time picker](https://awaui.com/arc/components/time-picker.md): 12h/24h time selector supporting step-list and multi-column Hour/Minute/Second layouts.
   - [Color picker](https://awaui.com/arc/components/color-picker.md): Arc accent swatches, custom hex input, live preview and OKLCH (L, C, H) readout.
   - [Emoji picker](https://awaui.com/arc/components/emoji-picker.md): Searchable 9-column emoji grid with 6 skin-tone modifiers, category tabs, recents and live preview footer.
@@ -119,6 +122,9 @@ Version: 0.3.0-preview.5
   - [Code editor](https://awaui.com/arc/components/code-editor.md): Full Monaco-architecture code editor with 89 Monarch languages, 5-layer self-drawn surface, IME, multi-cursor, folding, minimap, find/replace, snippets and LSP.
   - [Diff editor](https://awaui.com/arc/components/diff-editor.md): Monaco-architecture diff viewer supporting side-by-side aligned panes, inline removed-line zones, unchanged-region collapsing, moved blocks, F7 navigation and hunk revert.
   - [Token text editor](https://awaui.com/arc/components/token-text-editor.md): Multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
+  - [Attachment panel](https://awaui.com/arc/components/attachment-panel.md): Multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.
+  - [Rich text viewer](https://awaui.com/arc/components/rich-text-viewer.md): Lightweight read-only renderer for RichTextDocument, Markdown, HTML, and JSON with zero editing engine overhead.
+  - [Formula editor](https://awaui.com/arc/components/formula-editor.md): Excel-style formula editor powered by CodeEditor with live preview, variable/function picker, diagnostics, autocomplete and signature help.
   - [Property grid](https://awaui.com/arc/components/property-grid.md): Categorized AOT-safe property inspector with typed inline editors and description bar.
   - [File dropzone](https://awaui.com/arc/components/file-dropzone.md): Dashed upload target with browse trigger and removable file list formatted with ArcFormatting.Bytes.
   - [Signature pad](https://awaui.com/arc/components/signature-pad.md): Freehand vector drawing pad rendered via PaintSurface + DrawingContext with undo and clear.
@@ -157,6 +163,7 @@ Version: 0.3.0-preview.5
   - [Progress ring](https://awaui.com/arc/components/progress-ring.md): Circular progress indicator with spring sweep and indeterminate spinner mode.
   - [Skeleton](https://awaui.com/arc/components/skeleton.md): Shimmering loading placeholders in rectangle, circle and multi-line text shapes.
   - [Stepper](https://awaui.com/arc/components/stepper.md): Horizontal or vertical multi-step workflow indicator with completed, active and error states.
+  - [Wizard](https://awaui.com/arc/components/wizard.md): Multi-step workflow orchestrator with sync/async validation, step skipping/locking, async submit lifecycle, and ChineseCurrencyFormatter helper.
   - [Onboarding checklist](https://awaui.com/arc/components/onboarding-checklist.md): Collapsible onboarding progress card with ProgressRing and interactive steps.
   - [Countdown](https://awaui.com/arc/components/countdown.md): Live UIClock-driven countdown display with tabular digit tiles and playback controls.
   - [Usage meter](https://awaui.com/arc/components/usage-meter.md): Quota bar that shifts automatically through normal, warning and danger thresholds.
@@ -179,6 +186,7 @@ Version: 0.3.0-preview.5
   - [Donut chart](https://awaui.com/arc/components/donut-chart.md): Segmented circular ring chart with centered metric summary and legend.
   - [Gauge](https://awaui.com/arc/components/gauge.md): 220-degree radial arc gauge with smooth track and centered value readout.
   - [Activity heatmap](https://awaui.com/arc/components/activity-heatmap.md): GitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
+  - [Heatmap](https://awaui.com/arc/components/heatmap.md): Generic 2D category matrix heatmap with dense/sparse data, sequential/diverging/OKLCH scales, legend band filtering and SVG/PNG export.
   - [Brush chart](https://awaui.com/arc/components/brush-chart.md): Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.
   - [Ridgeline](https://awaui.com/arc/components/ridgeline.md): Overlapping Gaussian KDE distribution curves with Silverman bandwidth, median markers and ridge lifting.
   - [Slope chart](https://awaui.com/arc/components/slope-chart.md): Two-period before/after slopegraph with collision-relaxed labels, directional delta tinting and isolation.
@@ -210,11 +218,16 @@ Version: 0.3.0-preview.5
 - **Activity**
   - [Timeline](https://awaui.com/arc/components/timeline.md): Vertical chronological feed with tone-colored milestones, rail lines and timestamps.
   - [Comment thread](https://awaui.com/arc/components/comment-thread.md): Nested discussion feed with avatars, timestamps and inline reply composer.
+  - [Notification center](https://awaui.com/arc/components/activity-notification-center.md): Persistent inbox-style notification center with category tabs, unread badge, popover bell mode, pagination and batch read actions.
 - **Media**
   - [Carousel](https://awaui.com/arc/components/carousel.md): Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
   - [Image compare](https://awaui.com/arc/components/image-compare.md): Interactive draggable before/after split comparison frame.
   - [Page viewer](https://awaui.com/arc/components/page-viewer.md): Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
+  - [Image annotator](https://awaui.com/arc/components/image-annotator.md): Document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.
   - [QR code](https://awaui.com/arc/components/qr-code.md): Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+  - [Barcode](https://awaui.com/arc/components/barcode.md): Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.
+  - [Data Matrix](https://awaui.com/arc/components/data-matrix.md): ISO/IEC 16022 Data Matrix (ECC 200) 2D barcode generator with vector DrawingSurface rendering, quiet zone, SVG and PNG export.
+  - [Barcode scanner input](https://awaui.com/arc/components/barcode-scanner-input.md): HID wedge burst scanner input with prefix/suffix stripping, symbology validation, duplicate cooldown, camera provider hook and scan history.
   - [Gradient mesh](https://awaui.com/arc/components/gradient-mesh.md): Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
 - **Text effects**
   - [Text shimmer](https://awaui.com/arc/components/text-shimmer.md): Subtle animated shimmer treatment for AI status and loading headlines.
@@ -225,6 +238,7 @@ Version: 0.3.0-preview.5
   - [Wave text](https://awaui.com/arc/components/wave-text.md): Interactive sine-wave kinetic typography with hover boost.
 - **Forms**
   - [Form & item](https://awaui.com/arc/components/form.md): Structured form container and FormItem wrapper with labels, required markers and validation errors.
+  - [Record editor](https://awaui.com/arc/components/record-editor.md): Master-detail record editor with object binding, editable detail lines, calculated totals, dirty tracking and async save lifecycle.
 - **Layout**
   - [Back to top](https://awaui.com/arc/components/back-to-top.md): Floating return-to-top trigger that appears once scroll offset passes a threshold.
   - [Cyclic panel](https://awaui.com/arc/components/cyclic-panel.md): Seamless looping panel cycling items end-to-end across fixed viewport slots.
@@ -255,6 +269,20 @@ Version: 0.3.0-preview.5
   - [Audio player](https://awaui.com/arc/components/audio-player.md): Native AVFoundation & PCM/WAV audio player with cover art, interactive waveform scrubbing, playlist controls, loop, volume and keyboard shortcuts.
   - [Video player](https://awaui.com/arc/components/video-player.md): Zero-copy Metal/AVFoundation video surface and player with WebP posters, WebVTT/SRT captions, chapter markers, scrubbing, speed and keyboard shortcuts.
   - [Graphics 3D](https://awaui.com/arc/components/graphics-3d.md): GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- **Spreadsheet**
+  - [Spreadsheet](https://awaui.com/arc/components/spreadsheet.md): Calculable multi-sheet workbook grid with Excel-compatible formula engine, dependency graph, cycle detection, merged cells, freeze panes, undo/redo, XLSX/CSV/TSV and JSON snapshots.
+- **Reporting**
+  - [Report viewer](https://awaui.com/arc/components/report-viewer.md): Multi-page band report previewer with zoom, fit-width/page, pre-printed form overlay calibration, print settings and PDF/HTML/CSV/XLSX export.
+  - [Report designer](https://awaui.com/arc/components/report-designer.md): Visual band-and-element report designer with snap-to-grid drag/resize, property inspector, overlay calibration, undo/redo, JSON save/load and live preview.
+- **Planning**
+  - [Gantt chart](https://awaui.com/arc/components/gantt-chart.md): Virtualized WBS Gantt chart with zoom scales, drag move/resize/progress, milestones, dependencies, critical path, baselines and working calendars.
+  - [Scheduler](https://awaui.com/arc/components/scheduler.md): Six-view calendar scheduler (Day, WorkWeek, Week, Month, Agenda, ResourceTimeline) with RRULE recurrence, conflict detection and overlap clustering.
+  - [Kanban view](https://awaui.com/arc/components/kanban-view.md): Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
+  - [Pivot grid](https://awaui.com/arc/components/pivot-grid.md): Multi-dimension pivot table with field zone configurator, subtotals/grand totals, Top N filter, drill-down and async remote OLAP source support.
+  - [Dashboard host](https://awaui.com/arc/components/dashboard-host.md): Draggable/resizable dashboard host with global filter bus, per-widget refresh/stale indicators, error boundary isolation and JSON layout persistence.
+  - [Org chart](https://awaui.com/arc/components/org-chart.md): Hierarchical organization chart with custom node templates, pan/zoom/fit, cycle-guarded reparenting, search highlighting and SVG export.
+  - [Mind map](https://awaui.com/arc/components/mind-map.md): Interactive mind map supporting Radial/Balanced/Tree layouts, inline editing, undo/redo, cycle-guarded reparenting, JSON persistence and SVG export.
+  - [Geo map](https://awaui.com/arc/components/geo-map.md): 2D Web Mercator map with pluggable tile providers, offline graticule fallback, marker clustering, polylines/polygons, GeoJSON parsing and toggleable layers.
 - **Mobile**
   - [Shell & navigation](https://awaui.com/arc/components/mobile-shell.md): 6 touch-native mobile shell controls inside a phone preview frame: Page, Navbar, Tabbar, Toolbar, NavigationStack and SideDrawer.
   - [Touch actions](https://awaui.com/arc/components/mobile-actions.md): 2 44px-minimum touch-target action controls with haptics: Mobile Button and IconButton.

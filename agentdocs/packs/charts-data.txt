@@ -50,6 +50,12 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need gitHub-style 7-row calendar contribution matrix with 5 intensity levels, legend filtering and day selection.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## Heatmap
+- File: https://awaui.com/arc/components/heatmap.md
+- Summary: Generic 2D category matrix heatmap with dense/sparse data, sequential/diverging/OKLCH scales, legend band filtering and SVG/PNG export.
+- Use: Use when you need generic 2D category matrix heatmap with dense/sparse data, sequential/diverging/OKLCH scales, legend band filtering and SVG/PNG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## Brush chart
 - File: https://awaui.com/arc/components/brush-chart.md
 - Summary: Focus + overview time-series chart with draggable range brush window, event annotations and zoom reset.

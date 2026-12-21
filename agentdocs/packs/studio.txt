@@ -32,6 +32,24 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need multi-line editor tracking structured TokenSpans with trigger query detection and atomic removal.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## Attachment panel
+- File: https://awaui.com/arc/components/attachment-panel.md
+- Summary: Multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.
+- Use: Use when you need multi-file attachment manager with upload progress, cancel/retry hooks, list/thumbnail toggle, category filters, rename and preview.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Rich text viewer
+- File: https://awaui.com/arc/components/rich-text-viewer.md
+- Summary: Lightweight read-only renderer for RichTextDocument, Markdown, HTML, and JSON with zero editing engine overhead.
+- Use: Use when you need lightweight read-only renderer for RichTextDocument, Markdown, HTML, and JSON with zero editing engine overhead.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Formula editor
+- File: https://awaui.com/arc/components/formula-editor.md
+- Summary: Excel-style formula editor powered by CodeEditor with live preview, variable/function picker, diagnostics, autocomplete and signature help.
+- Use: Use when you need excel-style formula editor powered by CodeEditor with live preview, variable/function picker, diagnostics, autocomplete and signature help.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## Property grid
 - File: https://awaui.com/arc/components/property-grid.md
 - Summary: Categorized AOT-safe property inspector with typed inline editors and description bar.
@@ -74,10 +92,34 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## Image annotator
+- File: https://awaui.com/arc/components/image-annotator.md
+- Summary: Document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.
+- Use: Use when you need document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## QR code
 - File: https://awaui.com/arc/components/qr-code.md
 - Summary: Zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
 - Use: Use when you need zero-dependency ISO/IEC 18004 QR Code (Versions 1-40) with custom shapes, payloads, status overlays and SVG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Barcode
+- File: https://awaui.com/arc/components/barcode.md
+- Summary: Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.
+- Use: Use when you need zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Data Matrix
+- File: https://awaui.com/arc/components/data-matrix.md
+- Summary: ISO/IEC 16022 Data Matrix (ECC 200) 2D barcode generator with vector DrawingSurface rendering, quiet zone, SVG and PNG export.
+- Use: Use when you need ISO/IEC 16022 Data Matrix (ECC 200) 2D barcode generator with vector DrawingSurface rendering, quiet zone, SVG and PNG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Barcode scanner input
+- File: https://awaui.com/arc/components/barcode-scanner-input.md
+- Summary: HID wedge burst scanner input with prefix/suffix stripping, symbology validation, duplicate cooldown, camera provider hook and scan history.
+- Use: Use when you need HID wedge burst scanner input with prefix/suffix stripping, symbology validation, duplicate cooldown, camera provider hook and scan history.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
 ## Gradient mesh
@@ -150,6 +192,72 @@ Use this pack to select a component, then open the linked item file before writi
 - File: https://awaui.com/arc/components/graphics-3d.md
 - Summary: GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
 - Use: Use when you need GPU OpenGL & software PBR 3D scene graph, glTF/GLB loader with textures & animations, OrbitControls, Raycaster picking, Viewport3D and ModelViewer.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Spreadsheet
+- File: https://awaui.com/arc/components/spreadsheet.md
+- Summary: Calculable multi-sheet workbook grid with Excel-compatible formula engine, dependency graph, cycle detection, merged cells, freeze panes, undo/redo, XLSX/CSV/TSV and JSON snapshots.
+- Use: Use when you need calculable multi-sheet workbook grid with Excel-compatible formula engine, dependency graph, cycle detection, merged cells, freeze panes, undo/redo, XLSX/CSV/TSV and JSON snapshots.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Report viewer
+- File: https://awaui.com/arc/components/report-viewer.md
+- Summary: Multi-page band report previewer with zoom, fit-width/page, pre-printed form overlay calibration, print settings and PDF/HTML/CSV/XLSX export.
+- Use: Use when you need multi-page band report previewer with zoom, fit-width/page, pre-printed form overlay calibration, print settings and PDF/HTML/CSV/XLSX export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Report designer
+- File: https://awaui.com/arc/components/report-designer.md
+- Summary: Visual band-and-element report designer with snap-to-grid drag/resize, property inspector, overlay calibration, undo/redo, JSON save/load and live preview.
+- Use: Use when you need visual band-and-element report designer with snap-to-grid drag/resize, property inspector, overlay calibration, undo/redo, JSON save/load and live preview.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Gantt chart
+- File: https://awaui.com/arc/components/gantt-chart.md
+- Summary: Virtualized WBS Gantt chart with zoom scales, drag move/resize/progress, milestones, dependencies, critical path, baselines and working calendars.
+- Use: Use when you need virtualized WBS Gantt chart with zoom scales, drag move/resize/progress, milestones, dependencies, critical path, baselines and working calendars.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Scheduler
+- File: https://awaui.com/arc/components/scheduler.md
+- Summary: Six-view calendar scheduler (Day, WorkWeek, Week, Month, Agenda, ResourceTimeline) with RRULE recurrence, conflict detection and overlap clustering.
+- Use: Use when you need six-view calendar scheduler (Day, WorkWeek, Week, Month, Agenda, ResourceTimeline) with RRULE recurrence, conflict detection and overlap clustering.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Kanban view
+- File: https://awaui.com/arc/components/kanban-view.md
+- Summary: Swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
+- Use: Use when you need swimlane Kanban board with soft/hard WIP limits, custom card templates, drag/keyboard reordering and AOT-safe layout snapshots.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Pivot grid
+- File: https://awaui.com/arc/components/pivot-grid.md
+- Summary: Multi-dimension pivot table with field zone configurator, subtotals/grand totals, Top N filter, drill-down and async remote OLAP source support.
+- Use: Use when you need multi-dimension pivot table with field zone configurator, subtotals/grand totals, Top N filter, drill-down and async remote OLAP source support.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Dashboard host
+- File: https://awaui.com/arc/components/dashboard-host.md
+- Summary: Draggable/resizable dashboard host with global filter bus, per-widget refresh/stale indicators, error boundary isolation and JSON layout persistence.
+- Use: Use when you need draggable/resizable dashboard host with global filter bus, per-widget refresh/stale indicators, error boundary isolation and JSON layout persistence.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Org chart
+- File: https://awaui.com/arc/components/org-chart.md
+- Summary: Hierarchical organization chart with custom node templates, pan/zoom/fit, cycle-guarded reparenting, search highlighting and SVG export.
+- Use: Use when you need hierarchical organization chart with custom node templates, pan/zoom/fit, cycle-guarded reparenting, search highlighting and SVG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Mind map
+- File: https://awaui.com/arc/components/mind-map.md
+- Summary: Interactive mind map supporting Radial/Balanced/Tree layouts, inline editing, undo/redo, cycle-guarded reparenting, JSON persistence and SVG export.
+- Use: Use when you need interactive mind map supporting Radial/Balanced/Tree layouts, inline editing, undo/redo, cycle-guarded reparenting, JSON persistence and SVG export.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Geo map
+- File: https://awaui.com/arc/components/geo-map.md
+- Summary: 2D Web Mercator map with pluggable tile providers, offline graticule fallback, marker clustering, polylines/polygons, GeoJSON parsing and toggleable layers.
+- Use: Use when you need 2D Web Mercator map with pluggable tile providers, offline graticule fallback, marker clustering, polylines/polygons, GeoJSON parsing and toggleable layers.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
 ## File upload

@@ -311,6 +311,7 @@ new Timeline
 ## Related
 
 - [Comment thread](https://awaui.com/arc/components/comment-thread.md): Nested discussion feed with avatars, timestamps and inline reply composer.
+- [Notification center](https://awaui.com/arc/components/activity-notification-center.md): Persistent inbox-style notification center with category tabs, unread badge, popover bell mode, pagination and batch read actions.
 
 ## Source and validation
 

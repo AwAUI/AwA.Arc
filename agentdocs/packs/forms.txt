@@ -164,6 +164,12 @@ Use this pack to select a component, then open the linked item file before writi
 - Use: Use when you need dual-pane shuttle box with select-all checkboxes, filtering and move/move-all controls.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
+## Lookup
+- File: https://awaui.com/arc/components/lookup.md
+- Summary: Multi-column dropdown and modal table picker with code/name/mnemonic search, pagination, recent items, favorites and quick-create.
+- Use: Use when you need multi-column dropdown and modal table picker with code/name/mnemonic search, pagination, recent items, favorites and quick-create.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
 ## Calendar
 - File: https://awaui.com/arc/components/calendar.md
 - Summary: Interactive month grid with month navigation, today highlight and accent selection pill.
@@ -180,6 +186,12 @@ Use this pack to select a component, then open the linked item file before writi
 - File: https://awaui.com/arc/components/date-range-picker.md
 - Summary: Dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
 - Use: Use when you need dual-month calendar range picker with presets, hover preview and Apply/Cancel draft workflow.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Date period picker
+- File: https://awaui.com/arc/components/date-period-picker.md
+- Summary: Month, Quarter, and Fiscal Year selector with presets, fiscal year start month, and closed accounting period indicators.
+- Use: Use when you need month, Quarter, and Fiscal Year selector with presets, fiscal year start month, and closed accounting period indicators.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 
 ## Time picker
@@ -204,5 +216,11 @@ Use this pack to select a component, then open the linked item file before writi
 - File: https://awaui.com/arc/components/form.md
 - Summary: Structured form container and FormItem wrapper with labels, required markers and validation errors.
 - Use: Use when you need structured form container and FormItem wrapper with labels, required markers and validation errors.
+- Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
+
+## Record editor
+- File: https://awaui.com/arc/components/record-editor.md
+- Summary: Master-detail record editor with object binding, editable detail lines, calculated totals, dirty tracking and async save lifecycle.
+- Use: Use when you need master-detail record editor with object binding, editable detail lines, calculated totals, dirty tracking and async save lifecycle.
 - Avoid: Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent.
 

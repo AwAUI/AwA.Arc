@@ -81,7 +81,10 @@ public static class GalleryBundleRouter
             || string.Equals(pkg, "AwA.Arc.Terminal", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Dock", StringComparison.OrdinalIgnoreCase)
             || string.Equals(pkg, "AwA.Arc.Ribbon", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(pkg, "AwA.Arc.Workflow", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(pkg, "AwA.Arc.Workflow", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Spreadsheet", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Reporting", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pkg, "AwA.Arc.Planning", StringComparison.OrdinalIgnoreCase))
         {
             return "studio";
         }

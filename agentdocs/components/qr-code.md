@@ -228,7 +228,8 @@ new QrCode { Value = url, Status = QrCodeStatus.Expired, OnRefresh = () => Refre
 - [Carousel](https://awaui.com/arc/components/carousel.md): Slide deck viewport with prev/next arrows, keyboard navigation and dot indicators.
 - [Image compare](https://awaui.com/arc/components/image-compare.md): Interactive draggable before/after split comparison frame.
 - [Page viewer](https://awaui.com/arc/components/page-viewer.md): Multi-page document viewer with zoom, pagination, Single/Continuous layout and white paper.
-- [Gradient mesh](https://awaui.com/arc/components/gradient-mesh.md): Interactive linear-light mesh gradient surface with draggable points, Lissajous drift, film grain and CSS/PNG export.
+- [Image annotator](https://awaui.com/arc/components/image-annotator.md): Document/image annotation workspace with rectangle, polygon and point tools, undo/redo, JSON export, OCR sync and StampWatermarkLayer.
+- [Barcode](https://awaui.com/arc/components/barcode.md): Zero-dependency 1D linear barcode renderer (Code 128, Code 39, EAN-13/8, UPC-A, ITF, Codabar) with SVG and PNG export.
 
 ## Source and validation
 

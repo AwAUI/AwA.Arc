@@ -361,6 +361,7 @@ new CommentThread
 ## Related
 
 - [Timeline](https://awaui.com/arc/components/timeline.md): Vertical chronological feed with tone-colored milestones, rail lines and timestamps.
+- [Notification center](https://awaui.com/arc/components/activity-notification-center.md): Persistent inbox-style notification center with category tabs, unread badge, popover bell mode, pagination and batch read actions.
 
 ## Source and validation
 

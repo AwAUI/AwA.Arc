@@ -260,6 +260,7 @@ public static partial class AgentDocBuilder
             || pkg is "AwA.Arc.Monarch" or "AwA.Arc.Highlighting" or "AwA.Arc.Markdown" or "AwA.Arc.Chat" or "AwA.Arc.A2UI"
                 or "AwA.Arc.RichTextEditor" or "AwA.Arc.Graphics3D" or "AwA.Arc.Video" or "AwA.Arc.Audio" or "AwA.Arc.Pdf"
                 or "AwA.Arc.Terminal" or "AwA.Arc.Dock" or "AwA.Arc.Ribbon" or "AwA.Arc.Workflow"
+                or "AwA.Arc.Spreadsheet" or "AwA.Arc.Reporting" or "AwA.Arc.Planning"
             || pkg.StartsWith("AwA.Arc.StreamMark", StringComparison.Ordinal))
         {
             return "studio";

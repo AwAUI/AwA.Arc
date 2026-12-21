@@ -214,6 +214,10 @@ new Form
 </Form>
 ````
 
+## Related
+
+- [Record editor](https://awaui.com/arc/components/record-editor.md): Master-detail record editor with object binding, editable detail lines, calculated totals, dirty tracking and async save lifecycle.
+
 ## Source and validation
 
 - `src/AwA.Arc.Primitives/Forms/Form.cs`

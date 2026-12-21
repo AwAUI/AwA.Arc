@@ -67,6 +67,9 @@
     <ProjectReference Include="../../src/AwA.Arc.Ribbon/AwA.Arc.Ribbon.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Spreadsheet/AwA.Arc.Spreadsheet.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Reporting/AwA.Arc.Reporting.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.Planning/AwA.Arc.Planning.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" PrivateAssets="compile" />
     <ProjectReference Include="../../src/AwA.Arc.A2UI/AwA.Arc.A2UI.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj" />
@@ -97,6 +100,9 @@
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Ribbon/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Workflow/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.RichTextEditor/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Spreadsheet/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Reporting/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Planning/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.DataGrid/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.A2UI/Rendering/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'" Include="../../src/AwA.Arc.Terminal/Rendering/**/*.cs" />
