@@ -1512,7 +1512,7 @@ public sealed partial class CardStack : Component
             return;
         }
 
-        bool command = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool command = ArcPlatformShortcuts.HasPrimaryModifier(e);
         if ((e.Key == "ArrowLeft" || e.Key == "ArrowRight") && !command)
         {
             e.PreventDefault();

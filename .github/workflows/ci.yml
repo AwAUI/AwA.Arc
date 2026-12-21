@@ -35,13 +35,33 @@ jobs:
 
       - name: Verify Release AOT & Trim analyzers
         if: matrix.os == 'ubuntu-latest'
+        shell: bash
         run: |
-          dotnet build src/AwA.Arc.Core/AwA.Arc.Core.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
-          dotnet build src/AwA.Arc.Primitives/AwA.Arc.Primitives.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
-          dotnet build src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
-          dotnet build src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
-          dotnet build src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
-          dotnet build src/AwA.Arc.StreamMark/AwA.Arc.StreamMark.csproj -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          set -euo pipefail
+          for project in \
+            src/AwA.Arc.Core/AwA.Arc.Core.csproj \
+            src/AwA.Arc.Primitives/AwA.Arc.Primitives.csproj \
+            src/AwA.Arc.Tables/AwA.Arc.Tables.csproj \
+            src/AwA.Arc.Extras/AwA.Arc.Extras.csproj \
+            src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj \
+            src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj \
+            src/AwA.Arc.Charts/AwA.Arc.Charts.csproj \
+            src/AwA.Arc.AdvancedCharts/AwA.Arc.AdvancedCharts.csproj \
+            src/AwA.Arc.Ribbon/AwA.Arc.Ribbon.csproj \
+            src/AwA.Arc.Dock/AwA.Arc.Dock.csproj \
+            src/AwA.Arc.RichTextEditor/AwA.Arc.RichTextEditor.csproj \
+            src/AwA.Arc.Workflow/AwA.Arc.Workflow.csproj \
+            src/AwA.Arc.Editor.Controls/AwA.Arc.Editor.Controls.csproj \
+            src/AwA.Arc.Spreadsheet/AwA.Arc.Spreadsheet.csproj \
+            src/AwA.Arc.Reporting/AwA.Arc.Reporting.csproj \
+            src/AwA.Arc.Planning/AwA.Arc.Planning.csproj \
+            src/AwA.Arc.Mobile/AwA.Arc.Mobile.csproj \
+            src/AwA.Arc.Terminal/AwA.Arc.Terminal.csproj \
+            src/AwA.Arc.Pdf/AwA.Arc.Pdf.csproj \
+            src/AwA.Arc.StreamMark/AwA.Arc.StreamMark.csproj; do
+            echo "Verifying AOT & Trim analyzers: $project"
+            dotnet build "$project" -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --no-restore --nologo
+          done
 
       - name: Validate generated agent documentation
         if: matrix.os == 'ubuntu-latest'
@@ -49,3 +69,30 @@ jobs:
 
       - name: Test solution
         run: dotnet test AwA.Arc.slnx --no-build --verbosity normal
+
+  netwasm-build:
+    name: Build Gallery.NetWasm (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout AwA.Arc
+        uses: actions/checkout@v4
+
+      - name: Shallow clone AwAUI for Browser/WebGL source links
+        run: |
+          rm -rf ../AwAUI
+          git clone --depth 1 --branch v0.3.0-preview.1 https://github.com/AwAUI/AwAUI.git ../AwAUI
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # NetWasm.Sdk/0.16.1 restores its own toolchain (Node, LLD, Binaryen, wasm-tools module) via NuGet;
+      # the .NET wasm-tools workload is not required.
+      # Build the Blocks bundle with -p:NetWasmOptimization=O0 to keep CI runtime bounded while still
+      # validating net10.0-netwasm compilation, interop generation, and JS module bundling.
+      # (Core/Ai/Studio currently fail on unowned samples/AwA.Arc.Gallery/Demos/DemosHeadersFooters.cs.)
+      - name: Build AwA.Arc.Gallery.NetWasm (Release)
+        run: dotnet build samples/AwA.Arc.Gallery.NetWasm/AwA.Arc.Gallery.NetWasm.csproj -c Release -p:ArcGalleryBundle=Blocks -p:NetWasmOptimization=O0 --nologo

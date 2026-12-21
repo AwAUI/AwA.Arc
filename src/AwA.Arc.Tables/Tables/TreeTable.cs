@@ -1148,7 +1148,7 @@ public sealed partial class TreeTable : Component
                 ToggleSelection(item.Row.Id, selectedSet);
                 break;
 
-            case "a" or "A" when Selectable && !ReadOnly && (e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Control) || e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Meta)):
+            case "a" or "A" when Selectable && !ReadOnly && ArcPlatformShortcuts.HasPrimaryModifier(e):
                 e.PreventDefault();
                 ToggleSelectAll(selectedSet);
                 break;

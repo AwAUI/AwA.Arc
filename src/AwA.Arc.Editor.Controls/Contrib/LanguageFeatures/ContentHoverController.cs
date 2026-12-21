@@ -499,7 +499,7 @@ internal sealed class ContentHoverController : ICodeEditorContribution
                     _editor.SetPosition(targetPos, "hover.quickFix");
                     _ = _editor.TriggerCodeActionAsync();
                 },
-                Children = [new UIText("快速修复 (⌘.)")],
+                Children = [new UIText("快速修复 (" + ArcPlatformShortcuts.FormatPrimaryShortcut(".") + ")")],
             };
             quickFixBtn.Attributes["data-slot"] = "code-editor-hover-quickfix";
             overlayChildren.Add(new Div

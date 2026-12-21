@@ -1442,7 +1442,7 @@ public sealed partial class WorkflowCanvas : Component
 
     private void HandleKeyDown(KeyEvent e)
     {
-        bool mod = e.HasPrimaryModifier || (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool mod = ArcPlatformShortcuts.HasPrimaryModifier(e);
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
         string key = e.Key;
 

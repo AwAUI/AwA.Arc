@@ -960,7 +960,7 @@ public sealed partial class PageViewer : Component
             return;
         }
 
-        bool mod = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool mod = ArcPlatformShortcuts.HasPrimaryModifier(e);
 
         if (e.Key is "+" or "=" || (mod && e.Key == "+"))
         {
@@ -1052,7 +1052,7 @@ public sealed partial class PageViewer : Component
     {
         if (_layout.PageCount == 0) return;
 
-        bool zoomMod = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool zoomMod = ArcPlatformShortcuts.HasPrimaryModifier(e.Modifiers);
         if (zoomMod)
         {
             e.PreventDefault();
