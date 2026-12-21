@@ -16,6 +16,8 @@ public sealed record ArcThemeState
     public Color? AccentSeed { get; init; }
     public ArcDensity Density { get; init; } = ArcDensity.Comfortable;
     public ArcMotionLevel MotionLevel { get; init; } = ArcMotionLevel.Full;
+    public ArcContrastMode ContrastMode { get; init; } = ArcContrastMode.Standard;
+    public ArcTextDirection Direction { get; init; } = ArcTextDirection.Auto;
     public double? CornerFactor { get; init; }
     public ImmutableDictionary<string, string> CssOverrides { get; init; } = ImmutableDictionary<string, string>.Empty;
 
@@ -24,6 +26,7 @@ public sealed record ArcThemeState
         ArcAccentPreset AccentPreset,
         Color? AccentSeed,
         ArcDensity Density,
+        ArcContrastMode ContrastMode,
         double? CornerFactor);
 
     private static readonly ConcurrentDictionary<TokenCacheKey, ArcDesignTokens> s_tokenCache = new();
@@ -31,7 +34,7 @@ public sealed record ArcThemeState
     /// <summary>Computes (or returns cached) semantic Arc tokens for this state.</summary>
     public ArcDesignTokens ResolveTokens()
     {
-        var key = new TokenCacheKey(Appearance, AccentPreset, AccentSeed, Density, CornerFactor);
+        var key = new TokenCacheKey(Appearance, AccentPreset, AccentSeed, Density, ContrastMode, CornerFactor);
         if (s_tokenCache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -54,6 +57,8 @@ public sealed class ArcThemeBuilder
     private Color? _accentSeed;
     private ArcDensity _density;
     private ArcMotionLevel _motionLevel;
+    private ArcContrastMode _contrastMode;
+    private ArcTextDirection _direction;
     private double? _cornerFactor;
     private readonly Dictionary<string, string> _overrides;
 
@@ -65,6 +70,8 @@ public sealed class ArcThemeBuilder
         _accentSeed = s.AccentSeed;
         _density = s.Density;
         _motionLevel = s.MotionLevel;
+        _contrastMode = s.ContrastMode;
+        _direction = s.Direction;
         _cornerFactor = s.CornerFactor;
         _overrides = new Dictionary<string, string>(s.CssOverrides, StringComparer.Ordinal);
     }
@@ -92,6 +99,20 @@ public sealed class ArcThemeBuilder
     public ArcThemeBuilder Compact(bool compact = true) => Density(compact ? ArcDensity.Compact : ArcDensity.Comfortable);
 
     public ArcThemeBuilder Motion(ArcMotionLevel level) { _motionLevel = level; return this; }
+
+    /// <summary>Sets the contrast mode (<see cref="ArcContrastMode.Standard"/> or <see cref="ArcContrastMode.High"/>).</summary>
+    public ArcThemeBuilder Contrast(ArcContrastMode mode) { _contrastMode = mode; return this; }
+
+    /// <summary>Enables or disables global high-contrast mode.</summary>
+    public ArcThemeBuilder HighContrast(bool highContrast = true)
+        => Contrast(highContrast ? ArcContrastMode.High : ArcContrastMode.Standard);
+
+    /// <summary>Sets the text direction override (<see cref="ArcTextDirection.Auto"/>, <see cref="ArcTextDirection.Ltr"/>, or <see cref="ArcTextDirection.Rtl"/>).</summary>
+    public ArcThemeBuilder Direction(ArcTextDirection direction) { _direction = direction; return this; }
+
+    /// <summary>Switches between RTL (<see langword="true"/>) and LTR (<see langword="false"/>) text direction.</summary>
+    public ArcThemeBuilder Rtl(bool rtl = true)
+        => Direction(rtl ? ArcTextDirection.Rtl : ArcTextDirection.Ltr);
 
     public ArcThemeBuilder CornerScale(double? factor)
     {
@@ -126,6 +147,8 @@ public sealed class ArcThemeBuilder
         AccentSeed = _accentSeed,
         Density = _density,
         MotionLevel = _motionLevel,
+        ContrastMode = _contrastMode,
+        Direction = _direction,
         CornerFactor = _cornerFactor,
         CssOverrides = _overrides.ToImmutableDictionary(StringComparer.Ordinal),
     };

@@ -18,6 +18,29 @@ public enum PdfSidebarTab
     Outline,
 }
 
+/// <summary>Page layout mode for <see cref="PdfViewer"/>.</summary>
+public enum PdfLayoutMode
+{
+    /// <summary>Displays one page centered in the viewport.</summary>
+    Single,
+
+    /// <summary>Stacks pages vertically inside a scrollable continuous viewport.</summary>
+    Continuous,
+}
+
+/// <summary>Automatic viewport fit mode for <see cref="PdfViewer"/>.</summary>
+public enum PdfFitMode
+{
+    /// <summary>Uses the caller's explicit zoom factor.</summary>
+    Custom,
+
+    /// <summary>Scales pages so page width fits the stage width.</summary>
+    FitWidth,
+
+    /// <summary>Scales pages so an entire page fits within the stage viewport.</summary>
+    FitPage,
+}
+
 /// <summary>
 /// Full-featured PDF viewer component for AwAUI supporting page rendering, thumbnails sidebar,
 /// outline/TOC navigation, NFKC/whole-word full-document search with highlights, text selection,
@@ -29,6 +52,8 @@ public sealed partial class PdfViewer : Component
     private readonly State<int> _currentPage = new(0);
     private readonly State<double> _zoom = new(1.0);
     private readonly State<int> _rotation = new(0);
+    private readonly State<PdfLayoutMode> _layoutMode = new(PdfLayoutMode.Single);
+    private readonly State<PdfFitMode> _fitMode = new(PdfFitMode.FitPage);
     private readonly State<bool> _sidebarOpen = new(true);
     private readonly State<PdfSidebarTab> _sidebarTab = new(PdfSidebarTab.Thumbnails);
     private readonly State<bool> _searchOpen = new(false);
@@ -43,6 +68,12 @@ public sealed partial class PdfViewer : Component
     private int _renderedWidth;
     private int _renderedHeight;
     private readonly Dictionary<int, PdfPageImage> _thumbnails = new();
+    private readonly Dictionary<(int PageIndex, int Width, int Height, int Rotation), PdfPageImage> _continuousPages = new();
+    private readonly Queue<(int PageIndex, int Width, int Height, int Rotation)> _continuousPageOrder = new();
+    private const int MaxCachedContinuousPages = 24;
+    private float _lastStageWidth = 688f;
+    private float _lastStageHeight = 596f;
+    private bool _layoutModeInitialized;
     private IReadOnlyList<PdfOutlineItem> _outline = [];
     private PdfPageText? _currentPageText;
     private IReadOnlyList<PdfLink> _currentLinks = [];
@@ -74,6 +105,8 @@ public sealed partial class PdfViewer : Component
     public string? ErrorMessage { get; set; }
     public bool ShowToolbar { get; set; } = true;
     public bool ShowSidebar { get; set; } = true;
+    /// <summary>Initial page layout mode (<see cref="PdfLayoutMode.Single"/> or <see cref="PdfLayoutMode.Continuous"/>).</summary>
+    public PdfLayoutMode DefaultLayoutMode { get; set; } = PdfLayoutMode.Single;
     public float Width { get; set; } = 920f;
     public float Height { get; set; } = 640f;
     public Action<int>? OnPageChanged { get; set; }
@@ -86,6 +119,10 @@ public sealed partial class PdfViewer : Component
     public int CurrentPageIndex => _currentPage.Peek();
     public double CurrentZoom => _zoom.Peek();
     public int RotationDegrees => _rotation.Peek();
+    /// <summary>Active page layout mode (<see cref="PdfLayoutMode.Single"/> or <see cref="PdfLayoutMode.Continuous"/>).</summary>
+    public PdfLayoutMode CurrentLayoutMode => _layoutMode.Peek();
+    /// <summary>Active fit mode (<see cref="PdfFitMode.Custom"/>, <see cref="PdfFitMode.FitWidth"/>, or <see cref="PdfFitMode.FitPage"/>).</summary>
+    public PdfFitMode CurrentFitMode => _fitMode.Peek();
     public IReadOnlyList<PdfOutlineItem> Outline => _outline;
     public IReadOnlyList<PdfSearchMatch> SearchMatches => _matches;
     public int ActiveMatchIndex => _activeMatchIndex.Peek();
@@ -121,7 +158,50 @@ public sealed partial class PdfViewer : Component
 
     public void SetZoom(double zoom)
     {
+        _fitMode.Value = PdfFitMode.Custom;
         _zoom.Value = Math.Clamp(zoom, 0.25, 4.0);
+    }
+
+    /// <summary>Switches between single-page and continuous vertical scroll layout modes.</summary>
+    public void SetLayoutMode(PdfLayoutMode mode)
+    {
+        _layoutModeInitialized = true;
+        _layoutMode.Value = mode;
+    }
+
+    /// <summary>Toggles between <see cref="PdfLayoutMode.Single"/> and <see cref="PdfLayoutMode.Continuous"/>.</summary>
+    public void ToggleLayoutMode()
+        => SetLayoutMode(_layoutMode.Peek() == PdfLayoutMode.Continuous ? PdfLayoutMode.Single : PdfLayoutMode.Continuous);
+
+    /// <summary>Scales pages to fit the viewport width.</summary>
+    public void FitWidth()
+    {
+        _fitMode.Value = PdfFitMode.FitWidth;
+        _zoom.Value = ComputeFitZoom(PdfFitMode.FitWidth, _currentPage.Peek(), _rotation.Peek(), _lastStageWidth, _lastStageHeight);
+    }
+
+    /// <summary>Scales pages so an entire page fits inside the viewport.</summary>
+    public void FitPage()
+    {
+        _fitMode.Value = PdfFitMode.FitPage;
+        _zoom.Value = 1.0;
+    }
+
+    private double ComputeFitZoom(PdfFitMode mode, int pageIdx, int rotation, float stageW, float stageH)
+    {
+        if (mode != PdfFitMode.FitWidth || Document is null || Document.PageCount <= 0)
+        {
+            return 1.0;
+        }
+        var raw = Document.GetPageSize(Math.Clamp(pageIdx, 0, Document.PageCount - 1));
+        bool quarter = (rotation % 180) != 0;
+        float effW = MathF.Max(1f, quarter ? raw.Height : raw.Width);
+        float effH = MathF.Max(1f, quarter ? raw.Width : raw.Height);
+        float availW = MathF.Max(1f, stageW - 32f);
+        float availH = MathF.Max(1f, stageH - 32f);
+        float baseScale = MathF.Min(availW / effW, availH / effH);
+        float widthScale = availW / effW;
+        return Math.Clamp(widthScale / MathF.Max(0.01f, baseScale), 0.25, 4.0);
     }
 
     public void RotateClockwise()
@@ -258,6 +338,34 @@ public sealed partial class PdfViewer : Component
         return null;
     }
 
+    private PdfPageImage? EnsureContinuousPageBitmap(PdfDocument doc, int pageIndex, int pixelW, int pixelH, int rotation)
+    {
+        var key = (pageIndex, pixelW, pixelH, rotation);
+        if (_continuousPages.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var vt = doc.RenderAsync(new PdfPageRenderRequest(pageIndex, pixelW, pixelH, rotation, false), CancellationToken.None);
+        if (!vt.IsCompletedSuccessfully || vt.Result is not { } img)
+        {
+            return null;
+        }
+
+        while (_continuousPages.Count >= MaxCachedContinuousPages && _continuousPageOrder.Count > 0)
+        {
+            var oldest = _continuousPageOrder.Dequeue();
+            if (_continuousPages.Remove(oldest, out var evicted))
+            {
+                evicted.Dispose();
+            }
+        }
+
+        _continuousPages[key] = img;
+        _continuousPageOrder.Enqueue(key);
+        return img;
+    }
+
     private void DisposeImages()
     {
         _renderedPage?.Dispose();
@@ -265,6 +373,9 @@ public sealed partial class PdfViewer : Component
         _renderedPageIndex = -1;
         foreach (var img in _thumbnails.Values) img.Dispose();
         _thumbnails.Clear();
+        foreach (var img in _continuousPages.Values) img.Dispose();
+        _continuousPages.Clear();
+        _continuousPageOrder.Clear();
     }
 
     protected override Node Build()
@@ -274,21 +385,39 @@ public sealed partial class PdfViewer : Component
         var doc = Document;
         SyncDocument(doc);
 
+        if (!_layoutModeInitialized)
+        {
+            _layoutModeInitialized = true;
+            _layoutMode.Value = DefaultLayoutMode;
+        }
+
         int pageIdx = doc is not null && doc.PageCount > 0 ? Math.Clamp(_currentPage.Value, 0, doc.PageCount - 1) : 0;
         if (doc is not null && _currentPageText is null) SyncCurrentPageData(doc, pageIdx);
-        double zoom = _zoom.Value;
+        var layoutMode = _layoutMode.Value;
+        var fitMode = _fitMode.Value;
         int rotation = _rotation.Value;
         bool sidebarOpen = ShowSidebar && _sidebarOpen.Value;
         var sidebarTab = _sidebarTab.Value;
         bool searchOpen = _searchOpen.Value;
         float totalW = Math.Clamp(Width, 320f, 2400f);
         float totalH = Math.Clamp(Height, 240f, 1600f);
+        float sideW = sidebarOpen ? 200f : 0f;
+        float stageW = MathF.Max(220f, totalW - sideW);
+        float stageH = MathF.Max(180f, totalH - (ShowToolbar ? 44f : 0f) - (searchOpen ? 40f : 0f));
+        _lastStageWidth = stageW;
+        _lastStageHeight = stageH;
+        double zoom = fitMode switch
+        {
+            PdfFitMode.FitWidth => ComputeFitZoom(PdfFitMode.FitWidth, pageIdx, rotation, stageW, stageH),
+            PdfFitMode.FitPage => 1.0,
+            _ => _zoom.Value,
+        };
 
         var rows = new NodeList(3);
 
         if (ShowToolbar)
         {
-            rows.Add(BuildToolbar(doc, pageIdx, zoom, sidebarOpen, searchOpen));
+            rows.Add(BuildToolbar(doc, pageIdx, zoom, layoutMode, fitMode, sidebarOpen, searchOpen));
         }
 
         if (searchOpen)
@@ -311,16 +440,14 @@ public sealed partial class PdfViewer : Component
         }
         else
         {
-            float sideW = sidebarOpen ? 200f : 0f;
-            float stageW = MathF.Max(220f, totalW - sideW);
-            float stageH = MathF.Max(180f, totalH - (ShowToolbar ? 44f : 0f) - (searchOpen ? 40f : 0f));
-
             var bodyChildren = new NodeList(2);
             if (sidebarOpen)
             {
                 bodyChildren.Add(BuildSidebar(doc, pageIdx, sidebarTab, sideW, stageH));
             }
-            bodyChildren.Add(BuildStage(doc, pageIdx, zoom, rotation, stageW, stageH));
+            bodyChildren.Add(layoutMode == PdfLayoutMode.Continuous
+                ? BuildContinuousStage(doc, pageIdx, zoom, rotation, stageW, stageH)
+                : BuildStage(doc, pageIdx, zoom, rotation, stageW, stageH));
 
             body = new Div
             {
@@ -339,6 +466,13 @@ public sealed partial class PdfViewer : Component
         };
         root.Attributes["data-slot"] = "arc-pdf-viewer";
         root.Attributes["data-page"] = (pageIdx + 1).ToString(CultureInfo.InvariantCulture);
+        root.Attributes["data-layout"] = layoutMode == PdfLayoutMode.Continuous ? "continuous" : "single";
+        root.Attributes["data-fit-mode"] = fitMode switch
+        {
+            PdfFitMode.FitWidth => "fit-width",
+            PdfFitMode.FitPage => "fit-page",
+            _ => "custom",
+        };
         if (doc is not null)
         {
             root.Attributes["data-page-count"] = doc.PageCount.ToString(CultureInfo.InvariantCulture);
@@ -348,16 +482,32 @@ public sealed partial class PdfViewer : Component
         return root;
     }
 
-    private Node BuildToolbar(PdfDocument? doc, int pageIdx, double zoom, bool sidebarOpen, bool searchOpen)
+    private Node BuildToolbar(PdfDocument? doc, int pageIdx, double zoom, PdfLayoutMode layoutMode, PdfFitMode fitMode, bool sidebarOpen, bool searchOpen)
     {
         int count = doc?.PageCount ?? 0;
         string title = doc?.Info.Title ?? Source?.DisplayName ?? "PDF Viewer";
         string pageText = count > 0 ? $"{doc?.GetPageLabel(pageIdx) ?? (pageIdx + 1).ToString(CultureInfo.InvariantCulture)} / {count}" : "0 / 0";
         string zoomText = $"{Math.Round(zoom * 100)}%";
 
+        var singleBtn = ToolBtn("Single", () => SetLayoutMode(PdfLayoutMode.Single), active: layoutMode == PdfLayoutMode.Single);
+        singleBtn.Attributes["data-slot"] = "arc-pdf-layout-single";
+        singleBtn.Attributes["aria-pressed"] = layoutMode == PdfLayoutMode.Single ? "true" : "false";
+
+        var continuousBtn = ToolBtn("Continuous", () => SetLayoutMode(PdfLayoutMode.Continuous), active: layoutMode == PdfLayoutMode.Continuous);
+        continuousBtn.Attributes["data-slot"] = "arc-pdf-layout-continuous";
+        continuousBtn.Attributes["aria-pressed"] = layoutMode == PdfLayoutMode.Continuous ? "true" : "false";
+
+        var fitWidthBtn = ToolBtn("Fit Width", FitWidth, active: fitMode == PdfFitMode.FitWidth);
+        fitWidthBtn.Attributes["data-slot"] = "arc-pdf-fit-width";
+        fitWidthBtn.Attributes["aria-pressed"] = fitMode == PdfFitMode.FitWidth ? "true" : "false";
+
+        var fitPageBtn = ToolBtn("Fit Page", FitPage, active: fitMode == PdfFitMode.FitPage);
+        fitPageBtn.Attributes["data-slot"] = "arc-pdf-fit-page";
+        fitPageBtn.Attributes["aria-pressed"] = fitMode == PdfFitMode.FitPage ? "true" : "false";
+
         var bar = new Div
         {
-            Class = "flex h-11 items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-3 text-xs",
+            Class = "flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-3 py-1 text-xs",
             Children =
             [
                 new Div
@@ -366,27 +516,31 @@ public sealed partial class PdfViewer : Component
                     Children =
                     [
                         ToolBtn(sidebarOpen ? "Hide Sidebar" : "Sidebar", () => _sidebarOpen.Value = !sidebarOpen),
-                        new Span { Class = "ml-1 font-medium text-foreground truncate max-w-[180px]", Children = [new UIText(title)] },
+                        new Span { Class = "ml-1 font-medium text-foreground truncate max-w-[140px]", Children = [new UIText(title)] },
                     ],
                 },
                 new Div
                 {
-                    Class = "flex items-center gap-1.5",
+                    Class = "flex items-center gap-1",
                     Children =
                     [
                         ToolBtn("Prev", () => GoToPage(pageIdx - 1), disabled: pageIdx <= 0),
-                        new Span { Class = "px-2 font-mono text-secondary", Children = [new UIText(pageText)] },
+                        new Span { Class = "px-1.5 font-mono text-secondary", Children = [new UIText(pageText)] },
                         ToolBtn("Next", () => GoToPage(pageIdx + 1), disabled: doc is null || pageIdx >= count - 1),
+                        singleBtn,
+                        continuousBtn,
                     ],
                 },
                 new Div
                 {
-                    Class = "flex items-center gap-1.5",
+                    Class = "flex items-center gap-1",
                     Children =
                     [
                         ToolBtn("−", () => SetZoom(zoom - 0.15)),
-                        new Span { Class = "w-11 text-center font-mono text-secondary", Children = [new UIText(zoomText)] },
+                        new Span { Class = "w-10 text-center font-mono text-secondary", Children = [new UIText(zoomText)] },
                         ToolBtn("+", () => SetZoom(zoom + 0.15)),
+                        fitWidthBtn,
+                        fitPageBtn,
                         ToolBtn("Rotate", RotateClockwise),
                         ToolBtn(searchOpen ? "Close Find" : "Find", () => _searchOpen.Value = !searchOpen),
                     ],
@@ -568,6 +722,100 @@ public sealed partial class PdfViewer : Component
             Children = [canvas],
         };
         stage.Attributes["data-slot"] = "arc-pdf-stage";
+        stage.Attributes["data-layout"] = "single";
+        return stage;
+    }
+
+    private Node BuildContinuousStage(PdfDocument doc, int activePageIdx, double zoom, int rotation, float stageW, float stageH)
+    {
+        var pageCards = new NodeList(doc.PageCount);
+        int activeMatchIdx = _activeMatchIndex.Value;
+        var activeMatch = activeMatchIdx >= 0 && activeMatchIdx < _matches.Count ? _matches[activeMatchIdx] : null;
+        bool quarter = (rotation % 180) != 0;
+        _ = ArcThemeManager.Tokens;
+
+        for (int i = 0; i < doc.PageCount; i++)
+        {
+            int idx = i;
+            var rawSize = doc.GetPageSize(idx);
+            float effW = MathF.Max(1f, quarter ? rawSize.Height : rawSize.Width);
+            float effH = MathF.Max(1f, quarter ? rawSize.Width : rawSize.Height);
+            float baseScale = MathF.Min((stageW - 32f) / effW, (stageH - 32f) / effH);
+            float drawScale = MathF.Max(0.2f, baseScale * (float)zoom);
+            float pageW = MathF.Max(64f, MathF.Round(effW * drawScale));
+            float pageH = MathF.Max(64f, MathF.Round(effH * drawScale));
+            float sx = pageW / MathF.Max(1f, rawSize.Width);
+            float sy = pageH / MathF.Max(1f, rawSize.Height);
+
+            var pageBmp = EnsureContinuousPageBitmap(doc, idx, (int)pageW, (int)pageH, rotation);
+            List<PdfSearchMatch>? pageMatches = null;
+            for (int m = 0; m < _matches.Count; m++)
+            {
+                if (_matches[m].PageIndex == idx)
+                {
+                    (pageMatches ??= new List<PdfSearchMatch>()).Add(_matches[m]);
+                }
+            }
+
+            var surface = new DrawingSurface(ctx =>
+            {
+                var dc = ctx.DrawingContext;
+                var rect = ctx.ContentBox;
+                dc.FillRect(rect, Color.White);
+                if (pageBmp is not null)
+                {
+                    dc.DrawImage(pageBmp.Bitmap, rect);
+                }
+                dc.StrokeRect(rect, idx == activePageIdx ? ArcThemeManager.PeekTokens().Accent : new Color(0.80f, 0.82f, 0.86f, 1f), new Stroke(idx == activePageIdx ? 2f : 1f));
+                if (pageMatches is not null)
+                {
+                    for (int m = 0; m < pageMatches.Count; m++)
+                    {
+                        var match = pageMatches[m];
+                        var highlight = ReferenceEquals(match, activeMatch)
+                            ? new Color(0.98f, 0.56f, 0.14f, 0.45f)
+                            : new Color(0.98f, 0.82f, 0.22f, 0.35f);
+                        foreach (var r in match.Rects)
+                        {
+                            dc.FillRect(new Rect(rect.Left + r.Left * sx, rect.Top + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
+                        }
+                    }
+                }
+            })
+            {
+                Key = "pdf-cont-page-" + idx.ToString(CultureInfo.InvariantCulture),
+                Width = pageW,
+                Height = pageH,
+                PaintVersion = (pageBmp is not null ? 1 : 0) + rotation + (int)Math.Round(zoom * 100) + (idx == activePageIdx ? 1000 : 0),
+                AlwaysRepaint = false,
+                Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", pageW, pageH),
+                Class = "block select-none",
+                OnPointerDown = _ => GoToPage(idx),
+            };
+            surface.Attributes["data-slot"] = idx == activePageIdx ? "arc-pdf-canvas" : "arc-pdf-page-canvas";
+
+            var card = new Div
+            {
+                Key = "pdf-cont-card-" + idx.ToString(CultureInfo.InvariantCulture),
+                Class = "flex flex-col items-center gap-1 shrink-0",
+                Children =
+                [
+                    surface,
+                    new Span { Class = "text-[11px] font-mono text-secondary", Children = [new UIText(doc.GetPageLabel(idx) ?? (idx + 1).ToString(CultureInfo.InvariantCulture))] },
+                ],
+            };
+            card.Attributes["data-slot"] = "arc-pdf-continuous-page";
+            card.Attributes["data-page-index"] = idx.ToString(CultureInfo.InvariantCulture);
+            pageCards.Add(card);
+        }
+
+        var stage = new Div
+        {
+            Class = "relative flex flex-1 flex-col items-center gap-4 overflow-y-auto overflow-x-auto bg-surface-muted p-4",
+            Children = pageCards,
+        };
+        stage.Attributes["data-slot"] = "arc-pdf-stage";
+        stage.Attributes["data-layout"] = "continuous";
         return stage;
     }
 

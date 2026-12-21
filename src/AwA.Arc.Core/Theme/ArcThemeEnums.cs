@@ -29,3 +29,26 @@ public enum ArcMotionLevel
     /// <summary>All motion disabled; state changes snap immediately.</summary>
     Off
 }
+
+/// <summary>Contrast mode for Arc semantic color and border tokens.</summary>
+public enum ArcContrastMode
+{
+    /// <summary>Standard Arc contrast palette.</summary>
+    Standard,
+
+    /// <summary>High-contrast palette targeting WCAG AAA foreground/border separation.</summary>
+    High
+}
+
+/// <summary>Explicit or inherited inline text direction for Arc surfaces.</summary>
+public enum ArcTextDirection
+{
+    /// <summary>Inherit direction from the host environment or culture (omits explicit <c>dir</c> override).</summary>
+    Auto,
+
+    /// <summary>Force left-to-right layout (<c>dir="ltr"</c>).</summary>
+    Ltr,
+
+    /// <summary>Force right-to-left layout (<c>dir="rtl"</c>).</summary>
+    Rtl
+}

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using AwAUI.Controls.Primitives;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -23,6 +24,8 @@ public sealed record ActionSheetItem(
 /// </summary>
 public sealed partial class ActionSheet : Component
 {
+    private static int s_nextId;
+    private readonly string _idBase = "arc-mobile-action-sheet-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
     private IDisposable? _backRegistration;
 
@@ -77,23 +80,31 @@ public sealed partial class ActionSheet : Component
             return new Fragment();
         }
 
+        string? titleId = null;
+        string? descId = null;
         var groupChildren = new NodeList();
         if (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Message))
         {
             var headerLines = new NodeList();
             if (!string.IsNullOrEmpty(Title))
             {
-                headerLines.Add(new UIText(Title)
+                titleId = _idBase + "-title";
+                var titleNode = new UIText(Title)
                 {
                     Class = "text-[13px] font-semibold text-foreground text-center",
-                });
+                };
+                titleNode.Attributes["id"] = titleId;
+                headerLines.Add(titleNode);
             }
             if (!string.IsNullOrEmpty(Message))
             {
-                headerLines.Add(new UIText(Message)
+                descId = _idBase + "-desc";
+                var msgNode = new UIText(Message)
                 {
                     Class = "text-xs text-secondary text-center leading-relaxed",
-                });
+                };
+                msgNode.Attributes["id"] = descId;
+                headerLines.Add(msgNode);
             }
             var header = new Div
             {
@@ -187,9 +198,13 @@ public sealed partial class ActionSheet : Component
         panel.Attributes["data-slot"] = "arc-mobile-action-sheet-panel";
         panel.Attributes["role"] = "dialog";
         panel.Attributes["aria-modal"] = "true";
-        if (!string.IsNullOrEmpty(Title))
+        if (titleId is not null)
         {
-            panel.Attributes["aria-label"] = Title;
+            panel.Attributes["aria-labelledby"] = titleId;
+        }
+        if (descId is not null)
+        {
+            panel.Attributes["aria-describedby"] = descId;
         }
 
         var scrim = new Div
@@ -219,11 +234,19 @@ public sealed partial class ActionSheet : Component
         };
         root.Attributes["data-state"] = "open";
 
-        return MobileParts.Style(
+        var styledRoot = MobileParts.Style(
             root,
             "arc-mobile-action-sheet",
             "fixed inset-0 z-50 flex flex-col justify-end",
             Class,
             Rest);
+
+        return new FocusScope
+        {
+            Active = true,
+            Loop = true,
+            Trapped = true,
+            Children = [styledRoot],
+        };
     }
 }

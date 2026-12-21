@@ -8,7 +8,7 @@ namespace AwA.Arc.Motion;
 
 /// <summary>
 /// Zero-rebuild 60Hz 2D FLIP (First-Last-Invert-Play) layout animator for masonry, bento tile,
-/// and responsive grid panels (<see cref="WaterfallPanel"/>, <see cref="TilePanel"/>, etc.).
+/// and responsive grid panels (<c>WaterfallPanel</c>, <c>TilePanel</c>, etc.).
 /// <para>
 /// Captures each keyed item's visual (X, Y) position and in-flight spring velocity before a layout
 /// change commits, measures its post-layout position in <see cref="UIRoot.RequestAfterLayout"/>,

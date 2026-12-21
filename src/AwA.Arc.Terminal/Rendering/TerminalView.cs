@@ -52,6 +52,7 @@ public sealed partial class TerminalView : Component
     private readonly State<int> _revision = new(0);
     private readonly State<string?> _localImeText = new((string?)null);
     private readonly Ref<Element> _surfaceRef = new();
+    private readonly TerminalTextInputClient _textInputClient;
     private readonly TerminalRowCache _rowCache = new();
     private readonly TerminalRowRenderCache _rowRenderCache = new();
     private readonly TerminalGlyphLayoutCache _glyphLayoutCache = new();
@@ -82,7 +83,17 @@ public sealed partial class TerminalView : Component
     public TerminalView()
     {
         _drawTerminal = PaintTerminalSurface;
+        _textInputClient = new TerminalTextInputClient(this);
     }
+
+    /// <summary>
+    /// Native IME <see cref="ITextInputClient"/> bridge wired to the terminal drawing surface so OS
+    /// candidate windows track the active cursor cell and forward composition/commit events.
+    /// </summary>
+    public ITextInputClient TextInputClient => _textInputClient;
+
+    /// <summary>True when an OS IME preedit composition session is active on this terminal.</summary>
+    public bool IsImeComposing => _textInputClient.IsComposing;
 
     public ITerminalBackend? Backend { get; set; }
     public float FontSize { get; set; } = 13f;
@@ -138,6 +149,7 @@ public sealed partial class TerminalView : Component
 
     protected override void OnUnmount()
     {
+        _textInputClient.ClearPreedit();
         Unsubscribe();
         _rowRenderCache.Clear();
         _glyphLayoutCache.Clear();
@@ -168,18 +180,179 @@ public sealed partial class TerminalView : Component
     /// <summary>Updates the active IME preedit composition string.</summary>
     public void UpdateImeComposition(string? preedit)
     {
+        _textInputClient.SyncPreedit(preedit);
         _localImeText.Value = preedit;
+        InvalidateSurface();
     }
 
     /// <summary>Commits IME text directly into the terminal input stream.</summary>
     public byte[] CommitImeText(string text)
     {
-        if (string.IsNullOrEmpty(text)) return [];
+        _textInputClient.SyncPreedit(null);
         _localImeText.Value = null;
+        if (string.IsNullOrEmpty(text))
+        {
+            InvalidateSurface();
+            return [];
+        }
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
         OnData?.Invoke(bytes);
         _revision.Value = _revision.Peek() + 1;
         return bytes;
+    }
+
+    private Rect ComputeImeCaretRect(string preedit, int selectionEnd)
+    {
+        var frame = ActiveBackend.CaptureFrame();
+        var metrics = Metrics;
+        float pad = Math.Clamp(Padding, 0f, 32f);
+        float ox = 0f;
+        float oy = 0f;
+        if (_surfaceRef.Current is { IsAttached: true } el)
+        {
+            var box = el.GetBoundingClientRect();
+            if (!box.IsFinite || box.Width <= 0f) box = el.BoundingRect;
+            if (box.IsFinite)
+            {
+                ox = box.Left;
+                oy = box.Top;
+            }
+        }
+
+        float cw = MathF.Max(1f, metrics.CellWidth);
+        float ch = MathF.Max(1f, metrics.CellHeight);
+        float preeditOffsetCells = MeasurePreeditCells(preedit, selectionEnd);
+        float x = ox + pad + (frame.Cursor.Column + preeditOffsetCells) * cw;
+        float y = oy + pad + frame.Cursor.Row * ch;
+        float w = frame.Cursor.Style == CursorStyle.Bar ? MathF.Max(1f, CursorBarWidth) : cw;
+        return new Rect(x, y, w, ch);
+    }
+
+    private static float MeasurePreeditCells(string text, int length)
+    {
+        if (string.IsNullOrEmpty(text) || length <= 0) return 0f;
+        int end = Math.Clamp(length, 0, text.Length);
+        int cells = 0;
+        for (int i = 0; i < end; i++)
+        {
+            int cp;
+            if (char.IsHighSurrogate(text[i]) && i + 1 < end && char.IsLowSurrogate(text[i + 1]))
+            {
+                cp = char.ConvertToUtf32(text[i], text[i + 1]);
+                i++;
+            }
+            else
+            {
+                cp = text[i];
+            }
+            cells += cp >= 0x1100 ? 2 : 1;
+        }
+        return cells;
+    }
+
+    /// <summary>
+    /// <see cref="ITextInputClient"/> bridge connecting AwAUI's native platform IME
+    /// (macOS NSTextInputClient, Windows TSF, Linux IBus/Fcitx, Web Composition) to <see cref="TerminalView"/>.
+    /// </summary>
+    private sealed class TerminalTextInputClient(TerminalView owner) : ITextInputClient
+    {
+        private string _preedit = string.Empty;
+        private TextInputRange _preeditSelection;
+
+        public bool IsComposing => _preedit.Length > 0;
+
+        public TextInputOptions Options => new(TextInputContentType.Text, multiline: false, autoCorrect: false)
+        {
+            IsReadOnly = false,
+        };
+
+        public int Length => _preedit.Length;
+
+        public TextInputRange Selection
+        {
+            get => _preeditSelection;
+            set
+            {
+                int s = Math.Clamp(value.Start, 0, _preedit.Length);
+                int e = Math.Clamp(value.End, 0, _preedit.Length);
+                _preeditSelection = new TextInputRange(s, e);
+            }
+        }
+
+        public TextInputRange? Composition => _preedit.Length > 0 ? new TextInputRange(0, _preedit.Length) : null;
+
+        public string GetText(TextInputRange range)
+        {
+            if (_preedit.Length == 0) return string.Empty;
+            int s = Math.Clamp(Math.Min(range.Start, range.End), 0, _preedit.Length);
+            int e = Math.Clamp(Math.Max(range.Start, range.End), s, _preedit.Length);
+            return e > s ? _preedit.Substring(s, e - s) : string.Empty;
+        }
+
+        public Rect GetCaretRect() => owner.ComputeImeCaretRect(_preedit, _preeditSelection.End);
+
+        public Rect GetTextBounds(TextInputRange range)
+        {
+            if (_preedit.Length == 0) return GetCaretRect();
+            int s = Math.Clamp(Math.Min(range.Start, range.End), 0, _preedit.Length);
+            int e = Math.Clamp(Math.Max(range.Start, range.End), s, _preedit.Length);
+            var startRect = owner.ComputeImeCaretRect(_preedit, s);
+            var endRect = owner.ComputeImeCaretRect(_preedit, e);
+            float width = MathF.Max(startRect.Width, endRect.Left - startRect.Left);
+            return new Rect(startRect.Left, startRect.Top, width, startRect.Height);
+        }
+
+        public void SetComposition(string text, TextInputRange selection)
+        {
+            text ??= string.Empty;
+            _preedit = text;
+            int s = Math.Clamp(selection.Start, 0, text.Length);
+            int e = Math.Clamp(selection.End, 0, text.Length);
+            _preeditSelection = new TextInputRange(s, e);
+            owner._localImeText.Value = text.Length > 0 ? text : null;
+            owner.InvalidateSurface();
+        }
+
+        public void Commit(string text)
+        {
+            ClearPreedit();
+            owner.CommitImeText(text);
+        }
+
+        public void ReplaceRange(TextInputRange range, string text)
+        {
+            text ??= string.Empty;
+            if (_preedit.Length == 0)
+            {
+                if (text.Length > 0)
+                {
+                    owner.CommitImeText(text);
+                }
+                return;
+            }
+            int s = Math.Clamp(Math.Min(range.Start, range.End), 0, _preedit.Length);
+            int e = Math.Clamp(Math.Max(range.Start, range.End), s, _preedit.Length);
+            string updated = string.Concat(_preedit.AsSpan(0, s), text, _preedit.AsSpan(e));
+            int caret = s + text.Length;
+            SetComposition(updated, new TextInputRange(caret, caret));
+        }
+
+        public void SyncPreedit(string? preedit)
+        {
+            if (string.IsNullOrEmpty(preedit))
+            {
+                ClearPreedit();
+                return;
+            }
+            _preedit = preedit;
+            _preeditSelection = new TextInputRange(preedit.Length, preedit.Length);
+        }
+
+        public void ClearPreedit()
+        {
+            _preedit = string.Empty;
+            _preeditSelection = default;
+        }
     }
 
     private TerminalTextMetrics? ResolveTextMetrics(TextEngine? engineOverride = null)
@@ -341,6 +514,7 @@ public sealed partial class TerminalView : Component
         {
             Ref = _surfaceRef,
             TabIndex = 0,
+            TextInputClient = _textInputClient,
             Width = fixedWidth,
             Height = fixedHeight,
             PaintVersion = _paintVersion,

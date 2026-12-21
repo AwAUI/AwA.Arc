@@ -19,6 +19,9 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Pre-existing XML doc comment issues in unowned packages (CS1570/CS1573/CS1574/CS0419/CS1734) -->
+    <NoWarn>$(NoWarn);CS1591;CS1570;CS1573;CS1574;CS0419;CS1734</NoWarn>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/AwAUI/AwA.Arc</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

@@ -14,6 +14,10 @@ public sealed record ArcDesignTokens
     public bool IsDark { get; init; }
     public ArcDensity Density { get; init; }
     public ArcMotionLevel MotionLevel { get; init; }
+    /// <summary>Contrast mode used to compute this token snapshot.</summary>
+    public ArcContrastMode ContrastMode { get; init; } = ArcContrastMode.Standard;
+    /// <summary>True when <see cref="ContrastMode"/> is <see cref="ArcContrastMode.High"/>.</summary>
+    public bool IsHighContrast => ContrastMode == ArcContrastMode.High;
 
     // Surfaces, text, borders
     public Color Background { get; init; }
@@ -111,11 +115,12 @@ public sealed record ArcDesignTokens
             }
         }
 
-        return new ArcDesignTokens
+        var tokens = new ArcDesignTokens
         {
             IsDark = isDark,
             Density = state.Density,
             MotionLevel = state.MotionLevel,
+            ContrastMode = state.ContrastMode,
             Background = n.Background,
             Surface = n.Surface,
             SurfaceRaised = n.SurfaceRaised,
@@ -181,6 +186,118 @@ public sealed record ArcDesignTokens
                 ? "0 22px 55px 0 rgba(0, 0, 0, 0.34)"
                 : "0 20px 48px 0 rgba(0, 0, 0, 0.11), 0 3px 10px 0 rgba(0, 0, 0, 0.04)",
         };
+
+        return state.ContrastMode == ArcContrastMode.High ? BoostContrast(tokens) : tokens;
+    }
+
+    /// <summary>Maps a host <c>prefers-color-scheme</c> preference to an <see cref="ArcAppearance"/>.</summary>
+    public static ArcAppearance ResolveAppearanceForColorScheme(bool prefersDark)
+        => prefersDark ? ArcAppearance.Dark : ArcAppearance.Light;
+
+    /// <summary>Maps a host <c>prefers-contrast: more</c> or forced-colors preference to an <see cref="ArcContrastMode"/>.</summary>
+    public static ArcContrastMode ResolveContrastForPreference(bool prefersMoreContrast)
+        => prefersMoreContrast ? ArcContrastMode.High : ArcContrastMode.Standard;
+
+    /// <summary>
+    /// Returns a high-contrast boosted copy of <paramref name="tokens"/> guaranteeing strong border,
+    /// focus-ring, text, status, and accent separation against the surface background (targeting WCAG AAA &gt;= 7:1).
+    /// </summary>
+    public static ArcDesignTokens BoostContrast(ArcDesignTokens tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        bool isDark = tokens.IsDark;
+
+        var background = isDark ? Color.Parse("#000000") : Color.Parse("#FFFFFF");
+        var surface = isDark ? Color.Parse("#0A0A0A") : Color.Parse("#FFFFFF");
+        var surfaceRaised = isDark ? Color.Parse("#121212") : Color.Parse("#FFFFFF");
+        var surfaceMuted = isDark ? Color.Parse("#1A1A1A") : Color.Parse("#F2F2F2");
+        var foreground = isDark ? Color.Parse("#FFFFFF") : Color.Parse("#000000");
+        var textSecondary = isDark ? Color.Parse("#F0F0F0") : Color.Parse("#1A1A1A");
+        var textMuted = isDark ? Color.Parse("#D4D4D4") : Color.Parse("#333333");
+        var border = isDark ? Color.Parse("#FFFFFF") : Color.Parse("#000000");
+        var borderSubtle = isDark ? Color.Parse("#A8A8A8") : Color.Parse("#4D4D4D");
+        var borderStrong = border;
+        var controlTrack = isDark ? Color.Parse("#A8A8A8") : Color.Parse("#4D4D4D");
+        var controlTrackHover = isDark ? Color.Parse("#D4D4D4") : Color.Parse("#262626");
+        var controlThumb = background;
+        var scrim = isDark ? Color.Parse("#000000CC") : Color.Parse("#000000A6");
+
+        var accent = EnsureContrastAgainst(tokens.Accent, background, isDark, minRatio: 7.0);
+        var accentStrong = EnsureContrastAgainst(tokens.AccentStrong, background, isDark, minRatio: 9.0);
+        var accentForeground = PickHighContrastForeground(accent);
+        var controlOn = accentStrong;
+        var controlThumbOn = PickHighContrastForeground(controlOn);
+        var accentSubtle = Oklch.WithAlpha(accent, isDark ? 0.30 : 0.18);
+
+        var success = isDark ? Color.Parse("#66FF8C") : Color.Parse("#005A1B");
+        var warning = isDark ? Color.Parse("#FFD644") : Color.Parse("#7A4900");
+        var danger = isDark ? Color.Parse("#FF9490") : Color.Parse("#A40014");
+
+        return tokens with
+        {
+            ContrastMode = ArcContrastMode.High,
+            Background = background,
+            Surface = surface,
+            SurfaceRaised = surfaceRaised,
+            SurfaceMuted = surfaceMuted,
+            Scrim = scrim,
+            Foreground = foreground,
+            TextSecondary = textSecondary,
+            TextMuted = textMuted,
+            Border = border,
+            BorderSubtle = borderSubtle,
+            BorderStrong = borderStrong,
+            Accent = accent,
+            AccentStrong = accentStrong,
+            AccentSubtle = accentSubtle,
+            AccentForeground = accentForeground,
+            ControlOn = controlOn,
+            ControlOnSubtle = Oklch.WithAlpha(controlOn, isDark ? 0.24 : 0.16),
+            ControlGlyph = controlThumbOn,
+            ControlTrack = controlTrack,
+            ControlTrackHover = controlTrackHover,
+            ControlThumb = controlThumb,
+            ControlThumbOn = controlThumbOn,
+            ControlFill = controlOn,
+            Success = success,
+            Warning = warning,
+            Danger = danger,
+            SuccessSubtle = Oklch.WithAlpha(success, isDark ? 0.28 : 0.16),
+            WarningSubtle = Oklch.WithAlpha(warning, isDark ? 0.28 : 0.16),
+            DangerSubtle = Oklch.WithAlpha(danger, isDark ? 0.28 : 0.16),
+            FocusRing = foreground,
+            DangerDisabledForeground = Oklch.MixOklab(surfaceMuted, danger, 0.72),
+            GhostRaisedHoverBackground = Oklch.MixOklab(surfaceRaised, foreground, isDark ? 0.18 : 0.12),
+        };
+    }
+
+    private static Color EnsureContrastAgainst(Color color, Color background, bool isDark, double minRatio)
+    {
+        if (Oklch.Contrast(color, background) >= minRatio)
+        {
+            return color;
+        }
+        var (l, c, h) = Oklch.FromColor(color);
+        var candidate = color;
+        for (int i = 0; i < 24; i++)
+        {
+            l = isDark ? Math.Min(1.0, l + 0.04) : Math.Max(0.0, l - 0.04);
+            if (isDark && l > 0.90) c *= 0.85;
+            if (!isDark && l < 0.20) c *= 0.85;
+            candidate = Oklch.ToColor(l, c, h);
+            if (Oklch.Contrast(candidate, background) >= minRatio)
+            {
+                return candidate;
+            }
+        }
+        return isDark ? Color.Parse("#FFFFFF") : Color.Parse("#000000");
+    }
+
+    private static Color PickHighContrastForeground(Color background)
+    {
+        var black = Color.Parse("#000000");
+        var white = Color.Parse("#FFFFFF");
+        return Oklch.Contrast(black, background) >= Oklch.Contrast(white, background) ? black : white;
     }
 
     private KeyValuePair<string, string>[]? _cachedBaseCssVars;

@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
+using System.Threading;
 using AwA.Arc.Gestures;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.Svg;
@@ -102,6 +105,8 @@ public sealed partial class LightboxGallery : Component
     private readonly State<int> _chromeRevision = new(0);
 
     // Element refs for imperative zero-rebuild updates.
+    private static int s_nextId;
+    private readonly string _idBase = "arc-lightbox-gallery-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _lightboxSurfaceRef = new();
     private readonly Ref<Element> _viewerRef = new();
@@ -126,6 +131,7 @@ public sealed partial class LightboxGallery : Component
     private int _focusIndex;
     private bool _flies;
     private bool _isZoomedFlag;
+    private int _rotationDegrees;
 
     // Shared-element flight state.
     private Rect _flightSourceRect;
@@ -273,6 +279,12 @@ public sealed partial class LightboxGallery : Component
     /// <summary>Accessible label of the zoom out button (default "Zoom out").</summary>
     public string ZoomOutLabel { get; set; } = "Zoom out";
 
+    /// <summary>Accessible label of the rotate counter-clockwise button (default "Rotate counter-clockwise").</summary>
+    public string RotateLeftLabel { get; set; } = "Rotate counter-clockwise";
+
+    /// <summary>Accessible label of the rotate clockwise button (default "Rotate clockwise").</summary>
+    public string RotateRightLabel { get; set; } = "Rotate clockwise";
+
     /// <summary>Invoked whenever the open photo index changes (-1 and null when closed).</summary>
     public Action<int, LightboxGalleryImage?>? OnOpenIndexChanged { get; set; }
 
@@ -295,6 +307,9 @@ public sealed partial class LightboxGallery : Component
 
     /// <summary>Index of the currently open photo, or -1 when closed.</summary>
     public int CurrentOpenIndex => IsOpen ? _shownIndex : -1;
+
+    /// <summary>Current clockwise rotation angle of the open photo in degrees (0, 90, 180, or 270).</summary>
+    public int RotationDegrees => _rotationDegrees;
 
     /// <summary>Total number of pictures currently bound to the gallery.</summary>
     public int Count => ResolveImages().Count;
@@ -359,6 +374,28 @@ public sealed partial class LightboxGallery : Component
 
     /// <summary>Resets zoom and pan back to the fitted full frame.</summary>
     public void ResetZoom() => GoToZoom(LightboxPanZoom.Identity, animate: true);
+
+    /// <summary>Rotates the currently open photo 90° clockwise.</summary>
+    public void RotateClockwise() => SetRotation((_rotationDegrees + 90) % 360);
+
+    /// <summary>Rotates the currently open photo 90° counter-clockwise.</summary>
+    public void RotateCounterClockwise() => SetRotation((_rotationDegrees + 270) % 360);
+
+    /// <summary>Resets the open photo's rotation back to 0°.</summary>
+    public void ResetRotation() => SetRotation(0);
+
+    private void SetRotation(int degrees)
+    {
+        int normalized = ((degrees % 360) + 360) % 360;
+        if (!IsOpen || normalized == _rotationDegrees)
+        {
+            return;
+        }
+        _rotationDegrees = normalized;
+        _panZoom = ClampPanZoom(_panZoom);
+        UpdateRootAttributes();
+        InvalidateViewport();
+    }
 
     private bool MoveRelative(int delta)
     {
@@ -502,6 +539,7 @@ public sealed partial class LightboxGallery : Component
         root.Attributes["data-open"] = IsOpen ? "true" : "false";
         root.Attributes["data-zoomed"] = _isZoomedFlag ? "true" : "false";
         root.Attributes["data-open-index"] = CurrentOpenIndex.ToString(CultureInfo.InvariantCulture);
+        root.Attributes["data-rotation"] = _rotationDegrees.ToString(CultureInfo.InvariantCulture);
 
         return ArcSpecialParts.Style(
             root,
@@ -631,6 +669,18 @@ public sealed partial class LightboxGallery : Component
             Children =
             [
                 BuildPhotosIconButton(
+                    ArcIcons.RotateCcw,
+                    RotateLeftLabel,
+                    "arc-lightbox-gallery-rotate-ccw",
+                    enabled: true,
+                    RotateCounterClockwise),
+                BuildPhotosIconButton(
+                    ArcIcons.RotateCw,
+                    RotateRightLabel,
+                    "arc-lightbox-gallery-rotate-cw",
+                    enabled: true,
+                    RotateClockwise),
+                BuildPhotosIconButton(
                     ArcIcons.ZoomOut,
                     ZoomOutLabel,
                     "arc-lightbox-gallery-zoom-out",
@@ -705,14 +755,17 @@ public sealed partial class LightboxGallery : Component
             bottomStackChildren.Add(BuildFilmstrip(images, index));
         }
 
+        string? captionId = null;
         if (!string.IsNullOrEmpty(current.Caption))
         {
+            captionId = _idBase + "-caption";
             var captionNode = new UIText(current.Caption)
             {
                 Class = "pointer-events-none text-center select-none",
                 Style = FormattableString.Invariant(
                     $"font-size: {tokens.TypeSM:0.##}px; line-height: 20px; max-width: 600px; color: {ArcSpecialParts.CssColor(LightboxTokens.ChromeTextColor)};"),
             };
+            captionNode.Attributes["id"] = captionId;
             captionNode.Attributes["data-slot"] = "arc-lightbox-gallery-caption";
             bottomStackChildren.Add(captionNode);
         }
@@ -739,6 +792,14 @@ public sealed partial class LightboxGallery : Component
         };
         chrome.Attributes["data-slot"] = "arc-lightbox-gallery-chrome";
 
+        string titleId = _idBase + "-title";
+        var srTitle = new Span
+        {
+            Class = "sr-only",
+            Children = [new UIText(Label)],
+        };
+        srTitle.Attributes["id"] = titleId;
+
         var viewer = new Div
         {
             Key = "lb-viewer",
@@ -746,19 +807,43 @@ public sealed partial class LightboxGallery : Component
             TabIndex = -1,
             Class = "fixed inset-0 z-50 outline-none",
             OnKeyDown = e => HandleLightboxKeyDown(e, images),
-            Children = [viewportSurface, chrome],
+            Children = [srTitle, viewportSurface, chrome],
         };
         viewer.Attributes["role"] = "dialog";
         viewer.Attributes["aria-modal"] = "true";
-        viewer.Attributes["aria-label"] = Label;
+        viewer.Attributes["aria-labelledby"] = titleId;
+        if (captionId is not null)
+        {
+            viewer.Attributes["aria-describedby"] = captionId;
+        }
         viewer.Attributes["data-slot"] = "arc-lightbox-gallery-viewer";
         viewer.Attributes["data-open-index"] = index.ToString(CultureInfo.InvariantCulture);
         viewer.Attributes["data-zoomed"] = _isZoomedFlag ? "true" : "false";
+        viewer.Attributes["data-rotation"] = _rotationDegrees.ToString(CultureInfo.InvariantCulture);
+
+        bool trapActive = IsOpen;
+        var focusScope = new FocusScope
+        {
+            Active = trapActive,
+            Loop = trapActive,
+            Trapped = trapActive,
+            OnMountAutoFocus = e =>
+            {
+                e.PreventDefault();
+                _viewerRef.Current?.Focus();
+            },
+            OnUnmountAutoFocus = e =>
+            {
+                // CloseCore restores focus directly to the originating grid tile.
+                e.PreventDefault();
+            },
+            Children = [viewer],
+        };
 
         return new UIPortal
         {
             ZOrder = OverlayZOrder.Default,
-            Children = [viewer],
+            Children = [focusScope],
         };
     }
 
@@ -879,6 +964,7 @@ public sealed partial class LightboxGallery : Component
         _zoomProgress = 1.0;
         _zoomAnimating = false;
         _isZoomedFlag = false;
+        _rotationDegrees = 0;
         _focusIndex = Math.Clamp(index, 0, Math.Max(0, count - 1));
     }
 
@@ -946,8 +1032,9 @@ public sealed partial class LightboxGallery : Component
         _shownIndex = index;
         _focusIndex = index;
 
-        // Reset zoom & pull for the new photo.
+        // Reset zoom, rotation & pull for the new photo.
         ResetZoomStateImmediate(notifyChrome: false);
+        _rotationDegrees = 0;
         _dismissOffset = 0.0;
         _dismissVel = 0.0;
         _dismissAnimating = false;
@@ -1183,6 +1270,7 @@ public sealed partial class LightboxGallery : Component
         _dismissOffset = 0.0;
         _dismissVel = 0.0;
         _dismissAnimating = false;
+        _rotationDegrees = 0;
         ResetZoomStateImmediate(notifyChrome: false);
         _portalRevision.Update(v => v + 1);
         UpdateRootAttributes();
@@ -1690,6 +1778,17 @@ public sealed partial class LightboxGallery : Component
                 e.PreventDefault();
                 ResetZoom();
                 break;
+            case "r" or "R":
+                e.PreventDefault();
+                if ((e.Modifiers & KeyModifiers.Shift) != 0 || string.Equals(e.Key, "R", StringComparison.Ordinal))
+                {
+                    RotateCounterClockwise();
+                }
+                else
+                {
+                    RotateClockwise();
+                }
+                break;
         }
     }
 
@@ -2137,7 +2236,23 @@ public sealed partial class LightboxGallery : Component
             {
                 PaintPhotoShadow(dc, currentRect, 0f, 0.38f * currentOpacity * (float)(1.0 - dismissP * 0.6));
             }
-            LightboxGalleryArt.PaintCropped(dc, currentRect, currentImg, _shownIndex, preferThumbnail: false, opacity: currentOpacity);
+            if (_rotationDegrees != 0)
+            {
+                bool quarter = _rotationDegrees is 90 or 270;
+                float cx = currentRect.X + currentRect.Width * 0.5f;
+                float cy = currentRect.Y + currentRect.Height * 0.5f;
+                float unrotW = quarter ? currentRect.Height : currentRect.Width;
+                float unrotH = quarter ? currentRect.Width : currentRect.Height;
+                Rect unrotRect = new(cx - unrotW * 0.5f, cy - unrotH * 0.5f, unrotW, unrotH);
+                dc.Save();
+                dc.Transform(Matrix3x2.CreateRotation(_rotationDegrees * (MathF.PI / 180f), new Vector2(cx, cy)));
+                LightboxGalleryArt.PaintCropped(dc, unrotRect, currentImg, _shownIndex, preferThumbnail: false, opacity: currentOpacity);
+                dc.Restore();
+            }
+            else
+            {
+                LightboxGalleryArt.PaintCropped(dc, currentRect, currentImg, _shownIndex, preferThumbnail: false, opacity: currentOpacity);
+            }
             if (!_panZoom.IsZoomed)
             {
                 PaintSubtleFrameHairline(dc, currentRect, currentOpacity);
@@ -2177,6 +2292,10 @@ public sealed partial class LightboxGallery : Component
     {
         var (marginX, marginY) = LightboxFlightMath.PhotoMarginFor(_viewportSize.Width);
         double naturalRatio = LightboxGalleryArt.ResolveNaturalAspectRatio(image);
+        if (_rotationDegrees is 90 or 270 && ReferenceEquals(image, _shownIndex >= 0 && _shownIndex < _renderedImages.Count ? _renderedImages[_shownIndex] : null))
+        {
+            naturalRatio = 1.0 / Math.Max(1e-4, naturalRatio);
+        }
         return LightboxFlightMath.ComputeFittedPhotoRect(_viewportSize, marginX, marginY, naturalRatio);
     }
 
@@ -2303,11 +2422,13 @@ public sealed partial class LightboxGallery : Component
             root.SetAttributeOverride("data-open", IsOpen ? "true" : "false");
             root.SetAttributeOverride("data-zoomed", _isZoomedFlag ? "true" : "false");
             root.SetAttributeOverride("data-open-index", CurrentOpenIndex.ToString(CultureInfo.InvariantCulture));
+            root.SetAttributeOverride("data-rotation", _rotationDegrees.ToString(CultureInfo.InvariantCulture));
         }
         if (_viewerRef.Current is { } viewer)
         {
             viewer.SetAttributeOverride("data-open-index", CurrentOpenIndex.ToString(CultureInfo.InvariantCulture));
             viewer.SetAttributeOverride("data-zoomed", _isZoomedFlag ? "true" : "false");
+            viewer.SetAttributeOverride("data-rotation", _rotationDegrees.ToString(CultureInfo.InvariantCulture));
         }
     }
 

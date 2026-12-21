@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -20,6 +21,8 @@ public enum ModalPagePresentation
 /// </summary>
 public sealed partial class ModalPage : Component
 {
+    private static int s_nextId;
+    private readonly string _idBase = "arc-mobile-modal-page-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
     private readonly Ref<Element> _surfaceRef = new();
     private readonly Ref<Element> _scrimRef = new();
@@ -160,12 +163,20 @@ public sealed partial class ModalPage : Component
             trailingSlot = new Div { Class = "min-w-[44px]" };
         }
 
+        string? titleId = null;
+        var titleChildren = new NodeList();
+        if (!string.IsNullOrEmpty(Title))
+        {
+            titleId = _idBase + "-title";
+            var titleNode = new UIText(Title) { Class = "text-[16px] font-semibold text-foreground truncate" };
+            titleNode.Attributes["id"] = titleId;
+            titleChildren.Add(titleNode);
+        }
+
         var titleEl = new Div
         {
             Class = "flex min-w-0 flex-1 items-center justify-center px-2",
-            Children = string.IsNullOrEmpty(Title)
-                ? new NodeList()
-                : [new UIText(Title) { Class = "text-[16px] font-semibold text-foreground truncate" }],
+            Children = titleChildren,
         };
 
         var header = new Div
@@ -208,9 +219,9 @@ public sealed partial class ModalPage : Component
         surface.Attributes["data-slot"] = "arc-mobile-modal-page-surface";
         surface.Attributes["role"] = "dialog";
         surface.Attributes["aria-modal"] = "true";
-        if (!string.IsNullOrEmpty(Title))
+        if (titleId is not null)
         {
-            surface.Attributes["aria-label"] = Title;
+            surface.Attributes["aria-labelledby"] = titleId;
         }
 
         var scrim = new Div
@@ -242,12 +253,20 @@ public sealed partial class ModalPage : Component
         root.Attributes["data-state"] = "open";
         root.Attributes["data-presentation"] = isFullScreen ? "fullscreen" : "sheet";
 
-        return MobileParts.Style(
+        var styledRoot = MobileParts.Style(
             root,
             "arc-mobile-modal-page",
             "fixed inset-0 z-50 flex flex-col justify-end",
             Class,
             Rest);
+
+        return new FocusScope
+        {
+            Active = true,
+            Loop = true,
+            Trapped = true,
+            Children = [styledRoot],
+        };
     }
 
     private void ClearDragOverrides()

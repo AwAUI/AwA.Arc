@@ -7,13 +7,15 @@ namespace AwA.Arc;
 /// <summary>
 /// Runtime theme manager for AwA.Arc. Applies computed <see cref="ArcDesignTokens"/> onto attached
 /// <see cref="UIRoot"/> or <see cref="Element"/> targets via CSS custom properties and <c>data-arc-*</c> attributes,
-/// and exposes reactive <see cref="State"/> and <see cref="Tokens"/> for custom-drawn controls (charts, canvas).
+/// and exposes reactive <see cref="Current"/> and <see cref="Tokens"/> for custom-drawn controls (charts, canvas).
 /// </summary>
 public static class ArcThemeManager
 {
     private static readonly State<ArcThemeState> s_state = new(ArcThemeState.Default);
     private static readonly State<ArcMotionLevel> s_motionLevel = new(ArcThemeState.Default.MotionLevel);
     private static readonly State<ArcAppearance> s_appearance = new(ArcThemeState.Default.Appearance);
+    private static readonly State<ArcContrastMode> s_contrastMode = new(ArcThemeState.Default.ContrastMode);
+    private static readonly State<ArcTextDirection> s_direction = new(ArcThemeState.Default.Direction);
     private static readonly State<ArcDesignTokens> s_tokens = new(ArcThemeState.Default.ResolveTokens());
     private static readonly List<WeakReference<Element>> s_attached = new();
     private static readonly object s_gate = new();
@@ -30,6 +32,12 @@ public static class ArcThemeManager
 
     /// <summary>Current reactive appearance (Light/Dark). Only notifies subscribers when <see cref="ArcThemeState.Appearance"/> changes.</summary>
     public static ArcAppearance Appearance => s_appearance.Value;
+
+    /// <summary>Current reactive contrast mode (Standard/High). Only notifies subscribers when <see cref="ArcThemeState.ContrastMode"/> changes.</summary>
+    public static ArcContrastMode ContrastMode => s_contrastMode.Value;
+
+    /// <summary>Current reactive text direction override (Auto/Ltr/Rtl). Only notifies subscribers when <see cref="ArcThemeState.Direction"/> changes.</summary>
+    public static ArcTextDirection Direction => s_direction.Value;
 
     /// <summary>Current computed tokens (memoized; only notifies subscribers when resolved tokens change).</summary>
     public static ArcDesignTokens Tokens => s_tokens.Value;
@@ -108,6 +116,12 @@ public static class ArcThemeManager
         return Apply(builder.Build());
     }
 
+    /// <summary>Updates appearance and contrast mode from host OS media preferences in a single atomic theme update.</summary>
+    public static ArcThemeState ApplySystemPreferences(bool prefersDark, bool prefersHighContrast = false)
+        => Apply(t => t
+            .Appearance(ArcDesignTokens.ResolveAppearanceForColorScheme(prefersDark))
+            .Contrast(ArcDesignTokens.ResolveContrastForPreference(prefersHighContrast)));
+
     /// <summary>Replaces the global Arc theme state and pushes all CSS custom properties to attached roots.</summary>
     public static ArcThemeState Apply(ArcThemeState next)
     {
@@ -126,6 +140,14 @@ public static class ArcThemeManager
         if (prev.Appearance != next.Appearance)
         {
             s_appearance.Value = next.Appearance;
+        }
+        if (prev.ContrastMode != next.ContrastMode)
+        {
+            s_contrastMode.Value = next.ContrastMode;
+        }
+        if (prev.Direction != next.Direction)
+        {
+            s_direction.Value = next.Direction;
         }
         var nextTokens = next.ResolveTokens();
         if (!ReferenceEquals(s_tokens.Peek(), nextTokens) && !s_tokens.Peek().Equals(nextTokens))
@@ -193,6 +215,13 @@ public static class ArcThemeManager
             ArcMotionLevel.Reduced => "reduced",
             _ => "full"
         });
+        element.SetAttributeOverride("data-arc-contrast", state.ContrastMode == ArcContrastMode.High ? "high" : null);
+        element.SetAttributeOverride("dir", state.Direction switch
+        {
+            ArcTextDirection.Rtl => "rtl",
+            ArcTextDirection.Ltr => "ltr",
+            _ => null
+        });
 
         var tokens = state.ResolveTokens();
         element.SetAttributeOverride("data-arc-accent", tokens.AccentPreset);
@@ -245,5 +274,19 @@ public static class ArcTheme
     {
         ArcThemeManager.Attach(root);
         ArcThemeManager.Apply(t => t.Dark(dark));
+    }
+
+    /// <summary>Attaches <paramref name="root"/> and toggles global high-contrast mode.</summary>
+    public static void SetHighContrast(UIRoot root, bool highContrast)
+    {
+        ArcThemeManager.Attach(root);
+        ArcThemeManager.Apply(t => t.HighContrast(highContrast));
+    }
+
+    /// <summary>Attaches <paramref name="root"/> and applies an explicit text direction override.</summary>
+    public static void SetDirection(UIRoot root, ArcTextDirection direction)
+    {
+        ArcThemeManager.Attach(root);
+        ArcThemeManager.Apply(t => t.Direction(direction));
     }
 }
