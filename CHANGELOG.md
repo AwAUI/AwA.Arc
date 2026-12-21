@@ -2,6 +2,25 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.4] - 2026-12-21
+
+`0.3.0-preview` 系列的第 4 个预览补丁版，针对高并发多 Agent 终端与流式 Markdown 渲染场景的 CPU 热点进行深度优化：新增按行哈希缓存预构建 `GlyphRun` 的公开终端渲染管线，消除流式淡入动效的离屏图层（`PushLayer`）风暴，并优化流式步进与重复派发开销。
+
+### 性能优化
+
+- **`AwA.Arc.Terminal` 行级 `GlyphRun` 缓存与公开高性能渲染 API**：
+  - 公开 `TerminalTextMetrics`（含 `ParseFontFamilies`）与 `TerminalGlyphLayoutCache`（容量上限提升至 1024），供自定义终端宿主直接复用等宽字体度量与 ASCII `GlyphRun` 快路径，避免每帧重复调用 `TextEngine.CreateLayout`。
+  - 新增 `TerminalRowRenderCache`（按 `RowId` 与 `ContentHash` 缓存预编译的 `GlyphRun` 批次、背景色块、修饰线与非 ASCII 整形单元格）与 `TerminalRowRenderer.DrawRows`（支持外部自定义字形拦截回调），滚动和未变更行实现零扫描、零数组分配绘制，并接入 `TerminalView`。
+- **`AwA.Arc.StreamMark` & `AwA.Arc.Markdown` 高并发流式渲染降耗**：
+  - `StreamRevealPainter.PaintFade` 为无多色跨度的流式尾部启用直接颜色透明通道快路径（`canUseDirectColorAlpha`），省去每次 `dc.PushLayer` 引发的离屏位图清零（`RentLayerBitmap`/`memset`）与 GPU 额外 RenderPass 切换，并将淡入分桶从 8 桶收敛至 4 桶；多色 span/内嵌对象场景仍保留 `PushLayer` 回退。
+  - `MarkdownStream` 与 `TextSegmentView` 流式帧步进周期由 16 ms 调整为 33 ms（~30 Hz），在保持平滑视觉节奏的同时显著降低多路并发流式输出时的全树布局与光栅化频率。
+  - 消除 `Markdown` 组件在已挂载 `MarkdownView` 期间对同一 `StreamingDocument.SnapshotReady` 的重复 UI 派发及每快照闭包分配。
+
+### 测试与验证
+
+- 新增 `TerminalRowRenderer_CachesCompiledGlyphRuns_AndSupportsExternalCustomGlyphs` 与 `StreamRevealPainter_FadeDirectColorAlpha_AvoidsPushLayerOverhead` 回归测试。
+- `AwA.Arc.Terminal`、`AwA.Arc.StreamMark`、`AwA.Arc.Markdown` 的 Release（`net10.0`/`net11.0`）零警告通过，`AwA.Arc.MediaAndProtocol.Tests`（36/36）与 `AwA.Arc.Tests` StreamMark/Markdown（36/36）全部通过。
+
 ## [0.3.0-preview.3] - 2026-12-21
 
 `0.3.0-preview` 系列的第 3 个预览补丁版，彻底修复 21 个组件及 Gallery 示例在 `Build()` 期间写入响应式状态触发的 `AW1005` 诊断，并消除业务页面与受控图表组件的首帧默认值闪烁与 Canvas/DOM 失步问题。
