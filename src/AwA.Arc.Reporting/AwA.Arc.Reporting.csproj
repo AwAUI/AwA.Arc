@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Zero-dependency band-based reporting engine, reflection-free expression evaluator, pre-printed form overlay print templates (套打), pure-C# PDF/HTML/CSV/XLSX exporters, ReportViewer, and ReportDesigner controls for AwA.Arc.</Description>
+    <RootNamespace>AwA.Arc.Reporting</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../AwA.Arc.Primitives/AwA.Arc.Primitives.csproj" />
+    <ProjectReference Include="../AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-reporting.css" ClassName="ArcReportingTailwind" />
+  </ItemGroup>
+</Project>
