@@ -192,7 +192,11 @@ public sealed record StreamMarkTheme
     /// 解析为不可变 <see cref="MarkdownStyle"/> 快照；同一 <see cref="StreamMarkTheme"/> 实例会缓存结果，
     /// 避免在组件重建时破坏 StreamMark 的块布局缓存。
     /// </summary>
-    public MarkdownStyle ToMarkdownStyle()
+    public MarkdownStyle ToMarkdownStyle(
+        IReadOnlyDictionary<int, MarkdownStyle.HeadingRule>? headingRules = null,
+        global::AwAUI.Color? quoteBackground = null,
+        float? quoteCornerRadius = null,
+        double? paragraphTextIndent = null)
     {
         if (_cachedStyle is { } cached)
         {
@@ -228,6 +232,10 @@ public sealed record StreamMarkTheme
             CodeLineHeight = resolvedCodeLineHeight,
             BlockSpacing = BlockSpacing,
             CornerRadius = CornerRadius,
+            HeadingRules = headingRules,
+            QuoteBackgroundColor = quoteBackground,
+            QuoteCornerRadius = quoteCornerRadius,
+            ParagraphTextIndent = paragraphTextIndent,
         };
         _cachedStyle = style;
         return style;

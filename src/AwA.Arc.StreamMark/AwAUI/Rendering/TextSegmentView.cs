@@ -29,6 +29,7 @@ public sealed class TextSegmentView : ISelectableSegment
     private Color? _foreground;
     private global::AwAUI.Text.TextAlign _alignment = global::AwAUI.Text.TextAlign.Left;
     private bool _wrap = true;
+    internal double TextIndent { get; set; }
 
     private DrawingSurfaceElement? _surface;
     private UIRoot? _root;
@@ -572,6 +573,7 @@ public sealed class TextSegmentView : ISelectableSegment
             TextStyle = baseTextStyle,
             TextAlign = _alignment,
             LineHeight = baseLineHeight,
+            TextIndent = (float)TextIndent,
             WhiteSpace = _wrap ? WhiteSpace.PreWrap : WhiteSpace.Pre,
             OverflowWrap = _wrap ? OverflowWrap.BreakWord : OverflowWrap.Normal,
         };

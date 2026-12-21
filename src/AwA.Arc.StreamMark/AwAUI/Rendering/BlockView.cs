@@ -341,10 +341,19 @@ public sealed class TextBlockView : BlockView
         switch (block)
         {
             case HeadingBlock heading:
-                _text.SetTracked(context, key, heading.Content, style.HeadingFontSize(heading.Level), heading.Level <= 4 ? FontWeight.SemiBold : FontWeight.Bold);
-                level = heading.Level;
-                break;
+                {
+                    var rule = style.HeadingRuleFor(heading.Level);
+                    var fontSize = rule is { FontSizeScale: { } scale }
+                        ? Math.Round(style.FontSize * scale)
+                        : style.HeadingFontSize(heading.Level);
+                    var weight = rule is { FontWeight: { } w } ? new FontWeight(w) : heading.Level <= 4 ? FontWeight.SemiBold : FontWeight.Bold;
+                    var alignment = rule?.Alignment ?? global::AwAUI.Text.TextAlign.Left;
+                    _text.SetTracked(context, key, heading.Content, fontSize, weight, foreground: rule?.Foreground, alignment: alignment);
+                    level = heading.Level;
+                    break;
+                }
             case ParagraphBlock paragraph:
+                _text.TextIndent = style.ParagraphTextIndent ?? 0;
                 _text.SetTracked(context, key, paragraph.Content, style.FontSize);
                 break;
             case HtmlBlock html:
@@ -367,14 +376,23 @@ public sealed class TextBlockView : BlockView
 
     public override Node BuildNode()
     {
-        var topMargin = _level > 0 ? Math.Round((Context?.Style.FontSize ?? 14) * 0.4) : 0;
-        var hasRule = _level is 1 or 2;
-        var borderCss = hasRule && Context is not null
-            ? $"padding-bottom:8px;border-bottom:1px solid {MarkdownStyle.ToCss(Context.Style.TableBorderColor)};"
+        var style = Context?.Style;
+        var rule = _level > 0 ? style?.HeadingRuleFor(_level) : null;
+        var topMargin = rule is { TopMargin: { } margin }
+            ? margin
+            : _level > 0 ? Math.Round((style?.FontSize ?? 14) * 0.4) : 0;
+        var hasDefaultRule = _level is 1 or 2 && rule is null;
+        var borderCss = rule is { BorderColor: { } borderColor }
+            ? $"padding-bottom:{rule.BorderBottomPadding ?? 8:F2}px;border-bottom:{rule.BorderThickness ?? 1:F2}px solid {MarkdownStyle.ToCss(borderColor)};"
+            : hasDefaultRule && style is not null
+                ? $"padding-bottom:8px;border-bottom:1px solid {MarkdownStyle.ToCss(style.TableBorderColor)};"
+                : "";
+        var backgroundCss = rule is { BackgroundColor: { } background }
+            ? $"background-color:{MarkdownStyle.ToCss(background)};padding:{rule.BackgroundPaddingY ?? 0:F2}px {rule.BackgroundPaddingX ?? 0:F2}px;border-radius:{rule.BackgroundCornerRadius ?? 0:F1}px;"
             : "";
         return new Div
         {
-            Style = FormattableString.Invariant($"display:block;width:100%;margin-top:{topMargin:F0}px;{borderCss}"),
+            Style = FormattableString.Invariant($"display:block;width:100%;margin-top:{topMargin:F2}px;{borderCss}{backgroundCss}"),
             Children = [new TextSegmentViewHost { View = _text }],
         };
     }
