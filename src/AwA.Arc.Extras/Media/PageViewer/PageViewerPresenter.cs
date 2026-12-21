@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Text;
 
 namespace AwA.Arc;
 
@@ -47,7 +48,8 @@ internal sealed class PageViewerPresenter
         double offsetY,
         int rotationDegrees,
         bool isFocused,
-        in PageViewerTokens.Palette palette)
+        in PageViewerTokens.Palette palette,
+        TextEngine? textEngine = null)
     {
         float safeScale = scale > 0.1f ? scale : 1f;
         var viewportSize = contentBox.Size;
@@ -88,7 +90,7 @@ internal sealed class PageViewerPresenter
                 dc.Save();
                 dc.ClipRoundRect(paperRr);
 
-                scheduler.GetBitmaps(page, out var baseEntry, out var detail);
+                scheduler.GetBitmaps(page, out var baseEntry, out var detail, out var thumbEntry);
                 Bitmap? directBmp = null;
                 bool hasCustomNode = false;
                 bool hasTitleFallback = false;
@@ -104,9 +106,9 @@ internal sealed class PageViewerPresenter
                     hasTitleFallback = rawPage.Title is not null;
                 }
 
-                if (baseEntry is not null || detail is not null || directBmp is not null)
+                if (baseEntry is not null || detail is not null || directBmp is not null || thumbEntry is not null)
                 {
-                    DrawPageBitmaps(dc, snapped, baseEntry, detail, directBmp, rotationDegrees);
+                    DrawPageBitmaps(dc, snapped, baseEntry, detail, directBmp, thumbEntry, rotationDegrees);
                 }
                 else if (!hasCustomNode && !hasTitleFallback)
                 {
@@ -130,7 +132,16 @@ internal sealed class PageViewerPresenter
                     var layerCtx = new PageLayerContext(page, snapped, layout.Zoom, rotationDegrees);
                     for (int i = 0; i < layers.Count; i++)
                     {
-                        layers[i].Render(dc, in layerCtx);
+                        var layer = layers[i];
+                        layer.CurrentTextEngine = textEngine;
+                        try
+                        {
+                            layer.Render(dc, in layerCtx);
+                        }
+                        finally
+                        {
+                            layer.CurrentTextEngine = null;
+                        }
                     }
                 }
 
@@ -178,6 +189,7 @@ internal sealed class PageViewerPresenter
         PageBitmapEntry? baseEntry,
         PageBitmapEntry? detail,
         Bitmap? directBmp,
+        PageBitmapEntry? thumbEntry,
         int rotationDegrees)
     {
         int rot = PageRotationHelper.Normalize(rotationDegrees);
@@ -209,6 +221,10 @@ internal sealed class PageViewerPresenter
         else if (directBmp is not null && !directBmp.IsDisposed)
         {
             DrawWhole(dc, directBmp, drawDest);
+        }
+        else if (thumbEntry is not null && !thumbEntry.Bitmap.IsDisposed)
+        {
+            DrawWhole(dc, thumbEntry.Bitmap, drawDest);
         }
 
         if (detail is { Region: { } region } && !detail.Bitmap.IsDisposed)

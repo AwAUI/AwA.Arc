@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -17,11 +18,20 @@ public sealed record PropertyGridEditorContext(
     Action ResetValue);
 
 /// <summary>
-/// Built-in typed inline editors for <see cref="PropertyGrid"/> (Text, Number, Boolean, Choice, Color, Slider, ReadOnly)
-/// plus custom editor factory dispatch. 100% NativeAOT-safe with zero runtime reflection.
+/// Built-in typed inline editors for <see cref="PropertyGrid"/> (Text, Number, Boolean, Choice, SearchableChoice,
+/// Color, Slider, Date, DateTime, Flags, FilePath, List, ReadOnly) plus custom editor factory dispatch.
+/// 100% NativeAOT-safe with zero runtime reflection.
 /// </summary>
 internal static class PropertyGridEditors
 {
+    internal sealed class EditorUiState
+    {
+        public string? OpenDropdownKey { get; set; }
+        public string DropdownQuery { get; set; } = "";
+        public string NewListItemDraft { get; set; } = "";
+        public string? NewListItemKey { get; set; }
+    }
+
     public static string TypeDisplayName(PropertyGridItem item)
     {
         if (!string.IsNullOrWhiteSpace(item.TypeName))
@@ -34,7 +44,13 @@ internal static class PropertyGridEditors
             PropertyGridKind.Number => string.IsNullOrEmpty(item.Unit) ? "Number" : "Number (" + item.Unit + ")",
             PropertyGridKind.Slider => string.IsNullOrEmpty(item.Unit) ? "Range" : "Range (" + item.Unit + ")",
             PropertyGridKind.Choice => "Enum",
+            PropertyGridKind.SearchableChoice => "Enum",
             PropertyGridKind.Color => "Color",
+            PropertyGridKind.Date => "Date",
+            PropertyGridKind.DateTime => "DateTime",
+            PropertyGridKind.Flags => "Flags",
+            PropertyGridKind.FilePath => "FilePath",
+            PropertyGridKind.List => "List",
             PropertyGridKind.ReadOnly => "ReadOnly",
             _ => "String",
         };
@@ -45,9 +61,13 @@ internal static class PropertyGridEditors
         object? value,
         bool isReadOnly,
         bool isModified,
+        bool isInvalid,
         bool isCompact,
         ArcMotionLevel motion,
+        EditorUiState uiState,
+        Action refreshUi,
         Func<PropertyGridEditorContext, Node?>? customEditorFactory,
+        Action<PropertyGridItem, Action<string>>? onBrowseFile,
         Action<string> selectProperty,
         Action<string, object?> setValue,
         Action<string> resetProperty)
@@ -80,6 +100,9 @@ internal static class PropertyGridEditors
         string stepBtnSize = isCompact ? "size-5" : "size-6";
         string transitionCls = motion == ArcMotionLevel.Off ? "" : "transition-colors";
         string thumbTransitionCls = motion == ArcMotionLevel.Full ? "transition-transform duration-150" : "";
+        string borderCls = isInvalid
+            ? "border-danger focus:border-danger focus:ring-danger/30"
+            : "border-border focus:border-accent focus:ring-focus-ring";
 
         switch (item.Kind)
         {
@@ -115,6 +138,10 @@ internal static class PropertyGridEditors
                 toggle.Attributes["data-slot"] = "arc-property-editor-bool";
                 return toggle;
             }
+
+            case PropertyGridKind.SearchableChoice when item.Choices is { Count: > 0 }:
+            case PropertyGridKind.Choice when item.Choices is { Count: > 6 }:
+                return BuildSearchableChoice(item, value, isReadOnly, inputHeight, borderCls, transitionCls, uiState, refreshUi, selectProperty, setValue);
 
             case PropertyGridKind.Choice when item.Choices is { Count: > 0 }:
             {
@@ -196,7 +223,8 @@ internal static class PropertyGridEditors
                     Disabled = isReadOnly,
                     Value = num.ToString("0.###", CultureInfo.InvariantCulture),
                     Class = ArcParts.Cn(
-                        "w-20 rounded-control border border-border bg-surface px-2 text-right text-xs tabular-nums text-foreground outline-none focus:border-accent focus:ring-2 focus:ring-focus-ring disabled:opacity-50",
+                        "w-20 rounded-control border bg-surface px-2 text-right text-xs tabular-nums text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                        borderCls,
                         inputHeight),
                     OnInput = e =>
                     {
@@ -208,6 +236,7 @@ internal static class PropertyGridEditors
                 };
                 input.Attributes["aria-label"] = item.Label;
                 input.Attributes["data-slot"] = "arc-property-editor-number";
+                if (isInvalid) input.Attributes["aria-invalid"] = "true";
 
                 var group = new NodeList(4) { dec, input, inc };
                 if (!string.IsNullOrEmpty(item.Unit))
@@ -262,14 +291,31 @@ internal static class PropertyGridEditors
                     Disabled = isReadOnly,
                     Value = hex,
                     Class = ArcParts.Cn(
-                        "w-24 rounded-control border border-border bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-accent focus:ring-2 focus:ring-focus-ring disabled:opacity-50",
+                        "w-24 rounded-control border bg-surface px-2 font-mono text-xs text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                        borderCls,
                         inputHeight),
                     OnInput = e => setValue(key, e.Value ?? ""),
                 };
                 input.Attributes["aria-label"] = item.Label;
                 input.Attributes["data-slot"] = "arc-property-editor-color";
+                if (isInvalid) input.Attributes["aria-invalid"] = "true";
                 return new Div { Class = "flex items-center gap-1.5", Children = [swatch, input] };
             }
+
+            case PropertyGridKind.Date:
+                return BuildDateEditor(item, value, isDateTime: false, isReadOnly, inputHeight, borderCls, isInvalid, selectProperty, setValue);
+
+            case PropertyGridKind.DateTime:
+                return BuildDateEditor(item, value, isDateTime: true, isReadOnly, inputHeight, borderCls, isInvalid, selectProperty, setValue);
+
+            case PropertyGridKind.Flags:
+                return BuildFlagsEditor(item, value, isReadOnly, isCompact, transitionCls, selectProperty, setValue);
+
+            case PropertyGridKind.FilePath:
+                return BuildFilePathEditor(item, value, isReadOnly, inputHeight, borderCls, isInvalid, onBrowseFile, selectProperty, setValue);
+
+            case PropertyGridKind.List:
+                return BuildListEditor(item, value, isReadOnly, inputHeight, isCompact, borderCls, uiState, refreshUi, selectProperty, setValue);
 
             case PropertyGridKind.ReadOnly:
             {
@@ -287,15 +333,516 @@ internal static class PropertyGridEditors
                     Disabled = isReadOnly,
                     Value = text,
                     Class = ArcParts.Cn(
-                        "w-full max-w-[216px] rounded-control border border-border bg-surface px-2 text-xs text-foreground outline-none focus:border-accent focus:ring-2 focus:ring-focus-ring disabled:opacity-50",
+                        "w-full max-w-[216px] rounded-control border bg-surface px-2 text-xs text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                        borderCls,
                         inputHeight),
                     OnInput = e => setValue(key, e.Value ?? ""),
                 };
                 input.Attributes["aria-label"] = item.Label;
                 input.Attributes["data-slot"] = "arc-property-editor-text";
+                if (isInvalid) input.Attributes["aria-invalid"] = "true";
                 return input;
             }
         }
+    }
+
+    private static Node BuildSearchableChoice(
+        PropertyGridItem item,
+        object? value,
+        bool isReadOnly,
+        string inputHeight,
+        string borderCls,
+        string transitionCls,
+        EditorUiState uiState,
+        Action refreshUi,
+        Action<string> selectProperty,
+        Action<string, object?> setValue)
+    {
+        string key = item.Key;
+        var choices = item.Choices ?? Array.Empty<string>();
+        string current = Convert.ToString(value, CultureInfo.InvariantCulture) ?? (choices.Count > 0 ? choices[0] : "");
+        bool isOpen = string.Equals(uiState.OpenDropdownKey, key, StringComparison.Ordinal);
+
+        var trigger = new UIButton
+        {
+            Disabled = isReadOnly,
+            Role = Role.ComboBox,
+            Class = ArcParts.Cn(
+                "inline-flex w-full max-w-[216px] items-center justify-between gap-1.5 rounded-control border bg-surface px-2 text-xs text-foreground cursor-pointer outline-none focus:ring-2 disabled:opacity-50",
+                borderCls,
+                inputHeight,
+                transitionCls),
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                selectProperty(key);
+                if (isOpen)
+                {
+                    uiState.OpenDropdownKey = null;
+                    uiState.DropdownQuery = "";
+                }
+                else
+                {
+                    uiState.OpenDropdownKey = key;
+                    uiState.DropdownQuery = "";
+                }
+                refreshUi();
+            },
+            Children =
+            [
+                new UIText(current) { Class = "truncate" },
+                ArcParts.Glyph(isOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown, "size-3.5 shrink-0 text-muted pointer-events-none"),
+            ],
+        };
+        trigger.Attributes["type"] = "button";
+        trigger.Attributes["aria-expanded"] = isOpen ? "true" : "false";
+        trigger.Attributes["aria-label"] = item.Label;
+        trigger.Attributes["data-slot"] = "arc-property-editor-searchable-choice";
+
+        if (!isOpen)
+        {
+            return trigger;
+        }
+
+        string query = uiState.DropdownQuery.Trim();
+        var options = new NodeList();
+        for (int i = 0; i < choices.Count; i++)
+        {
+            string opt = choices[i];
+            if (query.Length > 0 && !opt.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            bool selected = string.Equals(opt, current, StringComparison.OrdinalIgnoreCase);
+            var optBtn = new UIButton(opt)
+            {
+                Key = key + "-opt-" + i.ToString(CultureInfo.InvariantCulture),
+                Role = Role.Option,
+                Class = ArcParts.Cn(
+                    "flex w-full items-center justify-between rounded-[5px] px-2 py-1 text-left text-xs cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus-ring",
+                    selected ? "bg-accent text-accent-foreground font-medium" : "text-foreground hover:bg-surface-muted"),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    uiState.OpenDropdownKey = null;
+                    uiState.DropdownQuery = "";
+                    setValue(key, opt);
+                },
+            };
+            optBtn.Attributes["type"] = "button";
+            optBtn.Attributes["aria-selected"] = selected ? "true" : "false";
+            optBtn.Attributes["data-slot"] = "arc-property-editor-choice-option";
+            options.Add(optBtn);
+        }
+
+        if (options.Count == 0)
+        {
+            options.Add(new UIText("No matching options.") { Class = "px-2 py-1.5 text-[11px] text-muted" });
+        }
+
+        var filterInput = new UIInput
+        {
+            Value = uiState.DropdownQuery,
+            Placeholder = "Filter options...",
+            AriaLabel = "Filter " + item.Label + " options",
+            Class = "h-6 w-full rounded-[5px] border border-border bg-surface-muted/50 px-2 text-[11px] text-foreground outline-none focus:border-accent",
+            OnClick = e => e.StopPropagation(),
+            OnInput = e =>
+            {
+                uiState.DropdownQuery = e.Value ?? "";
+                refreshUi();
+            },
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Escape")
+                {
+                    e.PreventDefault();
+                    uiState.OpenDropdownKey = null;
+                    uiState.DropdownQuery = "";
+                    refreshUi();
+                }
+            },
+        };
+        filterInput.Attributes["data-slot"] = "arc-property-editor-choice-search";
+
+        var menu = new Div
+        {
+            Role = Role.ListBox,
+            AriaLabel = item.Label + " options",
+            Class = "flex max-h-40 flex-col gap-0.5 overflow-y-auto",
+            Children = options,
+        };
+
+        var panel = new Div
+        {
+            Class = "flex w-full max-w-[216px] flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-1.5 shadow-floating",
+            Children = [filterInput, menu],
+        };
+        panel.Attributes["data-slot"] = "arc-property-editor-choice-menu";
+
+        return new Div { Class = "flex w-full max-w-[216px] flex-col items-end gap-1", Children = [trigger, panel] };
+    }
+
+    private static Node BuildDateEditor(
+        PropertyGridItem item,
+        object? value,
+        bool isDateTime,
+        bool isReadOnly,
+        string inputHeight,
+        string borderCls,
+        bool isInvalid,
+        Action<string> selectProperty,
+        Action<string, object?> setValue)
+    {
+        string key = item.Key;
+        string text = FormatDateValue(value, isDateTime);
+        string placeholder = isDateTime ? "YYYY-MM-DDTHH:mm" : "YYYY-MM-DD";
+
+        var input = new UIInput
+        {
+            Disabled = isReadOnly,
+            Value = text,
+            Placeholder = placeholder,
+            AriaLabel = item.Label,
+            Class = ArcParts.Cn(
+                "min-w-0 flex-1 rounded-control border bg-surface px-2 font-mono text-xs text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                borderCls,
+                inputHeight),
+            OnInput = e =>
+            {
+                selectProperty(key);
+                string raw = e.Value ?? "";
+                if (isDateTime)
+                {
+                    if (value is DateTime && DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+                        setValue(key, dt);
+                    else if (value is DateTimeOffset && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dto))
+                        setValue(key, dto);
+                    else
+                        setValue(key, raw);
+                }
+                else
+                {
+                    if (value is DateOnly && DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dOnly))
+                        setValue(key, dOnly);
+                    else
+                        setValue(key, raw);
+                }
+            },
+        };
+        input.Attributes["type"] = isDateTime ? "datetime-local" : "date";
+        input.Attributes["data-slot"] = isDateTime ? "arc-property-editor-datetime" : "arc-property-editor-date";
+        if (isInvalid) input.Attributes["aria-invalid"] = "true";
+
+        var wrap = new Div
+        {
+            Class = "flex w-full max-w-[216px] items-center gap-1.5",
+            Children =
+            [
+                ArcParts.Glyph(isDateTime ? ArcIcons.Clock : ArcIcons.Calendar, "size-3.5 shrink-0 text-muted pointer-events-none"),
+                input,
+            ],
+        };
+        return wrap;
+    }
+
+    private static Node BuildFlagsEditor(
+        PropertyGridItem item,
+        object? value,
+        bool isReadOnly,
+        bool isCompact,
+        string transitionCls,
+        Action<string> selectProperty,
+        Action<string, object?> setValue)
+    {
+        string key = item.Key;
+        var choices = item.Choices ?? Array.Empty<string>();
+        var selectedSet = ParseFlagSet(value);
+        bool returnList = value is IReadOnlyList<string>;
+
+        var checks = new NodeList(choices.Count);
+        for (int i = 0; i < choices.Count; i++)
+        {
+            string flag = choices[i];
+            bool checkedState = selectedSet.Contains(flag);
+            var btn = new UIButton
+            {
+                Key = key + "-flag-" + i.ToString(CultureInfo.InvariantCulture),
+                Disabled = isReadOnly,
+                Role = Role.CheckBox,
+                Class = ArcParts.Cn(
+                    "inline-flex items-center gap-1 rounded-control border px-2 text-[11px] font-medium cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50",
+                    isCompact ? "h-5" : "h-6",
+                    transitionCls,
+                    checkedState
+                        ? "border-accent bg-accent-subtle text-accent"
+                        : "border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    selectProperty(key);
+                    var next = new List<string>(choices.Count);
+                    for (int j = 0; j < choices.Count; j++)
+                    {
+                        string c = choices[j];
+                        bool wasOn = selectedSet.Contains(c);
+                        bool nowOn = string.Equals(c, flag, StringComparison.OrdinalIgnoreCase) ? !wasOn : wasOn;
+                        if (nowOn) next.Add(c);
+                    }
+                    setValue(key, returnList ? next : string.Join(", ", next));
+                },
+                Children = checkedState
+                    ? [ArcParts.Glyph(ArcIcons.Check, "size-3 pointer-events-none"), new UIText(flag)]
+                    : [new UIText(flag)],
+            };
+            btn.Attributes["type"] = "button";
+            btn.Attributes["aria-checked"] = checkedState ? "true" : "false";
+            btn.Attributes["data-slot"] = "arc-property-editor-flag";
+            btn.Attributes["data-flag"] = flag;
+            checks.Add(btn);
+        }
+
+        var container = new Div
+        {
+            Role = Role.Group,
+            AriaLabel = item.Label,
+            Class = "flex flex-wrap items-center justify-end gap-1",
+            Children = checks,
+        };
+        container.Attributes["data-slot"] = "arc-property-editor-flags";
+        return container;
+    }
+
+    private static Node BuildFilePathEditor(
+        PropertyGridItem item,
+        object? value,
+        bool isReadOnly,
+        string inputHeight,
+        string borderCls,
+        bool isInvalid,
+        Action<PropertyGridItem, Action<string>>? onBrowseFile,
+        Action<string> selectProperty,
+        Action<string, object?> setValue)
+    {
+        string key = item.Key;
+        string path = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+
+        var input = new UIInput
+        {
+            Disabled = isReadOnly,
+            Value = path,
+            Placeholder = item.FileFilter ?? "Select file...",
+            AriaLabel = item.Label,
+            Class = ArcParts.Cn(
+                "min-w-0 flex-1 rounded-control border bg-surface px-2 font-mono text-xs text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                borderCls,
+                inputHeight),
+            OnInput = e => setValue(key, e.Value ?? ""),
+        };
+        input.Attributes["data-slot"] = "arc-property-editor-filepath";
+        if (isInvalid) input.Attributes["aria-invalid"] = "true";
+
+        var browseBtn = ArcParts.IconButton(
+            ArcIcons.FolderOpen,
+            "Browse " + item.Label,
+            e =>
+            {
+                e.StopPropagation();
+                selectProperty(key);
+                if (item.OnBrowse is not null)
+                {
+                    string? picked = item.OnBrowse(path);
+                    if (picked is not null)
+                    {
+                        setValue(key, picked);
+                    }
+                }
+                else
+                {
+                    onBrowseFile?.Invoke(item, picked => setValue(key, picked));
+                }
+            },
+            ArcParts.Cn("shrink-0 border border-border bg-surface rounded-control", inputHeight == "h-6" ? "size-6" : "size-7"),
+            disabled: isReadOnly || (item.OnBrowse is null && onBrowseFile is null));
+        browseBtn.Attributes["data-slot"] = "arc-property-editor-filepath-browse";
+
+        return new Div { Class = "flex w-full max-w-[236px] items-center gap-1", Children = [input, browseBtn] };
+    }
+
+    private static Node BuildListEditor(
+        PropertyGridItem item,
+        object? value,
+        bool isReadOnly,
+        string inputHeight,
+        bool isCompact,
+        string borderCls,
+        EditorUiState uiState,
+        Action refreshUi,
+        Action<string> selectProperty,
+        Action<string, object?> setValue)
+    {
+        string key = item.Key;
+        var list = ToStringList(value);
+        var rows = new NodeList(list.Count + 1);
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            int idx = i;
+            string entry = list[i];
+            var entryInput = new UIInput
+            {
+                Disabled = isReadOnly,
+                Value = entry,
+                AriaLabel = item.Label + " item " + (i + 1).ToString(CultureInfo.InvariantCulture),
+                Class = ArcParts.Cn(
+                    "min-w-0 flex-1 rounded-control border bg-surface px-2 text-xs text-foreground outline-none focus:ring-2 disabled:opacity-50",
+                    borderCls,
+                    inputHeight),
+                OnInput = e =>
+                {
+                    var next = new List<string>(list) { [idx] = e.Value ?? "" };
+                    setValue(key, next);
+                },
+            };
+            entryInput.Attributes["data-slot"] = "arc-property-editor-list-item-input";
+
+            var rowChildren = new NodeList(2) { entryInput };
+            if (!isReadOnly)
+            {
+                var removeBtn = ArcParts.IconButton(
+                    ArcIcons.X,
+                    "Remove item " + (i + 1).ToString(CultureInfo.InvariantCulture),
+                    e =>
+                    {
+                        e.StopPropagation();
+                        selectProperty(key);
+                        var next = new List<string>(list);
+                        next.RemoveAt(idx);
+                        setValue(key, next);
+                    },
+                    isCompact ? "size-5 shrink-0" : "size-6 shrink-0");
+                removeBtn.Attributes["data-slot"] = "arc-property-editor-list-remove";
+                rowChildren.Add(removeBtn);
+            }
+            var row = new Div { Key = key + "-li-" + i.ToString(CultureInfo.InvariantCulture), Class = "flex items-center gap-1", Children = rowChildren };
+            row.Attributes["data-slot"] = "arc-property-editor-list-item";
+            rows.Add(row);
+        }
+
+        if (!isReadOnly)
+        {
+            string draft = string.Equals(uiState.NewListItemKey, key, StringComparison.Ordinal)
+                ? uiState.NewListItemDraft
+                : "";
+            var addInput = new UIInput
+            {
+                Value = draft,
+                Placeholder = "Add item...",
+                AriaLabel = "New " + item.Label + " item",
+                Class = ArcParts.Cn(
+                    "min-w-0 flex-1 rounded-control border border-border-subtle bg-surface-muted/40 px-2 text-xs text-foreground outline-none focus:border-accent focus:bg-surface",
+                    inputHeight),
+                OnInput = e =>
+                {
+                    uiState.NewListItemKey = key;
+                    uiState.NewListItemDraft = e.Value ?? "";
+                },
+                OnKeyDown = e =>
+                {
+                    if (e.Key == "Enter")
+                    {
+                        e.PreventDefault();
+                        string nextText = string.Equals(uiState.NewListItemKey, key, StringComparison.Ordinal)
+                            ? uiState.NewListItemDraft.Trim()
+                            : "";
+                        if (nextText.Length > 0)
+                        {
+                            var next = new List<string>(list) { nextText };
+                            uiState.NewListItemDraft = "";
+                            uiState.NewListItemKey = null;
+                            setValue(key, next);
+                        }
+                    }
+                },
+            };
+            addInput.Attributes["data-slot"] = "arc-property-editor-list-add-input";
+
+            var addBtn = new UIButton
+            {
+                Class = ArcParts.Cn(
+                    "inline-flex shrink-0 items-center justify-center rounded-control border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+                    isCompact ? "size-6" : "size-7"),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    selectProperty(key);
+                    string nextText = string.Equals(uiState.NewListItemKey, key, StringComparison.Ordinal)
+                        ? uiState.NewListItemDraft.Trim()
+                        : "";
+                    var next = new List<string>(list) { nextText.Length > 0 ? nextText : "Item " + (list.Count + 1).ToString(CultureInfo.InvariantCulture) };
+                    uiState.NewListItemDraft = "";
+                    uiState.NewListItemKey = null;
+                    setValue(key, next);
+                    refreshUi();
+                },
+                Children = [ArcParts.Glyph(ArcIcons.Plus, "size-3.5 pointer-events-none")],
+            };
+            addBtn.Attributes["type"] = "button";
+            addBtn.Attributes["aria-label"] = "Add item to " + item.Label;
+            addBtn.Attributes["data-slot"] = "arc-property-editor-list-add";
+
+            rows.Add(new Div { Class = "flex items-center gap-1", Children = [addInput, addBtn] });
+        }
+
+        var container = new Div { Class = "flex w-full max-w-[236px] flex-col gap-1", Children = rows };
+        container.Attributes["data-slot"] = "arc-property-editor-list";
+        return container;
+    }
+
+    private static string FormatDateValue(object? value, bool isDateTime) => value switch
+    {
+        DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTime dt => dt.ToString(isDateTime ? "yyyy-MM-ddTHH:mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTimeOffset dto => dto.ToString(isDateTime ? "yyyy-MM-ddTHH:mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture),
+        string s => s,
+        _ => "",
+    };
+
+    private static HashSet<string> ParseFlagSet(object? value)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (value is IReadOnlyList<string> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(list[i])) set.Add(list[i].Trim());
+            }
+        }
+        else if (value is string s && !string.IsNullOrWhiteSpace(s))
+        {
+            var parts = s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = 0; i < parts.Length; i++) set.Add(parts[i]);
+        }
+        return set;
+    }
+
+    private static List<string> ToStringList(object? value)
+    {
+        var result = new List<string>();
+        if (value is IReadOnlyList<string> list)
+        {
+            for (int i = 0; i < list.Count; i++) result.Add(list[i]);
+        }
+        else if (value is IEnumerable<string> enumerable)
+        {
+            foreach (string s in enumerable) result.Add(s);
+        }
+        else if (value is string s && !string.IsNullOrWhiteSpace(s))
+        {
+            var parts = s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = 0; i < parts.Length; i++) result.Add(parts[i]);
+        }
+        return result;
     }
 
     private static string SanitizeCssColor(string raw)

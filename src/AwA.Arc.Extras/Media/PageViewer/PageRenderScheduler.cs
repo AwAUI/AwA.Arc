@@ -54,7 +54,7 @@ public sealed class PageRenderScheduler
     private const double RegionMargin = 0.25;
     private const int RegionGrid = 64;
 
-    private readonly record struct CacheKey(int Page, PixelSize Size, PagePixelRect? Region);
+    private readonly record struct CacheKey(int Page, PixelSize Size, PagePixelRect? Region, bool IsThumbnail = false);
 
     private sealed class Request
     {
@@ -68,6 +68,7 @@ public sealed class PageRenderScheduler
     private sealed class PageState
     {
         public readonly List<PageBitmapEntry> Bases = new(2);
+        public PageBitmapEntry? Thumbnail;
         public PageBitmapEntry? Detail;
         public PageBitmapEntry? BestBase;
         public PageBitmapEntry? BestDetail;
@@ -79,6 +80,8 @@ public sealed class PageRenderScheduler
     private readonly Dictionary<CacheKey, PageBitmapEntry> _cache = new();
     private readonly LinkedList<PageBitmapEntry> _lru = new();
     private readonly HashSet<CacheKey> _finishedEmpty = new();
+    private readonly HashSet<CacheKey> _failedKeys = new();
+    private readonly Dictionary<int, string> _failedPages = new();
     private readonly List<Request> _queue = new();
     private readonly List<Request> _running = new();
     private readonly HashSet<CacheKey> _wanted = new();
@@ -95,6 +98,7 @@ public sealed class PageRenderScheduler
     private int _generation;
     private long _bytes;
     private long _budget = PageViewerTokens.DefaultRenderCacheBytes;
+    private string? _lastErrorMessage;
 
     public PageRenderScheduler(PageLayoutEngine layout)
     {
@@ -119,6 +123,30 @@ public sealed class PageRenderScheduler
 
     /// <summary>Raised when an auxiliary thumbnail bitmap finishes rendering.</summary>
     public event Action<int, PixelSize>? AuxiliaryReady;
+
+    /// <summary>Raised when page render failure state changes.</summary>
+    public event Action? FailureChanged;
+
+    /// <summary>When true (or when <see cref="ThumbnailLoader"/> is set), fetches low-res progressive thumbnails before full-res pages.</summary>
+    public bool EnableProgressiveThumbnails { get; set; }
+
+    /// <summary>Maximum pixel dimension for progressive downsampled thumbnails (default 256).</summary>
+    public int ThumbnailMaxDimension { get; set; } = 256;
+
+    /// <summary>Optional custom progressive thumbnail loader hook invoked before full page renders.</summary>
+    public Func<int, PixelSize, CancellationToken, ValueTask<PageImage?>>? ThumbnailLoader { get; set; }
+
+    /// <summary>True when one or more pages failed to render.</summary>
+    public bool HasError => _failedPages.Count > 0;
+
+    /// <summary>Number of pages currently in a failed state.</summary>
+    public int FailedPageCount => _failedPages.Count;
+
+    /// <summary>Most recent render failure message, if any.</summary>
+    public string? LastErrorMessage => _lastErrorMessage;
+
+    /// <summary>Returns true when <paramref name="pageIndex"/> is currently in a failed state.</summary>
+    public bool IsPageFailed(int pageIndex) => _failedPages.ContainsKey(pageIndex);
 
     /// <summary>True while any visible page is still waiting for its first bitmap.</summary>
     public bool IsLoading => _isLoading;
@@ -192,15 +220,43 @@ public sealed class PageRenderScheduler
         _lru.Clear();
         _bytes = 0L;
         _finishedEmpty.Clear();
+        bool hadFailure = _failedPages.Count > 0;
+        _failedKeys.Clear();
+        _failedPages.Clear();
+        _lastErrorMessage = null;
         foreach (var state in _pages.Values)
         {
             state.Bases.Clear();
+            state.Thumbnail = null;
             state.Detail = null;
             state.BestBase = null;
             state.BestDetail = null;
         }
         FlushDisposals();
         SetLoading(false);
+        if (hadFailure)
+        {
+            FailureChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Clears failed page markers and re-queues failed visible pages.</summary>
+    public void RetryFailed()
+    {
+        if (_failedKeys.Count == 0 && _failedPages.Count == 0)
+        {
+            Refresh();
+            return;
+        }
+        foreach (var key in _failedKeys)
+        {
+            _finishedEmpty.Remove(key);
+        }
+        _failedKeys.Clear();
+        _failedPages.Clear();
+        _lastErrorMessage = null;
+        FailureChanged?.Invoke();
+        Refresh();
     }
 
     /// <summary>Updates the visible viewport state and schedules/cancels page renders accordingly.</summary>
@@ -251,6 +307,38 @@ public sealed class PageRenderScheduler
             baseEntry = null;
             detail = null;
         }
+    }
+
+    /// <summary>Returns the best cached base, detail, and progressive thumbnail bitmaps for <paramref name="page"/>.</summary>
+    public void GetBitmaps(int page, out PageBitmapEntry? baseEntry, out PageBitmapEntry? detail, out PageBitmapEntry? thumbnail)
+    {
+        if (_pages.TryGetValue(page, out var state))
+        {
+            baseEntry = state.BestBase;
+            detail = state.BestDetail;
+            thumbnail = state.Thumbnail;
+        }
+        else
+        {
+            baseEntry = null;
+            detail = null;
+            thumbnail = null;
+        }
+    }
+
+    /// <summary>Computes a downsampled thumbnail size preserving aspect ratio within <paramref name="maxDim"/>.</summary>
+    public static PixelSize FitMaxDimension(PixelSize full, int maxDim)
+    {
+        int cap = Math.Max(16, maxDim);
+        int largest = Math.Max(full.Width, full.Height);
+        if (largest <= cap)
+        {
+            return full;
+        }
+        double scale = cap / (double)largest;
+        return new PixelSize(
+            Math.Max(1, (int)Math.Round(full.Width * scale)),
+            Math.Max(1, (int)Math.Round(full.Height * scale)));
     }
 
     /// <summary>Gets or queues an auxiliary bitmap (e.g. thumbnail) sharing the same LRU cache and budget.</summary>
@@ -365,6 +453,16 @@ public sealed class PageRenderScheduler
             }
 
             var key = new CacheKey(page, capped, null);
+            bool useThumbs = (EnableProgressiveThumbnails || ThumbnailLoader is not null) && !_cache.ContainsKey(key);
+            if (visible && useThumbs)
+            {
+                var thumbSize = FitMaxDimension(capped, ThumbnailMaxDimension);
+                if (thumbSize != capped)
+                {
+                    var thumbKey = new CacheKey(page, thumbSize, null, IsThumbnail: true);
+                    Want(thumbKey, Rank(page) - 1000.0);
+                }
+            }
             Want(key, Rank(page));
 
             if (visible && capped != full && !_scrollSettling && _cache.ContainsKey(key) && !BaseCovers(key, full))
@@ -561,15 +659,22 @@ public sealed class PageRenderScheduler
         ValueTask<PageImage?> vt;
         try
         {
-            vt = source.RenderAsync(renderReq, token);
-        }
-        catch (Exception)
-        {
-            if (!token.IsCancellationRequested && request.Generation == _generation)
+            if (request.Key.IsThumbnail && ThumbnailLoader is { } thumbLoader)
             {
-                _finishedEmpty.Add(request.Key);
+                vt = thumbLoader(request.Key.Page, request.Key.Size, token);
             }
-            Finish(request, null, failed: true, cancelled: token.IsCancellationRequested);
+            else
+            {
+                vt = source.RenderAsync(renderReq, token);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested && request.Generation == _generation && ex is not OperationCanceledException)
+            {
+                RecordFailure(request.Key, ex.Message);
+            }
+            Finish(request, null, failed: true, cancelled: token.IsCancellationRequested || ex is OperationCanceledException);
             return;
         }
 
@@ -586,22 +691,30 @@ public sealed class PageRenderScheduler
     {
         PageImage? image = null;
         bool failed = false;
+        string? error = null;
+        bool canceled = false;
         try
         {
             image = await vt.ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (OperationCanceledException)
+        {
+            canceled = true;
+        }
+        catch (Exception ex)
         {
             failed = true;
+            error = ex.Message;
         }
 
         void Complete()
         {
-            if (failed && !token.IsCancellationRequested && request.Generation == _generation)
+            bool effCancel = canceled || token.IsCancellationRequested;
+            if (failed && !effCancel && request.Generation == _generation)
             {
-                _finishedEmpty.Add(request.Key);
+                RecordFailure(request.Key, error ?? "Failed to render page.");
             }
-            Finish(request, image, failed, token.IsCancellationRequested);
+            Finish(request, image, failed, effCancel);
         }
 
         if (PostToUi is { } post)
@@ -611,6 +724,23 @@ public sealed class PageRenderScheduler
         else
         {
             Complete();
+        }
+    }
+
+    private void RecordFailure(CacheKey key, string message)
+    {
+        _finishedEmpty.Add(key);
+        if (key.IsThumbnail)
+        {
+            return;
+        }
+        _failedKeys.Add(key);
+        bool isNew = !_failedPages.ContainsKey(key.Page);
+        _failedPages[key.Page] = string.IsNullOrWhiteSpace(message) ? "Failed to render page." : message;
+        _lastErrorMessage = _failedPages[key.Page];
+        if (isNew)
+        {
+            FailureChanged?.Invoke();
         }
     }
 
@@ -673,9 +803,23 @@ public sealed class PageRenderScheduler
         entry.Node = _lru.AddFirst(entry);
         _bytes += entry.Bytes;
 
-        if (request.Key.Region is null)
+        if (request.Key.IsThumbnail)
+        {
+            if (state.Thumbnail is { } oldThumb)
+            {
+                Remove(oldThumb);
+            }
+            state.Thumbnail = entry;
+        }
+        else if (request.Key.Region is null)
         {
             state.Bases.Add(entry);
+            if (_failedPages.Remove(request.Key.Page))
+            {
+                _failedKeys.Remove(request.Key);
+                if (_failedPages.Count == 0) _lastErrorMessage = null;
+                FailureChanged?.Invoke();
+            }
         }
         else
         {
@@ -752,12 +896,18 @@ public sealed class PageRenderScheduler
         {
             return false;
         }
-        return ReferenceEquals(state.BestBase, entry) || ReferenceEquals(state.BestDetail, entry);
+        return ReferenceEquals(state.BestBase, entry)
+            || ReferenceEquals(state.BestDetail, entry)
+            || (state.BestBase is null && ReferenceEquals(state.Thumbnail, entry));
     }
 
     private void Remove(PageBitmapEntry entry)
     {
-        _cache.Remove(new CacheKey(entry.Page, entry.TargetSize, entry.Region));
+        bool removed = _cache.Remove(new CacheKey(entry.Page, entry.TargetSize, entry.Region, IsThumbnail: false));
+        if (!removed)
+        {
+            _cache.Remove(new CacheKey(entry.Page, entry.TargetSize, entry.Region, IsThumbnail: true));
+        }
         if (entry.Node is { } node)
         {
             _lru.Remove(node);
@@ -768,6 +918,10 @@ public sealed class PageRenderScheduler
         if (_pages.TryGetValue(entry.Page, out var state))
         {
             state.Bases.Remove(entry);
+            if (ReferenceEquals(state.Thumbnail, entry))
+            {
+                state.Thumbnail = null;
+            }
             if (ReferenceEquals(state.Detail, entry))
             {
                 state.Detail = null;

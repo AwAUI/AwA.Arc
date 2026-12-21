@@ -20,6 +20,12 @@ public enum PropertyGridKind
     Color,
     Slider,
     ReadOnly,
+    SearchableChoice,
+    Date,
+    DateTime,
+    Flags,
+    FilePath,
+    List,
 }
 
 /// <summary>
@@ -48,25 +54,51 @@ public sealed record PropertyGridItem(
 
     /// <summary>Optional display order within a category (default 0 preserves declaration order).</summary>
     public int Order { get; init; }
+
+    /// <summary>Optional nested sub-object or collection child property descriptors.</summary>
+    public IReadOnlyList<PropertyGridItem>? Children { get; init; }
+
+    /// <summary>When true, nested <see cref="Children"/> start expanded.</summary>
+    public bool DefaultExpanded { get; init; }
+
+    /// <summary>Optional validation callback returning an error message when invalid, or null when valid.</summary>
+    public Func<object?, string?>? Validate { get; init; }
+
+    /// <summary>Optional file filter hint used by <see cref="PropertyGridKind.FilePath"/>.</summary>
+    public string? FileFilter { get; init; }
+
+    /// <summary>Optional synchronous browse callback for <see cref="PropertyGridKind.FilePath"/>.</summary>
+    public Func<string?, string?>? OnBrowse { get; init; }
 }
 
 /// <summary>
 /// High-performance 1:1 Arc property inspector with Categorized and Alphabetical sort modes,
-/// instant search filtering, lazy collapsible categories with rotating chevrons, imperative zero-rebuild
-/// draggable label/value column splitter, typed inline editors plus custom editor factory, per-property
-/// modified indicator dot and reset-to-default buttons, full keyboard row navigation, live description bar,
-/// Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance. 100% NativeAOT-safe with zero reflection.
+/// instant search filtering, lazy collapsible categories &amp; nested child rows with rotating chevrons,
+/// reflection-free <see cref="IPropertyGridSource"/> / <see cref="PropertyGridObjectBinding{T}"/> support,
+/// validation callbacks with inline error rendering &amp; toolbar summary badge, toolbar Reset All button,
+/// imperative zero-rebuild draggable label/value column splitter, typed inline editors (including searchable
+/// dropdown, Date/DateTime, Flags, FilePath, and List), custom editor factory, per-property modified dot,
+/// keyboard row navigation, live description bar, Light/Dark OKLCH palette, and Full/Reduced/Off motion compliance.
+/// 100% NativeAOT-safe with zero reflection.
 /// </summary>
 public sealed partial class PropertyGrid : Component
 {
     private readonly PropertyGridProjectionEngine _projection = new();
+    private readonly PropertyGridEditors.EditorUiState _editorUi = new();
     private readonly State<Dictionary<string, object?>> _overrides = new(() => new Dictionary<string, object?>(StringComparer.Ordinal));
     private readonly State<HashSet<string>> _collapsedCategories = new(() => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+    private readonly State<HashSet<string>> _expandedNested = new(() => new HashSet<string>(StringComparer.Ordinal));
+    private readonly State<HashSet<string>> _collapsedNested = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<int> _collapseVersion = new(0);
+    private readonly State<int> _sourceRevision = new(0);
+    private readonly State<int> _editorUiVersion = new(0);
     private readonly State<string> _search = new("");
     private readonly State<string?> _selectedKey = new((string?)null);
     private readonly State<PropertyGridSortMode?> _uncontrolledSortMode = new((PropertyGridSortMode?)null);
     private readonly State<int> _focusedEntryIndex = new(-1);
+
+    private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
+    private IPropertyGridSource? _subscribedSource;
 
     // Imperative DOM refs for zero-rebuild splitter drag and keyboard focus management
     private readonly Ref<Element> _rootRef = new();
@@ -86,11 +118,20 @@ public sealed partial class PropertyGrid : Component
     private double _lastSplitterDownX;
     private bool _readyNotified;
 
-    /// <summary>Property descriptors displayed in the inspector.</summary>
+    /// <summary>Property descriptors displayed in the inspector (used when <see cref="Source"/> is null).</summary>
     public IReadOnlyList<PropertyGridItem> Items { get; set; } = Array.Empty<PropertyGridItem>();
+
+    /// <summary>Optional reflection-free <see cref="IPropertyGridSource"/> adapter (wins over <see cref="Items"/>).</summary>
+    public IPropertyGridSource? Source { get; set; }
 
     /// <summary>Invoked whenever a property value changes or is reset.</summary>
     public Action<string, object?>? PropertyChanged { get; set; }
+
+    /// <summary>Optional global validation callback invoked for each property in addition to <see cref="PropertyGridItem.Validate"/>.</summary>
+    public Func<PropertyGridItem, object?, string?>? Validator { get; set; }
+
+    /// <summary>Optional browse handler for <see cref="PropertyGridKind.FilePath"/> rows without an item-level <see cref="PropertyGridItem.OnBrowse"/>.</summary>
+    public Action<PropertyGridItem, Action<string>>? OnBrowseFile { get; set; }
 
     /// <summary>Controlled selected property key.</summary>
     public string? SelectedKey { get; set; }
@@ -127,6 +168,12 @@ public sealed partial class PropertyGrid : Component
 
     /// <summary>Shows the Categorized / Alphabetical sort mode toggle buttons in the toolbar (default true).</summary>
     public bool ShowSortToggle { get; set; } = true;
+
+    /// <summary>Shows the Reset All button in the toolbar (default true).</summary>
+    public bool ShowResetAll { get; set; } = true;
+
+    /// <summary>When true, nested <see cref="PropertyGridItem.Children"/> start expanded.</summary>
+    public bool DefaultExpandNested { get; set; }
 
     /// <summary>Category name assigned to properties with an empty category (default <c>"General"</c>).</summary>
     public string MiscCategoryText { get; set; } = "General";
@@ -177,11 +224,17 @@ public sealed partial class PropertyGrid : Component
     /// <summary>Number of category/search/sort projections executed (cached across selection, value edits, and splitter drags).</summary>
     public int ProjectionCount => _projection.ProjectionCount;
 
-    /// <summary>Number of property rows currently mounted in the DOM (excludes rows inside collapsed categories).</summary>
+    /// <summary>Number of property rows currently mounted in the DOM (excludes rows inside collapsed categories/parents).</summary>
     public int RealizedRowCount => _projection.RealizedRowCount;
 
     /// <summary>Total number of properties matching the active search filter (including those in collapsed categories).</summary>
     public int TotalMatchedCount => _projection.TotalMatchedCount;
+
+    /// <summary>Number of active validation errors across all properties.</summary>
+    public int ErrorCount => _validationErrors.Count;
+
+    /// <summary>Read-only snapshot of active validation errors keyed by property key.</summary>
+    public IReadOnlyDictionary<string, string> ValidationErrors => _validationErrors;
 
     /// <summary>Current label column width in logical pixels.</summary>
     public double CurrentLabelWidth => _labelWidthInitialized ? _labelWidth : (LabelWidth ?? DefaultLabelWidth);
@@ -215,26 +268,50 @@ public sealed partial class PropertyGrid : Component
         SortModeChanged?.Invoke(mode);
     }
 
-    /// <summary>Expands every category.</summary>
+    /// <summary>Expands every category and nested parent row.</summary>
     public void ExpandAll()
     {
-        var current = _collapsedCategories.Peek();
-        if (current.Count == 0) return;
+        var collapsedCats = _collapsedCategories.Peek();
+        var expanded = new HashSet<string>(_expandedNested.Peek(), StringComparer.Ordinal);
+        bool anyNested = false;
+        var all = _projection.AllItems;
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (all[i].Children is { Count: > 0 })
+            {
+                if (expanded.Add(all[i].Key)) anyNested = true;
+            }
+        }
+        bool hadCollapsedNested = _collapsedNested.Peek().Count > 0;
+        if (collapsedCats.Count == 0 && !anyNested && !hadCollapsedNested) return;
+
         _collapsedCategories.Value = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _expandedNested.Value = expanded;
+        _collapsedNested.Value = new HashSet<string>(StringComparer.Ordinal);
         _collapseVersion.Value = _collapseVersion.Peek() + 1;
     }
 
-    /// <summary>Collapses every category.</summary>
+    /// <summary>Collapses every category and nested parent row.</summary>
     public void CollapseAll()
     {
         var cats = _projection.Categories;
-        if (cats.Count == 0) return;
-        var next = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < cats.Count; i++)
+        var nextCats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < cats.Count; i++) nextCats.Add(cats[i]);
+
+        var nextCollapsedNested = new HashSet<string>(_collapsedNested.Peek(), StringComparer.Ordinal);
+        var all = _projection.AllItems;
+        for (int i = 0; i < all.Count; i++)
         {
-            next.Add(cats[i]);
+            if (all[i].Children is { Count: > 0 })
+            {
+                nextCollapsedNested.Add(all[i].Key);
+            }
         }
-        _collapsedCategories.Value = next;
+        if (nextCats.Count == 0 && nextCollapsedNested.Count == 0) return;
+
+        _collapsedCategories.Value = nextCats;
+        _expandedNested.Value = new HashSet<string>(StringComparer.Ordinal);
+        _collapsedNested.Value = nextCollapsedNested;
         _collapseVersion.Value = _collapseVersion.Peek() + 1;
     }
 
@@ -247,38 +324,80 @@ public sealed partial class PropertyGrid : Component
         _collapseVersion.Value = _collapseVersion.Peek() + 1;
     }
 
+    /// <summary>Toggles a nested parent property row's expanded state.</summary>
+    public void ToggleNested(string key)
+    {
+        if (!_projection.TryGetItem(key, out var item) || item is null) return;
+        bool defaultsOpen = DefaultExpandNested || item.DefaultExpanded;
+        if (defaultsOpen)
+        {
+            var next = new HashSet<string>(_collapsedNested.Peek(), StringComparer.Ordinal);
+            if (!next.Add(key)) next.Remove(key);
+            _collapsedNested.Value = next;
+        }
+        else
+        {
+            var next = new HashSet<string>(_expandedNested.Peek(), StringComparer.Ordinal);
+            if (!next.Add(key)) next.Remove(key);
+            _expandedNested.Value = next;
+        }
+        _collapseVersion.Value = _collapseVersion.Peek() + 1;
+    }
+
     /// <summary>Resets a single property to its <see cref="PropertyGridItem.DefaultValue"/>.</summary>
     public void ResetProperty(string key)
     {
         if (_projection.TryGetItem(key, out var item) && item is not null && item.DefaultValue is not null)
         {
-            SetValue(key, item.DefaultValue);
+            if (Source is not null)
+            {
+                var nextOverrides = new Dictionary<string, object?>(_overrides.Peek(), StringComparer.Ordinal);
+                nextOverrides.Remove(key);
+                _overrides.Value = nextOverrides;
+                Source.ResetValue(key);
+                PropertyChanged?.Invoke(key, item.DefaultValue);
+            }
+            else
+            {
+                SetValue(key, item.DefaultValue);
+            }
         }
     }
 
     /// <summary>Resets all modified properties to their <see cref="PropertyGridItem.DefaultValue"/>.</summary>
     public void ResetAll()
     {
-        var items = Items ?? Array.Empty<PropertyGridItem>();
+        var allItems = _projection.AllItems;
+        if (allItems.Count == 0)
+        {
+            allItems = Source is not null ? Source.GetItems() : (Items ?? Array.Empty<PropertyGridItem>());
+        }
         var currentOverrides = _overrides.Peek();
         var nextOverrides = new Dictionary<string, object?>(currentOverrides, StringComparer.Ordinal);
         bool any = false;
-        for (int i = 0; i < items.Count; i++)
+        for (int i = 0; i < allItems.Count; i++)
         {
-            var item = items[i];
+            var item = allItems[i];
             if (ReadOnly || item.ReadOnly || item.Kind == PropertyGridKind.ReadOnly || item.DefaultValue is null)
             {
                 continue;
             }
-            object? currentVal = currentOverrides.TryGetValue(item.Key, out var custom) ? custom : item.Value;
+            object? currentVal = Source is null && currentOverrides.TryGetValue(item.Key, out var custom) ? custom : item.Value;
             if (!PropertyGridProjectionEngine.ValuesEqual(currentVal, item.DefaultValue))
             {
-                nextOverrides[item.Key] = item.DefaultValue;
+                if (Source is not null)
+                {
+                    Source.ResetValue(item.Key);
+                }
+                else
+                {
+                    nextOverrides[item.Key] = item.DefaultValue;
+                }
                 PropertyChanged?.Invoke(item.Key, item.DefaultValue);
                 any = true;
             }
         }
-        if (any)
+        if (any && Source is null)
         {
             _overrides.Value = nextOverrides;
         }
@@ -296,17 +415,49 @@ public sealed partial class PropertyGrid : Component
 
     protected override void OnUnmount()
     {
+        DetachSource();
         EndSplitterDrag(notify: false);
         _overrides.Peek().Clear();
         _collapsedCategories.Peek().Clear();
+        _expandedNested.Peek().Clear();
+        _collapsedNested.Peek().Clear();
+        _validationErrors.Clear();
         _labelColRefs.Clear();
         _splitterRefs.Clear();
         _entryRefs.Clear();
     }
 
+    private void SyncSourceSubscription()
+    {
+        if (ReferenceEquals(_subscribedSource, Source)) return;
+        DetachSource();
+        _subscribedSource = Source;
+        if (_subscribedSource is not null)
+        {
+            _subscribedSource.SourceChanged += OnExternalSourceChanged;
+        }
+    }
+
+    private void DetachSource()
+    {
+        if (_subscribedSource is not null)
+        {
+            _subscribedSource.SourceChanged -= OnExternalSourceChanged;
+            _subscribedSource = null;
+        }
+    }
+
+    private void OnExternalSourceChanged(object? sender, EventArgs e)
+    {
+        _sourceRevision.Value = _sourceRevision.Peek() + 1;
+    }
+
     protected override Node Build()
     {
         BuildCount++;
+        SyncSourceSubscription();
+        int sourceRev = _sourceRevision.Value;
+        _ = _editorUiVersion.Value;
 
         var tokens = ArcThemeManager.Tokens;
         var density = Density ?? (tokens.Density == ArcDensity.Compact ? PropertyGridDensity.Compact : PropertyGridDensity.Regular);
@@ -332,9 +483,11 @@ public sealed partial class PropertyGrid : Component
             _labelWidthInitialized = true;
         }
 
-        var items = Items ?? Array.Empty<PropertyGridItem>();
+        var items = Source is not null ? Source.GetItems() : (Items ?? Array.Empty<PropertyGridItem>());
         var overrides = _overrides.Value;
         var collapsed = _collapsedCategories.Value;
+        var expandedNested = _expandedNested.Value;
+        var collapsedNested = _collapsedNested.Value;
         int collapseVersion = _collapseVersion.Value;
         string rawSearch = FilterText ?? _search.Value;
         string trimmedSearch = rawSearch.Trim();
@@ -342,7 +495,17 @@ public sealed partial class PropertyGrid : Component
         string? selectedKey = SelectedKey ?? _selectedKey.Value;
         int focusedIdx = _focusedEntryIndex.Value;
 
-        _projection.EnsureProjected(items, trimmedSearch, sortMode, MiscCategoryText, collapsed, collapseVersion);
+        _projection.EnsureProjected(
+            items,
+            sourceRev,
+            trimmedSearch,
+            sortMode,
+            MiscCategoryText,
+            collapsed,
+            expandedNested,
+            collapsedNested,
+            DefaultExpandNested,
+            collapseVersion);
 
         PropertyGridItem? selectedItem = null;
         if (selectedKey is not null && _projection.TryGetItem(selectedKey, out var found))
@@ -351,26 +514,32 @@ public sealed partial class PropertyGrid : Component
         }
         selectedItem ??= _projection.FirstMatchedItem;
 
-        // Count modified properties for optional Reset-All badge
+        // Compute modified count & validation errors across all items (including nested children)
+        _validationErrors.Clear();
         int modifiedCount = 0;
-        for (int i = 0; i < items.Count; i++)
+        var allIndexed = _projection.AllItems;
+        for (int i = 0; i < allIndexed.Count; i++)
         {
-            var item = items[i];
+            var item = allIndexed[i];
+            object? val = ResolveValue(item, overrides);
             bool itemRo = ReadOnly || item.ReadOnly || item.Kind == PropertyGridKind.ReadOnly;
-            if (!itemRo && item.DefaultValue is not null)
+            if (!itemRo && item.DefaultValue is not null && !PropertyGridProjectionEngine.ValuesEqual(val, item.DefaultValue))
             {
-                object? val = overrides.TryGetValue(item.Key, out var custom) ? custom : item.Value;
-                if (!PropertyGridProjectionEngine.ValuesEqual(val, item.DefaultValue))
-                {
-                    modifiedCount++;
-                }
+                modifiedCount++;
+            }
+
+            string? err = item.Validate?.Invoke(val) ?? Validator?.Invoke(item, val);
+            if (!string.IsNullOrWhiteSpace(err))
+            {
+                _validationErrors[item.Key] = err!;
             }
         }
+        int errorCount = _validationErrors.Count;
 
         var rootChildren = new NodeList(4);
 
-        // ---- Top Toolbar (Title + Sort Mode Toggle + Expand/Collapse All + Search) ----
-        bool showTopRow = !string.IsNullOrEmpty(Title) || ShowSortToggle || modifiedCount > 0;
+        // ---- Top Toolbar (Title + Error Summary + Reset All + Sort Mode Toggle + Expand/Collapse All + Search) ----
+        bool showTopRow = !string.IsNullOrEmpty(Title) || ShowSortToggle || ShowResetAll || modifiedCount > 0 || errorCount > 0;
         if (showTopRow || ShowSearch)
         {
             var topChildren = new NodeList(2);
@@ -391,7 +560,49 @@ public sealed partial class PropertyGrid : Component
                     headerRowChildren.Add(new Div { Class = "flex-1" });
                 }
 
-                var toolbarActions = new NodeList(4);
+                var toolbarActions = new NodeList(5);
+
+                if (errorCount > 0)
+                {
+                    var errBadge = new Div
+                    {
+                        Role = Role.Status,
+                        Class = "inline-flex h-6 items-center gap-1 rounded-pill border border-danger/40 bg-danger-subtle px-2 text-[11px] font-medium text-danger tabular-nums",
+                        Children =
+                        [
+                            ArcParts.Glyph(ArcIcons.TriangleAlert, "size-3 pointer-events-none"),
+                            new UIText(string.Format(CultureInfo.InvariantCulture, "{0} error{1}", errorCount, errorCount == 1 ? "" : "s")),
+                        ],
+                    };
+                    errBadge.Attributes["aria-live"] = "polite";
+                    errBadge.Attributes["data-slot"] = "arc-property-grid-error-summary";
+                    errBadge.Attributes["data-error-count"] = errorCount.ToString(CultureInfo.InvariantCulture);
+                    toolbarActions.Add(errBadge);
+                }
+
+                if (ShowResetAll)
+                {
+                    var resetAllChildren = new NodeList(2)
+                    {
+                        ArcParts.Glyph(ArcIcons.RotateCcw, "size-3 pointer-events-none"),
+                        new UIText(modifiedCount > 0
+                            ? string.Format(CultureInfo.InvariantCulture, "Reset ({0})", modifiedCount)
+                            : "Reset All"),
+                    };
+                    var resetAllBtn = new UIButton
+                    {
+                        Disabled = ReadOnly || modifiedCount == 0,
+                        Class = ArcParts.Cn(
+                            "inline-flex h-6 items-center gap-1 rounded-control border border-border bg-surface px-2 text-[11px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                            motion == ArcMotionLevel.Off ? "" : "transition-colors"),
+                        OnClick = _ => ResetAll(),
+                        Children = resetAllChildren,
+                    };
+                    resetAllBtn.Attributes["type"] = "button";
+                    resetAllBtn.Attributes["aria-label"] = "Reset all modified properties";
+                    resetAllBtn.Attributes["data-slot"] = "arc-property-grid-reset-all";
+                    toolbarActions.Add(resetAllBtn);
+                }
 
                 if (ShowSortToggle)
                 {
@@ -444,11 +655,11 @@ public sealed partial class PropertyGrid : Component
                     toolbarActions.Add(toggleAllBtn);
                 }
 
-                headerRowChildren.Add(new Div { Class = "flex shrink-0 items-center gap-1.5", Children = toolbarActions });
+                headerRowChildren.Add(new Div { Class = "flex shrink-0 flex-wrap items-center gap-1.5", Children = toolbarActions });
 
                 topChildren.Add(new Div
                 {
-                    Class = "flex items-center justify-between gap-2",
+                    Class = "flex flex-wrap items-center justify-between gap-2",
                     Children = headerRowChildren,
                 });
             }
@@ -509,7 +720,7 @@ public sealed partial class PropertyGrid : Component
             });
         }
 
-        // ---- Body (Category Headers + Lazy Property Rows) ----
+        // ---- Body (Category Headers + Lazy Property & Nested Rows) ----
         _labelColRefs.Clear();
         _splitterRefs.Clear();
         _entryRefs.Clear();
@@ -542,7 +753,7 @@ public sealed partial class PropertyGrid : Component
                 }
                 else if (entry.Item is not null)
                 {
-                    bodyNodes.Add(RenderRow(entry.Item, entry.CategoryName, capturedIdx, entryRef, overrides, selectedItem, palette, isCompact, motion, focusedIdx == idx));
+                    bodyNodes.Add(RenderRow(entry, capturedIdx, entryRef, overrides, selectedItem, palette, isCompact, motion, focusedIdx == idx));
                 }
             }
         }
@@ -581,17 +792,31 @@ public sealed partial class PropertyGrid : Component
                 ],
             };
 
+            var descChildren = new NodeList(3)
+            {
+                descHeader,
+                new UIText(descCopy) { Class = "text-xs leading-relaxed text-secondary" },
+            };
+            if (_validationErrors.TryGetValue(selectedItem.Key, out var selErr))
+            {
+                descChildren.Add(new Div
+                {
+                    Class = "flex items-center gap-1 text-xs font-medium text-danger",
+                    Children =
+                    [
+                        ArcParts.Glyph(ArcIcons.TriangleAlert, "size-3.5 shrink-0 pointer-events-none"),
+                        new UIText(selErr),
+                    ],
+                });
+            }
+
             var descBox = new Div
             {
                 Class = ArcParts.Cn(
                     "flex flex-col gap-1 border-t border-border",
                     isCompact ? "px-2.5 py-2" : "px-3.5 py-2.5"),
                 Style = string.Create(CultureInfo.InvariantCulture, $"background-color: {palette.DescriptionBgCss}; min-height: {palette.DescriptionHeight:0}px;"),
-                Children =
-                [
-                    descHeader,
-                    new UIText(descCopy) { Class = "text-xs leading-relaxed text-secondary" },
-                ],
+                Children = descChildren,
             };
             descBox.Attributes["data-slot"] = "arc-property-grid-description";
             rootChildren.Add(descBox);
@@ -619,6 +844,7 @@ public sealed partial class PropertyGrid : Component
         root.Attributes["data-motion"] = motionAttr;
         root.Attributes["data-label-width"] = Math.Round(_labelWidth).ToString(CultureInfo.InvariantCulture);
         root.Attributes["data-modified-count"] = modifiedCount.ToString(CultureInfo.InvariantCulture);
+        root.Attributes["data-error-count"] = errorCount.ToString(CultureInfo.InvariantCulture);
         return root;
     }
 
@@ -698,8 +924,7 @@ public sealed partial class PropertyGrid : Component
     }
 
     private Node RenderRow(
-        PropertyGridItem item,
-        string categoryName,
+        PropertyGridVisibleEntry entry,
         int entryIndex,
         Ref<Element> entryRef,
         Dictionary<string, object?> overrides,
@@ -709,13 +934,51 @@ public sealed partial class PropertyGrid : Component
         ArcMotionLevel motion,
         bool isFocused)
     {
-        object? currentVal = overrides.TryGetValue(item.Key, out var custom) ? custom : item.Value;
+        var item = entry.Item!;
+        string categoryName = entry.CategoryName;
+        object? currentVal = ResolveValue(item, overrides);
         bool isSelected = selectedItem is not null && string.Equals(selectedItem.Key, item.Key, StringComparison.Ordinal);
         bool isReadOnly = ReadOnly || item.ReadOnly || item.Kind == PropertyGridKind.ReadOnly;
         bool canReset = !isReadOnly && item.DefaultValue is not null && !PropertyGridProjectionEngine.ValuesEqual(currentVal, item.DefaultValue);
+        bool isInvalid = _validationErrors.TryGetValue(item.Key, out var errorMessage);
         string key = item.Key;
 
-        var labelTextChildren = new NodeList(2);
+        var labelTextChildren = new NodeList(4);
+        if (entry.Depth > 0)
+        {
+            double indentPx = entry.Depth * PropertyGridTokens.IndentStep;
+            labelTextChildren.Add(new Div
+            {
+                Class = "shrink-0",
+                Style = string.Create(CultureInfo.InvariantCulture, $"width: {indentPx:0}px;"),
+            });
+        }
+
+        if (entry.HasChildren)
+        {
+            string chevronTransition = motion == ArcMotionLevel.Full ? "transition-transform duration-150" : "";
+            var expanderBtn = new UIButton
+            {
+                Class = "inline-flex size-4 shrink-0 items-center justify-center rounded text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus-ring",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    ToggleNested(key);
+                },
+                Children =
+                [
+                    ArcParts.Glyph(
+                        ArcIcons.ChevronRight,
+                        ArcParts.Cn("size-3 pointer-events-none", chevronTransition, entry.IsExpanded ? "rotate-90" : null)),
+                ],
+            };
+            expanderBtn.Attributes["type"] = "button";
+            expanderBtn.Attributes["aria-expanded"] = entry.IsExpanded ? "true" : "false";
+            expanderBtn.Attributes["aria-label"] = (entry.IsExpanded ? "Collapse " : "Expand ") + item.Label;
+            expanderBtn.Attributes["data-slot"] = "arc-property-grid-expander";
+            labelTextChildren.Add(expanderBtn);
+        }
+
         if (canReset)
         {
             var dot = new Div
@@ -728,11 +991,18 @@ public sealed partial class PropertyGrid : Component
             labelTextChildren.Add(dot);
         }
 
+        if (isInvalid)
+        {
+            var errIcon = ArcParts.Glyph(ArcIcons.TriangleAlert, "size-3 shrink-0 text-danger pointer-events-none");
+            errIcon.Attributes["data-slot"] = "arc-property-grid-error-icon";
+            labelTextChildren.Add(errIcon);
+        }
+
         labelTextChildren.Add(new UIText(item.Label)
         {
             Class = ArcParts.Cn(
                 "truncate text-xs",
-                isSelected ? "font-semibold text-foreground" : "font-medium text-secondary",
+                isInvalid ? "font-semibold text-danger" : isSelected ? "font-semibold text-foreground" : "font-medium text-secondary",
                 isReadOnly ? "opacity-75" : null),
         });
 
@@ -751,7 +1021,7 @@ public sealed partial class PropertyGrid : Component
                 OnClick = e =>
                 {
                     e.StopPropagation();
-                    SetValue(key, item.DefaultValue);
+                    ResetProperty(key);
                 },
                 Children = [ArcParts.Glyph(ArcIcons.RotateCcw, "size-3 pointer-events-none")],
             };
@@ -806,12 +1076,28 @@ public sealed partial class PropertyGrid : Component
             currentVal,
             isReadOnly,
             canReset,
+            isInvalid,
             isCompact,
             motion,
+            _editorUi,
+            () => _editorUiVersion.Value = _editorUiVersion.Peek() + 1,
             CustomEditor,
+            OnBrowseFile,
             SelectProperty,
             SetValue,
             ResetProperty);
+
+        var editorColChildren = new NodeList(2) { editor };
+        if (isInvalid && !string.IsNullOrEmpty(errorMessage))
+        {
+            var errText = new UIText(errorMessage)
+            {
+                Class = "text-right text-[11px] font-medium text-danger",
+            };
+            errText.Attributes["role"] = "alert";
+            errText.Attributes["data-slot"] = "arc-property-grid-error";
+            editorColChildren.Add(errText);
+        }
 
         var row = new Div
         {
@@ -824,9 +1110,9 @@ public sealed partial class PropertyGrid : Component
                     ? "flex w-full items-center gap-1 px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
                     : "flex w-full items-center gap-1 px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 motion == ArcMotionLevel.Off ? "" : "transition-colors",
-                isSelected ? null : "hover:bg-surface-muted/40",
+                isInvalid ? "bg-danger-subtle/30" : isSelected ? null : "hover:bg-surface-muted/40",
                 isFocused ? "ring-1 ring-inset ring-focus-ring" : null),
-            Style = isSelected
+            Style = isSelected && !isInvalid
                 ? string.Create(CultureInfo.InvariantCulture, $"min-height: {palette.RowHeight:0}px; background-color: {palette.SelectedRowBgCss};")
                 : string.Create(CultureInfo.InvariantCulture, $"min-height: {palette.RowHeight:0}px;"),
             OnClick = _ =>
@@ -841,17 +1127,24 @@ public sealed partial class PropertyGrid : Component
                 splitter,
                 new Div
                 {
-                    Class = "flex min-w-0 flex-1 items-center justify-end gap-2 pl-1",
-                    Children = [editor],
+                    Class = "flex min-w-0 flex-1 flex-col items-end justify-center gap-0.5 pl-1",
+                    Children = editorColChildren,
                 },
             ],
         };
         row.Attributes["data-slot"] = "arc-property-grid-row";
         row.Attributes["data-key"] = item.Key;
         row.Attributes["data-category"] = categoryName;
+        row.Attributes["data-depth"] = entry.Depth.ToString(CultureInfo.InvariantCulture);
+        if (entry.HasChildren) row.Attributes["data-has-children"] = "true";
         if (isSelected) row.Attributes["data-selected"] = "true";
         if (canReset) row.Attributes["data-modified"] = "true";
         if (isReadOnly) row.Attributes["data-readonly"] = "true";
+        if (isInvalid)
+        {
+            row.Attributes["data-invalid"] = "true";
+            row.Attributes["aria-invalid"] = "true";
+        }
         return row;
     }
 
@@ -965,7 +1258,6 @@ public sealed partial class PropertyGrid : Component
     {
         if (e.DefaultPrevented || e.Modifiers != KeyModifiers.None) return;
 
-        // Leave typing keys to inline text/number/color inputs
         if (string.Equals(e.Target?.Tag, "input", StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -1010,6 +1302,18 @@ public sealed partial class PropertyGrid : Component
                         MoveFocusToEntry(entryIndex + 1);
                     }
                 }
+                else if (entry.HasChildren && entry.Item is not null)
+                {
+                    e.PreventDefault();
+                    if (!entry.IsExpanded)
+                    {
+                        ToggleNested(entry.Item.Key);
+                    }
+                    else if (entryIndex + 1 < entries.Count)
+                    {
+                        MoveFocusToEntry(entryIndex + 1);
+                    }
+                }
                 break;
 
             case "ArrowLeft":
@@ -1020,6 +1324,17 @@ public sealed partial class PropertyGrid : Component
                         e.PreventDefault();
                         ToggleCategory(entry.CategoryName);
                     }
+                }
+                else if (entry.HasChildren && entry.IsExpanded && entry.Item is not null)
+                {
+                    e.PreventDefault();
+                    ToggleNested(entry.Item.Key);
+                }
+                else if (entry.ParentKey is not null
+                    && _projection.TryGetVisibleIndexByKey(entry.ParentKey, out int parentIdx))
+                {
+                    e.PreventDefault();
+                    MoveFocusToEntry(parentIdx);
                 }
                 else if (ResolveSortMode() == PropertyGridSortMode.Categorized
                     && _projection.TryGetVisibleIndexByCategory(entry.CategoryName, out int catIdx))
@@ -1034,6 +1349,11 @@ public sealed partial class PropertyGrid : Component
                 {
                     e.PreventDefault();
                     ToggleCategory(entry.CategoryName);
+                }
+                else if (entry.HasChildren && entry.Item is not null)
+                {
+                    e.PreventDefault();
+                    ToggleNested(entry.Item.Key);
                 }
                 break;
         }
@@ -1058,6 +1378,9 @@ public sealed partial class PropertyGrid : Component
 
     // ---- State Mutators ----
 
+    private object? ResolveValue(PropertyGridItem item, Dictionary<string, object?> overrides)
+        => Source is null && overrides.TryGetValue(item.Key, out var custom) ? custom : item.Value;
+
     private PropertyGridSortMode ResolveSortMode()
     {
         if (SortMode is { } controlled) return controlled;
@@ -1067,11 +1390,18 @@ public sealed partial class PropertyGrid : Component
 
     private void SetValue(string key, object? val)
     {
-        var next = new Dictionary<string, object?>(_overrides.Peek(), StringComparer.Ordinal)
+        if (Source is not null)
         {
-            [key] = val,
-        };
-        _overrides.Value = next;
+            Source.SetValue(key, val);
+        }
+        else
+        {
+            var next = new Dictionary<string, object?>(_overrides.Peek(), StringComparer.Ordinal)
+            {
+                [key] = val,
+            };
+            _overrides.Value = next;
+        }
         PropertyChanged?.Invoke(key, val);
     }
 
