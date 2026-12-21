@@ -42,7 +42,7 @@ public sealed partial class RealtimeStream : Component
     private static readonly string[] s_simCauses = ["Cache flush", "Retry burst", "Slow replica", "Cold start"];
 
     // Discrete button-toggle state (mutates ONLY on explicit user pause/resume click or key)
-    private readonly State<bool> _pausedButtonState = new(false);
+    private State<bool> _pausedButtonState = new(false);
 
     // Surface refs for zero-DOM-rebuild repainting
     private readonly Ref<Element> _plotSurfaceRef = new();
@@ -71,6 +71,8 @@ public sealed partial class RealtimeStream : Component
     private bool _lastPropIsPaused;
     private bool _pauseInitialized;
     private bool _isHeld;
+    private RealtimeStreamPausedChangedEventArgs? _pendingPausedEvent;
+    private int _pendingPausedVersion;
     private bool _hoverHold;
     private bool _touchHold;
     private bool _keyHold;
@@ -1128,7 +1130,7 @@ public sealed partial class RealtimeStream : Component
 
     // ---- Hold, scrub, pointer & keyboard interaction ------------------------------------------------------------
 
-    private void SetExplicitPaused(bool paused, bool fromUserAction)
+    private void SetExplicitPaused(bool paused, bool fromUserAction, bool fromBuild = false)
     {
         if (_explicitPaused == paused)
         {
@@ -1140,10 +1142,10 @@ public sealed partial class RealtimeStream : Component
             _pausedButtonState.Value = paused;
             IsPausedChanged?.Invoke(paused);
         }
-        SyncHold(RealtimeStreamHoldReason.Request);
+        SyncHold(RealtimeStreamHoldReason.Request, fromBuild);
     }
 
-    private void SyncHold(RealtimeStreamHoldReason reason)
+    private void SyncHold(RealtimeStreamHoldReason reason, bool fromBuild = false)
     {
         bool held = _explicitPaused || _hoverHold || _touchHold || _keyHold;
         if (held == _isHeld)
@@ -1174,8 +1176,16 @@ public sealed partial class RealtimeStream : Component
         }
 
         var args = new RealtimeStreamPausedChangedEventArgs(held, reason);
-        PausedChanged?.Invoke(this, args);
-        OnPausedChanged?.Invoke(args);
+        if (fromBuild)
+        {
+            _pendingPausedEvent = args;
+            _pendingPausedVersion++;
+        }
+        else
+        {
+            PausedChanged?.Invoke(this, args);
+            OnPausedChanged?.Invoke(args);
+        }
     }
 
     private long TicksAtLocalX(double localX)
@@ -1970,20 +1980,23 @@ public sealed partial class RealtimeStream : Component
             _pauseInitialized = true;
             _explicitPaused = IsPaused || !AutoStart;
             _lastPropIsPaused = IsPaused;
-            _pausedButtonState.Value = _explicitPaused;
+            _pausedButtonState = new(_explicitPaused);
             _isHeld = _explicitPaused;
         }
         else if (IsPaused != _lastPropIsPaused)
         {
             _lastPropIsPaused = IsPaused;
-            SetExplicitPaused(IsPaused, fromUserAction: false);
-            _pausedButtonState.Value = _explicitPaused;
+            SetExplicitPaused(IsPaused, fromUserAction: false, fromBuild: true);
+            if (_pausedButtonState.Peek() != _explicitPaused)
+            {
+                _pausedButtonState = new(_explicitPaused);
+            }
         }
 
         if (!EffectivePauseOnHover && _hoverHold)
         {
             _hoverHold = false;
-            SyncHold(RealtimeStreamHoldReason.Pointer);
+            SyncHold(RealtimeStreamHoldReason.Pointer, fromBuild: true);
         }
 
         if (!ReferenceEquals(Points, _lastPointsRef))
@@ -2084,8 +2097,8 @@ public sealed partial class RealtimeStream : Component
     {
         _buildCount++;
         var tokens = ArcThemeManager.Tokens;
-        _ = _pausedButtonState.Value;
         SyncPropsOnBuild();
+        _ = _pausedButtonState.Value;
 
         UseEffect(() =>
         {
@@ -2099,6 +2112,17 @@ public sealed partial class RealtimeStream : Component
             }
             return null;
         });
+
+        UseEffect(() =>
+        {
+            if (_pendingPausedEvent is { } args)
+            {
+                _pendingPausedEvent = null;
+                PausedChanged?.Invoke(this, args);
+                OnPausedChanged?.Invoke(args);
+            }
+            return null;
+        }, _pendingPausedVersion);
 
         _plotPaintDelegate ??= PaintPlotSurface;
         _plotBoxChangedDelegate ??= OnPlotBoxChanged;

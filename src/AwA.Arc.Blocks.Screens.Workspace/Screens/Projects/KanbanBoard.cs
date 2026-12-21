@@ -241,9 +241,9 @@ public sealed partial class KanbanBoard : Component
     private readonly State<int> _peekVersion = new(0);
     private readonly State<int> _composerVersion = new(0);
     private readonly State<int> _shortcutsVersion = new(0);
-    private readonly State<string> _headerTrail = new("Projects");
-    private readonly State<string> _headerTitle = new("Checkout v3");
-    private readonly State<string> _headerMeta = new("");
+    private State<string> _headerTrail = new("Projects");
+    private State<string> _headerTitle = new("Checkout v3");
+    private State<string> _headerMeta = new("");
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _rootRef = new();
@@ -1096,7 +1096,7 @@ public sealed partial class KanbanBoard : Component
 
         _activeView = string.IsNullOrEmpty(DefaultView) ? "p-checkout" : DefaultView;
         RecomputeVisibleCards();
-        UpdateHeaderReadout();
+        UpdateHeaderReadout(seed: true);
     }
 
     private void RecomputeVisibleCards()
@@ -1146,18 +1146,20 @@ public sealed partial class KanbanBoard : Component
         };
     }
 
-    private void UpdateHeaderReadout()
+    private void UpdateHeaderReadout(bool seed = false)
     {
+        string trail;
+        string title;
         if (_activeView.StartsWith("p-", StringComparison.Ordinal))
         {
             string pid = _activeView.Substring(2);
-            _headerTrail.Value = "Projects";
-            _headerTitle.Value = _projectById.TryGetValue(pid, out var p) ? p.Name : "Project";
+            trail = "Projects";
+            title = _projectById.TryGetValue(pid, out var p) ? p.Name : "Project";
         }
         else
         {
-            _headerTrail.Value = "Views";
-            _headerTitle.Value = _activeView switch
+            trail = "Views";
+            title = _activeView switch
             {
                 "my" => "My issues",
                 "high" => "High priority",
@@ -1168,12 +1170,25 @@ public sealed partial class KanbanBoard : Component
 
         int points = 0;
         for (int i = 0; i < _visibleCards.Count; i++) points += _visibleCards[i].Points;
-        _headerMeta.Value = string.Format(
+        string meta = string.Format(
             CultureInfo.InvariantCulture,
             "{0} {1} \u00b7 {2} pts",
             _visibleCards.Count,
             _visibleCards.Count == 1 ? "issue" : "issues",
             points);
+
+        if (seed)
+        {
+            _headerTrail = new(trail);
+            _headerTitle = new(title);
+            _headerMeta = new(meta);
+        }
+        else
+        {
+            _headerTrail.Value = trail;
+            _headerTitle.Value = title;
+            _headerMeta.Value = meta;
+        }
     }
 
     private KanbanProject? ResolveActiveProject()

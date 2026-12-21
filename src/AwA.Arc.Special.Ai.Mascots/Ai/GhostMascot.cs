@@ -41,7 +41,7 @@ public sealed partial class GhostMascot : Component
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly State<string> _labelText = new("Idle");
+    private State<string> _labelText = new("Idle");
     private readonly Func<string?> _labelReader;
 
     private GhostMascotStatus? _status;
@@ -425,8 +425,6 @@ public sealed partial class GhostMascot : Component
             RefreshLevel(motionLevel);
         }
 
-        SyncStatusLabel(_effectiveStatus);
-
         _paintDelegate ??= PaintSurface;
 
         var surface = new DrawingSurface(_paintDelegate)
@@ -511,10 +509,16 @@ public sealed partial class GhostMascot : Component
     private void SyncStatusLabel(GhostMascotStatus status)
     {
         string text = StatusDisplayName(status);
-        if (!string.Equals(_labelText.Peek(), text, StringComparison.Ordinal))
+        if (string.Equals(_labelText.Peek(), text, StringComparison.Ordinal))
         {
-            _labelText.Value = text;
+            return;
         }
+        if (!IsMounted)
+        {
+            _labelText = new(text);
+            return;
+        }
+        _labelText.Value = text;
     }
 
     private static string StatusDisplayName(GhostMascotStatus status)

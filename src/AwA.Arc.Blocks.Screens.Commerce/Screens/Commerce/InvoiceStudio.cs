@@ -202,10 +202,10 @@ public sealed partial class InvoiceStudio : Component
     private readonly State<int> _detailsVersion = new(0);
     private readonly State<int> _sendDialogVersion = new(0);
     private readonly State<int> _toastVersion = new(0);
-    private readonly State<string> _headerBreadcrumb = new("Northstar Studio");
-    private readonly State<string> _headerTitle = new("All invoices");
-    private readonly State<string> _headerMeta = new("12 invoices");
-    private readonly State<bool> _headerFiltered = new(false);
+    private State<string> _headerBreadcrumb = new("Northstar Studio");
+    private State<string> _headerTitle = new("All invoices");
+    private State<string> _headerMeta = new("12 invoices");
+    private State<bool> _headerFiltered = new(false);
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
@@ -1252,16 +1252,30 @@ public sealed partial class InvoiceStudio : Component
         for (int i = 0; i < balances.Count; i++) _clientOrder.Add(balances[i].Client.Id);
 
         UpdateTargetFractions(snapImmediately: true);
-        UpdateHeaderBindings();
+        UpdateHeaderBindings(seed: true);
     }
 
-    private void UpdateHeaderBindings()
+    private void UpdateHeaderBindings(bool seed = false)
     {
         var ordered = GetFilteredOrderedInvoices();
-        _headerBreadcrumb.Value = SenderName;
-        _headerTitle.Value = GetViewTitle(_activeView);
-        _headerMeta.Value = ordered.Count.ToString(CultureInfo.InvariantCulture) + (ordered.Count == 1 ? " invoice" : " invoices");
-        _headerFiltered.Value = _activeView != "all";
+        string breadcrumb = SenderName;
+        string title = GetViewTitle(_activeView);
+        string meta = ordered.Count.ToString(CultureInfo.InvariantCulture) + (ordered.Count == 1 ? " invoice" : " invoices");
+        bool filtered = _activeView != "all";
+        if (seed)
+        {
+            _headerBreadcrumb = new(breadcrumb);
+            _headerTitle = new(title);
+            _headerMeta = new(meta);
+            _headerFiltered = new(filtered);
+        }
+        else
+        {
+            _headerBreadcrumb.Value = breadcrumb;
+            _headerTitle.Value = title;
+            _headerMeta.Value = meta;
+            _headerFiltered.Value = filtered;
+        }
     }
 
     // ----------------------------------------------------------------- 60Hz Animation Loop (Zero Idle Timers)

@@ -26,7 +26,7 @@ namespace AwA.Arc.Tests.Fidelity;
 /// registration, and 2x Retina real-font visual PNG snapshots.
 /// </summary>
 [Collection("ArcTheme")]
-public sealed class RaceBarChartFidelityTests
+public sealed partial class RaceBarChartFidelityTests
 {
     private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
 
@@ -362,6 +362,7 @@ public sealed class RaceBarChartFidelityTests
             for (int i = 0; i < 60; i++) host.AdvanceClock(16);
             var logText = host.FindAll(e => e.TextContent.Contains("leads", StringComparison.Ordinal)).Last();
             Assert.Equal("Q4 2026: Harbour Road leads", logText.TextContent);
+            Assert.Empty(host.Diagnostics);
         }
 
         // 6. Empty state renders cleanly with disabled Play button
@@ -377,6 +378,84 @@ public sealed class RaceBarChartFidelityTests
             Assert.NotNull(host.FindBySlot("arc-race-play")?.GetAttribute("disabled"));
             using var bmp = host.RenderBitmap();
             Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 500);
+        }
+    }
+
+    private sealed partial class ControlledRaceHarness : Component
+    {
+        private State<int>? _frameIndex;
+        private State<bool>? _isPlaying;
+
+        public int InitialFrame { get; set; }
+        public bool InitialPlaying { get; set; }
+        public RaceBarChart? Chart { get; private set; }
+        public RaceBarFrameChangedEventArgs? LastFrameEvent { get; private set; }
+
+        public void SetFrame(int next) => (_frameIndex ??= new(InitialFrame)).Value = next;
+        public void SetPlaying(bool next) => (_isPlaying ??= new(InitialPlaying)).Value = next;
+
+        protected override Node Build()
+        {
+            _frameIndex ??= new(InitialFrame);
+            _isPlaying ??= new(InitialPlaying);
+            var chart = new RaceBarChart
+            {
+                Label = "Controlled race",
+                Items = RaceBarChartDemo.BranchItems,
+                Frames = RaceBarChartDemo.BranchFrames,
+                IsAutoPlay = false,
+                FrameIndex = _frameIndex.Value,
+                IsPlaying = _isPlaying.Value,
+                FrameChanged = e => LastFrameEvent = e,
+            };
+            Chart ??= chart;
+            return chart;
+        }
+    }
+
+    [Fact]
+    public void ControlledPlaybackProps_SyncCanvasAndDomInSameFrameWithoutBuildWrites()
+    {
+        using var host = new ArcTestHost(width: 740f, height: 480f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Reduced });
+        try
+        {
+            var harness = new ControlledRaceHarness { InitialFrame = 3, InitialPlaying = true };
+            host.Root.Mount(harness);
+            host.Root.RunFrame();
+
+            Assert.NotNull(harness.Chart);
+            Assert.Equal(3, harness.Chart!.CurrentFrameIndex);
+            Assert.Equal(3.0, harness.Chart.CurrentPosition, 6);
+            Assert.True(harness.Chart.CurrentIsPlaying);
+            Assert.Equal(1, harness.Chart.BuildCount);
+            Assert.Equal("3", host.FindBySlot("arc-race-slider")?.GetAttribute("aria-valuenow"));
+            Assert.Equal("true", host.FindBySlot("arc-race-play")?.GetAttribute("data-playing"));
+            Assert.Equal("Pause", host.FindBySlot("arc-race-play")?.GetAttribute("aria-label"));
+            Assert.False(host.Root.NeedsFrame);
+            Assert.Empty(host.Diagnostics);
+
+            // Switch controlled IsPlaying=false and FrameIndex=last frame in a single frame
+            int lastFrame = RaceBarChartDemo.BranchFrames.Count - 1;
+            harness.SetPlaying(false);
+            harness.SetFrame(lastFrame);
+            host.Root.RunFrame();
+
+            Assert.Equal(lastFrame, harness.Chart.CurrentFrameIndex);
+            Assert.Equal((double)lastFrame, harness.Chart.CurrentPosition, 6);
+            Assert.False(harness.Chart.CurrentIsPlaying);
+            Assert.Equal(2, harness.Chart.BuildCount);
+            Assert.Equal(lastFrame.ToString(System.Globalization.CultureInfo.InvariantCulture), host.FindBySlot("arc-race-slider")?.GetAttribute("aria-valuenow"));
+            Assert.Equal("false", host.FindBySlot("arc-race-play")?.GetAttribute("data-playing"));
+            Assert.Equal("Replay from the start", host.FindBySlot("arc-race-play")?.GetAttribute("aria-label"));
+            Assert.NotNull(harness.LastFrameEvent);
+            Assert.Equal(lastFrame, harness.LastFrameEvent!.Index);
+            Assert.False(host.Root.NeedsFrame);
+            Assert.Empty(host.Diagnostics);
+        }
+        finally
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
         }
     }
 

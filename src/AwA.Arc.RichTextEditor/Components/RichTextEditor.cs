@@ -361,7 +361,8 @@ public sealed partial class RichTextEditor : Component
 
     private void BumpChrome()
     {
-        _chromeVersion.Value = _chromeVersion.Peek() + 1;
+        // External content is already reflected by the current build.
+        if (!_suppressExternalEvent) _chromeVersion.Value = _chromeVersion.Peek() + 1;
     }
 
     internal void NotifyOverlayStateChanged()

@@ -20,7 +20,7 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 /// plus 2x Retina real-font PNG visual verification in Light, Interactive, and Dark themes.
 /// </summary>
 [Collection("SpecialTheme")]
-public sealed class BranchGraphFidelityTests
+public sealed partial class BranchGraphFidelityTests
 {
     private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
 
@@ -46,6 +46,49 @@ public sealed class BranchGraphFidelityTests
             Files = 3,
         },
     ];
+
+    private sealed partial class ControlledBranchGraphHarness : Component
+    {
+        private State<BranchGraphStrategy>? _strategy;
+        public BranchGraphStrategy Initial { get; set; } = BranchGraphStrategy.Merge;
+        public BranchGraph? Graph { get; private set; }
+
+        public void SetStrategy(BranchGraphStrategy next) => (_strategy ??= new(Initial)).Value = next;
+
+        protected override Node Build()
+        {
+            _strategy ??= new(Initial);
+            return new BranchGraph
+            {
+                Strategy = _strategy.Value,
+                MotionLevelOverride = ArcMotionLevel.Reduced,
+                OnReady = g => Graph = g,
+            };
+        }
+    }
+
+    [Fact]
+    public void ControlledStrategy_MountsAndSwitchesInSingleFrameWithoutBuildWrites()
+    {
+        using var host = new SpecialTestHost(width: 960f, height: 760f);
+        var harness = new ControlledBranchGraphHarness { Initial = BranchGraphStrategy.Merge };
+        host.Root.Mount(harness);
+        host.Root.RunFrame();
+
+        Assert.NotNull(harness.Graph);
+        Assert.Equal(BranchGraphStrategy.Merge, harness.Graph!.CurrentStrategy);
+        Assert.Equal(9.0, harness.Graph.StageEngine.RowsShown, precision: 4);
+        Assert.False(host.Root.NeedsFrame);
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+
+        harness.SetStrategy(BranchGraphStrategy.Squash);
+        host.Root.RunFrame();
+
+        Assert.Equal(BranchGraphStrategy.Squash, harness.Graph.CurrentStrategy);
+        Assert.Equal(6.0, harness.Graph.StageEngine.RowsShown, precision: 4);
+        Assert.False(host.Root.NeedsFrame);
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+    }
 
     [Fact]
     public void BranchGraphPlanAndModel_MatchOfficialArcTopologyLanesAndStrategies()

@@ -269,9 +269,9 @@ public sealed partial class InboxTriage : Component
     private readonly State<int> _shortcutsVersion = new(0);
     private readonly State<int> _noticeVersion = new(0);
 
-    private readonly State<string> _headerWorkspace = new("Fieldnote support");
-    private readonly State<string> _headerTitle = new("Inbox");
-    private readonly State<string> _headerMeta = new("12 open");
+    private State<string> _headerWorkspace = new("Fieldnote support");
+    private State<string> _headerTitle = new("Inbox");
+    private State<string> _headerMeta = new("12 open");
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _rootRef = new();
@@ -1266,7 +1266,7 @@ public sealed partial class InboxTriage : Component
         RecomputeVisible();
         _activeConversationId = _visibleConversations.Count > 0 ? _visibleConversations[0].Id : null;
         SnapActiveBand();
-        UpdateHeaderReadout();
+        UpdateHeaderReadout(seed: true);
     }
 
     private bool MatchesQueue(InboxConversation c, string queueId)
@@ -1516,47 +1516,60 @@ public sealed partial class InboxTriage : Component
         return list;
     }
 
-    private void UpdateHeaderReadout()
+    private void UpdateHeaderReadout(bool seed = false)
     {
         string wsName = string.Equals(_workspaceId, "sales", StringComparison.Ordinal)
             ? Title + " sales"
             : Title + " support";
-        _headerWorkspace.Value = wsName;
 
         bool isNotice = _signedOut || !string.Equals(_workspaceId, "support", StringComparison.Ordinal);
+        string title;
+        string meta;
         if (isNotice)
         {
-            _headerTitle.Value = "Inbox";
-            _headerMeta.Value = "";
-            return;
-        }
-
-        string title;
-        if (_activeQueue.StartsWith("agent-", StringComparison.Ordinal))
-        {
-            string aid = _activeQueue.Substring(6);
-            title = _agentById.TryGetValue(aid, out var ag) ? ag.Name : aid;
+            title = "Inbox";
+            meta = "";
         }
         else
         {
-            title = _activeQueue switch
+            if (_activeQueue.StartsWith("agent-", StringComparison.Ordinal))
             {
-                "mine" => "Assigned to me",
-                "unassigned" => "Unassigned",
-                "snoozed" => "Snoozed",
-                "resolved" => "Resolved",
-                _ => "Inbox",
+                string aid = _activeQueue.Substring(6);
+                title = _agentById.TryGetValue(aid, out var ag) ? ag.Name : aid;
+            }
+            else
+            {
+                title = _activeQueue switch
+                {
+                    "mine" => "Assigned to me",
+                    "unassigned" => "Unassigned",
+                    "snoozed" => "Snoozed",
+                    "resolved" => "Resolved",
+                    _ => "Inbox",
+                };
+            }
+
+            string suffix = _activeQueue switch
+            {
+                "snoozed" => "snoozed",
+                "resolved" => "resolved",
+                _ => "open",
             };
+            meta = string.Concat(_queueConversations.Count.ToString(CultureInfo.InvariantCulture), " ", suffix);
         }
 
-        string suffix = _activeQueue switch
+        if (seed)
         {
-            "snoozed" => "snoozed",
-            "resolved" => "resolved",
-            _ => "open",
-        };
-        _headerTitle.Value = title;
-        _headerMeta.Value = string.Concat(_queueConversations.Count.ToString(CultureInfo.InvariantCulture), " ", suffix);
+            _headerWorkspace = new(wsName);
+            _headerTitle = new(title);
+            _headerMeta = new(meta);
+        }
+        else
+        {
+            _headerWorkspace.Value = wsName;
+            _headerTitle.Value = title;
+            _headerMeta.Value = meta;
+        }
     }
 
     private void ToggleMenu(string menuId)

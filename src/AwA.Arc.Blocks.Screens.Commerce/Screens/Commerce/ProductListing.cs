@@ -188,9 +188,9 @@ public sealed partial class ProductListing : Component
     private readonly State<int> _inspectorVersion = new(0);
     private readonly State<int> _floatVersion = new(0);
     private readonly State<int> _otherVersion = new(0);
-    private readonly State<string> _headerCrumbSub = new("");
-    private readonly State<string> _headerTitle = new("Products");
-    private readonly State<string> _headerMeta = new("14 products");
+    private State<string> _headerCrumbSub = new("");
+    private State<string> _headerTitle = new("Products");
+    private State<string> _headerMeta = new("14 products");
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _rootRef = new();
@@ -1330,7 +1330,7 @@ public sealed partial class ProductListing : Component
         _viewMode = string.IsNullOrEmpty(DefaultView) ? "grid" : DefaultView;
         _inspectedId = _order.Count > 0 ? _order[0] : null;
 
-        RecomputeVisible();
+        RecomputeVisible(seedHeader: true);
     }
 
     private void RebuildOrderRank()
@@ -1406,7 +1406,7 @@ public sealed partial class ProductListing : Component
         return count;
     }
 
-    private void RecomputeVisible()
+    private void RecomputeVisible(bool seedHeader = false)
     {
         var scoped = GetChannelScopedProducts();
         string q = _searchQuery.Trim();
@@ -1451,50 +1451,66 @@ public sealed partial class ProductListing : Component
         });
 
         _visibleProducts = list;
-        UpdateHeaderReadout(scoped.Count);
+        UpdateHeaderReadout(scoped.Count, seedHeader);
     }
 
-    private void UpdateHeaderReadout(int scopedTotal)
+    private void UpdateHeaderReadout(int scopedTotal, bool seed = false)
     {
+        string crumbSub;
+        string title;
         string? ch = ActiveChannelFilter;
         if (ch is not null)
         {
-            _headerCrumbSub.Value = " / Products";
-            _headerTitle.Value = ChannelLabel(ch);
+            crumbSub = " / Products";
+            title = ChannelLabel(ch);
         }
         else
         {
-            _headerCrumbSub.Value = "";
+            crumbSub = "";
             if (string.Equals(_activeNav, "inventory", StringComparison.Ordinal))
             {
-                _headerTitle.Value = "Inventory";
+                title = "Inventory";
             }
             else if (IsOtherSection(_activeNav))
             {
-                _headerTitle.Value = OtherSectionLabel(_activeNav);
+                title = OtherSectionLabel(_activeNav);
             }
             else
             {
-                _headerTitle.Value = Title;
+                title = Title;
             }
         }
 
+        string meta;
         if (IsOtherSection(_activeNav))
         {
-            _headerMeta.Value = "";
+            meta = "";
         }
         else if (HasActiveFilters)
         {
             int tabTotal = CountForStatusTab(_statusTab);
-            _headerMeta.Value = string.Format(CultureInfo.InvariantCulture, "{0} of {1}", _visibleProducts.Count, tabTotal);
+            meta = string.Format(CultureInfo.InvariantCulture, "{0} of {1}", _visibleProducts.Count, tabTotal);
         }
         else
         {
-            _headerMeta.Value = string.Format(
+            meta = string.Format(
                 CultureInfo.InvariantCulture,
                 "{0} {1}",
                 scopedTotal,
                 scopedTotal == 1 ? "product" : "products");
+        }
+
+        if (seed)
+        {
+            _headerCrumbSub = new(crumbSub);
+            _headerTitle = new(title);
+            _headerMeta = new(meta);
+        }
+        else
+        {
+            _headerCrumbSub.Value = crumbSub;
+            _headerTitle.Value = title;
+            _headerMeta.Value = meta;
         }
     }
 

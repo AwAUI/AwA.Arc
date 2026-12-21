@@ -11,6 +11,134 @@ public sealed class BlockCatalogAndRenderTests
     public static IEnumerable<object[]> AllCatalogBlocks()
         => BlockCatalog.AllBlocks.Select(b => new object[] { b.ClassName, b.Group, b.Slug });
 
+    [Theory]
+    [InlineData(nameof(MonthCalendar))]
+    [InlineData(nameof(WeekCalendar))]
+    [InlineData(nameof(KanbanBoard))]
+    [InlineData(nameof(ProjectBoard))]
+    [InlineData(nameof(DeliveryTracker))]
+    [InlineData(nameof(LayoutMorph))]
+    [InlineData(nameof(InvoiceStudio))]
+    [InlineData(nameof(ProductListing))]
+    [InlineData(nameof(InboxTriage))]
+    [InlineData(nameof(SupportConversation))]
+    public void Block_InitializesBindingsWithoutBuildWrites(string className)
+    {
+        using var host = new BlocksAndMobileHost();
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
+        Node block = className switch
+        {
+            nameof(DeliveryTracker) => new DeliveryTracker { InitialStage = 1 },
+            nameof(LayoutMorph) => new LayoutMorph { Items = [LayoutMorph.DefaultItems[0]] },
+            nameof(InvoiceStudio) => new InvoiceStudio { SenderName = "Acme" },
+            nameof(ProductListing) => new ProductListing { Title = "Catalog" },
+            nameof(InboxTriage) => new InboxTriage { DefaultConversations = [] },
+            nameof(SupportConversation) => new SupportConversation { CurrentAgentId = "alex" },
+            _ => BlockRegistry.Create(className),
+        };
+        host.Mount(block);
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact]
+    public void Screens_FirstFrame_RendersInitialPropsWithoutStaleDefaultsOrBuildWrites()
+    {
+        static string MountSingleFrame(Node node)
+        {
+            using var host = new BlocksAndMobileHost(width: 1280f, height: 840f);
+            var diagnostics = new List<UIDiagnostic>();
+            host.Root.Diagnostic += diagnostics.Add;
+            host.Root.Mount(node);
+            host.Root.RunFrame();
+            Assert.Empty(diagnostics);
+            string frame1Text = host.Root.RootElement.TextContent;
+            host.Frame();
+            Assert.Empty(diagnostics);
+            Assert.Equal(host.Root.RootElement.TextContent, frame1Text);
+            return frame1Text;
+        }
+
+        // 1. WeekCalendar: non-empty title & ISO week on frame 1 (not "")
+        string weekText = MountSingleFrame(new WeekCalendar
+        {
+            DefaultDate = new DateOnly(2027, 1, 14),
+            TodayDate = new DateOnly(2026, 11, 12),
+            DefaultView = "day",
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("Thursday, January 14, 2027", weekText, StringComparison.Ordinal);
+        Assert.Contains("Week 2", weekText, StringComparison.Ordinal);
+
+        // 2. MonthCalendar: custom Title & Today month on frame 1 (not "Calendar" / "November 2026")
+        string monthText = MountSingleFrame(new MonthCalendar
+        {
+            Title = "Team Ops",
+            Today = new DateOnly(2027, 2, 10),
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("Team Ops", monthText, StringComparison.Ordinal);
+        Assert.Contains("February 2027", monthText, StringComparison.Ordinal);
+        Assert.DoesNotContain("November 2026", monthText, StringComparison.Ordinal);
+
+        // 3. KanbanBoard: custom DefaultView on frame 1 (not "Checkout v3")
+        string kanbanText = MountSingleFrame(new KanbanBoard
+        {
+            DefaultView = "high",
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("High priority", kanbanText, StringComparison.Ordinal);
+        Assert.Contains("pts", kanbanText, StringComparison.Ordinal);
+
+        // 4. InvoiceStudio: custom SenderName on frame 1 (not "Northstar Studio")
+        string invoiceText = MountSingleFrame(new InvoiceStudio
+        {
+            SenderName = "Acme Billing",
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("Acme Billing", invoiceText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Northstar Studio", invoiceText, StringComparison.Ordinal);
+
+        // 5. ProductListing: custom Title & empty InitialProducts on frame 1 (not "Products" / "14 products")
+        string productText = MountSingleFrame(new ProductListing
+        {
+            Title = "Warehouse Catalog",
+            InitialProducts = [],
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("Warehouse Catalog", productText, StringComparison.Ordinal);
+        Assert.Contains("0 products", productText, StringComparison.Ordinal);
+        Assert.DoesNotContain("14 products", productText, StringComparison.Ordinal);
+
+        // 6. InboxTriage: custom Title & empty conversations on frame 1 (not "Fieldnote support" / "12 open")
+        string inboxText = MountSingleFrame(new InboxTriage
+        {
+            Title = "Acme",
+            DefaultConversations = [],
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains("Acme support", inboxText, StringComparison.Ordinal);
+        Assert.Contains("0 open", inboxText, StringComparison.Ordinal);
+        Assert.DoesNotContain("12 open", inboxText, StringComparison.Ordinal);
+
+        // 7. SupportConversation: custom CurrentAgentId computes real counts on frame 1
+        string supportText = MountSingleFrame(new SupportConversation
+        {
+            CurrentAgentId = "alex",
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.NotEmpty(supportText);
+
+        // 8. ProjectBoard: non-default project computes real open-task & project percentages on frame 1
+        var altProject = ProjectBoard.DefaultProjects[1];
+        string projectText = MountSingleFrame(new ProjectBoard
+        {
+            DefaultProject = altProject.Id,
+            MotionLevel = ArcMotionLevel.Reduced,
+        });
+        Assert.Contains(altProject.Name, projectText, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Catalog_Taxonomy_MatchesExpectedCountsAndIntegrity()
     {

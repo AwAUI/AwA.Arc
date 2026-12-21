@@ -191,9 +191,9 @@ public sealed partial class ProjectBoard : Component
     private readonly State<int> _chromeVersion = new(0);
     private readonly State<int> _panelVersion = new(0);
     private readonly State<int> _overlayVersion = new(0);
-    private readonly State<string> _openTasksCountText = new("12");
-    private readonly State<string> _myTasksCountText = new("5");
-    private readonly State<string> _inboxCountText = new("3");
+    private State<string> _openTasksCountText = new("12");
+    private State<string> _myTasksCountText = new("5");
+    private State<string> _inboxCountText = new("3");
     private readonly State<string> _announcement = new("");
     private readonly Dictionary<string, State<string>> _projectPctText = new(StringComparer.Ordinal);
     private readonly Ref<Element> _surfaceRef = new();
@@ -1093,7 +1093,7 @@ public sealed partial class ProjectBoard : Component
         }
 
         RecomputeTargets(animate: false);
-        SyncCounts();
+        SyncCounts(seed: true);
         RebuildCommentCounts();
     }
 
@@ -1189,7 +1189,7 @@ public sealed partial class ProjectBoard : Component
         }
     }
 
-    private void SyncCounts()
+    private void SyncCounts(bool seed = false)
     {
         int projectOpen = 0;
         int myOpen = 0;
@@ -1207,15 +1207,34 @@ public sealed partial class ProjectBoard : Component
             if (_activity[i].ForMe && !_activity[i].Read) unread++;
         }
 
-        _openTasksCountText.Value = projectOpen.ToString(CultureInfo.InvariantCulture);
-        _myTasksCountText.Value = myOpen.ToString(CultureInfo.InvariantCulture);
-        _inboxCountText.Value = unread > 0 ? unread.ToString(CultureInfo.InvariantCulture) : "";
+        string openText = projectOpen.ToString(CultureInfo.InvariantCulture);
+        string myText = myOpen.ToString(CultureInfo.InvariantCulture);
+        string inboxText = unread > 0 ? unread.ToString(CultureInfo.InvariantCulture) : "";
 
-        for (int i = 0; i < _projects.Count; i++)
+        if (seed)
         {
-            string pid = _projects[i].Id;
-            string pctText = ((int)Math.Round(ComputeProjectShare(pid) * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
-            GetProjectPctState(pid).Value = pctText;
+            _openTasksCountText = new(openText);
+            _myTasksCountText = new(myText);
+            _inboxCountText = new(inboxText);
+            for (int i = 0; i < _projects.Count; i++)
+            {
+                string pid = _projects[i].Id;
+                string pctText = ((int)Math.Round(ComputeProjectShare(pid) * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
+                _projectPctText[pid] = new State<string>(pctText);
+            }
+        }
+        else
+        {
+            _openTasksCountText.Value = openText;
+            _myTasksCountText.Value = myText;
+            _inboxCountText.Value = inboxText;
+
+            for (int i = 0; i < _projects.Count; i++)
+            {
+                string pid = _projects[i].Id;
+                string pctText = ((int)Math.Round(ComputeProjectShare(pid) * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
+                GetProjectPctState(pid).Value = pctText;
+            }
         }
     }
 

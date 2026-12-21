@@ -436,23 +436,18 @@ public sealed partial class ProgressRingFidelityTests
 
     private sealed partial class ValueDriverHarness : Component
     {
-        private readonly State<double> _value = new(0.0);
-        private bool _seeded;
+        private State<double>? _value;
 
         public double Initial { get; set; }
         public ControlSize SizePreset { get; set; } = ControlSize.Large;
         public string? Label { get; set; }
         public ProgressRing? Ring { get; private set; }
 
-        public void SetValue(double next) => _value.Value = next;
+        public void SetValue(double next) => (_value ??= new(Initial)).Value = next;
 
         protected override Node Build()
         {
-            if (!_seeded)
-            {
-                _seeded = true;
-                _value.Value = Initial;
-            }
+            _value ??= new(Initial);
             var node = new ProgressRing
             {
                 Value = _value.Value,

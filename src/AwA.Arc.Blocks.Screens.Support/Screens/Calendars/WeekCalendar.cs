@@ -160,10 +160,10 @@ public sealed partial class WeekCalendar : Component
     public static List<WeekCalendarEvent> CreateDefaultEvents() => BuildDefaultEvents();
 
     // Isolated leaf signals — NEVER read .Value inside WeekCalendar.Build() so the main shell builds once!
-    private readonly State<string> _headerTitleState = new("");
-    private readonly State<string> _headerWeekState = new("");
-    private readonly State<string> _viewModeState = new("week");
-    private readonly State<bool> _canTodayState = new(false);
+    private State<string> _headerTitleState = new("");
+    private State<string> _headerWeekState = new("");
+    private State<string> _viewModeState = new("week");
+    private State<bool> _canTodayState = new(false);
     private readonly State<int> _sidebarVersionState = new(0);
     private readonly State<InspectorSnapshot?> _inspectorState = new((InspectorSnapshot?)null);
     private readonly State<ToastSnapshot?> _toastState = new((ToastSnapshot?)null);
@@ -411,10 +411,10 @@ public sealed partial class WeekCalendar : Component
         _cursorDate = _anchorDate;
         _miniMonth = new DateOnly(_anchorDate.Year, _anchorDate.Month, 1);
         _viewMode = NormalizeView(DefaultView);
-        _viewModeState.Value = _viewMode;
+        _viewModeState = new(_viewMode);
 
         RecomputeVisibleDays();
-        SyncHeaderSignals();
+        SyncHeaderSignals(seed: true);
     }
 
     // ----------------------------------------------------------------- Build (runs once!)
@@ -1161,7 +1161,7 @@ public sealed partial class WeekCalendar : Component
         _layoutDirty = true;
     }
 
-    private void SyncHeaderSignals()
+    private void SyncHeaderSignals(bool seed = false)
     {
         if (_visibleDays.Length == 0) return;
         var first = _visibleDays[0];
@@ -1186,9 +1186,20 @@ public sealed partial class WeekCalendar : Component
         }
 
         int isoWeek = ISOWeek.GetWeekOfYear(first.ToDateTime(TimeOnly.MinValue));
-        _headerTitleState.Value = title;
-        _headerWeekState.Value = "Week " + isoWeek.ToString(CultureInfo.InvariantCulture);
-        _canTodayState.Value = Array.IndexOf(_visibleDays, _today) < 0;
+        string weekText = "Week " + isoWeek.ToString(CultureInfo.InvariantCulture);
+        bool canToday = Array.IndexOf(_visibleDays, _today) < 0;
+        if (seed)
+        {
+            _headerTitleState = new(title);
+            _headerWeekState = new(weekText);
+            _canTodayState = new(canToday);
+        }
+        else
+        {
+            _headerTitleState.Value = title;
+            _headerWeekState.Value = weekText;
+            _canTodayState.Value = canToday;
+        }
     }
 
     private void BumpSidebar()
@@ -3925,7 +3936,7 @@ public sealed partial class WeekCalendar : Component
 
     private sealed partial class InspectorLeaf : Component
     {
-        private readonly State<bool> _copied = new(false);
+        private State<bool> _copied = new(false);
         private string? _copiedForEventId;
 
         public WeekCalendar Owner { get; set; } = null!;
@@ -3940,7 +3951,7 @@ public sealed partial class WeekCalendar : Component
             if (!string.Equals(_copiedForEventId, ev.Id, StringComparison.Ordinal))
             {
                 _copiedForEventId = ev.Id;
-                if (_copied.Peek()) _copied.Value = false;
+                if (_copied.Peek()) _copied = new(false);
             }
             bool copied = _copied.Value;
 

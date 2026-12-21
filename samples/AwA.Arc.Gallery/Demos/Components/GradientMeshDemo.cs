@@ -208,18 +208,13 @@ public static partial class GradientMeshDemo
     /// </summary>
     public sealed partial class BackgroundModeDemo : Component
     {
-        private readonly State<int> _moodIndex = new(0);
+        private State<int>? _moodIndex;
 
         public int InitialMood { get; set; }
-        private bool _appliedInitial;
 
         protected override Node Build()
         {
-            if (!_appliedInitial)
-            {
-                _appliedInitial = true;
-                if (InitialMood != 0) _moodIndex.Value = InitialMood;
-            }
+            _moodIndex ??= new(InitialMood);
             int mood = _moodIndex.Value;
             bool dark = ArcThemeManager.Tokens.IsDark;
             var (baseColor, grain, points) = CreateMood(mood, dark);

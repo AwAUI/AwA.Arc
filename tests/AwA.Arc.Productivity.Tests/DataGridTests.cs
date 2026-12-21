@@ -60,6 +60,25 @@ public sealed class DataGridTests
     }
 
     [Fact]
+    public void DataGrid_InitialDensityAndHiddenColumns_AreAppliedWithoutBuildWrites()
+    {
+        using var host = new ProductivityHost(1200, 640);
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
+        var store = CreateSampleStore(5);
+        store.Columns[1].Hidden = true;
+        var grid = new AwA.Arc.DataGrid.DataGrid { Store = store, DefaultDensity = DataGridDensity.Compact };
+
+        host.Mount(grid);
+
+        Assert.Empty(diagnostics);
+        var state = grid.GetLayoutState();
+        Assert.Equal(DataGridDensity.Compact, state.Density);
+        Assert.NotNull(state.HiddenColumns);
+        Assert.Contains(store.Columns[1].Key, state.HiddenColumns);
+    }
+
+    [Fact]
     public void StoreAndView_Virtualization_10000Rows_SortingFilteringGroupingPinning()
     {
         var store = CreateSampleStore(rowCount: 10_000);

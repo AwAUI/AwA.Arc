@@ -33,7 +33,7 @@ public sealed partial class RaceBarChart : Component
 
     private readonly RaceBarEngine _engine = new();
     private readonly RaceBarRenderer _renderer = new();
-    private readonly State<ChromeState> _chrome = new(new ChromeState(false, false, false, 1.0, 0));
+    private State<ChromeState> _chrome = new(new ChromeState(false, false, false, 1.0, 0));
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _timelineRef = new();
     private readonly List<RaceBarTooltipRow> _tooltipRows = new(3);
@@ -82,6 +82,9 @@ public sealed partial class RaceBarChart : Component
     private double _lastPropSpeed = 1.0;
     private int _lastBarCount = -1;
     private int _buildCount;
+    private RaceBarFrameChangedEventArgs? _pendingFrameEvent;
+    private RaceBarPlayingChangedEventArgs? _pendingPlayingEvent;
+    private int _pendingCallbackVersion;
 
     // Cached delegates (zero per-Build closure churn)
     private Action<DrawingSurfacePaintContext>? _paintStageDelegate;
@@ -443,9 +446,8 @@ public sealed partial class RaceBarChart : Component
     {
         _buildCount++;
         var tokens = ArcThemeManager.Tokens;
-        var chrome = _chrome.Value;
-
         SyncFromProps(tokens);
+        var chrome = _chrome.Value;
 
         UseEffect(() =>
         {
@@ -472,6 +474,23 @@ public sealed partial class RaceBarChart : Component
             SyncAccessibilityAttributes();
             return null;
         });
+
+        UseEffect(() =>
+        {
+            if (_pendingFrameEvent is { } frameEvt)
+            {
+                _pendingFrameEvent = null;
+                FrameChanged?.Invoke(frameEvt);
+                OnFrameIndexChanged?.Invoke(frameEvt.Index);
+            }
+            if (_pendingPlayingEvent is { } playEvt)
+            {
+                _pendingPlayingEvent = null;
+                PlayingChanged?.Invoke(playEvt);
+                OnPlayingChanged?.Invoke(playEvt.IsPlaying);
+            }
+            return null;
+        }, _pendingCallbackVersion);
 
         _paintStageDelegate ??= PaintStageSurface;
         _paintTimelineDelegate ??= PaintTimelineSurface;
@@ -718,11 +737,20 @@ public sealed partial class RaceBarChart : Component
             {
                 int initial = FrameIndex ?? DefaultFrameIndex;
                 _frameIndex = _engine.FrameCount == 0 ? 0 : Math.Clamp(initial, 0, _engine.FrameCount - 1);
+                bool initialPlaying = IsPlaying.HasValue
+                    ? IsPlaying.Value && _engine.FrameCount > 1
+                    : EffectiveAutoPlay && MotionLevel == ArcMotionLevel.Full && _engine.FrameCount > 1;
+                _isPlaying = initialPlaying;
+                if (_isPlaying && _frameIndex >= _engine.FrameCount - 1)
+                {
+                    _frameIndex = 0;
+                }
                 _engine.Position = _frameIndex;
                 _engine.SetPeriod(CurrentPeriod, 1, ArcMotionLevel.Off);
                 _engine.Place(barCount, _readingItem, TickCount);
                 _lastPropFrameIndex = FrameIndex;
                 _lastPropIsPlaying = IsPlaying;
+                _initialized = _engine.FrameCount > 0;
             }
             else
             {
@@ -787,7 +815,7 @@ public sealed partial class RaceBarChart : Component
                 int target = Math.Clamp(FrameIndex.Value, 0, _engine.FrameCount - 1);
                 if (target != _frameIndex)
                 {
-                    SetFrameIndexInternal(target, fromPlayback: false, notifyCallbacks: true);
+                    SetFrameIndexInternal(target, fromPlayback: false, notifyCallbacks: true, fromBuild: true);
                 }
             }
         }
@@ -798,9 +826,11 @@ public sealed partial class RaceBarChart : Component
             _lastPropIsPlaying = IsPlaying;
             if (IsPlaying.Value != _isPlaying)
             {
-                SetPlayingInternal(IsPlaying.Value, silent: false);
+                SetPlayingInternal(IsPlaying.Value, silent: false, fromBuild: true);
             }
         }
+
+        SyncChromeStateIfNeeded(fromBuild: true);
     }
 
     private int ComputeDataFingerprint()
@@ -866,7 +896,7 @@ public sealed partial class RaceBarChart : Component
 
     // ---- Timeline & Playback State Machine (1:1 TKCode.Arc) ----------------------------------------------------
 
-    private void SetFrameIndexInternal(int value, bool fromPlayback, bool notifyCallbacks = true)
+    private void SetFrameIndexInternal(int value, bool fromPlayback, bool notifyCallbacks = true, bool fromBuild = false)
     {
         if (_engine.FrameCount == 0) return;
         int clamped = Math.Clamp(value, 0, _engine.FrameCount - 1);
@@ -902,20 +932,29 @@ public sealed partial class RaceBarChart : Component
 
         SyncRowAnchorAttributes();
         SyncAccessibilityAttributes();
-        SyncChromeStateIfNeeded();
+        SyncChromeStateIfNeeded(fromBuild: fromBuild);
 
         if (notifyCallbacks && clamped != old)
         {
             int leaderIdx = _engine.LeaderOf(clamped);
             var leader = leaderIdx >= 0 ? _engine.Items[leaderIdx] : null;
-            FrameChanged?.Invoke(new RaceBarFrameChangedEventArgs(old, clamped, _engine.Frames[clamped].Period, leader));
-            OnFrameIndexChanged?.Invoke(clamped);
+            var args = new RaceBarFrameChangedEventArgs(old, clamped, _engine.Frames[clamped].Period, leader);
+            if (fromBuild)
+            {
+                _pendingFrameEvent = args;
+                _pendingCallbackVersion++;
+            }
+            else
+            {
+                FrameChanged?.Invoke(args);
+                OnFrameIndexChanged?.Invoke(clamped);
+            }
         }
 
         Repaint();
     }
 
-    private void SetPlayingInternal(bool playing, bool silent = false)
+    private void SetPlayingInternal(bool playing, bool silent = false, bool fromBuild = false)
     {
         if (playing == _isPlaying) return;
 
@@ -924,7 +963,7 @@ public sealed partial class RaceBarChart : Component
             if (_engine.FrameCount <= 1)
             {
                 _isPlaying = false;
-                SyncChromeStateIfNeeded();
+                SyncChromeStateIfNeeded(fromBuild: fromBuild);
                 return;
             }
             _isPlaying = true;
@@ -933,7 +972,7 @@ public sealed partial class RaceBarChart : Component
             if (CurrentFrameIndex >= _engine.FrameCount - 1)
             {
                 // Pressing play on the last period replays from the start
-                SetFrameIndexInternal(0, fromPlayback: false);
+                SetFrameIndexInternal(0, fromPlayback: false, notifyCallbacks: true, fromBuild: fromBuild);
             }
             else
             {
@@ -952,7 +991,7 @@ public sealed partial class RaceBarChart : Component
                 int next = Math.Clamp((int)Math.Ceiling(_engine.Position - 1e-6), 0, Math.Max(0, _engine.FrameCount - 1));
                 if (next != CurrentFrameIndex)
                 {
-                    SetFrameIndexInternal(next, fromPlayback: false);
+                    SetFrameIndexInternal(next, fromPlayback: false, notifyCallbacks: true, fromBuild: fromBuild);
                 }
                 else if (Math.Abs(_engine.Position - next) > 1e-6)
                 {
@@ -968,13 +1007,22 @@ public sealed partial class RaceBarChart : Component
         }
 
         _lastPropIsPlaying = IsPlaying.HasValue ? _isPlaying : _lastPropIsPlaying;
-        SyncChromeStateIfNeeded();
+        SyncChromeStateIfNeeded(fromBuild: fromBuild);
         SyncAccessibilityAttributes();
 
         if (!silent)
         {
-            PlayingChanged?.Invoke(new RaceBarPlayingChangedEventArgs(_isPlaying, CurrentFrameIndex));
-            OnPlayingChanged?.Invoke(_isPlaying);
+            var args = new RaceBarPlayingChangedEventArgs(_isPlaying, CurrentFrameIndex);
+            if (fromBuild)
+            {
+                _pendingPlayingEvent = args;
+                _pendingCallbackVersion++;
+            }
+            else
+            {
+                PlayingChanged?.Invoke(args);
+                OnPlayingChanged?.Invoke(_isPlaying);
+            }
         }
     }
 
@@ -1511,7 +1559,7 @@ public sealed partial class RaceBarChart : Component
         }
     }
 
-    private void SyncChromeStateIfNeeded(bool syncHeight = false)
+    private void SyncChromeStateIfNeeded(bool syncHeight = false, bool fromBuild = false)
     {
         var cur = _chrome.Peek();
         bool canPlay = IsReady && _engine.FrameCount > 1;
@@ -1521,7 +1569,14 @@ public sealed partial class RaceBarChart : Component
         var next = new ChromeState(_isPlaying, atEnd, narrow, EffectiveSpeed, roundedH);
         if (next != cur)
         {
-            _chrome.Value = next;
+            if (fromBuild)
+            {
+                _chrome = new(next);
+            }
+            else
+            {
+                _chrome.Value = next;
+            }
         }
     }
 

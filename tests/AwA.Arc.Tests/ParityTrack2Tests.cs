@@ -211,6 +211,7 @@ public sealed class ParityTrack2Tests
         });
 
         Assert.NotNull(host.FindBySlot("arc-number-filter-input"));
+        Assert.Empty(host.Diagnostics);
         Assert.NotNull(host.FindBySlot("arc-number-filter-upper"));
 
         var opBtn = host.FindBySlot("arc-number-filter-operator");

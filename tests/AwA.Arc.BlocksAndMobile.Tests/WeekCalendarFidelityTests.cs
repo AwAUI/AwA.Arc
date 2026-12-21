@@ -184,6 +184,8 @@ public sealed class WeekCalendarFidelityTests
         WeekCalendar? cal = null;
         TimeSpan inputTime = TimeSpan.FromSeconds(1);
 
+        var diagnostics = new List<UIDiagnostic>();
+        host.Root.Diagnostic += diagnostics.Add;
         host.Mount(new WeekCalendar
         {
             MotionLevel = ArcMotionLevel.Reduced,
@@ -300,6 +302,12 @@ public sealed class WeekCalendarFidelityTests
         Assert.Equal("pending", cal.Events.Single(e => e.Id == "wk-tue-mateo").Rsvp);
         Assert.False(cal.HasUndoToast);
         Assert.Equal(buildsBefore, cal.BuildCount);
+
+        // The copied state belongs to the previous meeting.
+        cal.OpenEvent("wk-tue-stripe");
+        host.Frame();
+        Assert.NotNull(FindExactButton(host, "Copy link"));
+        Assert.Empty(diagnostics);
 
         // Delete + Undo restores deleted event
         cal.OpenEvent("wk-tue-dentist");

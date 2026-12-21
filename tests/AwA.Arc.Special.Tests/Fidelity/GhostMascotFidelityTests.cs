@@ -19,9 +19,52 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 /// zero per-frame DOM rebuilds across 150+ frames, and clean unmount clock stop.
 /// </summary>
 [Collection("SpecialTheme")]
-public sealed class GhostMascotFidelityTests
+public sealed partial class GhostMascotFidelityTests
 {
     private const double Frame = 1.0 / 60.0;
+
+    private sealed partial class GhostStatusHarness : Component
+    {
+        private State<GhostMascotStatus>? _status;
+        public GhostMascotStatus InitialStatus { get; set; } = GhostMascotStatus.Thinking;
+        public GhostMascot? Mascot { get; private set; }
+
+        public void SetStatus(GhostMascotStatus next) => (_status ??= new(InitialStatus)).Value = next;
+
+        protected override Node Build()
+        {
+            _status ??= new(InitialStatus);
+            return new GhostMascot
+            {
+                Status = _status.Value,
+                MotionLevelOverride = ArcMotionLevel.Off,
+                OnReady = m => Mascot = m,
+            };
+        }
+    }
+
+    [Fact]
+    public void GhostMascot_FirstFrame_AndControlledUpdates_RenderRealStatusWithoutBuildWrites()
+    {
+        using var host = new SpecialTestHost(width: 480f, height: 360f);
+        var harness = new GhostStatusHarness { InitialStatus = GhostMascotStatus.Thinking };
+        host.Root.Mount(harness);
+        host.Root.RunFrame();
+
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+        Assert.False(host.Root.NeedsFrame);
+        var label = host.FindBySlot("arc-ghost-mascot-label");
+        Assert.NotNull(label);
+        Assert.Equal("Thinking", label!.TextContent);
+        Assert.Equal("thinking", host.FindBySlot("arc-ghost-mascot")?.GetAttribute("data-status"));
+
+        harness.SetStatus(GhostMascotStatus.Done);
+        host.Root.RunFrame();
+
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+        Assert.Equal("Done", host.FindBySlot("arc-ghost-mascot-label")?.TextContent);
+        Assert.Equal("done", host.FindBySlot("arc-ghost-mascot")?.GetAttribute("data-status"));
+    }
 
     private static void Run(GhostMascot ghost, double seconds)
     {

@@ -32,7 +32,7 @@ public sealed partial class ChordDiagram : Component
     }
 
     // Discrete selection state (only mutates on explicit click/key lock or controlled ActiveGroupId change)
-    private readonly State<string?> _activeGroupId = new((string?)null);
+    private State<string?> _activeGroupId = new((string?)null);
     private readonly Ref<Element> _surfaceRef = new();
     private readonly ChordDiagramRenderer _renderer = new();
     private readonly ChordSpringArray _springs = new();
@@ -346,12 +346,12 @@ public sealed partial class ChordDiagram : Component
             _defaultActiveApplied = true;
             if (ActiveGroupId is not null)
             {
-                _activeGroupId.Value = ActiveGroupId;
+                _activeGroupId = new(ActiveGroupId);
                 _lastPropActiveGroupId = ActiveGroupId;
             }
             else if (DefaultActiveGroupId is not null)
             {
-                _activeGroupId.Value = DefaultActiveGroupId;
+                _activeGroupId = new(DefaultActiveGroupId);
             }
         }
         else if (!string.Equals(_lastPropActiveGroupId, ActiveGroupId, StringComparison.Ordinal))
@@ -359,7 +359,7 @@ public sealed partial class ChordDiagram : Component
             _lastPropActiveGroupId = ActiveGroupId;
             if (!string.Equals(_activeGroupId.Peek(), ActiveGroupId, StringComparison.Ordinal))
             {
-                _activeGroupId.Value = ActiveGroupId;
+                _activeGroupId = new(ActiveGroupId);
             }
         }
 

@@ -1,3 +1,4 @@
+using AwA.Arc.AdvancedCharts;
 using AwA.Arc.Blocks;
 using AwA.Arc.Gallery;
 using AwA.Arc.Gallery.Catalog;
@@ -17,6 +18,36 @@ public sealed class GallerySmokeTests
     static GallerySmokeTests()
     {
         new ArcGalleryApp().Initialize();
+    }
+
+    [Fact]
+    public void GalleryControls_NonDefaultInitialValuesDoNotWriteStateDuringBuild()
+    {
+        using var host = new ArcTestHost();
+        var chord = new ChordDiagram { DefaultActiveGroupId = "design" };
+        var sankey = new SankeyFlow { IsParticlesEnabled = false };
+        var mesh = new AwA.Arc.GradientMesh.GradientMesh { SelectedPointIndex = 1 };
+
+        host.Mount(chord);
+        Assert.Equal("design", chord.CurrentActiveGroupId);
+        host.Mount(sankey);
+        Assert.False(sankey.CurrentParticlesEnabled);
+        host.Mount(mesh);
+        Assert.Equal(1, mesh.CurrentSelectedIndex);
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
+    }
+
+    [Theory]
+    [InlineData("ghost-mascot")]
+    [InlineData("workflow-canvas")]
+    [InlineData("a2ui-surface")]
+    [InlineData("video-player")]
+    public void GalleryPage_InitialPropsDoNotWriteStateDuringBuild(string slug)
+    {
+        using var host = new ArcTestHost(width: 1380f, height: 880f);
+        var entry = GalleryCatalog.AllComponents.Single(e => e.Slug == slug);
+        host.Mount(new GalleryPageView { Entry = entry, Toasts = new ToastStore() });
+        Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
     }
 
     [Fact]

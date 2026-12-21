@@ -183,9 +183,9 @@ public sealed partial class MonthCalendar : Component
     private readonly State<bool> _sidebarDrawerOpen = new(false);
     private readonly State<bool> _rightDrawerOpen = new(false);
     private readonly State<string> _searchQueryState = new("");
-    private readonly State<string> _headerTitle = new("November 2026");
-    private readonly State<string> _headerMeta = new("");
-    private readonly State<string> _headerBreadcrumb = new("Calendar");
+    private State<string> _headerTitle = new("November 2026");
+    private State<string> _headerMeta = new("");
+    private State<string> _headerBreadcrumb = new("Calendar");
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _rootRef = new();
@@ -1277,11 +1277,11 @@ public sealed partial class MonthCalendar : Component
             _selectedDate = _today;
             _focusedDate = _today;
         }
-        UpdateHeaderBindings();
+        UpdateHeaderBindings(seed: true);
         RebuildWeeksIfDirty();
     }
 
-    private void UpdateHeaderBindings()
+    private void UpdateHeaderBindings(bool seed = false)
     {
         string? teammateId = GetActiveTeammateFilter();
         string breadcrumb = _activeView switch
@@ -1330,9 +1330,18 @@ public sealed partial class MonthCalendar : Component
                 : total.ToString(CultureInfo.InvariantCulture) + (total == 1 ? " event" : " events");
         }
 
-        _headerBreadcrumb.Value = breadcrumb;
-        _headerTitle.Value = title;
-        _headerMeta.Value = meta;
+        if (seed)
+        {
+            _headerBreadcrumb = new(breadcrumb);
+            _headerTitle = new(title);
+            _headerMeta = new(meta);
+        }
+        else
+        {
+            _headerBreadcrumb.Value = breadcrumb;
+            _headerTitle.Value = title;
+            _headerMeta.Value = meta;
+        }
     }
 
     // ----------------------------------------------------------------- 60Hz Animation Loop (Zero Idle Timers)

@@ -95,9 +95,10 @@ public sealed partial class BranchGraph : Component
 
     private readonly Ref<Element> _stageRef = new();
     private readonly BranchGraphStageEngine _engine = new();
-    private readonly State<BranchGraphStrategy> _strategy = new(BranchGraphStrategy.Before);
-    private readonly State<bool> _playing = new(true);
+    private State<BranchGraphStrategy> _strategy = new(BranchGraphStrategy.Before);
+    private State<bool> _playing = new(true);
     private readonly State<bool> _narrow = new(false);
+    private bool _stateSeeded;
 
     private BranchGraphModel? _model;
     private IReadOnlyList<BranchGraphCommit> _history = Array.Empty<BranchGraphCommit>();
@@ -172,13 +173,19 @@ public sealed partial class BranchGraph : Component
     protected override void OnMount()
     {
         BranchGraphStrategy initial = Strategy ?? DefaultStrategy;
-        _strategy.Value = initial;
+        if (_strategy.Peek() != initial)
+        {
+            _strategy.Value = initial;
+        }
         _lastControlledStrategy = Strategy;
         RebuildModel(initial, isMount: true);
 
         bool canAutoPlay = AutoPlay && !StartsFinished && !Strategy.HasValue && IsFullMotion && _model is { MergeItem: >= 0 };
         _cycle = canAutoPlay;
-        _playing.Value = canAutoPlay;
+        if (_playing.Peek() != canAutoPlay)
+        {
+            _playing.Value = canAutoPlay;
+        }
         _cycleStep = 0;
         _dwellRemaining = DwellSeconds;
 
@@ -328,10 +335,25 @@ public sealed partial class BranchGraph : Component
 
     private void SyncProps()
     {
-        int key = ComputeModelKey();
-        if (_model is null || key != _modelKey)
+        if (!_stateSeeded)
         {
-            RebuildModel(Strategy ?? _strategy.Peek(), isMount: false);
+            _stateSeeded = true;
+            BranchGraphStrategy initial = Strategy ?? DefaultStrategy;
+            if (_strategy.Peek() != initial)
+            {
+                _strategy = new(initial);
+            }
+            _lastControlledStrategy = Strategy;
+            RebuildModel(initial, isMount: false);
+
+            bool canAutoPlay = AutoPlay && !StartsFinished && !Strategy.HasValue && IsFullMotion && _model is { MergeItem: >= 0 };
+            _cycle = canAutoPlay;
+            if (_playing.Peek() != canAutoPlay)
+            {
+                _playing = new(canAutoPlay);
+            }
+            _cycleStep = 0;
+            _dwellRemaining = DwellSeconds;
             if (StartsFinished || !Animates)
             {
                 _engine.ShowAll();
@@ -342,16 +364,40 @@ public sealed partial class BranchGraph : Component
             }
             EnsureLoop();
         }
-
-        if (Strategy != _lastControlledStrategy)
+        else
         {
-            _lastControlledStrategy = Strategy;
-            if (Strategy.HasValue)
+            int key = ComputeModelKey();
+            if (_model is null || key != _modelKey)
             {
-                StopCycle();
-                _strategy.Value = Strategy.Value;
-                _engine.GoTo(Strategy.Value, Animates);
+                RebuildModel(Strategy ?? _strategy.Peek(), isMount: false);
+                if (StartsFinished || !Animates)
+                {
+                    _engine.ShowAll();
+                }
+                else
+                {
+                    _engine.StartSweep(animates: true);
+                }
                 EnsureLoop();
+            }
+
+            if (Strategy != _lastControlledStrategy)
+            {
+                _lastControlledStrategy = Strategy;
+                if (Strategy.HasValue)
+                {
+                    _cycle = false;
+                    if (_playing.Peek())
+                    {
+                        _playing = new(false);
+                    }
+                    if (_strategy.Peek() != Strategy.Value)
+                    {
+                        _strategy = new(Strategy.Value);
+                    }
+                    _engine.GoTo(Strategy.Value, Animates);
+                    EnsureLoop();
+                }
             }
         }
 

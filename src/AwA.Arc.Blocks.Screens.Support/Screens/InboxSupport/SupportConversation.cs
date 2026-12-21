@@ -227,14 +227,14 @@ public sealed partial class SupportConversation : Component
     private readonly State<int> _toastVersion = new(0);
 
     // Live bound badge counts
-    private readonly State<string> _inboxCountText = new("4");
-    private readonly State<string> _mentionsCountText = new("2");
-    private readonly State<string> _unassignedCountText = new("1");
-    private readonly State<string> _allOpenCountText = new("6");
-    private readonly State<string> _snoozedCountText = new("1");
-    private readonly State<string> _schedulingCountText = new("3");
-    private readonly State<string> _billingCountText = new("2");
-    private readonly State<string> _messagingCountText = new("1");
+    private State<string> _inboxCountText = new("4");
+    private State<string> _mentionsCountText = new("2");
+    private State<string> _unassignedCountText = new("1");
+    private State<string> _allOpenCountText = new("6");
+    private State<string> _snoozedCountText = new("1");
+    private State<string> _schedulingCountText = new("3");
+    private State<string> _billingCountText = new("2");
+    private State<string> _messagingCountText = new("1");
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
@@ -1249,7 +1249,7 @@ public sealed partial class SupportConversation : Component
         _itemEnterCur = 1.0;
         _itemEnterVel = 0.0;
 
-        SyncCounts();
+        SyncCounts(seed: true);
     }
 
     private void OpenConversationInternal(string id, bool clearUnread, bool animate)
@@ -1306,7 +1306,7 @@ public sealed partial class SupportConversation : Component
         BumpToast();
     }
 
-    private void SyncCounts()
+    private void SyncCounts(bool seed = false)
     {
         int inbox = CountNav("inbox");
         int mentions = CountNav("mentions");
@@ -1317,14 +1317,37 @@ public sealed partial class SupportConversation : Component
         int billing = CountNav("team-billing");
         int msg = CountNav("team-messaging");
 
-        _inboxCountText.Value = inbox > 0 ? inbox.ToString(CultureInfo.InvariantCulture) : "";
-        _mentionsCountText.Value = mentions > 0 ? mentions.ToString(CultureInfo.InvariantCulture) : "";
-        _unassignedCountText.Value = unassigned > 0 ? unassigned.ToString(CultureInfo.InvariantCulture) : "";
-        _allOpenCountText.Value = allOpen > 0 ? allOpen.ToString(CultureInfo.InvariantCulture) : "";
-        _snoozedCountText.Value = snoozed > 0 ? snoozed.ToString(CultureInfo.InvariantCulture) : "";
-        _schedulingCountText.Value = sched > 0 ? sched.ToString(CultureInfo.InvariantCulture) : "";
-        _billingCountText.Value = billing > 0 ? billing.ToString(CultureInfo.InvariantCulture) : "";
-        _messagingCountText.Value = msg > 0 ? msg.ToString(CultureInfo.InvariantCulture) : "";
+        string inboxText = inbox > 0 ? inbox.ToString(CultureInfo.InvariantCulture) : "";
+        string mentionsText = mentions > 0 ? mentions.ToString(CultureInfo.InvariantCulture) : "";
+        string unassignedText = unassigned > 0 ? unassigned.ToString(CultureInfo.InvariantCulture) : "";
+        string allOpenText = allOpen > 0 ? allOpen.ToString(CultureInfo.InvariantCulture) : "";
+        string snoozedText = snoozed > 0 ? snoozed.ToString(CultureInfo.InvariantCulture) : "";
+        string schedText = sched > 0 ? sched.ToString(CultureInfo.InvariantCulture) : "";
+        string billingText = billing > 0 ? billing.ToString(CultureInfo.InvariantCulture) : "";
+        string msgText = msg > 0 ? msg.ToString(CultureInfo.InvariantCulture) : "";
+
+        if (seed)
+        {
+            _inboxCountText = new(inboxText);
+            _mentionsCountText = new(mentionsText);
+            _unassignedCountText = new(unassignedText);
+            _allOpenCountText = new(allOpenText);
+            _snoozedCountText = new(snoozedText);
+            _schedulingCountText = new(schedText);
+            _billingCountText = new(billingText);
+            _messagingCountText = new(msgText);
+        }
+        else
+        {
+            _inboxCountText.Value = inboxText;
+            _mentionsCountText.Value = mentionsText;
+            _unassignedCountText.Value = unassignedText;
+            _allOpenCountText.Value = allOpenText;
+            _snoozedCountText.Value = snoozedText;
+            _schedulingCountText.Value = schedText;
+            _billingCountText.Value = billingText;
+            _messagingCountText.Value = msgText;
+        }
     }
 
     private void BumpQueue() => _queueVersion.Value = _queueVersion.Peek() + 1;

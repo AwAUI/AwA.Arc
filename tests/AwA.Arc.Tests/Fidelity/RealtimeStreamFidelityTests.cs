@@ -27,7 +27,7 @@ namespace AwA.Arc.Tests.Fidelity;
 /// zero per-frame DOM rebuilds, official Gallery registration, and 2x Retina real-font visual PNG snapshots.
 /// </summary>
 [Collection("ArcTheme")]
-public sealed class RealtimeStreamFidelityTests
+public sealed partial class RealtimeStreamFidelityTests
 {
     private const string ShotDir = "/Users/token/.gemini/antigravity-cli/brain/6839cff4-3554-4b62-9bb5-3c4e5700bf78/scratch/shots";
     private static readonly DateTimeOffset s_anchor = new(2026, 11, 8, 14, 30, 0, TimeSpan.Zero);
@@ -277,6 +277,7 @@ public sealed class RealtimeStreamFidelityTests
         Assert.NotNull(sw);
         host.Click(sw);
         Assert.Contains("Held (Request).", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Assert.Empty(host.Diagnostics);
 
         // Mount QueueDepthDemo and verify non-empty visual pixels
         using var qHost = new ArcTestHost(width: 720f, height: 320f);
@@ -284,6 +285,77 @@ public sealed class RealtimeStreamFidelityTests
         for (int i = 0; i < 6; i++) qHost.AdvanceClock(16);
         using var bmp = qHost.RenderBitmap();
         Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 5000);
+    }
+
+    private sealed partial class ControlledPauseHarness : Component
+    {
+        private State<bool>? _paused;
+
+        public bool InitialPaused { get; set; }
+        public RealtimeStream? Stream { get; private set; }
+        public List<RealtimeStreamPausedChangedEventArgs> Events { get; } = [];
+
+        public void SetPaused(bool next) => (_paused ??= new(InitialPaused)).Value = next;
+
+        protected override Node Build()
+        {
+            _paused ??= new(InitialPaused);
+            var stream = new RealtimeStream
+            {
+                Label = "Controlled stream",
+                IsPaused = _paused.Value,
+                IsPauseOnHover = false,
+                OnPausedChanged = e => Events.Add(e),
+            };
+            Stream ??= stream;
+            return stream;
+        }
+    }
+
+    [Fact]
+    public void ControlledPause_SyncsInSameFrameWithoutBuildWrites()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 320f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Reduced });
+        try
+        {
+            var harness = new ControlledPauseHarness { InitialPaused = true };
+            host.Root.Mount(harness);
+            host.Root.RunFrame();
+
+            Assert.NotNull(harness.Stream);
+            Assert.True(harness.Stream!.IsHeld);
+            Assert.Equal(1, harness.Stream.BuildCount);
+            Assert.Equal("true", host.FindBySlot("arc-realtime-toggle")?.GetAttribute("aria-pressed"));
+            Assert.False(host.Root.NeedsFrame);
+            Assert.Empty(host.Diagnostics);
+
+            harness.SetPaused(false);
+            host.Root.RunFrame();
+
+            Assert.False(harness.Stream.IsHeld);
+            Assert.Equal(2, harness.Stream.BuildCount);
+            Assert.Equal("false", host.FindBySlot("arc-realtime-toggle")?.GetAttribute("aria-pressed"));
+            Assert.Single(harness.Events);
+            Assert.False(harness.Events[0].IsPaused);
+            Assert.False(host.Root.NeedsFrame);
+            Assert.Empty(host.Diagnostics);
+
+            harness.SetPaused(true);
+            host.Root.RunFrame();
+
+            Assert.True(harness.Stream.IsHeld);
+            Assert.Equal(3, harness.Stream.BuildCount);
+            Assert.Equal("true", host.FindBySlot("arc-realtime-toggle")?.GetAttribute("aria-pressed"));
+            Assert.Equal(2, harness.Events.Count);
+            Assert.True(harness.Events[1].IsPaused);
+            Assert.False(host.Root.NeedsFrame);
+            Assert.Empty(host.Diagnostics);
+        }
+        finally
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
     }
 
     [Fact]

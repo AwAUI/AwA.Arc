@@ -38,8 +38,8 @@ public sealed partial class NumberFilterBox : Component
     ];
 
     private readonly ControllableState<NumberFilterOperator> _operator = new();
-    private readonly State<string> _rawPrimary = new("");
-    private readonly State<string> _rawSecondary = new("");
+    private State<string> _rawPrimary = new("");
+    private State<string> _rawSecondary = new("");
     private double? _lastControlledPrimary;
     private double? _lastControlledSecondary;
 
@@ -114,12 +114,12 @@ public sealed partial class NumberFilterBox : Component
         if (Value != _lastControlledPrimary)
         {
             _lastControlledPrimary = Value;
-            _rawPrimary.Value = Value.HasValue ? Value.Value.ToString("0.####", CultureInfo.InvariantCulture) : "";
+            _rawPrimary = new(Value.HasValue ? Value.Value.ToString("0.####", CultureInfo.InvariantCulture) : "");
         }
         if (UpperValue != _lastControlledSecondary)
         {
             _lastControlledSecondary = UpperValue;
-            _rawSecondary.Value = UpperValue.HasValue ? UpperValue.Value.ToString("0.####", CultureInfo.InvariantCulture) : "";
+            _rawSecondary = new(UpperValue.HasValue ? UpperValue.Value.ToString("0.####", CultureInfo.InvariantCulture) : "");
         }
 
         string primaryText = _rawPrimary.Value;
