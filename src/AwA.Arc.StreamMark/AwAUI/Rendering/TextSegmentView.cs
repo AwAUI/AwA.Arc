@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -57,6 +58,7 @@ public sealed class TextSegmentView : ISelectableSegment
     private StreamingState? _lastRecordedStreaming;
     private IDisposable? _fadeTimer;
     private StreamingState? _subscribedStreaming;
+    private Action? _animationTickDelegate;
 
     public SegmentKey Key { get; private set; }
     public InlineContent Content => _content;
@@ -315,7 +317,11 @@ public sealed class TextSegmentView : ISelectableSegment
         }
         var now = StreamClock.Now;
         PruneExpiredBatches(streaming, now);
-        var hasRevealAnim = streaming.FadeEnabled
+        // Under heavy concurrent multi-stream load (>= 4 simultaneous streams on the same UIRoot),
+        // bypass intermediate fade frames and render text at full opacity directly.
+        var heavyMultiStream = ArcCoalescedClock.GetActiveStreamCount(_root) >= 4;
+        var hasRevealAnim = !heavyMultiStream
+            && streaming.FadeEnabled
             && streaming.RevealOptions.Kind != StreamRevealKind.None
             && _localBatches.Count > 0;
         var needsAnim = hasRevealAnim || (_isDocumentTail && streaming.IsActive && streaming.ShowCaret);
@@ -326,8 +332,15 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
         if (_fadeTimer is not null || _root?.Clock is not { } clock) return;
-        var interval = hasRevealAnim ? TimeSpan.FromMilliseconds(33) : TimeSpan.FromMilliseconds(500);
-        _fadeTimer = clock.Schedule(interval, OnAnimationTick);
+        _animationTickDelegate ??= OnAnimationTick;
+        if (hasRevealAnim)
+        {
+            _fadeTimer = ArcCoalescedClock.ScheduleOnce(_root, _animationTickDelegate, isStreamLoad: false);
+        }
+        else
+        {
+            _fadeTimer = clock.Schedule(TimeSpan.FromMilliseconds(500), _animationTickDelegate);
+        }
     }
 
     private void OnAnimationTick()
@@ -457,7 +470,7 @@ public sealed class TextSegmentView : ISelectableSegment
             return;
         }
         var options = streaming.RevealOptions;
-        if (options.Kind == StreamRevealKind.None || _localBatches.Count == 0)
+        if (options.Kind == StreamRevealKind.None || _localBatches.Count == 0 || ArcCoalescedClock.GetActiveStreamCount(_root) >= 4)
         {
             _layout.Paint(dc, origin);
             return;

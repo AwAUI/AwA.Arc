@@ -25,6 +25,7 @@ internal sealed class CodeBlockState : IDisposable
     private UIRoot? _root;
     private bool _tokensIsPrefixOfCode;
     private int _validTokenPrefixLines;
+    private int _cleanPrefixLines;
 
     private CodeBlockState(string? language, ISyntaxHighlighter? highlighter, HighlightThemeKind theme)
     {
@@ -39,6 +40,7 @@ internal sealed class CodeBlockState : IDisposable
     public HighlightThemeKind Theme { get; }
     public IReadOnlyList<int> LineStarts => _lineStarts;
     public int LineCount => _lineStarts.Count;
+    public int CleanPrefixLines => _cleanPrefixLines;
     public IReadOnlyList<ImmutableArray<HighlightToken>> Tokens { get; private set; } = [];
     public string TokensCode { get; private set; } = "";
     public event Action? HighlightUpdated;
@@ -83,6 +85,7 @@ internal sealed class CodeBlockState : IDisposable
                 // All complete lines strictly before the previously-last line remain identical
                 _validTokenPrefixLines = Math.Min(_validTokenPrefixLines, lastLine);
             }
+            _cleanPrefixLines = Math.Min(_cleanPrefixLines, lastLine);
         }
         else
         {
@@ -91,6 +94,7 @@ internal sealed class CodeBlockState : IDisposable
             _lineTexts.Clear();
             _tokensIsPrefixOfCode = false;
             _validTokenPrefixLines = 0;
+            _cleanPrefixLines = 0;
         }
         _ = isAppend;
         var rest = span[from..];
@@ -244,6 +248,7 @@ internal sealed class CodeBlockState : IDisposable
                     _tokensIsPrefixOfCode = false;
                     _validTokenPrefixLines = 0;
                 }
+                _cleanPrefixLines = 0;
                 HighlightUpdated?.Invoke();
             });
         }
@@ -263,6 +268,8 @@ internal sealed class CodeBlockState : IDisposable
         if (tokenLine.Length > 0 && tokenLine[^1] == '\r') tokenLine = tokenLine[..^1];
         return tokenLine.SequenceEqual(lineText.AsSpan()) ? Tokens[line] : default;
     }
+
+    internal void MarkLinesSynced(int lineCount) => _cleanPrefixLines = Math.Min(lineCount, _lineStarts.Count);
 
     public void Dispose()
     {

@@ -478,7 +478,21 @@ internal sealed class CodeTextView : ISelectableSegment
 
         var y = 0f;
         var maxW = 0f;
-        for (var i = 0; i < count; i++)
+        var fastPrefixCount = 0;
+        if (canReuse && !widthChanged && !gutterChanged)
+        {
+            var stateClean = Math.Max(0, _state.CleanPrefixLines - _lineStart);
+            fastPrefixCount = Math.Min(Math.Min(count, _prevLines.Count), stateClean);
+            for (var i = 0; i < fastPrefixCount; i++)
+            {
+                var reused = _prevLines[i];
+                _lines.Add(reused);
+                maxW = MathF.Max(maxW, MathF.Ceiling(reused.Layout.Width));
+                y += reused.Height;
+            }
+        }
+
+        for (var i = fastPrefixCount; i < count; i++)
         {
             var lineIdx = _lineStart + i;
             var lineText = _state.LineText(lineIdx);
@@ -561,6 +575,7 @@ internal sealed class CodeTextView : ISelectableSegment
             y += h;
         }
         _prevLines.Clear();
+        _state.MarkLinesSynced(_lineStart + count);
         _totalHeight = MathF.Max(lineHeight, y);
         _totalWidth = _gutterWidth + maxW;
     }

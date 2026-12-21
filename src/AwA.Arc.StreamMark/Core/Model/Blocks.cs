@@ -12,7 +12,7 @@ public readonly record struct SourceRange(int Start, int Length)
 /// 不可变的块模型。顶层块的 <see cref="Key"/> 为其在源码中的起始偏移：源码只追加，
 /// 所以同一个块在多次重解析之间 key 保持不变，渲染层据此复用控件。
 /// </summary>
-public abstract record MarkdownBlock
+public closed record MarkdownBlock
 {
     private ulong _cachedFingerprint;
 

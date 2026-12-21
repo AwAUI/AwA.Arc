@@ -1,4 +1,5 @@
 using System.Text;
+using AwA.Arc.Motion;
 using AwAUI.UI;
 using StreamMark.AwAUI.Rendering;
 using StreamMark.Core.Pacing;
@@ -27,6 +28,7 @@ public sealed class MarkdownStream : IDisposable
     private IDisposable? _clockTick;
     private CancellationTokenSource? _fallbackCts;
     private bool _tickScheduled;
+    private readonly Action _runScheduledAction;
 
     public MarkdownStream(
         StreamPacerOptions? pacing = null,
@@ -43,6 +45,7 @@ public sealed class MarkdownStream : IDisposable
         _smooth = smooth;
         Document = new StreamingDocument(profile);
         State = new StreamingState(effectiveReveal);
+        _runScheduledAction = RunScheduled;
     }
 
     public StreamingDocument Document { get; }
@@ -185,10 +188,10 @@ public sealed class MarkdownStream : IDisposable
         lock (_ingressLock) _tickScheduledLocked = true;
 
         var root = TryGetRoot();
-        if (root?.Clock is { } clock)
+        if (root?.Clock is not null)
         {
             _clockTick?.Dispose();
-            _clockTick = clock.Schedule(TimeSpan.FromMilliseconds(33), RunScheduled);
+            _clockTick = ArcCoalescedClock.ScheduleOnce(root, _runScheduledAction, isStreamLoad: true);
         }
         else
         {

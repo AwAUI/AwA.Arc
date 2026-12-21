@@ -23,11 +23,6 @@ internal sealed class ProgressRingRenderer
     private readonly PathBuilder _arcBuilder = new();
     private readonly TextLayout?[] _percentLayouts = new TextLayout?[101];
 
-    // Cached circle path (rebuilt only when bounds size or stroke thickness changes)
-    private VectorPath? _circlePath;
-    private Size _circleSize;
-    private float _circleThickness = float.NaN;
-
     // Cached text layout parameters
     private TextEngine? _lastTextEngine;
     private float _lastFontSize = float.NaN;
@@ -78,16 +73,17 @@ internal sealed class ProgressRingRenderer
             return;
         }
 
-        EnsureCirclePath(bounds, thickness);
         var center = bounds.Center;
         float radius = (side - thickness) * 0.5f;
+        var trackRect = new Rect(center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
+        var trackRoundRect = new RoundRect(trackRect, radius);
         var trackStroke = new Stroke(thickness, StrokeCap.Butt, StrokeJoin.Round);
         var roundStroke = new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round);
 
-        // 1. Circular background track
-        if (_circlePath is not null && state.TrackColor.A > 0f)
+        // 1. Circular background track via GPU analytic SDF rounded-rect (avoids CPU StrokePath capsule tessellation)
+        if (state.TrackColor.A > 0f)
         {
-            dc.StrokePath(_circlePath, state.TrackColor, trackStroke);
+            dc.StrokeRoundRect(trackRoundRect, state.TrackColor, trackStroke);
         }
 
         // 2. Indeterminate comet / breathing arc
@@ -114,10 +110,20 @@ internal sealed class ProgressRingRenderer
         double fraction = Math.Clamp(state.ShownPercent / 100.0, 0.0, 1.0);
         if (fraction > 0.0001)
         {
-            VectorPath arcPath;
-            if (fraction >= 0.9999 && _circlePath is not null)
+            double done = Math.Clamp(state.Doneness, 0.0, 1.0);
+            if (fraction >= 0.9999)
             {
-                arcPath = _circlePath;
+                if (done < 0.9999)
+                {
+                    dc.StrokeRoundRect(trackRoundRect, state.IndicatorColor, roundStroke);
+                }
+                if (done > 0.0001)
+                {
+                    Color completeColor = done >= 0.9999
+                        ? state.CompleteColor
+                        : Oklch.WithAlpha(state.CompleteColor, state.CompleteColor.A * done);
+                    dc.StrokeRoundRect(trackRoundRect, completeColor, roundStroke);
+                }
             }
             else
             {
@@ -125,20 +131,19 @@ internal sealed class ProgressRingRenderer
                 float sweepRad = (float)(fraction * Math.PI * 2.0);
                 _arcBuilder.Clear();
                 _arcBuilder.AddArc(center, radius, radius, startRad, sweepRad);
-                arcPath = _arcBuilder.ToPathShared();
-            }
+                var arcPath = _arcBuilder.ToPathShared();
 
-            double done = Math.Clamp(state.Doneness, 0.0, 1.0);
-            if (done < 0.9999)
-            {
-                dc.StrokePath(arcPath, state.IndicatorColor, roundStroke);
-            }
-            if (done > 0.0001)
-            {
-                Color completeColor = done >= 0.9999
-                    ? state.CompleteColor
-                    : Oklch.WithAlpha(state.CompleteColor, state.CompleteColor.A * done);
-                dc.StrokePath(arcPath, completeColor, roundStroke);
+                if (done < 0.9999)
+                {
+                    dc.StrokePath(arcPath, state.IndicatorColor, roundStroke);
+                }
+                if (done > 0.0001)
+                {
+                    Color completeColor = done >= 0.9999
+                        ? state.CompleteColor
+                        : Oklch.WithAlpha(state.CompleteColor, state.CompleteColor.A * done);
+                    dc.StrokePath(arcPath, completeColor, roundStroke);
+                }
             }
         }
 
@@ -210,21 +215,6 @@ internal sealed class ProgressRingRenderer
             dc.StrokePath(s_checkPath, checkColor, s_checkStroke);
             dc.Restore();
         }
-    }
-
-    private void EnsureCirclePath(Rect bounds, float thickness)
-    {
-        if (_circlePath is not null && _circleSize == bounds.Size && _circleThickness.Equals(thickness))
-        {
-            return;
-        }
-        float side = MathF.Min(bounds.Width, bounds.Height);
-        float radius = (side - thickness) * 0.5f;
-        var pb = new PathBuilder();
-        pb.AddCircle(bounds.Center, radius);
-        _circlePath = pb.ToPath();
-        _circleSize = bounds.Size;
-        _circleThickness = thickness;
     }
 
     private TextLayout? GetReadoutLayout(

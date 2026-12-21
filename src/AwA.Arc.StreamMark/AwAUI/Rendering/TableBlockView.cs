@@ -219,8 +219,17 @@ public sealed class TableBlockView : BlockView
 
         protected override Node Build()
         {
-            var style = Context.Style;
             var visible = Hovered.Value || Copied.Value;
+            if (!visible)
+            {
+                // Avoid painting hidden SVG icon buttons or pushing an opacity:0 layer for unhovered tables.
+                return new Div
+                {
+                    Style = FormattableString.Invariant($"height:{ActionBarHeight:F0}px;"),
+                };
+            }
+
+            var style = Context.Style;
             var copied = Copied.Value;
             var actions = new NodeList(4);
             MarkdownActionButton.AddPluginActions(actions, Context, BlockActionTargets.Table, Table, Owner);
@@ -228,7 +237,7 @@ public sealed class TableBlockView : BlockView
             actions.Add(MarkdownActionButton.Build(copied ? MarkdownIcons.Check : MarkdownIcons.Copy, copied ? "Copied" : "Copy as Markdown", style.SecondaryForegroundColor, style.HoverBackgroundColor, false, OnCopy));
             return new Div
             {
-                Style = FormattableString.Invariant($"display:flex;justify-content:flex-end;align-items:center;gap:2px;height:{ActionBarHeight:F0}px;opacity:{(visible ? "1" : "0")};"),
+                Style = FormattableString.Invariant($"display:flex;justify-content:flex-end;align-items:center;gap:2px;height:{ActionBarHeight:F0}px;"),
                 Children = actions,
             };
         }

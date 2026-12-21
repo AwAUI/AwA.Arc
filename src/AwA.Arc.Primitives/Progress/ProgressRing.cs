@@ -79,6 +79,7 @@ public sealed partial class ProgressRing : Component
 
     // UIClock animation loop
     private IDisposable? _loopTimer;
+    private IDisposable? _coalescedLoop;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
@@ -196,9 +197,9 @@ public sealed partial class ProgressRing : Component
     internal double IndeterminateAngle => ProgressRingMath.EvaluateIndeterminateAngle(_indeterminatePhase);
     internal double IndeterminateSweep => ProgressRingMath.EvaluateIndeterminateSweep(_indeterminatePhase, IsSpinning);
     internal double PulseOpacity => IsPulsing ? ProgressRingMath.EvaluatePulseOpacity(_pulsePhase) : 1.0;
-    internal bool IsSpinning => _indeterminate && _motionLevel == ArcMotionLevel.Full && (_loopTimer is not null || IsMounted);
-    internal bool IsPulsing => _indeterminate && _motionLevel == ArcMotionLevel.Reduced && (_loopTimer is not null || IsMounted);
-    internal bool IsAnimationLoopRunning => _loopTimer is not null;
+    internal bool IsSpinning => _indeterminate && _motionLevel == ArcMotionLevel.Full && (_loopTimer is not null || _coalescedLoop is not null || IsMounted);
+    internal bool IsPulsing => _indeterminate && _motionLevel == ArcMotionLevel.Reduced && (_loopTimer is not null || _coalescedLoop is not null || IsMounted);
+    internal bool IsAnimationLoopRunning => _loopTimer is not null || _coalescedLoop is not null;
     internal int BuildCount => _buildCount;
 
     protected override void OnUnmount()
@@ -512,7 +513,31 @@ public sealed partial class ProgressRing : Component
 
     private void EnsureLoop()
     {
-        if (_loopTimer is not null || Root?.Clock is not { } clock)
+        if (Root is not { Clock: { } clock } root)
+        {
+            return;
+        }
+
+        if (_indeterminate)
+        {
+            // Indeterminate spinners share one synchronized coalesced ticker per UIRoot (30/25/20 Hz)
+            // instead of N staggered 16 ms timers that force 60 fps full-window repaints.
+            _loopTimer?.Dispose();
+            _loopTimer = null;
+            if (_coalescedLoop is not null)
+            {
+                return;
+            }
+            _lastTickTime = clock.Now;
+            _hasLastTickTime = true;
+            _tickDelegate ??= OnMotionTick;
+            _coalescedLoop = ArcCoalescedClock.Subscribe(root, _tickDelegate);
+            return;
+        }
+
+        _coalescedLoop?.Dispose();
+        _coalescedLoop = null;
+        if (_loopTimer is not null)
         {
             return;
         }
@@ -526,14 +551,21 @@ public sealed partial class ProgressRing : Component
     {
         _loopTimer?.Dispose();
         _loopTimer = null;
+        _coalescedLoop?.Dispose();
+        _coalescedLoop = null;
         _hasLastTickTime = false;
     }
 
     private void OnMotionTick()
     {
-        _loopTimer = null;
+        bool fromCoalesced = _coalescedLoop is not null;
+        if (!fromCoalesced)
+        {
+            _loopTimer = null;
+        }
         if (!IsMounted)
         {
+            StopLoop();
             return;
         }
 
@@ -586,7 +618,13 @@ public sealed partial class ProgressRing : Component
 
         InvalidateSurfacePaint();
 
-        if (stillRunning && Root?.Clock is { } nextClock)
+        if (!stillRunning)
+        {
+            StopLoop();
+            return;
+        }
+
+        if (!fromCoalesced && Root?.Clock is { } nextClock)
         {
             _tickDelegate ??= OnMotionTick;
             _loopTimer = nextClock.Schedule(s_frameInterval, _tickDelegate);

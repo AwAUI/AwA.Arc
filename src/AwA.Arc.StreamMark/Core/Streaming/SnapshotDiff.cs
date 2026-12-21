@@ -23,9 +23,10 @@ public static class SnapshotDiff
     /// </summary>
     public static List<DiffOp> Compute(DocumentSnapshot? previous, DocumentSnapshot next)
     {
-        var ops = new List<DiffOp>();
         previous ??= DocumentSnapshot.Empty;
         var start = previous.SharesFrozenWith(next) ? Math.Min(previous.FrozenCount, next.FrozenCount) : 0;
+        var tailEstimate = Math.Max(4, Math.Max(previous.Count - start, next.Count - start));
+        List<DiffOp> ops = [with(capacity: tailEstimate)];
 
         int i = start, j = start, k = start;
         while (i < previous.Count && j < next.Count)

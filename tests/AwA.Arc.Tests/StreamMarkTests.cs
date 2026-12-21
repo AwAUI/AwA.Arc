@@ -440,4 +440,43 @@ public sealed class StreamMarkTests
         }
         Assert.True(fallbackLayers > 0);
     }
+
+    [Fact]
+    public void ArcCoalescedClock_CoalescesMultipleStreamsAndAdaptsCadence()
+    {
+        using var host = new ArcTestHost(width: 240f, height: 120f);
+        host.Mount(new Div());
+
+        var ticksA = 0;
+        var ticksB = 0;
+        using var subA = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => ticksA++, isStreamLoad: true);
+        using var subB = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => ticksB++, isStreamLoad: true);
+
+        Assert.Equal(2, AwA.Arc.Motion.ArcCoalescedClock.GetActiveStreamCount(host.Root));
+
+        // Both subscribers share a single 33 ms hub timer and fire synchronously in the same tick.
+        host.AdvanceClock(16);
+        Assert.Equal(0, ticksA);
+        Assert.Equal(0, ticksB);
+
+        host.AdvanceClock(20);
+        Assert.Equal(1, ticksA);
+        Assert.Equal(1, ticksB);
+
+        // With 6 concurrent streams, subsequent ticks adapt to 50 ms.
+        using var subC = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => { }, isStreamLoad: true);
+        using var subD = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => { }, isStreamLoad: true);
+        using var subE = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => { }, isStreamLoad: true);
+        using var subF = AwA.Arc.Motion.ArcCoalescedClock.Subscribe(host.Root, () => { }, isStreamLoad: true);
+        Assert.Equal(6, AwA.Arc.Motion.ArcCoalescedClock.GetActiveStreamCount(host.Root));
+
+        // Drain the previously-armed 33 ms tick so the new 50 ms schedule takes effect.
+        host.AdvanceClock(35);
+        var beforeAdaptive = ticksA;
+        host.AdvanceClock(35);
+        Assert.Equal(beforeAdaptive, ticksA);
+        host.AdvanceClock(20);
+        Assert.Equal(beforeAdaptive + 1, ticksA);
+        Assert.Equal(beforeAdaptive + 1, ticksB);
+    }
 }
