@@ -151,7 +151,7 @@ public sealed partial class DataGrid
                         _editSession.Cancel();
                         BumpRevision();
                     }
-                    else if (e.Key == "Enter" && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+                    else if (e.Key == "Enter" && ArcPlatformShortcuts.HasPrimaryModifier(e))
                     {
                         e.PreventDefault();
                         CommitActiveEditAndMove(store, view, moveDown: true, moveRight: false);

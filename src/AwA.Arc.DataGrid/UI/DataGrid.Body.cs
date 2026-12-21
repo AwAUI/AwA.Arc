@@ -1291,7 +1291,7 @@ public sealed partial class DataGrid
                 {
                     if (e.Button != PointerButtons.Left) return;
                     bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
-                    bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+                    bool ctrl = ArcPlatformShortcuts.HasPrimaryModifier(e.Modifiers);
                     _selection.SelectRow(displayRowIndex, visibleCols.Count, extend: shift, additive: ctrl);
                     OnSelectionChanged?.Invoke(_selection);
                     BumpRevision();
@@ -1810,7 +1810,7 @@ public sealed partial class DataGrid
                 OnClick = e =>
                 {
                     e.StopPropagation();
-                    bool multi = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift)) != 0;
+                    bool multi = ArcPlatformShortcuts.HasPrimaryModifier(e.Modifiers) || (e.Modifiers & KeyModifiers.Shift) != 0;
                     SetColumnAggregateOverride(col.Key, k, toggleMulti: multi);
                     if (!multi) _aggMenuTarget.Value = null;
                 },

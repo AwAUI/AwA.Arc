@@ -1166,7 +1166,7 @@ public sealed partial class ReportDesigner : Component
 
     private void HandleKeyDown(KeyEvent e)
     {
-        bool mod = e.HasPrimaryModifier || (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool mod = ArcPlatformShortcuts.HasPrimaryModifier(e);
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
         if (mod && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase))
         {

@@ -316,7 +316,7 @@ internal sealed partial class RichTextEditorSurface
                 e.PreventDefault();
                 e.StopPropagation();
                 _preferredCaretX = null;
-                Engine.MoveHorizontal(-1, extendSelection: shift, byWord: alt || (mod && !OperatingSystem.IsMacOS()));
+                Engine.MoveHorizontal(-1, extendSelection: shift, byWord: alt || (mod && !ArcPlatformShortcuts.IsApplePlatform));
                 _owner.SyncSlashMenuFromActiveBlock();
                 _owner.NotifyOverlayStateChanged();
                 return;
@@ -325,7 +325,7 @@ internal sealed partial class RichTextEditorSurface
                 e.PreventDefault();
                 e.StopPropagation();
                 _preferredCaretX = null;
-                Engine.MoveHorizontal(+1, extendSelection: shift, byWord: alt || (mod && !OperatingSystem.IsMacOS()));
+                Engine.MoveHorizontal(+1, extendSelection: shift, byWord: alt || (mod && !ArcPlatformShortcuts.IsApplePlatform));
                 _owner.SyncSlashMenuFromActiveBlock();
                 _owner.NotifyOverlayStateChanged();
                 return;

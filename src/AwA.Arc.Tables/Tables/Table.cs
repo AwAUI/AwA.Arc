@@ -1611,7 +1611,7 @@ public sealed partial class Table : Component
             return;
         }
 
-        if (e.HasPrimaryModifier && (e.PhysicalKey == PhysicalKey.KeyA || string.Equals(e.Key, "a", StringComparison.OrdinalIgnoreCase)))
+        if (ArcPlatformShortcuts.HasPrimaryModifier(e) && (e.PhysicalKey == PhysicalKey.KeyA || string.Equals(e.Key, "a", StringComparison.OrdinalIgnoreCase)))
         {
             if (ResolveSelectionMode() == TableSelectionMode.Multiple && total > 0)
             {

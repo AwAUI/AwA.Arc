@@ -647,7 +647,7 @@ public sealed partial class RecordEditor : Component
                 {
                     if (!isReadOnly &&
                         string.Equals(e.Key, "s", StringComparison.OrdinalIgnoreCase) &&
-                        (e.Modifiers.HasFlag(KeyModifiers.Control) || e.Modifiers.HasFlag(KeyModifiers.Meta)))
+                        ArcPlatformShortcuts.HasPrimaryModifier(e))
                     {
                         e.PreventDefault();
                         _ = SaveAsync();

@@ -354,7 +354,7 @@ public sealed partial class MindMap : Component
             OnWheel = e => SetZoom(_zoom + (e.DeltaY < 0 ? 0.1 : -0.1)),
             OnKeyDown = e =>
             {
-                bool mod = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+                bool mod = ArcPlatformShortcuts.HasPrimaryModifier(e);
                 if (mod && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase)) { if ((e.Modifiers & KeyModifiers.Shift) != 0) Redo(); else Undo(); }
                 else if (mod && string.Equals(e.Key, "y", StringComparison.OrdinalIgnoreCase)) Redo();
                 else if (e.Key == "Tab" && _selectedId is not null) AddChild(_selectedId);

@@ -97,19 +97,19 @@ public sealed partial class RichTextEditor
         row.Add(BuildToolbarDivider());
 
         // Inline marks
-        row.Add(ToolbarIconButton(ArcIcons.Bold, "Bold (Ctrl+B)", (activeMarks & RichTextMarks.Bold) != 0, false, () => ApplyMarkCommand(RichTextMarks.Bold)));
-        row.Add(ToolbarIconButton(ArcIcons.Italic, "Italic (Ctrl+I)", (activeMarks & RichTextMarks.Italic) != 0, false, () => ApplyMarkCommand(RichTextMarks.Italic)));
-        row.Add(ToolbarIconButton(ArcIcons.Underline, "Underline (Ctrl+U)", (activeMarks & RichTextMarks.Underline) != 0, false, () => ApplyMarkCommand(RichTextMarks.Underline)));
-        row.Add(ToolbarIconButton(ArcIcons.Strikethrough, "Strikethrough (Ctrl+Shift+X)", (activeMarks & RichTextMarks.Strikethrough) != 0, false, () => ApplyMarkCommand(RichTextMarks.Strikethrough)));
-        row.Add(ToolbarIconButton(ArcIcons.Code, "Inline Code (Ctrl+E)", (activeMarks & RichTextMarks.InlineCode) != 0, false, () => ApplyMarkCommand(RichTextMarks.InlineCode)));
-        row.Add(ToolbarIconButton(ArcIcons.Highlighter, "Highlight (Ctrl+Shift+H)", (activeMarks & RichTextMarks.Highlight) != 0, false, () => ApplyMarkCommand(RichTextMarks.Highlight)));
+        row.Add(ToolbarIconButton(ArcIcons.Bold, "Bold (" + ArcPlatformShortcuts.FormatPrimaryShortcut("B") + ")", (activeMarks & RichTextMarks.Bold) != 0, false, () => ApplyMarkCommand(RichTextMarks.Bold)));
+        row.Add(ToolbarIconButton(ArcIcons.Italic, "Italic (" + ArcPlatformShortcuts.FormatPrimaryShortcut("I") + ")", (activeMarks & RichTextMarks.Italic) != 0, false, () => ApplyMarkCommand(RichTextMarks.Italic)));
+        row.Add(ToolbarIconButton(ArcIcons.Underline, "Underline (" + ArcPlatformShortcuts.FormatPrimaryShortcut("U") + ")", (activeMarks & RichTextMarks.Underline) != 0, false, () => ApplyMarkCommand(RichTextMarks.Underline)));
+        row.Add(ToolbarIconButton(ArcIcons.Strikethrough, "Strikethrough (" + ArcPlatformShortcuts.FormatPrimaryShortcut("X", shift: true) + ")", (activeMarks & RichTextMarks.Strikethrough) != 0, false, () => ApplyMarkCommand(RichTextMarks.Strikethrough)));
+        row.Add(ToolbarIconButton(ArcIcons.Code, "Inline Code (" + ArcPlatformShortcuts.FormatPrimaryShortcut("E") + ")", (activeMarks & RichTextMarks.InlineCode) != 0, false, () => ApplyMarkCommand(RichTextMarks.InlineCode)));
+        row.Add(ToolbarIconButton(ArcIcons.Highlighter, "Highlight (" + ArcPlatformShortcuts.FormatPrimaryShortcut("H", shift: true) + ")", (activeMarks & RichTextMarks.Highlight) != 0, false, () => ApplyMarkCommand(RichTextMarks.Highlight)));
         row.Add(ToolbarIconButton(ArcIcons.Palette, "Text & Highlight Color", _showColorMenu.Value || hasColor, false, () =>
         {
             _showBlockMenu.Value = false;
             _showColorMenu.Value = !_showColorMenu.Peek();
             BumpChrome();
         }));
-        row.Add(ToolbarIconButton(ArcIcons.Link, "Link (Ctrl+K)", hasLink || _showLinkBar.Value, false, ToggleLinkBar));
+        row.Add(ToolbarIconButton(ArcIcons.Link, "Link (" + ArcPlatformShortcuts.FormatPrimaryShortcut("K") + ")", hasLink || _showLinkBar.Value, false, ToggleLinkBar));
         row.Add(ToolbarIconButton(ArcIcons.Eraser, "Clear Formatting", false, false, () =>
         {
             _engine.ClearFormatting();
@@ -153,9 +153,9 @@ public sealed partial class RichTextEditor
         row.Add(BuildToolbarDivider());
 
         // History & Find
-        row.Add(ToolbarIconButton(ArcIcons.Undo2, "Undo (Ctrl+Z)", false, !_engine.CanUndo, () => _engine.Undo()));
-        row.Add(ToolbarIconButton(ArcIcons.Redo2, "Redo (Ctrl+Y)", false, !_engine.CanRedo, () => _engine.Redo()));
-        row.Add(ToolbarIconButton(ArcIcons.Search, "Find & Replace (Ctrl+F)", _showFindBar.Value, false, ToggleFindBar));
+        row.Add(ToolbarIconButton(ArcIcons.Undo2, "Undo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Z") + ")", false, !_engine.CanUndo, () => _engine.Undo()));
+        row.Add(ToolbarIconButton(ArcIcons.Redo2, "Redo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Y") + ")", false, !_engine.CanRedo, () => _engine.Redo()));
+        row.Add(ToolbarIconButton(ArcIcons.Search, "Find & Replace (" + ArcPlatformShortcuts.FormatPrimaryShortcut("F") + ")", _showFindBar.Value, false, ToggleFindBar));
 
         var toolbarChildren = new NodeList(3)
         {

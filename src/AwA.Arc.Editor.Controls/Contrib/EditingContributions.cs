@@ -1752,7 +1752,7 @@ internal sealed partial class LinkDetector : ICodeEditorContribution
 
     private void OnMouseDown(CodeEditorMouseEvent e)
     {
-        if ((e.Event.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0 || e.Target.Position is not { } pos) return;
+        if (!ArcPlatformShortcuts.HasPrimaryModifier(e.Event.Modifiers) || e.Target.Position is not { } pos) return;
         foreach (var (range, url) in _links)
         {
             if (range.ContainsPosition(pos) && Uri.TryCreate(url, UriKind.Absolute, out var uri))

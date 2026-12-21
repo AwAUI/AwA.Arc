@@ -39,7 +39,7 @@ public sealed partial class DataGrid
         }
 
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
-        bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool ctrl = ArcPlatformShortcuts.HasPrimaryModifier(e.Modifiers);
 
         if (shift && _selection.ActiveCell.HasValue)
         {
@@ -134,7 +134,7 @@ public sealed partial class DataGrid
         }
 
         EndHeaderDrag();
-        bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool ctrl = ArcPlatformShortcuts.HasPrimaryModifier(e.Modifiers);
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
         if (ctrl)
         {
@@ -347,7 +347,7 @@ public sealed partial class DataGrid
     {
         if (e.DefaultPrevented || _editSession.IsEditing) return;
 
-        bool ctrl = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool ctrl = ArcPlatformShortcuts.HasPrimaryModifier(e);
         bool shift = (e.Modifiers & KeyModifiers.Shift) != 0;
         bool alt = (e.Modifiers & KeyModifiers.Alt) != 0;
 
@@ -531,7 +531,8 @@ public sealed partial class DataGrid
                 return;
         }
 
-        if (!ctrl && !alt && e.Key.Length == 1 && !char.IsControl(e.Key[0]) && _selection.ActiveCell is { } typeTarget)
+        if ((e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0
+            && e.Key.Length == 1 && !char.IsControl(e.Key[0]) && _selection.ActiveCell is { } typeTarget)
         {
             if (_editSession.Begin(store, view, typeTarget.Row, typeTarget.Column, initialDraft: e.Key, EffectiveCulture))
             {

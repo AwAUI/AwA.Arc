@@ -1234,7 +1234,7 @@ public sealed partial class ImageAnnotator : Component
     {
         if (string.Equals(e.Target?.Tag, "input", StringComparison.OrdinalIgnoreCase)) return;
 
-        bool mod = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        bool mod = ArcPlatformShortcuts.HasPrimaryModifier(e);
         if (mod && e.Key is "z" or "Z" && !ReadOnly)
         {
             e.PreventDefault();

@@ -359,15 +359,13 @@ internal sealed class NavigationAndPeekController : ICodeEditorContribution
     private static bool IsGoToModifierHeld(KeyModifiers mods)
     {
         if ((mods & KeyModifiers.Alt) != 0) return false;
-        return OperatingSystem.IsMacOS()
-            ? (mods & KeyModifiers.Meta) != 0
-            : (mods & KeyModifiers.Control) != 0;
+        return ArcPlatformShortcuts.HasPrimaryModifier(mods);
     }
 
     private static bool IsGoToModifierKey(KeyEvent e)
     {
         var code = CodeEditorKeys.ToKeyCode(e);
-        return OperatingSystem.IsMacOS() ? code == KeyCode.Meta : code == KeyCode.Ctrl;
+        return ArcPlatformShortcuts.IsApplePlatform ? code == KeyCode.Meta : code == KeyCode.Ctrl;
     }
 
     private void OnMouseMove(CodeEditorMouseEvent e)

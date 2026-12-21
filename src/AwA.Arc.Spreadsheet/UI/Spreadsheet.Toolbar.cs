@@ -23,20 +23,20 @@ public sealed partial class Spreadsheet
         var items = new NodeList();
 
         // Undo / Redo
-        items.Add(MakeToolBtn(ArcIcons.Undo2, "Undo (Ctrl+Z)", () => Undo(), disabled: locked || !wb.History.CanUndo));
-        items.Add(MakeToolBtn(ArcIcons.Redo2, "Redo (Ctrl+Y)", () => Redo(), disabled: locked || !wb.History.CanRedo));
+        items.Add(MakeToolBtn(ArcIcons.Undo2, "Undo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Z") + ")", () => Undo(), disabled: locked || !wb.History.CanUndo));
+        items.Add(MakeToolBtn(ArcIcons.Redo2, "Redo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Y") + ")", () => Redo(), disabled: locked || !wb.History.CanRedo));
         items.Add(ToolbarDivider());
 
         // Cut / Copy / Paste
-        items.Add(MakeToolBtn(ArcSpreadsheetIcons.Scissors, "Cut (Ctrl+X)", Cut, disabled: locked));
-        items.Add(MakeToolBtn(ArcIcons.Copy, "Copy (Ctrl+C)", Copy));
-        items.Add(MakeToolBtn(ArcIcons.ClipboardPaste, "Paste (Ctrl+V)", () => Paste(), disabled: locked));
+        items.Add(MakeToolBtn(ArcSpreadsheetIcons.Scissors, "Cut (" + ArcPlatformShortcuts.FormatPrimaryShortcut("X") + ")", Cut, disabled: locked));
+        items.Add(MakeToolBtn(ArcIcons.Copy, "Copy (" + ArcPlatformShortcuts.FormatPrimaryShortcut("C") + ")", Copy));
+        items.Add(MakeToolBtn(ArcIcons.ClipboardPaste, "Paste (" + ArcPlatformShortcuts.FormatPrimaryShortcut("V") + ")", () => Paste(), disabled: locked));
         items.Add(ToolbarDivider());
 
         // Text formatting
-        items.Add(MakeToolBtn(ArcIcons.Bold, "Bold (Ctrl+B)", ToggleBold, active: curStyle.Bold, disabled: locked));
-        items.Add(MakeToolBtn(ArcIcons.Italic, "Italic (Ctrl+I)", ToggleItalic, active: curStyle.Italic, disabled: locked));
-        items.Add(MakeToolBtn(ArcIcons.Underline, "Underline (Ctrl+U)", ToggleUnderline, active: curStyle.Underline, disabled: locked));
+        items.Add(MakeToolBtn(ArcIcons.Bold, "Bold (" + ArcPlatformShortcuts.FormatPrimaryShortcut("B") + ")", ToggleBold, active: curStyle.Bold, disabled: locked));
+        items.Add(MakeToolBtn(ArcIcons.Italic, "Italic (" + ArcPlatformShortcuts.FormatPrimaryShortcut("I") + ")", ToggleItalic, active: curStyle.Italic, disabled: locked));
+        items.Add(MakeToolBtn(ArcIcons.Underline, "Underline (" + ArcPlatformShortcuts.FormatPrimaryShortcut("U") + ")", ToggleUnderline, active: curStyle.Underline, disabled: locked));
         items.Add(ToolbarDivider());
 
         // Alignment
