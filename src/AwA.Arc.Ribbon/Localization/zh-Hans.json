@@ -1,0 +1,19 @@
+{
+  "arc.QuickAccessToolBar.AddToQat": "添加到快速访问工具栏",
+  "arc.QuickAccessToolBar.AriaLabel": "快速访问工具栏",
+  "arc.QuickAccessToolBar.Customize": "自定义快速访问工具栏",
+  "arc.QuickAccessToolBar.RemoveFromQat": "从快速访问工具栏移除",
+  "arc.Ribbon.AriaLabel": "功能区",
+  "arc.Ribbon.Collapse": "折叠功能区",
+  "arc.Ribbon.Expand": "展开功能区",
+  "arc.Ribbon.File": "文件",
+  "arc.Ribbon.KeyTipsHint": "按 Alt 显示快捷键提示",
+  "arc.Ribbon.MoreTabs": "更多选项卡",
+  "arc.Ribbon.TabsAriaLabel": "功能区选项卡",
+  "arc.RibbonGroup.CommandsAriaLabel": "分组命令",
+  "arc.RibbonGroup.MoreOptions": "更多选项",
+  "arc.RibbonGroup.OptionsAriaLabel": "{0} 选项",
+  "arc.RibbonGroup.SettingsTooltip": "{0} 设置",
+  "arc.RibbonSplitButton.MoreOptions": "更多选项",
+  "arc.RibbonSplitButton.OptionsAriaLabel": "{0} 选项"
+}

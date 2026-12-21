@@ -1,0 +1,19 @@
+{
+  "arc.QuickAccessToolBar.AddToQat": "Add to Quick Access Toolbar",
+  "arc.QuickAccessToolBar.AriaLabel": "Quick Access Toolbar",
+  "arc.QuickAccessToolBar.Customize": "Customize Quick Access Toolbar",
+  "arc.QuickAccessToolBar.RemoveFromQat": "Remove from Quick Access Toolbar",
+  "arc.Ribbon.AriaLabel": "Ribbon",
+  "arc.Ribbon.Collapse": "Collapse the Ribbon",
+  "arc.Ribbon.Expand": "Expand the Ribbon",
+  "arc.Ribbon.File": "File",
+  "arc.Ribbon.KeyTipsHint": "Press Alt to show KeyTips",
+  "arc.Ribbon.MoreTabs": "More tabs",
+  "arc.Ribbon.TabsAriaLabel": "Ribbon Tabs",
+  "arc.RibbonGroup.CommandsAriaLabel": "Group commands",
+  "arc.RibbonGroup.MoreOptions": "More options",
+  "arc.RibbonGroup.OptionsAriaLabel": "{0} options",
+  "arc.RibbonGroup.SettingsTooltip": "{0} settings",
+  "arc.RibbonSplitButton.MoreOptions": "More options",
+  "arc.RibbonSplitButton.OptionsAriaLabel": "{0} options"
+}
