@@ -405,9 +405,11 @@ public sealed partial class NotificationPreferences : Component
         // ---- Preview
         var preview = BuildPreview(events, ctx);
 
+        // Late package stylesheets can reintroduce plain utilities. Keep the
+        // container overrides local to this block regardless of registration order.
         var body = new Div
         {
-            Class = "flex flex-col gap-5 p-5 @max-[560px]:p-3 @[880px]:flex-row @[880px]:items-start",
+            Class = "flex flex-col gap-5 p-5 @max-[560px]:p-3! @[880px]:flex-row! @[880px]:items-start",
             Children = [matrix, preview],
         };
 
@@ -756,7 +758,7 @@ public sealed partial class NotificationPreferences : Component
         {
             Key = "ev-" + ev.Id,
             Ref = RowRef(ev.Id),
-            Class = "relative flex items-center gap-1 rounded-[10px] px-1 py-0.5 transition-colors has-[:focus-visible]:bg-surface-muted/60 @max-[560px]:flex-wrap @max-[560px]:gap-y-0",
+            Class = "relative flex items-center gap-1 rounded-[10px] px-1 py-0.5 transition-colors has-[:focus-visible]:bg-surface-muted/60 @max-[560px]:flex-wrap @max-[560px]:gap-y-0!",
             Children = [nameCell, cellGroup, muteCell],
         };
         rowNode.Attributes["role"] = "row";
@@ -1064,7 +1066,7 @@ public sealed partial class NotificationPreferences : Component
 
         var aside = new Div
         {
-            Class = "flex w-full shrink-0 flex-col rounded-[12px] border border-border bg-surface-muted/30 p-4 @[880px]:w-[320px]",
+            Class = "flex w-full shrink-0 flex-col rounded-[12px] border border-border bg-surface-muted/30 p-4 @[880px]:w-[320px]!",
             Children =
             [
                 header,
