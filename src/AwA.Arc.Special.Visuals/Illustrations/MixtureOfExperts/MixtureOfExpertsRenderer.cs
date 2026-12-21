@@ -277,7 +277,7 @@ internal sealed class MixtureOfExpertsVisualEngine
     private FooterSnapshot? _footerExiting;
     private MixtureOfExpertsTween _footerEnter = new(1);
     private MixtureOfExpertsTween _footerExit = new(0);
-    private (MixtureOfExpertsFooterKind Kind, int Subject, int PlanVersion, bool Compact) _footerKey;
+    private (MixtureOfExpertsFooterKind Kind, int Subject, int PlanVersion, bool Compact, MixtureOfExpertsLabels? Labels) _footerKey;
 
     private double _animatingUntil;
 
@@ -458,7 +458,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         }
 
         // Footer content snapshot
-        var nextKey = (scene.Footer, scene.FooterSubject, planVersion, isCompact);
+        var nextKey = (scene.Footer, scene.FooterSubject, planVersion, isCompact, (MixtureOfExpertsLabels?)labels);
         if (nextKey != _footerKey || _footerCurrent is null)
         {
             _footerKey = nextKey;

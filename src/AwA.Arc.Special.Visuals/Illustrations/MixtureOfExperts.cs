@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -130,7 +131,13 @@ public sealed partial class MixtureOfExperts : Component
     public Color? SecondChoiceColor { get; set; }
 
     /// <summary>Optional localized or customized labels.</summary>
-    public MixtureOfExpertsLabels? Labels { get; set; }
+    private MixtureOfExpertsLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public MixtureOfExpertsLabels Labels
+    {
+        get => _labelsOverride ?? MixtureOfExpertsLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional motion level override (used by the Reduced motion showcase tab).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -172,7 +179,17 @@ public sealed partial class MixtureOfExperts : Component
 
     internal bool IsHeld => _inspectKind != MixtureOfExpertsInspectKind.None;
     internal MixtureOfExpertsMoment CurrentMoment => MixtureOfExpertsTimeline.At(_storyTime, _plan.Routes.Length, _reducedRun);
-    internal MixtureOfExpertsLabels EffectiveLabels => Labels ?? MixtureOfExpertsLabels.Default;
+    private MixtureOfExpertsLabels? _appliedLabels;
+    internal MixtureOfExpertsLabels EffectiveLabels =>
+        _labelsOverride ?? MixtureOfExpertsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+
+    private void RefreshLabels()
+    {
+        if (_labelsOverride is null)
+        {
+            _ = MixtureOfExpertsLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        }
+    }
     internal ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
     internal bool IsTravelEnabled => EffectiveMotionLevel == ArcMotionLevel.Full;
     internal bool IsTravelShown => !_reducedRun && IsTravelEnabled;
@@ -300,6 +317,7 @@ public sealed partial class MixtureOfExperts : Component
 
     protected override void OnMount()
     {
+        RefreshLabels();
         _appliedTopKProp = Math.Clamp(TopK, 1, 2);
         _appliedCapacityProp = CapacityFactor;
         _appliedParamsProp = Parameters;
@@ -889,11 +907,20 @@ public sealed partial class MixtureOfExperts : Component
     {
         // Subscribe to theme changes so Light/Dark switches repaint surfaces cleanly
         _ = ArcThemeManager.Tokens;
+        RefreshLabels();
+        MixtureOfExpertsLabels currentLabels = EffectiveLabels;
+        bool labelsChanged = !ReferenceEquals(_appliedLabels, currentLabels);
+        _appliedLabels = currentLabels;
 
         if (!_buildInitialized)
         {
             _buildInitialized = true;
             SyncDataAndPlan(resetStory: false);
+        }
+
+        if (labelsChanged && _sceneApplied)
+        {
+            RefreshScene(force: true, animateOverride: false);
         }
 
         UseEffect(() =>

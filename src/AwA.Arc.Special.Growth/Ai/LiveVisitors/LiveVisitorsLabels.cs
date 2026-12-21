@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -28,6 +29,110 @@ public sealed class LiveVisitorsLabels
 
     /// <summary>The English defaults.</summary>
     public static LiveVisitorsLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static LiveVisitorsLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static LiveVisitorsLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static LiveVisitorsLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new LiveVisitorsLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.LiveVisitors.Title", d.Title),
+            Live = ArcLocalization.Text(localization, "arc.LiveVisitors.Live", d.Live),
+            Paused = ArcLocalization.Text(localization, "arc.LiveVisitors.Paused", d.Paused),
+            Connecting = ArcLocalization.Text(localization, "arc.LiveVisitors.Connecting", d.Connecting),
+            Reconnecting = ArcLocalization.Text(localization, "arc.LiveVisitors.Reconnecting", d.Reconnecting),
+            Offline = ArcLocalization.Text(localization, "arc.LiveVisitors.Offline", d.Offline),
+            NoData = ArcLocalization.Text(localization, "arc.LiveVisitors.NoData", d.NoData),
+            People = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.LiveVisitors.PeopleOne", "person on the site now")
+                : ArcLocalization.Text(localization, "arc.LiveVisitors.People", "people on the site now"),
+            PagesHeading = ArcLocalization.Text(localization, "arc.LiveVisitors.PagesHeading", d.PagesHeading),
+            EventsHeading = ArcLocalization.Text(localization, "arc.LiveVisitors.EventsHeading", d.EventsHeading),
+            NoPages = ArcLocalization.Text(localization, "arc.LiveVisitors.NoPages", d.NoPages),
+            NoEvents = ArcLocalization.Text(localization, "arc.LiveVisitors.NoEvents", d.NoEvents),
+            Pause = ArcLocalization.Text(localization, "arc.LiveVisitors.Pause", d.Pause),
+            Resume = ArcLocalization.Text(localization, "arc.LiveVisitors.Resume", d.Resume),
+            PausedAnnouncement = ArcLocalization.Text(localization, "arc.LiveVisitors.PausedAnnouncement", d.PausedAnnouncement),
+            ResumedAnnouncement = ArcLocalization.Text(localization, "arc.LiveVisitors.ResumedAnnouncement", d.ResumedAnnouncement),
+            SimulatedAnnouncement = ArcLocalization.Text(localization, "arc.LiveVisitors.SimulatedAnnouncement", d.SimulatedAnnouncement),
+            PageSentence = (path, count) =>
+            {
+                string number = count.ToString("N0", CultureInfo.InvariantCulture);
+                return count == 1
+                    ? ArcLocalization.Text(localization, "arc.LiveVisitors.PageSentenceOne", "{0}, {1} person", path, number)
+                    : ArcLocalization.Text(localization, "arc.LiveVisitors.PageSentence", "{0}, {1} people", path, number);
+            },
+            Ago = ago =>
+            {
+                long seconds = (long)Math.Max(0, Math.Floor(ago.TotalSeconds));
+                return seconds switch
+                {
+                    < 5 => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoNow", "now"),
+                    < 60 => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSeconds", "{0}s", seconds),
+                    < 3600 => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoMinutes", "{0}m", seconds / 60),
+                    < 86400 => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoHours", "{0}h", seconds / 3600),
+                    _ => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoDays", "{0}d", seconds / 86400),
+                };
+            },
+            AgoSpoken = ago =>
+            {
+                long seconds = (long)Math.Max(0, Math.Floor(ago.TotalSeconds));
+                return seconds switch
+                {
+                    < 5 => ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenNow", "just now"),
+                    < 60 => seconds == 1
+                        ? ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenSecondOne", "{0} second ago", seconds)
+                        : ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenSeconds", "{0} seconds ago", seconds),
+                    < 3600 => seconds / 60 == 1
+                        ? ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenMinuteOne", "{0} minute ago", seconds / 60)
+                        : ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenMinutes", "{0} minutes ago", seconds / 60),
+                    < 86400 => seconds / 3600 == 1
+                        ? ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenHourOne", "{0} hour ago", seconds / 3600)
+                        : ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenHours", "{0} hours ago", seconds / 3600),
+                    _ => seconds / 86400 == 1
+                        ? ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenDayOne", "{0} day ago", seconds / 86400)
+                        : ArcLocalization.Text(localization, "arc.LiveVisitors.AgoSpokenDays", "{0} days ago", seconds / 86400),
+                };
+            },
+            CountryName = code =>
+            {
+                string name = s_countries.TryGetValue(code ?? string.Empty, out string? found) ? found : code ?? string.Empty;
+                return ArcLocalization.Text(localization, "arc.LiveVisitors.CountryName", "{0}", name);
+            },
+            EventSentence = (label, city, country, ago) =>
+            {
+                var parts = new List<string>(4);
+                if (!string.IsNullOrEmpty(label)) parts.Add(label);
+                if (!string.IsNullOrEmpty(city)) parts.Add(city);
+                if (!string.IsNullOrEmpty(country)) parts.Add(country);
+                if (!string.IsNullOrEmpty(ago)) parts.Add(ago);
+                return parts.Count switch
+                {
+                    0 => string.Empty,
+                    1 => parts[0],
+                    2 => ArcLocalization.Text(localization, "arc.LiveVisitors.EventSentenceTwo", "{0}, {1}", parts[0], parts[1]),
+                    3 => ArcLocalization.Text(localization, "arc.LiveVisitors.EventSentenceThree", "{0}, {1}, {2}", parts[0], parts[1], parts[2]),
+                    _ => ArcLocalization.Text(localization, "arc.LiveVisitors.EventSentence", "{0}, {1}, {2}, {3}",
+                        parts[0], parts[1], parts[2], parts[3]),
+                };
+            },
+        };
+    }
 
     /// <summary>The accessible name of the card.</summary>
     public string Title { get; init; } = "Live visitors";

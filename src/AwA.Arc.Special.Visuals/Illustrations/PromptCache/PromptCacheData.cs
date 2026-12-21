@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special;
@@ -151,6 +152,35 @@ public readonly record struct PromptCacheRowText(
 /// <summary>Names and accessible labels for the playback buttons in a <see cref="PromptCache"/>.</summary>
 public sealed class PromptCachePlaybackLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static PromptCachePlaybackLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static PromptCachePlaybackLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PromptCachePlaybackLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new PromptCachePlaybackLabels();
+        return new PromptCachePlaybackLabels
+        {
+            Play = ArcLocalization.Text(localization, "arc.PromptCache.Play", d.Play),
+            Pause = ArcLocalization.Text(localization, "arc.PromptCache.Pause", d.Pause),
+            Replay = ArcLocalization.Text(localization, "arc.PromptCache.Replay", d.Replay),
+            Step = ArcLocalization.Text(localization, "arc.PromptCache.Step", d.Step),
+            Restart = ArcLocalization.Text(localization, "arc.PromptCache.Restart", d.Restart),
+        };
+    }
+
     public string Play { get; init; } = "Play";
     public string Pause { get; init; } = "Pause";
     public string Replay { get; init; } = "Play again";
@@ -164,6 +194,126 @@ public sealed class PromptCachePlaybackLabels
 /// </summary>
 public sealed class PromptCacheLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static PromptCacheLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static PromptCacheLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PromptCacheLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new PromptCacheLabels();
+        return new PromptCacheLabels
+        {
+            CardName = title => ArcLocalization.Text(
+                localization, "arc.PromptCache.CardName", "{0}, a simulation with sample prices", title),
+            TtlNote = ttl => ArcLocalization.Text(
+                localization, "arc.PromptCache.TtlNote", "{0} cache", PromptCacheMath.DescribeTtl(ttl)),
+            LegendName = ArcLocalization.Text(localization, "arc.PromptCache.LegendName", d.LegendName),
+            MessageLabel = ArcLocalization.Text(localization, "arc.PromptCache.MessageLabel", d.MessageLabel),
+            ProcessedKey = ArcLocalization.Text(localization, "arc.PromptCache.ProcessedKey", d.ProcessedKey),
+            CachedKey = ArcLocalization.Text(localization, "arc.PromptCache.CachedKey", d.CachedKey),
+            ProcessedColumn = ArcLocalization.Text(localization, "arc.PromptCache.ProcessedColumn", d.ProcessedColumn),
+            CostColumn = ArcLocalization.Text(localization, "arc.PromptCache.CostColumn", d.CostColumn),
+            FirstTokenColumn = ArcLocalization.Text(localization, "arc.PromptCache.FirstTokenColumn", d.FirstTokenColumn),
+            RequestsName = ArcLocalization.Text(localization, "arc.PromptCache.RequestsName", d.RequestsName),
+            RequestTitle = n => ArcLocalization.Text(localization, "arc.PromptCache.RequestTitle", "Request {0}", n),
+            Processing = ArcLocalization.Text(localization, "arc.PromptCache.Processing", d.Processing),
+            ReadingCache = ArcLocalization.Text(localization, "arc.PromptCache.ReadingCache", d.ReadingCache),
+            CacheWrite = ArcLocalization.Text(localization, "arc.PromptCache.CacheWrite", d.CacheWrite),
+            CacheHit = ArcLocalization.Text(localization, "arc.PromptCache.CacheHit", d.CacheHit),
+            PartialHit = ArcLocalization.Text(localization, "arc.PromptCache.PartialHit", d.PartialHit),
+            CacheName = ArcLocalization.Text(localization, "arc.PromptCache.CacheName", d.CacheName),
+            Empty = ArcLocalization.Text(localization, "arc.PromptCache.Empty", d.Empty),
+            Writing = ArcLocalization.Text(localization, "arc.PromptCache.Writing", d.Writing),
+            Reading = ArcLocalization.Text(localization, "arc.PromptCache.Reading", d.Reading),
+            ExpiresIn = clock => ArcLocalization.Text(localization, "arc.PromptCache.ExpiresIn", "Expires in {0}", clock),
+            Expired = ArcLocalization.Text(localization, "arc.PromptCache.Expired", d.Expired),
+            TokensCached = tokens => ArcLocalization.Text(localization, "arc.PromptCache.TokensCached", "{0} tokens cached", tokens),
+            InputPrice = ArcLocalization.Text(localization, "arc.PromptCache.InputPrice", d.InputPrice),
+            WritePrice = ArcLocalization.Text(localization, "arc.PromptCache.WritePrice", d.WritePrice),
+            ReadPrice = ArcLocalization.Text(localization, "arc.PromptCache.ReadPrice", d.ReadPrice),
+            PriceUnit = ArcLocalization.Text(localization, "arc.PromptCache.PriceUnit", d.PriceUnit),
+            LowerCost = ArcLocalization.Text(localization, "arc.PromptCache.LowerCost", d.LowerCost),
+            HigherCost = ArcLocalization.Text(localization, "arc.PromptCache.HigherCost", d.HigherCost),
+            CostDetail = (cached, uncached) => ArcLocalization.Text(
+                localization, "arc.PromptCache.CostDetail", "{0} instead of {1}", cached, uncached),
+            NoRequests = ArcLocalization.Text(localization, "arc.PromptCache.NoRequests", d.NoRequests),
+            FasterFirstToken = ArcLocalization.Text(localization, "arc.PromptCache.FasterFirstToken", d.FasterFirstToken),
+            SpeedDetail = (cached, uncached) => ArcLocalization.Text(
+                localization, "arc.PromptCache.SpeedDetail", "{0} instead of {1} on hits", cached, uncached),
+            NoHits = ArcLocalization.Text(localization, "arc.PromptCache.NoHits", d.NoHits),
+            ChangeToggle = segment => ArcLocalization.Text(
+                localization, "arc.PromptCache.ChangeToggle", "Edit the {0}", Lower(segment)),
+            Opening = prefix => ArcLocalization.Text(
+                localization, "arc.PromptCache.Opening",
+                "Every request starts with the same {0}-token prefix. Only the message at the end is new.", prefix),
+            WriteStarted = (n, tokens) => ArcLocalization.Text(
+                localization, "arc.PromptCache.WriteStarted",
+                "Nothing is cached yet, so request {0} processes all {1} tokens and stores the prefix.", n, tokens),
+            WriteDone = (ttl, ratio) => ArcLocalization.Text(
+                localization, "arc.PromptCache.WriteDone",
+                "Cache write. The prefix is kept for {0}; storing it costs {1}x the input price.", ttl, ratio),
+            HitStarted = n => ArcLocalization.Text(
+                localization, "arc.PromptCache.HitStarted",
+                "Request {0} begins with the cached prefix, so it reads it back instead of processing it again.", n),
+            HitDone = (cached, ratio, fresh) => ArcLocalization.Text(
+                localization, "arc.PromptCache.HitDone",
+                "Cache hit. {0} tokens read at {1}x the input price; only {2} new tokens processed.", cached, ratio, fresh),
+            PartialStarted = (segment, n) => ArcLocalization.Text(
+                localization, "arc.PromptCache.PartialStarted",
+                "The {0} changed before request {1}, so it matches the cache only up to that point.", Lower(segment), n),
+            PartialDone = (cached, written, segment) => ArcLocalization.Text(
+                localization, "arc.PromptCache.PartialDone",
+                "Partial hit. {0} tokens came from the cache; {1} from the {2} on were processed and stored again.",
+                cached, written, Lower(segment)),
+            Idle = ttl => ArcLocalization.Text(
+                localization, "arc.PromptCache.Idle",
+                "No more requests. The cache expires {0} after its last use.", ttl),
+            ExpiredCaption = ArcLocalization.Text(localization, "arc.PromptCache.ExpiredCaption", d.ExpiredCaption),
+            ChangeArmed = segment => ArcLocalization.Text(
+                localization, "arc.PromptCache.ChangeArmed",
+                "Edit armed for the {0}: the next request matches the cache only up to that point.", Lower(segment)),
+            ChangeArmedCold = segment => ArcLocalization.Text(
+                localization, "arc.PromptCache.ChangeArmedCold",
+                "Edit armed for the {0}, but nothing is cached: the next request processes everything anyway.", Lower(segment)),
+            ChangeReleased = segment => ArcLocalization.Text(
+                localization, "arc.PromptCache.ChangeReleased",
+                "Edit cleared: the {0} stays as it was.", Lower(segment)),
+            Paused = ArcLocalization.Text(localization, "arc.PromptCache.Paused", d.Paused),
+            Restarted = ArcLocalization.Text(localization, "arc.PromptCache.Restarted", d.Restarted),
+            Simulated = ArcLocalization.Text(localization, "arc.PromptCache.Simulated", d.Simulated),
+            RowPending = n => ArcLocalization.Text(localization, "arc.PromptCache.RowPending", "Request {0}: not sent yet.", n),
+            RowDone = row => string.IsNullOrWhiteSpace(row.Message)
+                ? ArcLocalization.Text(
+                    localization, "arc.PromptCache.RowDone",
+                    "Request {0} at {1}: {2}. {3} tokens read from the cache, {4} processed. Input cost {5}, first token after {6}.",
+                    row.Number, row.Time, row.Outcome, row.CachedTokens, row.ProcessedTokens, row.Cost, row.FirstToken)
+                : ArcLocalization.Text(
+                    localization, "arc.PromptCache.RowDoneWithMessage",
+                    "Request {0} at {1}, “{2}”: {3}. {4} tokens read from the cache, {5} processed. Input cost {6}, first token after {7}.",
+                    row.Number, row.Time, row.Message, row.Outcome, row.CachedTokens, row.ProcessedTokens, row.Cost, row.FirstToken),
+            Outcome = (kind, segment) => kind switch
+            {
+                PromptCacheRequestKind.Hit => ArcLocalization.Text(localization, "arc.PromptCache.OutcomeHit", "cache hit"),
+                PromptCacheRequestKind.Partial => ArcLocalization.Text(
+                    localization, "arc.PromptCache.OutcomePartial", "partial hit, changed at the {0}",
+                    Lower(segment ?? string.Empty)),
+                _ => ArcLocalization.Text(localization, "arc.PromptCache.OutcomeWrite", "cache write"),
+            },
+        };
+    }
+
     public Func<string, string> CardName { get; init; } = title => $"{title}, a simulation with sample prices";
     public Func<double, string> TtlNote { get; init; } = ttl => $"{PromptCacheMath.DescribeTtl(ttl)} cache";
     public string LegendName { get; init; } = "Prompt segments";

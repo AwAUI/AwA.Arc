@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -11,6 +12,39 @@ public sealed class SocialProofToastLabels
 {
     /// <summary>The English defaults.</summary>
     public static SocialProofToastLabels Default { get; } = new();
+
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static SocialProofToastLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static SocialProofToastLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static SocialProofToastLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = Default;
+        return new SocialProofToastLabels
+        {
+            Region = ArcLocalization.Text(localization, "arc.SocialProofToast.Region", d.Region),
+            Verified = ArcLocalization.Text(localization, "arc.SocialProofToast.Verified", d.Verified),
+            Separator = ArcLocalization.Text(localization, "arc.SocialProofToast.Separator", d.Separator),
+            JustNow = ArcLocalization.Text(localization, "arc.SocialProofToast.JustNow", d.JustNow),
+            MinutesAgo = minutes => ArcLocalization.Text(localization, "arc.SocialProofToast.MinutesAgo", "{0} min ago", minutes),
+            HoursAgo = hours => ArcLocalization.Text(localization, "arc.SocialProofToast.HoursAgo", "{0} h ago", hours),
+            DaysAgo = days => ArcLocalization.Text(localization, "arc.SocialProofToast.DaysAgo", "{0} d ago", days),
+            Dismiss = sentence => ArcLocalization.Text(localization, "arc.SocialProofToast.Dismiss", "Dismiss: {0}", sentence),
+            DismissedStatus = sentence => ArcLocalization.Text(localization, "arc.SocialProofToast.DismissedStatus", "Dismissed: {0}", sentence),
+        };
+    }
 
     /// <summary>The accessible name of the stack's region.</summary>
     public string Region { get; init; } = "Recent activity";

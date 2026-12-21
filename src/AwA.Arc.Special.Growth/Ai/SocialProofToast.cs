@@ -63,6 +63,7 @@ public sealed partial class SocialProofToast : Component
     private bool _isSelectable;
     private bool _isSelectableExplicit;
     private bool _showDwellHairline = true;
+    private SocialProofToastLabels? _customLabels;
     private SocialProofToastLabels _labels = SocialProofToastLabels.Default;
     private ArcMotionLevel? _motionLevelOverride;
 
@@ -302,12 +303,14 @@ public sealed partial class SocialProofToast : Component
     }
 
     /// <summary>Every word the stack shows or announces.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public SocialProofToastLabels Labels
     {
-        get => _labels;
+        get => _customLabels ?? SocialProofToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
         set
         {
-            var next = value ?? SocialProofToastLabels.Default;
+            _customLabels = value;
+            var next = value ?? SocialProofToastLabels.FromLocalization(ArcLocalization.ResolveManager(this));
             if (ReferenceEquals(_labels, next)) return;
             _labels = next;
             if (IsMounted)
@@ -587,6 +590,8 @@ public sealed partial class SocialProofToast : Component
     protected override Node Build()
     {
         _buildCount++;
+        _labels = _customLabels ?? SocialProofToastLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        _engine.RefreshAllCopy(_labels, Now());
         float reservedHeight = SocialProofToastTokens.ReservedHeight(_maxVisible);
 
         var surface = new DrawingSurface(_paintAction)

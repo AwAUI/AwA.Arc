@@ -6,6 +6,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -67,6 +68,40 @@ public sealed record TocProgressActiveChangedArgs(int OldIndex, int NewIndex, To
 /// </summary>
 public sealed class TocProgressLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static TocProgressLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static TocProgressLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static TocProgressLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new TocProgressLabels();
+        return new TocProgressLabels
+        {
+            Title = ArcLocalization.Text(localization, "arc.TocProgress.Title", d.Title),
+            Percent = percent => ArcLocalization.Text(localization, "arc.TocProgress.Percent", "{0}%", percent),
+            Current = ArcLocalization.Text(localization, "arc.TocProgress.Current", d.Current),
+            Read = ArcLocalization.Text(localization, "arc.TocProgress.Read", d.Read),
+            CompactName = (section, percent) => section is null
+                ? ArcLocalization.Text(localization, "arc.TocProgress.CompactNameIdle", "Contents, {0}% read", percent)
+                : ArcLocalization.Text(localization, "arc.TocProgress.CompactName", "Contents, {0}, {1}% read", section, percent),
+            CompactIdle = ArcLocalization.Text(localization, "arc.TocProgress.CompactIdle", d.CompactIdle),
+            TimeLeft = minutes => ArcLocalization.Text(localization, "arc.TocProgress.TimeLeft", "{0} min left", minutes),
+            Finished = ArcLocalization.Text(localization, "arc.TocProgress.Finished", d.Finished),
+        };
+    }
+
     /// <summary>The heading over the list, and the navigation landmark's accessible name.</summary>
     public string Title { get; set; } = "On this page";
 
@@ -114,7 +149,6 @@ public sealed partial class TocProgress : Component
     private const double FrameDtSec = 1.0 / 60.0;
     private const int PopupZOrder = 1040;
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
-    private static readonly TocProgressLabels s_defaultLabels = new();
     private static readonly FocusOptions s_keyboardFocus = new() { Origin = FocusOrigin.Keyboard, PreventScroll = true };
     private static readonly FocusOptions s_pointerFocus = new() { Origin = FocusOrigin.Pointer, PreventScroll = true };
 
@@ -269,7 +303,13 @@ public sealed partial class TocProgress : Component
     public TocProgressDisplayMode DisplayMode { get; set; } = TocProgressDisplayMode.Auto;
 
     /// <summary>Localized labels and accessible names.</summary>
-    public TocProgressLabels? Labels { get; set; }
+    private TocProgressLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public TocProgressLabels Labels
+    {
+        get => _labelsOverride ?? TocProgressLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Backwards-compatible active section change callback.</summary>
     public Action<int, TocProgressEntry>? OnActiveChanged { get; set; }
@@ -515,22 +555,16 @@ public sealed partial class TocProgress : Component
         _ => _viewportCompactState.Value,
     };
 
-    private TocProgressLabels EffectiveLabels
-    {
-        get
-        {
-            var labels = Labels ?? s_defaultLabels;
-            return labels;
-        }
-    }
+    private TocProgressLabels EffectiveLabels =>
+        _labelsOverride ?? TocProgressLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     private string EffectiveTitle
     {
         get
         {
-            if (Labels is { } custom && string.Equals(Title, "On this page", StringComparison.Ordinal))
+            if (string.Equals(Title, "On this page", StringComparison.Ordinal))
             {
-                return custom.Title;
+                return EffectiveLabels.Title;
             }
             return Title;
         }
@@ -1527,6 +1561,7 @@ public sealed partial class TocProgress : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? TocProgressLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         SyncProps();
         _ = _discoveredVersion.Value;
 

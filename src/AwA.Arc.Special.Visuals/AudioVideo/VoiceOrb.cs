@@ -36,7 +36,6 @@ public sealed partial class VoiceOrb : Component
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly VoiceOrbState[] s_states = [VoiceOrbState.Idle, VoiceOrbState.Listening, VoiceOrbState.Thinking, VoiceOrbState.Speaking];
-    private static readonly VoiceOrbLabels s_defaultLabels = new();
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly State<VoiceOrbState> _state = new(VoiceOrbState.Idle);
@@ -95,7 +94,16 @@ public sealed partial class VoiceOrb : Component
     public IVoiceOrbLevelSource? LevelSource { get; set; }
 
     /// <summary>Optional per-state accessible labels (English defaults when null).</summary>
-    public VoiceOrbLabels? Labels { get; set; }
+    private VoiceOrbLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public VoiceOrbLabels Labels
+    {
+        get => _labelsOverride ?? VoiceOrbLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private VoiceOrbLabels EffectiveLabels =>
+        _labelsOverride ?? VoiceOrbLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Optional per-instance motion level override (e.g. for Reduced Motion demos).</summary>
     public ArcMotionLevel? MotionLevelOverride { get; set; }
@@ -246,6 +254,7 @@ public sealed partial class VoiceOrb : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? VoiceOrbLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var currentState = State ?? _state.Value;
         bool muted = IsMuted ?? _muted.Value;
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
@@ -284,7 +293,7 @@ public sealed partial class VoiceOrb : Component
             EnsureTimer();
         }
 
-        string accessibleName = Label ?? (Labels ?? s_defaultLabels).For(currentState, muted);
+        string accessibleName = Label ?? EffectiveLabels.For(currentState, muted);
 
         var surface = new DrawingSurface(_drawOrb)
         {

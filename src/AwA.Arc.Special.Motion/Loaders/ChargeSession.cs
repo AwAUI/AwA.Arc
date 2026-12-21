@@ -125,6 +125,7 @@ public sealed partial class ChargeSession : Component
     private double _lastMinLimitProp = double.NaN;
     private Color? _lastAccentProp;
     private ChargeSessionLabels? _lastLabelsProp;
+    private ChargeSessionLabels? _lastEffectiveLabelsProp;
     private double? _lastWidthProp;
 
     // Drag gesture tracking
@@ -204,7 +205,13 @@ public sealed partial class ChargeSession : Component
     public Func<double, double>? PowerCurve { get; set; }
 
     /// <summary>Localized labels and formatters; null uses English defaults.</summary>
-    public ChargeSessionLabels? Labels { get; set; }
+    private ChargeSessionLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public ChargeSessionLabels Labels
+    {
+        get => _labelsOverride ?? ChargeSessionLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
 
     /// <summary>Optional explicit card width in logical pixels (e.g. 520 stacked or 340 compact).</summary>
     public double? Width { get; set; }
@@ -257,7 +264,8 @@ public sealed partial class ChargeSession : Component
     internal double HeldMix => _heldMix;
     internal IReadOnlyList<string> Announcements => _announcements;
 
-    private ChargeSessionLabels ActiveLabels => Labels ?? ChargeSessionLabels.Default;
+    private ChargeSessionLabels EffectiveLabels =>
+        _labelsOverride ?? ChargeSessionLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     private ArcMotionLevel ComputeMotionLevel() => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
@@ -388,7 +396,7 @@ public sealed partial class ChargeSession : Component
             _flow.LayOut(ChargeSessionRenderer.PathEnd(_model.Charge), _model.State == ChargeSessionState.Charging);
         }
 
-        SnapshotPropCache();
+        SnapshotPropCache(EffectiveLabels);
         RefreshStaticTexts();
         InvalidateCachedTexts();
         RefreshReadouts(invalidateSurfaces: false);
@@ -412,7 +420,7 @@ public sealed partial class ChargeSession : Component
     private double SanitizeSpeed()
         => double.IsFinite(Speed) ? Math.Max(0.0, Speed) : 1.0;
 
-    private void SnapshotPropCache()
+    private void SnapshotPropCache(ChargeSessionLabels labels)
     {
         _lastLimitProp = Limit;
         _lastPausedProp = IsPaused;
@@ -428,10 +436,11 @@ public sealed partial class ChargeSession : Component
         _lastMinLimitProp = MinLimit;
         _lastAccentProp = AccentColor;
         _lastLabelsProp = Labels;
+        _lastEffectiveLabelsProp = labels;
         _lastWidthProp = Width;
     }
 
-    private void SyncIncomingProps()
+    private void SyncIncomingProps(ChargeSessionLabels labels)
     {
         bool needsRefresh = false;
         bool needsStatic = false;
@@ -467,7 +476,8 @@ public sealed partial class ChargeSession : Component
             || !string.Equals(_lastCurrencyProp, Currency, StringComparison.Ordinal)
             || !string.Equals(_lastCurrencySymbolProp, CurrencySymbol, StringComparison.Ordinal)
             || _lastRateProp != curRate
-            || !ReferenceEquals(_lastLabelsProp, Labels))
+            || !ReferenceEquals(_lastLabelsProp, Labels)
+            || !ReferenceEquals(_lastEffectiveLabelsProp, labels))
         {
             _culture = ChargeSessionFormat.Culture(Locale);
             needsStatic = true;
@@ -491,7 +501,7 @@ public sealed partial class ChargeSession : Component
             needsAllPaint = true;
         }
 
-        SnapshotPropCache();
+        SnapshotPropCache(labels);
 
         if (needsStatic)
         {
@@ -764,7 +774,7 @@ public sealed partial class ChargeSession : Component
         {
             SnapUiTransitions();
         }
-        ChargeSessionLabels labels = ActiveLabels;
+        ChargeSessionLabels labels = EffectiveLabels;
         ChargeSessionDetail detail = BuildDetail();
         string chargeStr = labels.Percent(ChargeSessionFormat.ChargeNumber(_model.Charge, _culture));
         string limitStr = labels.Percent(ChargeSessionFormat.Whole(_model.Limit, _culture));
@@ -847,7 +857,7 @@ public sealed partial class ChargeSession : Component
         }
         _settleTimer?.Dispose();
         _settleTimer = null;
-        ChargeSessionLabels labels = ActiveLabels;
+        ChargeSessionLabels labels = EffectiveLabels;
         string lim = labels.Percent(ChargeSessionFormat.Whole(_model.Limit, _culture));
         string? rem = _model.Limit > _model.Charge ? labels.Remaining(_model.MinutesToLimit) : null;
         _announcements.Add(labels.LimitAnnouncement(lim, rem));
@@ -857,7 +867,7 @@ public sealed partial class ChargeSession : Component
 
     private void RefreshStaticTexts()
     {
-        ChargeSessionLabels labels = ActiveLabels;
+        ChargeSessionLabels labels = EffectiveLabels;
         _powerAxisText = labels.Power(ChargeSessionFormat.Whole(_model.MaxPower, _culture));
         _axis0Text = labels.Percent(ChargeSessionFormat.Whole(0.0, _culture));
         _axis50Text = labels.Percent(ChargeSessionFormat.Whole(50.0, _culture));
@@ -881,7 +891,7 @@ public sealed partial class ChargeSession : Component
         {
             return;
         }
-        ChargeSessionLabels labels = ActiveLabels;
+        ChargeSessionLabels labels = EffectiveLabels;
         string? symOverride = EffectiveSymbolOverride();
 
         _state = _model.State;
@@ -1007,13 +1017,13 @@ public sealed partial class ChargeSession : Component
             handle.SetAttributeOverride("aria-valuemax", "100");
             handle.SetAttributeOverride("aria-valuenow", _model.Limit.ToString("0", CultureInfo.InvariantCulture));
             handle.SetAttributeOverride("aria-valuetext", _limitValueText);
-            handle.SetAttributeOverride("aria-label", ActiveLabels.Limit);
+            handle.SetAttributeOverride("aria-label", EffectiveLabels.Limit);
             handle.SetAttributeOverride("data-limit", _model.Limit.ToString("0", CultureInfo.InvariantCulture));
             handle.SetAttributeOverride("data-held", _isHeld ? "true" : "false");
         }
         if (_actionBtnRef.Current is { } actionBtn)
         {
-            ChargeSessionLabels labels = ActiveLabels;
+            ChargeSessionLabels labels = EffectiveLabels;
             string actionLabel = _state switch
             {
                 ChargeSessionState.Stopped => labels.Resume,
@@ -1380,6 +1390,8 @@ public sealed partial class ChargeSession : Component
 
     protected override Node Build()
     {
+        _ = _labelsOverride is null ? ChargeSessionLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        ChargeSessionLabels labels = EffectiveLabels;
         if (!_initialized)
         {
             if (Width.HasValue)
@@ -1390,10 +1402,9 @@ public sealed partial class ChargeSession : Component
         }
         else
         {
-            SyncIncomingProps();
+            SyncIncomingProps(labels);
         }
 
-        ChargeSessionLabels labels = ActiveLabels;
         bool wide = _layoutBand == ChargeSessionLayoutBand.Wide;
         bool compact = _layoutBand == ChargeSessionLayoutBand.Compact;
         string cardPadding = compact ? "16px" : wide ? "32px" : "24px";
@@ -1427,7 +1438,7 @@ public sealed partial class ChargeSession : Component
         {
             Ref = _headerSurfaceRef,
             Class = "block shrink-0",
-            Measure = m => ChargeSessionRenderer.MeasureHeaderReadout(m.TextEngine, _layoutBand, _chargeText, _statusText, ActiveLabels),
+            Measure = m => ChargeSessionRenderer.MeasureHeaderReadout(m.TextEngine, _layoutBand, _chargeText, _statusText, labels),
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
@@ -1550,7 +1561,6 @@ public sealed partial class ChargeSession : Component
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
-                ChargeSessionLabels lbls = ActiveLabels;
                 _lastDotCenter = ChargeSessionRenderer.DrawCurveSection(
                     ctx.DrawingContext,
                     ctx.ContentBox,
@@ -1558,7 +1568,7 @@ public sealed partial class ChargeSession : Component
                     pal,
                     _layoutBand,
                     _model,
-                    lbls.CurveTitle,
+                    labels.CurveTitle,
                     _curveReadingText,
                     _powerAxisText,
                     _axis0Text,
@@ -1579,20 +1589,19 @@ public sealed partial class ChargeSession : Component
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
-                ChargeSessionLabels lbls = ActiveLabels;
                 ChargeSessionRenderer.DrawStatsGrid(
                     ctx.DrawingContext,
                     ctx.ContentBox,
                     ctx.TextEngine,
                     pal,
                     _layoutBand,
-                    lbls.PowerStat,
+                    labels.PowerStat,
                     _powerValueText,
-                    lbls.EnergyStat,
+                    labels.EnergyStat,
                     _energyValueText,
                     _timeNameText,
                     _timeValueText,
-                    lbls.CostStat,
+                    labels.CostStat,
                     _costValueText);
             },
         };
@@ -1616,7 +1625,7 @@ public sealed partial class ChargeSession : Component
                 m.TextEngine,
                 m.AvailableWidth,
                 _layoutBand == ChargeSessionLayoutBand.Compact,
-                ActiveLabels),
+                labels),
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
@@ -1625,7 +1634,7 @@ public sealed partial class ChargeSession : Component
                     ctx.ContentBox,
                     ctx.TextEngine,
                     pal,
-                    ActiveLabels,
+                    labels,
                     _solidMix,
                     _hoverMix,
                     _pressScale,
