@@ -1,22 +1,44 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Controls.Primitives;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
+using PopoverPrimitive = AwAUI.Controls.Primitives.Popover;
 using UIButton = AwAUI.UI.Button;
+using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
+
+/// <summary>File or directory status badge displayed in <see cref="TreeView"/>.</summary>
+public enum FileNodeStatus
+{
+    None = 0,
+    Synced,
+    Syncing,
+    Modified,
+    Conflict,
+    ReadOnly,
+    Error,
+}
 
 /// <summary>Hierarchical item for <see cref="TreeView"/>.</summary>
 public sealed record TreeNodeItem(
     string Id,
     string Label,
     SvgDocument? Icon = null,
-    IReadOnlyList<TreeNodeItem>? Children = null);
+    IReadOnlyList<TreeNodeItem>? Children = null,
+    bool HasChildren = false,
+    FileNodeStatus Status = FileNodeStatus.None,
+    string? Badge = null,
+    string? Metadata = null);
 
 /// <summary>
 /// Collapsible hierarchical tree navigation list (1:1 port of official Arc UI <c>uiarc.dev/components/tree-view</c>):
@@ -94,6 +116,36 @@ public sealed partial class TreeView : Component
     private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
     private readonly State<string?> _uncontrolledSelected = new((string?)null);
     private readonly State<int> _exitCleanupVersion = new(0);
+    private readonly State<int> _loadVersion = new(0);
+    private readonly State<string> _uncontrolledFilter = new("");
+    private readonly State<string?> _draggingNodeId = new((string?)null);
+    private readonly State<string?> _dropTargetId = new((string?)null);
+    private readonly State<bool> _dropValid = new(false);
+    private readonly State<int> _treeMutationVersion = new(0);
+    private readonly State<string?> _contextNodeId = new((string?)null);
+
+    // Lazy loading state
+    private readonly Dictionary<string, IReadOnlyList<TreeNodeItem>> _loadedChildren = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TreeNodeLoadState> _loadStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _loadErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _loadCts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _loadGenerations = new(StringComparer.Ordinal);
+    private bool _mounted;
+
+    // Filter state cache
+    private readonly HashSet<string> _filterIncluded = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _filterDirectMatches = new(StringComparer.Ordinal);
+
+    // Drag & drop state
+    private IReadOnlyList<TreeNodeItem>? _lastExternalItems;
+    private IReadOnlyList<TreeNodeItem>? _localItems;
+    private string? _pendingDragId;
+    private long _dragPointerId = -1;
+    private Point _dragStartPoint;
+    private bool _suppressNextClick;
+
+    // Context menu anchor
+    private Rect _contextAnchor;
 
     // Refs & imperative 60Hz motion state (0 DOM rebuilds during expand/collapse/gliding/chevron frames!)
     private readonly Ref<Element> _listHostRef = new();
@@ -151,6 +203,36 @@ public sealed partial class TreeView : Component
     /// <summary>Shows folder and file icons when true (default: true).</summary>
     public bool ShowIcons { get; set; } = true;
 
+    /// <summary>Shows a built-in ancestor-preserving search input above the tree.</summary>
+    public bool ShowSearch { get; set; }
+
+    /// <summary>Placeholder text for the built-in search input.</summary>
+    public string SearchPlaceholder { get; set; } = "Search files...";
+
+    /// <summary>Controlled search filter query. When null, filtering is managed internally.</summary>
+    public string? FilterQuery { get; set; }
+
+    /// <summary>Invoked when the search query changes.</summary>
+    public Action<string>? FilterQueryChanged { get; set; }
+
+    /// <summary>Message shown when the tree is empty or no items match the search filter.</summary>
+    public string EmptyMessage { get; set; } = "No matching items.";
+
+    /// <summary>Async callback invoked when expanding a node whose <see cref="TreeNodeItem.HasChildren"/> is true and children are not yet loaded.</summary>
+    public Func<TreeNodeItem, CancellationToken, Task<IReadOnlyList<TreeNodeItem>>>? LoadChildrenAsync { get; set; }
+
+    /// <summary>Enables drag-and-drop move/reparent between directories.</summary>
+    public bool Draggable { get; set; }
+
+    /// <summary>Optional validation callback <c>(draggedNode, targetParentOrNull) =&gt; allowDrop</c> for drag-and-drop reparenting.</summary>
+    public Func<TreeNodeItem, TreeNodeItem?, bool>? CanDrop { get; set; }
+
+    /// <summary>Invoked when a node is moved to a new parent directory (or <c>null</c> for root).</summary>
+    public Action<TreeNodeItem, TreeNodeItem?>? OnMoveNode { get; set; }
+
+    /// <summary>Optional per-node context menu item factory invoked on right-click or <c>Shift+F10</c>/<c>ContextMenu</c> key.</summary>
+    public Func<TreeNodeItem, IReadOnlyList<ArcMenuItem>>? ContextMenuItems { get; set; }
+
     /// <summary>Optional motion level override.</summary>
     public ArcMotionLevel? MotionLevel { get; set; }
 
@@ -162,14 +244,171 @@ public sealed partial class TreeView : Component
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
 
+    /// <summary>Currently open context menu node ID, or null when closed.</summary>
+    public string? ContextMenuNodeId => _contextNodeId.Peek();
+
+    /// <summary>Number of direct search matches in the most recent build.</summary>
+    public int DirectFilterMatchCount => _filterDirectMatches.Count;
+
     /// <summary>Programmatically selects a node by ID.</summary>
     public void Select(string id) => SelectNode(id);
 
     /// <summary>Programmatically expands or collapses a branch by ID.</summary>
     public void SetBranchExpanded(string id, bool expanded) => SetExpanded(id, expanded);
 
+    /// <summary>Updates the live search query (uncontrolled or invokes <see cref="FilterQueryChanged"/>).</summary>
+    public void SetFilterQuery(string query)
+    {
+        string normalized = query ?? "";
+        if (FilterQuery is null)
+        {
+            _uncontrolledFilter.Value = normalized;
+        }
+        FilterQueryChanged?.Invoke(normalized);
+    }
+
+    /// <summary>Current async lazy-load state of <paramref name="id"/>.</summary>
+    public TreeNodeLoadState GetLoadState(string id)
+        => _loadStates.TryGetValue(id, out var state) ? state : TreeNodeLoadState.Idle;
+
+    /// <summary>Most recent lazy-load error message for <paramref name="id"/>, or null when none.</summary>
+    public string? GetLoadError(string id)
+        => _loadErrors.TryGetValue(id, out var err) ? err : null;
+
+    /// <summary>Retries lazy-loading children for a failed node while preserving expansion state.</summary>
+    public Task RetryLoadChildrenAsync(string id)
+    {
+        if (LoadChildrenAsync is null) return Task.CompletedTask;
+        var node = FindNode(GetEffectiveItems(), id);
+        return node is null ? Task.CompletedTask : BeginLoadChildrenAsync(node, preserveExistingChildren: true);
+    }
+
+    /// <summary>Reloads lazy children for <paramref name="id"/> while preserving expansion state of the node and descendants.</summary>
+    public Task ReloadChildrenAsync(string id)
+    {
+        if (LoadChildrenAsync is null) return Task.CompletedTask;
+        var node = FindNode(GetEffectiveItems(), id);
+        return node is null ? Task.CompletedTask : BeginLoadChildrenAsync(node, preserveExistingChildren: true);
+    }
+
+    /// <summary>Validates whether <paramref name="nodeId"/> can be reparented under <paramref name="targetParentId"/> (or root when null).</summary>
+    public bool CanMoveNode(string nodeId, string? targetParentId)
+    {
+        var items = GetEffectiveItems();
+        var dragged = FindNode(items, nodeId);
+        if (dragged is null) return false;
+
+        TreeNodeItem? target = null;
+        if (targetParentId is not null)
+        {
+            if (string.Equals(nodeId, targetParentId, StringComparison.Ordinal)) return false;
+            target = FindNode(items, targetParentId);
+            if (target is null || !IsDirectoryNode(target)) return false;
+            if (IsDescendantOf(items, targetParentId, nodeId)) return false;
+        }
+
+        if (CanDrop is not null)
+        {
+            return CanDrop(dragged, target);
+        }
+        return true;
+    }
+
+    /// <summary>Validates and reparents <paramref name="nodeId"/> under <paramref name="targetParentId"/> (or root when null).</summary>
+    public bool TryMoveNode(string nodeId, string? targetParentId)
+    {
+        if (!CanMoveNode(nodeId, targetParentId)) return false;
+
+        var items = GetEffectiveItems();
+        var dragged = FindNode(items, nodeId)!;
+        TreeNodeItem? target = targetParentId is null ? null : FindNode(items, targetParentId);
+
+        var currentParentId = FindParentId(items, nodeId);
+        if (string.Equals(currentParentId, targetParentId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var externalBefore = Items;
+        var updated = ReparentTree(items, nodeId, targetParentId, dragged);
+        if (updated is not null)
+        {
+            if (targetParentId is not null)
+            {
+                var nextExpanded = new Dictionary<string, bool>(_expandedOverrides.Peek(), StringComparer.Ordinal)
+                {
+                    [targetParentId] = true,
+                };
+                _expandedOverrides.Value = nextExpanded;
+            }
+            OnMoveNode?.Invoke(dragged, target);
+
+            // If caller did not replace Items synchronously inside OnMoveNode, reflect the move locally.
+            if (ReferenceEquals(Items, externalBefore))
+            {
+                _lastExternalItems = externalBefore;
+                _localItems = updated;
+                _treeMutationVersion.Value = _treeMutationVersion.Peek() + 1;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Programmatically opens the context menu anchored at <paramref name="nodeId"/>.</summary>
+    public void OpenContextMenu(string nodeId)
+    {
+        if (ContextMenuItems is null) return;
+        var node = FindNode(GetEffectiveItems(), nodeId);
+        if (node is null) return;
+        var menuItems = ContextMenuItems(node);
+        if (menuItems is null || menuItems.Count == 0) return;
+
+        if (_rowRefs.TryGetValue(nodeId, out var r) && r.Current is { } el)
+        {
+            var rect = el.BoundingRect;
+            _contextAnchor = new Rect(rect.Left + 24f, rect.Bottom, 0f, 0f);
+        }
+        else
+        {
+            _contextAnchor = new Rect(0f, 0f, 0f, 0f);
+        }
+        _contextNodeId.Value = nodeId;
+    }
+
+    /// <summary>Closes the active context menu if open.</summary>
+    public void CloseContextMenu()
+    {
+        if (_contextNodeId.Peek() is not null)
+        {
+            _contextNodeId.Value = null;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+    }
+
     protected override void OnUnmount()
     {
+        _mounted = false;
+        foreach (var cts in _loadCts.Values)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            cts.Dispose();
+        }
+        _loadCts.Clear();
+        _loadGenerations.Clear();
+        _loadStates.Clear();
+        _loadErrors.Clear();
+        _loadedChildren.Clear();
+        if (_dragPointerId >= 0)
+        {
+            _listHostRef.Current?.ReleasePointerCapture(_dragPointerId);
+        }
+        _dragPointerId = -1;
+        _pendingDragId = null;
         StopAnimationLoop();
         _expandedOverrides.Peek().Clear();
         _rowWrapRefs.Clear();
@@ -186,9 +425,17 @@ public sealed partial class TreeView : Component
     protected override Node Build()
     {
         BuildCount++;
-        var items = Items ?? Array.Empty<TreeNodeItem>();
+        var items = GetEffectiveItems();
         var overrides = _expandedOverrides.Value;
         _ = _exitCleanupVersion.Value;
+        _ = _loadVersion.Value;
+        _ = _treeMutationVersion.Value;
+        string activeFilter = (FilterQuery ?? _uncontrolledFilter.Value ?? "").Trim();
+        bool isFiltering = activeFilter.Length > 0;
+        string? draggingId = _draggingNodeId.Value;
+        string? dropTargetId = _dropTargetId.Value;
+        bool dropValid = _dropValid.Value;
+        string? contextNodeId = _contextNodeId.Value;
         var defaults = DefaultExpandedIds;
         string? selectedId = SelectedId ?? _uncontrolledSelected.Value;
         var tokens = ArcThemeManager.Tokens;
@@ -200,9 +447,16 @@ public sealed partial class TreeView : Component
             _exitingGroups.Clear();
         }
 
+        _filterIncluded.Clear();
+        _filterDirectMatches.Clear();
+        if (isFiltering)
+        {
+            MarkFilterMatches(items, activeFilter);
+        }
+
         // Flatten visible live tree rows in display order for O(1) keyboard nav & highlight sync
         var flat = new List<FlatRow>(items.Count * 2);
-        FlattenVisible(items, depth: 0, parentId: null, overrides, defaults, flat);
+        FlattenVisible(items, depth: 0, parentId: null, overrides, defaults, isFiltering, flat);
         _visibleRows = flat;
 
         // Sync chevron spring targets
@@ -262,26 +516,71 @@ public sealed partial class TreeView : Component
         };
         highlightPill.Attributes["data-slot"] = "arc-tree-highlight";
 
-        var rowNodes = new NodeList(flat.Count + ExitingRowCount);
-        for (int i = 0; i < flat.Count; i++)
+        var rowNodes = new NodeList(flat.Count + ExitingRowCount + 2);
+        if (flat.Count == 0)
         {
-            var row = flat[i];
-            rowNodes.Add(BuildRowWrapper(row, i, selectedId, tokens, isExiting: false));
-
-            // Render any smoothly collapsing child rows directly beneath their collapsed parent
-            if (!row.IsExpanded && _exitingGroups.TryGetValue(row.Item.Id, out var exitingList))
+            var emptyNode = new Div
             {
-                for (int e = 0; e < exitingList.Count; e++)
+                Class = "flex items-center justify-center px-3 py-6 text-xs text-muted",
+                Children = [new UIText(EmptyMessage)],
+            };
+            emptyNode.Attributes["data-slot"] = "arc-tree-empty";
+            rowNodes.Add(emptyNode);
+        }
+        else
+        {
+            for (int i = 0; i < flat.Count; i++)
+            {
+                var row = flat[i];
+                var loadState = GetLoadState(row.Item.Id);
+                bool isDragging = string.Equals(draggingId, row.Item.Id, StringComparison.Ordinal);
+                bool isDropTarget = string.Equals(dropTargetId, row.Item.Id, StringComparison.Ordinal);
+                rowNodes.Add(BuildRowWrapper(row, i, selectedId, tokens, isExiting: false, loadState, isDragging, isDropTarget, dropValid));
+
+                if (row.IsExpanded && (loadState == TreeNodeLoadState.Loading || loadState == TreeNodeLoadState.Error))
                 {
-                    rowNodes.Add(BuildRowWrapper(exitingList[e], flatIndex: -1, selectedId: null, tokens, isExiting: true));
+                    rowNodes.Add(BuildStatusRow(row, loadState, GetLoadError(row.Item.Id)));
+                }
+
+                // Render any smoothly collapsing child rows directly beneath their collapsed parent
+                if (!row.IsExpanded && _exitingGroups.TryGetValue(row.Item.Id, out var exitingList))
+                {
+                    for (int e = 0; e < exitingList.Count; e++)
+                    {
+                        rowNodes.Add(BuildRowWrapper(exitingList[e], flatIndex: -1, selectedId: null, tokens, isExiting: true, TreeNodeLoadState.Idle, false, false, false));
+                    }
                 }
             }
+        }
+
+        if (Draggable && draggingId is not null)
+        {
+            bool canDropRoot = CanMoveNode(draggingId, null);
+            bool isRootHovered = string.Equals(dropTargetId, "__root__", StringComparison.Ordinal);
+            var rootDrop = new Div
+            {
+                Key = "__arc-tree-root-dropzone",
+                Class = ArcParts.Cn(
+                    "mt-1.5 flex h-7 items-center justify-center rounded-[8px] border border-dashed px-2 text-[11px]",
+                    isRootHovered && canDropRoot
+                        ? "border-accent bg-accent-subtle/40 text-accent"
+                        : canDropRoot
+                            ? "border-border text-muted"
+                            : "border-danger/50 text-danger opacity-70"),
+                Children = [new UIText(canDropRoot ? "Drop here to move to root" : "Cannot move to root")],
+            };
+            rootDrop.Attributes["data-slot"] = "arc-tree-root-dropzone";
+            rootDrop.Attributes["data-drop-valid"] = canDropRoot ? "true" : "false";
+            rowNodes.Add(rootDrop);
         }
 
         var listHost = new Div
         {
             Ref = _listHostRef,
             Class = "relative flex flex-col",
+            OnPointerMove = Draggable ? OnTreePointerMove : null,
+            OnPointerUp = Draggable ? OnTreePointerUp : null,
+            OnPointerCancel = Draggable ? _ => CancelDrag() : null,
             Children =
             [
                 highlightPill,
@@ -289,10 +588,57 @@ public sealed partial class TreeView : Component
             ],
         };
 
+        var rootChildren = new NodeList(2);
+        if (ShowSearch)
+        {
+            rootChildren.Add(BuildSearchBar(activeFilter, flat.Count, _filterDirectMatches.Count, motion));
+        }
+
+        if (ContextMenuItems is not null)
+        {
+            IReadOnlyList<ArcMenuItem>? activeMenuItems = null;
+            if (contextNodeId is not null)
+            {
+                var ctxNode = FindNode(items, contextNodeId);
+                if (ctxNode is not null)
+                {
+                    activeMenuItems = ContextMenuItems(ctxNode);
+                }
+            }
+            bool menuOpen = activeMenuItems is { Count: > 0 };
+
+            rootChildren.Add(new PopoverPrimitive.Root
+            {
+                Open = menuOpen,
+                Modal = true,
+                OnOpenChange = open => { if (!open) CloseContextMenu(); },
+                Children =
+                [
+                    new PopperAnchor
+                    {
+                        AsChild = true,
+                        VirtualRect = () => _contextAnchor,
+                        Children = [listHost],
+                    },
+                    new ArcMenuSurface
+                    {
+                        Items = activeMenuItems,
+                        Side = Side.Bottom,
+                        Align = PopperAlign.Start,
+                        SideOffset = 2f,
+                    },
+                ],
+            });
+        }
+        else
+        {
+            rootChildren.Add(listHost);
+        }
+
         var root = new Div
         {
             Role = Role.Tree,
-            Children = [listHost],
+            Children = rootChildren,
         };
 
         return ArcParts.Style(
@@ -303,7 +649,121 @@ public sealed partial class TreeView : Component
             Rest);
     }
 
-    private Node BuildRowWrapper(FlatRow row, int flatIndex, string? selectedId, ArcDesignTokens tokens, bool isExiting)
+    private Div BuildSearchBar(string activeFilter, int visibleCount, int directMatchCount, ArcMotionLevel motion)
+    {
+        bool hasQuery = activeFilter.Length > 0;
+        var input = new UIInput
+        {
+            Value = activeFilter,
+            Placeholder = SearchPlaceholder,
+            Class = "min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted outline-none",
+            OnInput = e => SetFilterQuery(e.Value ?? ""),
+        };
+        input.Attributes["aria-label"] = "Search tree items";
+        input.Attributes["data-slot"] = "arc-tree-search-input";
+
+        var barChildren = new NodeList(4)
+        {
+            ArcParts.Glyph(ArcIcons.Search, "size-3.5 shrink-0 text-muted pointer-events-none"),
+            input,
+        };
+
+        if (hasQuery)
+        {
+            barChildren.Add(new Span(string.Format(CultureInfo.InvariantCulture, "{0}/{1}", directMatchCount, visibleCount))
+            {
+                Class = "shrink-0 text-[10px] tabular-nums text-muted",
+            });
+            var clearBtn = new UIButton
+            {
+                Class = ArcParts.Cn(
+                    "inline-flex size-4 items-center justify-center rounded text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    motion == ArcMotionLevel.Off ? null : "transition-colors"),
+                OnClick = _ => SetFilterQuery(""),
+                Children = [ArcParts.Glyph(ArcIcons.X, "size-3 pointer-events-none")],
+            };
+            clearBtn.Attributes["type"] = "button";
+            clearBtn.Attributes["aria-label"] = "Clear search";
+            clearBtn.Attributes["data-slot"] = "arc-tree-search-clear";
+            barChildren.Add(clearBtn);
+        }
+
+        var bar = new Div
+        {
+            Class = "mb-1.5 flex w-full items-center gap-1.5 rounded-[10px] border border-border bg-surface-muted/40 px-2.5 py-1.5",
+            Children = barChildren,
+        };
+        bar.Attributes["data-slot"] = "arc-tree-search";
+        return bar;
+    }
+
+    private Node BuildStatusRow(FlatRow parentRow, TreeNodeLoadState loadState, string? errorMessage)
+    {
+        bool isError = loadState == TreeNodeLoadState.Error;
+        string parentId = parentRow.Item.Id;
+        int padLeft = 10 + (parentRow.Depth + 1) * 18 + 14;
+
+        var content = new NodeList(3);
+        if (isError)
+        {
+            content.Add(ArcParts.Glyph(ArcIcons.TriangleAlert, "size-3.5 shrink-0 text-danger pointer-events-none"));
+            content.Add(new UIText(string.IsNullOrWhiteSpace(errorMessage) ? "Failed to load." : errorMessage!)
+            {
+                Class = "min-w-0 flex-1 truncate text-xs text-danger",
+            });
+            var retryBtn = new UIButton
+            {
+                Class = "inline-flex shrink-0 items-center gap-1 rounded-[8px] border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-muted cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    _ = RetryLoadChildrenAsync(parentId);
+                },
+                Children =
+                [
+                    ArcParts.Glyph(ArcIcons.RefreshCw, "size-3 pointer-events-none"),
+                    new UIText("Retry"),
+                ],
+            };
+            retryBtn.Attributes["type"] = "button";
+            retryBtn.Attributes["data-slot"] = "arc-tree-retry";
+            retryBtn.Attributes["aria-label"] = "Retry loading " + parentId;
+            content.Add(retryBtn);
+        }
+        else
+        {
+            content.Add(ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3.5 shrink-0 text-muted animate-spin pointer-events-none"));
+            content.Add(new UIText("Loading…") { Class = "text-xs text-muted" });
+        }
+
+        var row = new Div
+        {
+            Key = (isError ? "err-" : "load-") + parentId,
+            Role = Role.TreeItem,
+            Class = "relative mt-[2px] flex h-[32px] w-full items-center gap-1.5 pr-2.5 text-left",
+            Style = FormattableString.Invariant($"padding-left: {padLeft}px;"),
+            Children = content,
+        };
+        row.Attributes["data-slot"] = isError ? "arc-tree-error" : "arc-tree-loading";
+        row.Attributes["data-parent-id"] = parentId;
+        row.Attributes["aria-level"] = (parentRow.Depth + 2).ToString(CultureInfo.InvariantCulture);
+        if (!isError)
+        {
+            row.Attributes["aria-busy"] = "true";
+        }
+        return row;
+    }
+
+    private Node BuildRowWrapper(
+        FlatRow row,
+        int flatIndex,
+        string? selectedId,
+        ArcDesignTokens tokens,
+        bool isExiting,
+        TreeNodeLoadState loadState,
+        bool isDragging,
+        bool isDropTarget,
+        bool dropValid)
     {
         var item = row.Item;
         string id = item.Id;
@@ -321,7 +781,7 @@ public sealed partial class TreeView : Component
         }
 
         _rowAnims.TryGetValue(id, out var anim);
-        var rowChildren = new NodeList(4);
+        var rowChildren = new NodeList(7);
 
         // 1. Official Arc single immediate-parent branch guide hairline (depth >= 1)
         if (ShowGuides && row.Depth > 0)
@@ -347,49 +807,62 @@ public sealed partial class TreeView : Component
             rowChildren.Add(guide);
         }
 
-        // 2. Snappy spring-rotated disclosure chevron (14px slot)
+        // 2. Snappy spring-rotated disclosure chevron (14px slot) or lazy-load spinner
         if (row.HasChildren)
         {
-            if (!_chevronRefs.TryGetValue(id, out var chevRef))
+            if (loadState == TreeNodeLoadState.Loading && !isExiting)
             {
-                chevRef = new Ref<Element>();
-                _chevronRefs[id] = chevRef;
-            }
-            double angle = _chevronSprings.TryGetValue(id, out var ch) ? ch.Value : (row.IsExpanded ? 90.0 : 0.0);
-            bool nextExpanded = !row.IsExpanded;
-
-            var chevronGlyphWrap = new Div
-            {
-                Ref = chevRef,
-                Class = "inline-flex size-3.5 items-center justify-center pointer-events-none",
-                Style = FormattableString.Invariant($"transform: rotate({angle:0.##}deg);"),
-                Children = [ArcParts.Glyph(ArcIcons.ChevronRight, "size-3.5 pointer-events-none")],
-            };
-
-            if (isExiting)
-            {
-                rowChildren.Add(new Div
+                var spinner = new Div
                 {
-                    Class = "inline-flex w-[14px] h-4 shrink-0 items-center justify-center text-muted",
-                    Children = [chevronGlyphWrap],
-                });
+                    Class = "relative z-[1] inline-flex w-[14px] h-4 shrink-0 items-center justify-center text-muted pointer-events-none",
+                    Children = [ArcParts.Glyph(ArcIcons.LoaderCircle, "size-3 animate-spin pointer-events-none")],
+                };
+                spinner.Attributes["data-slot"] = "arc-tree-spinner";
+                rowChildren.Add(spinner);
             }
             else
             {
-                var chevron = new UIButton
+                if (!_chevronRefs.TryGetValue(id, out var chevRef))
                 {
-                    Class = "relative z-[1] inline-flex w-[14px] h-4 items-center justify-center rounded text-muted hover:text-foreground transition-colors cursor-pointer shrink-0",
-                    OnClick = e =>
-                    {
-                        e.StopPropagation();
-                        SetExpanded(id, nextExpanded);
-                    },
-                    Children = [chevronGlyphWrap],
+                    chevRef = new Ref<Element>();
+                    _chevronRefs[id] = chevRef;
+                }
+                double angle = _chevronSprings.TryGetValue(id, out var ch) ? ch.Value : (row.IsExpanded ? 90.0 : 0.0);
+                bool nextExpanded = !row.IsExpanded;
+
+                var chevronGlyphWrap = new Div
+                {
+                    Ref = chevRef,
+                    Class = "inline-flex size-3.5 items-center justify-center pointer-events-none",
+                    Style = FormattableString.Invariant($"transform: rotate({angle:0.##}deg);"),
+                    Children = [ArcParts.Glyph(ArcIcons.ChevronRight, "size-3.5 pointer-events-none")],
                 };
-                chevron.Attributes["type"] = "button";
-                chevron.Attributes["tabindex"] = "-1";
-                chevron.Attributes["aria-label"] = row.IsExpanded ? "Collapse" : "Expand";
-                rowChildren.Add(chevron);
+
+                if (isExiting)
+                {
+                    rowChildren.Add(new Div
+                    {
+                        Class = "inline-flex w-[14px] h-4 shrink-0 items-center justify-center text-muted",
+                        Children = [chevronGlyphWrap],
+                    });
+                }
+                else
+                {
+                    var chevron = new UIButton
+                    {
+                        Class = "relative z-[1] inline-flex w-[14px] h-4 items-center justify-center rounded text-muted hover:text-foreground transition-colors cursor-pointer shrink-0",
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            SetExpanded(id, nextExpanded);
+                        },
+                        Children = [chevronGlyphWrap],
+                    };
+                    chevron.Attributes["type"] = "button";
+                    chevron.Attributes["tabindex"] = "-1";
+                    chevron.Attributes["aria-label"] = row.IsExpanded ? "Collapse" : "Expand";
+                    rowChildren.Add(chevron);
+                }
             }
         }
         else
@@ -430,8 +903,41 @@ public sealed partial class TreeView : Component
                 isSelected ? "font-medium text-foreground" : "text-secondary"),
         });
 
+        // 5. Optional metadata (e.g. file size / timestamp)
+        if (!string.IsNullOrEmpty(item.Metadata))
+        {
+            var meta = new Span(item.Metadata)
+            {
+                Class = "relative z-[1] shrink-0 text-[11px] tabular-nums text-muted",
+            };
+            meta.Attributes["data-slot"] = "arc-tree-metadata";
+            rowChildren.Add(meta);
+        }
+
+        // 6. Optional custom badge
+        if (!string.IsNullOrEmpty(item.Badge))
+        {
+            var badge = new Span(item.Badge)
+            {
+                Class = "relative z-[1] shrink-0 rounded-pill bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium text-secondary",
+            };
+            badge.Attributes["data-slot"] = "arc-tree-badge";
+            rowChildren.Add(badge);
+        }
+
+        // 7. File state badge (Synced / Syncing / Modified / Conflict / ReadOnly / Error)
+        if (item.Status != FileNodeStatus.None)
+        {
+            rowChildren.Add(BuildFileStatusBadge(item.Status));
+        }
+
         int padLeft = 10 + row.Depth * 18;
         int capturedFlatIdx = flatIndex;
+        string? dropRingClass = isDropTarget
+            ? (dropValid
+                ? "ring-1 ring-inset ring-accent bg-accent-subtle/40"
+                : "ring-1 ring-inset ring-danger bg-danger-subtle/30")
+            : null;
         var rowBtn = new UIButton
         {
             Key = "btn-" + id,
@@ -443,12 +949,20 @@ public sealed partial class TreeView : Component
                     ? "pointer-events-none text-secondary"
                     : isSelected
                         ? "bg-transparent text-foreground cursor-pointer"
-                        : "hover:bg-surface-muted/70 text-secondary hover:text-foreground cursor-pointer"),
+                        : "hover:bg-surface-muted/70 text-secondary hover:text-foreground cursor-pointer",
+                isDragging ? "opacity-50" : null,
+                dropRingClass),
             Style = FormattableString.Invariant($"padding-left: {padLeft}px;"),
+            OnPointerDown = isExiting ? null : e => OnRowPointerDown(e, id),
             OnClick = isExiting
                 ? null
                 : _ =>
                 {
+                    if (_suppressNextClick)
+                    {
+                        _suppressNextClick = false;
+                        return;
+                    }
                     SelectNode(id);
                     if (row.HasChildren)
                     {
@@ -478,6 +992,23 @@ public sealed partial class TreeView : Component
             {
                 rowBtn.Attributes["aria-expanded"] = row.IsExpanded ? "true" : "false";
             }
+            if (item.Status != FileNodeStatus.None)
+            {
+                rowBtn.Attributes["data-file-status"] = item.Status.ToString().ToLowerInvariant();
+            }
+            if (loadState != TreeNodeLoadState.Idle)
+            {
+                rowBtn.Attributes["data-load-state"] = loadState.ToString().ToLowerInvariant();
+            }
+            if (isDragging)
+            {
+                rowBtn.Attributes["data-dragging"] = "true";
+            }
+            if (isDropTarget)
+            {
+                rowBtn.Attributes["data-drop-target"] = "true";
+                rowBtn.Attributes["data-drop-valid"] = dropValid ? "true" : "false";
+            }
         }
 
         string wrapStyle = anim is not null
@@ -498,6 +1029,40 @@ public sealed partial class TreeView : Component
             rowWrap.Attributes["aria-hidden"] = "true";
         }
         return rowWrap;
+    }
+
+    private static Node BuildFileStatusBadge(FileNodeStatus status)
+    {
+        (string label, string cls, SvgDocument? icon) = status switch
+        {
+            FileNodeStatus.Synced => ("Synced", "bg-success-subtle text-success", ArcIcons.Check),
+            FileNodeStatus.Syncing => ("Syncing", "bg-accent-subtle text-accent", ArcIcons.LoaderCircle),
+            FileNodeStatus.Modified => ("Modified", "bg-warning-subtle text-warning", null),
+            FileNodeStatus.Conflict => ("Conflict", "bg-danger-subtle text-danger", ArcIcons.TriangleAlert),
+            FileNodeStatus.ReadOnly => ("Read-only", "bg-surface-muted text-muted", ArcIcons.Lock),
+            FileNodeStatus.Error => ("Error", "bg-danger-subtle text-danger", ArcIcons.CircleAlert),
+            _ => ("", "", null),
+        };
+
+        var children = new NodeList(2);
+        if (icon is not null)
+        {
+            string iconCls = status == FileNodeStatus.Syncing
+                ? "size-2.5 shrink-0 animate-spin pointer-events-none"
+                : "size-2.5 shrink-0 pointer-events-none";
+            children.Add(ArcParts.Glyph(icon, iconCls));
+        }
+        children.Add(new UIText(label));
+
+        var badge = new Span
+        {
+            Class = ArcParts.Cn("relative z-[1] inline-flex shrink-0 items-center gap-1 rounded-pill px-1.5 py-0.5 text-[10px] font-medium", cls),
+            Children = children,
+        };
+        badge.Attributes["data-slot"] = "arc-tree-status-badge";
+        badge.Attributes["data-status"] = status.ToString().ToLowerInvariant();
+        badge.Attributes["aria-label"] = label;
+        return badge;
     }
 
     // ---- Keyboard Navigation (WAI-ARIA Tree) ----
@@ -557,7 +1122,131 @@ public sealed partial class TreeView : Component
                     }
                 }
                 break;
+            case "Escape" when _draggingNodeId.Peek() is not null || _pendingDragId is not null:
+                e.PreventDefault();
+                CancelDrag();
+                break;
+            case "ContextMenu" when ContextMenuItems is not null:
+                e.PreventDefault();
+                OpenContextMenu(row.Item.Id);
+                break;
+            case "F10" when ContextMenuItems is not null && (e.Modifiers & KeyModifiers.Shift) != 0:
+                e.PreventDefault();
+                OpenContextMenu(row.Item.Id);
+                break;
         }
+    }
+
+    private void OnRowPointerDown(PointerEvent e, string nodeId)
+    {
+        bool isSecondary = e.Button == PointerButtons.Right
+            || (e.Button == PointerButtons.Left && (e.Modifiers & KeyModifiers.Control) != 0);
+        if (isSecondary && ContextMenuItems is not null)
+        {
+            var node = FindNode(GetEffectiveItems(), nodeId);
+            if (node is not null)
+            {
+                var menuItems = ContextMenuItems(node);
+                if (menuItems is { Count: > 0 })
+                {
+                    e.PreventDefault();
+                    SelectNode(nodeId);
+                    _contextAnchor = new Rect(e.Position.X, e.Position.Y, 0f, 0f);
+                    _contextNodeId.Value = nodeId;
+                    return;
+                }
+            }
+        }
+
+        if (Draggable && e.Button == PointerButtons.Left)
+        {
+            _pendingDragId = nodeId;
+            _dragPointerId = e.PointerId;
+            _dragStartPoint = e.Position;
+            _suppressNextClick = false;
+        }
+    }
+
+    private void OnTreePointerMove(PointerEvent e)
+    {
+        if (!Draggable || _pendingDragId is null || e.PointerId != _dragPointerId) return;
+
+        double dx = e.Position.X - _dragStartPoint.X;
+        double dy = e.Position.Y - _dragStartPoint.Y;
+        if (_draggingNodeId.Peek() is null)
+        {
+            if (dx * dx + dy * dy < 16.0) return;
+            _draggingNodeId.Value = _pendingDragId;
+            _listHostRef.Current?.SetPointerCapture(e.PointerId);
+            _suppressNextClick = true;
+        }
+
+        string draggedId = _draggingNodeId.Peek()!;
+        string? hitTargetId = null;
+        for (int i = 0; i < _visibleRows.Count; i++)
+        {
+            string candidateId = _visibleRows[i].Item.Id;
+            if (_rowRefs.TryGetValue(candidateId, out var r) && r.Current is { } el)
+            {
+                var rect = el.BoundingRect;
+                if (e.Position.Y >= rect.Top && e.Position.Y <= rect.Bottom)
+                {
+                    hitTargetId = candidateId;
+                    break;
+                }
+            }
+        }
+
+        if (hitTargetId is null && _listHostRef.Current is { } hostEl)
+        {
+            var hostRect = hostEl.BoundingRect;
+            if (e.Position.Y > hostRect.Bottom - 28f)
+            {
+                hitTargetId = "__root__";
+            }
+        }
+
+        bool valid = hitTargetId is not null
+            && (hitTargetId == "__root__"
+                ? CanMoveNode(draggedId, null)
+                : CanMoveNode(draggedId, hitTargetId));
+
+        if (!string.Equals(_dropTargetId.Peek(), hitTargetId, StringComparison.Ordinal))
+        {
+            _dropTargetId.Value = hitTargetId;
+        }
+        if (_dropValid.Peek() != valid)
+        {
+            _dropValid.Value = valid;
+        }
+    }
+
+    private void OnTreePointerUp(PointerEvent e)
+    {
+        if (!Draggable || e.PointerId != _dragPointerId) return;
+
+        string? draggedId = _draggingNodeId.Peek();
+        string? targetId = _dropTargetId.Peek();
+        bool valid = _dropValid.Peek();
+        CancelDrag();
+
+        if (draggedId is not null && targetId is not null && valid)
+        {
+            TryMoveNode(draggedId, targetId == "__root__" ? null : targetId);
+        }
+    }
+
+    private void CancelDrag()
+    {
+        if (_dragPointerId >= 0)
+        {
+            _listHostRef.Current?.ReleasePointerCapture(_dragPointerId);
+        }
+        _dragPointerId = -1;
+        _pendingDragId = null;
+        if (_draggingNodeId.Peek() is not null) _draggingNodeId.Value = null;
+        if (_dropTargetId.Peek() is not null) _dropTargetId.Value = null;
+        if (_dropValid.Peek()) _dropValid.Value = false;
     }
 
     private void FocusRow(int flatIdx)
@@ -582,6 +1271,20 @@ public sealed partial class TreeView : Component
             [id] = expanded,
         };
 
+        // Trigger async lazy loading if node declares HasChildren and has no children loaded yet
+        if (expanded && LoadChildrenAsync is not null)
+        {
+            var node = FindNode(GetEffectiveItems(), id);
+            if (node is not null
+                && node.HasChildren
+                && node.Children is not { Count: > 0 }
+                && !_loadedChildren.ContainsKey(id)
+                && GetLoadState(id) == TreeNodeLoadState.Idle)
+            {
+                _ = BeginLoadChildrenAsync(node, preserveExistingChildren: false);
+            }
+        }
+
         if (motion == ArcMotionLevel.Full)
         {
             // 1. Snappy chevron spring (0 <-> 90 deg) + folder open/close pop (scale 0.6 -> 1)
@@ -600,8 +1303,9 @@ public sealed partial class TreeView : Component
                 _exitingGroups.Remove(id);
 
                 // Compute newly visible descendants under this branch using next overrides
-                var branch = FindNode(Items, id);
-                if (branch?.Children is { Count: > 0 } kids)
+                var branch = FindNode(GetEffectiveItems(), id);
+                var branchKids = branch is null ? null : GetEffectiveChildren(branch);
+                if (branchKids is { Count: > 0 } kids)
                 {
                     int parentDepth = 0;
                     for (int i = 0; i < _visibleRows.Count; i++)
@@ -614,7 +1318,7 @@ public sealed partial class TreeView : Component
                     }
 
                     var revealed = new List<FlatRow>(kids.Count * 2);
-                    FlattenVisible(kids, parentDepth + 1, id, next, DefaultExpandedIds, revealed);
+                    FlattenVisible(kids, parentDepth + 1, id, next, DefaultExpandedIds, isFiltering: false, revealed);
 
                     for (int i = 0; i < revealed.Count; i++)
                     {
@@ -1115,40 +1819,313 @@ public sealed partial class TreeView : Component
         return tokens.TextSecondary;
     }
 
-    private static void FlattenVisible(
+    private IReadOnlyList<TreeNodeItem> GetEffectiveItems()
+    {
+        var external = Items ?? Array.Empty<TreeNodeItem>();
+        if (_localItems is not null && ReferenceEquals(_lastExternalItems, external))
+        {
+            return _localItems;
+        }
+        return external;
+    }
+
+    private IReadOnlyList<TreeNodeItem>? GetEffectiveChildren(TreeNodeItem item)
+    {
+        if (item.Children is { Count: > 0 } staticKids)
+        {
+            return staticKids;
+        }
+        if (_loadedChildren.TryGetValue(item.Id, out var lazyKids) && lazyKids.Count > 0)
+        {
+            return lazyKids;
+        }
+        return null;
+    }
+
+    private static bool IsDirectoryNode(TreeNodeItem item)
+        => item.HasChildren || item.Children is not null;
+
+    private async Task BeginLoadChildrenAsync(TreeNodeItem node, bool preserveExistingChildren)
+    {
+        var loader = LoadChildrenAsync;
+        if (loader is null) return;
+
+        string id = node.Id;
+        if (_loadCts.TryGetValue(id, out var prevCts))
+        {
+            try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
+            prevCts.Dispose();
+        }
+
+        var cts = new CancellationTokenSource();
+        _loadCts[id] = cts;
+        int gen = _loadGenerations.TryGetValue(id, out int prevGen) ? prevGen + 1 : 1;
+        _loadGenerations[id] = gen;
+
+        if (!preserveExistingChildren)
+        {
+            _loadedChildren.Remove(id);
+        }
+        _loadErrors.Remove(id);
+        _loadStates[id] = TreeNodeLoadState.Loading;
+        _loadVersion.Value = _loadVersion.Peek() + 1;
+
+        try
+        {
+            var children = await loader(node, cts.Token).ConfigureAwait(true);
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadedChildren[id] = children ?? Array.Empty<TreeNodeItem>();
+            _loadStates[id] = TreeNodeLoadState.Loaded;
+            _loadErrors.Remove(id);
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadStates[id] = _loadedChildren.ContainsKey(id) ? TreeNodeLoadState.Loaded : TreeNodeLoadState.Idle;
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        catch (Exception ex)
+        {
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadStates[id] = TreeNodeLoadState.Error;
+            _loadErrors[id] = string.IsNullOrWhiteSpace(ex.Message) ? "Failed to load folder." : ex.Message;
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        finally
+        {
+            if (_loadCts.TryGetValue(id, out var currentCts) && ReferenceEquals(currentCts, cts))
+            {
+                _loadCts.Remove(id);
+            }
+            cts.Dispose();
+        }
+    }
+
+    private bool MarkFilterMatches(IReadOnlyList<TreeNodeItem> items, string query)
+    {
+        bool any = false;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            bool selfMatch = MatchesQuery(item, query);
+            var kids = GetEffectiveChildren(item);
+            bool childMatch = kids is { Count: > 0 } && MarkFilterMatches(kids, query);
+            if (selfMatch)
+            {
+                _filterDirectMatches.Add(item.Id);
+            }
+            if (selfMatch || childMatch)
+            {
+                _filterIncluded.Add(item.Id);
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    private static bool MatchesQuery(TreeNodeItem item, string query)
+    {
+        if (item.Label.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(item.Badge) && item.Badge.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(item.Metadata) && item.Metadata.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (item.Status != FileNodeStatus.None && item.Status.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private void FlattenVisible(
         IReadOnlyList<TreeNodeItem> items,
         int depth,
         string? parentId,
         Dictionary<string, bool> overrides,
         IReadOnlyCollection<string>? defaults,
+        bool isFiltering,
         List<FlatRow> output)
     {
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            bool hasChildren = item.Children is { Count: > 0 };
-            bool isExpanded = hasChildren && (overrides.TryGetValue(item.Id, out bool custom)
-                ? custom
-                : ContainsId(defaults, item.Id));
+            if (isFiltering && !_filterIncluded.Contains(item.Id))
+            {
+                continue;
+            }
+
+            var kids = GetEffectiveChildren(item);
+            bool hasLoadedChildren = kids is { Count: > 0 };
+            bool hasChildren = hasLoadedChildren || item.HasChildren;
+            bool hasVisibleChildren = false;
+            if (isFiltering && hasLoadedChildren)
+            {
+                for (int k = 0; k < kids!.Count; k++)
+                {
+                    if (_filterIncluded.Contains(kids[k].Id))
+                    {
+                        hasVisibleChildren = true;
+                        break;
+                    }
+                }
+            }
+
+            bool isExpanded = hasChildren && (
+                (isFiltering && hasVisibleChildren) ||
+                (overrides.TryGetValue(item.Id, out bool custom)
+                    ? custom
+                    : ContainsId(defaults, item.Id)));
 
             output.Add(new FlatRow(item, depth, parentId, hasChildren, isExpanded));
-            if (hasChildren && isExpanded && item.Children is not null)
+            if (isExpanded && hasLoadedChildren)
             {
-                FlattenVisible(item.Children, depth + 1, item.Id, overrides, defaults, output);
+                FlattenVisible(kids!, depth + 1, item.Id, overrides, defaults, isFiltering, output);
             }
         }
     }
 
-    private static TreeNodeItem? FindNode(IReadOnlyList<TreeNodeItem>? items, string id)
+    private TreeNodeItem? FindNode(IReadOnlyList<TreeNodeItem>? items, string id)
     {
         if (items is null) return null;
         for (int i = 0; i < items.Count; i++)
         {
-            if (string.Equals(items[i].Id, id, StringComparison.Ordinal)) return items[i];
-            var found = FindNode(items[i].Children, id);
+            var item = items[i];
+            if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+            var found = FindNode(GetEffectiveChildren(item), id);
             if (found is not null) return found;
         }
         return null;
+    }
+
+    private string? FindParentId(IReadOnlyList<TreeNodeItem> items, string targetId, string? parentId = null)
+    {
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (string.Equals(item.Id, targetId, StringComparison.Ordinal)) return parentId;
+            var kids = GetEffectiveChildren(item);
+            if (kids is { Count: > 0 })
+            {
+                var found = FindParentId(kids, targetId, item.Id);
+                if (found is not null) return found;
+            }
+        }
+        return null;
+    }
+
+    private bool IsDescendantOf(IReadOnlyList<TreeNodeItem> items, string candidateId, string ancestorId)
+    {
+        var ancestor = FindNode(items, ancestorId);
+        if (ancestor is null) return false;
+        var kids = GetEffectiveChildren(ancestor);
+        return kids is { Count: > 0 } && FindNode(kids, candidateId) is not null;
+    }
+
+    private IReadOnlyList<TreeNodeItem>? ReparentTree(
+        IReadOnlyList<TreeNodeItem> roots,
+        string draggedId,
+        string? targetParentId,
+        TreeNodeItem draggedNode)
+    {
+        var withoutDragged = RemoveNode(roots, draggedId, out bool removed);
+        if (!removed) return null;
+
+        if (targetParentId is null)
+        {
+            var nextRoots = new List<TreeNodeItem>(withoutDragged.Count + 1);
+            nextRoots.AddRange(withoutDragged);
+            nextRoots.Add(draggedNode);
+            return nextRoots;
+        }
+
+        var updated = InsertChild(withoutDragged, targetParentId, draggedNode, out bool inserted);
+        return inserted ? updated : null;
+    }
+
+    private IReadOnlyList<TreeNodeItem> RemoveNode(IReadOnlyList<TreeNodeItem> items, string targetId, out bool removed)
+    {
+        removed = false;
+        List<TreeNodeItem>? copy = null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (string.Equals(item.Id, targetId, StringComparison.Ordinal))
+            {
+                removed = true;
+                copy ??= CopyPrefix(items, i);
+                continue;
+            }
+
+            var kids = GetEffectiveChildren(item);
+            if (kids is { Count: > 0 })
+            {
+                var newKids = RemoveNode(kids, targetId, out bool childRemoved);
+                if (childRemoved)
+                {
+                    removed = true;
+                    if (newKids.Count == 0 && _loadedChildren.ContainsKey(item.Id))
+                    {
+                        _loadedChildren[item.Id] = Array.Empty<TreeNodeItem>();
+                    }
+                    copy ??= CopyPrefix(items, i);
+                    copy.Add(item with { Children = newKids });
+                    continue;
+                }
+            }
+
+            copy?.Add(item);
+        }
+        return copy ?? items;
+    }
+
+    private IReadOnlyList<TreeNodeItem> InsertChild(IReadOnlyList<TreeNodeItem> items, string targetParentId, TreeNodeItem nodeToInsert, out bool inserted)
+    {
+        inserted = false;
+        List<TreeNodeItem>? copy = null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (string.Equals(item.Id, targetParentId, StringComparison.Ordinal))
+            {
+                inserted = true;
+                copy ??= CopyPrefix(items, i);
+                var existingKids = GetEffectiveChildren(item);
+                var nextKids = new List<TreeNodeItem>((existingKids?.Count ?? 0) + 1);
+                if (existingKids is not null) nextKids.AddRange(existingKids);
+                nextKids.Add(nodeToInsert);
+                copy.Add(item with { Children = nextKids, HasChildren = true });
+                continue;
+            }
+
+            var kids = GetEffectiveChildren(item);
+            if (kids is { Count: > 0 })
+            {
+                var nextKids = InsertChild(kids, targetParentId, nodeToInsert, out bool didInsert);
+                if (didInsert)
+                {
+                    inserted = true;
+                    copy ??= CopyPrefix(items, i);
+                    copy.Add(item with { Children = nextKids });
+                    continue;
+                }
+            }
+
+            copy?.Add(item);
+        }
+        return copy ?? items;
+    }
+
+    private static List<TreeNodeItem> CopyPrefix(IReadOnlyList<TreeNodeItem> source, int count)
+    {
+        var list = new List<TreeNodeItem>(source.Count);
+        for (int i = 0; i < count; i++) list.Add(source[i]);
+        return list;
     }
 
     private static bool ContainsId(IReadOnlyCollection<string>? ids, string target)

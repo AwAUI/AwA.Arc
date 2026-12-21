@@ -65,4 +65,7 @@ public sealed class QrMatrix
         => (byte)((isDark ? DarkBit : 0) | (((byte)role & RoleMask) << RoleShift) | (isFunction ? FunctionBit : 0));
 
     public string ToSvg(QrSvgOptions? options = null) => QrSvgExporter.ToSvg(this, options);
+
+    /// <summary>Exports this QR matrix to a pure-.NET zero-dependency RFC 2083 PNG byte array.</summary>
+    public byte[] ToPng(QrPngOptions? options = null) => PngEncoder.EncodeQr(this, options);
 }

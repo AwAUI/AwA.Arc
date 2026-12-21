@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using AwA.Arc.Motion;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -24,7 +26,10 @@ public sealed record TreeTableColumn(
     string Header,
     bool AlignRight = false,
     bool Sortable = false,
-    string? Width = null);
+    string? Width = null,
+    TreeTableAggregateKind Aggregate = TreeTableAggregateKind.None,
+    string? AggregateFormat = null,
+    Func<IReadOnlyList<TreeTableRow>, string>? AggregateReducer = null);
 
 /// <summary>Hierarchical row item for <see cref="TreeTable"/>.</summary>
 public sealed record TreeTableRow(
@@ -33,7 +38,8 @@ public sealed record TreeTableRow(
     IReadOnlyList<TreeTableRow>? Children = null,
     SvgDocument? Icon = null,
     string? Badge = null,
-    bool Disabled = false);
+    bool Disabled = false,
+    bool HasChildren = false);
 
 /// <summary>
 /// High-performance 1:1 Arc hierarchical tree-grid combining sticky sortable column headers,
@@ -50,7 +56,20 @@ public sealed partial class TreeTable : Component
     private readonly State<Dictionary<string, bool>> _expandedOverrides = new(() => new Dictionary<string, bool>(StringComparer.Ordinal));
     private readonly State<int> _expandedVersion = new(0);
     private readonly State<int> _exitCleanupVersion = new(0);
+    private readonly State<int> _loadVersion = new(0);
+    private readonly Dictionary<string, IReadOnlyList<TreeTableRow>> _loadedChildren = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TreeNodeLoadState> _loadStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _loadErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _loadCts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _loadGenerations = new(StringComparer.Ordinal);
+    private readonly Func<string, string, string?> _aggregateLookup;
+    private bool _mounted;
     private string? _pendingExpandParent;
+
+    public TreeTable()
+    {
+        _aggregateLookup = _projection.GetAggregatedValue;
+    }
     private readonly State<HashSet<string>> _uncontrolledSelection = new(() => new HashSet<string>(StringComparer.Ordinal));
     private readonly State<string?> _uncontrolledSortKey = new((string?)null);
     private readonly State<TreeTableSortDirection> _uncontrolledSortDir = new(TreeTableSortDirection.None);
@@ -84,6 +103,12 @@ public sealed partial class TreeTable : Component
 
     /// <summary>Enables row selection checkboxes.</summary>
     public bool Selectable { get; set; }
+
+    /// <summary>Control-level read-only mode (distinct from per-row <see cref="TreeTableRow.Disabled"/>). Disables check toggles while keeping expand/collapse and keyboard navigation active.</summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>Async callback invoked when expanding a row whose <see cref="TreeTableRow.HasChildren"/> is true and children are not yet loaded.</summary>
+    public Func<TreeTableRow, CancellationToken, Task<IReadOnlyList<TreeTableRow>>>? LoadChildrenAsync { get; set; }
 
     /// <summary>When true (default), checking a parent cascades to descendants and computes indeterminate ancestor states.</summary>
     public bool CascadeSelection { get; set; } = true;
@@ -194,6 +219,34 @@ public sealed partial class TreeTable : Component
     public TreeTableCheckState GetCheckState(string rowId)
         => _projection.GetRowCheckState(rowId, _lastSelectedSet);
 
+    /// <summary>Current async lazy-load state of <paramref name="rowId"/>.</summary>
+    public TreeNodeLoadState GetLoadState(string rowId)
+        => _loadStates.TryGetValue(rowId, out var state) ? state : TreeNodeLoadState.Idle;
+
+    /// <summary>Most recent lazy-load error message for <paramref name="rowId"/>, or null when none.</summary>
+    public string? GetLoadError(string rowId)
+        => _loadErrors.TryGetValue(rowId, out var err) ? err : null;
+
+    /// <summary>Computed subtree roll-up aggregate display text for <paramref name="rowId"/> and <paramref name="columnKey"/>, or null when not aggregated.</summary>
+    public string? GetAggregatedValue(string rowId, string columnKey)
+        => _projection.GetAggregatedValue(rowId, columnKey);
+
+    /// <summary>Retries lazy-loading children for a failed row while preserving expansion state.</summary>
+    public Task RetryLoadChildrenAsync(string rowId)
+    {
+        if (LoadChildrenAsync is null) return Task.CompletedTask;
+        var row = FindRowAnywhere(rowId);
+        return row is null ? Task.CompletedTask : BeginLoadChildrenAsync(row, preserveExistingChildren: true);
+    }
+
+    /// <summary>Reloads lazy children for <paramref name="rowId"/> while preserving expansion state of the row and matching descendants.</summary>
+    public Task ReloadChildrenAsync(string rowId)
+    {
+        if (LoadChildrenAsync is null) return Task.CompletedTask;
+        var row = FindRowAnywhere(rowId);
+        return row is null ? Task.CompletedTask : BeginLoadChildrenAsync(row, preserveExistingChildren: true);
+    }
+
     // ---- Programmatic API ----
 
     /// <summary>Expands all expandable rows in the tree.</summary>
@@ -259,6 +312,7 @@ public sealed partial class TreeTable : Component
     /// <summary>Clears the current selection.</summary>
     public void ClearSelection()
     {
+        if (ReadOnly) return;
         if (SelectedIds is null)
         {
             _uncontrolledSelection.Value = new HashSet<string>(StringComparer.Ordinal);
@@ -319,6 +373,7 @@ public sealed partial class TreeTable : Component
 
     protected override void OnMount()
     {
+        _mounted = true;
         if (!_readyNotified)
         {
             _readyNotified = true;
@@ -328,6 +383,17 @@ public sealed partial class TreeTable : Component
 
     protected override void OnUnmount()
     {
+        _mounted = false;
+        foreach (var cts in _loadCts.Values)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            cts.Dispose();
+        }
+        _loadCts.Clear();
+        _loadGenerations.Clear();
+        _loadStates.Clear();
+        _loadErrors.Clear();
+        _loadedChildren.Clear();
         _flipAnimator.Dispose();
         _accordion.Dispose();
         _pendingExpandParent = null;
@@ -353,6 +419,7 @@ public sealed partial class TreeTable : Component
         var roots = Rows ?? Array.Empty<TreeTableRow>();
         var overrides = _expandedOverrides.Value;
         int expandedVersion = _expandedVersion.Value;
+        int loadVersion = _loadVersion.Value;
         _ = _exitCleanupVersion.Value;
         var selectedSet = ResolveSelection();
         string? activeSortKey = SortKey ?? _uncontrolledSortKey.Value;
@@ -371,7 +438,10 @@ public sealed partial class TreeTable : Component
             ExpandedIds,
             DefaultExpandedIds,
             overrides,
-            expandedVersion);
+            expandedVersion,
+            columns,
+            _loadedChildren,
+            loadVersion);
 
         var lines = _projection.Lines;
         _lastSelectedSet = selectedSet;
@@ -440,6 +510,7 @@ public sealed partial class TreeTable : Component
         var header = TreeTableHeader.Build(
             columns,
             Selectable,
+            ReadOnly,
             selectAllState,
             anyExpandable: _projection.ExpandableIds.Count > 0,
             everyOpen: _projection.EveryExpandableOpen,
@@ -483,6 +554,7 @@ public sealed partial class TreeTable : Component
                 var checkState = Selectable
                     ? (CascadeSelection ? _projection.GetRowCheckState(line.Row.Id, selectedSet) : (selectedSet.Contains(line.Row.Id) ? TreeTableCheckState.Checked : TreeTableCheckState.Unchecked))
                     : TreeTableCheckState.Unchecked;
+                var loadState = GetLoadState(line.Row.Id);
                 bool isFocused = string.Equals(focusedId, line.Row.Id, StringComparison.Ordinal);
                 bool isHovered = string.Equals(hoveredId, line.Row.Id, StringComparison.Ordinal);
 
@@ -492,7 +564,10 @@ public sealed partial class TreeTable : Component
                     line: line,
                     columns: columns,
                     selectable: Selectable,
+                    readOnly: ReadOnly,
                     checkState: checkState,
+                    loadState: loadState,
+                    aggregateLookup: _aggregateLookup,
                     isFocused: isFocused,
                     isHovered: isHovered,
                     striped: Striped,
@@ -508,6 +583,19 @@ public sealed partial class TreeTable : Component
                     rowRef: _flipAnimator.GetRowRef(line.Row.Id));
                 bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(line.Row.Id, rowNode));
 
+                if (line.Expanded && (loadState == TreeNodeLoadState.Loading || loadState == TreeNodeLoadState.Error))
+                {
+                    bodyNodes.Add(TreeTableRowRenderer.BuildStatusChildRow(
+                        line,
+                        loadState,
+                        GetLoadError(line.Row.Id),
+                        columns.Count,
+                        Selectable,
+                        palette,
+                        motionLevel,
+                        id => _ = RetryLoadChildrenAsync(id)));
+                }
+
                 if (!window.IsVirtualized && !line.Expanded && _accordion.TryGetExitingGroup(line.Row.Id, out var exitingLines))
                 {
                     for (int ex = 0; ex < exitingLines.Count; ex++)
@@ -517,7 +605,10 @@ public sealed partial class TreeTable : Component
                             line: exLine,
                             columns: columns,
                             selectable: Selectable,
+                            readOnly: ReadOnly,
                             checkState: TreeTableCheckState.Unchecked,
+                            loadState: TreeNodeLoadState.Idle,
+                            aggregateLookup: _aggregateLookup,
                             isFocused: false,
                             isHovered: false,
                             striped: Striped,
@@ -625,6 +716,11 @@ public sealed partial class TreeTable : Component
         };
         table.Attributes["aria-rowcount"] = lines.Count.ToString(CultureInfo.InvariantCulture);
         table.Attributes["aria-colcount"] = (columns.Count + (Selectable ? 1 : 0)).ToString(CultureInfo.InvariantCulture);
+        if (ReadOnly)
+        {
+            table.Attributes["aria-readonly"] = "true";
+            table.Attributes["data-readonly"] = "true";
+        }
         table.Attributes["data-density"] = effectiveDensity == TreeTableDensity.Compact ? "compact" : "regular";
         table.Attributes["data-motion"] = motionLevel.ToString().ToLowerInvariant();
 
@@ -710,6 +806,19 @@ public sealed partial class TreeTable : Component
             }
         }
 
+        if (expanded && LoadChildrenAsync is not null)
+        {
+            var row = FindRowAnywhere(id);
+            if (row is not null
+                && row.HasChildren
+                && row.Children is not { Count: > 0 }
+                && !_loadedChildren.ContainsKey(id)
+                && GetLoadState(id) == TreeNodeLoadState.Idle)
+            {
+                _ = BeginLoadChildrenAsync(row, preserveExistingChildren: false);
+            }
+        }
+
         if (ExpandedIds is not null)
         {
             var next = new List<string>(ExpandedIds.Count + 1);
@@ -739,6 +848,81 @@ public sealed partial class TreeTable : Component
         }
     }
 
+    private TreeTableRow? FindRowAnywhere(string id)
+    {
+        if (_projection.TryGetRow(id, out var indexed) && indexed is not null)
+        {
+            return indexed;
+        }
+        return FindRowById(Rows, id);
+    }
+
+    private async Task BeginLoadChildrenAsync(TreeTableRow row, bool preserveExistingChildren)
+    {
+        var loader = LoadChildrenAsync;
+        if (loader is null) return;
+
+        string id = row.Id;
+        if (_loadCts.TryGetValue(id, out var previousCts))
+        {
+            try { previousCts.Cancel(); } catch (ObjectDisposedException) { }
+            previousCts.Dispose();
+        }
+
+        var cts = new CancellationTokenSource();
+        _loadCts[id] = cts;
+        int gen = _loadGenerations.TryGetValue(id, out int prevGen) ? prevGen + 1 : 1;
+        _loadGenerations[id] = gen;
+
+        if (!preserveExistingChildren)
+        {
+            _loadedChildren.Remove(id);
+        }
+        _loadErrors.Remove(id);
+        _loadStates[id] = TreeNodeLoadState.Loading;
+        _loadVersion.Value = _loadVersion.Peek() + 1;
+
+        try
+        {
+            var children = await loader(row, cts.Token).ConfigureAwait(true);
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadedChildren[id] = children ?? Array.Empty<TreeTableRow>();
+            _loadStates[id] = TreeNodeLoadState.Loaded;
+            _loadErrors.Remove(id);
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadStates[id] = _loadedChildren.ContainsKey(id) ? TreeNodeLoadState.Loaded : TreeNodeLoadState.Idle;
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        catch (Exception ex)
+        {
+            if (!_mounted || !_loadGenerations.TryGetValue(id, out int curGen) || curGen != gen)
+            {
+                return;
+            }
+            _loadStates[id] = TreeNodeLoadState.Error;
+            _loadErrors[id] = string.IsNullOrWhiteSpace(ex.Message) ? "Failed to load children." : ex.Message;
+            _loadVersion.Value = _loadVersion.Peek() + 1;
+        }
+        finally
+        {
+            if (_loadCts.TryGetValue(id, out var currentCts) && ReferenceEquals(currentCts, cts))
+            {
+                _loadCts.Remove(id);
+            }
+            cts.Dispose();
+        }
+    }
+
     private HashSet<string> ResolveSelection()
     {
         if (SelectedIds is not null)
@@ -750,6 +934,7 @@ public sealed partial class TreeTable : Component
 
     private void ToggleSelection(string id, HashSet<string> current)
     {
+        if (ReadOnly) return;
         var next = _projection.ComputeToggledSelection(id, current, CascadeSelection);
         if (SelectedIds is null)
         {
@@ -760,6 +945,7 @@ public sealed partial class TreeTable : Component
 
     private void ToggleSelectAll(HashSet<string> current)
     {
+        if (ReadOnly) return;
         var state = _projection.GetHeaderSelectAllState(current);
         bool clearAll = state == TreeTableCheckState.Checked;
         var next = new HashSet<string>(current, StringComparer.Ordinal);
@@ -839,7 +1025,7 @@ public sealed partial class TreeTable : Component
     private void HandleRowClick(TreeTableRow clickedRow, HashSet<string> selectedSet)
     {
         _focusedId.Value = clickedRow.Id;
-        if (Selectable)
+        if (Selectable && !ReadOnly)
         {
             ToggleSelection(clickedRow.Id, selectedSet);
         }
@@ -957,12 +1143,12 @@ public sealed partial class TreeTable : Component
                 OnRowActivated?.Invoke(item.Row);
                 break;
 
-            case " " when Selectable && !item.Row.Disabled:
+            case " " when Selectable && !ReadOnly && !item.Row.Disabled:
                 e.PreventDefault();
                 ToggleSelection(item.Row.Id, selectedSet);
                 break;
 
-            case "a" or "A" when Selectable && (e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Control) || e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Meta)):
+            case "a" or "A" when Selectable && !ReadOnly && (e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Control) || e.Modifiers.HasFlag(AwAUI.Platform.KeyModifiers.Meta)):
                 e.PreventDefault();
                 ToggleSelectAll(selectedSet);
                 break;

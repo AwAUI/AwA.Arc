@@ -19,6 +19,27 @@ public enum TreeTableCheckState
     Checked,
 }
 
+/// <summary>Async lazy-loading lifecycle state for expandable tree nodes in <see cref="TreeTable"/> and <see cref="TreeView"/>.</summary>
+public enum TreeNodeLoadState
+{
+    Idle = 0,
+    Loading,
+    Loaded,
+    Error,
+}
+
+/// <summary>Subtree roll-up aggregate function applied to a <see cref="TreeTableColumn"/>.</summary>
+public enum TreeTableAggregateKind
+{
+    None = 0,
+    Sum,
+    Avg,
+    Min,
+    Max,
+    Count,
+    Custom,
+}
+
 /// <summary>
 /// Resolved geometry and OKLCH palette snapshot for one <see cref="TreeTable"/> render.
 /// Mirrors <c>TKCode.Arc/Tables/TreeTable/TreeTableToken.cs</c> and <c>TreeTablePalette.cs</c>.
