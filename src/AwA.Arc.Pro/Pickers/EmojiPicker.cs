@@ -146,7 +146,16 @@ public sealed partial class EmojiPicker : Component
     public bool IsPreviewVisible { get; set; } = true;
 
     /// <summary>Customizable English/localized labels matching official TKCode.Arc <c>EmojiPickerLabels</c>.</summary>
-    public EmojiPickerLabels Labels { get; set; } = EmojiPickerLabels.Default;
+    private EmojiPickerLabels? _labelsOverride;
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public EmojiPickerLabels Labels
+    {
+        get => _labelsOverride ?? EmojiPickerLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set { _labelsOverride = value; }
+    }
+
+    private EmojiPickerLabels EffectiveLabels =>
+        _labelsOverride ?? EmojiPickerLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Additional CSS classes merged onto the outer panel.</summary>
     public string? Class { get; set; }
@@ -218,7 +227,7 @@ public sealed partial class EmojiPicker : Component
         }
 
         // Ensure layout reflects non-search browse sections immediately
-        EnsureLayout(_currentQuery, _effectiveRecents, Labels ?? EmojiPickerLabels.Default, MaxEmojiVersion);
+        EnsureLayout(_currentQuery, _effectiveRecents, EffectiveLabels, MaxEmojiVersion);
 
         int sectionIndex = _layout.IndexOfSection(category);
         if (sectionIndex < 0)
@@ -300,7 +309,8 @@ public sealed partial class EmojiPicker : Component
             _effectiveRecents = NormalizeInitialRecents(InitialRecent, MaxRecent);
         }
 
-        var labels = Labels ?? EmojiPickerLabels.Default;
+        _ = _labelsOverride is null ? EmojiPickerLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        var labels = EffectiveLabels;
         double maxVersion = MaxEmojiVersion;
         bool isSearching = !string.IsNullOrWhiteSpace(rawQuery);
 

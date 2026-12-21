@@ -3,6 +3,7 @@ using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Localization;
 using AwAUI.Text;
 
 namespace AwA.Arc;
@@ -24,6 +25,58 @@ public sealed class PaymentCompletedEventArgs(bool approved, decimal amount) : E
 /// <summary>Every visible word of a <see cref="PaymentFlow"/> (override for another language or domain).</summary>
 public sealed class PaymentFlowLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static PaymentFlowLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    internal static PaymentFlowLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static PaymentFlowLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new PaymentFlowLabels();
+        return new PaymentFlowLabels
+        {
+            Terminal = ArcLocalization.Text(localization, "arc.PaymentFlow.Terminal", d.Terminal),
+            TerminalMeta = ArcLocalization.Text(localization, "arc.PaymentFlow.TerminalMeta", d.TerminalMeta),
+            TerminalHover = ArcLocalization.Text(localization, "arc.PaymentFlow.TerminalHover", d.TerminalHover),
+            Processor = ArcLocalization.Text(localization, "arc.PaymentFlow.Processor", d.Processor),
+            ProcessorMeta = ArcLocalization.Text(localization, "arc.PaymentFlow.ProcessorMeta", d.ProcessorMeta),
+            ProcessorHover = ArcLocalization.Text(localization, "arc.PaymentFlow.ProcessorHover", d.ProcessorHover),
+            Network = ArcLocalization.Text(localization, "arc.PaymentFlow.Network", d.Network),
+            NetworkMeta = ArcLocalization.Text(localization, "arc.PaymentFlow.NetworkMeta", d.NetworkMeta),
+            NetworkHover = ArcLocalization.Text(localization, "arc.PaymentFlow.NetworkHover", d.NetworkHover),
+            Issuer = ArcLocalization.Text(localization, "arc.PaymentFlow.Issuer", d.Issuer),
+            IssuerMeta = ArcLocalization.Text(localization, "arc.PaymentFlow.IssuerMeta", d.IssuerMeta),
+            IssuerHover = ArcLocalization.Text(localization, "arc.PaymentFlow.IssuerHover", d.IssuerHover),
+            Merchant = ArcLocalization.Text(localization, "arc.PaymentFlow.Merchant", d.Merchant),
+            MerchantHover = ArcLocalization.Text(localization, "arc.PaymentFlow.MerchantHover", d.MerchantHover),
+            Authorizing = ArcLocalization.Text(localization, "arc.PaymentFlow.Authorizing", d.Authorizing),
+            CheckingRisk = ArcLocalization.Text(localization, "arc.PaymentFlow.CheckingRisk", d.CheckingRisk),
+            RiskChecked = ArcLocalization.Text(localization, "arc.PaymentFlow.RiskChecked", d.RiskChecked),
+            RoutedToBank = ArcLocalization.Text(localization, "arc.PaymentFlow.RoutedToBank", d.RoutedToBank),
+            FundsHeld = ArcLocalization.Text(localization, "arc.PaymentFlow.FundsHeld", d.FundsHeld),
+            Approved = ArcLocalization.Text(localization, "arc.PaymentFlow.Approved", d.Approved),
+            Declined = ArcLocalization.Text(localization, "arc.PaymentFlow.Declined", d.Declined),
+            Cleared = ArcLocalization.Text(localization, "arc.PaymentFlow.Cleared", d.Cleared),
+            Settled = ArcLocalization.Text(localization, "arc.PaymentFlow.Settled", d.Settled),
+            AuthorizationPhase = ArcLocalization.Text(localization, "arc.PaymentFlow.AuthorizationPhase", d.AuthorizationPhase),
+            SettlementPhase = ArcLocalization.Text(localization, "arc.PaymentFlow.SettlementPhase", d.SettlementPhase),
+            SettlementTime = ArcLocalization.Text(localization, "arc.PaymentFlow.SettlementTime", d.SettlementTime),
+            FeeText = fee => ArcLocalization.Text(localization, "arc.PaymentFlow.FeeText", "Fee {0}", fee),
+            Summary = ArcLocalization.Text(localization, "arc.PaymentFlow.Summary", d.Summary),
+        };
+    }
+
     public string Terminal { get; init; } = "Checkout";
     public string TerminalMeta { get; init; } = "Tap to pay";
     public string TerminalHover { get; init; } = "A card or phone is tapped on the reader";
@@ -93,7 +146,7 @@ public sealed partial class PaymentFlow : Illustration
     private int _authorizationMs = 1340;
     private int _declineEvery;
     private bool _hideSteps;
-    private PaymentFlowLabels _labels = new();
+    private PaymentFlowLabels? _labels;
 
     // Simulation state
     private double _flowTime;
@@ -176,11 +229,14 @@ public sealed partial class PaymentFlow : Illustration
     }
 
     /// <summary>All visible strings (override for localization).</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public PaymentFlowLabels Labels
     {
-        get => _labels;
-        set => _labels = value ?? new PaymentFlowLabels();
+        get => _labels ?? PaymentFlowLabels.FromLocalization(ArcLocalization.ResolveManager(this));
+        set => _labels = value;
     }
+
+    private PaymentFlowLabels EffectiveLabels => _labels ?? PaymentFlowLabels.ResolveCached(ArcLocalization.ResolveManager(this));
 
     /// <summary>Net payout deposited into the merchant balance per approved loop (<c>Amount - Fee</c>).</summary>
     public decimal NetAmount => Math.Max(0m, _amount - _fee);
@@ -236,6 +292,11 @@ public sealed partial class PaymentFlow : Illustration
         };
     }
 
+    protected override void SyncSubclassProps()
+    {
+        _ = _labels is null ? PaymentFlowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+    }
+
     internal override void OnOfficialRestart()
     {
         _flowTime = 0.0;
@@ -245,7 +306,8 @@ public sealed partial class PaymentFlow : Illustration
         _settledBalance = _initialBalance;
         _lastDecisionLoop = -1;
         _lastSettledLoop = -1;
-        SetOfficialStep(0, IsPoster ? _labels.Summary : _labels.TerminalMeta);
+        var labels = EffectiveLabels;
+        SetOfficialStep(0, IsPoster ? labels.Summary : labels.TerminalMeta);
         SetOfficialPhase(0f);
     }
 
@@ -327,6 +389,7 @@ public sealed partial class PaymentFlow : Illustration
     {
         var pal = RendererPalette;
         var tokens = ArcThemeManager.PeekTokens();
+        var labels = EffectiveLabels;
         Color accent = ResolveAccent(tokens);
         Color fg = pal.ColorOf(IllustrationInk.Foreground);
         Color secondary = pal.ColorOf(IllustrationInk.Secondary);
@@ -447,7 +510,7 @@ public sealed partial class PaymentFlow : Illustration
             Color tone = willDecline ? danger : success;
             Color chipFill = IllustrationArcDrawing.BlendColor(surface, tone, 0.12f);
             Color chipBorder = IllustrationArcDrawing.ScaleAlpha(tone, 0.62f);
-            string chipText = willDecline ? _labels.Declined : _labels.Approved;
+            string chipText = willDecline ? labels.Declined : labels.Approved;
             DrawAmountChip(dc, pal, textEngine, new Point(chipX, TopWireY), chipText,
                 fill: chipFill, border: chipBorder, textColor: fg, alpha: alpha, showCheck: !willDecline, checkColor: tone);
         }
@@ -487,7 +550,7 @@ public sealed partial class PaymentFlow : Illustration
             DrawPhaseBar(
                 dc, pal, textEngine,
                 leftX, rowY, colW,
-                _labels.AuthorizationPhase,
+                labels.AuthorizationPhase,
                 authTimeStr,
                 authProgress,
                 active: lt < 7.2,
@@ -498,8 +561,8 @@ public sealed partial class PaymentFlow : Illustration
             DrawPhaseBar(
                 dc, pal, textEngine,
                 rightX, rowY, colW,
-                _labels.SettlementPhase,
-                _labels.SettlementTime,
+                labels.SettlementPhase,
+                labels.SettlementTime,
                 settleProgress,
                 active: !willDecline && lt >= 7.2,
                 fillColor: fg,
@@ -511,11 +574,11 @@ public sealed partial class PaymentFlow : Illustration
         {
             string tag = _hoveredCard switch
             {
-                0 => _labels.TerminalHover,
-                1 => _labels.ProcessorHover,
-                2 => _labels.NetworkHover,
-                3 => _labels.IssuerHover,
-                _ => _labels.MerchantHover,
+                0 => labels.TerminalHover,
+                1 => labels.ProcessorHover,
+                2 => labels.NetworkHover,
+                3 => labels.IssuerHover,
+                _ => labels.MerchantHover,
             };
             var r = CardRects[_hoveredCard];
             IllustrationArcDrawing.DrawHoverTag(
@@ -547,6 +610,7 @@ public sealed partial class PaymentFlow : Illustration
     {
         var rect = CardRects[index];
         bool isHovered = _hoveredCard == index;
+        var labels = EffectiveLabels;
 
         string title;
         string status;
@@ -559,23 +623,23 @@ public sealed partial class PaymentFlow : Illustration
         switch (index)
         {
             case 0: // Checkout
-                title = _labels.Terminal;
+                title = labels.Terminal;
                 mark = IllustrationBrandMark.NfcTap;
                 if (lt < 0.40)
                 {
-                    status = _labels.TerminalMeta;
+                    status = labels.TerminalMeta;
                     dotColor = IllustrationArcDrawing.ScaleAlpha(muted, 0.55f);
                 }
                 else if (lt < 6.45)
                 {
-                    status = _labels.Authorizing;
+                    status = labels.Authorizing;
                     dotColor = fg;
                     borderColor = fg;
                     borderThickness = 1.2f;
                 }
                 else if (willDecline)
                 {
-                    status = _labels.Declined;
+                    status = labels.Declined;
                     dotColor = danger;
                     borderColor = IllustrationArcDrawing.ScaleAlpha(danger, 0.72f);
                     statusInk = danger;
@@ -583,7 +647,7 @@ public sealed partial class PaymentFlow : Illustration
                 }
                 else
                 {
-                    status = _labels.Approved;
+                    status = labels.Approved;
                     dotColor = success;
                     borderColor = IllustrationArcDrawing.ScaleAlpha(success, 0.65f);
                     statusInk = success;
@@ -592,84 +656,84 @@ public sealed partial class PaymentFlow : Illustration
                 break;
 
             case 1: // Stripe
-                title = _labels.Processor;
+                title = labels.Processor;
                 mark = IllustrationBrandMark.Stripe;
                 if (lt < 1.30)
                 {
-                    status = _labels.ProcessorMeta;
+                    status = labels.ProcessorMeta;
                     dotColor = IllustrationArcDrawing.ScaleAlpha(muted, 0.55f);
                 }
                 else if (lt < 2.05)
                 {
-                    status = _labels.CheckingRisk;
+                    status = labels.CheckingRisk;
                     dotColor = fg;
                     borderColor = fg;
                     borderThickness = 1.2f;
                 }
                 else if (!willDecline && lt >= 10.45 && lt < 13.8)
                 {
-                    status = _labels.FeeText(FormatAmount(_fee));
+                    status = labels.FeeText(FormatAmount(_fee));
                     dotColor = fg;
                     borderColor = fg;
                     borderThickness = 1.25f;
                 }
                 else
                 {
-                    status = _labels.RiskChecked;
+                    status = labels.RiskChecked;
                     dotColor = fg;
                 }
                 break;
 
             case 2: // Mastercard
-                title = _labels.Network;
+                title = labels.Network;
                 mark = IllustrationBrandMark.Mastercard;
                 if (lt < 2.55)
                 {
-                    status = _labels.NetworkMeta;
+                    status = labels.NetworkMeta;
                     dotColor = IllustrationArcDrawing.ScaleAlpha(muted, 0.55f);
                 }
                 else if (!willDecline && lt >= 9.20 && lt < 13.8)
                 {
-                    status = _labels.Cleared;
+                    status = labels.Cleared;
                     dotColor = fg;
                 }
                 else
                 {
-                    status = _labels.RoutedToBank;
+                    status = labels.RoutedToBank;
                     dotColor = fg;
                 }
                 break;
 
             case 3: // Bank
-                title = _labels.Issuer;
+                title = labels.Issuer;
                 mark = IllustrationBrandMark.Bank;
                 if (lt < 3.70)
                 {
-                    status = _labels.IssuerMeta;
+                    status = labels.IssuerMeta;
                     dotColor = IllustrationArcDrawing.ScaleAlpha(muted, 0.55f);
                 }
                 else if (lt < 4.35)
                 {
-                    status = _labels.Authorizing;
+                    status = labels.Authorizing;
                     dotColor = fg;
                     borderColor = fg;
                     borderThickness = 1.2f;
                 }
                 else if (willDecline)
                 {
-                    status = _labels.Declined;
+                    status = labels.Declined;
                     dotColor = danger;
                     borderColor = IllustrationArcDrawing.ScaleAlpha(danger, 0.65f);
                     statusInk = danger;
                 }
                 else if (lt < 7.30)
                 {
-                    status = _labels.FundsHeld;
+                    status = labels.FundsHeld;
                     dotColor = fg;
                 }
                 else
                 {
-                    status = _labels.Settled;
+                    status = labels.Settled;
                     dotColor = success;
                     borderColor = IllustrationArcDrawing.ScaleAlpha(success, 0.65f);
                     statusInk = success;
@@ -678,7 +742,7 @@ public sealed partial class PaymentFlow : Illustration
                 break;
 
             default: // 4: Your balance
-                title = string.Equals(_merchantName, "Your balance", StringComparison.Ordinal) ? _labels.Merchant : _merchantName;
+                title = string.Equals(_merchantName, "Your balance", StringComparison.Ordinal) ? labels.Merchant : _merchantName;
                 mark = IllustrationBrandMark.Store;
                 status = FormatAmount(shownBalance);
                 bool credited = !willDecline && lt >= 11.85 && lt < 14.2;

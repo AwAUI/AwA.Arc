@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using AwAUI.Localization;
 
 namespace AwA.Arc.Pro;
 
@@ -41,6 +42,113 @@ public sealed record ShareMember(
 /// </summary>
 public sealed class ShareAccessLabels
 {
+    /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
+    public static ShareAccessLabels FromLocalization(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return CreateLocalized(localization);
+    }
+
+    internal static ShareAccessLabels ResolveCached(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        return ArcLocalization.GetLabels(localization, static l => CreateLocalized(l));
+    }
+
+    private static ShareAccessLabels CreateLocalized(LocalizationManager localization)
+    {
+        ArgumentNullException.ThrowIfNull(localization);
+        _ = localization.Culture;
+        _ = localization.Version.Value;
+        var d = new ShareAccessLabels();
+        return new ShareAccessLabels
+        {
+            Title = name => ArcLocalization.Text(localization, "arc.ShareAccess.Title", "Share \u201C{0}\u201D", name),
+            InviteField = ArcLocalization.Text(localization, "arc.ShareAccess.InviteField", d.InviteField),
+            InvitePlaceholder = ArcLocalization.Text(localization, "arc.ShareAccess.InvitePlaceholder", d.InvitePlaceholder),
+            InviteAnotherPlaceholder = ArcLocalization.Text(localization, "arc.ShareAccess.InviteAnotherPlaceholder", d.InviteAnotherPlaceholder),
+            InviteRole = ArcLocalization.Text(localization, "arc.ShareAccess.InviteRole", d.InviteRole),
+            Invite = ArcLocalization.Text(localization, "arc.ShareAccess.Invite", d.Invite),
+            People = ArcLocalization.Text(localization, "arc.ShareAccess.People", d.People),
+            General = ArcLocalization.Text(localization, "arc.ShareAccess.General", d.General),
+            Role = role => role switch
+            {
+                ShareRole.Viewer => ArcLocalization.Text(localization, "arc.ShareAccess.RoleViewer", "Viewer"),
+                ShareRole.Commenter => ArcLocalization.Text(localization, "arc.ShareAccess.RoleCommenter", "Commenter"),
+                ShareRole.Editor => ArcLocalization.Text(localization, "arc.ShareAccess.RoleEditor", "Editor"),
+                ShareRole.Admin => ArcLocalization.Text(localization, "arc.ShareAccess.RoleAdmin", "Admin"),
+                _ => ArcLocalization.Text(localization, "arc.ShareAccess.RoleViewer", "Viewer"),
+            },
+            RoleDescription = role => role switch
+            {
+                ShareRole.Viewer => ArcLocalization.Text(localization, "arc.ShareAccess.RoleDescriptionViewer", "Can open and read"),
+                ShareRole.Commenter => ArcLocalization.Text(localization, "arc.ShareAccess.RoleDescriptionCommenter", "Can read and leave comments"),
+                ShareRole.Editor => ArcLocalization.Text(localization, "arc.ShareAccess.RoleDescriptionEditor", "Can edit and share"),
+                ShareRole.Admin => ArcLocalization.Text(localization, "arc.ShareAccess.RoleDescriptionAdmin", "Full access and settings"),
+                _ => ArcLocalization.Text(localization, "arc.ShareAccess.RoleDescriptionViewer", "Can open and read"),
+            },
+            Owner = ArcLocalization.Text(localization, "arc.ShareAccess.Owner", d.Owner),
+            Scope = (scope, organization) => scope switch
+            {
+                ShareLinkScope.Restricted => ArcLocalization.Text(localization, "arc.ShareAccess.ScopeRestricted", "Restricted"),
+                ShareLinkScope.Workspace => string.IsNullOrWhiteSpace(organization)
+                    ? ArcLocalization.Text(localization, "arc.ShareAccess.ScopeWorkspace", "Workspace members")
+                    : ArcLocalization.Text(localization, "arc.ShareAccess.ScopeWorkspaceOrganization", "Anyone at {0}", organization),
+                _ => ArcLocalization.Text(localization, "arc.ShareAccess.ScopeAnyoneWithLink", "Anyone with the link"),
+            },
+            ScopeDescription = (scope, organization) => scope switch
+            {
+                ShareLinkScope.Restricted => ArcLocalization.Text(
+                    localization, "arc.ShareAccess.ScopeDescriptionRestricted",
+                    "Only people with access can open it with the link"),
+                ShareLinkScope.Workspace => string.IsNullOrWhiteSpace(organization)
+                    ? ArcLocalization.Text(
+                        localization, "arc.ShareAccess.ScopeDescriptionWorkspace",
+                        "Anyone signed in to your workspace can open it with the link")
+                    : ArcLocalization.Text(
+                        localization, "arc.ShareAccess.ScopeDescriptionWorkspaceOrganization",
+                        "Anyone signed in at {0} can open it with the link", organization),
+                _ => ArcLocalization.Text(
+                    localization, "arc.ShareAccess.ScopeDescriptionAnyoneWithLink",
+                    "Anyone on the internet with the link can open it"),
+            },
+            ScopePicker = ArcLocalization.Text(localization, "arc.ShareAccess.ScopePicker", d.ScopePicker),
+            LinkRolePicker = ArcLocalization.Text(localization, "arc.ShareAccess.LinkRolePicker", d.LinkRolePicker),
+            Remove = ArcLocalization.Text(localization, "arc.ShareAccess.Remove", d.Remove),
+            RoleButton = (person, role) => ArcLocalization.Text(
+                localization, "arc.ShareAccess.RoleButton", "Role of {0}: {1}", person, role),
+            You = ArcLocalization.Text(localization, "arc.ShareAccess.You", d.You),
+            Pending = ArcLocalization.Text(localization, "arc.ShareAccess.Pending", d.Pending),
+            CopyLink = ArcLocalization.Text(localization, "arc.ShareAccess.CopyLink", d.CopyLink),
+            Copied = ArcLocalization.Text(localization, "arc.ShareAccess.Copied", d.Copied),
+            Done = ArcLocalization.Text(localization, "arc.ShareAccess.Done", d.Done),
+            Undo = ArcLocalization.Text(localization, "arc.ShareAccess.Undo", d.Undo),
+            RemovedBanner = name => ArcLocalization.Text(localization, "arc.ShareAccess.RemovedBanner", "Removed {0}", name),
+            ChangesSaved = ArcLocalization.Text(localization, "arc.ShareAccess.ChangesSaved", d.ChangesSaved),
+            NotAnEmail = text => ArcLocalization.Text(
+                localization, "arc.ShareAccess.NotAnEmail", "\u201C{0}\u201D is not an email address", text),
+            AlreadyShared = email => ArcLocalization.Text(
+                localization, "arc.ShareAccess.AlreadyShared", "{0} already has access", email),
+            DuplicateChip = email => ArcLocalization.Text(
+                localization, "arc.ShareAccess.DuplicateChip", "{0} is already added", email),
+            InvitedAnnouncement = (count, role) => count == 1
+                ? ArcLocalization.Text(
+                    localization, "arc.ShareAccess.InvitedAnnouncementOne", "Invited 1 person as {0}", role)
+                : ArcLocalization.Text(
+                    localization, "arc.ShareAccess.InvitedAnnouncementMany", "Invited {0} people as {1}", count, role),
+            RoleAnnouncement = (person, role) => ArcLocalization.Text(
+                localization, "arc.ShareAccess.RoleAnnouncement", "{0} is now {1}", person, role),
+            RemovedAnnouncement = person => ArcLocalization.Text(
+                localization, "arc.ShareAccess.RemovedAnnouncement", "Removed access for {0}", person),
+            RestoredAnnouncement = person => ArcLocalization.Text(
+                localization, "arc.ShareAccess.RestoredAnnouncement", "Restored access for {0}", person),
+            LinkCopiedAnnouncement = ArcLocalization.Text(
+                localization, "arc.ShareAccess.LinkCopiedAnnouncement", d.LinkCopiedAnnouncement),
+            InviteFailed = message => ArcLocalization.Text(
+                localization, "arc.ShareAccess.InviteFailed", "Could not send the invite. {0}", message),
+        };
+    }
+
     /// <summary>The dialog's heading when <see cref="ShareAccess.DocumentName"/> is used: e.g. "Share “Trail notes”".</summary>
     public Func<string, string> Title { get; set; } = static name => $"Share \u201C{name}\u201D";
 
