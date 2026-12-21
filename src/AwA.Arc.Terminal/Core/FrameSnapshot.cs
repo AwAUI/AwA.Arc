@@ -17,6 +17,7 @@ public sealed class FrameSnapshot
     public CellSpan[] Selection { get; init; } = [];
     public SearchHighlights? Search { get; init; }
     public IReadOnlyList<string> Links { get; init; } = [];
+    public IReadOnlyList<TerminalImagePlacement> Images { get; init; } = [];
     public bool RenderHeld { get; init; }
 
     public string? LinkOf(in ResolvedStyle style)

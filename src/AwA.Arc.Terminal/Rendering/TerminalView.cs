@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -56,17 +57,27 @@ public sealed partial class TerminalView : Component
     private readonly TerminalRowCache _rowCache = new();
     private readonly TerminalRowRenderCache _rowRenderCache = new();
     private readonly TerminalGlyphLayoutCache _glyphLayoutCache = new();
+    private readonly Dictionary<uint, (int Revision, Bitmap Bitmap)> _imageBitmapCache = new();
     private ManagedVtBackend? _ownedBackend;
     private ITerminalBackend? _subscribedBackend;
     private TerminalTextMetrics? _resolvedTextMetrics;
     private string? _cachedFontFamily;
     private bool _selecting;
+    private bool _rectSelecting;
     private ViewportPoint _dragAnchor;
     private ViewportPoint _lastDragPt;
+    private TerminalMouseButton _activeMouseButton = TerminalMouseButton.None;
+    private ViewportPoint _lastReportedMouseCell = new(-1, -1);
+    private float _wheelAccumulatorY;
+    private long _lastClickTickMs;
+    private ViewportPoint _lastClickCell = new(-1, -1);
+    private int _clickCount;
     private int _lastCols = -1;
     private int _lastRows = -1;
     private int _lastReportedCols = -1;
     private int _lastReportedRows = -1;
+    private int _lastCursorRow = -1;
+    private int _lastCursorCol = -1;
     private Rect _lastMeasuredContentBox;
     private bool? _nativeFocused;
     private int _buildCount;
@@ -138,6 +149,29 @@ public sealed partial class TerminalView : Component
     public Action<string>? OnTitleChanged { get; set; }
     public Action? OnBell { get; set; }
     public Action<string>? OnLinkClick { get; set; }
+
+    /// <summary>Raised when the backend receives OSC 133 shell integration markers (A/B/C/D).</summary>
+    public Action<TerminalShellCommandEvent>? OnShellCommand { get; set; }
+
+    /// <summary>Raised when the backend receives an OSC 52 clipboard write or query request.</summary>
+    public Action<TerminalClipboardRequest>? OnClipboardRequested { get; set; }
+
+    /// <summary>
+    /// Enables built-in clipboard shortcuts using <see cref="PlatformServices.Clipboard"/>
+    /// (<c>Cmd+C</c>/<c>Cmd+V</c> on macOS; <c>Ctrl+Shift+C</c>/<c>Ctrl+Shift+V</c> on Windows/Linux).
+    /// </summary>
+    public bool EnableClipboardShortcuts { get; set; } = true;
+
+    /// <summary>When <see langword="true"/> (default), OSC 52 clipboard write payloads are written to <see cref="PlatformServices.Clipboard"/>.</summary>
+    public bool AllowOsc52ClipboardWrite { get; set; } = true;
+
+    /// <summary>
+    /// When <see langword="true"/>, protocol replies raised by an externally provided <see cref="Backend"/> via
+    /// <see cref="ITerminalBackend.OutputReady"/> are forwarded to <see cref="OnData"/>.
+    /// Replies from the internally owned default backend are always forwarded.
+    /// </summary>
+    public bool ForwardBackendOutput { get; set; }
+
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -150,12 +184,16 @@ public sealed partial class TerminalView : Component
     protected override void OnUnmount()
     {
         _textInputClient.ClearPreedit();
+        _surfaceRef.Current?.ResetTextInputComposition();
         Unsubscribe();
         _rowRenderCache.Clear();
         _glyphLayoutCache.Clear();
+        ClearImageBitmapCache();
         _resolvedTextMetrics = null;
         _cachedFontFamily = null;
         _nativeFocused = null;
+        _lastCursorRow = -1;
+        _lastCursorCol = -1;
         _ownedBackend?.Dispose();
         _ownedBackend = null;
     }
@@ -177,12 +215,44 @@ public sealed partial class TerminalView : Component
         return bytes;
     }
 
+    /// <summary>Encodes pasted text (respecting bracketed paste mode) and emits bytes to <see cref="OnData"/>.</summary>
+    public byte[] PasteText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return [];
+        var bytes = TerminalInputEncoder.EncodePaste(text, ActiveBackend.BracketedPasteMode);
+        if (bytes.Length > 0)
+        {
+            OnData?.Invoke(bytes);
+        }
+        return bytes;
+    }
+
+    /// <summary>Copies the current terminal selection to the platform clipboard when supported.</summary>
+    public async Task<bool> CopySelectionAsync()
+    {
+        string text = ActiveBackend.GetSelectedText(TextFormat.Plain);
+        if (string.IsNullOrEmpty(text)) return false;
+        if (Platform.Clipboard is not { IsSupported: true } clipboard) return false;
+        return await clipboard.SetTextAsync(text).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads plain text from the platform clipboard and sends it through <see cref="PasteText"/>.</summary>
+    public async Task<bool> PasteFromClipboardAsync()
+    {
+        if (Platform.Clipboard is not { IsSupported: true } clipboard) return false;
+        string? text = await clipboard.GetTextAsync().ConfigureAwait(false);
+        if (string.IsNullOrEmpty(text)) return false;
+        PasteText(text);
+        return true;
+    }
+
     /// <summary>Updates the active IME preedit composition string.</summary>
     public void UpdateImeComposition(string? preedit)
     {
         _textInputClient.SyncPreedit(preedit);
         _localImeText.Value = preedit;
         InvalidateSurface();
+        NotifyImeStateChanged();
     }
 
     /// <summary>Commits IME text directly into the terminal input stream.</summary>
@@ -193,11 +263,13 @@ public sealed partial class TerminalView : Component
         if (string.IsNullOrEmpty(text))
         {
             InvalidateSurface();
+            NotifyImeStateChanged();
             return [];
         }
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
         OnData?.Invoke(bytes);
         _revision.Value = _revision.Peek() + 1;
+        NotifyImeStateChanged();
         return bytes;
     }
 
@@ -311,6 +383,7 @@ public sealed partial class TerminalView : Component
             _preeditSelection = new TextInputRange(s, e);
             owner._localImeText.Value = text.Length > 0 ? text : null;
             owner.InvalidateSurface();
+            owner.NotifyImeStateChanged();
         }
 
         public void Commit(string text)
@@ -387,6 +460,9 @@ public sealed partial class TerminalView : Component
         backend.FrameChanged += OnBackendFrameChanged;
         backend.TitleChanged += OnBackendTitleChanged;
         backend.Bell += OnBackendBell;
+        backend.OutputReady += OnBackendOutputReady;
+        backend.ShellCommandChanged += OnBackendShellCommandChanged;
+        backend.ClipboardRequested += OnBackendClipboardRequested;
     }
 
     private void Unsubscribe()
@@ -396,8 +472,44 @@ public sealed partial class TerminalView : Component
             _subscribedBackend.FrameChanged -= OnBackendFrameChanged;
             _subscribedBackend.TitleChanged -= OnBackendTitleChanged;
             _subscribedBackend.Bell -= OnBackendBell;
+            _subscribedBackend.OutputReady -= OnBackendOutputReady;
+            _subscribedBackend.ShellCommandChanged -= OnBackendShellCommandChanged;
+            _subscribedBackend.ClipboardRequested -= OnBackendClipboardRequested;
             _subscribedBackend = null;
         }
+    }
+
+    private void OnBackendOutputReady(object? sender, byte[] replyBytes)
+    {
+        if (replyBytes.Length == 0) return;
+        if (ForwardBackendOutput || ReferenceEquals(sender, _ownedBackend))
+        {
+            OnData?.Invoke(replyBytes);
+        }
+    }
+
+    private void OnBackendShellCommandChanged(object? sender, TerminalShellCommandEvent e)
+    {
+        OnShellCommand?.Invoke(e);
+    }
+
+    private void OnBackendClipboardRequested(object? sender, TerminalClipboardRequest request)
+    {
+        OnClipboardRequested?.Invoke(request);
+        if (!request.IsQuery && AllowOsc52ClipboardWrite && request.Text is { } text
+            && Platform.Clipboard is { IsSupported: true } clipboard)
+        {
+            _ = clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void ClearImageBitmapCache()
+    {
+        foreach (var entry in _imageBitmapCache.Values)
+        {
+            entry.Bitmap.Dispose();
+        }
+        _imageBitmapCache.Clear();
     }
 
     private void OnBackendFrameChanged(object? sender, EventArgs e)
@@ -408,9 +520,33 @@ public sealed partial class TerminalView : Component
             && b.Rows == _lastRows)
         {
             surf.InvalidatePaint();
+            NotifyImeIfCursorMoved(b);
             return;
         }
         _revision.Value = _revision.Peek() + 1;
+        if (_subscribedBackend is { } backend)
+        {
+            NotifyImeIfCursorMoved(backend);
+        }
+    }
+
+    private void NotifyImeIfCursorMoved(ITerminalBackend backend)
+    {
+        if (_nativeFocused != true)
+            return;
+
+        var cursor = backend.CaptureFrame().Cursor;
+        if (cursor.Row == _lastCursorRow && cursor.Column == _lastCursorCol)
+            return;
+
+        _lastCursorRow = cursor.Row;
+        _lastCursorCol = cursor.Column;
+        NotifyImeStateChanged();
+    }
+
+    private void NotifyImeStateChanged()
+    {
+        _surfaceRef.Current?.NotifyTextInputStateChanged();
     }
 
     private void InvalidateSurface()
@@ -425,6 +561,24 @@ public sealed partial class TerminalView : Component
     {
         if (_nativeFocused == focused) return;
         _nativeFocused = focused;
+        if (!focused)
+        {
+            if (_textInputClient.IsComposing)
+            {
+                _textInputClient.ClearPreedit();
+                _localImeText.Value = null;
+                _surfaceRef.Current?.ResetTextInputComposition();
+            }
+        }
+        else
+        {
+            NotifyImeStateChanged();
+        }
+        var focusSeq = ActiveBackend.EncodeFocus(focused);
+        if (focusSeq.Length > 0)
+        {
+            OnData?.Invoke(focusSeq);
+        }
         InvalidateSurface();
     }
 
@@ -454,6 +608,11 @@ public sealed partial class TerminalView : Component
         var backend = ActiveBackend;
         var textMetrics = ResolveTextMetrics(ctx.TextEngine);
         var metrics = textMetrics?.CellMetrics ?? CellMetrics.FromFont(FontSize, LineHeight);
+        if (backend is ManagedVtBackend mvt)
+        {
+            mvt.CellPixelWidth = Math.Max(1, (int)MathF.Round(metrics.CellWidth));
+            mvt.CellPixelHeight = Math.Max(1, (int)MathF.Round(metrics.CellHeight));
+        }
         float pad = Math.Clamp(Padding, 0f, 32f);
         var frame = backend.CaptureFrame();
         string? imeText = _localImeText.Peek() ?? ImeCompositionText;
@@ -463,7 +622,7 @@ public sealed partial class TerminalView : Component
         DrawTerminal(
             ctx.DrawingContext, ctx.ContentBox, frame, metrics, pad, _rowCache, _rowRenderCache, BoldIsBright, MinimumContrastRatio,
             CustomGlyphs, effectiveFocused, UnfocusedCursorStyle, MathF.Max(1f, CursorBarWidth), CursorTextColor,
-            HoveredLink, LinkForeground, imeText, textMetrics, _glyphLayoutCache, ref stats);
+            HoveredLink, LinkForeground, imeText, textMetrics, _glyphLayoutCache, ref stats, _imageBitmapCache);
 
         LastGlyphRunBatchCount = stats.GlyphRunBatches;
         LastShapedLayoutDrawCount = stats.ShapedLayoutDraws;
@@ -525,9 +684,15 @@ public sealed partial class TerminalView : Component
             OnContentBoxChanged = OnSurfaceContentBoxChanged,
             OnPointerDown = e => OnSurfacePointerDown(e, backend, pad),
             OnPointerMove = e => OnSurfacePointerMove(e, backend, pad),
-            OnPointerUp = _ => _selecting = false,
-            OnPointerCancel = _ => _selecting = false,
+            OnPointerUp = e => OnSurfacePointerUp(e, backend, pad),
+            OnPointerCancel = _ =>
+            {
+                _selecting = false;
+                _activeMouseButton = TerminalMouseButton.None;
+            },
+            OnWheel = e => OnSurfaceWheel(e, backend, pad),
             OnKeyDown = e => OnSurfaceKeyDown(e),
+            OnKeyUp = e => OnSurfaceKeyUp(e),
             OnFocus = _ => OnSurfaceFocusChanged(true),
             OnBlur = _ => OnSurfaceFocusChanged(false),
         };
@@ -573,10 +738,10 @@ public sealed partial class TerminalView : Component
         return root;
     }
 
-    private ViewportPoint HitTestCell(PointerEvent e, CellMetrics metrics, float pad, ITerminalBackend backend)
+    private ViewportPoint HitTestCell(Point position, CellMetrics metrics, float pad, ITerminalBackend backend)
     {
-        float lx = e.Position.X;
-        float ly = e.Position.Y;
+        float lx = position.X;
+        float ly = position.Y;
         if (_surfaceRef.Current is { } el)
         {
             var rect = el.BoundingRect;
@@ -589,26 +754,93 @@ public sealed partial class TerminalView : Component
         return new ViewportPoint(col, row);
     }
 
+    private static TerminalKeyModifiers ToTerminalModifiers(KeyModifiers modifiers)
+    {
+        var mods = TerminalKeyModifiers.None;
+        if ((modifiers & KeyModifiers.Shift) != 0) mods |= TerminalKeyModifiers.Shift;
+        if ((modifiers & KeyModifiers.Alt) != 0) mods |= TerminalKeyModifiers.Alt;
+        if ((modifiers & KeyModifiers.Control) != 0) mods |= TerminalKeyModifiers.Control;
+        if ((modifiers & KeyModifiers.Meta) != 0) mods |= TerminalKeyModifiers.Meta;
+        return mods;
+    }
+
+    private static TerminalMouseButton ToMouseButton(PointerButtons button)
+    {
+        if ((button & PointerButtons.Left) != 0) return TerminalMouseButton.Left;
+        if ((button & PointerButtons.Middle) != 0) return TerminalMouseButton.Middle;
+        if ((button & PointerButtons.Right) != 0) return TerminalMouseButton.Right;
+        return TerminalMouseButton.None;
+    }
+
     private void OnSurfacePointerDown(PointerEvent e, ITerminalBackend backend, float pad)
     {
         _surfaceRef.Current?.Focus();
-        var pt = HitTestCell(e, Metrics, pad, backend);
-        var frame = backend.CaptureFrame();
-        if ((uint)pt.Row < (uint)frame.Rows.Length && (uint)pt.Column < (uint)frame.Rows[pt.Row].Cells.Length)
+        var pt = HitTestCell(e.Position, Metrics, pad, backend);
+
+        // Shift bypasses terminal mouse reporting for local text selection (matching xterm / Ghostty / VS Code).
+        if (backend.InputModes.MouseTracking != TerminalMouseTrackingMode.None
+            && (e.Modifiers & KeyModifiers.Shift) == 0)
         {
-            ulong cell = frame.Rows[pt.Row].Cells[pt.Column];
-            int styleIdx = TCell.StyleIndex(cell);
-            if (TCell.Hyperlink(cell) && (uint)styleIdx < (uint)frame.Rows[pt.Row].Styles.Length)
+            var btn = ToMouseButton(e.Button);
+            if (btn == TerminalMouseButton.None) btn = TerminalMouseButton.Left;
+            _activeMouseButton = btn;
+            _lastReportedMouseCell = pt;
+            _selecting = false;
+            var encoded = backend.EncodeMouse(new TerminalMouseEvent(
+                TerminalMouseEventKind.Press, btn, pt.Column, pt.Row, ToTerminalModifiers(e.Modifiers)));
+            if (encoded.Length > 0)
             {
-                string? url = frame.LinkOf(frame.Rows[pt.Row].Styles[styleIdx]);
-                if (!string.IsNullOrEmpty(url))
+                OnData?.Invoke(encoded);
+                e.PreventDefault();
+            }
+            return;
+        }
+
+        long nowMs = Environment.TickCount64;
+        if (pt == _lastClickCell && nowMs - _lastClickTickMs <= 450)
+        {
+            _clickCount = Math.Min(3, _clickCount + 1);
+        }
+        else
+        {
+            _clickCount = 1;
+            _lastClickCell = pt;
+        }
+        _lastClickTickMs = nowMs;
+
+        if (_clickCount == 1)
+        {
+            var frame = backend.CaptureFrame();
+            if ((uint)pt.Row < (uint)frame.Rows.Length && (uint)pt.Column < (uint)frame.Rows[pt.Row].Cells.Length)
+            {
+                ulong cell = frame.Rows[pt.Row].Cells[pt.Column];
+                int styleIdx = TCell.StyleIndex(cell);
+                if (TCell.Hyperlink(cell) && (uint)styleIdx < (uint)frame.Rows[pt.Row].Styles.Length)
                 {
-                    OnLinkClick?.Invoke(url);
+                    string? url = frame.LinkOf(frame.Rows[pt.Row].Styles[styleIdx]);
+                    if (!string.IsNullOrEmpty(url))
+                    {
+                        OnLinkClick?.Invoke(url);
+                    }
                 }
             }
         }
 
+        if (_clickCount == 2)
+        {
+            _selecting = false;
+            backend.Select(SelectionRequest.Word(pt));
+            return;
+        }
+        if (_clickCount >= 3)
+        {
+            _selecting = false;
+            backend.Select(SelectionRequest.Line(pt));
+            return;
+        }
+
         _selecting = true;
+        _rectSelecting = (e.Modifiers & KeyModifiers.Alt) != 0;
         _dragAnchor = pt;
         _lastDragPt = pt;
         backend.ClearSelection();
@@ -616,25 +848,187 @@ public sealed partial class TerminalView : Component
 
     private void OnSurfacePointerMove(PointerEvent e, ITerminalBackend backend, float pad)
     {
+        var tracking = backend.InputModes.MouseTracking;
+        if (tracking is TerminalMouseTrackingMode.ButtonEvent or TerminalMouseTrackingMode.AnyEvent
+            && (e.Modifiers & KeyModifiers.Shift) == 0
+            && (tracking == TerminalMouseTrackingMode.AnyEvent || _activeMouseButton != TerminalMouseButton.None))
+        {
+            var pt = HitTestCell(e.Position, Metrics, pad, backend);
+            if (pt == _lastReportedMouseCell) return;
+            _lastReportedMouseCell = pt;
+            var encoded = backend.EncodeMouse(new TerminalMouseEvent(
+                TerminalMouseEventKind.Move, _activeMouseButton, pt.Column, pt.Row, ToTerminalModifiers(e.Modifiers)));
+            if (encoded.Length > 0)
+            {
+                OnData?.Invoke(encoded);
+            }
+            return;
+        }
+
         if (!_selecting) return;
-        var pt = HitTestCell(e, Metrics, pad, backend);
-        if (pt == _lastDragPt) return;
-        _lastDragPt = pt;
-        backend.Select(SelectionRequest.Range(_dragAnchor, pt));
+        var selPt = HitTestCell(e.Position, Metrics, pad, backend);
+        if (selPt == _lastDragPt) return;
+        _lastDragPt = selPt;
+        backend.Select(SelectionRequest.Range(_dragAnchor, selPt, _rectSelecting));
     }
+
+    private void OnSurfacePointerUp(PointerEvent e, ITerminalBackend backend, float pad)
+    {
+        if (_activeMouseButton != TerminalMouseButton.None)
+        {
+            var btn = ToMouseButton(e.Button);
+            if (btn == TerminalMouseButton.None) btn = _activeMouseButton;
+            var pt = HitTestCell(e.Position, Metrics, pad, backend);
+            _activeMouseButton = TerminalMouseButton.None;
+            var encoded = backend.EncodeMouse(new TerminalMouseEvent(
+                TerminalMouseEventKind.Release, btn, pt.Column, pt.Row, ToTerminalModifiers(e.Modifiers)));
+            if (encoded.Length > 0)
+            {
+                OnData?.Invoke(encoded);
+                e.PreventDefault();
+            }
+        }
+        _selecting = false;
+    }
+
+    private void OnSurfaceWheel(WheelEvent e, ITerminalBackend backend, float pad)
+    {
+        float linePx = MathF.Max(12f, Metrics.CellHeight);
+        int deltaLines;
+        if (e.IsPrecise)
+        {
+            _wheelAccumulatorY += e.DeltaY;
+            deltaLines = (int)(_wheelAccumulatorY / linePx);
+            if (deltaLines == 0) return;
+            _wheelAccumulatorY -= deltaLines * linePx;
+        }
+        else
+        {
+            _wheelAccumulatorY = 0f;
+            if (MathF.Abs(e.DeltaY) < 0.01f) return;
+            int scaled = (int)MathF.Round(e.DeltaY / linePx);
+            deltaLines = scaled != 0 ? scaled : (e.DeltaY > 0f ? 1 : -1);
+        }
+
+        // Shift+Wheel bypasses terminal mouse reporting and scrolls local scrollback directly.
+        if ((e.Modifiers & KeyModifiers.Shift) == 0)
+        {
+            var pt = HitTestCell(e.Position, Metrics, pad, backend);
+            var encoded = backend.EncodeWheel(deltaLines, pt.Column, pt.Row, ToTerminalModifiers(e.Modifiers));
+            if (encoded.Length > 0)
+            {
+                OnData?.Invoke(encoded);
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+        }
+
+        backend.Scroll(ViewportScroll.Lines(deltaLines));
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private bool IsPlatformTextInputActive() =>
+        _surfaceRef.Current is { } surface &&
+        surface.Root?.Input.TextInputMethod is not null &&
+        ReferenceEquals(surface.Root.Input.ActiveTextInputElement, surface);
 
     private void OnSurfaceKeyDown(KeyEvent e)
     {
+        if (EnableClipboardShortcuts)
+        {
+            bool isCopy = OperatingSystem.IsMacOS()
+                ? (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) == KeyModifiers.Meta
+                  && string.Equals(e.Key, "c", StringComparison.OrdinalIgnoreCase)
+                : (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta)) == (KeyModifiers.Control | KeyModifiers.Shift)
+                  && string.Equals(e.Key, "c", StringComparison.OrdinalIgnoreCase);
+            if (isCopy && !string.IsNullOrEmpty(ActiveBackend.GetSelectedText(TextFormat.Plain)))
+            {
+                _ = CopySelectionAsync();
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
+            bool isPaste = OperatingSystem.IsMacOS()
+                ? (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control | KeyModifiers.Alt)) == KeyModifiers.Meta
+                  && string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase)
+                : (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta)) == (KeyModifiers.Control | KeyModifiers.Shift)
+                  && string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase);
+            if (isPaste && Platform.Clipboard is { IsSupported: true })
+            {
+                _ = PasteFromClipboardAsync();
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+        }
+
         // Let OS/workbench Meta (Cmd) shortcuts bubble without injecting raw characters into the shell.
         if ((e.Modifiers & KeyModifiers.Meta) != 0) return;
 
-        var mods = TerminalKeyModifiers.None;
-        if ((e.Modifiers & KeyModifiers.Shift) != 0) mods |= TerminalKeyModifiers.Shift;
-        if ((e.Modifiers & KeyModifiers.Alt) != 0) mods |= TerminalKeyModifiers.Alt;
-        if ((e.Modifiers & KeyModifiers.Control) != 0) mods |= TerminalKeyModifiers.Control;
-        if ((e.Modifiers & KeyModifiers.Meta) != 0) mods |= TerminalKeyModifiers.Meta;
+        // While an IME composition is active, let the native IME pipeline own keystrokes.
+        if (_textInputClient.IsComposing) return;
 
-        var bytes = HandleKeyInput(new TerminalKeyEvent(e.Key, mods, e.Text));
+        var modes = ActiveBackend.InputModes;
+        bool structuredKeyMode = modes.Win32InputMode
+            || (modes.KittyKeyboard & (KittyKeyboardFlags.ReportAllKeysAsEscapeCodes | KittyKeyboardFlags.ReportEventTypes)) != 0;
+
+        // When a platform TextInputMethod is bound to this surface, plain printable keys
+        // (without Ctrl/Alt and without explicit synthetic KeyEvent.Text) are committed via
+        // ITextInputClient.Commit; skip KeyDown encoding here to prevent duplicate character input,
+        // unless structured key reporting requires KeyDown metadata.
+        if (!structuredKeyMode
+            && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0
+            && string.IsNullOrEmpty(e.Text)
+            && !string.IsNullOrEmpty(e.Key)
+            && e.Key.Length == 1
+            && !char.IsControl(e.Key[0])
+            && IsPlatformTextInputActive())
+        {
+            if (e.Key == " ")
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+            }
+            return;
+        }
+
+        var mods = ToTerminalModifiers(e.Modifiers);
+        TerminalInputEncoder.TryMapPhysicalKeyToWin32(e.PhysicalKey, e.Key, out ushort vk, out ushort sc);
+        var keyEvent = new TerminalKeyEvent(e.Key, mods, e.Text)
+        {
+            Kind = e.IsRepeat ? TerminalKeyEventKind.Repeat : TerminalKeyEventKind.Press,
+            VirtualKey = vk,
+            ScanCode = sc,
+        };
+
+        var bytes = HandleKeyInput(keyEvent);
+        if (bytes.Length > 0)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+        }
+    }
+
+    private void OnSurfaceKeyUp(KeyEvent e)
+    {
+        if ((e.Modifiers & KeyModifiers.Meta) != 0 || _textInputClient.IsComposing) return;
+        var modes = ActiveBackend.InputModes;
+        if (!modes.Win32InputMode && (modes.KittyKeyboard & KittyKeyboardFlags.ReportEventTypes) == 0)
+        {
+            return;
+        }
+
+        var mods = ToTerminalModifiers(e.Modifiers);
+        TerminalInputEncoder.TryMapPhysicalKeyToWin32(e.PhysicalKey, e.Key, out ushort vk, out ushort sc);
+        var bytes = HandleKeyInput(new TerminalKeyEvent(e.Key, mods, e.Text)
+        {
+            Kind = TerminalKeyEventKind.Release,
+            VirtualKey = vk,
+            ScanCode = sc,
+        });
         if (bytes.Length > 0)
         {
             e.PreventDefault();
@@ -692,7 +1086,8 @@ public sealed partial class TerminalView : Component
         string? imeCompositionText,
         TerminalTextMetrics? textMetrics,
         TerminalGlyphLayoutCache? layoutCache,
-        ref TerminalRenderStats stats)
+        ref TerminalRenderStats stats,
+        Dictionary<uint, (int Revision, Bitmap Bitmap)>? imageBitmapCache = null)
     {
         var palette = frame.Palette;
         dc.FillRect(bounds, ToColor(palette.Background));
@@ -702,11 +1097,23 @@ public sealed partial class TerminalView : Component
         float cw = metrics.CellWidth;
         float ch = metrics.CellHeight;
 
+        // 0a. Inline graphics placed behind text (ZIndex < 0)
+        if (frame.Images.Count > 0)
+        {
+            DrawInlineImages(dc, frame.Images, ox, oy, cw, ch, behindText: true, imageBitmapCache);
+        }
+
         // 0 & 1. Batched row backgrounds, decorations, cached ASCII GlyphRuns, shaped Unicode/CJK, and custom glyphs
         TerminalRowRenderer.DrawRowsCore(
             dc, bounds, frame, metrics, pad, rowCache, rowRenderCache, textMetrics, layoutCache,
             boldIsBright, minContrast, customGlyphs,
             isExternalCustomGlyph: null, drawExternalCustomGlyph: null, ref stats);
+
+        // 1b. Inline graphics placed above text (ZIndex >= 0)
+        if (frame.Images.Count > 0)
+        {
+            DrawInlineImages(dc, frame.Images, ox, oy, cw, ch, behindText: false, imageBitmapCache);
+        }
 
         // 2. Search highlights
         if (frame.Search is { } search)
@@ -1050,6 +1457,63 @@ public sealed partial class TerminalView : Component
             default:
                 dc.DrawLine(new Point(x, y), new Point(x + width, y), color, stroke);
                 break;
+        }
+    }
+
+    private static void DrawInlineImages(
+        DrawingContext dc,
+        IReadOnlyList<TerminalImagePlacement> images,
+        float ox,
+        float oy,
+        float cw,
+        float ch,
+        bool behindText,
+        Dictionary<uint, (int Revision, Bitmap Bitmap)>? cache)
+    {
+        for (int i = 0; i < images.Count; i++)
+        {
+            var img = images[i];
+            if (behindText ? img.ZIndex >= 0 : img.ZIndex < 0) continue;
+            if (img.PixelWidth <= 0 || img.PixelHeight <= 0 || img.RgbaPixels.Length < img.PixelWidth * img.PixelHeight * 4) continue;
+
+            Bitmap? bmp = null;
+            if (cache is not null)
+            {
+                if (cache.TryGetValue(img.ImageId, out var cached) && cached.Revision == img.Revision)
+                {
+                    bmp = cached.Bitmap;
+                }
+                else
+                {
+                    if (cached.Bitmap is not null)
+                    {
+                        cached.Bitmap.Dispose();
+                    }
+                    else if (cache.Count >= 64)
+                    {
+                        foreach (var kv in cache)
+                        {
+                            kv.Value.Bitmap.Dispose();
+                            cache.Remove(kv.Key);
+                            break;
+                        }
+                    }
+                    bmp = Bitmap.FromRgbaUnpremultiplied(img.RgbaPixels, new PixelSize(img.PixelWidth, img.PixelHeight));
+                    cache[img.ImageId] = (img.Revision, bmp);
+                }
+            }
+            else
+            {
+                bmp = Bitmap.FromRgbaUnpremultiplied(img.RgbaPixels, new PixelSize(img.PixelWidth, img.PixelHeight));
+            }
+
+            float destW = img.Columns > 0 ? img.Columns * cw : img.PixelWidth;
+            float destH = img.Rows > 0 ? img.Rows * ch : img.PixelHeight;
+            if (destW > 0f && destH > 0f)
+            {
+                var dest = new Rect(ox + img.Column * cw, oy + img.Row * ch, destW, destH);
+                dc.DrawImage(bmp, dest, ImageSampling.Linear, 1f);
+            }
         }
     }
 }

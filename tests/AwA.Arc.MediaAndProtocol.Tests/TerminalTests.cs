@@ -486,4 +486,103 @@ public sealed class TerminalTests
         Assert.True(renderCache.Hits >= firstMisses);
         Assert.Equal(2, customDrawn.Count);
     }
+
+    [Fact]
+    public void TerminalView_WiresNativeImeClient_CommitsCjk_AndAvoidsDoubleTypingWithPlatformTextInput()
+    {
+        using var vt = new ManagedVtBackend(columns: 40, rows: 10);
+        vt.Feed("prompt> ");
+        var received = new List<byte[]>();
+
+        var view = new TerminalView
+        {
+            Backend = vt,
+            FillContainer = true,
+            ShowBorder = false,
+            OnData = bytes => received.Add(bytes),
+        };
+
+        using var host = new MediaProtocolHost(640f, 320f);
+        var ime = new RecordingTextInputMethod();
+        host.Root.Input.TextInputMethod = ime;
+        host.Mount(new Div
+        {
+            Style = "width: 640px; height: 320px; display: flex; flex-direction: column;",
+            Children = [view],
+        });
+
+        var surfaceEl = host.FindBySlot("arc-terminal-surface");
+        Assert.NotNull(surfaceEl);
+        Assert.NotNull(surfaceEl!.CustomTextInputClient);
+
+        // Focus activates the platform TextInputMethod client so OS IME can switch 中/英.
+        host.Click(surfaceEl);
+        host.Frame();
+        Assert.Same(surfaceEl.CustomTextInputClient, ime.Client);
+        Assert.Same(surfaceEl, host.Root.Input.ActiveTextInputElement);
+        Assert.True(ime.ShowCount >= 1);
+
+        var client = ime.Client!;
+        var caretBefore = client.GetCaretRect();
+        Assert.True(caretBefore.Width > 0f && caretBefore.Height > 0f);
+
+        // IME preedit updates composition state, advances caret rect, and suppresses raw KeyDown.
+        client.SetComposition("nihao", new TextInputRange(5, 5));
+        host.Frame();
+        Assert.True(view.IsImeComposing);
+        Assert.Equal(new TextInputRange(0, 5), client.Composition);
+        Assert.Equal("nihao", client.GetText(new TextInputRange(0, 5)));
+        Assert.True(client.GetCaretRect().Left > caretBefore.Left);
+
+        host.Root.Input.DispatchKey(new RawKeyEvent(
+            RawKeyEventType.Down, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(10), "Enter"));
+        Assert.Empty(received);
+
+        // Committing CJK text writes UTF-8 once and exits composition.
+        client.Commit("你好");
+        host.Frame();
+        Assert.False(view.IsImeComposing);
+        Assert.Null(client.Composition);
+        Assert.Single(received);
+        Assert.Equal("你好", Encoding.UTF8.GetString(received[0]));
+        received.Clear();
+
+        // Real platform English key: KeyDown (Text=null) followed by Commit("a") must emit "a" only ONCE.
+        host.Root.Input.DispatchKey(new RawKeyEvent(
+            RawKeyEventType.Down, PhysicalKey.KeyA, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(20), "a"));
+        client.Commit("a");
+        host.Frame();
+        Assert.Single(received);
+        Assert.Equal("a"u8.ToArray(), received[0]);
+        received.Clear();
+
+        // Special & control keys still emit via KeyDown.
+        host.Root.Input.DispatchKey(new RawKeyEvent(
+            RawKeyEventType.Down, PhysicalKey.Enter, KeyModifiers.None, false, 0, TimeSpan.FromMilliseconds(30), "Enter"));
+        host.Root.Input.DispatchKey(new RawKeyEvent(
+            RawKeyEventType.Down, PhysicalKey.KeyC, KeyModifiers.Control, false, 0, TimeSpan.FromMilliseconds(40), "c"));
+        Assert.Equal(2, received.Count);
+        Assert.Equal("\r"u8.ToArray(), received[0]);
+        Assert.Equal([0x03], received[1]);
+
+        // Blur clears active preedit and detaches the platform IME client.
+        client.SetComposition("zhong", new TextInputRange(5, 5));
+        Assert.True(view.IsImeComposing);
+        host.Root.FocusManager.ClearFocus();
+        host.Frame();
+        Assert.False(view.IsImeComposing);
+        Assert.Null(ime.Client);
+    }
+
+    private sealed class RecordingTextInputMethod : TextInputMethod
+    {
+        public int ShowCount { get; private set; }
+        public int NotifyCount { get; private set; }
+        public int ResetCount { get; private set; }
+
+        protected override void OnClientChanged(ITextInputClient? oldClient, ITextInputClient? newClient) { }
+        public override void Show() => ShowCount++;
+        public override void NotifyStateChanged() => NotifyCount++;
+        public override void ResetComposition() => ResetCount++;
+    }
 }

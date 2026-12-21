@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -12,15 +13,36 @@ namespace AwA.Arc.Terminal;
 /// </summary>
 public sealed class ManagedVtBackend : ITerminalBackend
 {
-    private enum ParserState : byte { Ground, Escape, EscapeIntermediate, CsiParam, Osc, OscEscape }
+    private const int MaxControlPayloadChars = 16 * 1024 * 1024;
+    private const int MaxOscPayloadChars = 8 * 1024 * 1024;
+    private const int MaxOsc52DecodedBytes = 4 * 1024 * 1024;
+    private const int MaxKittyKeyboardStackDepth = 16;
+
+    private enum ParserState : byte
+    {
+        Ground,
+        Escape,
+        EscapeIntermediate,
+        CsiParam,
+        Osc,
+        OscEscape,
+        Dcs,
+        DcsEscape,
+        Apc,
+        ApcEscape,
+    }
 
     private sealed class MutableRow
     {
+        private const int LinearStyleThreshold = 4;
+
         public ulong RowId;
         public int Version;
         public ulong[] Cells;
         public List<ResolvedStyle> Styles;
-        public Dictionary<ResolvedStyle, int> StyleLookup;
+        private Dictionary<ResolvedStyle, int>? _styleLookup;
+        private ResolvedStyle _lastStyle;
+        private int _lastStyleIndex;
         public Dictionary<int, List<int>>? Graphemes;
         public RowFlags Flags;
         public RowSnapshot? CachedSnapshot;
@@ -30,15 +52,52 @@ public sealed class ManagedVtBackend : ITerminalBackend
             RowId = rowId;
             Cells = new ulong[cols];
             Styles = [ResolvedStyle.Default];
-            StyleLookup = new Dictionary<ResolvedStyle, int> { [ResolvedStyle.Default] = 0 };
+            _lastStyle = ResolvedStyle.Default;
+            _lastStyleIndex = 0;
         }
 
         public int InternStyle(in ResolvedStyle style)
         {
-            if (StyleLookup.TryGetValue(style, out int idx)) return idx;
-            idx = Styles.Count;
+            if (style.Equals(_lastStyle)) return _lastStyleIndex;
+
+            if (_styleLookup is not null)
+            {
+                if (_styleLookup.TryGetValue(style, out int cachedIdx))
+                {
+                    _lastStyle = style;
+                    _lastStyleIndex = cachedIdx;
+                    return cachedIdx;
+                }
+            }
+            else
+            {
+                int count = Styles.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (Styles[i].Equals(style))
+                    {
+                        _lastStyle = style;
+                        _lastStyleIndex = i;
+                        return i;
+                    }
+                }
+            }
+
+            int idx = Styles.Count;
             Styles.Add(style);
-            StyleLookup[style] = idx;
+            if (_styleLookup is not null)
+            {
+                _styleLookup[style] = idx;
+            }
+            else if (Styles.Count > LinearStyleThreshold)
+            {
+                var lookup = new Dictionary<ResolvedStyle, int>(Styles.Count * 2);
+                for (int i = 0; i < Styles.Count; i++) lookup[Styles[i]] = i;
+                _styleLookup = lookup;
+            }
+
+            _lastStyle = style;
+            _lastStyleIndex = idx;
             return idx;
         }
 
@@ -123,6 +182,8 @@ public sealed class ManagedVtBackend : ITerminalBackend
     {
         public readonly List<MutableRow> Scrollback = new();
         public readonly List<MutableRow> Active = new();
+        public readonly KittyGraphicsState Graphics = new();
+        public readonly List<KittyKeyboardFlags> KittyKeyboardStack = new();
         public int CursorCol;
         public int CursorRow;
         public int SavedCol;
@@ -139,8 +200,15 @@ public sealed class ManagedVtBackend : ITerminalBackend
     private readonly Decoder _utf8Decoder = Encoding.UTF8.GetDecoder();
     private readonly List<string> _links = new();
     private readonly Dictionary<string, int> _linkLookup = new(StringComparer.Ordinal);
-    private readonly StringBuilder _csiBuffer = new();
+    private string[] _cachedLinks = [];
+    private readonly char[] _csiChars = new char[256];
+    private int _csiLen;
     private readonly StringBuilder _oscBuffer = new();
+    private readonly StringBuilder _dcsBuffer = new();
+    private readonly StringBuilder _apcBuffer = new();
+    private bool _oscOverflow;
+    private bool _dcsOverflow;
+    private bool _apcOverflow;
 
     private ScreenBuffer _primary = new();
     private ScreenBuffer _alternate = new();
@@ -159,6 +227,15 @@ public sealed class ManagedVtBackend : ITerminalBackend
     private CursorStyle _cursorStyle = CursorStyle.Block;
     private bool _autoWrap = true;
     private bool _originMode;
+    private TerminalMouseTrackingMode _mouseTracking = TerminalMouseTrackingMode.None;
+    private TerminalMouseEncoding _mouseEncoding = TerminalMouseEncoding.Default;
+    private bool _focusReporting;
+    private bool _alternateScrollMode = true;
+    private bool _synchronizedOutput;
+    private bool _pendingSyncFrame;
+    private FrameSnapshot? _heldSnapshot;
+    private bool _win32InputMode;
+    private int _modifyOtherKeysLevel;
     private bool _disposed;
 
     // Selection in absolute row space (0 = oldest scrollback row)
@@ -191,16 +268,38 @@ public sealed class ManagedVtBackend : ITerminalBackend
     public bool ApplicationCursorKeys { get; private set; }
     public bool IsAlternateScreen => ReferenceEquals(_current, _alternate);
     public TerminalPalette Palette { get; set; } = TerminalPalette.DefaultDark;
+    public int CellPixelWidth { get; set; } = 8;
+    public int CellPixelHeight { get; set; } = 16;
+    public int? LastCommandExitCode { get; private set; }
+
+    public TerminalInputModeState InputModes => new(
+        ApplicationCursorKeys: ApplicationCursorKeys,
+        BracketedPasteMode: BracketedPasteMode,
+        MouseTracking: _mouseTracking,
+        MouseEncoding: _mouseEncoding,
+        FocusReporting: _focusReporting,
+        AlternateScrollMode: _alternateScrollMode,
+        SynchronizedOutput: _synchronizedOutput,
+        Win32InputMode: _win32InputMode,
+        ModifyOtherKeysLevel: _modifyOtherKeysLevel,
+        KittyKeyboard: CurrentKittyKeyboardFlags);
+
+    private KittyKeyboardFlags CurrentKittyKeyboardFlags
+        => _current.KittyKeyboardStack.Count > 0 ? _current.KittyKeyboardStack[^1] : KittyKeyboardFlags.None;
 
     public event EventHandler? FrameChanged;
     public event EventHandler? Bell;
     public event EventHandler<string>? TitleChanged;
     public event EventHandler<byte[]>? OutputReady;
+    public event EventHandler<TerminalShellCommandEvent>? ShellCommandChanged;
+    public event EventHandler<TerminalClipboardRequest>? ClipboardRequested;
 
     private void InitScreen(ScreenBuffer buf)
     {
         buf.Scrollback.Clear();
         buf.Active.Clear();
+        buf.Graphics.Reset();
+        buf.KittyKeyboardStack.Clear();
         for (int r = 0; r < _rows; r++)
         {
             buf.Active.Add(NewRow());
@@ -218,20 +317,44 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
     public void Feed(string text)
     {
-        if (string.IsNullOrEmpty(text)) return;
-        Feed(Encoding.UTF8.GetBytes(text));
+        if (_disposed || string.IsNullOrEmpty(text)) return;
+        ProcessChars(text.AsSpan());
+        FinishFeed();
     }
 
     public void Feed(ReadOnlySpan<byte> utf8Bytes)
     {
         if (_disposed || utf8Bytes.IsEmpty) return;
 
-        char[] chars = new char[Encoding.UTF8.GetMaxCharCount(utf8Bytes.Length)];
-        int count = _utf8Decoder.GetChars(utf8Bytes, chars, flush: false);
+        int maxChars = Encoding.UTF8.GetMaxCharCount(utf8Bytes.Length);
+        char[]? rented = maxChars > 512 ? ArrayPool<char>.Shared.Rent(maxChars) : null;
+        Span<char> chars = rented is not null ? rented.AsSpan(0, maxChars) : stackalloc char[512];
+        try
+        {
+            int count = _utf8Decoder.GetChars(utf8Bytes, chars, flush: false);
+            ProcessChars(chars[..count]);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<char>.Shared.Return(rented);
+        }
+
+        FinishFeed();
+    }
+
+    private void ProcessChars(ReadOnlySpan<char> chars)
+    {
+        int count = chars.Length;
         for (int i = 0; i < count; i++)
         {
-            int cp;
             char ch = chars[i];
+            if (_state == ParserState.Ground && ch is >= ' ' and <= '~')
+            {
+                PutAsciiChar(ch);
+                continue;
+            }
+
+            int cp;
             if (char.IsHighSurrogate(ch) && i + 1 < count && char.IsLowSurrogate(chars[i + 1]))
             {
                 cp = char.ConvertToUtf32(ch, chars[++i]);
@@ -243,13 +366,27 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
             ProcessCodepoint(cp);
         }
+    }
 
+    private void FinishFeed()
+    {
         if (_searchNeedle.Length > 0)
         {
             RecomputeSearch();
         }
 
         _generation++;
+        if (_synchronizedOutput)
+        {
+            _pendingSyncFrame = true;
+            return;
+        }
+
+        if (_pendingSyncFrame)
+        {
+            _pendingSyncFrame = false;
+        }
+        _heldSnapshot = null;
         FrameChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -261,6 +398,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
         _columns = columns;
         _rows = rows;
+        _heldSnapshot = null;
         ResizeScreen(_primary);
         ResizeScreen(_alternate);
         _generation++;
@@ -306,9 +444,24 @@ public sealed class ManagedVtBackend : ITerminalBackend
         _originMode = false;
         BracketedPasteMode = false;
         ApplicationCursorKeys = false;
+        _mouseTracking = TerminalMouseTrackingMode.None;
+        _mouseEncoding = TerminalMouseEncoding.Default;
+        _focusReporting = false;
+        _alternateScrollMode = true;
+        _synchronizedOutput = false;
+        _pendingSyncFrame = false;
+        _heldSnapshot = null;
+        _win32InputMode = false;
+        _modifyOtherKeysLevel = 0;
+        LastCommandExitCode = null;
         _state = ParserState.Ground;
-        _csiBuffer.Clear();
-        _oscBuffer.Clear();
+        _csiLen = 0;
+        ResetControlBuffer(_oscBuffer);
+        _oscOverflow = false;
+        ResetControlBuffer(_dcsBuffer);
+        _dcsOverflow = false;
+        ResetControlBuffer(_apcBuffer);
+        _apcOverflow = false;
         _current = _primary;
         InitScreen(_primary);
         InitScreen(_alternate);
@@ -527,9 +680,46 @@ public sealed class ManagedVtBackend : ITerminalBackend
     }
 
     public byte[] EncodeKey(TerminalKeyEvent keyEvent)
-        => TerminalInputEncoder.EncodeKey(keyEvent, ApplicationCursorKeys);
+        => TerminalInputEncoder.EncodeKey(keyEvent, InputModes);
+
+    public byte[] EncodeMouse(TerminalMouseEvent mouseEvent)
+        => TerminalInputEncoder.EncodeMouse(mouseEvent, InputModes);
+
+    public byte[] EncodeFocus(bool focused)
+        => TerminalInputEncoder.EncodeFocus(focused, _focusReporting);
+
+    public byte[] EncodeWheel(int deltaLines, int column, int row, TerminalKeyModifiers modifiers = TerminalKeyModifiers.None)
+    {
+        if (deltaLines == 0)
+        {
+            return [];
+        }
+
+        if (_mouseTracking != TerminalMouseTrackingMode.None)
+        {
+            var kind = deltaLines < 0 ? TerminalMouseEventKind.WheelUp : TerminalMouseEventKind.WheelDown;
+            return EncodeMouse(new TerminalMouseEvent(kind, TerminalMouseButton.None, column, row, modifiers));
+        }
+
+        if (IsAlternateScreen && _alternateScrollMode)
+        {
+            return TerminalInputEncoder.EncodeAlternateScroll(deltaLines, ApplicationCursorKeys);
+        }
+
+        return [];
+    }
 
     public FrameSnapshot CaptureFrame()
+    {
+        if (_synchronizedOutput && _heldSnapshot is not null)
+        {
+            return _heldSnapshot;
+        }
+
+        return BuildFrameSnapshot(renderHeld: _synchronizedOutput);
+    }
+
+    private FrameSnapshot BuildFrameSnapshot(bool renderHeld)
     {
         long total = TotalRowsOf(_current);
         long offset = EffectiveViewportOffset(_current);
@@ -551,6 +741,9 @@ public sealed class ManagedVtBackend : ITerminalBackend
         // Search highlights in viewport coordinates
         SearchHighlights? search = BuildSearchHighlights(offset);
 
+        // Inline graphics placements (Sixel / Kitty) in viewport coordinates
+        var images = _current.Graphics.CaptureViewportPlacements(offset, _rows, _columns);
+
         return new FrameSnapshot
         {
             Generation = _generation,
@@ -561,7 +754,9 @@ public sealed class ManagedVtBackend : ITerminalBackend
             Scrollbar = new ScrollbarState(total, offset, _rows),
             Selection = selSpans,
             Search = search,
-            Links = _links.ToArray(),
+            Links = _cachedLinks,
+            Images = images,
+            RenderHeld = renderHeld,
         };
     }
 
@@ -655,6 +850,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
         if (buf.Scrollback.Count > _maxScrollback)
         {
             buf.Scrollback.RemoveAt(0);
+            buf.Graphics.TrimScrollback(1);
             if (!buf.PinnedToBottom && buf.ViewportOffset > 0) buf.ViewportOffset--;
         }
     }
@@ -680,8 +876,15 @@ public sealed class ManagedVtBackend : ITerminalBackend
             case ParserState.Osc:
                 if (cp == 0x07)
                 {
-                    ExecuteOsc(_oscBuffer.ToString());
-                    _oscBuffer.Clear();
+                    if (!_oscOverflow) ExecuteOsc(_oscBuffer.ToString());
+                    ResetControlBuffer(_oscBuffer);
+                    _oscOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_oscBuffer);
+                    _oscOverflow = false;
                     _state = ParserState.Ground;
                 }
                 else if (cp == 0x1B)
@@ -690,23 +893,150 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 }
                 else
                 {
-                    _oscBuffer.Append(char.ConvertFromUtf32(cp));
+                    AppendCodepoint(_oscBuffer, cp, MaxOscPayloadChars, ref _oscOverflow);
                 }
                 break;
             case ParserState.OscEscape:
                 if (cp == '\\')
                 {
-                    ExecuteOsc(_oscBuffer.ToString());
-                    _oscBuffer.Clear();
+                    if (!_oscOverflow) ExecuteOsc(_oscBuffer.ToString());
+                    ResetControlBuffer(_oscBuffer);
+                    _oscOverflow = false;
                     _state = ParserState.Ground;
+                }
+                else if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_oscBuffer);
+                    _oscOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp == 0x1B)
+                {
+                    // Stay in OscEscape so ESC ESC \ terminates cleanly
                 }
                 else
                 {
-                    _oscBuffer.Append('\x1b');
-                    _oscBuffer.Append(char.ConvertFromUtf32(cp));
+                    AppendCodepoint(_oscBuffer, 0x1B, MaxOscPayloadChars, ref _oscOverflow);
+                    AppendCodepoint(_oscBuffer, cp, MaxOscPayloadChars, ref _oscOverflow);
                     _state = ParserState.Osc;
                 }
                 break;
+            case ParserState.Dcs:
+                if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_dcsBuffer);
+                    _dcsOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp == 0x1B)
+                {
+                    _state = ParserState.DcsEscape;
+                }
+                else
+                {
+                    AppendCodepoint(_dcsBuffer, cp, MaxControlPayloadChars, ref _dcsOverflow);
+                }
+                break;
+            case ParserState.DcsEscape:
+                if (cp == '\\')
+                {
+                    if (!_dcsOverflow) ExecuteDcs(_dcsBuffer.ToString());
+                    ResetControlBuffer(_dcsBuffer);
+                    _dcsOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_dcsBuffer);
+                    _dcsOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp == 0x1B)
+                {
+                    // Stay in DcsEscape
+                }
+                else
+                {
+                    ResetControlBuffer(_dcsBuffer);
+                    _dcsOverflow = false;
+                    _state = ParserState.Escape;
+                    HandleEscape(cp);
+                }
+                break;
+            case ParserState.Apc:
+                if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_apcBuffer);
+                    _apcOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp == 0x1B)
+                {
+                    _state = ParserState.ApcEscape;
+                }
+                else
+                {
+                    AppendCodepoint(_apcBuffer, cp, MaxControlPayloadChars, ref _apcOverflow);
+                }
+                break;
+            case ParserState.ApcEscape:
+                if (cp == '\\')
+                {
+                    if (!_apcOverflow) ExecuteApc(_apcBuffer.ToString());
+                    ResetControlBuffer(_apcBuffer);
+                    _apcOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp is 0x18 or 0x1A)
+                {
+                    ResetControlBuffer(_apcBuffer);
+                    _apcOverflow = false;
+                    _state = ParserState.Ground;
+                }
+                else if (cp == 0x1B)
+                {
+                    // Stay in ApcEscape
+                }
+                else
+                {
+                    ResetControlBuffer(_apcBuffer);
+                    _apcOverflow = false;
+                    _state = ParserState.Escape;
+                    HandleEscape(cp);
+                }
+                break;
+        }
+    }
+
+    private static void AppendCodepoint(StringBuilder sb, int cp, int maxChars, ref bool overflow)
+    {
+        if (overflow) return;
+        int needed = cp <= 0xFFFF ? 1 : 2;
+        if (sb.Length + needed > maxChars)
+        {
+            overflow = true;
+            ResetControlBuffer(sb);
+            return;
+        }
+
+        if (cp <= 0xFFFF)
+        {
+            sb.Append((char)cp);
+        }
+        else
+        {
+            cp -= 0x10000;
+            sb.Append((char)(0xD800 + (cp >> 10)));
+            sb.Append((char)(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+
+    private static void ResetControlBuffer(StringBuilder sb)
+    {
+        sb.Clear();
+        if (sb.Capacity > 65536)
+        {
+            sb.Capacity = 0;
         }
     }
 
@@ -749,12 +1079,23 @@ public sealed class ManagedVtBackend : ITerminalBackend
         switch (cp)
         {
             case '[':
-                _csiBuffer.Clear();
+                _csiLen = 0;
                 _state = ParserState.CsiParam;
                 return;
             case ']':
-                _oscBuffer.Clear();
+                ResetControlBuffer(_oscBuffer);
+                _oscOverflow = false;
                 _state = ParserState.Osc;
+                return;
+            case 'P':
+                ResetControlBuffer(_dcsBuffer);
+                _dcsOverflow = false;
+                _state = ParserState.Dcs;
+                return;
+            case '_':
+                ResetControlBuffer(_apcBuffer);
+                _apcOverflow = false;
+                _state = ParserState.Apc;
                 return;
             case '7': // DECSC
                 _current.SavedCol = _current.CursorCol;
@@ -801,22 +1142,136 @@ public sealed class ManagedVtBackend : ITerminalBackend
     {
         if (cp is >= 0x40 and <= 0x7E)
         {
-            ExecuteCsi(_csiBuffer.ToString(), (char)cp);
-            _csiBuffer.Clear();
+            int len = _csiLen;
+            _csiLen = 0;
             _state = ParserState.Ground;
+            ExecuteCsi(_csiChars.AsSpan(0, len), (char)cp);
             return;
         }
         if (cp == 0x1B)
         {
-            _csiBuffer.Clear();
+            _csiLen = 0;
             _state = ParserState.Escape;
             return;
         }
-        _csiBuffer.Append((char)cp);
+        if (cp is 0x18 or 0x1A)
+        {
+            _csiLen = 0;
+            _state = ParserState.Ground;
+            return;
+        }
+        if (_csiLen < _csiChars.Length)
+        {
+            _csiChars[_csiLen++] = (char)cp;
+        }
+    }
+
+    private void ExecuteDcs(string payload)
+    {
+        if (string.IsNullOrEmpty(payload)) return;
+        if (TerminalGraphicsDecoder.TryDecodeSixel(payload.AsSpan(), out var decoded))
+        {
+            int cursorRowAbs = _current.Scrollback.Count + _current.CursorRow;
+            int cellW = Math.Max(1, CellPixelWidth);
+            int cellH = Math.Max(1, CellPixelHeight);
+            _current.Graphics.AddSixelImage(decoded, cursorRowAbs, _current.CursorCol, cellW, cellH, out int advanceRows);
+            for (int i = 0; i < advanceRows; i++)
+            {
+                LineFeed();
+            }
+        }
+    }
+
+    private void ExecuteApc(string payload)
+    {
+        if (string.IsNullOrEmpty(payload) || payload[0] != 'G') return;
+        int cursorRowAbs = _current.Scrollback.Count + _current.CursorRow;
+        int cellW = Math.Max(1, CellPixelWidth);
+        int cellH = Math.Max(1, CellPixelHeight);
+        var reply = _current.Graphics.ProcessApcPayload(
+            payload,
+            cursorRowAbs,
+            _current.CursorCol,
+            cellW,
+            cellH,
+            out bool _,
+            out int advanceRows);
+        EmitReply(reply);
+        for (int i = 0; i < advanceRows; i++)
+        {
+            LineFeed();
+        }
+    }
+
+    private void EmitReply(string? reply)
+    {
+        if (!string.IsNullOrEmpty(reply))
+        {
+            OutputReady?.Invoke(this, Encoding.UTF8.GetBytes(reply));
+        }
+    }
+
+    private void EmitReply(byte[]? reply)
+    {
+        if (reply is { Length: > 0 })
+        {
+            OutputReady?.Invoke(this, reply);
+        }
+    }
+
+    private void PutAsciiChar(char ch)
+    {
+        if (_current.WrapPending)
+        {
+            if (_autoWrap)
+            {
+                _current.Active[_current.CursorRow].Flags |= RowFlags.SoftWrapped;
+                _current.Active[_current.CursorRow].Touch();
+                _current.CursorCol = 0;
+                LineFeed();
+                _current.Active[_current.CursorRow].Flags |= RowFlags.WrapContinuation;
+            }
+            else
+            {
+                _current.CursorCol = Math.Max(0, _columns - 1);
+            }
+            _current.WrapPending = false;
+        }
+
+        var row = _current.Active[_current.CursorRow];
+        int styleIdx = row.InternStyle(_style);
+        bool hasLink = _style.HyperlinkId > 0;
+        if (hasLink) row.Flags |= RowFlags.HasHyperlink;
+
+        row.Cells[_current.CursorCol] = TCell.Pack(
+            ch,
+            CellWidth.Narrow,
+            grapheme: false,
+            styleIdx,
+            _semantic,
+            hasLink);
+        row.Graphemes?.Remove(_current.CursorCol);
+        row.Touch();
+
+        if (_current.CursorCol + 1 >= _columns)
+        {
+            _current.CursorCol = _columns - 1;
+            _current.WrapPending = _autoWrap;
+        }
+        else
+        {
+            _current.CursorCol++;
+        }
     }
 
     private void PutChar(int cp)
     {
+        if (cp < 0x80)
+        {
+            PutAsciiChar((char)cp);
+            return;
+        }
+
         if (TerminalUnicode.IsCombining(cp))
         {
             int targetCol = Math.Max(0, _current.CursorCol - 1);
@@ -944,61 +1399,65 @@ public sealed class ManagedVtBackend : ITerminalBackend
         }
     }
 
-    private void ExecuteCsi(string rawParams, char final)
+    private void ExecuteCsi(ReadOnlySpan<char> rawParams, char final)
     {
-        bool isPrivate = rawParams.StartsWith('?');
-        bool hasSpace = rawParams.EndsWith(' ');
-        string clean = isPrivate ? rawParams[1..] : rawParams;
-        if (hasSpace) clean = clean[..^1];
+        char prefix = '\0';
+        int start = 0;
+        if (rawParams.Length > 0 && rawParams[0] is '?' or '>' or '=' or '<')
+        {
+            prefix = rawParams[0];
+            start = 1;
+        }
 
-        if (final == 'm' && !isPrivate)
+        char intermediate = '\0';
+        int end = rawParams.Length;
+        while (end > start && rawParams[end - 1] is >= (char)0x20 and <= (char)0x2F)
+        {
+            intermediate = rawParams[end - 1];
+            end--;
+        }
+
+        ReadOnlySpan<char> clean = rawParams[start..end];
+
+        if (final == 'm' && prefix == '\0' && intermediate == '\0')
         {
             ApplySgr(clean);
             return;
         }
 
-        int[] p = ParseInts(clean);
-        int P(int idx, int def = 1) => idx < p.Length && p[idx] > 0 ? p[idx] : def;
-        int P0(int idx) => idx < p.Length ? p[idx] : 0;
+        Span<int> pBuf = stackalloc int[16];
+        int pCount = ParseInts(clean, pBuf);
+        ReadOnlySpan<int> p = pBuf[..pCount];
+        static int GetParam(ReadOnlySpan<int> ps, int idx, int def = 1) => idx < ps.Length && ps[idx] > 0 ? ps[idx] : def;
+        static int GetParam0(ReadOnlySpan<int> ps, int idx) => idx < ps.Length ? ps[idx] : 0;
 
-        if (isPrivate)
+        if (prefix == '?')
         {
-            if (final is 'h' or 'l')
-            {
-                bool enable = final == 'h';
-                foreach (int mode in p)
-                {
-                    switch (mode)
-                    {
-                        case 1: ApplicationCursorKeys = enable; break;
-                        case 6: _originMode = enable; _current.CursorCol = 0; _current.CursorRow = enable ? _current.ScrollTop : 0; break;
-                        case 7: _autoWrap = enable; break;
-                        case 25: _cursorVisible = enable; break;
-                        case 1049:
-                            if (enable)
-                            {
-                                _primary.SavedCol = _primary.CursorCol;
-                                _primary.SavedRow = _primary.CursorRow;
-                                _current = _alternate;
-                                InitScreen(_alternate);
-                            }
-                            else
-                            {
-                                _current = _primary;
-                                _primary.CursorCol = Math.Clamp(_primary.SavedCol, 0, _columns - 1);
-                                _primary.CursorRow = Math.Clamp(_primary.SavedRow, 0, _rows - 1);
-                            }
-                            break;
-                        case 2004: BracketedPasteMode = enable; break;
-                    }
-                }
-            }
+            ExecuteQuestionCsi(intermediate, final, p);
             return;
         }
 
-        if (hasSpace && final == 'q')
+        if (prefix == '>')
         {
-            int shape = P0(0);
+            ExecuteGreaterCsi(intermediate, final, p);
+            return;
+        }
+
+        if (prefix == '=')
+        {
+            ExecuteEqualsCsi(intermediate, final, p);
+            return;
+        }
+
+        if (prefix == '<')
+        {
+            ExecuteLessCsi(intermediate, final, p);
+            return;
+        }
+
+        if (intermediate == ' ' && final == 'q')
+        {
+            int shape = GetParam0(p, 0);
             (_cursorStyle, _cursorBlinking) = shape switch
             {
                 0 or 1 => (CursorStyle.Block, true),
@@ -1012,28 +1471,56 @@ public sealed class ManagedVtBackend : ITerminalBackend
             return;
         }
 
+        if (intermediate != '\0')
+        {
+            return;
+        }
+
+        if (final == 'c')
+        {
+            if (GetParam0(p, 0) == 0)
+            {
+                EmitReply("\x1b[?62;4;22c");
+            }
+            return;
+        }
+
+        if (final == 'n')
+        {
+            int nMode = GetParam0(p, 0);
+            if (nMode == 5)
+            {
+                EmitReply("\x1b[0n");
+            }
+            else if (nMode == 6)
+            {
+                EmitReply(string.Create(CultureInfo.InvariantCulture, $"\x1b[{_current.CursorRow + 1};{_current.CursorCol + 1}R"));
+            }
+            return;
+        }
+
         _current.WrapPending = false;
         switch (final)
         {
-            case 'A': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - P(0)); break;
-            case 'B': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + P(0)); break;
-            case 'C': _current.CursorCol = Math.Min(_columns - 1, _current.CursorCol + P(0)); break;
-            case 'D': _current.CursorCol = Math.Max(0, _current.CursorCol - P(0)); break;
-            case 'E': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + P(0)); _current.CursorCol = 0; break;
-            case 'F': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - P(0)); _current.CursorCol = 0; break;
-            case 'G': _current.CursorCol = Math.Clamp(P(0) - 1, 0, _columns - 1); break;
-            case 'd': _current.CursorRow = Math.Clamp(P(0) - 1, 0, _rows - 1); break;
+            case 'A': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - GetParam(p, 0)); break;
+            case 'B': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + GetParam(p, 0)); break;
+            case 'C': _current.CursorCol = Math.Min(_columns - 1, _current.CursorCol + GetParam(p, 0)); break;
+            case 'D': _current.CursorCol = Math.Max(0, _current.CursorCol - GetParam(p, 0)); break;
+            case 'E': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + GetParam(p, 0)); _current.CursorCol = 0; break;
+            case 'F': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - GetParam(p, 0)); _current.CursorCol = 0; break;
+            case 'G': _current.CursorCol = Math.Clamp(GetParam(p, 0) - 1, 0, _columns - 1); break;
+            case 'd': _current.CursorRow = Math.Clamp(GetParam(p, 0) - 1, 0, _rows - 1); break;
             case 'H':
             case 'f':
             {
                 int rowOffset = _originMode ? _current.ScrollTop : 0;
-                _current.CursorRow = Math.Clamp(rowOffset + P(0) - 1, 0, _rows - 1);
-                _current.CursorCol = Math.Clamp(P(1) - 1, 0, _columns - 1);
+                _current.CursorRow = Math.Clamp(rowOffset + GetParam(p, 0) - 1, 0, _rows - 1);
+                _current.CursorCol = Math.Clamp(GetParam(p, 1) - 1, 0, _columns - 1);
                 break;
             }
             case 'J':
             {
-                int mode = P0(0);
+                int mode = GetParam0(p, 0);
                 if (mode == 0)
                 {
                     _current.Active[_current.CursorRow].ClearRange(_current.CursorCol, _columns, _style);
@@ -1048,12 +1535,13 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 {
                     for (int r = 0; r < _rows; r++) _current.Active[r].ClearRange(0, _columns, _style);
                     if (mode == 3) _current.Scrollback.Clear();
+                    _current.Graphics.Reset();
                 }
                 break;
             }
             case 'K':
             {
-                int mode = P0(0);
+                int mode = GetParam0(p, 0);
                 var row = _current.Active[_current.CursorRow];
                 if (mode == 0) row.ClearRange(_current.CursorCol, _columns, _style);
                 else if (mode == 1) row.ClearRange(0, _current.CursorCol + 1, _style);
@@ -1061,23 +1549,23 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 break;
             }
             case 'X':
-                _current.Active[_current.CursorRow].ClearRange(_current.CursorCol, _current.CursorCol + P(0), _style);
+                _current.Active[_current.CursorRow].ClearRange(_current.CursorCol, _current.CursorCol + GetParam(p, 0), _style);
                 break;
             case 'L':
-                ScrollDownRegion(_current.CursorRow, _current.ScrollBottom, P(0));
+                ScrollDownRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
                 break;
             case 'M':
-                ScrollUpRegion(_current.CursorRow, _current.ScrollBottom, P(0));
+                ScrollUpRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
                 break;
             case 'S':
-                ScrollUpRegion(_current.ScrollTop, _current.ScrollBottom, P(0));
+                ScrollUpRegion(_current.ScrollTop, _current.ScrollBottom, GetParam(p, 0));
                 break;
             case 'T':
-                ScrollDownRegion(_current.ScrollTop, _current.ScrollBottom, P(0));
+                ScrollDownRegion(_current.ScrollTop, _current.ScrollBottom, GetParam(p, 0));
                 break;
             case 'r':
             {
-                int top = Math.Clamp(P(0, 1) - 1, 0, _rows - 1);
+                int top = Math.Clamp(GetParam(p, 0, 1) - 1, 0, _rows - 1);
                 int bot = Math.Clamp((p.Length >= 2 && p[1] > 0 ? p[1] : _rows) - 1, top, _rows - 1);
                 _current.ScrollTop = top;
                 _current.ScrollBottom = bot;
@@ -1093,35 +1581,293 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 _current.CursorCol = Math.Clamp(_current.SavedCol, 0, _columns - 1);
                 _current.CursorRow = Math.Clamp(_current.SavedRow, 0, _rows - 1);
                 break;
+        }
+    }
+
+    private void ExecuteQuestionCsi(char intermediate, char final, ReadOnlySpan<int> p)
+    {
+        int p0 = p.Length > 0 ? p[0] : 0;
+
+        if (intermediate == '$' && final == 'p')
+        {
+            int status = QueryDecPrivateMode(p0);
+            EmitReply(string.Create(CultureInfo.InvariantCulture, $"\x1b[?{p0};{status}$y"));
+            return;
+        }
+
+        if (intermediate != '\0')
+        {
+            return;
+        }
+
+        if (final is 'h' or 'l')
+        {
+            bool enable = final == 'h';
+            foreach (int mode in p)
+            {
+                ApplyDecPrivateMode(mode, enable);
+            }
+            return;
+        }
+
+        switch (final)
+        {
             case 'n':
-                if (P0(0) == 6)
+                if (p0 == 6)
                 {
-                    string cpr = $"\x1b[{_current.CursorRow + 1};{_current.CursorCol + 1}R";
-                    OutputReady?.Invoke(this, Encoding.ASCII.GetBytes(cpr));
+                    EmitReply(string.Create(CultureInfo.InvariantCulture, $"\x1b[?{_current.CursorRow + 1};{_current.CursorCol + 1}R"));
+                }
+                break;
+            case 'u':
+                EmitReply(string.Create(CultureInfo.InvariantCulture, $"\x1b[?{(uint)CurrentKittyKeyboardFlags}u"));
+                break;
+            case 'm':
+                if (p0 == 4)
+                {
+                    EmitReply(string.Create(CultureInfo.InvariantCulture, $"\x1b[>4;{_modifyOtherKeysLevel}m"));
                 }
                 break;
         }
     }
 
-    private void ApplySgr(string raw)
+    private void ApplyDecPrivateMode(int mode, bool enable)
     {
-        if (string.IsNullOrEmpty(raw))
+        switch (mode)
+        {
+            case 1:
+                ApplicationCursorKeys = enable;
+                break;
+            case 6:
+                _originMode = enable;
+                _current.CursorCol = 0;
+                _current.CursorRow = enable ? _current.ScrollTop : 0;
+                break;
+            case 7:
+                _autoWrap = enable;
+                break;
+            case 9:
+                if (enable) _mouseTracking = TerminalMouseTrackingMode.X10;
+                else if (_mouseTracking == TerminalMouseTrackingMode.X10) _mouseTracking = TerminalMouseTrackingMode.None;
+                break;
+            case 25:
+                _cursorVisible = enable;
+                break;
+            case 47:
+                _current = enable ? _alternate : _primary;
+                break;
+            case 1000:
+                if (enable) _mouseTracking = TerminalMouseTrackingMode.Normal;
+                else if (_mouseTracking == TerminalMouseTrackingMode.Normal) _mouseTracking = TerminalMouseTrackingMode.None;
+                break;
+            case 1002:
+                if (enable) _mouseTracking = TerminalMouseTrackingMode.ButtonEvent;
+                else if (_mouseTracking == TerminalMouseTrackingMode.ButtonEvent) _mouseTracking = TerminalMouseTrackingMode.None;
+                break;
+            case 1003:
+                if (enable) _mouseTracking = TerminalMouseTrackingMode.AnyEvent;
+                else if (_mouseTracking == TerminalMouseTrackingMode.AnyEvent) _mouseTracking = TerminalMouseTrackingMode.None;
+                break;
+            case 1004:
+                _focusReporting = enable;
+                break;
+            case 1005:
+                if (enable) _mouseEncoding = TerminalMouseEncoding.Utf8;
+                else if (_mouseEncoding == TerminalMouseEncoding.Utf8) _mouseEncoding = TerminalMouseEncoding.Default;
+                break;
+            case 1006:
+                if (enable) _mouseEncoding = TerminalMouseEncoding.Sgr;
+                else if (_mouseEncoding == TerminalMouseEncoding.Sgr) _mouseEncoding = TerminalMouseEncoding.Default;
+                break;
+            case 1007:
+                _alternateScrollMode = enable;
+                break;
+            case 1047:
+                if (enable)
+                {
+                    _current = _alternate;
+                }
+                else
+                {
+                    InitScreen(_alternate);
+                    _current = _primary;
+                }
+                break;
+            case 1049:
+                if (enable)
+                {
+                    _primary.SavedCol = _primary.CursorCol;
+                    _primary.SavedRow = _primary.CursorRow;
+                    _current = _alternate;
+                    InitScreen(_alternate);
+                }
+                else
+                {
+                    _current = _primary;
+                    _primary.CursorCol = Math.Clamp(_primary.SavedCol, 0, _columns - 1);
+                    _primary.CursorRow = Math.Clamp(_primary.SavedRow, 0, _rows - 1);
+                }
+                break;
+            case 2004:
+                BracketedPasteMode = enable;
+                break;
+            case 2026:
+                if (enable)
+                {
+                    if (!_synchronizedOutput)
+                    {
+                        _heldSnapshot = BuildFrameSnapshot(renderHeld: true);
+                        _synchronizedOutput = true;
+                    }
+                }
+                else if (_synchronizedOutput)
+                {
+                    _synchronizedOutput = false;
+                    _heldSnapshot = null;
+                    _pendingSyncFrame = true;
+                }
+                break;
+            case 9001:
+                _win32InputMode = enable;
+                break;
+        }
+    }
+
+    private int QueryDecPrivateMode(int mode) => mode switch
+    {
+        1 => ApplicationCursorKeys ? 1 : 2,
+        6 => _originMode ? 1 : 2,
+        7 => _autoWrap ? 1 : 2,
+        9 => _mouseTracking == TerminalMouseTrackingMode.X10 ? 1 : 2,
+        25 => _cursorVisible ? 1 : 2,
+        47 or 1047 or 1049 => IsAlternateScreen ? 1 : 2,
+        1000 => _mouseTracking == TerminalMouseTrackingMode.Normal ? 1 : 2,
+        1002 => _mouseTracking == TerminalMouseTrackingMode.ButtonEvent ? 1 : 2,
+        1003 => _mouseTracking == TerminalMouseTrackingMode.AnyEvent ? 1 : 2,
+        1004 => _focusReporting ? 1 : 2,
+        1005 => _mouseEncoding == TerminalMouseEncoding.Utf8 ? 1 : 2,
+        1006 => _mouseEncoding == TerminalMouseEncoding.Sgr ? 1 : 2,
+        1007 => _alternateScrollMode ? 1 : 2,
+        2004 => BracketedPasteMode ? 1 : 2,
+        2026 => _synchronizedOutput ? 1 : 2,
+        9001 => _win32InputMode ? 1 : 2,
+        _ => 0,
+    };
+
+    private void ExecuteGreaterCsi(char intermediate, char final, ReadOnlySpan<int> p)
+    {
+        if (intermediate != '\0') return;
+        int p0 = p.Length > 0 ? p[0] : 0;
+
+        switch (final)
+        {
+            case 'c':
+                if (p0 == 0)
+                {
+                    EmitReply("\x1b[>1;10;0c");
+                }
+                break;
+            case 'q':
+                if (p0 == 0)
+                {
+                    EmitReply("\x1bP>|AwA.Arc.Terminal 0.3\x1b\\");
+                }
+                break;
+            case 'u':
+            {
+                var flags = (KittyKeyboardFlags)(uint)Math.Max(0, p0);
+                if (_current.KittyKeyboardStack.Count >= MaxKittyKeyboardStackDepth)
+                {
+                    _current.KittyKeyboardStack.RemoveAt(0);
+                }
+                _current.KittyKeyboardStack.Add(flags);
+                break;
+            }
+            case 'm':
+                if (p.Length == 0)
+                {
+                    _modifyOtherKeysLevel = 0;
+                }
+                else if (p[0] == 4)
+                {
+                    _modifyOtherKeysLevel = p.Length >= 2 ? Math.Clamp(p[1], 0, 2) : 0;
+                }
+                break;
+        }
+    }
+
+    private void ExecuteEqualsCsi(char intermediate, char final, ReadOnlySpan<int> p)
+    {
+        if (intermediate != '\0') return;
+        int p0 = p.Length > 0 ? p[0] : 0;
+
+        switch (final)
+        {
+            case 'c':
+                if (p0 == 0)
+                {
+                    EmitReply("\x1bP!|41774154\x1b\\");
+                }
+                break;
+            case 'u':
+            {
+                var flags = (KittyKeyboardFlags)(uint)Math.Max(0, p0);
+                int mode = p.Length >= 2 && p[1] > 0 ? p[1] : 1;
+                if (mode is not (1 or 2 or 3)) break;
+                if (_current.KittyKeyboardStack.Count == 0)
+                {
+                    _current.KittyKeyboardStack.Add(mode == 3 ? KittyKeyboardFlags.None : flags);
+                }
+                else
+                {
+                    int top = _current.KittyKeyboardStack.Count - 1;
+                    _current.KittyKeyboardStack[top] = mode switch
+                    {
+                        1 => flags,
+                        2 => _current.KittyKeyboardStack[top] | flags,
+                        3 => _current.KittyKeyboardStack[top] & ~flags,
+                        _ => _current.KittyKeyboardStack[top],
+                    };
+                }
+                break;
+            }
+        }
+    }
+
+    private void ExecuteLessCsi(char intermediate, char final, ReadOnlySpan<int> p)
+    {
+        if (intermediate != '\0') return;
+        if (final == 'u')
+        {
+            int count = p.Length > 0 && p[0] > 0 ? p[0] : 1;
+            int toRemove = Math.Min(count, _current.KittyKeyboardStack.Count);
+            if (toRemove > 0)
+            {
+                _current.KittyKeyboardStack.RemoveRange(_current.KittyKeyboardStack.Count - toRemove, toRemove);
+            }
+        }
+    }
+
+    private void ApplySgr(ReadOnlySpan<char> raw)
+    {
+        if (raw.IsEmpty)
         {
             _style = ResolvedStyle.Default with { HyperlinkId = _style.HyperlinkId };
             return;
         }
 
-        string[] parts = raw.Split(';');
-        for (int i = 0; i < parts.Length; i++)
+        int pos = 0;
+        Span<int> subBuf = stackalloc int[8];
+        while (pos <= raw.Length)
         {
-            string token = parts[i];
-            if (token.Contains(':'))
+            ReadOnlySpan<char> token = ReadSemicolonToken(raw, ref pos);
+            int colonIdx = token.IndexOf(':');
+            if (colonIdx >= 0)
             {
-                string[] sub = token.Split(':');
-                int primary = ParseInt(sub[0], 0);
+                int subCount = ParseColonInts(token, subBuf);
+                int primary = subCount > 0 ? subBuf[0] : 0;
                 if (primary == 4)
                 {
-                    int subMode = sub.Length > 1 ? ParseInt(sub[1], 1) : 1;
+                    int subMode = subCount > 1 ? subBuf[1] : 1;
                     _style = _style with
                     {
                         Underline = subMode switch
@@ -1137,9 +1883,9 @@ public sealed class ManagedVtBackend : ITerminalBackend
                     };
                     continue;
                 }
-                if (primary is 38 or 48 or 58 && sub.Length >= 3)
+                if (primary is 38 or 48 or 58 && subCount >= 3)
                 {
-                    ApplyColonColor(primary, sub);
+                    ApplyColonColor(primary, subBuf[..subCount]);
                     continue;
                 }
             }
@@ -1166,18 +1912,18 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 case 29: _style = _style with { Flags = _style.Flags & ~StyleFlags.Strikethrough }; break;
                 case >= 30 and <= 37: _style = _style with { Foreground = TerminalColor.Palette((byte)(code - 30)) }; break;
                 case 38:
-                    if (TryReadExtendedColor(parts, ref i, out var fg)) _style = _style with { Foreground = fg };
+                    if (TryReadExtendedColor(raw, ref pos, out var fg)) _style = _style with { Foreground = fg };
                     break;
                 case 39: _style = _style with { Foreground = TerminalColor.Default }; break;
                 case >= 40 and <= 47: _style = _style with { Background = TerminalColor.Palette((byte)(code - 40)) }; break;
                 case 48:
-                    if (TryReadExtendedColor(parts, ref i, out var bg)) _style = _style with { Background = bg };
+                    if (TryReadExtendedColor(raw, ref pos, out var bg)) _style = _style with { Background = bg };
                     break;
                 case 49: _style = _style with { Background = TerminalColor.Default }; break;
                 case 53: _style = _style with { Flags = _style.Flags | StyleFlags.Overline }; break;
                 case 55: _style = _style with { Flags = _style.Flags & ~StyleFlags.Overline }; break;
                 case 58:
-                    if (TryReadExtendedColor(parts, ref i, out var ul)) _style = _style with { UnderlineColor = ul };
+                    if (TryReadExtendedColor(raw, ref pos, out var ul)) _style = _style with { UnderlineColor = ul };
                     break;
                 case 59: _style = _style with { UnderlineColor = TerminalColor.Default }; break;
                 case >= 90 and <= 97: _style = _style with { Foreground = TerminalColor.Palette((byte)(code - 90 + 8)) }; break;
@@ -1186,21 +1932,21 @@ public sealed class ManagedVtBackend : ITerminalBackend
         }
     }
 
-    private void ApplyColonColor(int target, string[] sub)
+    private void ApplyColonColor(int target, ReadOnlySpan<int> sub)
     {
-        int mode = ParseInt(sub[1], -1);
+        int mode = sub.Length > 1 ? sub[1] : -1;
         TerminalColor color = TerminalColor.Default;
         if (mode == 5 && sub.Length >= 3)
         {
-            color = TerminalColor.Palette((byte)Math.Clamp(ParseInt(sub[2], 0), 0, 255));
+            color = TerminalColor.Palette((byte)Math.Clamp(sub[2], 0, 255));
         }
         else if (mode == 2 && sub.Length >= 5)
         {
             int offset = sub.Length >= 6 ? 3 : 2;
             color = TerminalColor.Rgb(
-                (byte)Math.Clamp(ParseInt(sub[offset], 0), 0, 255),
-                (byte)Math.Clamp(ParseInt(sub[offset + 1], 0), 0, 255),
-                (byte)Math.Clamp(ParseInt(sub[offset + 2], 0), 0, 255));
+                (byte)Math.Clamp(sub[offset], 0, 255),
+                (byte)Math.Clamp(sub[offset + 1], 0, 255),
+                (byte)Math.Clamp(sub[offset + 2], 0, 255));
         }
 
         if (target == 38) _style = _style with { Foreground = color };
@@ -1208,27 +1954,61 @@ public sealed class ManagedVtBackend : ITerminalBackend
         else if (target == 58) _style = _style with { UnderlineColor = color };
     }
 
-    private static bool TryReadExtendedColor(string[] parts, ref int i, out TerminalColor color)
+    private static bool TryReadExtendedColor(ReadOnlySpan<char> raw, ref int pos, out TerminalColor color)
     {
         color = TerminalColor.Default;
-        if (i + 1 >= parts.Length) return false;
-        int mode = ParseInt(parts[i + 1], -1);
-        if (mode == 5 && i + 2 < parts.Length)
+        if (pos > raw.Length) return false;
+        int saved = pos;
+        int mode = ParseInt(ReadSemicolonToken(raw, ref pos), -1);
+        if (mode == 5 && pos <= raw.Length)
         {
-            color = TerminalColor.Palette((byte)Math.Clamp(ParseInt(parts[i + 2], 0), 0, 255));
-            i += 2;
+            int idx = ParseInt(ReadSemicolonToken(raw, ref pos), 0);
+            color = TerminalColor.Palette((byte)Math.Clamp(idx, 0, 255));
             return true;
         }
-        if (mode == 2 && i + 4 < parts.Length)
+        if (mode == 2 && pos <= raw.Length)
         {
+            int r = ParseInt(ReadSemicolonToken(raw, ref pos), 0);
+            if (pos > raw.Length) { pos = saved; return false; }
+            int g = ParseInt(ReadSemicolonToken(raw, ref pos), 0);
+            if (pos > raw.Length) { pos = saved; return false; }
+            int b = ParseInt(ReadSemicolonToken(raw, ref pos), 0);
             color = TerminalColor.Rgb(
-                (byte)Math.Clamp(ParseInt(parts[i + 2], 0), 0, 255),
-                (byte)Math.Clamp(ParseInt(parts[i + 3], 0), 0, 255),
-                (byte)Math.Clamp(ParseInt(parts[i + 4], 0), 0, 255));
-            i += 4;
+                (byte)Math.Clamp(r, 0, 255),
+                (byte)Math.Clamp(g, 0, 255),
+                (byte)Math.Clamp(b, 0, 255));
             return true;
         }
+        pos = saved;
         return false;
+    }
+
+    private static ReadOnlySpan<char> ReadSemicolonToken(ReadOnlySpan<char> raw, ref int pos)
+    {
+        int start = pos;
+        int semi = raw[start..].IndexOf(';');
+        if (semi < 0)
+        {
+            pos = raw.Length + 1;
+            return raw[start..];
+        }
+        pos = start + semi + 1;
+        return raw.Slice(start, semi);
+    }
+
+    private static int ParseColonInts(ReadOnlySpan<char> token, Span<int> dest)
+    {
+        int count = 0;
+        int pos = 0;
+        while (pos <= token.Length && count < dest.Length)
+        {
+            int colon = token[pos..].IndexOf(':');
+            ReadOnlySpan<char> part = colon < 0 ? token[pos..] : token.Slice(pos, colon);
+            dest[count++] = ParseInt(part, 0);
+            if (colon < 0) break;
+            pos += colon + 1;
+        }
+        return count;
     }
 
     private void ExecuteOsc(string payload)
@@ -1260,40 +2040,117 @@ public sealed class ManagedVtBackend : ITerminalBackend
                         _links.Add(url);
                         linkId = _links.Count;
                         _linkLookup[url] = linkId;
+                        _cachedLinks = _links.ToArray();
                     }
                     _style = _style with { HyperlinkId = linkId };
                 }
                 break;
             }
+            case "10":
+            case "11":
+            case "12":
+                if (rest == "?")
+                {
+                    TerminalRgb rgb = code switch
+                    {
+                        "10" => Palette.Foreground,
+                        "11" => Palette.Background,
+                        _ => Palette.Cursor,
+                    };
+                    EmitReply(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"\x1b]{code};rgb:{rgb.R:x2}{rgb.R:x2}/{rgb.G:x2}{rgb.G:x2}/{rgb.B:x2}{rgb.B:x2}\x1b\\"));
+                }
+                break;
+            case "52":
+            {
+                int secondSemi = rest.IndexOf(';');
+                if (secondSemi < 0) break;
+                string selection = rest[..secondSemi];
+                string data = rest[(secondSemi + 1)..];
+                if (data == "?")
+                {
+                    ClipboardRequested?.Invoke(this, new TerminalClipboardRequest(selection, null, IsQuery: true));
+                }
+                else if (data.Length == 0)
+                {
+                    ClipboardRequested?.Invoke(this, new TerminalClipboardRequest(selection, string.Empty, IsQuery: false));
+                }
+                else
+                {
+                    int maxBytes = (data.Length / 4) * 3 + 3;
+                    if (maxBytes <= MaxOsc52DecodedBytes + 3)
+                    {
+                        byte[] decodedBuf = ArrayPool<byte>.Shared.Rent(maxBytes);
+                        try
+                        {
+                            if (Convert.TryFromBase64String(data, decodedBuf, out int written) && written <= MaxOsc52DecodedBytes)
+                            {
+                                string decodedText = Encoding.UTF8.GetString(decodedBuf, 0, written);
+                                ClipboardRequested?.Invoke(this, new TerminalClipboardRequest(selection, decodedText, IsQuery: false));
+                            }
+                        }
+                        finally
+                        {
+                            ArrayPool<byte>.Shared.Return(decodedBuf);
+                        }
+                    }
+                }
+                break;
+            }
             case "133":
-                if (rest.StartsWith('A'))
+                if (rest.Length == 0) break;
+                if (rest[0] == 'A' && (rest.Length == 1 || rest[1] == ';'))
                 {
                     _semantic = SemanticContent.Prompt;
                     _current.Active[_current.CursorRow].Flags |= RowFlags.PromptLine;
                     _current.Active[_current.CursorRow].Touch();
+                    ShellCommandChanged?.Invoke(this, new TerminalShellCommandEvent(TerminalShellCommandPhase.PromptStart, null, rest));
                 }
-                else if (rest.StartsWith('B'))
+                else if (rest[0] == 'B' && (rest.Length == 1 || rest[1] == ';'))
                 {
                     _semantic = SemanticContent.Input;
+                    ShellCommandChanged?.Invoke(this, new TerminalShellCommandEvent(TerminalShellCommandPhase.CommandStart, null, rest));
                 }
-                else if (rest.StartsWith('C') || rest.StartsWith('D'))
+                else if (rest[0] == 'C' && (rest.Length == 1 || rest[1] == ';'))
                 {
                     _semantic = SemanticContent.Output;
+                    ShellCommandChanged?.Invoke(this, new TerminalShellCommandEvent(TerminalShellCommandPhase.CommandExecuted, null, rest));
+                }
+                else if (rest[0] == 'D' && (rest.Length == 1 || rest[1] == ';'))
+                {
+                    _semantic = SemanticContent.Output;
+                    int? exitCode = null;
+                    if (rest.Length > 2 && rest[1] == ';')
+                    {
+                        int nextSemi = rest.IndexOf(';', 2);
+                        ReadOnlySpan<char> codeSpan = nextSemi >= 0 ? rest.AsSpan(2, nextSemi - 2) : rest.AsSpan(2);
+                        if (int.TryParse(codeSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                        {
+                            exitCode = parsed;
+                            LastCommandExitCode = parsed;
+                        }
+                    }
+                    ShellCommandChanged?.Invoke(this, new TerminalShellCommandEvent(TerminalShellCommandPhase.CommandFinished, exitCode, rest));
                 }
                 break;
         }
     }
 
-    private static int[] ParseInts(string s)
+    private static int ParseInts(ReadOnlySpan<char> s, Span<int> dest)
     {
-        if (string.IsNullOrEmpty(s)) return [];
-        string[] parts = s.Split(';');
-        var arr = new int[parts.Length];
-        for (int i = 0; i < parts.Length; i++) arr[i] = ParseInt(parts[i], 0);
-        return arr;
+        if (s.IsEmpty) return 0;
+        int count = 0;
+        int pos = 0;
+        while (pos <= s.Length && count < dest.Length)
+        {
+            ReadOnlySpan<char> part = ReadSemicolonToken(s, ref pos);
+            dest[count++] = ParseInt(part, 0);
+        }
+        return count;
     }
 
-    private static int ParseInt(string s, int fallback)
+    private static int ParseInt(ReadOnlySpan<char> s, int fallback)
         => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : fallback;
 
     public void Dispose()

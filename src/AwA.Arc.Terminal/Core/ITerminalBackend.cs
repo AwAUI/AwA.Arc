@@ -15,11 +15,15 @@ public interface ITerminalBackend : IDisposable
     bool ApplicationCursorKeys { get; }
     bool IsAlternateScreen { get; }
     TerminalPalette Palette { get; set; }
+    TerminalInputModeState InputModes => new(ApplicationCursorKeys: ApplicationCursorKeys, BracketedPasteMode: BracketedPasteMode);
+    int? LastCommandExitCode => null;
 
     event EventHandler? FrameChanged;
     event EventHandler? Bell;
     event EventHandler<string>? TitleChanged;
     event EventHandler<byte[]>? OutputReady;
+    event EventHandler<TerminalShellCommandEvent>? ShellCommandChanged { add { } remove { } }
+    event EventHandler<TerminalClipboardRequest>? ClipboardRequested { add { } remove { } }
 
     void Feed(ReadOnlySpan<byte> utf8Bytes);
     void Feed(string text);
@@ -33,5 +37,30 @@ public interface ITerminalBackend : IDisposable
     void NextMatch();
     void PreviousMatch();
     byte[] EncodeKey(TerminalKeyEvent keyEvent);
+    byte[] EncodeMouse(TerminalMouseEvent mouseEvent) => TerminalInputEncoder.EncodeMouse(mouseEvent, InputModes);
+    byte[] EncodeFocus(bool focused) => TerminalInputEncoder.EncodeFocus(focused, InputModes.FocusReporting);
+
+    byte[] EncodeWheel(int deltaLines, int column, int row, TerminalKeyModifiers modifiers = TerminalKeyModifiers.None)
+    {
+        if (deltaLines == 0)
+        {
+            return [];
+        }
+
+        var modes = InputModes;
+        if (modes.MouseTracking != TerminalMouseTrackingMode.None)
+        {
+            var kind = deltaLines < 0 ? TerminalMouseEventKind.WheelUp : TerminalMouseEventKind.WheelDown;
+            return EncodeMouse(new TerminalMouseEvent(kind, TerminalMouseButton.None, column, row, modifiers));
+        }
+
+        if (IsAlternateScreen && modes.AlternateScrollMode)
+        {
+            return TerminalInputEncoder.EncodeAlternateScroll(deltaLines, ApplicationCursorKeys);
+        }
+
+        return [];
+    }
+
     FrameSnapshot CaptureFrame();
 }

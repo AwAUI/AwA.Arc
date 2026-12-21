@@ -16,10 +16,16 @@ public enum TerminalKeyModifiers : byte
 public readonly record struct TerminalKeyEvent(
     string Key,
     TerminalKeyModifiers Modifiers = TerminalKeyModifiers.None,
-    string? Text = null);
+    string? Text = null)
+{
+    public TerminalKeyEventKind Kind { get; init; } = TerminalKeyEventKind.Press;
+    public ushort VirtualKey { get; init; }
+    public ushort ScanCode { get; init; }
+    public char BaseLayoutChar { get; init; }
+}
 
 /// <summary>Encodes keyboard events, IME committed text, and bracketed paste into VT/xterm byte sequences.</summary>
-public static class TerminalInputEncoder
+public static partial class TerminalInputEncoder
 {
     public static byte[] EncodeKey(TerminalKeyEvent keyEvent, bool applicationCursorKeys = false)
     {

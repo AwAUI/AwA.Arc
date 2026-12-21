@@ -15,6 +15,7 @@
     <PackageReference Include="AwAUI.Tailwind" />
     <PackageReference Include="AwAUI.UI" />
     <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Imaging" />
     <PackageReference Include="AwAUI.Text" />
     <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
     <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
