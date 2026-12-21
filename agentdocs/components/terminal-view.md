@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Terminal`
 - Gallery: https://awaui.com/arc/studio/terminal-view
 - Canonical markdown: https://awaui.com/arc/components/terminal-view.md
-- Generated from AwA.Arc `0.3.0-preview.5`
+- Generated from AwA.Arc `0.3.0-preview.6`
 
 ## Agent selection contract
 
@@ -51,15 +51,18 @@ new TerminalView { Backend = vt, ShowHeader = true, Width = 760f, Height = 340f 
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AllowOsc52ClipboardWrite` | `bool` | `true` | `set` | `configuration` | When (default), OSC 52 clipboard write payloads are written to Clipboard. |
 | `Backend` | `ITerminalBackend?` | `null` | `set` | `configuration` | Terminal engine (e.g. ManagedVtBackend or PTY bridge). |
 | `BoldIsBright` | `bool` | `false` | `set` | `configuration` | Controls the bold is bright behavior or state. |
 | `CursorBarWidth` | `float` | `2` | `set` | `configuration` | Controls the cursor bar width setting. |
 | `CursorBlink` | `TerminalCursorBlink` | `TerminalCursorBlink.Program` | `set` | `configuration` | Selects the cursor blink mode or option. |
 | `CursorTextColor` | `Color?` | `null` | `set` | `configuration` | Controls the cursor text color setting. |
 | `CustomGlyphs` | `bool` | `true` | `set` | `configuration` | Controls the custom glyphs behavior or state. |
+| `EnableClipboardShortcuts` | `bool` | `true` | `set` | `configuration` | Enables built-in clipboard shortcuts using Clipboard (`Cmd+C`/`Cmd+V` on macOS; `Ctrl+Shift+C`/`Ctrl+Shift+V` on Windows/Linux). |
 | `FillContainer` | `bool` | `false` | `set` | `configuration` | When (or when Width/Height is NaN or &lt;= 0), expands the terminal surface to fill its parent container dynamically. |
 | `FontFamily` | `string` | `"ui-monospace, SFMono-Regular, Menlo, monospace"` | `set` | `configuration` | Text value controlling the component's font family content. |
 | `FontSize` | `float` | `13` | `set` | `configuration` | Controls the font size setting. |
+| `ForwardBackendOutput` | `bool` | `false` | `set` | `configuration` | When , protocol replies raised by an externally provided Backend via OutputReady are forwarded to OnData. Replies from the internally owned default backend are always forwarded. |
 | `Height` | `float` | `400` | `set` | `configuration` | Height of the component or drawing surface, in device-independent units. |
 | `ImeCompositionText` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's ime composition text content. |
 | `IsFocused` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the focused state. |
@@ -74,8 +77,10 @@ new TerminalView { Backend = vt, ShowHeader = true, Width = 760f, Height = 340f 
 | `Width` | `float` | `720` | `set` | `configuration` | Width of the component or drawing surface, in device-independent units. |
 | `HoveredLink` | `IReadOnlyList<CellSpan>?` | `null` | `set` | `data` | Collection or structured hovered link data consumed by the component. |
 | `OnBell` | `Action?` | `null` | `set` | `callback` | Invoked when the bell event occurs; inspect the delegate signature for its event payload. |
+| `OnClipboardRequested` | `Action<TerminalClipboardRequest>?` | `null` | `set` | `callback` | Raised when the backend receives an OSC 52 clipboard write or query request. |
 | `OnData` | `Action<byte[]>?` | `null` | `set` | `callback` | Callback receiving encoded VT keystrokes and committed IME text. |
 | `OnLinkClick` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the link click event occurs; inspect the delegate signature for its event payload. |
+| `OnShellCommand` | `Action<TerminalShellCommandEvent>?` | `null` | `set` | `callback` | Raised when the backend receives OSC 133 shell integration markers (A/B/C/D). |
 | `OnTitleChanged` | `Action<string>?` | `null` | `set` | `callback` | Invoked after title changes; inspect the delegate signature for the updated value or event payload. |
 | `OnViewportSizeChanged` | `Action<int, int>?` | `null` | `set` | `callback` | Raised whenever the measured terminal grid dimensions `(cols, rows)` derived from the surface content box and real font CellMetrics change. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
@@ -115,6 +120,16 @@ Public struct used by the component API.
 | `StartColumn` | `int` | `` | Numeric value supplied by the consuming application. |
 | `EndColumn` | `int` | `` | Numeric value supplied by the consuming application. |
 
+### `TerminalClipboardRequest` (struct)
+
+Public struct used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Selection` | `string` | `` | Text data supplied by the consuming application. |
+| `Text` | `string?` | `` | Text data supplied by the consuming application. |
+| `IsQuery` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+
 ### `TerminalCursorBlink` (enum)
 
 Public enum used by the component API.
@@ -134,6 +149,27 @@ Content-hash keyed row cache avoiding redundant color/run resolution for unchang
 | `Hits` | `long` | `` | Numeric value supplied by the consuming application. |
 | `Misses` | `long` | `` | Numeric value supplied by the consuming application. |
 | `Count` | `int` | `` | Numeric value supplied by the consuming application. |
+
+### `TerminalShellCommandEvent` (struct)
+
+Public struct used by the component API.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Phase` | `TerminalShellCommandPhase` | `` | Structured data supplied by the consuming application. |
+| `ExitCode` | `int?` | `` | Structured data supplied by the consuming application. |
+| `RawPayload` | `string?` | `` | Text data supplied by the consuming application. |
+
+### `TerminalShellCommandPhase` (enum)
+
+Shell integration semantic lifecycle phase from OSC 133.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `PromptStart` | `` | `0` |  |
+| `CommandStart` | `` | `1` |  |
+| `CommandExecuted` | `` | `2` |  |
+| `CommandFinished` | `` | `3` |  |
 
 ### `TerminalUnfocusedCursorStyle` (enum)
 
@@ -196,4 +232,4 @@ new TerminalView { Backend = vt, ShowHeader = true, Width = 760f, Height = 340f 
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.5. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.0-preview.6. Do not edit this file directly; update the generator or its curated metadata.

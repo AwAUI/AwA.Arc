@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-21T05:33:30.3973280Z",
-  "version": "0.3.0-preview.5",
+  "generatedAt": "2026-12-21T06:50:51.5410520Z",
+  "version": "0.3.0-preview.6",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -77800,6 +77800,14 @@
       "implementationNotes": "Interactive VT100/ANSI/xterm terminal view component for AwAUI backed by ITerminalBackend (defaulting to a built-in pure-managed ManagedVtBackend). Supports SGR 16/256/TrueColor, native GPU/AwAUI.Text monospace rendering with ASCII GlyphRun batching and full Unicode/CJK shaping, row caching, box-drawing custom glyphs, cursor shapes, decorations, selection, search highlights, keyboard encoding, and IME composition preview.",
       "api": [
         {
+          "name": "AllowOsc52ClipboardWrite",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When (default), OSC 52 clipboard write payloads are written to Clipboard."
+        },
+        {
           "name": "Backend",
           "type": "ITerminalBackend?",
           "defaultValue": "null",
@@ -77848,6 +77856,14 @@
           "description": "Controls the custom glyphs behavior or state."
         },
         {
+          "name": "EnableClipboardShortcuts",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Enables built-in clipboard shortcuts using Clipboard (\u0060Cmd\u002BC\u0060/\u0060Cmd\u002BV\u0060 on macOS; \u0060Ctrl\u002BShift\u002BC\u0060/\u0060Ctrl\u002BShift\u002BV\u0060 on Windows/Linux)."
+        },
+        {
           "name": "FillContainer",
           "type": "bool",
           "defaultValue": "false",
@@ -77870,6 +77886,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Controls the font size setting."
+        },
+        {
+          "name": "ForwardBackendOutput",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When , protocol replies raised by an externally provided Backend via OutputReady are forwarded to OnData. Replies from the internally owned default backend are always forwarded."
         },
         {
           "name": "Height",
@@ -77984,6 +78008,14 @@
           "description": "Invoked when the bell event occurs; inspect the delegate signature for its event payload."
         },
         {
+          "name": "OnClipboardRequested",
+          "type": "Action\u003CTerminalClipboardRequest\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Raised when the backend receives an OSC 52 clipboard write or query request."
+        },
+        {
           "name": "OnData",
           "type": "Action\u003Cbyte[]\u003E?",
           "defaultValue": "null",
@@ -77998,6 +78030,14 @@
           "access": "set",
           "kind": "callback",
           "description": "Invoked when the link click event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "OnShellCommand",
+          "type": "Action\u003CTerminalShellCommandEvent\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Raised when the backend receives OSC 133 shell integration markers (A/B/C/D)."
         },
         {
           "name": "OnTitleChanged",
@@ -78134,6 +78174,28 @@
           ]
         },
         {
+          "name": "TerminalClipboardRequest",
+          "kind": "struct",
+          "description": "Public struct used by the component API.",
+          "members": [
+            {
+              "name": "Selection",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Text",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "IsQuery",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            }
+          ]
+        },
+        {
           "name": "TerminalCursorBlink",
           "kind": "enum",
           "description": "Public enum used by the component API.",
@@ -78177,6 +78239,59 @@
               "name": "Count",
               "type": "int",
               "description": "Numeric value supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "TerminalShellCommandEvent",
+          "kind": "struct",
+          "description": "Public struct used by the component API.",
+          "members": [
+            {
+              "name": "Phase",
+              "type": "TerminalShellCommandPhase",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "ExitCode",
+              "type": "int?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "RawPayload",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "TerminalShellCommandPhase",
+          "kind": "enum",
+          "description": "Shell integration semantic lifecycle phase from OSC 133.",
+          "members": [
+            {
+              "name": "PromptStart",
+              "type": "",
+              "description": "",
+              "value": "0"
+            },
+            {
+              "name": "CommandStart",
+              "type": "",
+              "description": "",
+              "value": "1"
+            },
+            {
+              "name": "CommandExecuted",
+              "type": "",
+              "description": "",
+              "value": "2"
+            },
+            {
+              "name": "CommandFinished",
+              "type": "",
+              "description": "",
+              "value": "3"
             }
           ]
         },

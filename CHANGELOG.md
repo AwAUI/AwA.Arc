@@ -2,6 +2,52 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.6] - 2026-12-21
+
+`0.3.0-preview` 系列的第 6 个预览版，集中交付 [Issue #24](https://github.com/AwAUI/AwA.Arc/issues/24) 全部 3 波企业级控件能力补齐（新增 `AwA.Arc.Spreadsheet`、`AwA.Arc.Reporting`、`AwA.Arc.Planning` 三个独立 NativeAOT 安全包，全面深化 `DataGrid`、`Primitives`、`Extras`、`Tables`、`QrCode`、`Charts`、`Ribbon`、`Dock`、`RichTextEditor`、`Workflow`、`Editor.Controls` 与通用质量体系），并完成 `AwA.Arc.Terminal` 现代终端协议、图像协议、IME 联动修复与内置跨平台 PTY 能力升级。
+
+### 新特性
+
+- **新增 3 个独立 NativeAOT 安全包（已接入 `AwA.Arc.slnx` 与 `AwA.Arc.Gallery`）**：
+  - **`AwA.Arc.Spreadsheet`**：多工作表可计算电子表格，支持冻结窗格、合并单元格、Excel 兼容公式引擎与跨表区域引用、依赖图增量重算、循环引用检测、公式栏、带相对引用偏移的复制粘贴与填充、撤销/重做、零依赖 OOXML `.xlsx` 导入与导出、CSV/TSV 编解码及 AOT 安全 JSON 快照。
+  - **`AwA.Arc.Reporting`**：带区报表引擎与设计器，支持 `ReportHeader`/`PageHeader`/`GroupHeader`（多级嵌套）/`Detail`/`GroupFooter`/`PageFooter`/`ReportFooter`/`Subreport`/`CrossTab`、无反射表达式引擎、两遍分页与 `TotalPages` 替换、打印模板/**套打**（底图覆盖与 X/Y 偏移缩放校准）、纯 C# 多格式导出（PDF/HTML/CSV/XLSX）、`ReportViewer` 与 `ReportDesigner`。
+  - **`AwA.Arc.Planning`**：8 个受控可复用排程与数据可视化通用控件——`GanttChart`（多级 WBS、关键路径、基线、自定义工作日历/节假日、视口虚拟化）、`Scheduler`（统一日/周/工作日/月/议程/资源时间轴视图、RRULE 重复展开、重叠布局与实时冲突检测）、`KanbanView`（自定义卡片模板、泳道、软/硬 WIP 限制、直接键盘移动排序、JSON 持久化）、`PivotGrid`（多维嵌套、Top N、钻取明细、异步远程模式）、`DashboardHost`（拖拽/缩放栅格、全局筛选联动、单组件错误隔离、JSON 布局保存）、`OrgChart`（模板、缩放平移、防环拖改父级、SVG 导出）、`MindMap`（编辑、撤销重做、JSON 与 SVG 导出）与 `GeoMap`（Web Mercator、瓦片提供器、距离聚类、AOT 安全 GeoJSON 解析）。
+- **`AwA.Arc.DataGrid` & `AwA.Arc.Tables` 表格与树形能力补齐**：
+  - `DataGrid`：表头多选值筛选弹窗（`StartsWith`/`EndsWith`、类型化操作符、AND/OR 组合）、底部自动隐藏筛选面板、类型化首行筛选编辑器、条件编辑器与筛选历史、单元格内子串高亮与正则查找、拖拽分组面板与全部展开/折叠、自定义聚合委托/多汇总/组尾汇总、主从行详情（子表/多标签/懒加载）、多层带状列头与拖拽列序、自动行高/换行/单元格合并、条件格式（规则/数据条/色阶/图标集/Sparkline）、更多内联编辑器（`DateTime`/步进/Lookup/多行文本/掩码/图片）与新建行/批量编辑、声明式与跨字段校验/错误摘要、表头半选态并解除 500 行上限、CSV/HTML 剪贴板接线与单格平铺粘贴、HTML/纯 C# PDF 导出与范围选择/打印预览、服务端远程模式（`IDataGridRemoteSource`）、`Card`/`Tile`/`Layout` 可插拔视图、开启横向列虚拟化与 Loading/Empty/Error 三态。
+  - `TreeTable` / `TreeView`：异步子节点懒加载（Loading/Error/Retry + 展开状态保持）、子树汇总、控件级 `ReadOnly`、`TreeView` 内置搜索/文件状态（同步/冲突/只读等）/拖拽移动/右键菜单。
+- **`AwA.Arc.Primitives` 输入、记录编辑与向导**：
+  - 新增多列 `Lookup`（下拉/弹窗表格、编码/名称/简码搜索、防抖取消、本地/远程分页、单多选、最近/收藏、快速新建）、增强 `TreeSelect`（懒加载、匹配高亮定位、树形键盘导航、`aria-checked`）。
+  - 新增主从记录编辑表单 `RecordEditor`（增/改/查模式、脏跟踪与离开确认、明细 CRUD/汇总、校验汇总、异步保存、无反射对象/字典绑定）、`CalculatedFields` 联动重算引擎与 `ChineseCurrencyFormatter` 中文大写金额。
+  - 增强 `MoneyInput`（负值与负值样式、可配舍入规则、显示/保存精度分离）、`NumberField`/`ScrubInput`（单位后缀、百分比/比率模式与快捷值、零/负策略）、`DateRangePicker`（最大跨度、禁用日期、已关闭期间），新增 `DatePeriodPicker`（月/季/财年）；增强 `Stepper`（`Warning`/`Skipped`/自定义图标）并新增通用 `Wizard`（同步/异步校验与最终提交）。
+- **`AwA.Arc.Extras` 内容协作、印章水印与影像标注**：
+  - 新增通用 `AttachmentPanel` 与通用 `NotificationCenter`（与瞬时 `Toast` 分离，支持分类/未读徽标/铃铛浮层/分页/批量与清空已读/点击跳转/受控 `ReadIds`）。
+  - 增强 `SignaturePad`（重做、禁用、压感线宽、只读回显、纯 C# SVG/PNG 导出）、`PropertyGrid`（无反射适配器/`INotifyPropertyChanged`/嵌套子属性/校验汇总/工具栏全部重置/枚举下拉/日期时间/Flags/文件路径/列表编辑器）与 `PageViewer`（错误重试、渐进缩略图缓存）。
+  - 新增 `StampWatermarkLayer`（印章/水印拖动/缩放/旋转/透明度/多页规则/锁定）与 `ImageAnnotator` / `ImageAnnotationLayer`（矩形/多边形/点标注、编号、双向联动、撤销重做、AOT JSON、OCR 对照槽位）。
+- **工作台编辑器、条码扫码与图表补齐**：
+  - `Ribbon`：可交互 `Alt` KeyTips 激活与序列分发、列内上下方向键漫游、标签页溢出下拉菜单。
+  - `Dock`：`DockDocumentArea` 经典 MDI 模式（重叠/拖拽缩放/层叠/平铺）与 `IDockFloatingWindowHost` 原生浮动窗口宿主扩展接口。
+  - `RichTextEditor`：新增独立只读 `RichTextViewer` 与 AOT 安全 JSON 序列化，修复内部剪贴板遮蔽外部系统剪贴板问题。
+  - `Workflow`：历史快照补齐标题/副标题/元数据/端口变更，新增图标注册表恢复钩子。
+  - `Editor.Controls`：公开非 LSP 诊断 API（`SetDiagnostics`/`ClearDiagnostics`/`GetDiagnostics`），新增 `FormulaEditor` 公式/表达式编辑器与实时求值预览。
+  - `AwA.Arc.QrCode`：新增零依赖一维码 `Barcode`（Code128/Code39/EAN-13/EAN-8/UPC-A/ITF/Codabar）、`DataMatrix`（ECC 200）、下方可视文本、零依赖 PNG 导出，以及 `BarcodeScannerInput`（连输入识别、前后缀、校验、去重、摄像头扩展接口与权限超时、扫描历史）。
+  - `AwA.Arc.Charts` / `AwA.Arc.AdvancedCharts`：新增通用 2D 矩阵 `Heatmap`、统一 `ExportSvg`/`ExportPng`（零依赖 PNG）、对齐 `ShowTooltip`/`ShowLegend` API，修复 `AdvancedCharts.DataGrid` TSV 导出文案并补充主线 `AwA.Arc.DataGrid` 引导说明。
+- **`AwA.Arc.Terminal` 现代终端协议、图形协议与内置 PTY**：
+  - 新增 `TerminalProtocols`、`TerminalProtocolEncoder`、`TerminalGraphicsDecoder`，完整支持 Kitty Keyboard Protocol（含主/备屏独立栈与查询）、`modifyOtherKeys` 与 `win32-input-mode`、Device Attributes/`DECRQM`/OSC 10/11 颜色查询、`DECSET 2026` 同步输出合并、鼠标上报/焦点上报/备屏滚动、OSC 133 退出码、OSC 52 剪贴板、Bracketed Paste，以及 Sixel 与 Kitty Graphics（含分块 zlib PNG 解码、放置、渲染与删除）。
+  - 新增内置跨平台 PTY 抽象与实现（`TerminalPty`、`TerminalPtySession`、`UnixTerminalPty`、`WindowsConPty`）。
+  - 完善 `TerminalView` 原生 IME `ITextInputClient` 状态/光标位置同步、失焦清理，并避免绑定平台 `TextInputMethod` 时的普通按键双重输入。
+  - 优化 `ManagedVtBackend` 等热路径零分配（`char[256]` 缓冲与 `ReadOnlySpan<char>` 解析参数与 SGR）。
+- **质量、无障碍、媒体查看器、本地化、Gallery 与 CI**：
+  - 全局高对比模式（`ArcContrastMode`、`prefers-contrast`、`forced-colors`）、`prefers-color-scheme` 与 RTL 方向支持；修复 8 个缺失 `FocusScope` 焦点锁定的 `aria-modal="true"` 弹层；`PdfViewer` 新增连续滚动与适应宽/整页，`StreamMark.ImageViewer` 与 `LightboxGallery` 新增 90° 顺/逆时针旋转。
+  - 新增 `ArcPlatformShortcuts` 并统一收敛 21 处跨平台主修饰键判断与 19 处快捷键提示文案；为 16 个核心与新包补齐 `Localization/{en,zh-Hans}.json`（每语种 1,335 条 key）及一致性/回退校验测试。
+  - `Directory.Build.props` 为所有 `src/` 库启用 `GenerateDocumentationFile`（静默 `CS1591` 等存量文档警告）；新增 `GoldenImageAssert` 像素基线测试框架与初始基线图；`AwA.Arc.Gallery` 接入 3 个新包并新增 24 个示例页与 `ArcLocalization` 指南；`agentdocs/` 同步至 `0.3.0-preview.6`（539 个文件、9,643 条 API）。
+  - `.github/workflows/ci.yml` 的 Release AOT/Trim 分析器校验扩展至 20 个包，修复 `Gallery.NetWasm` 默认 `ArcGalleryBundle` 与 `AwAUIRoot` JS 拷贝并新增 `netwasm-build` 任务。
+
+### 测试与验证
+
+- 全解决方案 `AwA.Arc.slnx`（77 个项目，`net10.0;net11.0`）Release 构建与 20 个核心/新增包 AOT + Trim 分析器校验：**0 警告、0 错误**。
+- `AwA.Arc.Terminal`（`net10.0;net11.0`）AOT/Trim Release 构建 0 警告 0 错误，`Terminal` 单测 18/18 通过；`Gallery.NetWasm`（`Blocks/O0`）0 错误。
+- 全量 10 个测试项目共 **2,860 / 2,860 项**无头回归与新增测试全部通过（含 `MediaAndProtocol.Tests` 45/45、`Core.Tests` 33/33、`Reporting.Tests` 25/25、`Spreadsheet.Tests` 20/20、`Planning.Tests` 20/20、`Track3.Tests` 51/51、`Productivity.Tests` 72/72、`BlocksAndMobile.Tests` 260/260、`Tests` 797/797、`Special.Tests` 1,537/1,537），`tools/AwA.Arc.AgentDocs` 生成与校验 0 错误。
+
 ## [0.3.0-preview.5] - 2026-12-21
 
 `0.3.0-preview` 系列的第 5 个预览补丁版，基于 Apple M4 实机符号化火焰图对多 Agent 并发渲染管线做深度压榨：引入按 `UIRoot` 合并调度的 `ArcCoalescedClock`、消除 `ProgressRing` 背景环 CPU 路径细分与多路定时器抖动、隐藏未悬停表格操作栏、增量跳过已稳定代码行重哈希，并运用 C# 15 `closed record` 与集合表达式容量参数 `[with(capacity: ...)]` 提升 AOT 去虚化与内存局部性。
