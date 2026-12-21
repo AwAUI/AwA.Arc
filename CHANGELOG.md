@@ -2,6 +2,19 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.1] - 2026-12-21
+
+**AwA.Arc 0.3.1 补丁版**，升级依赖至 **`AwAUI 0.3.3`**，并修复 `AwA.Arc.Mobile` 移动端拖拽容器吞掉子控件点击及 `PullToRefresh` 折叠页面滚动区的问题。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.0` 升级至 **`0.3.3`**（包含 Android 帧时钟与 `UIRoot` 跨线程调度防锁死修复）。
+
+### 修复与改进
+
+- **修复 `AwA.Arc.Mobile` 拖拽容器在 `OnPointerDown` 立即 `SetPointerCapture` 吞掉子控件点击**：`PullToRefresh`、`SwipeableRow`、`CarouselPager`、`SideDrawer`、`BannerNotification` 与 `Toast` 统一改为超过 `8px` 主轴位移 slop 后再捕获指针，确保列表项、按钮与操作项可正常点击响应。
+- **修复 `PullToRefresh` 在 `Page` 滚动容器内压扁并裁切内容**：为 `PullToRefresh` 根容器补齐 `shrink-0` 并移除外层 `overflow-hidden`，同时仅在祖先滚动容器位于顶部（`OffsetY <= 0.5`）时触发下拉刷新，恢复移动端页面正常上下滚动。
+
 ## [0.3.0] - 2026-12-21
 
 **AwA.Arc 0.3.0 正式版**，全面升级依赖至 **`AwAUI 0.3.0` 正式版**，并汇总 `0.3.0-preview.1`–`0.3.0-preview.6` 全部重要特性与修复：原生适配 AwAUI 0.3 `UseArcTheme()` / `Platform` 服务、落地按包自持的 `ArcLocalization` 与 19 个包的双语目录、完成 [Issue #24](https://github.com/AwAUI/AwA.Arc/issues/24) 企业级控件体系补齐（含 `Spreadsheet` / `Reporting` / `Planning` 三个全新 NativeAOT 安全独立包）、升级 `AwA.Arc.Terminal` 现代终端与图形协议及内置跨平台 PTY，并完成多轮高并发渲染性能优化与 `AW1005` 清零。
