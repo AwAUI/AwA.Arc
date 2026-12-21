@@ -2,6 +2,28 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.0-preview.5] - 2026-12-21
+
+`0.3.0-preview` 系列的第 5 个预览补丁版，基于 Apple M4 实机符号化火焰图对多 Agent 并发渲染管线做深度压榨：引入按 `UIRoot` 合并调度的 `ArcCoalescedClock`、消除 `ProgressRing` 背景环 CPU 路径细分与多路定时器抖动、隐藏未悬停表格操作栏、增量跳过已稳定代码行重哈希，并运用 C# 15 `closed record` 与集合表达式容量参数 `[with(capacity: ...)]` 提升 AOT 去虚化与内存局部性。
+
+### 性能优化
+
+- **`AwA.Arc.Core` 合并帧时钟 `ArcCoalescedClock`**：
+  - 按 `UIRoot` 维护单一共享 `UIClock` 帧调度器，将多路并发的 `ProgressRing`、`MarkdownStream`、`TextSegmentView` 与外部指示器合并到同一帧边界同步触发，消除 N 路交错定时器唤醒导致的 60fps 全窗重绘风暴。
+  - 根据同窗口并发流数量自适应调整步进频率（1–2 路 33 ms / ~30 Hz，3–5 路 40 ms / ~25 Hz，6+ 路 50 ms / ~20 Hz），高并发（≥4 路）下自动跳过逐帧淡入中间帧直绘最终透明度。
+- **`AwA.Arc.Primitives` `ProgressRing` 零 `StrokePath` 背景环与合并驱动**：
+  - 背景轨道圆环及 100% 满环改用 `DrawingContext.StrokeRoundRect`（GPU 解析 SDF 路径），彻底消除每帧 `FrameRecorder.StrokePath` / `TryEmitCapsuleStroke` 的 CPU 胶囊细分开销。
+  - 不确定态（`Indeterminate`）旋转动画改由 `ArcCoalescedClock.Subscribe` 统一驱动，多路并发微调指示器共享单一定时器。
+- **`AwA.Arc.StreamMark` 增量渲染与 C# 15 特性落地**：
+  - `TableBlockView.TableActionBar` 在未悬停/未复制态直接返回空占位 `Div`，不再绘制隐藏的 SVG 按钮与 `opacity: 0` 图层。
+  - `CodeBlockState` 追踪 `CleanPrefixLines`，`CodeBlockView.EnsureLines` 直接复用未变更的冻结前缀行布局，跳过每帧全量 `ComputeTokenSignature` 与字符串比对。
+  - `MarkdownBlock` 升级为 C# 15 `public closed record MarkdownBlock`，配合全部 `sealed record` 叶子块增强编译期穷尽检查与 NativeAOT 静态去虚化；`SnapshotDiff.Compute` 采用 C# 15 `[with(capacity: ...)]` 集合表达式预分配容量。
+
+### 测试与验证
+
+- 新增 `ArcCoalescedClock_CoalescesMultipleStreamsAndAdaptsCadence` 回归测试。
+- `AwA.Arc.Core`、`AwA.Arc.Primitives`、`AwA.Arc.StreamMark`、`AwA.Arc.Markdown` Release（`net10.0`/`net11.0`）零警告通过，`ProgressRing`/`StreamMark`/`Markdown`（46/46）与 `AwA.Arc.MediaAndProtocol.Tests`（36/36）全部通过。
+
 ## [0.3.0-preview.4] - 2026-12-21
 
 `0.3.0-preview` 系列的第 4 个预览补丁版，针对高并发多 Agent 终端与流式 Markdown 渲染场景的 CPU 热点进行深度优化：新增按行哈希缓存预构建 `GlyphRun` 的公开终端渲染管线，消除流式淡入动效的离屏图层（`PushLayer`）风暴，并优化流式步进与重复派发开销。
