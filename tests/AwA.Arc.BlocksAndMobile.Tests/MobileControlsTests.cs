@@ -818,4 +818,129 @@ public sealed class MobileControlsTests
         Assert.True(selectedWheel > 3, $"Expected fast upward flick to project past index 3, got {selectedWheel}.");
         Assert.False(wheel.IsAnimating);
     }
+
+    [Fact]
+    public void Mobile_drag_containers_do_not_swallow_child_clicks_and_pull_to_refresh_preserves_page_scroll()
+    {
+        using var host = new BlocksAndMobileHost(390f, 600f);
+
+        void TouchTap(long pointerId, Point point)
+        {
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Down,
+                AwAUI.Platform.PointerType.Touch,
+                pointerId,
+                point,
+                AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.KeyModifiers.None,
+                TimeSpan.FromMilliseconds(10)));
+            host.Root.Input.DispatchPointer(new AwAUI.Platform.RawPointerEvent(
+                AwAUI.Platform.RawPointerEventType.Up,
+                AwAUI.Platform.PointerType.Touch,
+                pointerId,
+                point,
+                AwAUI.Platform.PointerButtons.Left,
+                AwAUI.Platform.PointerButtons.None,
+                AwAUI.Platform.KeyModifiers.None,
+                TimeSpan.FromMilliseconds(30)));
+            host.Frame();
+        }
+
+        // 1. PullToRefresh inside a scrollable Page must not collapse overflow or swallow child ListItem clicks
+        int itemClicks = 0;
+        var rows = new NodeList();
+        for (int i = 0; i < 16; i++)
+        {
+            int idx = i;
+            rows.Add(new ListItem
+            {
+                Title = "Row " + idx,
+                ShowChevron = true,
+                OnClick = _ => itemClicks++,
+            });
+        }
+        host.Mount(new Page
+        {
+            Title = "Account",
+            Scrollable = true,
+            Children =
+            [
+                new PullToRefresh
+                {
+                    Children = [new Div { Class = "flex flex-col gap-2 p-3", Children = rows }],
+                },
+            ],
+        });
+
+        var pageBody = host.FindBySlot("arc-mobile-page-body")!;
+        Assert.True(pageBody.ScrollController.MaxOffset.Y > 0, $"Expected PullToRefresh inside Page to remain scrollable, got MaxOffset.Y={pageBody.ScrollController.MaxOffset.Y}");
+
+        var firstItem = host.FindBySlot("arc-mobile-list-item")!;
+        TouchTap(101, firstItem.GetBoundingClientRect().Center);
+        Assert.Equal(1, itemClicks);
+
+        // 2. SwipeableRow, CarouselPager, SideDrawer, BannerNotification, and Toast must allow tapping child buttons
+        int swipeChildClicks = 0;
+        int carouselChildClicks = 0;
+        int drawerChildClicks = 0;
+        int bannerActionClicks = 0;
+        int toastActionClicks = 0;
+
+        host.Mount(new Div
+        {
+            Class = "flex flex-col gap-3 p-3",
+            Children =
+            [
+                new SwipeableRow
+                {
+                    TrailingActions = [new SwipeRowAction("Delete", ArcIcons.Trash2, Destructive: true)],
+                    Children = [new ListItem { Title = "Swipe Row", OnClick = _ => swipeChildClicks++ }],
+                },
+                new CarouselPager
+                {
+                    Items =
+                    [
+                        new MobileButton { Label = "Slide 1 Action", OnClick = _ => carouselChildClicks++ },
+                        new MobileButton { Label = "Slide 2 Action" },
+                    ],
+                },
+            ],
+        });
+
+        TouchTap(102, host.FindBySlot("arc-mobile-list-item")!.GetBoundingClientRect().Center);
+        Assert.Equal(1, swipeChildClicks);
+
+        TouchTap(103, host.FindBySlot("arc-mobile-button")!.GetBoundingClientRect().Center);
+        Assert.Equal(1, carouselChildClicks);
+
+        host.Mount(new SideDrawer
+        {
+            DefaultOpen = true,
+            DrawerContent = new ListItem { Title = "Drawer Item", OnClick = _ => drawerChildClicks++ },
+            Children = [new Div()],
+        });
+        TouchTap(104, host.FindBySlot("arc-mobile-list-item")!.GetBoundingClientRect().Center);
+        Assert.Equal(1, drawerChildClicks);
+
+        host.Mount(new BannerNotification
+        {
+            DefaultOpen = true,
+            Title = "Update",
+            ActionLabel = "Open",
+            OnAction = () => bannerActionClicks++,
+        });
+        TouchTap(105, host.FindBySlot("arc-mobile-banner-action")!.GetBoundingClientRect().Center);
+        Assert.Equal(1, bannerActionClicks);
+
+        host.Mount(new MobileToast
+        {
+            DefaultOpen = true,
+            Message = "Saved",
+            ActionLabel = "Undo",
+            OnAction = () => toastActionClicks++,
+        });
+        TouchTap(106, host.FindBySlot("arc-mobile-toast-action")!.GetBoundingClientRect().Center);
+        Assert.Equal(1, toastActionClicks);
+    }
 }

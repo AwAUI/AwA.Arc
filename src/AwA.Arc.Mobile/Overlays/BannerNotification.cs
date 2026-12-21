@@ -23,12 +23,16 @@ public enum BannerTone
 /// </summary>
 public sealed partial class BannerNotification : Component
 {
+    private const double DragSlop = 8;
+
     private readonly ControllableState<bool> _open = new();
     private readonly Ref<Element> _cardRef = new();
     private bool _wasOpen;
     private long? _pointerId;
+    private double _startX;
     private double _startY;
     private double _liveDragY;
+    private bool _pointerCaptured;
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -179,14 +183,22 @@ public sealed partial class BannerNotification : Component
             {
                 if (!Dismissible) return;
                 _pointerId = e.PointerId;
+                _startX = e.Position.X;
                 _startY = e.Position.Y;
                 _liveDragY = 0;
-                e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                _pointerCaptured = false;
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || !Dismissible) return;
                 double delta = e.Position.Y - _startY;
+                if (!_pointerCaptured)
+                {
+                    double deltaX = e.Position.X - _startX;
+                    if (Math.Abs(delta) <= DragSlop || Math.Abs(deltaX) > Math.Abs(delta)) return;
+                    _pointerCaptured = true;
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                }
                 double dy = Math.Min(16, delta);
                 _liveDragY = dy;
                 if (_cardRef.Current is { IsAttached: true } cardEl)
@@ -228,7 +240,11 @@ public sealed partial class BannerNotification : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
         double offset = _liveDragY;
         _liveDragY = 0;
         _cardRef.Current?.SetStyleOverride("transform", null);

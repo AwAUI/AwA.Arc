@@ -19,6 +19,8 @@ public enum SideDrawerEdge
 /// </summary>
 public sealed partial class SideDrawer : Component
 {
+    private const double DragSlop = 8;
+
     private static int s_nextId;
     private readonly string _idBase = "arc-mobile-side-drawer-" + Interlocked.Increment(ref s_nextId).ToString(CultureInfo.InvariantCulture);
     private readonly ControllableState<bool> _open = new();
@@ -28,7 +30,9 @@ public sealed partial class SideDrawer : Component
     private bool _wasOpen;
     private long? _pointerId;
     private double _startX;
+    private double _startY;
     private double _liveDragX;
+    private bool _pointerCaptured;
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -164,15 +168,23 @@ public sealed partial class SideDrawer : Component
                     if (!dismissible) return;
                     _pointerId = e.PointerId;
                     _startX = e.Position.X;
+                    _startY = e.Position.Y;
                     _liveDragX = 0;
-                    _panelRef.Current?.SetStyleOverride("transition", "none");
-                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                    _pointerCaptured = false;
                 },
                 OnPointerMove = e =>
                 {
                     if (_pointerId != e.PointerId || !dismissible) return;
                     double delta = e.Position.X - _startX;
                     double offset = isRight ? Math.Max(0, delta) : Math.Min(0, delta);
+                    if (!_pointerCaptured)
+                    {
+                        double deltaY = e.Position.Y - _startY;
+                        if (Math.Abs(offset) <= DragSlop || Math.Abs(deltaY) > Math.Abs(offset)) return;
+                        _pointerCaptured = true;
+                        _panelRef.Current?.SetStyleOverride("transition", "none");
+                        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                    }
                     _liveDragX = offset;
                     _panelRef.Current?.SetStyleOverride("transform", FormattableString.Invariant($"translateX({offset:0.##}px)"));
                     double alpha = Math.Clamp(1.0 - Math.Abs(offset) / Math.Max(120.0, width), 0.15, 1.0);
@@ -258,7 +270,11 @@ public sealed partial class SideDrawer : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
         double offset = _liveDragX;
         _liveDragX = 0;
         ClearDragOverrides();

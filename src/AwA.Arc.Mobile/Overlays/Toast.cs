@@ -23,11 +23,15 @@ public enum ToastTone
 /// </summary>
 public sealed partial class Toast : Component
 {
+    private const double DragSlop = 8;
+
     private readonly ControllableState<bool> _open = new();
     private readonly Ref<Element> _pillRef = new();
     private long? _pointerId;
     private double _startX;
+    private double _startY;
     private double _liveDragX;
+    private bool _pointerCaptured;
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -111,13 +115,21 @@ public sealed partial class Toast : Component
                 if (!Dismissible) return;
                 _pointerId = e.PointerId;
                 _startX = e.Position.X;
+                _startY = e.Position.Y;
                 _liveDragX = 0;
-                e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                _pointerCaptured = false;
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || !Dismissible) return;
                 double dx = e.Position.X - _startX;
+                if (!_pointerCaptured)
+                {
+                    double dy = e.Position.Y - _startY;
+                    if (Math.Abs(dx) <= DragSlop || Math.Abs(dy) > Math.Abs(dx)) return;
+                    _pointerCaptured = true;
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                }
                 _liveDragX = dx;
                 if (_pillRef.Current is { IsAttached: true } pillEl)
                 {
@@ -158,7 +170,11 @@ public sealed partial class Toast : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
         double offset = _liveDragX;
         _liveDragX = 0;
         _pillRef.Current?.SetStyleOverride("transform", null);

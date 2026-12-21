@@ -14,12 +14,15 @@ namespace AwA.Arc.Mobile;
 public sealed partial class CarouselPager : Component
 {
     private const double SwipeThreshold = 40;
+    private const double DragSlop = 8;
 
     private readonly ControllableState<int> _selectedIndex = new();
     private readonly Ref<Element> _trackRef = new();
     private long? _pointerId;
     private double _startX;
+    private double _startY;
     private double _liveDragOffset;
+    private bool _pointerCaptured;
     private int _lastPageCount;
     private int _buildCount;
 
@@ -134,14 +137,22 @@ public sealed partial class CarouselPager : Component
                 if (count <= 1) return;
                 _pointerId = e.PointerId;
                 _startX = e.Position.X;
+                _startY = e.Position.Y;
                 _liveDragOffset = 0;
-                _trackRef.Current?.SetStyleOverride("transition", "none");
-                e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                _pointerCaptured = false;
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId) return;
                 double dx = e.Position.X - _startX;
+                if (!_pointerCaptured)
+                {
+                    double dy = e.Position.Y - _startY;
+                    if (Math.Abs(dx) <= DragSlop || Math.Abs(dy) > Math.Abs(dx)) return;
+                    _pointerCaptured = true;
+                    _trackRef.Current?.SetStyleOverride("transition", "none");
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                }
                 _liveDragOffset = dx;
                 if (_trackRef.Current is { IsAttached: true } trackEl)
                 {
@@ -239,7 +250,11 @@ public sealed partial class CarouselPager : Component
     {
         if (_pointerId != e.PointerId) return;
         _pointerId = null;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
         double delta = _liveDragOffset;
         _liveDragOffset = 0;
         if (_trackRef.Current is { } trackEl)

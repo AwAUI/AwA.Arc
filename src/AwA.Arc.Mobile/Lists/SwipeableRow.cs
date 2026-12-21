@@ -36,6 +36,7 @@ public sealed partial class SwipeableRow : Component
 {
     private const double RubberStretch = 64;
     private const double FullSwipeExtra = 48;
+    private const double DragSlop = 8;
 
     private readonly State<SwipeRowSide> _revealedSide = new(SwipeRowSide.None);
     private readonly State<double> _offsetX = new(0);
@@ -46,9 +47,11 @@ public sealed partial class SwipeableRow : Component
 
     private long? _pointerId;
     private double _startX;
+    private double _startY;
     private double _originOffset;
     private double _liveOffsetX;
     private bool _isDragging;
+    private bool _pointerCaptured;
     private bool _fullSwipeArmed;
     private int _buildCount;
 
@@ -247,12 +250,12 @@ public sealed partial class SwipeableRow : Component
         }
         _pointerId = e.PointerId;
         _startX = e.Position.X;
+        _startY = e.Position.Y;
         _originOffset = _offsetX.Peek();
         _liveOffsetX = _originOffset;
-        _isDragging = true;
+        _isDragging = false;
+        _pointerCaptured = false;
         _fullSwipeArmed = false;
-        _contentRef.Current?.SetStyleOverride("transition", "none");
-        e.CurrentTarget?.SetPointerCapture(e.PointerId);
     }
 
     private void MoveDrag(PointerEvent e)
@@ -262,6 +265,18 @@ public sealed partial class SwipeableRow : Component
             return;
         }
         double delta = e.Position.X - _startX;
+        if (!_isDragging)
+        {
+            double deltaY = e.Position.Y - _startY;
+            if (Math.Abs(delta) <= DragSlop || Math.Abs(deltaY) > Math.Abs(delta))
+            {
+                return;
+            }
+            _isDragging = true;
+            _pointerCaptured = true;
+            _contentRef.Current?.SetStyleOverride("transition", "none");
+            e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        }
         double raw = _originOffset + delta;
         double leadW = LeadingWidth;
         double trailW = TrailingWidth;
@@ -346,8 +361,17 @@ public sealed partial class SwipeableRow : Component
             return;
         }
         _pointerId = null;
+        bool wasDragging = _isDragging;
         _isDragging = false;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
+        if (!wasDragging)
+        {
+            return;
+        }
 
         double current = _liveOffsetX;
         bool armed = _fullSwipeArmed;

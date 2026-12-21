@@ -25,6 +25,7 @@ public enum PullToRefreshState
 public sealed partial class PullToRefresh : Component
 {
     private const double MaxStretch = 160;
+    private const double PullSlop = 8;
 
     private readonly ControllableState<bool> _refreshing = new();
     private readonly State<PullToRefreshState> _pullPhase = new(PullToRefreshState.Idle);
@@ -32,9 +33,11 @@ public sealed partial class PullToRefresh : Component
     private readonly Ref<Element> _indicatorRef = new();
     private readonly Ref<Element> _arrowRef = new();
     private long? _pointerId;
+    private double _startX;
     private double _startY;
     private double _livePullDistance;
     private bool _isPulling;
+    private bool _pointerCaptured;
     private bool _thresholdReached;
     private int _buildCount;
 
@@ -176,16 +179,29 @@ public sealed partial class PullToRefresh : Component
             {
                 if (Disabled || refreshing) return;
                 _pointerId = e.PointerId;
+                _startX = e.Position.X;
                 _startY = e.Position.Y;
-                _isPulling = true;
+                _isPulling = false;
+                _pointerCaptured = false;
                 _livePullDistance = 0;
                 _thresholdReached = false;
-                e.CurrentTarget?.SetPointerCapture(e.PointerId);
             },
             OnPointerMove = e =>
             {
                 if (_pointerId != e.PointerId || Disabled || refreshing) return;
                 double deltaY = e.Position.Y - _startY;
+                if (!_isPulling)
+                {
+                    double deltaX = e.Position.X - _startX;
+                    if (deltaY <= PullSlop || Math.Abs(deltaX) > deltaY || IsAncestorScrolledDown())
+                    {
+                        return;
+                    }
+                    _isPulling = true;
+                    _pointerCaptured = true;
+                    e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                }
+
                 double stretched = deltaY <= 0 ? 0 : RubberBand.Apply(deltaY, MaxStretch, 0.8);
                 _livePullDistance = stretched;
                 bool reached = stretched >= threshold;
@@ -223,7 +239,7 @@ public sealed partial class PullToRefresh : Component
         return MobileParts.Style(
             root,
             "arc-mobile-pull-to-refresh",
-            "relative flex w-full flex-col overflow-hidden",
+            "relative flex w-full shrink-0 flex-col",
             Class,
             Rest);
     }
@@ -258,6 +274,18 @@ public sealed partial class PullToRefresh : Component
         _arrowRef.Current?.SetStyleOverride("transform", null);
     }
 
+    private bool IsAncestorScrolledDown()
+    {
+        for (var el = _rootRef.Current?.Parent; el is not null; el = el.Parent)
+        {
+            if (el.ScrollController.OffsetY > 0.5)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void EndPull(PointerEvent e, double threshold, bool cancelled)
     {
         if (_pointerId != e.PointerId)
@@ -265,7 +293,11 @@ public sealed partial class PullToRefresh : Component
             return;
         }
         _pointerId = null;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        if (_pointerCaptured)
+        {
+            _pointerCaptured = false;
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
         double pulled = _livePullDistance;
         _isPulling = false;
         _livePullDistance = 0;
